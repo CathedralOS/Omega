@@ -720,8 +720,37 @@ fn validate_applied_members(
                     _ => false,
                 })
     };
-    let same_field = |expected: &DataField, actual: &DataField, owner| {
-        typed.data_constructor_field(reference, template.symbol, expected.symbol) == Some(actual)
+    let constructor_matches =
+        typed.data_constructor_definition(reference, template.symbol) == Some(selected);
+    let is_trait_selected = typed.symbols.get(selected.symbol).kind == symbols::SymbolKind::Trait;
+    let mut seen_expected_fields = std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
+    let mut seen_expected_variants =
+        std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
+    let mut same_field = |expected: &DataField, actual: &DataField, owner, fast_owner_ok: bool| {
+        let first_seen = seen_expected_fields.insert(expected.symbol);
+        let constructor_ok = if fast_owner_ok
+            && first_seen
+            && constructor_matches
+            && !is_trait_selected
+            && typed.is_record_field_declaration(expected.symbol)
+        {
+            let parent = typed.symbols.get(expected.symbol).parent;
+            let source_owner = if typed.symbols.get(parent).kind == symbols::SymbolKind::Variant {
+                typed.symbols.get(parent).parent
+            } else {
+                parent
+            };
+            if source_owner == template.symbol {
+                true
+            } else {
+                typed.data_constructor_field(reference, template.symbol, expected.symbol)
+                    == Some(actual)
+            }
+        } else {
+            typed.data_constructor_field(reference, template.symbol, expected.symbol)
+                == Some(actual)
+        };
+        constructor_ok
             && (selected.symbol != template.symbol || expected.symbol == actual.symbol)
             && typed.symbols.symbols().nodes().is_valid(actual.symbol)
             && typed.is_record_field_declaration(actual.symbol)
@@ -750,26 +779,40 @@ fn validate_applied_members(
             .zip(actual)
             .any(|(expected, actual)| match (expected, actual) {
                 (DataMember::Field(expected), DataMember::Field(actual)) => {
-                    !same_field(expected, actual, selected.symbol)
+                    !same_field(expected, actual, selected.symbol, true)
                 }
                 (DataMember::Variant(expected), DataMember::Variant(actual)) => {
                     let expected_fields = typed.data_payload_fields(expected);
                     let actual_fields = typed.data_payload_fields(actual);
-                    typed.data_constructor_case(reference, template.symbol, expected.symbol)
-                        != Some(actual)
+                    let first_variant = seen_expected_variants.insert(expected.symbol);
+                    let case_ok = if first_variant
+                        && constructor_matches
+                        && expected.symbol.is_valid()
+                        && typed.symbols.get(expected.symbol).kind == symbols::SymbolKind::Variant
+                        && typed.symbols.get(expected.symbol).parent == template.symbol
+                    {
+                        true
+                    } else {
+                        typed.data_constructor_case(reference, template.symbol, expected.symbol)
+                            == Some(actual)
+                    };
+                    let header_matches =
+                        expected.identity == actual.identity && expected.name == actual.name;
+                    !case_ok
                         || (selected.symbol == template.symbol && expected.symbol != actual.symbol)
                         || !typed.symbols.symbols().nodes().is_valid(actual.symbol)
                         || typed.symbols.get(actual.symbol).kind != symbols::SymbolKind::Variant
                         || typed.symbols.get(actual.symbol).parent != selected.symbol
-                        || expected.identity != actual.identity
-                        || expected.name != actual.name
+                        || !header_matches
                         || expected.requires_facts != actual.requires_facts
                         || expected.retired_payload_identities != actual.retired_payload_identities
                         || expected_fields.len() != actual_fields.len()
                         || expected_fields
                             .iter()
                             .zip(actual_fields)
-                            .any(|(expected, field)| !same_field(expected, field, actual.symbol))
+                            .any(|(expected, field)| {
+                                !same_field(expected, field, actual.symbol, header_matches)
+                            })
                 }
                 _ => true,
             })

@@ -477,6 +477,19 @@ pub(crate) struct Program<'t> {
         ),
         Vec<StructuralTypeId>,
     >,
+    /// Validated closed generic record applications `(data_ptr, executable_storage)`
+    /// under an empty `source_scope`, caching `(template_symbol, substitutions)` so
+    /// repeated `record_at` calls skip redundant O(F) member re-validation.
+    validated_record_applications: arena::HandleKeyMap<
+        (usize, bool),
+        (
+            SymbolHandle,
+            Vec<(
+                SymbolHandle,
+                crate::source_state::types::TypeReferenceHandle,
+            )>,
+        ),
+    >,
     /// Machine rows indexed by `SymbolHandle::arena_index()` for O(1) lookup.
     machines_by_symbol: arena::HandleKeyMap<usize, Vec<MachineId>>,
     closed_machines_by_symbol: arena::HandleKeyMap<usize, MachineId>,
@@ -887,6 +900,7 @@ impl<'t> Program<'t> {
             inhabitation: Default::default(),
             record_sources: IdTable::default(),
             record_applications: Default::default(),
+            validated_record_applications: Default::default(),
             machines_by_symbol: Default::default(),
             closed_machines_by_symbol: Default::default(),
             records_by_declaration: Default::default(),
