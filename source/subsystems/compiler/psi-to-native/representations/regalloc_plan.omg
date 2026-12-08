@@ -61,6 +61,7 @@ public data RegAllocPlan {
     val_last_use: [u16; 1024];    // 1024 B: last use inst idx
     val_use_count: [u16; 1024];   // 2048 B: exact use count
     fold_uses: [u16; 1024];       // 2048 B: scratch for detect_foldable_consts (cleared 1..=val_count)
+    val_spill_slot: [u16; 1024];  // 2048 B: compact 1-based 8B spill slot (0 = no stack slot needed)
     place_reg: [u8; 128];        // 128 B: promoted physical reg or REG_NONE
     place_flags: [u8; 128];      // 128 B: PF_* bitflags
     place_first_use: [u16; 128]; // 256 B: first inst touching Place
@@ -71,6 +72,7 @@ public data RegAllocPlan {
     backedge_dst: [u16; 8];      // 16 B: target loop header inst idx
     param_places: [u8; 8];       // 8 B: PlaceId of non-erased params 0..7
     call_pos: [u16; 16];         // 32 B: inst indices of real calls (up to 16)
+    spill_slot_count: u16;       // 2 B: total compacted 8B Val spill slots (<= 2048)
     callee_saved_mask: u32;      // 4 B: bitmask of callee-saved GPRs used
     callee_saved_fp_mask: u32;   // 4 B: bitmask of callee-saved scalar FP regs used (AArch64 d8..d15)
     clobber_mask: u32;           // 4 B: bitmask of caller-saved GPRs clobbered by legacy ops
@@ -263,6 +265,19 @@ public machine get_place_reg(plan: @RegAllocPlan, pid: u64) -> u8 terminates? {
     transition pid > 0 && pid < 128 {
         true -> plan.place_reg[pid],
         _ -> REG_NONE
+    }
+}
+
+public machine get_val_spill_slot(plan: @RegAllocPlan, vid: u64) -> u64
+ensures result <= 2048 terminates? {
+    transition vid > 0 && vid < 1024 {
+        true -> rd(plan, vid),
+        _ -> 0
+    }
+    machine rd(plan: @RegAllocPlan, vid: u64) -> u64
+    requires vid < 1024 ensures result <= 2048 terminates? {
+        let s: u64 = plan.val_spill_slot[vid] as u64;
+        match s <= 2048 { true -> s, _ -> 0 }
     }
 }
 
@@ -509,6 +524,12 @@ machine op_defines_val(op: u8) -> bool terminates? {
         116 -> true, // OP_MACHINE_ADDR
         117 -> true, // OP_CODE_LAYOUT
         120 -> true, // OP_FIXED_ARR_LEN
+        121 -> true, // OP_PARK
+        123 -> true, // OP_TASK_CONTROL
+        124 -> true, // OP_ACT_OP
+        128 -> true, // OP_RUN_EXTRACT
+        132 -> true, // OP_DMA_LOAN
+        136 -> true, // OP_READ_LINE
         177 -> true, // OP_BYTE_OBS
         179 -> true, // OP_INT_BIT_OP
         _ -> false
@@ -849,12 +870,14 @@ public machine plan_regalloc(
     detect_foldable_consts(ir, arch, plan);
     promote_places(prog, ir, arch, plan);
     linear_scan_vals(prog, ir, arch, plan);
+    assign_val_spill_slots(prog, ir, plan);
     finalize_frameless(ir, self_sret, plan);
     plan.plan_ready = 1;
     plan.plan_runs = match plan.plan_runs < 4294967295u32 { true -> plan.plan_runs + 1, _ -> plan.plan_runs };
 
     machine init_plan(ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
         plan.callee_saved_mask = 0;
+        plan.spill_slot_count = 0;
         plan.callee_saved_fp_mask = 0;
         plan.clobber_mask = 0;
         plan.callee_saved_count = 0;
@@ -890,6 +913,7 @@ public machine plan_regalloc(
         plan.val_def[i] = 0;
         plan.val_last_use[i] = 0;
         plan.val_use_count[i] = 0;
+        plan.val_spill_slot[i] = 0;
         transition { _ -> clear_vals(plan, i + 1, lim) }
     }
     machine clear_places(plan: @mutable RegAllocPlan, i: u64, lim: u64) terminates? {
@@ -2203,6 +2227,43 @@ public machine plan_regalloc(
         af[c] = v;
         $af_c = c + 1;
         true
+    }
+
+    // --- Pass 7b: Compact Val Spill Slots ---
+    // Assign dense 1-based 8B stack slots only to non-erased, non-register,
+    // non-folded Vals so erased proofs, zero-byte TSO fences, and promoted Vals
+    // consume zero stack frame bytes and never push real spills past disp8 (-128).
+    machine assign_val_spill_slots(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @mutable RegAllocPlan) terminates? {
+        walk_ss(prog, ir, 1, 0, plan);
+    }
+    machine walk_ss(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, v: u64, slot: u64, plan: @mutable RegAllocPlan)
+    requires slot <= 2048 terminates? {
+        transition v <= ir.val_count && v < 1024 {
+            true -> step_ss(prog, ir, v, slot, plan),
+            _ -> { plan.spill_slot_count = slot as u16; }
+        }
+    }
+    machine step_ss(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, v: u64, slot: u64, plan: @mutable RegAllocPlan)
+    requires v < 1024, slot <= 2048 terminates? {
+        let f: u8 = plan.val_flags[v];
+        let needs: bool = plan.val_def[v] > 0
+            && plan.val_reg[v] == REG_NONE
+            && (f & (VF_FUSED_CMP | VF_FOLDED_ALL)) == 0;
+        let bty: u16 = |fir|::strip_domains(prog, ir.vals[v].type_id);
+        let di: u64 = ir.vals[v].def_inst;
+        let is_pk_v: bool = di > 0 && di < |fir|::MAX_INSTS
+            && ir.insts[di].op == |fir|::OP_SIMD_PACKED
+            && (ir.insts[di].imm & 255) != 59;
+        let step_n: u64 = match |fir|::is_simd_type(bty) || is_pk_v { true -> 2, _ -> 1 };
+        transition needs && slot + step_n <= 2048 {
+            true -> rec_ss(prog, ir, v, slot + step_n, plan),
+            _ -> walk_ss(prog, ir, v + 1, slot, plan)
+        }
+    }
+    machine rec_ss(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, v: u64, next_slot: u64, plan: @mutable RegAllocPlan)
+    requires v < 1024, next_slot <= 2048 terminates? {
+        plan.val_spill_slot[v] = next_slot as u16;
+        transition { _ -> walk_ss(prog, ir, v + 1, next_slot, plan) }
     }
 
     // --- Pass 8: Frameless Leaf Decision ---
