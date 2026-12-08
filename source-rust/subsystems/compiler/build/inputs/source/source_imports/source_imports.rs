@@ -43,7 +43,7 @@ pub(crate) use frontier::{InstalledSourceRoots, SourceStorage, validate_package_
 pub(crate) use generated::GeneratedFiles;
 
 pub(crate) use import_queue::ImportQueue;
-pub(crate) use logical::{LogicalSourceDiscovery, retained_unit};
+pub(crate) use logical::{LogicalSourceDiscovery, take_retained_unit};
 
 pub(crate) use package_selection::{ReconciledPackageImportRequest, source_import_scope};
 use paths::bundled_build_root;

@@ -13,7 +13,7 @@ pub use parsed_files::{
 pub(crate) use toolchain_store::clear_in_process_parses;
 
 use artifacts::compile_timings::CompileTimings;
-use batch::Layout;
+use batch::{Layout, ReusableUnit};
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_files::{LoadedSource, LoadedSources};
 use syntax_trees::{ParsedSources, ParsedUnit, SyntaxTrees};
@@ -38,6 +38,106 @@ impl CompilationSources {
         unit: &std::sync::Arc<RetainedSourceParse>,
     ) {
         self.parsed.insert(path.to_owned(), unit.clone());
+    }
+
+    /// Look up an already-cached parse for `path` without populating the cache.
+    pub fn lookup_cached_parse(
+        &self,
+        path: &std::path::Path,
+        expected_source: &str,
+    ) -> Option<std::sync::Arc<RetainedSourceParse>> {
+        self.parsed
+            .get(path)
+            .filter(|unit| unit.unit.source.as_ref() == expected_source)
+            .cloned()
+    }
+
+    /// Remove and return a cached parse for `path` when its bytes match `expected_source`,
+    /// enabling zero-copy in-place relocation when the caller is the sole owner.
+    pub fn take_parse(
+        &mut self,
+        path: &std::path::Path,
+        expected_source: &str,
+    ) -> Option<std::sync::Arc<RetainedSourceParse>> {
+        let matches = self
+            .parsed
+            .get(path)
+            .is_some_and(|unit| unit.unit.source.as_ref() == expected_source);
+        if matches {
+            self.parsed.remove(path)
+        } else {
+            None
+        }
+    }
+
+    /// Resolve retained parses for `SourceOrigin::Toolchain` files (reusing or populating
+    /// the toolchain parse store) while leaving non-toolchain slots as `None` so callers
+    /// can move uniquely owned units or parse fresh user files directly into shared pages.
+    pub fn toolchain_parsed_units(
+        &mut self,
+        files: &[LoadedSource],
+        timings: &mut CompileTimings,
+    ) -> Result<Vec<Option<std::sync::Arc<RetainedSourceParse>>>, Vec<Diagnostic>> {
+        let mut units: Vec<Option<std::sync::Arc<RetainedSourceParse>>> = files
+            .iter()
+            .map(|file| {
+                if file.origin == Some(source_files::SourceOrigin::Toolchain) {
+                    self.parsed
+                        .get(&file.path)
+                        .filter(|unit| unit.unit.source == file.source)
+                        .cloned()
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let lookup_requests: Vec<(usize, Option<source_files::SourceOrigin>, &str)> = files
+            .iter()
+            .enumerate()
+            .filter(|(i, file)| {
+                units[*i].is_none() && file.origin == Some(source_files::SourceOrigin::Toolchain)
+            })
+            .map(|(i, file)| (i, file.origin, file.source.as_ref()))
+            .collect();
+        if !lookup_requests.is_empty() {
+            toolchain_store::load_retained_parses(&lookup_requests, &mut units);
+        }
+        let missing: Vec<usize> = files
+            .iter()
+            .enumerate()
+            .filter_map(|(i, file)| {
+                (units[i].is_none() && file.origin == Some(source_files::SourceOrigin::Toolchain))
+                    .then_some(i)
+            })
+            .collect();
+        if !missing.is_empty() {
+            let inputs = missing
+                .iter()
+                .map(|&i| LoadedSource {
+                    source_id: source_text::SourceId(usize::MAX - i),
+                    ..files[i].clone()
+                })
+                .collect();
+            let parsed_missing: Vec<(usize, std::sync::Arc<RetainedSourceParse>)> = missing
+                .into_iter()
+                .zip(SourceInput(inputs).into_parsed_units(timings)?)
+                .map(|(i, unit)| (i, std::sync::Arc::new(unit)))
+                .collect();
+            let to_store: Vec<(
+                Option<source_files::SourceOrigin>,
+                &str,
+                &std::sync::Arc<RetainedSourceParse>,
+            )> = parsed_missing
+                .iter()
+                .map(|(i, unit)| (files[*i].origin, files[*i].source.as_ref(), unit))
+                .collect();
+            toolchain_store::store_retained_parses(&to_store);
+            for (i, unit) in parsed_missing {
+                self.parsed.insert(files[i].path.clone(), unit.clone());
+                units[i] = Some(unit);
+            }
+        }
+        Ok(units)
     }
 
     /// Different stages supply their own origins, roots and bindings. Only a
@@ -196,16 +296,84 @@ impl SourceInput {
         mut retained: impl FnMut(&LoadedSource) -> Option<&'unit RetainedSourceParse>,
     ) -> Result<ParsedSourceBatch, Vec<Diagnostic>> {
         let files = self.0.sources.span_or_empty(self.0.batch);
-        let units: Vec<_> = files
+        let mut units: Vec<Option<ReusableUnit<'unit>>> = files
             .iter()
             .map(|file| {
                 retained(file)
                     .map(|record| &record.unit)
                     .filter(|unit| unit.source == file.source)
+                    .map(ReusableUnit::Borrowed)
             })
             .collect();
         let layout = if units.iter().any(Option::is_some) {
-            Layout::Reuse(&units)
+            Layout::Reuse(&mut units)
+        } else {
+            Layout::Shared
+        };
+        let parsed = self.append_pages(&mut syntax.trees, layout, timings)?;
+        Ok(syntax.retain_batch(parsed))
+    }
+
+    /// Append a batch while taking ownership of any uniquely held `Arc<RetainedSourceParse>`
+    /// so it relocates in place without cloning its `SyntaxTrees`. Shared `Arc`s fall back
+    /// to borrowing and cloning; `None` entries parse directly into shared pages.
+    pub fn append_reusing_arcs(
+        self,
+        syntax: &mut SourceSyntax,
+        timings: &mut CompileTimings,
+        units: Vec<Option<std::sync::Arc<RetainedSourceParse>>>,
+    ) -> Result<ParsedSourceBatch, Vec<Diagnostic>> {
+        enum Slot {
+            Owned(Box<ParsedUnit>),
+            Shared(std::sync::Arc<RetainedSourceParse>),
+            Fresh,
+        }
+        let files = self.0.sources.span_or_empty(self.0.batch);
+        let mut slots: Vec<Slot> = files
+            .iter()
+            .zip(units)
+            .map(|(file, unit)| match unit {
+                Some(arc) if arc.unit.source == file.source => {
+                    match std::sync::Arc::try_unwrap(arc) {
+                        Ok(owned) => Slot::Owned(Box::new(owned.unit)),
+                        Err(shared) => Slot::Shared(shared),
+                    }
+                }
+                _ => Slot::Fresh,
+            })
+            .collect();
+        let mut shared_keepalive: Vec<std::sync::Arc<RetainedSourceParse>> = Vec::new();
+        let mut owned_slots: Vec<Option<Box<ParsedUnit>>> = Vec::with_capacity(slots.len());
+        let mut shared_indices: Vec<Option<usize>> = Vec::with_capacity(slots.len());
+        for slot in slots.drain(..) {
+            match slot {
+                Slot::Owned(unit) => {
+                    owned_slots.push(Some(unit));
+                    shared_indices.push(None);
+                }
+                Slot::Shared(arc) => {
+                    let idx = shared_keepalive.len();
+                    shared_keepalive.push(arc);
+                    owned_slots.push(None);
+                    shared_indices.push(Some(idx));
+                }
+                Slot::Fresh => {
+                    owned_slots.push(None);
+                    shared_indices.push(None);
+                }
+            }
+        }
+        let mut reusable: Vec<Option<ReusableUnit<'_>>> = owned_slots
+            .into_iter()
+            .zip(shared_indices)
+            .map(|(owned, shared_idx)| match (owned, shared_idx) {
+                (Some(unit), _) => Some(ReusableUnit::Owned(unit)),
+                (None, Some(idx)) => Some(ReusableUnit::Borrowed(&shared_keepalive[idx].unit)),
+                (None, None) => None,
+            })
+            .collect();
+        let layout = if reusable.iter().any(Option::is_some) {
+            Layout::Reuse(&mut reusable)
         } else {
             Layout::Shared
         };
@@ -216,7 +384,7 @@ impl SourceInput {
     fn append_pages(
         self,
         syntax: &mut SyntaxTrees,
-        layout: Layout<'_>,
+        layout: Layout<'_, '_>,
         timings: &mut CompileTimings,
     ) -> Result<ParsedSources, Vec<Diagnostic>> {
         let first_page = u32::try_from(syntax.page_count())
@@ -265,7 +433,7 @@ impl SourceInput {
     fn parse_batch(
         self,
         first_page: u32,
-        layout: Layout<'_>,
+        layout: Layout<'_, '_>,
         timings: &mut CompileTimings,
     ) -> Result<(Vec<SyntaxTrees>, ParsedSources), Vec<Diagnostic>> {
         batch::parse(self.0, first_page, layout, timings)
