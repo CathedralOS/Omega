@@ -1060,7 +1060,7 @@ public const PROOF_FOUND_TRUSTED: u8      = 3;
 public const PROOF_FOUND_CLASSICAL: u8    = 4; // Reserved: zero admitted rules map here!
 public const PROOF_SYSTEM_MARKER_V9: u64  = 9;
 
-// M18 Closed checked-assembly instruction catalog (1..=20 valid; 0 or >20 rejected):
+// M18 Closed checked-assembly instruction catalog (1..=25 valid; 0 or >25 rejected):
 public const ASM_OP_NOP: u64       = 1;
 public const ASM_OP_MOV_REG: u64   = 2;
 public const ASM_OP_ADD_REG: u64   = 3;
@@ -1081,12 +1081,25 @@ public const ASM_OP_STMXCSR: u64   = 17;
 public const ASM_OP_LDMXCSR: u64   = 18;
 public const ASM_OP_WFI: u64       = 19;
 public const ASM_OP_DMB_SY: u64    = 20;
-// Rejected sentinel asm opcodes (> 20 -> CHK_ASM_UNKNOWN_OP):
+public const ASM_OP_INW_PORT: u64  = 21; // x86-64 16-bit port read  (`66 ED`: in ax, dx; PortIo)
+public const ASM_OP_OUTW_PORT: u64 = 22; // x86-64 16-bit port write (`66 EF`: out dx, ax; PortIo)
+public const ASM_OP_INL_PORT: u64  = 23; // x86-64 32-bit port read  (`ED`: in eax, dx; PortIo)
+public const ASM_OP_OUTL_PORT: u64 = 24; // x86-64 32-bit port write (`EF`: out dx, eax; PortIo)
+public const ASM_OP_RDTSC: u64     = 25; // x86-64 timestamp counter (`0F 31`: rdtsc; unprivileged)
+public const ASM_OP_CATALOG_MAX: u64 = 25;
+// Rejected sentinel asm opcodes (> ASM_OP_CATALOG_MAX -> CHK_ASM_UNKNOWN_OP):
 public const ASM_OP_RAW_BYTES: u64   = 90;
 public const ASM_OP_COLON_LABEL: u64 = 91;
 public const ASM_OP_IRETQ: u64       = 92; // Deriver-only
 public const ASM_OP_SYSRET: u64      = 93; // Deriver-only
 public const ASM_OP_INLINE_RET: u64  = 94; // Forbidden in inline asm
+
+// Port I/O operations require PortIo authority; rdtsc (25) is unprivileged (`reaches none`).
+public machine asm_op_needs_port_io(op_id: u64) -> bool terminates? {
+    op_id == ASM_OP_IN_PORT || op_id == ASM_OP_OUT_PORT
+        || op_id == ASM_OP_INW_PORT || op_id == ASM_OP_OUTW_PORT
+        || op_id == ASM_OP_INL_PORT || op_id == ASM_OP_OUTL_PORT
+}
 
 // M18 Interrupt allowed reaches ceiling: MachineControl (1) | PortIo (2) = 3:
 public const IRQ_REACH_MACHINE_CONTROL: u64 = 1;
