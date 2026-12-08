@@ -9,7 +9,7 @@ use selected_instructions::{
 
 use super::{
     BlockDominance, RuntimeSpillDerivation, RuntimeSpillError, RuntimeSpillReceipt,
-    RuntimeSpillSpanPolicy, ValidatedRuntimeSpill, admission, derive_runtime_spill,
+    RuntimeSpillSpanPolicy, SpillWidth, ValidatedRuntimeSpill, admission, derive_runtime_spill,
 };
 use crate::allocation::ValidatedSelectedAnalysis;
 use crate::allocation::rewrites::settlement_gaps::{push_position, remap};
@@ -104,6 +104,9 @@ pub(crate) fn is_batchable_runtime_spill(
         || !admitted.structural_uses.is_empty()
         || !admitted.resident_bindings.is_empty()
         || admitted.bits_conversion.is_some()
+        || !admitted.assignment.elided_instructions.is_empty()
+        || !admitted.assignment.elided_stores.is_empty()
+        || !admitted.assignment.binding_rewrites.is_empty()
     {
         return false;
     }
@@ -408,12 +411,22 @@ pub(crate) fn apply_runtime_spill(
                 }
                 let mut next_instruction = admitted.first_instruction;
                 let mut next_register = admitted.first_register;
+                let allow_same_slot_elision = admitted.bits_conversion.is_none()
+                    && admitted.width == SpillWidth::Word
+                    && admitted.retained_uses.is_empty();
                 for block_index in 0..admitted.block_count {
                     let self_pass = admitted
                         .self_pass_edges
                         .iter()
                         .find(|edge| edge.block_index == block_index);
+                    let has_block_elision = allow_same_slot_elision
+                        && admitted
+                            .assignment
+                            .elided_instructions
+                            .iter()
+                            .any(|&(b, _)| b == block_index);
                     if self_pass.is_none()
+                        && !has_block_elision
                         && admitted.use_blocks.binary_search(&block_index).is_err()
                         && !admitted
                             .definitions
@@ -462,8 +475,23 @@ pub(crate) fn apply_runtime_spill(
                     let block_removed = self_pass
                         .map(|edge| edge.removed_instructions.as_slice())
                         .unwrap_or(&[]);
+                    let block_elided: Vec<selected_instructions::SelectedInstructionId> =
+                        if allow_same_slot_elision && !has_settlements && has_block_elision {
+                            admitted
+                                .assignment
+                                .elided_instructions
+                                .iter()
+                                .filter_map(|&(b, id)| (b == block_index).then_some(id))
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
                     let mut window_has_interior = true;
-                    let active_window = if has_settlements || !block_removed.is_empty() || old_len == 0 {
+                    let active_window = if has_settlements
+                        || !block_removed.is_empty()
+                        || !block_elided.is_empty()
+                        || old_len == 0
+                    {
                         if old_len == 0 {
                             None
                         } else {
@@ -525,7 +553,17 @@ pub(crate) fn apply_runtime_spill(
                              next_register: &mut u32|
                              -> Result<(), RuntimeSpillError> {
                                 let original_id = rewritten.id;
-                                if block_removed.contains(&original_id) {
+                                if block_removed.contains(&original_id)
+                                    || block_elided.contains(&original_id)
+                                {
+                                    if has_span_closes
+                                        && open_reload.is_some()
+                                        && block_span_closes
+                                            .binary_search(&instruction_index)
+                                            .is_ok()
+                                    {
+                                        *open_reload = None;
+                                    }
                                     return Ok(());
                                 }
                                 push_position(&mut boundaries, has_settlements, instructions.len())
@@ -592,6 +630,15 @@ pub(crate) fn apply_runtime_spill(
                                                     }
                                             })
                                     {
+                                        if allow_same_slot_elision
+                                            && !has_settlements
+                                            && admitted
+                                                .assignment
+                                                .elided_stores
+                                                .contains(&definition_index)
+                                        {
+                                            continue;
+                                        }
                                         let stored = match definition.position {
                                             super::StoragePosition::AfterUseDef {
                                                 operand, ..
@@ -711,6 +758,25 @@ pub(crate) fn apply_runtime_spill(
                                 && *parameter == register
                             {
                                 *argument = register;
+                                continue;
+                            }
+                            if allow_same_slot_elision
+                                && !has_settlements
+                                && let SelectedValueTransport::Registers {
+                                    argument,
+                                    parameter,
+                                } = &mut binding.transport
+                                && let Some(&(_, _, new_arg, _)) = admitted
+                                    .assignment
+                                    .binding_rewrites
+                                    .iter()
+                                    .find(|&&(b, old_arg, _, param)| {
+                                        b == block_index
+                                            && old_arg == *argument
+                                            && param == *parameter
+                                    })
+                            {
+                                *argument = new_arg;
                                 continue;
                             }
                             if !matches!(
