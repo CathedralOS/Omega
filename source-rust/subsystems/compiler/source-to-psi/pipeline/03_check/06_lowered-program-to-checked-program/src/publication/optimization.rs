@@ -766,10 +766,35 @@ enum InvolutionDef {
     SwapBytes(ValueId),
 }
 
+fn is_int_zero(value: IntegerValue) -> bool {
+    matches!(value, IntegerValue::Unsigned(0) | IntegerValue::Signed(0))
+}
+
+fn is_int_one(value: IntegerValue) -> bool {
+    matches!(value, IntegerValue::Unsigned(1) | IntegerValue::Signed(1))
+}
+
+fn all_ones_value(scalar_type: ScalarType) -> Option<IntegerValue> {
+    let ty = scalar_type.as_integer()?;
+    if !ty.is_computational() || ty.bits().is_none() {
+        return None;
+    }
+    let value = match ty.sign() {
+        IntegerSign::Signed => IntegerValue::Signed(-1),
+        IntegerSign::Unsigned => ty.maximum_value()?,
+    };
+    ty.admits(value).then_some(value)
+}
+
+fn is_int_all_ones(scalar_type: ScalarType, value: IntegerValue) -> bool {
+    all_ones_value(scalar_type) == Some(value)
+}
+
 /// Forwards trivial same-type scalar copies (identity views with no proof check,
 /// involutions `!!b`, `~~x`, `swap_bytes(swap_bytes(x))`, bitwise idempotence
-/// `x & x` / `x | x`, and block parameters receiving the same machine parameter
-/// on every edge).
+/// `x & x` / `x | x`, pure integer constant identities such as `x +% 0`,
+/// `x *% 1`, `x & ~0`, `x | 0`, `x ^ 0`, `x <<% 0`, `x >>% 0`, and block
+/// parameters receiving the same machine parameter on every edge).
 fn propagate_copies(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
@@ -779,6 +804,7 @@ fn propagate_copies(
     let mut value_types: IdTable<ValueId, Option<QualifiedScalarType>> =
         tables.values.map(|_, _| None);
     let mut involutions: IdTable<ValueId, Option<InvolutionDef>> = tables.values.map(|_, _| None);
+    let mut int_consts: IdTable<ValueId, Option<IntegerValue>> = tables.values.map(|_, _| None);
     let mut machine_parameters = IdSet::default();
     for parameter in &machine.parameters {
         machine_parameters.insert(parameter.id);
@@ -796,6 +822,11 @@ fn propagate_copies(
             if let Some(result) = operation.result.scalar() {
                 if let Some(slot) = value_types.get_mut(result.id) {
                     *slot = Some(result.value_type());
+                }
+                if let OperationKind::IntegerConstant { value } = operation.kind
+                    && let Some(slot) = int_consts.get_mut(result.id)
+                {
+                    *slot = Some(value);
                 }
                 let def = match operation.kind {
                     OperationKind::BooleanNot { operand } => {
@@ -861,12 +892,127 @@ fn propagate_copies(
                     }
                 }
                 OperationKind::IntegerBitwiseAnd { left, right }
-                | OperationKind::IntegerBitwiseOr { left, right }
                     if result.qualifications == ScalarQualificationSetId::ZERO =>
                 {
                     let lhs = resolve_alias(left, &aliases);
                     let rhs = resolve_alias(right, &aliases);
-                    (lhs == rhs).then_some(lhs)
+                    if lhs == rhs
+                        || int_consts
+                            .get(rhs)
+                            .copied()
+                            .flatten()
+                            .is_some_and(|v| is_int_all_ones(result.scalar_type, v))
+                    {
+                        Some(lhs)
+                    } else if int_consts
+                        .get(lhs)
+                        .copied()
+                        .flatten()
+                        .is_some_and(|v| is_int_all_ones(result.scalar_type, v))
+                    {
+                        Some(rhs)
+                    } else {
+                        None
+                    }
+                }
+                OperationKind::IntegerBitwiseOr { left, right }
+                    if result.qualifications == ScalarQualificationSetId::ZERO =>
+                {
+                    let lhs = resolve_alias(left, &aliases);
+                    let rhs = resolve_alias(right, &aliases);
+                    if lhs == rhs
+                        || int_consts
+                            .get(rhs)
+                            .copied()
+                            .flatten()
+                            .is_some_and(is_int_zero)
+                    {
+                        Some(lhs)
+                    } else if int_consts
+                        .get(lhs)
+                        .copied()
+                        .flatten()
+                        .is_some_and(is_int_zero)
+                    {
+                        Some(rhs)
+                    } else {
+                        None
+                    }
+                }
+                OperationKind::IntegerBitwiseXor { left, right }
+                | OperationKind::WrappingIntegerAdd { left, right }
+                | OperationKind::SaturatingIntegerAdd { left, right }
+                    if result.qualifications == ScalarQualificationSetId::ZERO =>
+                {
+                    let lhs = resolve_alias(left, &aliases);
+                    let rhs = resolve_alias(right, &aliases);
+                    if int_consts
+                        .get(rhs)
+                        .copied()
+                        .flatten()
+                        .is_some_and(is_int_zero)
+                    {
+                        Some(lhs)
+                    } else if int_consts
+                        .get(lhs)
+                        .copied()
+                        .flatten()
+                        .is_some_and(is_int_zero)
+                    {
+                        Some(rhs)
+                    } else {
+                        None
+                    }
+                }
+                OperationKind::WrappingIntegerSubtract { left, right }
+                | OperationKind::SaturatingIntegerSubtract { left, right }
+                    if result.qualifications == ScalarQualificationSetId::ZERO =>
+                {
+                    let lhs = resolve_alias(left, &aliases);
+                    let rhs = resolve_alias(right, &aliases);
+                    int_consts
+                        .get(rhs)
+                        .copied()
+                        .flatten()
+                        .is_some_and(is_int_zero)
+                        .then_some(lhs)
+                }
+                OperationKind::WrappingIntegerMultiply { left, right }
+                | OperationKind::SaturatingIntegerMultiply { left, right }
+                    if result.qualifications == ScalarQualificationSetId::ZERO =>
+                {
+                    let lhs = resolve_alias(left, &aliases);
+                    let rhs = resolve_alias(right, &aliases);
+                    if int_consts
+                        .get(rhs)
+                        .copied()
+                        .flatten()
+                        .is_some_and(is_int_one)
+                    {
+                        Some(lhs)
+                    } else if int_consts
+                        .get(lhs)
+                        .copied()
+                        .flatten()
+                        .is_some_and(is_int_one)
+                    {
+                        Some(rhs)
+                    } else {
+                        None
+                    }
+                }
+                OperationKind::WrappingIntegerShiftLeft { value, count }
+                | OperationKind::WrappingIntegerShiftRight { value, count }
+                    if result.qualifications == ScalarQualificationSetId::ZERO =>
+                {
+                    let lhs = resolve_alias(value, &aliases);
+                    let rhs = resolve_alias(count, &aliases);
+                    int_consts
+                        .get(rhs)
+                        .copied()
+                        .flatten()
+                        .is_some_and(is_int_zero)
+                        .then_some(lhs)
                 }
                 _ => None,
             };
@@ -1120,7 +1266,9 @@ fn eliminate_dead_pure_scalars(
     }
 }
 
-/// Simplifies tautological self-comparisons and self-cancellations on pure,
+/// Simplifies tautological self-comparisons, self-cancellations, absorbing
+/// constants (`x & 0`, `x *% 0`, `x | ~0`), and negated total-order integer
+/// comparisons (`!(a < b) -> b <= a`, `!(a <= b) -> b < a`) on pure,
 /// check-free scalar ops while keeping value IDs intact.
 fn elide_proof_checks(
     machine: &mut TerminalMachine,
@@ -1128,6 +1276,34 @@ fn elide_proof_checks(
     scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) {
     let protected = protected_values(machine, tables, scalar_qualifications);
+    let mut int_consts: IdTable<ValueId, Option<IntegerValue>> = tables.values.map(|_, _| None);
+    let mut int_ord_defs: IdTable<ValueId, Option<(bool, ValueId, ValueId)>> =
+        tables.values.map(|_, _| None);
+    for block in &machine.blocks {
+        for operation in &block.operations {
+            let Some(result) = operation.result.scalar() else {
+                continue;
+            };
+            match operation.kind {
+                OperationKind::IntegerConstant { value } => {
+                    if let Some(slot) = int_consts.get_mut(result.id) {
+                        *slot = Some(value);
+                    }
+                }
+                OperationKind::IntegerLessThan { left, right } => {
+                    if let Some(slot) = int_ord_defs.get_mut(result.id) {
+                        *slot = Some((true, left, right));
+                    }
+                }
+                OperationKind::IntegerLessOrEqual { left, right } => {
+                    if let Some(slot) = int_ord_defs.get_mut(result.id) {
+                        *slot = Some((false, left, right));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     for block in &mut machine.blocks {
         for operation in &mut block.operations {
             let Some(result) = operation.result.scalar() else {
@@ -1149,11 +1325,47 @@ fn elide_proof_checks(
                 OperationKind::IntegerLessThan { left, right } if left == right => {
                     Some(OperationKind::BooleanConstant { value: false })
                 }
+                OperationKind::BooleanNot { operand } => {
+                    match int_ord_defs.get(operand).copied().flatten() {
+                        Some((true, left, right)) => Some(OperationKind::IntegerLessOrEqual {
+                            left: right,
+                            right: left,
+                        }),
+                        Some((false, left, right)) => Some(OperationKind::IntegerLessThan {
+                            left: right,
+                            right: left,
+                        }),
+                        None => None,
+                    }
+                }
                 OperationKind::WrappingIntegerSubtract { left, right }
                 | OperationKind::IntegerBitwiseXor { left, right }
                     if left == right =>
                 {
                     zero_constant(result.scalar_type)
+                }
+                OperationKind::IntegerBitwiseAnd { left, right }
+                | OperationKind::WrappingIntegerMultiply { left, right }
+                | OperationKind::SaturatingIntegerMultiply { left, right }
+                    if int_consts
+                        .get(left)
+                        .copied()
+                        .flatten()
+                        .is_some_and(is_int_zero)
+                        || int_consts
+                            .get(right)
+                            .copied()
+                            .flatten()
+                            .is_some_and(is_int_zero) =>
+                {
+                    zero_constant(result.scalar_type)
+                }
+                OperationKind::IntegerBitwiseOr { left, right } => {
+                    all_ones_value(result.scalar_type).and_then(|all_ones| {
+                        (int_consts.get(left).copied().flatten() == Some(all_ones)
+                            || int_consts.get(right).copied().flatten() == Some(all_ones))
+                        .then_some(OperationKind::IntegerConstant { value: all_ones })
+                    })
                 }
                 _ => None,
             };
