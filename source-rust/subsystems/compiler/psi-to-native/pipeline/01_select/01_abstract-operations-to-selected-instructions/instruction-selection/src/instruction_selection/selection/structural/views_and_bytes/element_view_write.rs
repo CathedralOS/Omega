@@ -1,4 +1,5 @@
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::add_scaled_stride;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::obligation_provenance;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
@@ -78,18 +79,41 @@ pub(crate) fn write(
             indices,
         )?
     };
-    let physical_index = scaled_element_index(
-        builder,
-        destination.place,
-        active_view,
-        stride,
-        index_register,
-        index,
-        length,
-        obligation,
-        accepted_fact,
-        row,
-    )?;
+    let address = if active_view.is_none() {
+        let prov = obligation_provenance(row, &[index, length], &[obligation]);
+        add_scaled_stride(
+            builder,
+            destination.place,
+            0,
+            pointer,
+            index_register,
+            u64::from(stride),
+            prov.clone(),
+            prov.clone(),
+            prov,
+        )?
+    } else {
+        let physical_index = scaled_element_index(
+            builder,
+            destination.place,
+            active_view,
+            stride,
+            index_register,
+            index,
+            length,
+            obligation,
+            accepted_fact,
+            row,
+        )?;
+        let address = transport_register(builder, destination.place, 0)?;
+        builder.emit_byte_view_address(
+            pointer,
+            physical_index,
+            address,
+            obligation_provenance(row, &[index, length], &[obligation]),
+        )?;
+        address
+    };
     memory(
         builder,
         row,
@@ -102,13 +126,6 @@ pub(crate) fn write(
             obligation,
             accepted_fact,
         },
-    )?;
-    let address = transport_register(builder, destination.place, 0)?;
-    builder.emit_byte_view_address(
-        pointer,
-        physical_index,
-        address,
-        obligation_provenance(row, &[index, length], &[obligation]),
     )?;
     builder.emit_store(
         byte_offset,

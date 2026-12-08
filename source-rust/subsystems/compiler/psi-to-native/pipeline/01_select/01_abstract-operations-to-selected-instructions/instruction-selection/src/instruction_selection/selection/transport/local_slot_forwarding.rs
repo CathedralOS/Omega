@@ -323,6 +323,7 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                     }
                 }
                 SelectedInstructionKind::ByteViewAddress
+                | SelectedInstructionKind::AddShiftedLeftI64 { .. }
                     if inst.operands.len() == 3
                         && inst.operands[0].access == RegisterOperandAccess::Use
                         && inst.operands[2].access == RegisterOperandAccess::Def

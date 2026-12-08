@@ -501,20 +501,12 @@ fn establish_in_fragments(
                 let masked = if width == 8 {
                     gpr
                 } else {
-                    let mask_bits = super::super::fragmented_scalar::mask(u64::from(width) * 8)?;
-                    let mask = super::super::fragmented_scalar::constant(
+                    super::super::fragmented_scalar::mask_low_bits(
                         builder,
                         row,
                         result.place,
-                        mask_bits,
-                    )?;
-                    super::super::fragmented_scalar::binary(
-                        builder,
-                        row,
-                        result.place,
-                        selected_instructions::SelectedInstructionKind::BitwiseAndI64,
                         gpr,
-                        mask,
+                        u64::from(width) * 8,
                     )?
                 };
                 let positioned = if rel_offset == 0 {

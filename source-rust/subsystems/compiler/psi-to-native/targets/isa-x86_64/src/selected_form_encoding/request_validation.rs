@@ -102,6 +102,7 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         Kind::SignExtendI32 => (Family::SignExtendI32, 2, 0),
         Kind::ZeroExtendU32 => (Family::ZeroExtendU32, 2, 0),
         Kind::ByteViewAddress => (Family::ByteViewAddress, 3, 0),
+        Kind::AddShiftedLeftI64 { .. } => (Family::AddShiftedLeftI64, 3, 0),
         Kind::ExactAddI64 { .. } => (Family::ExactAddI64, 3, 0),
         Kind::WrappingAddI64 => (Family::WrappingAddI64, 3, 0),
         Kind::BitwiseAndI64 => (Family::BitwiseAndI64, 3, 0),

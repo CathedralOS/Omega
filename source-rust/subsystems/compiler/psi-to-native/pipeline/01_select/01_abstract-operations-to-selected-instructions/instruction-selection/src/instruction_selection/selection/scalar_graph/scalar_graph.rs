@@ -1275,6 +1275,7 @@ pub(crate) struct BlockAddressTable {
     block: Option<SelectedBlockId>,
     scaled_indices: Vec<(VirtualRegisterId, u64, VirtualRegisterId)>,
     indexed_addresses: Vec<(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId)>,
+    scaled_addresses: Vec<(VirtualRegisterId, VirtualRegisterId, u64, VirtualRegisterId)>,
     offset_addresses: Vec<(VirtualRegisterId, u32, VirtualRegisterId)>,
 }
 
@@ -1283,6 +1284,7 @@ impl BlockAddressTable {
         self.block = None;
         self.scaled_indices.clear();
         self.indexed_addresses.clear();
+        self.scaled_addresses.clear();
         self.offset_addresses.clear();
     }
 
@@ -1604,6 +1606,29 @@ impl Builder<'_> {
         )
     }
 
+    pub(crate) fn max_add_shifted_left(&self) -> u8 {
+        match self.environment.target().architecture {
+            target::Architecture::Aarch64 => 63,
+            target::Architecture::X86_64 => 3,
+        }
+    }
+
+    pub(crate) fn emit_add_shifted_left_i64(
+        &mut self,
+        base: VirtualRegisterId,
+        index: VirtualRegisterId,
+        shift: u8,
+        destination: VirtualRegisterId,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        self.emit(
+            SelectedInstructionKind::AddShiftedLeftI64 { shift },
+            self.constraints.keys.add_i64,
+            &[base, index, destination],
+            provenance,
+        )
+    }
+
     pub(crate) fn emit_store64(
         &mut self,
         slot: FrameStorageSlotId,
@@ -1703,6 +1728,39 @@ impl Builder<'_> {
             self.available_addresses
                 .indexed_addresses
                 .push((base, scaled, joined));
+        }
+    }
+
+    pub(crate) fn lookup_scaled_address(
+        &mut self,
+        base: VirtualRegisterId,
+        index: VirtualRegisterId,
+        stride: u64,
+    ) -> Option<VirtualRegisterId> {
+        let block = self.open_block.map(|b| b.id);
+        self.available_addresses.sync_block(block);
+        self.available_addresses
+            .scaled_addresses
+            .iter()
+            .find(|(existing_base, existing_index, existing_stride, _)| {
+                *existing_base == base && *existing_index == index && *existing_stride == stride
+            })
+            .map(|(_, _, _, joined)| *joined)
+    }
+
+    pub(crate) fn record_scaled_address(
+        &mut self,
+        base: VirtualRegisterId,
+        index: VirtualRegisterId,
+        stride: u64,
+        joined: VirtualRegisterId,
+    ) {
+        let block = self.open_block.map(|b| b.id);
+        if block.is_some() {
+            self.available_addresses.sync_block(block);
+            self.available_addresses
+                .scaled_addresses
+                .push((base, index, stride, joined));
         }
     }
 

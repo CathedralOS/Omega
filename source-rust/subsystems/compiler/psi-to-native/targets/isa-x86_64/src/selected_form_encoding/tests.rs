@@ -1611,3 +1611,59 @@ fn conditional_branch_zero_encodes_je_near_and_short_forms() {
     // Negative: `jne rel8` bytes must not validate as `ConditionalBranchZero`.
     assert!(validate_x86_64_selected_short_zero_branch_form(p, k, 16, &[0x75, 0x10]).is_err());
 }
+
+#[test]
+fn add_shifted_left_i64_encodes_scaled_lea_and_rejects_out_of_range() {
+    let p = phys();
+    let k = Key {
+        family: Family::AddShiftedLeftI64,
+        variant: 0,
+    };
+
+    let scale2 = encode_x86_64_selected_form(
+        p,
+        Kind::AddShiftedLeftI64 { shift: 1 },
+        k,
+        &views(p, &["rdi", "rsi", "rax"]),
+    )
+    .unwrap();
+    assert_eq!(scale2.bytes(), &[0x48, 0x8d, 0x04, 0x77]);
+
+    let scale8_rbp = encode_x86_64_selected_form(
+        p,
+        Kind::AddShiftedLeftI64 { shift: 3 },
+        k,
+        &views(p, &["rbp", "r12", "r8"]),
+    )
+    .unwrap();
+    assert_eq!(scale8_rbp.bytes(), &[0x4e, 0x8d, 0x44, 0xe5, 0x00]);
+
+    // Negative: shifts outside 1..=3 and `rsp` as the scaled index must reject.
+    assert!(
+        encode_x86_64_selected_form(
+            p,
+            Kind::AddShiftedLeftI64 { shift: 0 },
+            k,
+            &views(p, &["rdi", "rsi", "rax"]),
+        )
+        .is_err()
+    );
+    assert!(
+        encode_x86_64_selected_form(
+            p,
+            Kind::AddShiftedLeftI64 { shift: 4 },
+            k,
+            &views(p, &["rdi", "rsi", "rax"]),
+        )
+        .is_err()
+    );
+    assert!(
+        encode_x86_64_selected_form(
+            p,
+            Kind::AddShiftedLeftI64 { shift: 1 },
+            k,
+            &views(p, &["rdi", "rsp", "rax"]),
+        )
+        .is_err()
+    );
+}

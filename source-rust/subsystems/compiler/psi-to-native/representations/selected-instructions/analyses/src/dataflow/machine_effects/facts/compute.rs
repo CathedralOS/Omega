@@ -472,6 +472,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::HostedReadByte { .. } => MachineSemanticKind::HostedReadByte,
         SelectedInstructionKind::ByteViewAddress => MachineSemanticKind::ByteViewAddress,
+        SelectedInstructionKind::AddShiftedLeftI64 { .. } => MachineSemanticKind::AddShiftedLeftI64,
         SelectedInstructionKind::HostedExitProcessI32 => MachineSemanticKind::HostedExitProcessI32,
         SelectedInstructionKind::ExactAddI64 { .. } => MachineSemanticKind::ExactAddI64,
         SelectedInstructionKind::WrappingAddI64 => MachineSemanticKind::WrappingAddI64,

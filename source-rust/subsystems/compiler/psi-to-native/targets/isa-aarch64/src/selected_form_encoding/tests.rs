@@ -98,6 +98,8 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         (Kind::CompareI64Immediate { immediate: IntegerValue::Unsigned(42) }, Fam::CompareI64Immediate, &["x3"], &[0xf100_a87f], true),
         (Kind::CompareI64, Fam::CompareI64, &["x1", "x2"], &[0xeb02_003f], true),
         (Kind::ByteViewAddress, Fam::ByteViewAddress, &["x1", "x2", "x3"], &[0x8b02_0023], false),
+        (Kind::AddShiftedLeftI64 { shift: 1 }, Fam::AddShiftedLeftI64, &["x1", "x2", "x3"], &[0x8b02_0423], false),
+        (Kind::AddShiftedLeftI64 { shift: 4 }, Fam::AddShiftedLeftI64, &["x1", "x2", "x3"], &[0x8b02_1023], false),
         (Kind::WrappingAddI64, Fam::WrappingAddI64, &["x1", "x2", "x3"], &[0x8b02_0023], false),
         (Kind::WrappingSubtractI64, Fam::WrappingSubtractI64, &["x1", "x2", "x3"], &[0xcb02_0023], false),
         (Kind::WrappingMultiplyI64, Fam::WrappingMultiplyI64, &["x1", "x2", "x3"], &[0x9b02_7c23], false),

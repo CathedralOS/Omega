@@ -336,15 +336,12 @@ fn read_from_fragments(
     let bits = if shape.byte_size == 8 || shift_bytes + shape.byte_size == 8 {
         shifted
     } else {
-        let mask_bits = super::super::fragmented_scalar::mask(u64::from(shape.byte_size) * 8)?;
-        let mask = super::super::fragmented_scalar::constant(builder, row, place, mask_bits)?;
-        super::super::fragmented_scalar::binary(
+        super::super::fragmented_scalar::mask_low_bits(
             builder,
             row,
             place,
-            SelectedInstructionKind::BitwiseAndI64,
             shifted,
-            mask,
+            u64::from(shape.byte_size) * 8,
         )?
     };
     if needs_storage_load_normalization(definition.scalar_type) {

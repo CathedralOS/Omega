@@ -261,6 +261,13 @@ pub(crate) fn execute_with_frame(
             SelectedInstructionKind::BitwiseAndI64Mask { width } => {
                 (1, value(0) & ((1u64 << u32::from(width)) - 1))
             }
+            SelectedInstructionKind::ZeroExtendU8 => (1, value(0) & 0xff),
+            SelectedInstructionKind::ZeroExtendU16 => (1, value(0) & 0xffff),
+            SelectedInstructionKind::ZeroExtendU32 => (1, value(0) & 0xffff_ffff),
+            SelectedInstructionKind::AddShiftedLeftI64 { shift } => (
+                2,
+                value(0).wrapping_add(value(1).wrapping_shl(u32::from(shift))),
+            ),
             SelectedInstructionKind::Store {
                 byte_offset,
                 byte_size,

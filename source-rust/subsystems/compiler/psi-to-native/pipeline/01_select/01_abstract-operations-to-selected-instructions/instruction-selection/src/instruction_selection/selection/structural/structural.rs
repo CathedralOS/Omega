@@ -188,26 +188,25 @@ pub(crate) fn scale_by_stride(
     if stride == 1 {
         return Ok(index_register);
     }
-    if scale_provenance.as_data().work.is_empty()
-        && materialize_provenance.as_data().work.is_empty()
-        && let Some(cached) = builder.lookup_scaled_index(index_register, stride)
-    {
-        return Ok(cached);
+    let pure = scale_provenance.as_data().work.is_empty()
+        && materialize_provenance.as_data().work.is_empty();
+    if pure && let Some(existing) = builder.lookup_scaled_index(index_register, stride) {
+        return Ok(existing);
+    }
+    let shift_b = stride.trailing_zeros() as u8;
+    let odd = stride >> shift_b;
+    if odd == 1 && (1..=63).contains(&shift_b) {
+        let scaled = transport_register(builder, place, byte_offset)?;
+        builder.emit(
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: shift_b },
+            builder.constraints.keys.copy_i64,
+            &[index_register, scaled],
+            scale_provenance,
+        )?;
+        builder.record_scaled_index(index_register, stride, scaled);
+        return Ok(scaled);
     }
     let scaled = transport_register(builder, place, byte_offset)?;
-    if stride.is_power_of_two() {
-        let shift = stride.trailing_zeros() as u8;
-        if (1..=63).contains(&shift) {
-            builder.emit(
-                SelectedInstructionKind::ShiftLeftI64Immediate { shift },
-                builder.constraints.keys.copy_i64,
-                &[index_register, scaled],
-                scale_provenance,
-            )?;
-            builder.record_scaled_index(index_register, stride, scaled);
-            return Ok(scaled);
-        }
-    }
     let stride_register = transport_register(builder, place, byte_offset)?;
     builder.emit_materialize_i64(
         IntegerValue::Unsigned(u128::from(stride)),
@@ -222,6 +221,61 @@ pub(crate) fn scale_by_stride(
     )?;
     builder.record_scaled_index(index_register, stride, scaled);
     Ok(scaled)
+}
+
+/// Compute `base + index_register * stride`, folding power-of-two shifts
+/// directly into a single `AddShiftedLeftI64` instruction when supported by
+/// the target ISA.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_scaled_stride(
+    builder: &mut Builder<'_>,
+    place: PlaceId,
+    byte_offset: u32,
+    base: VirtualRegisterId,
+    index_register: VirtualRegisterId,
+    stride: u64,
+    materialize_provenance: SelectedInstructionProvenance,
+    scale_provenance: SelectedInstructionProvenance,
+    join_provenance: SelectedInstructionProvenance,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let pure = materialize_provenance.as_data().work.is_empty()
+        && scale_provenance.as_data().work.is_empty()
+        && join_provenance.as_data().work.is_empty();
+    if pure && let Some(existing) = builder.lookup_scaled_address(base, index_register, stride) {
+        return Ok(existing);
+    }
+    let max_shift = builder.max_add_shifted_left();
+    let shift_b = stride.trailing_zeros() as u8;
+    let odd = stride >> shift_b;
+    if odd == 1 && (1..=max_shift).contains(&shift_b) {
+        let joined = transport_register(builder, place, byte_offset)?;
+        builder.emit_add_shifted_left_i64(
+            base,
+            index_register,
+            shift_b,
+            joined,
+            join_provenance,
+        )?;
+        builder.record_scaled_address(base, index_register, stride, joined);
+        return Ok(joined);
+    }
+    let scaled = scale_by_stride(
+        builder,
+        place,
+        byte_offset,
+        index_register,
+        stride,
+        materialize_provenance,
+        scale_provenance,
+    )?;
+    if pure && let Some(existing) = builder.lookup_indexed_address(base, scaled) {
+        return Ok(existing);
+    }
+    let joined = transport_register(builder, place, byte_offset)?;
+    builder.emit_byte_view_address(base, scaled, joined, join_provenance)?;
+    builder.record_indexed_address(base, scaled, joined);
+    builder.record_scaled_address(base, index_register, stride, joined);
+    Ok(joined)
 }
 
 pub(crate) fn scaled_element_index(
