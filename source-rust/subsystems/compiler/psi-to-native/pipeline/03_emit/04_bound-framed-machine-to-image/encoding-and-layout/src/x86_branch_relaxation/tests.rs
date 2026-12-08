@@ -52,6 +52,10 @@ fn selected_alternative(
             MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual,
             variant,
         ),
+        ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
+        | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
+            unreachable!("AArch64-only branch predicate")
+        }
     }
 }
 
@@ -101,6 +105,10 @@ fn encode_lane(
                 alternative,
                 displacement,
             )
+        }
+        ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
+        | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
+            unreachable!("AArch64-only branch predicate")
         }
     }
 }

@@ -556,6 +556,10 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
                         padding + 1,
                     )
                 }
+                FunctionFragmentConditionalBranchPredicate::BranchIfNonZeroI64V1
+                | FunctionFragmentConditionalBranchPredicate::BranchIfZeroI64V1 => {
+                    unreachable!("AArch64-only branch predicate")
+                }
             }
             .unwrap();
             let function = &mut source.functions[0];

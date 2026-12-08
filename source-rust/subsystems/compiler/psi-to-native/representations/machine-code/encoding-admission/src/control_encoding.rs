@@ -132,32 +132,64 @@ pub(crate) fn validate(
                         0
                     )
                 } else {
-                    let family = match kind {
-                        Kind::ConditionalBranchNonZero => Family::ConditionalBranchNonZero,
-                        Kind::ConditionalBranchZero => Family::ConditionalBranchZero,
-                        Kind::ConditionalBranchU64LessThan => Family::ConditionalBranchU64LessThan,
-                        Kind::ConditionalBranchI64LessThan => Family::ConditionalBranchI64LessThan,
-                        Kind::ConditionalBranchU64GreaterOrEqual => {
-                            Family::ConditionalBranchU64GreaterOrEqual
+                    let decoded = match kind {
+                        Kind::BranchIfNonZeroI64 | Kind::BranchIfZeroI64 => {
+                            let [source] = &*machine.operands else {
+                                return Err(Error::ArtifactMismatch);
+                            };
+                            let family = if kind == Kind::BranchIfZeroI64 {
+                                Family::BranchIfZeroI64
+                            } else {
+                                Family::BranchIfNonZeroI64
+                            };
+                            isa_aarch64::validate_aarch64_selected_branch_if_zero_form(
+                                physical,
+                                key,
+                                family,
+                                if form == 1 {
+                                    isa_aarch64::Aarch64ConditionalBranchForm::WidenedPairV1
+                                } else {
+                                    isa_aarch64::Aarch64ConditionalBranchForm::CanonicalWordV1
+                                },
+                                source.view,
+                                if form == 1 { 4 } else { 0 },
+                                &row.bytes,
+                            )
+                            .map_err(Error::Aarch64)?
                         }
-                        Kind::ConditionalBranchI64GreaterOrEqual => {
-                            Family::ConditionalBranchI64GreaterOrEqual
+                        _ => {
+                            let family = match kind {
+                                Kind::ConditionalBranchNonZero => Family::ConditionalBranchNonZero,
+                                Kind::ConditionalBranchZero => Family::ConditionalBranchZero,
+                                Kind::ConditionalBranchU64LessThan => {
+                                    Family::ConditionalBranchU64LessThan
+                                }
+                                Kind::ConditionalBranchI64LessThan => {
+                                    Family::ConditionalBranchI64LessThan
+                                }
+                                Kind::ConditionalBranchU64GreaterOrEqual => {
+                                    Family::ConditionalBranchU64GreaterOrEqual
+                                }
+                                Kind::ConditionalBranchI64GreaterOrEqual => {
+                                    Family::ConditionalBranchI64GreaterOrEqual
+                                }
+                                _ => return Err(Error::ArtifactMismatch),
+                            };
+                            isa_aarch64::validate_aarch64_selected_conditional_branch_form(
+                                physical,
+                                key,
+                                family,
+                                if form == 1 {
+                                    isa_aarch64::Aarch64ConditionalBranchForm::WidenedPairV1
+                                } else {
+                                    isa_aarch64::Aarch64ConditionalBranchForm::CanonicalWordV1
+                                },
+                                if form == 1 { 4 } else { 0 },
+                                &row.bytes,
+                            )
+                            .map_err(Error::Aarch64)?
                         }
-                        _ => return Err(Error::ArtifactMismatch),
                     };
-                    let decoded = isa_aarch64::validate_aarch64_selected_conditional_branch_form(
-                        physical,
-                        key,
-                        family,
-                        if form == 1 {
-                            isa_aarch64::Aarch64ConditionalBranchForm::WidenedPairV1
-                        } else {
-                            isa_aarch64::Aarch64ConditionalBranchForm::CanonicalWordV1
-                        },
-                        if form == 1 { 4 } else { 0 },
-                        &row.bytes,
-                    )
-                    .map_err(Error::Aarch64)?;
                     if form == 1 {
                         alternative!(decoded, key, Field::Aarch64Branch26, 4, 4)
                     } else {

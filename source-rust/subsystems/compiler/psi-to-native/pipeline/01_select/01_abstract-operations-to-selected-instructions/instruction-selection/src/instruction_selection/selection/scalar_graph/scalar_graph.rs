@@ -1226,6 +1226,11 @@ pub(crate) fn select_function(
     crate::instruction_selection::selection::jump_contraction::forward_entry_fixed_views(
         &mut selected,
     );
+    crate::instruction_selection::selection::jump_contraction::fuse_compare_zero_branches(
+        &mut selected,
+        constraints,
+        catalog,
+    )?;
     if !selected.ids_are_positions() {
         return Err(SelectedInstructionError::custody_because(
             "selected block or virtual register ID differs from its position",

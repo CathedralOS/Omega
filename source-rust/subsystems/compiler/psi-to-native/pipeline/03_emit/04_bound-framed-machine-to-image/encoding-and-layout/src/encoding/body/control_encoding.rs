@@ -44,6 +44,8 @@ pub(crate) fn encode(
         Kind::Jump => Family::Jump,
         Kind::ConditionalBranchNonZero => Family::ConditionalBranchNonZero,
         Kind::ConditionalBranchZero => Family::ConditionalBranchZero,
+        Kind::BranchIfNonZeroI64 => Family::BranchIfNonZeroI64,
+        Kind::BranchIfZeroI64 => Family::BranchIfZeroI64,
         Kind::ConditionalBranchU64LessThan => Family::ConditionalBranchU64LessThan,
         Kind::ConditionalBranchI64LessThan => Family::ConditionalBranchI64LessThan,
         Kind::ConditionalBranchU64GreaterOrEqual => Family::ConditionalBranchU64GreaterOrEqual,
@@ -55,6 +57,9 @@ pub(crate) fn encode(
     }
     let result = match target.architecture {
         Architecture::X86_64 => {
+            if matches!(kind, Kind::BranchIfNonZeroI64 | Kind::BranchIfZeroI64) {
+                return Err(Error::ArtifactMismatch);
+            }
             let encode = |key: MachineAlternativeKey, short: bool| {
                 match kind {
                     Kind::Jump => isa_x86_64::encode_x86_64_selected_jump_form(physical, key, 0),
@@ -144,6 +149,33 @@ pub(crate) fn encode(
                         0
                     ),
                     widened: None,
+                    shortened: None,
+                }
+            } else if matches!(kind, Kind::BranchIfNonZeroI64 | Kind::BranchIfZeroI64) {
+                let [source] = &*machine.operands else {
+                    return Err(Error::ArtifactMismatch);
+                };
+                let baseline = isa_aarch64::encode_aarch64_selected_branch_if_zero_form(
+                    physical,
+                    key,
+                    family,
+                    isa_aarch64::Aarch64ConditionalBranchForm::CanonicalWordV1,
+                    source.view,
+                    0,
+                )
+                .map_err(Error::Aarch64)?;
+                let widened = isa_aarch64::encode_aarch64_selected_branch_if_zero_form(
+                    physical,
+                    key,
+                    family,
+                    isa_aarch64::Aarch64ConditionalBranchForm::WidenedPairV1,
+                    source.view,
+                    4,
+                )
+                .map_err(Error::Aarch64)?;
+                EncodedControlAlternatives {
+                    baseline: alternative!(baseline, key, Field::Aarch64Conditional19, 0, 0),
+                    widened: Some(alternative!(widened, key, Field::Aarch64Branch26, 4, 4)),
                     shortened: None,
                 }
             } else {

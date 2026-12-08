@@ -320,6 +320,8 @@ pub fn validate_row(
         }
         SelectedInstructionKind::ConditionalBranchNonZero
         | SelectedInstructionKind::ConditionalBranchZero
+        | SelectedInstructionKind::BranchIfNonZeroI64
+        | SelectedInstructionKind::BranchIfZeroI64
         | SelectedInstructionKind::ConditionalBranchU64LessThan
         | SelectedInstructionKind::ConditionalBranchI64LessThan
         | SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual

@@ -544,6 +544,10 @@ mod tests {
                     SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual,
                     MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual,
                 ),
+                ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
+                | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
+                    unreachable!("AArch64-only branch predicate")
+                }
             };
             let instruction = instruction(0, kind);
             let terminator = match predicate {
@@ -589,6 +593,10 @@ mod tests {
                         when_less: successor(1),
                     }
                 }
+                ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
+                | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
+                    unreachable!("AArch64-only branch predicate")
+                }
             };
             let block = block(0, terminator);
             let near_key = MachineAlternativeKey { family, variant: 0 };
@@ -627,6 +635,10 @@ mod tests {
                         physical, near_key, 1,
                     )
                 }
+                ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
+                | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
+                    unreachable!("AArch64-only branch predicate")
+                }
             }
             .unwrap();
             let short = match predicate {
@@ -659,6 +671,10 @@ mod tests {
                     isa_x86_64::encode_x86_64_selected_i64_greater_or_equal_branch_form(
                         physical, short_key, 1,
                     )
+                }
+                ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
+                | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
+                    unreachable!("AArch64-only branch predicate")
                 }
             }
             .unwrap();

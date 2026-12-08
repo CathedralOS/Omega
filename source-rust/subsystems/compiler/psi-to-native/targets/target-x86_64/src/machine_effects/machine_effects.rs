@@ -758,6 +758,8 @@ fn encoded_effects(
         | Semantic::MaterializeScalarFloatImmediate
         | Semantic::ScalarFloatCompareFlags
         | Semantic::SelectI64
+        | Semantic::BranchIfNonZeroI64
+        | Semantic::BranchIfZeroI64
         | memory::declared_semantics!() => {
             return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
@@ -1044,6 +1046,8 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::MaterializeScalarFloatImmediate
         | Semantic::ScalarFloatCompareFlags
         | Semantic::SelectI64
+        | Semantic::BranchIfNonZeroI64
+        | Semantic::BranchIfZeroI64
         | memory::declared_semantics!() => {
             unreachable!("semantics with a dedicated declaration have no generic size")
         }

@@ -23,7 +23,7 @@ fn selected_branch_rules(
     environment: &crate::ValidatedTargetRegisterEnvironment,
 ) -> Vec<(RegisterConstraintKey, MachineSemanticKind)> {
     let keys = environment.selected_keys();
-    [
+    let mut rules: Vec<_> = [
         MachineSemanticKind::ConditionalBranchNonZero,
         MachineSemanticKind::ConditionalBranchZero,
         MachineSemanticKind::ConditionalBranchU64LessThan,
@@ -34,11 +34,18 @@ fn selected_branch_rules(
     .into_iter()
     .map(|semantic| (keys.conditional_branch, semantic))
     .chain(std::iter::once((keys.jump, MachineSemanticKind::Jump)))
-    .collect()
+    .collect();
+    if let Some(branch_if_zero) = keys.branch_if_zero {
+        rules.push((branch_if_zero, MachineSemanticKind::BranchIfNonZeroI64));
+        rules.push((branch_if_zero, MachineSemanticKind::BranchIfZeroI64));
+    }
+    rules
 }
 
 struct BranchContract {
     conditional: bool,
+    reads_flags: bool,
+    operand_reads: &'static [u16],
     control: MachineEncodedControlEffect,
 }
 
@@ -52,10 +59,20 @@ fn branch_contract(semantic: MachineSemanticKind) -> BranchContract {
         | ConditionalBranchU64GreaterOrEqual
         | ConditionalBranchI64GreaterOrEqual => BranchContract {
             conditional: true,
+            reads_flags: true,
+            operand_reads: &[],
+            control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
+        },
+        BranchIfNonZeroI64 | BranchIfZeroI64 => BranchContract {
+            conditional: true,
+            reads_flags: false,
+            operand_reads: &[0],
             control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
         },
         Jump => BranchContract {
             conditional: false,
+            reads_flags: false,
+            operand_reads: &[],
             control: MachineEncodedControlEffect::UnconditionalRelativeBranchV1,
         },
         other => panic!("{other:?} is not a selected branch rule"),
@@ -85,6 +102,8 @@ fn expected_size(
         Architecture::Aarch64 => match semantic {
             ConditionalBranchNonZero
             | ConditionalBranchZero
+            | BranchIfNonZeroI64
+            | BranchIfZeroI64
             | ConditionalBranchU64LessThan
             | ConditionalBranchI64LessThan
             | ConditionalBranchU64GreaterOrEqual
@@ -104,9 +123,10 @@ fn every_selected_branch_rule_binds_the_declared_abi_control_contract() {
         let environment = baseline_target_register_environment(case.target).unwrap();
         let (model, convention, catalog, keys) = abi_case_context(&environment, case);
         let branch_rules = selected_branch_rules(&environment);
+        let expected_count = if keys.branch_if_zero.is_some() { 9 } else { 7 };
         assert_eq!(
             branch_rules.len(),
-            7,
+            expected_count,
             "{} selects an unexpected branch roster",
             case.convention
         );
@@ -116,6 +136,8 @@ fn every_selected_branch_rule_binds_the_declared_abi_control_contract() {
                 declaration.semantic,
                 MachineSemanticKind::ConditionalBranchNonZero
                     | MachineSemanticKind::ConditionalBranchZero
+                    | MachineSemanticKind::BranchIfNonZeroI64
+                    | MachineSemanticKind::BranchIfZeroI64
                     | MachineSemanticKind::ConditionalBranchU64LessThan
                     | MachineSemanticKind::ConditionalBranchI64LessThan
                     | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
@@ -183,10 +205,10 @@ fn every_selected_branch_rule_binds_the_declared_abi_control_contract() {
             assert_eq!(declaration.memory, MachineMemoryEffect::NoneV1, "{key:?}");
             assert_eq!(declaration.trap, MachineTrapBehavior::NeverV1, "{key:?}");
 
-            assert!(row.operands.is_empty(), "{key:?}");
+            assert_eq!(row.operands.len(), contract.operand_reads.len(), "{key:?}");
             assert_eq!(
                 row.implicit_uses,
-                if contract.conditional {
+                if contract.reads_flags {
                     flags
                         .units
                         .iter()
@@ -217,7 +239,11 @@ fn every_selected_branch_rule_binds_the_declared_abi_control_contract() {
                 "{key:?}"
             );
             let encoded = &alternative.encoded;
-            assert!(encoded.external_operand_reads.is_empty(), "{key:?}");
+            assert_eq!(
+                encoded.external_operand_reads.as_slice(),
+                contract.operand_reads,
+                "{key:?}"
+            );
             assert!(encoded.external_operand_writes.is_empty(), "{key:?}");
             assert_eq!(encoded.implicit_unit_uses, row.implicit_uses, "{key:?}");
             assert_eq!(encoded.implicit_unit_defs, row.implicit_defs, "{key:?}");
@@ -317,7 +343,7 @@ fn every_selected_branch_rule_rejects_encoded_control_forgery_on_every_target() 
             let mut corrupted = catalog.clone();
             encoded_mut(&mut corrupted, key, semantic, 0)
                 .external_operand_reads
-                .push(0);
+                .push(1);
             reject_encoded!(corrupted, "{key:?} forged operand read must reject");
             let mut corrupted = catalog.clone();
             encoded_mut(&mut corrupted, key, semantic, 0)
@@ -325,7 +351,7 @@ fn every_selected_branch_rule_rejects_encoded_control_forgery_on_every_target() 
                 .push(0);
             reject_encoded!(corrupted, "{key:?} forged operand write must reject");
 
-            if contract.conditional {
+            if contract.reads_flags {
                 let mut corrupted = catalog.clone();
                 encoded_mut(&mut corrupted, key, semantic, 0)
                     .implicit_unit_uses

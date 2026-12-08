@@ -117,6 +117,96 @@ pub fn validate_aarch64_selected_conditional_branch_form(
     Ok(expected)
 }
 
+pub fn encode_aarch64_selected_branch_if_zero_form(
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
+    family: Fam,
+    form: Aarch64ConditionalBranchForm,
+    source: RegisterViewId,
+    byte_displacement_from_instruction: i64,
+) -> Result<Encoded, Error> {
+    if physical.identity() != crate::canonical_aarch64_physical_register_model_identity() {
+        return Err(Error::NonCanonicalPhysicalModel);
+    }
+    if alternative != (MachineAlternativeKey { family, variant: 0 }) {
+        return Err(Error::AlternativeMismatch);
+    }
+    let branch_on_zero = match family {
+        Fam::BranchIfZeroI64 => true,
+        Fam::BranchIfNonZeroI64 => false,
+        _ => return Err(Error::AlternativeMismatch),
+    };
+    let reg = resolve_registers(physical, &[source])?[0];
+    let bytes = match form {
+        Aarch64ConditionalBranchForm::CanonicalWordV1 => {
+            let words = imm19_words(byte_displacement_from_instruction)?;
+            let word = if branch_on_zero {
+                enc::cbz(reg, words)
+            } else {
+                enc::cbnz(reg, words)
+            };
+            word.to_le_bytes().to_vec()
+        }
+        Aarch64ConditionalBranchForm::WidenedPairV1 => {
+            let skip = if branch_on_zero {
+                enc::cbnz(reg, 2)
+            } else {
+                enc::cbz(reg, 2)
+            };
+            let words = [
+                skip,
+                enc::b(widened_imm26_words(byte_displacement_from_instruction)?),
+            ];
+            enc::to_bytes(&words)
+        }
+    };
+    let pc = aarch64_physical_register_model_ref()
+        .view_named("pc")
+        .unwrap()
+        .units
+        .clone();
+    Ok(Encoded {
+        bytes,
+        footprint: Footprint {
+            register_reads: vec![source],
+            register_writes: vec![],
+            writes_nzcv: false,
+            encoded: MachineEncodedEffects {
+                external_operand_reads: vec![0],
+                external_operand_writes: vec![],
+                implicit_unit_uses: pc.clone(),
+                implicit_unit_defs: pc,
+                implicit_unit_clobbers: vec![],
+                memory: MachineEncodedMemoryEffect::NoneV1,
+                stack: MachineEncodedStackEffect::UnchangedV1,
+                trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+                control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
+            },
+        },
+    })
+}
+
+pub fn validate_aarch64_selected_branch_if_zero_form(
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
+    family: Fam,
+    form: Aarch64ConditionalBranchForm,
+    source: RegisterViewId,
+    byte_displacement_from_instruction: i64,
+    bytes: &[u8],
+) -> Result<Encoded, Error> {
+    let expected = encode_aarch64_selected_branch_if_zero_form(
+        physical,
+        alternative,
+        family,
+        form,
+        source,
+        byte_displacement_from_instruction,
+    )?;
+    enc::check_bytes(bytes, &expected.bytes)?;
+    Ok(expected)
+}
+
 pub fn encode_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form(
     physical: &ValidatedPhysicalRegisterModel,
     source: RegisterViewId,

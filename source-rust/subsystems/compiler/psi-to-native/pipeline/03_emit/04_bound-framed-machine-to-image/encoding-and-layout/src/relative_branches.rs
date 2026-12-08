@@ -21,8 +21,8 @@ pub(super) struct FrameBranchOrigin {
     pub(super) elided: bool,
 }
 
-pub use placed_body::{CheckedBranchSpan, CheckedFunctionBranches, RelativeBranchError};
 use placed_body::issuer::PLACER;
+pub use placed_body::{CheckedBranchSpan, CheckedFunctionBranches, RelativeBranchError};
 
 /// Read each placed branch using the instruction form and target block that belong to it.
 pub(super) fn validate_published_relative_branches(
@@ -178,6 +178,12 @@ const fn conditional_branch_family(
         }
         FunctionFragmentConditionalBranchPredicate::ZeroV1 => {
             MachineAlternativeFamily::ConditionalBranchZero
+        }
+        FunctionFragmentConditionalBranchPredicate::BranchIfNonZeroI64V1 => {
+            MachineAlternativeFamily::BranchIfNonZeroI64
+        }
+        FunctionFragmentConditionalBranchPredicate::BranchIfZeroI64V1 => {
+            MachineAlternativeFamily::BranchIfZeroI64
         }
         FunctionFragmentConditionalBranchPredicate::U64LessThanV1 => {
             MachineAlternativeFamily::ConditionalBranchU64LessThan
