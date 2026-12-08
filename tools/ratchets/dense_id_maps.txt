@@ -2,3 +2,33 @@
 # an arena Handle, per non-test file. Counts may only fall: dense IDs index
 # flat tables (AGENTS.md conventions).
 # Written by `cargo xtask check-rules --update-dense-id-maps`.
+1 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/address_and_load_rewrites/load_forwarding/index.rs
+2 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/branch_and_compare_rewrites/dead_compare/admission.rs
+1 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/branch_and_compare_rewrites/dead_compare/equivalent/admission.rs
+11 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/call_inlining.rs
+24 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/address_mode_fold.rs
+3 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/block_promotion.rs
+32 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/block_state.rs
+27 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/cleanup.rs
+28 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/cleanup_passes.rs
+20 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/external_coalescing.rs
+30 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs
+35 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/licm.rs
+20 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/scalar_float_promotion.rs
+16 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/scalar_immediates.rs
+7 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/slot_analysis.rs
+14 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/vec256_promotion.rs
+13 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/vector_promotion.rs
+1 source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/assignment/runtime_spill/recovery/candidates.rs
+1 source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/derivation/uses.rs
+1 source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/frame_application/branch_patching.rs
+1 source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/jump_threading.rs
+2 source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/ordinary.rs
+2 source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/x86_branch_relaxation.rs
+6 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/geometry.rs
+1 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/jump_threading.rs
+1 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/relaxation.rs
+2 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/validation.rs
+1 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/x86_fallthrough.rs
+1 source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/precolored/fixed_precolored_split_requirements/compute/function.rs
+1 source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/src/analysis/compaction.rs

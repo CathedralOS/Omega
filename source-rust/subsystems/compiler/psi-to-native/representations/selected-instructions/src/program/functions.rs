@@ -89,6 +89,36 @@ impl SelectedFunctions {
         self.entry(index).map(Arc::as_ref)
     }
 
+    /// Visits every function whose `Arc<SelectedFunction>` storage differs from
+    /// `baseline` at the same index, skipping shared pages and shared function
+    /// entries in O(1) via `Arc::ptr_eq`.
+    pub fn try_for_each_changed_since<E>(
+        &self,
+        baseline: &Self,
+        mut visit: impl FnMut(&SelectedFunction) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for (page_idx, page) in self.pages.iter().enumerate() {
+            if let Some(base_page) = baseline.pages.get(page_idx) {
+                if Arc::ptr_eq(page, base_page) {
+                    continue;
+                }
+                for (entry_idx, entry) in page.entries.iter().enumerate() {
+                    if let Some(base_entry) = base_page.entries.get(entry_idx)
+                        && Arc::ptr_eq(entry, base_entry)
+                    {
+                        continue;
+                    }
+                    visit(entry)?;
+                }
+            } else {
+                for entry in &page.entries {
+                    visit(entry)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn get_mut(&mut self, index: usize) -> Option<&mut SelectedFunction> {
         self.detach_entry(index).map(detach)
     }

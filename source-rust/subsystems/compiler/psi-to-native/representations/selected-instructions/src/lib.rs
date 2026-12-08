@@ -54,7 +54,7 @@ pub mod operations;
 pub mod program;
 pub mod test_support;
 
-pub use analysis::{compaction, constraints, invariants, live_ranges, liveness};
+pub use analysis::{compaction, constraints, invariants, live_ranges, liveness, scratch};
 pub use operations::{calls, instructions, values};
 pub use program::{control_flow, identity, provenance, structural_case};
 
@@ -103,8 +103,9 @@ pub use instructions::{
     ieee_float_arithmetic_is_trapping, instruction_position, is_float_bit_transfer,
 };
 pub use invariants::{
-    SelectedFunctionInvariantError, verify_selected_function_invariants,
-    verify_selected_plan_invariants,
+    SelectedFunctionInvariantError, SelectedInvariantScratch, verify_selected_function_invariants,
+    verify_selected_function_invariants_with_scratch, verify_selected_plan_invariants,
+    verify_selected_plan_invariants_delta, verify_selected_plan_invariants_with_scratch,
 };
 pub use live_ranges::{
     ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,

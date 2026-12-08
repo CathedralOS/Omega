@@ -936,8 +936,8 @@ pub(super) fn if_convert_diamonds(
                         && s_e.fixed_view.is_none()
                         && s_t.tied_to.is_none()
                         && s_e.tied_to.is_none()
-                        && use_counts.get(&s_t.virtual_register).copied().unwrap_or(0) == 0
-                        && use_counts.get(&s_e.virtual_register).copied().unwrap_or(0) == 0
+                        && use_counts.get(s_t.virtual_register.0).copied().unwrap_or(0) == 0
+                        && use_counts.get(s_e.virtual_register.0).copied().unwrap_or(0) == 0
                         && origin_vregs_by_inst
                             .get(&st_e.id)
                             .is_none_or(|regs| regs.iter().all(|&r| r == s_e.virtual_register))

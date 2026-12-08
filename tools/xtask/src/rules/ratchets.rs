@@ -508,11 +508,16 @@ pub(super) fn semantic_id_names(root: &Path) -> Result<BTreeSet<String>, String>
     Ok(ids)
 }
 
-fn count_dense_id_maps(text: &str, semantic_ids: &BTreeSet<String>) -> usize {
+pub(super) fn count_dense_id_maps(text: &str, semantic_ids: &BTreeSet<String>) -> usize {
     let clean = product_text(text);
     let bytes = clean.as_bytes();
     let mut count = 0;
     let mut i = 0;
+    const BACKEND_DENSE_IDS: &[&str] = &[
+        "VirtualRegisterId",
+        "SelectedBlockId",
+        "SelectedInstructionId",
+    ];
     const MAP_TYPES: &[&str] = &[
         "FxBTreeMap",
         "FxHashMap",
@@ -566,7 +571,10 @@ fn count_dense_id_maps(text: &str, semantic_ids: &BTreeSet<String>) -> usize {
                         }
                         if pos > key_start {
                             let key = &clean[key_start..pos];
-                            if key.ends_with("Handle") || semantic_ids.contains(key) {
+                            if key.ends_with("Handle")
+                                || semantic_ids.contains(key)
+                                || BACKEND_DENSE_IDS.contains(&key)
+                            {
                                 matched_end = Some(pos);
                             }
                         }
