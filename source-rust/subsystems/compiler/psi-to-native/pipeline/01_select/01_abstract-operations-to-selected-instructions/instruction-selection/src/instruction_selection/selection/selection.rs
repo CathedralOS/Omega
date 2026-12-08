@@ -32,7 +32,7 @@ pub(crate) use inputs::{
 };
 pub(crate) use transport::{
     block_order, foreign_scalar_backings, jump_contraction, parameter_use, place_declaration,
-    shared_parameters, value_transport, view_descriptor_loads,
+    shared_parameters, shifted_alu_fusion, value_transport, view_descriptor_loads,
 };
 
 /// Edges in target order, including each arm of a structural case.

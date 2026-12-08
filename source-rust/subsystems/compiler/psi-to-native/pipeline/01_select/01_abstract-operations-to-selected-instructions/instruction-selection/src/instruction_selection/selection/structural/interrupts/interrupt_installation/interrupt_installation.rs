@@ -306,7 +306,15 @@ fn publish(
         let value = scalar::constant(builder, row, anchor, value)?;
         scalar::store_container(builder, row, local_target, offset, 8, value, None)?;
     }
-    scalar::store_container(builder, row, local_target, root::PROVIDER, 8, provider, None)?;
+    scalar::store_container(
+        builder,
+        row,
+        local_target,
+        root::PROVIDER,
+        8,
+        provider,
+        None,
+    )?;
     scalar::store_container(
         builder,
         row,

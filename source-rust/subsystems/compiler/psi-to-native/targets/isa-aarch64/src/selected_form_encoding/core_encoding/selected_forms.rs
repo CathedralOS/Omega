@@ -267,6 +267,28 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::AddShiftedLeftI64 { shift } if (1..=63).contains(&shift) => {
             (Fam::AddShiftedLeftI64, S::Rrr(0x8b00_0000 | (u32::from(shift) << 10)))
         }
+        Kind::ShiftedAluI64 {
+            op,
+            shift_kind,
+            shift,
+        } if (1..=63).contains(&shift) => {
+            let base = match op {
+                selected_instructions::ShiftedAluOp::Add => 0x8b00_0000,
+                selected_instructions::ShiftedAluOp::Subtract => 0xcb00_0000,
+                selected_instructions::ShiftedAluOp::BitwiseAnd => 0x8a00_0000,
+                selected_instructions::ShiftedAluOp::BitwiseOr => 0xaa00_0000,
+                selected_instructions::ShiftedAluOp::BitwiseXor => 0xca00_0000,
+            };
+            let shift_bits = match shift_kind {
+                selected_instructions::ShiftDirection::Left => 0u32,
+                selected_instructions::ShiftDirection::RightUnsigned => 1u32,
+                selected_instructions::ShiftDirection::RightSigned => 2u32,
+            };
+            (
+                Fam::ShiftedAluI64,
+                S::Rrr(base | (shift_bits << 22) | (u32::from(shift) << 10)),
+            )
+        }
         Kind::WrappingAddI64 => (Fam::WrappingAddI64, S::Rrr(0x8b00_0000)),
         Kind::ExactAddI64 { .. } => (Fam::ExactAddI64, S::Rrr(0x8b00_0000)),
         Kind::WrappingSubtractI64 => (Fam::WrappingSubtractI64, S::Rrr(0xcb00_0000)),

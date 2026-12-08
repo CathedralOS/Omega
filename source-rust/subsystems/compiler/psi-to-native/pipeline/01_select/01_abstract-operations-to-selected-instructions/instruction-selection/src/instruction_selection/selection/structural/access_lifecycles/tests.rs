@@ -271,6 +271,31 @@ pub(crate) fn execute_with_frame(
             SelectedInstructionKind::MultiplyAddI64 => {
                 (3, value(2).wrapping_add(value(0).wrapping_mul(value(1))))
             }
+            SelectedInstructionKind::ShiftedAluI64 {
+                op,
+                shift_kind,
+                shift,
+            } => {
+                let shifted = match shift_kind {
+                    selected_instructions::ShiftDirection::Left => {
+                        value(1).wrapping_shl(u32::from(shift))
+                    }
+                    selected_instructions::ShiftDirection::RightUnsigned => {
+                        value(1).wrapping_shr(u32::from(shift))
+                    }
+                    selected_instructions::ShiftDirection::RightSigned => {
+                        (value(1) as i64).wrapping_shr(u32::from(shift)) as u64
+                    }
+                };
+                let out = match op {
+                    selected_instructions::ShiftedAluOp::Add => value(0).wrapping_add(shifted),
+                    selected_instructions::ShiftedAluOp::Subtract => value(0).wrapping_sub(shifted),
+                    selected_instructions::ShiftedAluOp::BitwiseAnd => value(0) & shifted,
+                    selected_instructions::ShiftedAluOp::BitwiseOr => value(0) | shifted,
+                    selected_instructions::ShiftedAluOp::BitwiseXor => value(0) ^ shifted,
+                };
+                (2, out)
+            }
             SelectedInstructionKind::Store {
                 byte_offset,
                 byte_size,

@@ -326,16 +326,19 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                 }
                 SelectedInstructionKind::ByteViewAddress
                 | SelectedInstructionKind::AddShiftedLeftI64 { .. }
-                    if inst.operands.len() == 3
-                        && inst.operands[0].access == RegisterOperandAccess::Use
-                        && inst.operands[2].access == RegisterOperandAccess::Def
-                        && inst.operands[0].fixed_view.is_none()
-                        && inst.operands[2].fixed_view.is_none()
-                        && inst.operands[0].tied_to.is_none()
-                        && inst.operands[2].tied_to.is_none()
-                        && inst.clobbers.is_empty()
-                        && inst.implicit_defs.is_empty()
-                        && inst.implicit_uses.is_empty() =>
+                | SelectedInstructionKind::ShiftedAluI64 {
+                    op: selected_instructions::ShiftedAluOp::Add,
+                    ..
+                } if inst.operands.len() == 3
+                    && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[2].access == RegisterOperandAccess::Def
+                    && inst.operands[0].fixed_view.is_none()
+                    && inst.operands[2].fixed_view.is_none()
+                    && inst.operands[0].tied_to.is_none()
+                    && inst.operands[2].tied_to.is_none()
+                    && inst.clobbers.is_empty()
+                    && inst.implicit_defs.is_empty()
+                    && inst.implicit_uses.is_empty() =>
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[2].virtual_register;

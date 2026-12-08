@@ -756,7 +756,9 @@ pub(crate) fn encode_unchecked(
             rr64(&mut bytes, 0x89, regs[0], regs[2]);
             bytes.extend([rex64(0, 0, regs[2]), 0xd3, modrm(3, digit, regs[2])]);
         }
-        Kind::MultiplyAddI64 => return Err(Error::AlternativeMismatch),
+        Kind::MultiplyAddI64 | Kind::ShiftedAluI64 { .. } => {
+            return Err(Error::AlternativeMismatch);
+        }
         layout_dependent_selected_transfers!() | dedicated_selected_forms!() => {
             return Err(Error::LayoutDependentForm);
         }

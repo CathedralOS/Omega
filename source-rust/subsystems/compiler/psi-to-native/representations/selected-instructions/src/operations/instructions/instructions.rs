@@ -16,6 +16,24 @@ use optimization_core::AcceptedObligationFactIdentity;
 use register_model::{RegisterConstraintKey, RegisterUnitId};
 use semantic_vocabulary::{IntegerValue, MachineId, ObligationId, OperationId, PlaceId};
 
+/// 64-bit integer ALU operation eligible for AArch64 shifted-register fusion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ShiftedAluOp {
+    Add,
+    Subtract,
+    BitwiseAnd,
+    BitwiseOr,
+    BitwiseXor,
+}
+
+/// Shift direction for AArch64 shifted-register ALU operands (`1..=63`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ShiftDirection {
+    Left,
+    RightUnsigned,
+    RightSigned,
+}
+
 /// An integer narrower than a general-purpose register, with its exact extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IntegerWordExtension {
@@ -668,6 +686,14 @@ pub enum SelectedInstructionKind {
     /// Operands are `[lhs, rhs, addend, destination]`; on AArch64 this encodes as
     /// `madd Xd, Xn, Xm, Xa`.
     MultiplyAddI64,
+    /// AArch64 64-bit ALU operation with a shifted second register operand:
+    /// `destination = op(lhs, shift(rhs, shift))` for `1 <= shift <= 63`.
+    /// Operands are `[lhs, rhs, destination]`.
+    ShiftedAluI64 {
+        op: ShiftedAluOp,
+        shift_kind: ShiftDirection,
+        shift: u8,
+    },
     Load8Indexed,
     Load16Indexed,
     Load32Indexed,

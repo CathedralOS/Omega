@@ -775,6 +775,7 @@ fn encoded_effects(
         | Semantic::BranchIfNonZeroI64
         | Semantic::BranchIfZeroI64
         | Semantic::MultiplyAddI64
+        | Semantic::ShiftedAluI64
         | Semantic::PackedLoad32ZeroExtendIndexed
         | Semantic::PackedStore32Indexed
         | memory::declared_semantics!() => {
@@ -1074,6 +1075,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::BranchIfNonZeroI64
         | Semantic::BranchIfZeroI64
         | Semantic::MultiplyAddI64
+        | Semantic::ShiftedAluI64
         | Semantic::PackedLoad32ZeroExtendIndexed
         | Semantic::PackedStore32Indexed
         | memory::declared_semantics!() => {

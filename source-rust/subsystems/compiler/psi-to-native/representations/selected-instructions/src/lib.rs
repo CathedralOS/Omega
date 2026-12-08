@@ -98,8 +98,8 @@ pub use instructions::{
     IeeeFloatIntegerCarrier, IeeeFloatRoundingDirection, IeeeFloatToIntegerDomain,
     IntegerWordExtension, PackedByteWidth, PackedShuffleFastPattern, SelectI64Condition,
     SelectedCallTarget, SelectedImageAddressReference, SelectedInstruction,
-    SelectedInstructionKind, float_bit_transfer_properties, ieee_float_arithmetic_is_trapping,
-    instruction_position, is_float_bit_transfer,
+    SelectedInstructionKind, ShiftDirection, ShiftedAluOp, float_bit_transfer_properties,
+    ieee_float_arithmetic_is_trapping, instruction_position, is_float_bit_transfer,
 };
 pub use live_ranges::{
     ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,

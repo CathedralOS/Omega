@@ -72,6 +72,7 @@ fn is_if_convert_pure_kind(kind: &SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::ShiftRightU64Immediate { .. }
             | SelectedInstructionKind::ShiftRightI64Immediate { .. }
             | SelectedInstructionKind::RotateRightI64Immediate { .. }
+            | SelectedInstructionKind::ShiftedAluI64 { .. }
             | SelectedInstructionKind::ZeroExtendU8
             | SelectedInstructionKind::ZeroExtendU16
             | SelectedInstructionKind::ZeroExtendU32
