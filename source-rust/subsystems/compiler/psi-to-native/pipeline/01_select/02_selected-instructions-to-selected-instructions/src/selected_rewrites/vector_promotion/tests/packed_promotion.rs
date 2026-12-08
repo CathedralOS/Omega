@@ -1300,6 +1300,218 @@ fn coalesces_external_zero_stores_across_intervening_local_slot_load() {
 }
 
 #[test]
+fn coalesces_edge_carrying_vector_stores_and_refuses_obligation_carrying_stores() {
+    use semantic_vocabulary::{EdgeId, ObligationId};
+
+    let build_case = |target: NativeTarget,
+                      with_obligation: bool|
+     -> (SelectedFunction, ValidatedTargetRegisterEnvironment) {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let fa_key = keys.frame_address.unwrap();
+        let xor_key = keys.packed_bit_xor_u64x2.unwrap();
+        let load64_key = keys.load64.unwrap();
+        let store_key = keys.store.unwrap();
+        let ret_key = keys.return_unit;
+
+        let fa_row = env.constraint(fa_key).unwrap();
+        let xor_row = env.constraint(xor_key).unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let gpr = fa_row.operands[0].class;
+
+        let src_a = VirtualRegisterId(0);
+        let src_b = VirtualRegisterId(1);
+        let dst_ext = VirtualRegisterId(2);
+        let p_tmp = VirtualRegisterId(3);
+        let g_lo = VirtualRegisterId(4);
+        let g_hi = VirtualRegisterId(5);
+        let tmp_slot = LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        };
+
+        let mut vregs = vec![
+            VirtualRegister {
+                id: src_a,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: src_b,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: dst_ext,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(3).unwrap(),
+                    parameter_index: 2,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+        for (vid, iid) in [(p_tmp, 0), (g_lo, 2), (g_hi, 4)] {
+            vregs.push(VirtualRegister {
+                id: vid,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(iid),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+        }
+
+        let mut copy_prov = SelectedInstructionProvenance::default();
+        copy_prov.edges.push(EdgeId::new(1).unwrap());
+        let mut store_prov = copy_prov.clone();
+        if with_obligation {
+            store_prov.obligations.push(ObligationId::new(1).unwrap());
+        }
+
+        let insts = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(tmp_slot),
+                    byte_offset: 0,
+                },
+                constraint: fa_key,
+                operands: vec![op_from(fa_row, 0, p_tmp)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::PackedBitXorU64x2,
+                constraint: xor_key,
+                operands: vec![
+                    op_from(xor_row, 0, src_a),
+                    op_from(xor_row, 1, src_b),
+                    op_from(xor_row, 2, p_tmp),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                constraint: load64_key,
+                operands: vec![op_from(load64_row, 0, p_tmp), op_from(load64_row, 1, g_lo)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: copy_prov.clone(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                constraint: store_key,
+                operands: vec![op_from(store_row, 0, dst_ext), op_from(store_row, 1, g_lo)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: store_prov.clone(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(4),
+                kind: SelectedInstructionKind::Load64 { byte_offset: 8 },
+                constraint: load64_key,
+                operands: vec![op_from(load64_row, 0, p_tmp), op_from(load64_row, 1, g_hi)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: copy_prov,
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(5),
+                kind: SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                constraint: store_key,
+                operands: vec![op_from(store_row, 0, dst_ext), op_from(store_row, 1, g_hi)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: store_prov,
+            },
+        ];
+
+        let mut func = base_function(
+            vec![SelectedLocalStorageSlot {
+                id: tmp_slot,
+                byte_size: 16,
+                alignment: 16,
+            }],
+            vregs,
+            insts,
+            SelectedInstructionId(6),
+            ret_key,
+        );
+        promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+        (func, env)
+    };
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let (pos, _) = build_case(target, false);
+        let pos_kinds: Vec<_> = pos.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        assert!(
+            pos_kinds.contains(&SelectedInstructionKind::PackedStore128 { byte_offset: 0 }),
+            "expected coalesced PackedStore128 for {target:?}, got {pos_kinds:?}"
+        );
+        assert!(
+            !pos_kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::PackedStore64 { .. }
+                    | SelectedInstructionKind::Store { .. }
+                    | SelectedInstructionKind::Load64 { .. }
+            )),
+            "expected split 8-byte stores and local reloads eliminated for {target:?}, got {pos_kinds:?}"
+        );
+        assert!(
+            pos.blocks[0]
+                .instructions
+                .iter()
+                .any(|i| i.provenance.edges.contains(&EdgeId::new(1).unwrap())),
+            "expected coalesced store or host instruction to retain EdgeId(1)"
+        );
+
+        let (neg, _) = build_case(target, true);
+        let neg_kinds: Vec<_> = neg.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        assert!(
+            !neg_kinds.contains(&SelectedInstructionKind::PackedStore128 { byte_offset: 0 }),
+            "obligation-carrying stores must not coalesce for {target:?}, got {neg_kinds:?}"
+        );
+    }
+}
+
+#[test]
 fn folds_repeated_indexed_element_addresses_for_adjacent_blocks() {
     let env =
         register_environment::baseline_target_register_environment(NativeTarget::windows_x64())

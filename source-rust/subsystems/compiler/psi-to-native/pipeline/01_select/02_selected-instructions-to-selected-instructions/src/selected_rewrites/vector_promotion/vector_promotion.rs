@@ -1952,6 +1952,7 @@ fn promote_function(
             packed_keys,
             vec128_class,
             &slot_analysis.non_escaping_slots,
+            &ctx.ptr_origin,
             &multi_def_vregs,
             ctx.next_inst_id,
             ctx.next_vreg_id,
