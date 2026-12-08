@@ -249,14 +249,17 @@ pub(crate) fn transport(
         && descriptor_words.is_none()
         && target.shape.byte_size
             >= crate::instruction_selection::selection::extent_copy::VECTOR128_MIN_BYTES
-        && builder.environment.target().architecture == target::Architecture::Aarch64)
-        .then(|| {
-            Some((
-                builder.constraints.keys.packed_load_128?,
-                builder.constraints.keys.packed_store_128?,
-            ))
-        })
-        .flatten();
+        && matches!(
+            builder.environment.target().architecture,
+            target::Architecture::Aarch64 | target::Architecture::X86_64
+        ))
+    .then(|| {
+        Some((
+            builder.constraints.keys.packed_load_128?,
+            builder.constraints.keys.packed_store_128?,
+        ))
+    })
+    .flatten();
     let fragments = if indirect.is_some() {
         let mut indirect_fragments = Vec::new();
         let mut offset = 0_u32;
