@@ -368,7 +368,7 @@ pub enum ExpressionNode {
     Binary(TableBinaryExpression),
     Boolean(bool),
     Cast(TableCastExpression),
-    Call(TableCallExpression),
+    Call(Box<TableCallExpression>),
     Float(FloatSpelling),
     UndeterminedNaN(numeric_literals::FloatFormat),
     Indexed(TableIndexedExpression),

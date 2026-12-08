@@ -416,7 +416,9 @@ pub(crate) fn build_call_expression_handle(
         }),
     }?;
     let call = spell_test_group_facet(syntax_trees, call);
-    let expression = syntax_trees.expressions.insert(ExpressionNode::Call(call));
+    let expression = syntax_trees
+        .expressions
+        .insert(ExpressionNode::Call(Box::new(call)));
     syntax_trees.expressions.set_source_span(expression, source);
     Ok(expression)
 }

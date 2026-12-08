@@ -276,7 +276,7 @@ fn parse_fact_list<'tokens, 'source>(
                 input = rest;
                 syntax_trees
                     .expressions
-                    .insert(ExpressionNode::Call(TableCallExpression {
+                    .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                         callee: ExpressionHandle::invalid(),
                         target_is_static: false,
                         receiver: value,
@@ -286,7 +286,7 @@ fn parse_fact_list<'tokens, 'source>(
                         arguments: HandleSpan::empty(),
                         evidence_arguments: Box::default(),
                         operational_acknowledgement: Default::default(),
-                    }))
+                    })))
             } else {
                 value
             };

@@ -102,7 +102,7 @@ fn asm_intrinsic_call(
 ) -> StatementHandle {
     let expression = syntax_trees
         .expressions
-        .insert(ExpressionNode::Call(TableCallExpression {
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
             callee: ExpressionHandle::invalid(),
             target_is_static: false,
             receiver: ExpressionHandle::invalid(),
@@ -112,7 +112,7 @@ fn asm_intrinsic_call(
             arguments,
             evidence_arguments: Box::default(),
             operational_acknowledgement: Default::default(),
-        }));
+        })));
     syntax_trees
         .statements
         .insert(StatementNode::Call(TableCall {
@@ -130,7 +130,7 @@ fn asm_intrinsic_result_assignment(
 ) -> StatementHandle {
     let value = syntax_trees
         .expressions
-        .insert(ExpressionNode::Call(TableCallExpression {
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
             callee: ExpressionHandle::invalid(),
             target_is_static: false,
             receiver: ExpressionHandle::invalid(),
@@ -140,7 +140,7 @@ fn asm_intrinsic_result_assignment(
             arguments,
             evidence_arguments: Box::default(),
             operational_acknowledgement: Default::default(),
-        }));
+        })));
     syntax_trees
         .statements
         .insert(StatementNode::Assignment(TableAssignment {
@@ -1050,20 +1050,19 @@ pub(super) fn prepare_instruction(
                 members: HandleSpan::from_parts(member, 1),
                 application: None,
             });
-            let value =
-                syntax_trees
-                    .expressions
-                    .insert(ExpressionNode::Call(TableCallExpression {
-                        callee,
-                        target_is_static: true,
-                        receiver: ExpressionHandle::invalid(),
-                        target,
-                        lifetime_arguments: Box::default(),
-                        machine_arguments: machine_arguments.into_boxed_slice(),
-                        arguments,
-                        evidence_arguments: Box::default(),
-                        operational_acknowledgement: Default::default(),
-                    }));
+            let value = syntax_trees
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee,
+                    target_is_static: true,
+                    receiver: ExpressionHandle::invalid(),
+                    target,
+                    lifetime_arguments: Box::default(),
+                    machine_arguments: machine_arguments.into_boxed_slice(),
+                    arguments,
+                    evidence_arguments: Box::default(),
+                    operational_acknowledgement: Default::default(),
+                })));
             syntax_trees
                 .expressions
                 .set_source_span(value, mnemonic_site);

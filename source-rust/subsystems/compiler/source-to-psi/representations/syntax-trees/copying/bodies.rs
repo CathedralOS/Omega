@@ -1052,7 +1052,7 @@ impl SyntaxCopy<'_> {
                     .copy_type_reference_handle_span(other, cast.semantic_domain_arguments),
                 form: cast.form,
             }),
-            ExpressionNode::Call(call) => ExpressionNode::Call(TableCallExpression {
+            ExpressionNode::Call(call) => ExpressionNode::Call(Box::new(TableCallExpression {
                 callee: self.copy_expression_handle(other, call.callee),
                 target_is_static: call.target_is_static,
                 receiver: self.copy_expression_handle(other, call.receiver),
@@ -1066,7 +1066,7 @@ impl SyntaxCopy<'_> {
                 arguments: self.copy_expression_handle_list(other, call.arguments),
                 evidence_arguments: call.evidence_arguments.clone(),
                 operational_acknowledgement: call.operational_acknowledgement,
-            }),
+            })),
             ExpressionNode::Float(value) => ExpressionNode::Float(value.clone()),
             ExpressionNode::UndeterminedNaN(format) => ExpressionNode::UndeterminedNaN(*format),
             ExpressionNode::Indexed(indexed) => ExpressionNode::Indexed(TableIndexedExpression {

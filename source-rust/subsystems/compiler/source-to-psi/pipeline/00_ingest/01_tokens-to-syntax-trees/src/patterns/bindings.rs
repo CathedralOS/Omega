@@ -3,9 +3,9 @@ use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
     ExpressionHandle, ExpressionNode, MatchSubjectCapture, StaticMachineArgument,
     TableAtomicExpression, TableBinaryExpression, TableBlockExpression, TableBorrowExpression,
-    TableCallExpression, TableCastExpression, TableIndexedExpression, TableMemberExpression,
-    TableMembershipExpression, TableRangeExpression, TableSavedSubject, TableStructLiteral,
-    TableStructLiteralField, TableUnaryExpression,
+    TableCastExpression, TableIndexedExpression, TableMemberExpression, TableMembershipExpression,
+    TableRangeExpression, TableSavedSubject, TableStructLiteral, TableStructLiteralField,
+    TableUnaryExpression,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
@@ -190,21 +190,16 @@ fn rewrite_expression(
             operator: binary.operator,
             right: rewrite_expression(syntax_trees, binary.right, fields, captures),
         }),
-        ExpressionNode::Call(call) => ExpressionNode::Call(TableCallExpression {
-            callee: rewrite_optional_expression(syntax_trees, call.callee, fields, captures),
-            target_is_static: call.target_is_static,
-            receiver: if call.target_is_static {
-                call.receiver
-            } else {
-                rewrite_optional_expression(syntax_trees, call.receiver, fields, captures)
-            },
-            target: call.target,
-            lifetime_arguments: call.lifetime_arguments,
-            machine_arguments: call.machine_arguments,
-            arguments: rewrite_expression_span(syntax_trees, call.arguments, fields, captures),
-            evidence_arguments: call.evidence_arguments,
-            operational_acknowledgement: call.operational_acknowledgement,
-        }),
+        ExpressionNode::Call(mut call) => {
+            call.callee = rewrite_optional_expression(syntax_trees, call.callee, fields, captures);
+            if !call.target_is_static {
+                call.receiver =
+                    rewrite_optional_expression(syntax_trees, call.receiver, fields, captures);
+            }
+            call.arguments =
+                rewrite_expression_span(syntax_trees, call.arguments, fields, captures);
+            ExpressionNode::Call(call)
+        }
         ExpressionNode::Cast(cast) => ExpressionNode::Cast(TableCastExpression {
             value: rewrite_expression(syntax_trees, cast.value, fields, captures),
             target_type: cast.target_type,
