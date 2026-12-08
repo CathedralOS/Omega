@@ -1582,8 +1582,59 @@ pub(super) fn dce_and_copy_prop(
         }
     }
 
+    let view_places = licm::collect_borrowed_view_places(function);
+    let obligation_read_insts: HashSet<SelectedInstructionId> = function
+        .memory_accesses
+        .iter()
+        .filter(|access| licm::is_obligation_read_role(&access.role))
+        .map(|access| access.instruction)
+        .collect();
+    let mut write_place_insts: HashMap<SelectedInstructionId, Vec<semantic_vocabulary::PlaceId>> =
+        HashMap::new();
+    for access in &function.memory_accesses {
+        if matches!(access.role, SelectedMemoryAccessRole::WritePlace) {
+            write_place_insts
+                .entry(access.instruction)
+                .or_default()
+                .push(access.place);
+        }
+    }
+
     loop {
         let mut changed = false;
+
+        let ptr_info = if !view_places.is_empty() {
+            Some(licm::build_pointer_origins(function, multi_def_vregs))
+        } else {
+            None
+        };
+        let view_desc_load_key =
+            |inst: &SelectedInstruction| -> Option<(semantic_vocabulary::PlaceId, u32)> {
+                let info = ptr_info.as_ref()?;
+                let SelectedInstructionKind::Load64 { byte_offset } = inst.kind else {
+                    return None;
+                };
+                if inst.operands.len() != 2
+                    || inst.operands[0].access != RegisterOperandAccess::Use
+                    || inst.operands[1].access != RegisterOperandAccess::Def
+                    || !inst.clobbers.is_empty()
+                    || !inst.implicit_defs.is_empty()
+                    || !inst.implicit_uses.is_empty()
+                    || obligation_read_insts.contains(&inst.id)
+                {
+                    return None;
+                }
+                let &(licm::LicmPtrRoot::StructuralParam { place, .. }, base_off) =
+                    info.origins.get(&inst.operands[0].virtual_register)?
+                else {
+                    return None;
+                };
+                if view_places.binary_search(&place).is_err() {
+                    return None;
+                }
+                let total_off = base_off.checked_add(byte_offset)?;
+                matches!(total_off, 0 | 8).then_some((place, total_off))
+            };
 
         // Collect block occurrence sets so we only propagate CopyI64 when dst is local to 1 block.
         let mut vreg_blocks: HashMap<VirtualRegisterId, HashSet<usize>> = HashMap::new();
@@ -1722,6 +1773,10 @@ pub(super) fn dce_and_copy_prop(
             let mut copy_map: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
             let mut cached_loads: HashMap<(FrameStorageSlotId, u32, u8), VirtualRegisterId> =
                 HashMap::new();
+            let mut cached_view_loads: Vec<(
+                (semantic_vocabulary::PlaceId, u32),
+                VirtualRegisterId,
+            )> = Vec::new();
             let mut cached_bva: HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId> =
                 HashMap::new();
             for inst in &block.instructions {
@@ -1815,14 +1870,38 @@ pub(super) fn dce_and_copy_prop(
                         && inst.operands[1].fixed_view.is_none()
                         && inst.operands[1].tied_to.is_none()
                         && is_pure_provenance(&inst.provenance)
-                        && let Some(&(slot, base_off)) =
-                            frame_slot_ptr.get(&inst.operands[0].virtual_register)
-                        && let Some(total_off) = base_off.checked_add(byte_offset)
                     {
                         let dst = inst.operands[1].virtual_register;
-                        if !multi_def_vregs.contains(&dst) && !fixed_entry_vregs.contains(&dst) {
-                            let key = (slot, total_off, width);
-                            if let Some(&prev) = cached_loads.get(&key) {
+                        if let Some(&(slot, base_off)) =
+                            frame_slot_ptr.get(&inst.operands[0].virtual_register)
+                            && let Some(total_off) = base_off.checked_add(byte_offset)
+                        {
+                            if !multi_def_vregs.contains(&dst) && !fixed_entry_vregs.contains(&dst)
+                            {
+                                let key = (slot, total_off, width);
+                                if let Some(&prev) = cached_loads.get(&key) {
+                                    let root = copy_map.get(&prev).copied().unwrap_or(prev);
+                                    if prev != dst
+                                        && !fixed_entry_vregs.contains(&root)
+                                        && reg_class_map.get(&prev) == reg_class_map.get(&dst)
+                                        && vreg_blocks
+                                            .get(&dst)
+                                            .is_some_and(|s| s.len() == 1 && s.contains(&b_idx))
+                                    {
+                                        copy_map.insert(dst, root);
+                                    }
+                                } else {
+                                    cached_loads.insert(key, dst);
+                                }
+                            }
+                        } else if let Some(view_key) = view_desc_load_key(inst)
+                            && !multi_def_vregs.contains(&dst)
+                            && !fixed_entry_vregs.contains(&dst)
+                        {
+                            if let Some(prev) = cached_view_loads
+                                .iter()
+                                .find_map(|&(k, v)| (k == view_key).then_some(v))
+                            {
                                 let root = copy_map.get(&prev).copied().unwrap_or(prev);
                                 if prev != dst
                                     && !fixed_entry_vregs.contains(&root)
@@ -1834,7 +1913,7 @@ pub(super) fn dce_and_copy_prop(
                                     copy_map.insert(dst, root);
                                 }
                             } else {
-                                cached_loads.insert(key, dst);
+                                cached_view_loads.push((view_key, dst));
                             }
                         }
                     }
@@ -1878,6 +1957,20 @@ pub(super) fn dce_and_copy_prop(
                     } else {
                         cached_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
                     }
+                    if let Some(info) = ptr_info.as_ref() {
+                        let dst_idx =
+                            usize::from(matches!(inst.kind, SelectedInstructionKind::CopyBytes));
+                        if let Some(&(licm::LicmPtrRoot::StructuralParam { place, .. }, _)) = inst
+                            .operands
+                            .get(dst_idx)
+                            .and_then(|o| info.origins.get(&o.virtual_register))
+                        {
+                            cached_view_loads.retain(|&((p, _), _)| p != place);
+                        }
+                    }
+                    if let Some(places) = write_place_insts.get(&inst.id) {
+                        cached_view_loads.retain(|&((p, _), _)| !places.contains(&p));
+                    }
                 } else if let Some(spec) = packed_op_spec(&inst.kind) {
                     if let Some(&(slot, _)) = inst
                         .operands
@@ -1888,10 +1981,22 @@ pub(super) fn dce_and_copy_prop(
                     } else {
                         cached_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
                     }
+                    if let Some(info) = ptr_info.as_ref()
+                        && let Some(&(licm::LicmPtrRoot::StructuralParam { place, .. }, _)) = inst
+                            .operands
+                            .get(spec.in_count)
+                            .and_then(|o| info.origins.get(&o.virtual_register))
+                    {
+                        cached_view_loads.retain(|&((p, _), _)| p != place);
+                    }
+                    if let Some(places) = write_place_insts.get(&inst.id) {
+                        cached_view_loads.retain(|&((p, _), _)| !places.contains(&p));
+                    }
                 } else if register_op_purity(&inst.kind).is_none()
                     && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
                 {
                     cached_loads.clear();
+                    cached_view_loads.clear();
                 }
             }
             if !copy_map.is_empty() {
@@ -1973,7 +2078,8 @@ pub(super) fn dce_and_copy_prop(
                 let removable_load = pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
                     && ((!inst.operands.is_empty()
                         && frame_slot_ptr.contains_key(&inst.operands[0].virtual_register))
-                        || folded_ext_loads.contains(&inst.id));
+                        || folded_ext_loads.contains(&inst.id)
+                        || view_desc_load_key(inst).is_some());
                 protected
                     || !has_any_def
                     || has_live_def
@@ -2039,7 +2145,8 @@ pub(super) fn dce_and_copy_prop(
                         if pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
                             && ((!inst.operands.is_empty()
                                 && frame_slot_ptr.contains_key(&inst.operands[0].virtual_register))
-                                || folded_ext_loads.contains(&inst.id))
+                                || folded_ext_loads.contains(&inst.id)
+                                || view_desc_load_key(&inst).is_some())
                         {
                             if is_pure_provenance(&inst.provenance) {
                                 Some(false)

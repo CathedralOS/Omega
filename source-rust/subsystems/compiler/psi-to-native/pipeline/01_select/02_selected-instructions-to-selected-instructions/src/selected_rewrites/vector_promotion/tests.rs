@@ -10091,3 +10091,1105 @@ fn licm_refuses_packed_load128_when_mutable_borrow_or_call_or_pressure_cap() {
         "expected pressure cap to hoist 1..=2 loads on x86-64 (16 XMM regs), got {hoisted_count}"
     );
 }
+
+#[test]
+fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loads() {
+    use calling_conventions::{ValueClass, ValuePlacement, ValueShape};
+    use selected_instructions::{
+        SelectedBlocks, SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
+        SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{PlaceId, StructuralTypeId};
+    use std::collections::{HashMap, HashSet};
+    use target_vocabulary::{
+        LegalizedCallUnitParameter, LegalizedStructuralContract, TargetStructuralParameter,
+    };
+    use terminal_psi::{
+        ByteSequenceCarrier, StructuralAccess, StructuralMultiplicity,
+        StructuralParameterDeclaration, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let load64_key = keys.load64.unwrap();
+    let copy_key = keys.copy_i64;
+    let bva_key = keys.add_i64;
+    let sub_key = keys.subtract_i64;
+    let load128_key = keys.packed_load_128.unwrap();
+    let store128_key = keys.packed_store_128.unwrap();
+    let jump_key = keys.jump;
+    let br_key = keys.conditional_branch;
+    let ret_key = keys.return_unit;
+    let u64_type = || ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let load64_row = env.constraint(load64_key).unwrap();
+    let copy_row = env.constraint(copy_key).unwrap();
+    let bva_row = env.constraint(bva_key).unwrap();
+    let sub_row = env.constraint(sub_key).unwrap();
+    let load128_row = env.constraint(load128_key).unwrap();
+    let store128_row = env.constraint(store128_key).unwrap();
+    let br_row = env.constraint(br_key).unwrap();
+
+    let gpr_class = load64_row.operands[0].class;
+    let vec_class = load128_row.operands[1].class;
+
+    let place_src = PlaceId::new(1).unwrap();
+    let place_dst = PlaceId::new(2).unwrap();
+    let ty_src = StructuralTypeId::new(1).unwrap();
+    let ty_dst = StructuralTypeId::new(2).unwrap();
+
+    let mk_param = |place: PlaceId,
+                    position: u32,
+                    structural_type: StructuralTypeId,
+                    access: StructuralAccess| {
+        let shape = ValueShape {
+            class: ValueClass::Integer,
+            byte_size: 8,
+            alignment: 8,
+        };
+        LegalizedCallUnitParameter {
+            semantic: StructuralParameterDeclaration {
+                place,
+                position,
+                structural_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access,
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: vec![],
+            },
+            target: TargetStructuralParameter {
+                place,
+                structural_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access,
+                projected_qualifications: vec![],
+                shape,
+                placement: ValuePlacement {
+                    shape,
+                    locations: vec![],
+                },
+            },
+        }
+    };
+
+    let src_v = VirtualRegisterId(0);
+    let dst_v = VirtualRegisterId(1);
+    let idx_v = VirtualRegisterId(2);
+    let src_copy = VirtualRegisterId(3);
+    let src_ptr1 = VirtualRegisterId(4);
+    let src_ptr2 = VirtualRegisterId(5);
+    let src_addr1 = VirtualRegisterId(6);
+    let src_addr2 = VirtualRegisterId(7);
+    let vec1 = VirtualRegisterId(8);
+    let vec2 = VirtualRegisterId(9);
+    let dst_ptr1 = VirtualRegisterId(10);
+    let dst_len1 = VirtualRegisterId(11);
+    let dead_sub = VirtualRegisterId(12);
+    let dst_addr1 = VirtualRegisterId(13);
+    let dst_ptr2 = VirtualRegisterId(14);
+    let dst_len2 = VirtualRegisterId(15);
+    let dst_addr2 = VirtualRegisterId(16);
+
+    let vregs = vec![
+        VirtualRegister {
+            id: src_v,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::StructuralParameter {
+                place: place_src,
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dst_v,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::StructuralParameter {
+                place: place_dst,
+                parameter_index: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: idx_v,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: src_copy,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(10),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: src_ptr1,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(11),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: src_ptr2,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(12),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: src_addr1,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(13),
+                operand: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: src_addr2,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(14),
+                operand: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: vec1,
+            class: vec_class,
+            scalar_type: super::packed_vector_scalar_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(15),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: vec2,
+            class: vec_class,
+            scalar_type: super::packed_vector_scalar_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(16),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dst_ptr1,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(17),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dst_len1,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(18),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dead_sub,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(19),
+                operand: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dst_addr1,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(20),
+                operand: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dst_ptr2,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(22),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dst_len2,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(23),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dst_addr2,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(24),
+                operand: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    let body_insts = vec![
+        SelectedInstruction {
+            id: SelectedInstructionId(10),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: copy_key,
+            operands: vec![op_from(copy_row, 0, src_v), op_from(copy_row, 1, src_copy)],
+            implicit_uses: copy_row.implicit_uses.clone(),
+            implicit_defs: copy_row.implicit_defs.clone(),
+            clobbers: copy_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(11),
+            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+            constraint: load64_key,
+            operands: vec![
+                op_from(load64_row, 0, src_copy),
+                op_from(load64_row, 1, src_ptr1),
+            ],
+            implicit_uses: load64_row.implicit_uses.clone(),
+            implicit_defs: load64_row.implicit_defs.clone(),
+            clobbers: load64_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(12),
+            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+            constraint: load64_key,
+            operands: vec![
+                op_from(load64_row, 0, src_copy),
+                op_from(load64_row, 1, src_ptr2),
+            ],
+            implicit_uses: load64_row.implicit_uses.clone(),
+            implicit_defs: load64_row.implicit_defs.clone(),
+            clobbers: load64_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(13),
+            kind: SelectedInstructionKind::ByteViewAddress,
+            constraint: bva_key,
+            operands: vec![
+                op_from(bva_row, 0, src_ptr1),
+                op_from(bva_row, 1, idx_v),
+                op_from(bva_row, 2, src_addr1),
+            ],
+            implicit_uses: bva_row.implicit_uses.clone(),
+            implicit_defs: bva_row.implicit_defs.clone(),
+            clobbers: bva_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(14),
+            kind: SelectedInstructionKind::ByteViewAddress,
+            constraint: bva_key,
+            operands: vec![
+                op_from(bva_row, 0, src_ptr2),
+                op_from(bva_row, 1, idx_v),
+                op_from(bva_row, 2, src_addr2),
+            ],
+            implicit_uses: bva_row.implicit_uses.clone(),
+            implicit_defs: bva_row.implicit_defs.clone(),
+            clobbers: bva_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(15),
+            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            constraint: load128_key,
+            operands: vec![
+                op_from(load128_row, 0, src_addr1),
+                op_from(load128_row, 1, vec1),
+            ],
+            implicit_uses: load128_row.implicit_uses.clone(),
+            implicit_defs: load128_row.implicit_defs.clone(),
+            clobbers: load128_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(16),
+            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
+            constraint: load128_key,
+            operands: vec![
+                op_from(load128_row, 0, src_addr2),
+                op_from(load128_row, 1, vec2),
+            ],
+            implicit_uses: load128_row.implicit_uses.clone(),
+            implicit_defs: load128_row.implicit_defs.clone(),
+            clobbers: load128_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(17),
+            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+            constraint: load64_key,
+            operands: vec![
+                op_from(load64_row, 0, dst_v),
+                op_from(load64_row, 1, dst_ptr1),
+            ],
+            implicit_uses: load64_row.implicit_uses.clone(),
+            implicit_defs: load64_row.implicit_defs.clone(),
+            clobbers: load64_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(18),
+            kind: SelectedInstructionKind::Load64 { byte_offset: 8 },
+            constraint: load64_key,
+            operands: vec![
+                op_from(load64_row, 0, dst_v),
+                op_from(load64_row, 1, dst_len1),
+            ],
+            implicit_uses: load64_row.implicit_uses.clone(),
+            implicit_defs: load64_row.implicit_defs.clone(),
+            clobbers: load64_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(19),
+            kind: SelectedInstructionKind::WrappingSubtractI64,
+            constraint: sub_key,
+            operands: vec![
+                op_from(sub_row, 0, dst_len1),
+                op_from(sub_row, 1, idx_v),
+                op_from(sub_row, 2, dead_sub),
+            ],
+            implicit_uses: sub_row.implicit_uses.clone(),
+            implicit_defs: sub_row.implicit_defs.clone(),
+            clobbers: sub_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(20),
+            kind: SelectedInstructionKind::ByteViewAddress,
+            constraint: bva_key,
+            operands: vec![
+                op_from(bva_row, 0, dst_ptr1),
+                op_from(bva_row, 1, idx_v),
+                op_from(bva_row, 2, dst_addr1),
+            ],
+            implicit_uses: bva_row.implicit_uses.clone(),
+            implicit_defs: bva_row.implicit_defs.clone(),
+            clobbers: bva_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(21),
+            kind: SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+            constraint: store128_key,
+            operands: vec![
+                op_from(store128_row, 0, dst_addr1),
+                op_from(store128_row, 1, vec1),
+            ],
+            implicit_uses: store128_row.implicit_uses.clone(),
+            implicit_defs: store128_row.implicit_defs.clone(),
+            clobbers: store128_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(22),
+            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+            constraint: load64_key,
+            operands: vec![
+                op_from(load64_row, 0, dst_v),
+                op_from(load64_row, 1, dst_ptr2),
+            ],
+            implicit_uses: load64_row.implicit_uses.clone(),
+            implicit_defs: load64_row.implicit_defs.clone(),
+            clobbers: load64_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(23),
+            kind: SelectedInstructionKind::Load64 { byte_offset: 8 },
+            constraint: load64_key,
+            operands: vec![
+                op_from(load64_row, 0, dst_v),
+                op_from(load64_row, 1, dst_len2),
+            ],
+            implicit_uses: load64_row.implicit_uses.clone(),
+            implicit_defs: load64_row.implicit_defs.clone(),
+            clobbers: load64_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(24),
+            kind: SelectedInstructionKind::ByteViewAddress,
+            constraint: bva_key,
+            operands: vec![
+                op_from(bva_row, 0, dst_ptr2),
+                op_from(bva_row, 1, idx_v),
+                op_from(bva_row, 2, dst_addr2),
+            ],
+            implicit_uses: bva_row.implicit_uses.clone(),
+            implicit_defs: bva_row.implicit_defs.clone(),
+            clobbers: bva_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(25),
+            kind: SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
+            constraint: store128_key,
+            operands: vec![
+                op_from(store128_row, 0, dst_addr2),
+                op_from(store128_row, 1, vec2),
+            ],
+            implicit_uses: store128_row.implicit_uses.clone(),
+            implicit_defs: store128_row.implicit_defs.clone(),
+            clobbers: store128_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+    ];
+
+    let mk_jump = |id: u32, target: u32, src_blk: u64, edge: u64| SelectedTerminator::Jump {
+        instruction: SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: SelectedInstructionKind::Jump,
+            constraint: jump_key,
+            operands: vec![],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        successor: SelectedSuccessor {
+            block: SelectedBlockId(target),
+            role: SelectedSuccessorRole::Semantic,
+            source_target: BlockId::new(src_blk).unwrap(),
+            psi_edge: Some(EdgeId::new(edge).unwrap()),
+            structural_case: None,
+            bindings: vec![],
+            structural_bindings: vec![],
+            work: vec![],
+        },
+    };
+
+    let mut func = base_function(vec![], vregs, vec![], SelectedInstructionId(99), ret_key);
+    Arc::make_mut(&mut func.contracts).structural = Some(LegalizedStructuralContract {
+        result: None,
+        structural_types: vec![
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                quotient_carrier: None,
+                id: ty_src,
+                identity: TerminalIdentityIndex(1),
+                owns_linear_claim: false,
+                no_code_affine_cleanup: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::SharedBorrow),
+                }),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                quotient_carrier: None,
+                id: ty_dst,
+                identity: TerminalIdentityIndex(2),
+                owns_linear_claim: false,
+                no_code_affine_cleanup: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                }),
+            },
+        ]
+        .into(),
+        parameters: vec![
+            mk_param(place_src, 0, ty_src, StructuralAccess::SharedBorrow),
+            mk_param(place_dst, 1, ty_dst, StructuralAccess::MutableBorrow),
+        ],
+        structural_places: vec![],
+        entry_claims: vec![],
+        published_service_ceiling: vec![],
+    });
+    Arc::make_mut(&mut func.contracts).memory_accesses = vec![
+        SelectedMemoryAccess {
+            instruction: SelectedInstructionId(11),
+            origin: SelectedMemoryAccessOrigin::Block(BlockId::new(3).unwrap()),
+            place: place_src,
+            byte_offset: 0,
+            byte_count: 8,
+            role: SelectedMemoryAccessRole::ReadPlace,
+        },
+        SelectedMemoryAccess {
+            instruction: SelectedInstructionId(17),
+            origin: SelectedMemoryAccessOrigin::Block(BlockId::new(3).unwrap()),
+            place: place_dst,
+            byte_offset: 0,
+            byte_count: 8,
+            role: SelectedMemoryAccessRole::ReadPlace,
+        },
+        SelectedMemoryAccess {
+            instruction: SelectedInstructionId(21),
+            origin: SelectedMemoryAccessOrigin::Block(BlockId::new(3).unwrap()),
+            place: place_dst,
+            byte_offset: 0,
+            byte_count: 16,
+            role: SelectedMemoryAccessRole::WriteBacking,
+        },
+        SelectedMemoryAccess {
+            instruction: SelectedInstructionId(25),
+            origin: SelectedMemoryAccessOrigin::Block(BlockId::new(3).unwrap()),
+            place: place_dst,
+            byte_offset: 16,
+            byte_count: 16,
+            role: SelectedMemoryAccessRole::WriteBacking,
+        },
+    ];
+    func.blocks = SelectedBlocks::from(vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![],
+            terminator: mk_jump(1, 1, 2, 1),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: br_key,
+                    operands: vec![],
+                    implicit_uses: br_row.implicit_uses.clone(),
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                when_nonzero: SelectedSuccessor {
+                    block: SelectedBlockId(2),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: BlockId::new(3).unwrap(),
+                    psi_edge: Some(EdgeId::new(2).unwrap()),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+                when_zero: SelectedSuccessor {
+                    block: SelectedBlockId(3),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: BlockId::new(4).unwrap(),
+                    psi_edge: Some(EdgeId::new(3).unwrap()),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: body_insts,
+            terminator: mk_jump(90, 1, 2, 4),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+            instructions: vec![],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(91),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(5).unwrap(),
+            },
+        },
+    ]);
+
+    let empty_slots = HashMap::new();
+    let empty_non_escaping = HashSet::new();
+    let empty_edge_reads = HashMap::new();
+    let empty_multi_def = HashSet::new();
+    let empty_folded = HashSet::new();
+
+    super::cleanup::dce_and_copy_prop(
+        &mut func,
+        &empty_slots,
+        &empty_non_escaping,
+        &empty_edge_reads,
+        &empty_multi_def,
+        &empty_folded,
+    );
+    let hoisted = super::licm::hoist_loop_invariants(
+        &mut func,
+        &env,
+        vec_class,
+        &empty_slots,
+        &empty_multi_def,
+    );
+    assert!(
+        hoisted,
+        "expected src.ptr and dst.ptr to hoist to preheader"
+    );
+    super::cleanup::dce_and_copy_prop(
+        &mut func,
+        &empty_slots,
+        &empty_non_escaping,
+        &empty_edge_reads,
+        &empty_multi_def,
+        &empty_folded,
+    );
+
+    let preheader_load64s = func.blocks[0]
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { byte_offset: 0 }))
+        .count();
+    let loop_load64s = func.blocks[2]
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+        .count();
+    let any_len_load = func.blocks.iter().any(|b| {
+        b.instructions
+            .iter()
+            .any(|i| matches!(i.kind, SelectedInstructionKind::Load64 { byte_offset: 8 }))
+    });
+    let any_dead_sub = func.blocks.iter().any(|b| {
+        b.instructions
+            .iter()
+            .any(|i| matches!(i.kind, SelectedInstructionKind::WrappingSubtractI64))
+    });
+    let loop_bvas = func.blocks[2]
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.kind, SelectedInstructionKind::ByteViewAddress))
+        .count();
+
+    assert_eq!(
+        preheader_load64s, 2,
+        "expected exactly 2 hoisted Load64(0) in preheader (src.ptr + dst.ptr)"
+    );
+    assert_eq!(loop_load64s, 0, "expected 0 Load64 remaining in loop body");
+    assert!(!any_len_load, "expected dead .len Load64(8) to be deleted");
+    assert!(
+        !any_dead_sub,
+        "expected dead sub consuming .len to be deleted"
+    );
+    assert_eq!(
+        loop_bvas, 2,
+        "expected CSE to merge duplicate src and dst ByteViewAddress into 1 each"
+    );
+}
+
+#[test]
+fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
+    use calling_conventions::{ValueClass, ValuePlacement, ValueShape};
+    use selected_instructions::{
+        SelectedBlocks, SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
+        SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{PlaceId, StructuralTypeId};
+    use std::collections::{HashMap, HashSet};
+    use target_vocabulary::{
+        LegalizedCallUnitParameter, LegalizedStructuralContract, TargetStructuralParameter,
+    };
+    use terminal_psi::{
+        ByteSequenceCarrier, StructuralAccess, StructuralMultiplicity,
+        StructuralParameterDeclaration, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let load64_key = keys.load64.unwrap();
+    let store_key = keys.store.unwrap();
+    let jump_key = keys.jump;
+    let br_key = keys.conditional_branch;
+    let ret_key = keys.return_unit;
+    let u64_type = || ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let load64_row = env.constraint(load64_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let br_row = env.constraint(br_key).unwrap();
+
+    let gpr_class = load64_row.operands[0].class;
+    let vec_class = env
+        .constraint(keys.packed_load_128.unwrap())
+        .unwrap()
+        .operands[1]
+        .class;
+
+    let place_mut = PlaceId::new(1).unwrap();
+    let place_view = PlaceId::new(2).unwrap();
+    let ty_non_view = StructuralTypeId::new(1).unwrap();
+    let ty_view = StructuralTypeId::new(2).unwrap();
+
+    let mk_param = |place: PlaceId,
+                    position: u32,
+                    structural_type: StructuralTypeId,
+                    access: StructuralAccess| {
+        let shape = ValueShape {
+            class: ValueClass::Integer,
+            byte_size: 8,
+            alignment: 8,
+        };
+        LegalizedCallUnitParameter {
+            semantic: StructuralParameterDeclaration {
+                place,
+                position,
+                structural_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access,
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: vec![],
+            },
+            target: TargetStructuralParameter {
+                place,
+                structural_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access,
+                projected_qualifications: vec![],
+                shape,
+                placement: ValuePlacement {
+                    shape,
+                    locations: vec![],
+                },
+            },
+        }
+    };
+
+    let mut_ptr = VirtualRegisterId(0);
+    let view_ptr = VirtualRegisterId(1);
+    let val_a = VirtualRegisterId(2);
+    let val_b = VirtualRegisterId(3);
+
+    let vregs = vec![
+        VirtualRegister {
+            id: mut_ptr,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::StructuralParameter {
+                place: place_mut,
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: view_ptr,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::StructuralParameter {
+                place: place_view,
+                parameter_index: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: val_a,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(10),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: val_b,
+            class: gpr_class,
+            scalar_type: u64_type(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(11),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    // Both Load64s must stay inside the loop:
+    // - `mut_ptr` is a non-view MutableBorrow whose backing memory can be mutated.
+    // - `view_ptr` is a view descriptor whose own place has a `WritePlace` inside the loop.
+    let body_insts = vec![
+        SelectedInstruction {
+            id: SelectedInstructionId(10),
+            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+            constraint: load64_key,
+            operands: vec![
+                op_from(load64_row, 0, mut_ptr),
+                op_from(load64_row, 1, val_a),
+            ],
+            implicit_uses: load64_row.implicit_uses.clone(),
+            implicit_defs: load64_row.implicit_defs.clone(),
+            clobbers: load64_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(11),
+            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+            constraint: load64_key,
+            operands: vec![
+                op_from(load64_row, 0, view_ptr),
+                op_from(load64_row, 1, val_b),
+            ],
+            implicit_uses: load64_row.implicit_uses.clone(),
+            implicit_defs: load64_row.implicit_defs.clone(),
+            clobbers: load64_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(12),
+            kind: SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            constraint: store_key,
+            operands: vec![
+                op_from(store_row, 0, view_ptr),
+                op_from(store_row, 1, val_b),
+            ],
+            implicit_uses: store_row.implicit_uses.clone(),
+            implicit_defs: store_row.implicit_defs.clone(),
+            clobbers: store_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+    ];
+
+    let mk_jump = |id: u32, target: u32, src_blk: u64, edge: u64| SelectedTerminator::Jump {
+        instruction: SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: SelectedInstructionKind::Jump,
+            constraint: jump_key,
+            operands: vec![],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        successor: SelectedSuccessor {
+            block: SelectedBlockId(target),
+            role: SelectedSuccessorRole::Semantic,
+            source_target: BlockId::new(src_blk).unwrap(),
+            psi_edge: Some(EdgeId::new(edge).unwrap()),
+            structural_case: None,
+            bindings: vec![],
+            structural_bindings: vec![],
+            work: vec![],
+        },
+    };
+
+    let mut func = base_function(vec![], vregs, vec![], SelectedInstructionId(99), ret_key);
+    Arc::make_mut(&mut func.contracts).structural = Some(LegalizedStructuralContract {
+        result: None,
+        structural_types: vec![StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: ty_view,
+            identity: TerminalIdentityIndex(1),
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            }),
+        }]
+        .into(),
+        parameters: vec![
+            mk_param(place_mut, 0, ty_non_view, StructuralAccess::MutableBorrow),
+            mk_param(place_view, 1, ty_view, StructuralAccess::MutableBorrow),
+        ],
+        structural_places: vec![],
+        entry_claims: vec![],
+        published_service_ceiling: vec![],
+    });
+    Arc::make_mut(&mut func.contracts).memory_accesses = vec![SelectedMemoryAccess {
+        instruction: SelectedInstructionId(12),
+        origin: SelectedMemoryAccessOrigin::Block(BlockId::new(3).unwrap()),
+        place: place_view,
+        byte_offset: 0,
+        byte_count: 8,
+        role: SelectedMemoryAccessRole::WritePlace,
+    }];
+    func.blocks = SelectedBlocks::from(vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![],
+            terminator: mk_jump(1, 1, 2, 1),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: br_key,
+                    operands: vec![],
+                    implicit_uses: br_row.implicit_uses.clone(),
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                when_nonzero: SelectedSuccessor {
+                    block: SelectedBlockId(2),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: BlockId::new(3).unwrap(),
+                    psi_edge: Some(EdgeId::new(2).unwrap()),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+                when_zero: SelectedSuccessor {
+                    block: SelectedBlockId(3),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: BlockId::new(4).unwrap(),
+                    psi_edge: Some(EdgeId::new(3).unwrap()),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: body_insts,
+            terminator: mk_jump(90, 1, 2, 4),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+            instructions: vec![],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(91),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(5).unwrap(),
+            },
+        },
+    ]);
+
+    let empty_slots = HashMap::new();
+    let empty_non_escaping = HashSet::new();
+    let empty_edge_reads = HashMap::new();
+    let empty_multi_def = HashSet::new();
+    let empty_folded = HashSet::new();
+
+    super::cleanup::dce_and_copy_prop(
+        &mut func,
+        &empty_slots,
+        &empty_non_escaping,
+        &empty_edge_reads,
+        &empty_multi_def,
+        &empty_folded,
+    );
+    let hoisted = super::licm::hoist_loop_invariants(
+        &mut func,
+        &env,
+        vec_class,
+        &empty_slots,
+        &empty_multi_def,
+    );
+    assert!(
+        !hoisted,
+        "must not hoist Load64 from non-view MutableBorrow or written view descriptor"
+    );
+    let loop_load64s = func.blocks[2]
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+        .count();
+    assert_eq!(
+        loop_load64s, 2,
+        "both non-view MutableBorrow and written descriptor Load64 must stay in loop body"
+    );
+}
