@@ -73,12 +73,21 @@ bitmask_bound_ok = (
     "machine main()->u8{let v:u32=9999;let idx:u32=v & 1023;slot(idx)}"
 )
 
+nested_match_sum_ok = (
+    "machine take(v:u32)->u8 requires v<65535{match v==42 {true->42,_->1}}"
+    "machine step(kind:u8,sc:u32,b:u32)->u8{"
+    "let csc:u32=match kind==2 || kind==3 {true->0,_->match b<=1 && sc<=65533 {true->sc+b,_->65534}};"
+    "take(csc)}"
+    "machine main()->u8{step(0,41,1)}"
+)
+
 if __name__ == "__main__":
     run_cases(__doc__, [("cross-file", (caller + constants(0), provider + constants(250)), 42),
                         ("linked-payload", payload_units(), 42),
                         ("later-file", mixed_units(), 42),
                         ("named-const-sum-bound", sum_bound_ok, 42),
                         ("bitmask-bound", bitmask_bound_ok, 42),
+                        ("nested-match-bounded-sum", nested_match_sum_ok, 42),
                         ("staged-service-later-data-lifetimes",
                          service_later_data_units(
                              "public data Target requires false {}",
@@ -91,6 +100,10 @@ if __name__ == "__main__":
                 sum_bound_ok.replace("const LIMIT:u32=64;", "const LIMIT:u64=64;"), 2),
                ("bitmask-bound-too-wide",
                 bitmask_bound_ok.replace("v & 1023", "v & 1024"), 2),
+               ("nested-match-bounded-sum-overflow",
+                nested_match_sum_ok.replace("sc<=65533", "sc<=65534"), 2),
+               ("nested-match-bounded-sum-addend-too-wide",
+                nested_match_sum_ok.replace("b<=1", "b<=2"), 2),
                ("staged-service-later-data-missing-lifetime",
                 service_later_data_units(
                     "public data Target<'a> { bytes: @'a [u8]; }",
