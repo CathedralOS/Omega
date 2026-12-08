@@ -334,10 +334,9 @@ impl CallableApplication {
                         integer_type: landed_type,
                         value,
                     };
-                let node = program
-                    .materialize_canonical_const_value(carrier, &decoded)
-                    .ok_or("qualified scalar integer could not be materialized in its carrier")?;
-                return Ok(program.expression_table.insert(node));
+                return program
+                    .materialize_canonical_const_expression(carrier, &decoded)
+                    .ok_or("qualified scalar integer could not be materialized in its carrier");
             }
             // Substituting an anonymous argument for a const binder keeps
             // arithmetic on that value in the binder's declared type.
@@ -374,10 +373,9 @@ impl CallableApplication {
                         application_identity::const_value::DecodedCanonicalConstValue::Boolean(
                             *flag,
                         );
-                    let node = program
-                        .materialize_canonical_const_value(carrier, &decoded)
-                        .ok_or("qualified scalar bool could not be materialized in its carrier")?;
-                    return Ok(program.expression_table.insert(node));
+                    return program
+                        .materialize_canonical_const_expression(carrier, &decoded)
+                        .ok_or("qualified scalar bool could not be materialized in its carrier");
                 }
                 Ok(program.expression_table.insert_copy(value))
             }
@@ -400,10 +398,9 @@ impl CallableApplication {
                 {
                     return Err("callable canonical value lost its exact declared carrier");
                 }
-                let value = program
-                    .materialize_canonical_const_value(carrier, &decoded)
-                    .ok_or("callable canonical value does not match its declared schema")?;
-                Ok(program.expression_table.insert(value))
+                program
+                    .materialize_canonical_const_expression(carrier, &decoded)
+                    .ok_or("callable canonical value does not match its declared schema")
             }
             types::TypeReferenceNode::Named { symbol, name } if symbol.is_valid() => {
                 if let Some(declaration) = program.const_declaration_by_symbol(symbol) {
@@ -422,10 +419,9 @@ impl CallableApplication {
                     let decoded = value
                         .decode_encoding()
                         .ok_or("a static case lost its canonical value")?;
-                    let node = program
-                        .materialize_canonical_const_value(carrier, &decoded)
-                        .ok_or("a static case cannot be constructed at the selected carrier")?;
-                    return Ok(program.expression_table.insert(node));
+                    return program
+                        .materialize_canonical_const_expression(carrier, &decoded)
+                        .ok_or("a static case cannot be constructed at the selected carrier");
                 } else if let Some(record) = program.conformance_by_symbol(symbol) {
                     if !record.lifetime_parameters.is_empty()
                         || !program.conformance_type_parameters(record).is_empty()

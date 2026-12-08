@@ -82,7 +82,11 @@ resolution, typing, proof, ownership or lowering code.
 Within a cohort, [expression meanings](src/expressions/expression_meanings.rs) prepares
 domain casts and selected operator calls from operands outward: a cast can supply an
 operator's operand type, and an operator can supply an enclosing cast's result type.
-Value casts retain their declared operand type so publication can identify exact numeric
+[Domain cast accounting](src/types/domain_cast_accounting.rs) publishes each accounted
+simultaneous domain-cast run onto `ExpressionTable`'s `resolved_domain_casts` side-table
+(input/result types, operand handle, added/removed domain entries, and entry handles),
+so Stage 05 reads the run directly without walking backwards through nested `Cast` nodes
+or inverting `result_type`. Value casts retain their declared operand type so publication can identify exact numeric
 conversions after specialization. Selected calls keep static arguments and the authored
 declaration choice without adding checker evidence. Closed type and const applications
 go to normal specialization, and the lowered-form checker refuses unsupported domain

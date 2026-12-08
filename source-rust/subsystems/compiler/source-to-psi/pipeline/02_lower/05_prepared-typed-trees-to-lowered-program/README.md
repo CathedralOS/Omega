@@ -1,6 +1,6 @@
 # 05 - Prepared typed trees to lowered program
 
-This stage accepts the `PreparedTypedTrees` issued by [stage 04](../04_typed-trees-to-prepared-typed-trees/src/preparation.rs). It lowers those trees and fills the [check tables](../../representations/lowered-program/README.md) that stage 06 reads. It covers scalar code and plain data:
+This stage accepts the `PreparedTypedTrees` issued by [stage 04](../04_typed-trees-to-prepared-typed-trees/src/preparation.rs). It lowers those trees and fills the [check tables](../../representations/lowered-program/README.md) that stage 06 reads. For simultaneous domain casts (`CastForm::Entry`), [read/typing/casts.rs](src/read/typing/casts.rs) reads the `ResolvedDomainCast` side-table published by stage 03 (`ExpressionTable::resolved_domain_cast`) instead of walking nested `Cast` nodes or inverting `result_type`. It covers scalar code and plain data:
 records (literals, field reads, stores, whole copies) and sums (case literals,
 case tests, dispatch and `match` with payload bindings). It is the second
 piece of [check on the lowered form](../../../../../../wiki/drafts/designs/check_on_lowered_form.md):

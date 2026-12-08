@@ -1008,13 +1008,18 @@ impl<'input> Arguments<'input> {
         } else {
             carrier
         };
-        let literal = program
-            .materialize_canonical_const_value(base_carrier, &value)
+        let (literal, plan) = program
+            .materialize_canonical_const_value_with_plan(base_carrier, &value)
             .ok_or("evaluated argument does not match its declared type")?;
         constant_arguments::settle_const_argument(program, job.argument, literal)?;
         if let TypeReferenceNode::ConstExpression(settled) =
             *program.type_reference_table.type_reference(job.argument)
         {
+            if let Some(plan) = plan {
+                program
+                    .expression_table
+                    .set_resolved_domain_cast(settled, plan);
+            }
             program
                 .expression_table
                 .set_constructed_value_type_reference(settled, base_carrier);

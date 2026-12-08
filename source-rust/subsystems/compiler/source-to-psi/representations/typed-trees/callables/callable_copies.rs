@@ -713,6 +713,28 @@ fn expression_type_payloads(owner: &mut impl TypePayloadTransform, expression: E
             cast.result_type = owner.reference(cast.result_type);
             cast.recast_storage_type = owner.reference(cast.recast_storage_type);
             cast.semantic_domain_arguments = owner.reference_span(cast.semantic_domain_arguments);
+            if let Some(mut plan) = owner
+                .tables()
+                .expression_table
+                .resolved_domain_cast(expression)
+                .cloned()
+            {
+                plan.input_type = owner.reference(plan.input_type);
+                plan.result_type = owner.reference(plan.result_type);
+                for entry in &mut plan.added_domains {
+                    entry.arguments = owner.reference_span(entry.arguments);
+                }
+                for entry in &mut plan.removed_domains {
+                    entry.arguments = owner.reference_span(entry.arguments);
+                }
+                if let Some(slot) = owner
+                    .tables()
+                    .expression_table
+                    .resolved_domain_cast_mut(expression)
+                {
+                    *slot = plan;
+                }
+            }
         }
         ExpressionNode::TypeExpression(reference) | ExpressionNode::ZeroValue(reference) => {
             *reference = owner.reference(*reference)

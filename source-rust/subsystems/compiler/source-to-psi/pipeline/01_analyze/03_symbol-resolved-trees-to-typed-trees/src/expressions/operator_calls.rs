@@ -1065,11 +1065,10 @@ fn operator_binding(
             // A closed operand is a value in its declared carrier. Publishing a
             // named type here would require a declaration for the literal itself.
             let literal = program
-                .materialize_canonical_const_value(*declared_carrier, &decoded)
+                .materialize_canonical_const_expression(*declared_carrier, &decoded)
                 .ok_or_else(|| {
                     failure("operator constant does not inhabit its declared carrier")
                 })?;
-            let literal = program.expression_table.insert(literal);
             let reference = program
                 .type_reference_table
                 .insert(crate::source_state::types::TypeReferenceNode::ConstExpression(literal));

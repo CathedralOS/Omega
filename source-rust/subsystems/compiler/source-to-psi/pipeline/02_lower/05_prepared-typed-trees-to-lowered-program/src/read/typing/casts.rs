@@ -676,7 +676,7 @@ impl Program<'_> {
                 .slice_view_parts(id, actual)?
                 .ok_or_else(|| unavailable("slice element cast of a non-slice value"))?
                 .element_qualification;
-            for (domain, origin) in removed.into_iter().rev() {
+            for (domain, origin) in removed {
                 self.domain_removal(id, domain, actual, origin)?;
                 retained_elem.domains = retained_elem
                     .domains
@@ -706,7 +706,7 @@ impl Program<'_> {
             });
         }
         let mut retained = actual.qualification();
-        for (domain, origin) in removed.into_iter().rev() {
+        for (domain, origin) in removed {
             self.domain_removal(id, domain, actual, origin)?;
             retained.domains = retained
                 .domains
@@ -731,108 +731,75 @@ impl Program<'_> {
         self.establish_domains(id, operand, result, added, source)
     }
 
-    /// Recover the input from the signed entries and verify typing's
-    /// accounting coordinates. Only the complete cast presents a new type.
+    /// Read the domain-cast accounting plan published by Stage 03
+    /// (`domain_cast_accounting`) directly from `ExpressionTable::resolved_domain_casts`.
     pub(in crate::read) fn read_domain_cast(
         &mut self,
         id: MachineId,
         context: CastContext<'_>,
-        mut handle: ExpressionHandle,
-        first_read: &TableCastExpression,
-        mut entry: language_core::cast_form::CastEntry,
+        handle: ExpressionHandle,
+        _first_read: &TableCastExpression,
+        _entry: language_core::cast_form::CastEntry,
     ) -> Checked<DomainCast> {
-        use language_core::cast_form::CastEntryKind;
-        let unavailable = |what| foreign(id, what);
-        let mut site = *first_read;
-        if !site.result_type.is_valid() {
-            return Err(unavailable("domain cast typing did not account for"));
-        }
-        let result = self.value_type(id, site.result_type)?;
-        let slice_element = entry.slice_element;
-        let mut after = result;
-        let mut removed = Vec::new();
+        let Some(plan) = self
+            .typed
+            .expression_table
+            .resolved_domain_cast(handle)
+            .cloned()
+        else {
+            return Err(foreign(id, "domain cast typing did not account for"));
+        };
+        let input = self.value_type(id, plan.input_type)?;
+        let result = self.value_type(id, plan.result_type)?;
         let mut added = DomainSet::EMPTY;
-        let mut tests = Vec::new();
-        loop {
-            let named = self.entry_domains(id, &site)?;
-            let before = self.entry_input(id, &site, entry, after, named)?;
-            self.domain_entry_change(id, before, after, &site, entry, named)?;
-            let (input, output, after_policy) = if slice_element {
-                let before_parts = self
-                    .slice_view_parts(id, before)?
-                    .ok_or_else(|| unavailable("slice element cast of a non-slice value"))?;
-                let after_parts = self
-                    .slice_view_parts(id, after)?
-                    .ok_or_else(|| unavailable("slice element cast of a non-slice value"))?;
-                (
-                    before_parts.element_qualification.domains,
-                    after_parts.element_qualification.domains,
-                    after_parts.element_qualification.policy,
-                )
-            } else {
-                (
-                    before.qualification().domains,
-                    after.qualification().domains,
-                    after.qualification().policy,
-                )
-            };
-            match entry.kind {
-                CastEntryKind::Add => {
-                    // A clause cannot assume its own assertion to establish a
-                    // predicate domain or attach legacy Trapping arithmetic.
-                    // Pure total policy tags (`+Wrapping`, `+Saturating`) and
-                    // core policy markers carry no value predicate.
-                    if matches!(context, CastContext::Clause)
-                        && (output.members().any(|domain| {
-                            !input.contains(domain) && !self.is_core_policy_marker(domain)
-                        }) || after_policy == Some(crate::body::Policy::Trapping))
-                    {
-                        return Err(reject(
-                            id,
-                            SourceOrigin::of(self.typed.expression_table.source_span(handle)),
-                            "domain establishment in a clause term",
-                        ));
-                    }
-                    for gained in output.members().filter(|domain| !input.contains(*domain)) {
-                        added = added
-                            .with(gained)
-                            .ok_or_else(|| unavailable("domain cast repeats an addition"))?;
-                    }
-                }
-                CastEntryKind::Remove => {
-                    let at = SourceOrigin::of(self.typed.expression_table.source_span(handle));
-                    removed.extend(named.members().map(|domain| (domain, at)));
-                }
-                CastEntryKind::Keep => {}
-            }
-            if entry.first {
-                return Ok(DomainCast {
-                    value: site.value,
-                    input: before,
-                    result,
-                    added,
-                    tests,
-                    removed,
-                    slice_element,
-                });
-            }
-            // Typing allocates nested operands before their consumers.
-            if site.value.arena_index() >= handle.arena_index() {
-                return Err(unavailable("domain cast lost its earlier entry"));
-            }
-            handle = site.value;
-            let ExpressionNode::Cast(previous) = self.node(id, handle)? else {
-                return Err(unavailable(
-                    "domain cast lost an entry of its simultaneous run",
+        for entry in &plan.added_domains {
+            let domain = self.supplied_domain_instance(
+                id,
+                DomainInstance {
+                    declaration: entry.symbol,
+                    identity: entry.semantic_id,
+                },
+            )?;
+            if matches!(context, CastContext::Clause) && !self.is_core_policy_marker(domain) {
+                return Err(reject(
+                    id,
+                    SourceOrigin::of(self.typed.expression_table.source_span(handle)),
+                    "domain establishment in a clause term",
                 ));
-            };
-            if let CastContext::Body(slots) = context {
-                // The run is read from its outermost entry back to its
-                // operand. Restore source order when wrapping that operand.
+            }
+            added = added
+                .with(domain)
+                .ok_or_else(|| foreign(id, "domain cast repeats an addition"))?;
+        }
+        if matches!(context, CastContext::Clause) && plan.adds_trapping_policy {
+            return Err(reject(
+                id,
+                SourceOrigin::of(self.typed.expression_table.source_span(handle)),
+                "domain establishment in a clause term",
+            ));
+        }
+        let mut removed = Vec::with_capacity(plan.removed_domains.len());
+        for entry in &plan.removed_domains {
+            let domain = self.supplied_domain_instance(
+                id,
+                DomainInstance {
+                    declaration: entry.symbol,
+                    identity: entry.semantic_id,
+                },
+            )?;
+            let at = SourceOrigin::of(self.typed.expression_table.source_span(entry.entry));
+            removed.push((domain, at));
+        }
+        let mut tests = Vec::new();
+        if let CastContext::Body(slots) = context {
+            for &entry_handle in plan.entry_handles.iter().rev() {
+                if entry_handle == handle {
+                    continue;
+                }
                 for test in self
                     .typed
                     .expression_table
-                    .executable_domain_tests(handle)
+                    .executable_domain_tests(entry_handle)
                     .iter()
                     .rev()
                 {
@@ -841,59 +808,16 @@ impl Program<'_> {
                     }
                 }
             }
-            site = *previous;
-            entry = site
-                .form
-                .entry()
-                .ok_or_else(|| unavailable("domain cast lost its first entry"))?;
-            if !site.result_type.is_valid()
-                || self.cast_coordinate_type(id, site.result_type)?.erased() != before.erased()
-            {
-                return Err(unavailable(
-                    "domain cast entries disagree on their qualifications",
-                ));
-            }
-            after = before;
         }
-    }
-
-    /// Keeps the selected declaration for origin tracking. A transparent alias
-    /// expands to its leaf domains, each with its own setup and ownership.
-    fn entry_domains(&self, id: MachineId, cast: &TableCastExpression) -> Checked<DomainSet> {
-        if Policy::of_domain(cast.domain).is_some() {
-            return Ok(DomainSet::EMPTY);
-        }
-        let selected = self.supplied_domain_instance(
-            id,
-            DomainInstance {
-                declaration: cast.semantic_domain_symbol,
-                identity: cast.semantic_domain_id,
-            },
-        )?;
-        let definition = self.domain_theory(id, selected)?;
-        if definition.alias.is_none() {
-            return Ok(DomainSet::EMPTY.with(selected).expect("one domain fits"));
-        }
-        let invalid = |reason| {
-            reject(
-                id,
-                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
-                reason,
-            )
-        };
-        let mut named = DomainSet::EMPTY;
-        for (member, identity) in
-            crate::source_state::domain::expanded_alias_members(self.typed, selected.declaration)
-                .map_err(invalid)?
-        {
-            named = named
-                .with(crate::body::DomainInstance {
-                    declaration: member.symbol,
-                    identity,
-                })
-                .ok_or_else(|| invalid("more than four declared domains"))?;
-        }
-        Ok(named)
+        Ok(DomainCast {
+            value: plan.operand,
+            input,
+            result,
+            added,
+            tests,
+            removed,
+            slice_element: plan.slice_element,
+        })
     }
 
     fn slice_view_parts(&self, id: MachineId, value: ValueType) -> Checked<Option<SliceViewParts>> {
@@ -1008,82 +932,6 @@ impl Program<'_> {
         Ok(ValueType::Record(new_id, slice_qualification, regions))
     }
 
-    /// Recover the input of this signed entry from its retained output.
-    fn entry_input(
-        &mut self,
-        id: MachineId,
-        cast: &TableCastExpression,
-        entry: language_core::cast_form::CastEntry,
-        result: ValueType,
-        named: DomainSet,
-    ) -> Checked<ValueType> {
-        use language_core::cast_form::CastEntryKind;
-        let unavailable = || {
-            foreign(
-                id,
-                "domain cast result does not account for its input domains",
-            )
-        };
-        if entry.slice_element {
-            let after_parts = self.slice_view_parts(id, result)?.ok_or_else(unavailable)?;
-            if entry.kind == CastEntryKind::Add {
-                let written = self.cast_coordinate_type(id, cast.target_type)?;
-                let before_parts = self
-                    .slice_view_parts(id, written)?
-                    .ok_or_else(unavailable)?;
-                if before_parts.element_carrier != after_parts.element_carrier
-                    || before_parts.access != after_parts.access
-                    || before_parts.slice_qualification != after_parts.slice_qualification
-                {
-                    return Err(unavailable());
-                }
-                return Ok(match (written, result) {
-                    (ValueType::Record(row, qual, _), ValueType::Record(_, _, regions)) => {
-                        ValueType::Record(row, qual, regions)
-                    }
-                    _ => return Err(unavailable()),
-                });
-            }
-            let mut before = after_parts.element_qualification;
-            if let Some(policy) = Policy::of_domain(cast.domain) {
-                before.policy = match (entry.kind, before.policy) {
-                    (CastEntryKind::Remove, None) => Some(policy),
-                    (CastEntryKind::Keep, Some(after)) if after == policy => Some(after),
-                    _ => return Err(unavailable()),
-                };
-            } else if entry.kind == CastEntryKind::Remove {
-                for domain in named.members() {
-                    before.domains = before.domains.with(domain).ok_or_else(unavailable)?;
-                }
-            }
-            return self.slice_view_with_element_qualification(id, result, before);
-        }
-        if entry.kind == CastEntryKind::Add {
-            let written = self.cast_coordinate_type(id, cast.target_type)?;
-            if written.erased().qualified(Qualification::NONE)
-                != result.erased().qualified(Qualification::NONE)
-            {
-                return Err(unavailable());
-            }
-            return result
-                .qualified(written.qualification())
-                .ok_or_else(unavailable);
-        }
-        let mut before = result.qualification();
-        if let Some(policy) = Policy::of_domain(cast.domain) {
-            before.policy = match (entry.kind, before.policy) {
-                (CastEntryKind::Remove, None) => Some(policy),
-                (CastEntryKind::Keep, Some(after)) if after == policy => Some(after),
-                _ => return Err(unavailable()),
-            };
-        } else if entry.kind == CastEntryKind::Remove {
-            for domain in named.members() {
-                before.domains = before.domains.with(domain).ok_or_else(unavailable)?;
-            }
-        }
-        result.qualified(before).ok_or_else(unavailable)
-    }
-
     /// Add domains after checking their predicates. Canonical checking decides
     /// whether the value already proves membership or its author may issue it.
     /// Fresh zero construction separately requires issuance authority.
@@ -1139,100 +987,6 @@ impl Program<'_> {
             result: Some(result),
             source,
         })
-    }
-
-    /// Checks domain changes uniformly for executable and logical casts.
-    /// Qualification changes keep the base type, regions, and ownership; each
-    /// entry changes only its named domain or policy.
-    fn domain_entry_change(
-        &self,
-        id: MachineId,
-        operand: ValueType,
-        result: ValueType,
-        cast: &TableCastExpression,
-        entry: language_core::cast_form::CastEntry,
-        named: DomainSet,
-    ) -> Checked<()> {
-        use language_core::cast_form::CastEntryKind;
-        let mistyped = |what| foreign(id, what);
-        let (before, after) = if entry.slice_element {
-            let operand_parts = self
-                .slice_view_parts(id, operand)?
-                .ok_or_else(|| mistyped("slice element cast entry on a non-slice type"))?;
-            let result_parts = self
-                .slice_view_parts(id, result)?
-                .ok_or_else(|| mistyped("slice element cast entry to a non-slice type"))?;
-            if operand_parts.element_carrier != result_parts.element_carrier
-                || operand_parts.access != result_parts.access
-                || operand_parts.slice_qualification != result_parts.slice_qualification
-            {
-                return Err(mistyped("domain cast entry that changes the carrier"));
-            }
-            (
-                operand_parts.element_qualification,
-                result_parts.element_qualification,
-            )
-        } else {
-            if operand.qualified(Qualification::NONE) != result.qualified(Qualification::NONE)
-                || operand.qualified(Qualification::NONE).is_none()
-            {
-                return Err(mistyped("domain cast entry that changes the carrier"));
-            }
-            (
-                self.effective_qualification(operand),
-                self.effective_qualification(result),
-            )
-        };
-        if entry.kind == CastEntryKind::Keep {
-            if before != after {
-                return Err(mistyped("kept domain that changes the type"));
-            }
-            if !named.is_subset_of(&before.domains) {
-                return Err(mistyped("kept domain that the operand does not carry"));
-            }
-            return Ok(());
-        }
-        let (wider, narrower) = match entry.kind {
-            CastEntryKind::Remove => (before, after),
-            CastEntryKind::Add => (after, before),
-            CastEntryKind::Keep => return Err(mistyped("kept domain without an unchanged type")),
-        };
-        let invalid =
-            || mistyped("domain cast entry that does not change exactly the domain it names");
-        if let Some(policy) = Policy::of_domain(cast.domain) {
-            return if wider.policy == Some(policy)
-                && narrower.policy.is_none()
-                && wider.domains == narrower.domains
-            {
-                Ok(())
-            } else {
-                Err(invalid())
-            };
-        }
-        if !narrower.domains.is_subset_of(&wider.domains)
-            || narrower.policy != wider.policy
-            || !named.is_subset_of(&wider.domains)
-            || named
-                .members()
-                .any(|domain| narrower.domains.contains(domain))
-        {
-            return Err(invalid());
-        }
-        let mut allowed = named;
-        if entry.kind == CastEntryKind::Add {
-            allowed = DomainSet::EMPTY;
-            for domain in named.members() {
-                allowed = self.with_refinement(id, allowed, domain)?;
-            }
-        }
-        if wider
-            .domains
-            .members()
-            .any(|d| !narrower.domains.contains(d) && !allowed.contains(d))
-        {
-            return Err(invalid());
-        }
-        Ok(())
     }
 
     /// Issuance restricts adding a domain, not dropping its qualification.

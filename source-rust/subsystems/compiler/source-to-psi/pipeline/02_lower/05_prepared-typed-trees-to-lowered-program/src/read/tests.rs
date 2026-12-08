@@ -3441,6 +3441,24 @@ fn cast_and_domain_removal_violations_reject_instead_of_refusing_unsupported() {
                     slice_element: false,
                 }),
             }));
+    typed.expression_table.set_resolved_domain_cast(
+        domain_cast_unit,
+        crate::source_state::expression::ResolvedDomainCast {
+            operand: unit_call,
+            input_type: u8_ref,
+            result_type: u8_in_plain_ref,
+            slice_element: false,
+            added_domains: vec![crate::source_state::expression::ResolvedDomainEntry {
+                symbol: plain_domain,
+                semantic_id: plain_id,
+                arguments: arena::HandleSpan::empty(),
+                entry: ExpressionHandle::invalid(),
+            }],
+            removed_domains: Vec::new(),
+            entry_handles: Vec::new(),
+            adds_trapping_policy: false,
+        },
+    );
 
     let mut program = Program::new(&typed, false);
     let id = program.reserve_row(caller).unwrap();

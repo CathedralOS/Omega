@@ -283,28 +283,6 @@ impl Program<'_> {
             .ok_or_else(|| refuse_at(id, Unserved::Type("domain on a type parameter")))
     }
 
-    /// Intermediate type of a simultaneous cast; displayed domains need a
-    /// complete base type only at the cast's start and result.
-    pub(in crate::read) fn cast_coordinate_type(
-        &mut self,
-        id: MachineId,
-        handle: TypeReferenceHandle,
-    ) -> Checked<ValueType> {
-        if let TypeReferenceNode::Constrained {
-            base_type,
-            constraints,
-        } = self.typed.type_reference_table.type_reference(handle)
-        {
-            let carrier = self.value_type(id, *base_type)?;
-            let qualification =
-                self.type_qualification(id, carrier, *constraints, DomainSpelling::CastCoordinate)?;
-            return carrier
-                .qualified(qualification)
-                .ok_or_else(|| refuse_at(id, Unserved::Type("domain on a type parameter")));
-        }
-        self.value_type(id, handle)
-    }
-
     pub(crate) fn core_policy_domain(
         &self,
         domain: crate::body::DomainInstance,
