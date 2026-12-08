@@ -2352,7 +2352,7 @@ fn promote_function(
         keys,
         gpr64_class,
         &post_addr_multi_def,
-    );
+    ) | address_cse::split_aarch64_large_address_offsets(function, environment);
     let mut post_addr_mem_remap = HashMap::new();
     let post_mem_multi_def = collect_multi_def_vregs(function);
     let folded_mem_alu = address_mode_fold::fold_x86_scalar_memory_alu_operands(
@@ -2362,7 +2362,8 @@ fn promote_function(
         &post_mem_multi_def,
         &mut post_addr_mem_remap,
     );
-    if folded_addr || folded_mem_alu {
+    let cse_addr = address_cse::cse_same_block_address_offsets_and_immediates(function);
+    if folded_addr || folded_mem_alu || cse_addr {
         if folded_addr {
             let mut post_addr_if_converted = false;
             for _ in 0..2 {
@@ -2472,6 +2473,11 @@ pub(crate) fn normalize_baseline_addressing(
         ) {
             changed = true;
         }
+        if allow_address_offset_fold
+            && address_cse::split_aarch64_large_address_offsets(function, environment)
+        {
+            changed = true;
+        }
         let mut mem_remap = HashMap::new();
         let post_addr_multi_def = collect_multi_def_vregs(function);
         if address_mode_fold::fold_x86_scalar_memory_alu_operands(
@@ -2544,6 +2550,11 @@ pub(crate) fn normalize_baseline_addressing(
                 reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
                 prune_dead_metadata(function);
                 cleanup::fuse_compare_zero_branches(function, environment, &keys);
+                renumber_function(function);
+                any_changed = true;
+            }
+            if address_cse::cse_same_block_address_offsets_and_immediates(function) {
+                prune_dead_metadata(function);
                 renumber_function(function);
                 any_changed = true;
             }
@@ -2868,6 +2879,7 @@ fn fuse_movemask_bitwise_ops(
     any_changed
 }
 
+mod address_cse;
 mod address_mode_fold;
 mod block_promotion;
 mod block_state;

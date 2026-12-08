@@ -5739,6 +5739,290 @@ fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
 }
 
 #[test]
+fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+    };
+
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let ret_edge = EdgeId::new(1).unwrap();
+
+    let build_fn = |target: NativeTarget, off_a: u32, off_b: u32, insert_call_between: bool| {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let addr_key = keys.address_offset.unwrap();
+        let addr_row = env.constraint(addr_key).unwrap();
+        let load64_key = keys.load64.unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let store_key = keys.store.unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+        let call_key = keys.call_unit[0];
+        let call_row = env.constraint(call_key).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_ty,
+            class: gpr_class,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let mut instructions = vec![
+            mk_inst(
+                1,
+                SelectedInstructionKind::AddressOffset { byte_offset: off_a },
+                addr_key,
+                addr_row,
+                &[VirtualRegisterId(0), VirtualRegisterId(1)],
+            ),
+            mk_inst(
+                2,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                load64_key,
+                load64_row,
+                &[VirtualRegisterId(1), VirtualRegisterId(2)],
+            ),
+            mk_inst(
+                3,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(1),
+                },
+                keys.materialize_i64,
+                mat_row,
+                &[VirtualRegisterId(3)],
+            ),
+        ];
+        if insert_call_between {
+            instructions.push(mk_inst(
+                4,
+                SelectedInstructionKind::CallUnit {
+                    target: selected_instructions::SelectedCallTarget::Machine(
+                        MachineId::new(9).unwrap(),
+                    ),
+                },
+                call_key,
+                call_row,
+                &[],
+            ));
+        }
+        instructions.extend([
+            mk_inst(
+                5,
+                SelectedInstructionKind::AddressOffset { byte_offset: off_b },
+                addr_key,
+                addr_row,
+                &[VirtualRegisterId(0), VirtualRegisterId(4)],
+            ),
+            mk_inst(
+                6,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(1),
+                },
+                keys.materialize_i64,
+                mat_row,
+                &[VirtualRegisterId(5)],
+            ),
+            mk_inst(
+                7,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 1,
+                },
+                store_key,
+                store_row,
+                &[VirtualRegisterId(4), VirtualRegisterId(5)],
+            ),
+        ]);
+
+        let func = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: MachineId::new(202).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                boundary_settlements: Vec::new(),
+                memory_accesses: Vec::new(),
+                virtual_registers: vec![
+                    mk_vreg(
+                        0,
+                        VirtualRegisterOrigin::EntryParameter {
+                            parameter_index: 0,
+                            source_value: ValueId::new(1).unwrap(),
+                        },
+                    ),
+                    mk_vreg(
+                        1,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 1,
+                        },
+                    ),
+                    mk_vreg(
+                        2,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(2),
+                            operand: 1,
+                        },
+                    ),
+                    mk_vreg(
+                        3,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(3),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(
+                        4,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(5),
+                            operand: 1,
+                        },
+                    ),
+                    mk_vreg(
+                        5,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(6),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(
+                        6,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(4),
+                            operand: 1,
+                        },
+                    ),
+                ],
+                structural_block_parameters: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        8,
+                        SelectedInstructionKind::ReturnScalar,
+                        keys.return_i64,
+                        ret_row,
+                        &[VirtualRegisterId(3)],
+                    ),
+                    psi_return_edge: ret_edge,
+                },
+            }]),
+        };
+        (func, env)
+    };
+
+    // Positive (AArch64): `0x18008` (Load64) and `0x18010` (Store 1) both split to page
+    // `0x18000` with low offsets `8` and `16`, and CSE then collapses both `AddressOffset(0x18000)`
+    // and both `MaterializeI64(1)` into single definitions.
+    let (mut arm_fn, arm_env) = build_fn(NativeTarget::macos_arm64(), 0x18008, 0x18010, false);
+    assert!(super::address_cse::split_aarch64_large_address_offsets(
+        &mut arm_fn,
+        &arm_env
+    ));
+    assert!(super::address_cse::cse_same_block_address_offsets_and_immediates(&mut arm_fn));
+    let kinds: Vec<_> = arm_fn.blocks[0]
+        .instructions
+        .iter()
+        .map(|i| i.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            SelectedInstructionKind::AddressOffset {
+                byte_offset: 0x18000,
+            },
+            SelectedInstructionKind::Load64 { byte_offset: 8 },
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(1),
+            },
+            SelectedInstructionKind::Store {
+                byte_offset: 16,
+                byte_size: 1,
+            },
+        ]
+    );
+    // Store now reuses v1 (the single page base) and v3 (the single MaterializeI64(1)).
+    assert_eq!(
+        arm_fn.blocks[0].instructions[3].operands[0].virtual_register,
+        VirtualRegisterId(1)
+    );
+    assert_eq!(
+        arm_fn.blocks[0].instructions[3].operands[1].virtual_register,
+        VirtualRegisterId(3)
+    );
+
+    // Negative 1 (AArch64): unaligned `0x18004` for `Load64` (scale 8) refuses page split,
+    // while `0x18010` for `Store(1)` still splits cleanly.
+    let (mut unaligned_fn, unaligned_env) =
+        build_fn(NativeTarget::macos_arm64(), 0x18004, 0x18010, false);
+    assert!(super::address_cse::split_aarch64_large_address_offsets(
+        &mut unaligned_fn,
+        &unaligned_env
+    ));
+    assert_eq!(
+        unaligned_fn.blocks[0].instructions[0].kind,
+        SelectedInstructionKind::AddressOffset {
+            byte_offset: 0x18004,
+        }
+    );
+    assert_eq!(
+        unaligned_fn.blocks[0].instructions[1].kind,
+        SelectedInstructionKind::Load64 { byte_offset: 0 }
+    );
+
+    // Negative 2 (AArch64): intervening call clears the CSE table so neither `AddressOffset`
+    // nor `MaterializeI64` is extended across the call boundary.
+    let (mut call_fn, call_env) = build_fn(NativeTarget::macos_arm64(), 0x18008, 0x18010, true);
+    assert!(super::address_cse::split_aarch64_large_address_offsets(
+        &mut call_fn,
+        &call_env
+    ));
+    assert!(!super::address_cse::cse_same_block_address_offsets_and_immediates(&mut call_fn));
+
+    // Negative 3 (x86-64): page split is AArch64-only; same-block CSE still deduplicates `MaterializeI64(1)`.
+    let (mut x86_fn, x86_env) = build_fn(NativeTarget::linux_x64(), 0x18008, 0x18010, false);
+    assert!(!super::address_cse::split_aarch64_large_address_offsets(
+        &mut x86_fn,
+        &x86_env
+    ));
+    assert!(super::address_cse::cse_same_block_address_offsets_and_immediates(&mut x86_fn));
+    assert_eq!(
+        x86_fn.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::MaterializeI64 { .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_shares_owner() {
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
         let env = register_environment::baseline_target_register_environment(target).unwrap();
