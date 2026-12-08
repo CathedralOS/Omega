@@ -2122,36 +2122,36 @@ fn materialize_scalar_float_immediate_encodes_movi_zero_and_fmov_imm8() {
     let k = key(Fam::MaterializeScalarFloatImmediate);
 
     for (format, bits, reg, expected_word) in [
-        (IeeeFloatFormat::Binary64, 0u64, "q0", 0x2f00_e400_u32), // movi d0, #0
-        (IeeeFloatFormat::Binary32, 0u64, "q31", 0x2f00_e41f_u32), // movi d31, #0
+        (IeeeFloatFormat::Binary64, 0u64, "d0", 0x2f00_e400_u32), // movi d0, #0
+        (IeeeFloatFormat::Binary32, 0u64, "d31", 0x2f00_e41f_u32), // movi d31, #0
         (
             IeeeFloatFormat::Binary64,
             1.0_f64.to_bits(),
-            "q0",
+            "d0",
             0x1e6e_1000_u32, // fmov d0, #1.0
         ),
         (
             IeeeFloatFormat::Binary64,
             1.5_f64.to_bits(),
-            "q1",
+            "d1",
             0x1e6f_1001_u32, // fmov d1, #1.5
         ),
         (
             IeeeFloatFormat::Binary64,
             (-1.5_f64).to_bits(),
-            "q1",
+            "d1",
             0x1e7f_1001_u32, // fmov d1, #-1.5
         ),
         (
             IeeeFloatFormat::Binary64,
             0.125_f64.to_bits(),
-            "q1",
+            "d1",
             0x1e68_1001_u32, // fmov d1, #0.125
         ),
         (
             IeeeFloatFormat::Binary32,
             u64::from(1.5_f32.to_bits()),
-            "q1",
+            "d1",
             0x1e2f_1001_u32, // fmov s1, #1.5
         ),
     ] {
@@ -2176,24 +2176,26 @@ fn materialize_scalar_float_immediate_encodes_movi_zero_and_fmov_imm8() {
                 p,
                 Kind::MaterializeScalarFloatImmediate { format, bits },
                 k,
-                &vs(p, &["q0"]),
+                &vs(p, &["d0"]),
             ),
             Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
         );
     }
-    // Negative: GPR operand instead of VECTOR128 must fail closed.
-    assert_eq!(
-        encode_aarch64_selected_form(
-            p,
-            Kind::MaterializeScalarFloatImmediate {
-                format: IeeeFloatFormat::Binary64,
-                bits: 1.5_f64.to_bits(),
-            },
-            k,
-            &vs(p, &["x0"]),
-        ),
-        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
-    );
+    // Negative: GPR or VECTOR128 operand instead of FLOAT64 must fail closed.
+    for bad in ["x0", "q0"] {
+        assert_eq!(
+            encode_aarch64_selected_form(
+                p,
+                Kind::MaterializeScalarFloatImmediate {
+                    format: IeeeFloatFormat::Binary64,
+                    bits: 1.5_f64.to_bits(),
+                },
+                k,
+                &vs(p, &[bad]),
+            ),
+            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+        );
+    }
 }
 
 #[test]
@@ -2201,7 +2203,7 @@ fn scalar_float_compare_flags_encodes_single_fcmp_word_defining_nzcv() {
     use semantic_vocabulary::IeeeFloatFormat;
     let p = phys();
     let k = key(Fam::ScalarFloatCompareFlags);
-    let ops = vs(p, &["q0", "q1"]);
+    let ops = vs(p, &["d0", "d1"]);
 
     // fcmp d0, d1: 0x1e60_2000 | (1 << 16) | (0 << 5) = 0x1e61_2000
     let f64_kind = Kind::ScalarFloatCompareFlags {
@@ -2228,13 +2230,17 @@ fn scalar_float_compare_flags_encodes_single_fcmp_word_defining_nzcv() {
     let encoded_f32 = encode_aarch64_selected_form(p, f32_kind, k, &ops).unwrap();
     assert_eq!(encoded_f32.bytes(), le(&[0x1e21_2000]));
 
-    // Negative: wrong operand count or GPR operand must fail closed.
+    // Negative: wrong operand count or non-FLOAT64 operand must fail closed.
     assert_eq!(
-        encode_aarch64_selected_form(p, f64_kind, k, &vs(p, &["q0"])),
+        encode_aarch64_selected_form(p, f64_kind, k, &vs(p, &["d0"])),
         Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
     );
     assert_eq!(
-        encode_aarch64_selected_form(p, f64_kind, k, &vs(p, &["x0", "q1"])),
+        encode_aarch64_selected_form(p, f64_kind, k, &vs(p, &["x0", "d1"])),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(p, f64_kind, k, &vs(p, &["q0", "d1"])),
         Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
     );
 }

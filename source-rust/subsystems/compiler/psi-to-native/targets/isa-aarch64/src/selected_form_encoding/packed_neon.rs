@@ -1473,7 +1473,7 @@ fn encode(
             let &[dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let d = resolve_vec(physical, dst_id)?;
+            let d = resolve_float64(physical, dst_id)?;
             let immediate =
                 selected_instructions::instructions::aarch64_scalar_float_immediate_encoding(
                     format, bits,

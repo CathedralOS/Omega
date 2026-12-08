@@ -541,9 +541,10 @@ pub(crate) fn select_function(
             {
                 let vec_output = builder.register(value, site, scalar_type)?;
                 builder.registers[vec_output.0 as usize].class = reg_keys.vec128_class;
+                let (bridge_kind, bridge_key) = reg_keys.float64_bridge_to_arith();
                 builder.emit(
-                    SelectedInstructionKind::Float64ToVector128,
-                    reg_keys.float64_to_vec128_key,
+                    bridge_kind,
+                    bridge_key,
                     &[input, vec_output],
                     value_provenance(value),
                 )?;

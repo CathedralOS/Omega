@@ -817,7 +817,7 @@ pub fn aarch64_register_constraint_catalog(
         ),
         (
             AARCH64_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE,
-            vec![allocatable(0, RegisterOperandAccess::Def, VECTOR128)],
+            vec![allocatable(0, RegisterOperandAccess::Def, FLOAT64)],
         ),
         (
             AARCH64_PACKED_FROM_GPR64_PAIR,
@@ -2153,12 +2153,12 @@ pub fn aarch64_register_constraint_catalog(
         id: RegisterConstraintId(0),
         key: crate::AARCH64_SCALAR_FLOAT_BINARY_REG,
         operands: vec![
-            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
-            allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(0, RegisterOperandAccess::Use, FLOAT64),
+            allocatable(1, RegisterOperandAccess::Use, FLOAT64),
             RegisterOperandConstraint {
                 operand: 2,
                 access: RegisterOperandAccess::Def,
-                class: VECTOR128,
+                class: FLOAT64,
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: true,
@@ -2172,8 +2172,8 @@ pub fn aarch64_register_constraint_catalog(
         id: RegisterConstraintId(0),
         key: crate::AARCH64_SCALAR_FLOAT_UNARY_REG,
         operands: vec![
-            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
-            allocatable(1, RegisterOperandAccess::Def, VECTOR128),
+            allocatable(0, RegisterOperandAccess::Use, FLOAT64),
+            allocatable(1, RegisterOperandAccess::Def, FLOAT64),
         ],
         implicit_uses: sorted_units(view("fpcr").units.iter().copied()),
         implicit_defs: Vec::new(),
@@ -2183,8 +2183,8 @@ pub fn aarch64_register_constraint_catalog(
         id: RegisterConstraintId(0),
         key: crate::AARCH64_SCALAR_FLOAT_COMPARE_REG,
         operands: vec![
-            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
-            allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(0, RegisterOperandAccess::Use, FLOAT64),
+            allocatable(1, RegisterOperandAccess::Use, FLOAT64),
             allocatable(2, RegisterOperandAccess::Def, GPR64),
         ],
         implicit_uses: sorted_units(view("fpcr").units.iter().copied()),
@@ -2195,8 +2195,8 @@ pub fn aarch64_register_constraint_catalog(
         id: RegisterConstraintId(0),
         key: crate::AARCH64_SCALAR_FLOAT_COMPARE_FLAGS,
         operands: vec![
-            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
-            allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(0, RegisterOperandAccess::Use, FLOAT64),
+            allocatable(1, RegisterOperandAccess::Use, FLOAT64),
         ],
         implicit_uses: sorted_units(view("fpcr").units.iter().copied()),
         implicit_defs: sorted_units(view("nzcv").units.iter().copied()),

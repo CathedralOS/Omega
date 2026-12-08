@@ -36,7 +36,7 @@ const fn cset(rd: u8, cond: u8) -> u32 {
     0x9a9f_07e0 | (((cond ^ 1) as u32) << 12) | rd as u32
 }
 
-fn resolve_vec128(
+fn resolve_float64(
     physical: &ValidatedPhysicalRegisterModel,
     view_id: RegisterViewId,
 ) -> Result<u8, Error> {
@@ -45,9 +45,9 @@ fn resolve_vec128(
         .view(view_id)
         .ok_or(Error::UnknownOrNonGpr64View(view_id))?;
     view.name
-        .strip_prefix('q')
+        .strip_prefix('d')
         .and_then(|s| s.parse::<u8>().ok())
-        .filter(|&i| i <= 31 && view.bits == 128 && view.allocatable)
+        .filter(|&i| i <= 31 && view.bits == 64 && view.allocatable)
         .ok_or(Error::EncodedFormMismatch)
 }
 
@@ -100,9 +100,9 @@ fn encode(
             let &[lhs_v, rhs_v, dst_v] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let lhs = resolve_vec128(physical, lhs_v)?;
-            let rhs = resolve_vec128(physical, rhs_v)?;
-            let dst = resolve_vec128(physical, dst_v)?;
+            let lhs = resolve_float64(physical, lhs_v)?;
+            let rhs = resolve_float64(physical, rhs_v)?;
+            let dst = resolve_float64(physical, dst_v)?;
             let double = !form.is_binary32();
             let words: Vec<u32> = match form.operation {
                 Op::Multiply => vec![f_two(double, 0b0000, dst, lhs, rhs)],
@@ -149,8 +149,8 @@ fn encode(
             let &[src_v, dst_v] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let src = resolve_vec128(physical, src_v)?;
-            let dst = resolve_vec128(physical, dst_v)?;
+            let src = resolve_float64(physical, src_v)?;
+            let dst = resolve_float64(physical, dst_v)?;
             let double = !form.is_binary32();
             let word = match form.operation {
                 Op::SquareRoot => f_one(double, 0b00_0011, dst, src),
@@ -186,8 +186,8 @@ fn encode(
             let &[lhs_v, rhs_v, dst_v] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let lhs = resolve_vec128(physical, lhs_v)?;
-            let rhs = resolve_vec128(physical, rhs_v)?;
+            let lhs = resolve_float64(physical, lhs_v)?;
+            let rhs = resolve_float64(physical, rhs_v)?;
             let dst = resolve_registers(physical, &[dst_v])?[0];
             if dst > 30 {
                 return Err(Error::EncodedFormMismatch);
@@ -230,8 +230,8 @@ fn encode(
             let &[lhs_v, rhs_v] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let lhs = resolve_vec128(physical, lhs_v)?;
-            let rhs = resolve_vec128(physical, rhs_v)?;
+            let lhs = resolve_float64(physical, lhs_v)?;
+            let rhs = resolve_float64(physical, rhs_v)?;
             let double = matches!(format, semantic_vocabulary::IeeeFloatFormat::Binary64);
             let word = fcmp(double, lhs, rhs);
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![]);

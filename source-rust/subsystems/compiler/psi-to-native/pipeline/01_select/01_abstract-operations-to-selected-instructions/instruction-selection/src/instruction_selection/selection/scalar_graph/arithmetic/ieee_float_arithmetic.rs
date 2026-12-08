@@ -35,7 +35,9 @@ pub(crate) struct NativeFloatRegKeys {
     binary_key: RegisterConstraintKey,
     unary_key: RegisterConstraintKey,
     compare_key: RegisterConstraintKey,
+    from_gpr64_kind: SelectedInstructionKind,
     from_gpr64_key: RegisterConstraintKey,
+    to_gpr64_kind: SelectedInstructionKind,
     to_gpr64_key: RegisterConstraintKey,
     pub(crate) float64_to_vec128_key: RegisterConstraintKey,
     pub(crate) vec128_to_float64_key: RegisterConstraintKey,
@@ -45,6 +47,40 @@ pub(crate) struct NativeFloatRegKeys {
 }
 
 impl NativeFloatRegKeys {
+    pub(crate) fn uses_float64(self) -> bool {
+        self.vec128_class == self.float64_class
+    }
+
+    pub(crate) fn float64_bridge_to_arith(
+        self,
+    ) -> (SelectedInstructionKind, RegisterConstraintKey) {
+        if self.uses_float64()
+            && let Some(copy_key) = self.copy_float64_key
+        {
+            (SelectedInstructionKind::CopyFloat64, copy_key)
+        } else {
+            (
+                SelectedInstructionKind::Float64ToVector128,
+                self.float64_to_vec128_key,
+            )
+        }
+    }
+
+    pub(crate) fn arith_bridge_to_float64(
+        self,
+    ) -> (SelectedInstructionKind, RegisterConstraintKey) {
+        if self.uses_float64()
+            && let Some(copy_key) = self.copy_float64_key
+        {
+            (SelectedInstructionKind::CopyFloat64, copy_key)
+        } else {
+            (
+                SelectedInstructionKind::Vector128ToFloat64,
+                self.vec128_to_float64_key,
+            )
+        }
+    }
+
     fn resolve(
         architecture: target::Architecture,
         keys: &SelectedConstraintKeys,
@@ -60,16 +96,12 @@ impl NativeFloatRegKeys {
         let binary_key = keys.scalar_float_binary_reg?;
         let unary_key = keys.scalar_float_unary_reg?;
         let compare_key = keys.scalar_float_compare_reg?;
-        let from_gpr64_key = keys.packed_from_gpr64_zero_extend?;
-        let to_gpr64_key = keys.packed_to_gpr64?;
         let float64_to_vec128_key = keys.float64_to_vector128?;
         let vec128_to_float64_key = keys.vector128_to_float64?;
 
         let binary_row = catalog.constraint(binary_key)?;
         let unary_row = catalog.constraint(unary_key)?;
         let compare_row = catalog.constraint(compare_key)?;
-        let from_row = catalog.constraint(from_gpr64_key)?;
-        let to_row = catalog.constraint(to_gpr64_key)?;
         let f2v_row = catalog.constraint(float64_to_vec128_key)?;
         let v2f_row = catalog.constraint(vec128_to_float64_key)?;
         let materialize_imm_key = keys.materialize_scalar_float_immediate.filter(|&key| {
@@ -80,6 +112,25 @@ impl NativeFloatRegKeys {
 
         let vec128_class = binary_row.operands.first()?.class;
         let float64_class = f2v_row.operands.first()?.class;
+        let uses_float64 = vec128_class == float64_class;
+        let (from_gpr64_kind, from_gpr64_key, to_gpr64_kind, to_gpr64_key) = if uses_float64 {
+            (
+                SelectedInstructionKind::BitsToFloat64,
+                keys.bits_to_float64?,
+                SelectedInstructionKind::Float64ToBits,
+                keys.float64_to_bits?,
+            )
+        } else {
+            (
+                SelectedInstructionKind::PackedFromGpr64ZeroExtend,
+                keys.packed_from_gpr64_zero_extend?,
+                SelectedInstructionKind::PackedToGpr64,
+                keys.packed_to_gpr64?,
+            )
+        };
+        let from_row = catalog.constraint(from_gpr64_key)?;
+        let to_row = catalog.constraint(to_gpr64_key)?;
+
         if binary_row.operands.len() != 3
             || binary_row.operands[1].class != vec128_class
             || binary_row.operands[2].class != vec128_class
@@ -93,11 +144,12 @@ impl NativeFloatRegKeys {
             || from_row.operands[1].class != vec128_class
             || to_row.operands.len() != 2
             || to_row.operands[0].class != vec128_class
-            || f2v_row.operands.len() != 2
-            || f2v_row.operands[1].class != vec128_class
-            || v2f_row.operands.len() != 2
-            || v2f_row.operands[0].class != vec128_class
-            || v2f_row.operands[1].class != float64_class
+            || (!uses_float64
+                && (f2v_row.operands.len() != 2
+                    || f2v_row.operands[1].class != vec128_class
+                    || v2f_row.operands.len() != 2
+                    || v2f_row.operands[0].class != vec128_class
+                    || v2f_row.operands[1].class != float64_class))
         {
             return None;
         }
@@ -138,13 +190,18 @@ impl NativeFloatRegKeys {
         } else {
             None
         };
+        if uses_float64 && copy_float64_key.is_none() {
+            return None;
+        }
         Some(Self {
             vec128_class,
             float64_class,
             binary_key,
             unary_key,
             compare_key,
+            from_gpr64_kind,
             from_gpr64_key,
+            to_gpr64_kind,
             to_gpr64_key,
             float64_to_vec128_key,
             vec128_to_float64_key,
@@ -1245,6 +1302,12 @@ fn ensure_vec_operand(
         if value_type.as_checking() != expected {
             return Err(SelectedInstructionError::custody());
         }
+        if keys.uses_float64() {
+            state
+                .live_float_registers
+                .insert(value, f64_reg, site, value_type, false);
+            return Ok(f64_reg);
+        }
         let vec_reg = alloc_vec_scratch(state, keys.vec128_class, value_type, 1)?;
         state.emit(
             SelectedInstructionKind::Float64ToVector128,
@@ -1265,7 +1328,7 @@ fn ensure_vec_operand(
     }
     let vec_reg = alloc_vec_scratch(state, keys.vec128_class, value_type, 1)?;
     state.emit(
-        SelectedInstructionKind::PackedFromGpr64ZeroExtend,
+        keys.from_gpr64_kind,
         keys.from_gpr64_key,
         &[gpr_reg, vec_reg],
         super::super::value_provenance(value),
@@ -1473,24 +1536,31 @@ pub(crate) fn emit(
                     );
                     return Ok(None);
                 }
-                let dst_vec = alloc_vec_scratch(
-                    state,
-                    reg_keys.vec128_class,
-                    result.scalar_type,
-                    dst_operand_index,
-                )?;
-                vec_operands.push(dst_vec);
-                state.emit(kind, key, &vec_operands, provenance)?;
                 if state.scalar_float_plan.is_float64(result.value) {
                     let f64_out =
                         state.register(result.value, result.definition_site, result.scalar_type)?;
                     state.registers[f64_out.0 as usize].class = reg_keys.float64_class;
-                    state.emit(
-                        SelectedInstructionKind::Vector128ToFloat64,
-                        reg_keys.vec128_to_float64_key,
-                        &[dst_vec, f64_out],
-                        super::super::value_provenance(result.value),
-                    )?;
+                    let live_reg = if reg_keys.uses_float64() {
+                        vec_operands.push(f64_out);
+                        state.emit(kind, key, &vec_operands, provenance)?;
+                        f64_out
+                    } else {
+                        let dst_vec = alloc_vec_scratch(
+                            state,
+                            reg_keys.vec128_class,
+                            result.scalar_type,
+                            dst_operand_index,
+                        )?;
+                        vec_operands.push(dst_vec);
+                        state.emit(kind, key, &vec_operands, provenance)?;
+                        state.emit(
+                            SelectedInstructionKind::Vector128ToFloat64,
+                            reg_keys.vec128_to_float64_key,
+                            &[dst_vec, f64_out],
+                            super::super::value_provenance(result.value),
+                        )?;
+                        dst_vec
+                    };
                     state.float64_definitions.push((
                         result.value,
                         f64_out,
@@ -1499,17 +1569,25 @@ pub(crate) fn emit(
                     ));
                     state.live_float_registers.insert(
                         result.value,
-                        dst_vec,
+                        live_reg,
                         result.definition_site,
                         result.scalar_type,
                         false,
                     );
                     return Ok(None);
                 }
+                let dst_vec = alloc_vec_scratch(
+                    state,
+                    reg_keys.vec128_class,
+                    result.scalar_type,
+                    dst_operand_index,
+                )?;
+                vec_operands.push(dst_vec);
+                state.emit(kind, key, &vec_operands, provenance)?;
                 let output =
                     state.register(result.value, result.definition_site, result.scalar_type)?;
                 state.emit(
-                    SelectedInstructionKind::PackedToGpr64,
+                    reg_keys.to_gpr64_kind,
                     reg_keys.to_gpr64_key,
                     &[dst_vec, output],
                     super::super::value_provenance(result.value),
