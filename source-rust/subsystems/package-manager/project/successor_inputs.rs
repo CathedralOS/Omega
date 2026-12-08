@@ -5,8 +5,8 @@ use crate::PackageCommandError;
 use crate::declarations::dependencies::read::{DependencyProjections, DependencyUse};
 use crate::resolution::source::AcquiredBuildSource;
 use package_compilation::build_declarations::{BuildRequest, DependencyPurpose};
-use project_build::build_execution::ReturnedBuild;
 use package_compilation::source_imports::SuppliedBuildLibrary;
+use project_build::build_execution::ReturnedBuild;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Keep the acquisition made at this exact registration. Another Git selector
@@ -64,11 +64,14 @@ impl SourceHost<'_, '_> {
             *ordinal += 1;
             issued_count += 1;
             let settled = &services.host.settled[index];
-            let name = alias.as_ref().map_or_else(
-                || settled.declaration.package_name(),
-                |alias| alias.as_str(),
-            );
-            if !aliases.insert((*purpose, name.to_owned())) {
+            let name = alias
+                .as_ref()
+                .map_or_else(
+                    || settled.declaration.package_name(),
+                    |alias| alias.as_str(),
+                )
+                .to_owned();
+            if !aliases.insert((*purpose, name.clone())) {
                 return Err(format!(
                     "duplicate {} dependency alias `{name}` in staged Build",
                     purpose.name()
@@ -79,9 +82,9 @@ impl SourceHost<'_, '_> {
                 libraries.push(binding.library().attenuated(max_reach)?);
             } else if purpose.is_product() {
                 let input = services.host.library_input(
-                    settled,
+                    index,
                     DependencyPurpose::Build,
-                    name.to_owned(),
+                    name,
                     max_reach.clone(),
                 )?;
                 libraries.push(SuppliedBuildLibrary::new(source.clone(), input)?);

@@ -12,6 +12,7 @@ pub use driver::compile_build::{
     PendingBuildImport, PreparedBuildInvocation, ProductDeclarationFrontier,
     ProductDeclarationSource, TypedBuildInterval,
 };
+pub use driver::core_store::{CoreArtifactBackend, register_core_artifact_backend};
 pub use driver::declaration_usage::DeclarationUsageAdvisories;
 pub use driver::package_handoff::{
     InterpretedProviderSelections, PackageHandoffDeclarations, package_handoff_declarations,

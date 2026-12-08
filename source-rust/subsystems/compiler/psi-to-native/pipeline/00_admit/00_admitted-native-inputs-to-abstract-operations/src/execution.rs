@@ -48,6 +48,40 @@ pub fn plan_unscoped_execution(
     SelectedExecution::from_realization(artifact.module(), None, realization)
 }
 
+/// Deferred `ModuleAnalyses` so callers that never read scalar or
+/// installation reach never build whole-module call and callable-value tables.
+pub(super) enum CallAnalysesAccess<'a, 'b> {
+    Ready(Result<&'b ModuleAnalyses<'a>, &'b String>),
+    Deferred {
+        module: &'a TerminalModule,
+        slot: &'b std::sync::OnceLock<Result<ModuleAnalyses<'a>, String>>,
+    },
+}
+
+impl<'a, 'b> From<Result<&'b ModuleAnalyses<'a>, &'b String>> for CallAnalysesAccess<'a, 'b> {
+    fn from(ready: Result<&'b ModuleAnalyses<'a>, &'b String>) -> Self {
+        Self::Ready(ready)
+    }
+}
+
+impl<'a, 'b> CallAnalysesAccess<'a, 'b> {
+    pub(super) fn deferred(
+        module: &'a TerminalModule,
+        slot: &'b std::sync::OnceLock<Result<ModuleAnalyses<'a>, String>>,
+    ) -> Self {
+        Self::Deferred { module, slot }
+    }
+
+    pub(super) fn get(&self) -> Result<&'b ModuleAnalyses<'a>, &'b String> {
+        match self {
+            Self::Ready(ready) => *ready,
+            Self::Deferred { module, slot } => slot
+                .get_or_init(|| terminal_semantics::synchronous_calls::call_analyses(module))
+                .as_ref(),
+        }
+    }
+}
+
 /// Select the concrete providers from a portable handoff. Package review reads
 /// its own completed inventory; its refusals never enlarge execution demand.
 pub(super) fn plan_published_target_execution(
@@ -64,14 +98,15 @@ pub(super) fn plan_published_target_execution(
 ) -> Result<SelectedExecution, TargetPlanningRefusal> {
     let artifact = std::sync::Arc::clone(origins.artifact());
     // The folded scalar entry and installation reach read one set of call
-    // analyses. A refusal to build them stays with each reader, so it
-    // surfaces where it did before.
-    let analyses = terminal_semantics::synchronous_calls::call_analyses(artifact.semantic_module());
+    // analyses when either demand is non-empty. A refusal to build them stays
+    // with each reader, so it surfaces where it did before.
+    let analyses_slot = std::sync::OnceLock::new();
+    let analyses = CallAnalysesAccess::deferred(artifact.semantic_module(), &analyses_slot);
     // An inspection or package review can select providers without an executable entry.
     // Keep the capture result until an execution product asks to bind the entry.
     let folded_entry = crate::folded_entry::FoldedEntryReach::capture(
         artifact.view(),
-        analyses.as_ref(),
+        &analyses,
         target.target_name(),
         bindings,
         has_bound_applications,
@@ -92,7 +127,7 @@ pub(super) fn plan_published_target_execution(
     }
     let selected = plan_identified_target_execution(
         module,
-        analyses.as_ref(),
+        &analyses,
         artifact.view().identity(),
         target,
         logical,
@@ -124,15 +159,10 @@ pub fn plan_target_execution(
             format!("native planning lost its canonical input identity: {error:?}").into(),
         )
     })?;
-    let analyses = terminal_semantics::synchronous_calls::call_analyses(module);
+    let analyses_slot = std::sync::OnceLock::new();
+    let analyses = CallAnalysesAccess::deferred(module, &analyses_slot);
     plan_identified_target_execution(
-        module,
-        analyses.as_ref(),
-        program,
-        target,
-        logical,
-        bindings,
-        inputs,
+        module, &analyses, program, target, logical, bindings, inputs,
     )
     .map_err(|error| match error {
         TargetPlanningRefusal::Invalid(error) => error,
@@ -149,7 +179,7 @@ pub fn plan_target_execution(
 /// analyses or the refusal that building them produced.
 fn plan_identified_target_execution(
     module: &TerminalModule,
-    analyses: Result<&ModuleAnalyses<'_>, &String>,
+    analyses: &CallAnalysesAccess<'_, '_>,
     program: terminal_psi::TerminalPsiIdentity,
     target: target::TargetProfile,
     logical: &ClosedLogicalProviders,

@@ -89,7 +89,7 @@ impl fmt::Display for InvalidWorkspaceMemberPath {
 
 impl std::error::Error for InvalidWorkspaceMemberPath {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum BuildDeclaration {
     Package(PackageDeclaration),
     Application(ApplicationDeclaration),
@@ -136,23 +136,23 @@ impl BuildDeclarationKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PackageDeclaration {
     pub name: ProjectName,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct ApplicationDeclaration {
     pub name: ProjectName,
     pub artifact_only: bool, // Set when `Build::artifact_only(builder)` appears once in the root build entry.
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct SharedLibraryDeclaration {
     pub name: ProjectName,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct WorkspaceDeclaration {
     pub members: Vec<WorkspaceMemberPath>,
 }

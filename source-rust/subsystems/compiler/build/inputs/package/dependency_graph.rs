@@ -11,7 +11,7 @@ use declaration_scope::PackageDeclarationScope;
 use semantic_vocabulary::PackageKeyIdentity;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PackageDependencyClosure {
     root: PackageKeyIdentity,
     root_role: BuildDeclarationKind,

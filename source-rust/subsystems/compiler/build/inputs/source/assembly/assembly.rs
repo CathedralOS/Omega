@@ -67,8 +67,10 @@ pub struct AssembledSyntax {
     pub product_sources: Option<DeferredProductSources>, // Deferred `Product` continuation held during `Build` evaluation.
     pub default_product_entry: Option<source_admission::RetainedDeclaration>,
     pub build_source: Option<BuildSourceSelection>, // Exact authored or compiler-default `Build` source selection.
-    pub generated_source_custody:
-        Vec<(source_text::SourceId, build_consent::build_output::PackageGeneratedSource)>, // Admitted dependency-generated sources keyed by `SourceId`.
+    pub generated_source_custody: Vec<(
+        source_text::SourceId,
+        build_consent::build_output::PackageGeneratedSource,
+    )>, // Admitted dependency-generated sources keyed by `SourceId`.
     pending_build_imports: Vec<source_compiler::PendingBuildImport>,
     pub build_scope_sources: HashSet<source_text::SourceId>, // Sources owned by the `Build` execution scope.
     /// Sources selected before seeding unimported validation-subject modules.
@@ -189,6 +191,7 @@ impl BuildScopeStageInputs {
         self,
         timings: &mut CompileTimings,
     ) -> Result<source_compiler::BuildStageSource, Vec<Diagnostic>> {
+        crate::core_artifact_store::ensure_registered();
         let loaded: source_admission::LoadedSources = self
             .files
             .selected_files()
@@ -201,7 +204,7 @@ impl BuildScopeStageInputs {
             })
             .collect();
         let mut syntax = source_compiler::SourceSyntax::new(self.entry.source_id);
-        source_compiler::SourceInput(loaded).append(&mut syntax, timings)?;
+        source_compiler::SourceInput(loaded).append_with_toolchain_store(&mut syntax, timings)?;
         syntax.share_pages();
         Ok(source_compiler::BuildStageSource {
             parsed: source_compiler::ParsedStageSources {
@@ -251,6 +254,7 @@ impl ImmutableSourceParseCheckpoint {
         timings: &mut CompileTimings,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(usize, AssembledSyntax), Vec<Diagnostic>> {
+        crate::core_artifact_store::ensure_registered();
         self.validate_child(package_inputs)?;
         let deferred_product = self.product_roots.is_some().then(|| self.fork());
         let source_scope = if deferred_product.is_some() {

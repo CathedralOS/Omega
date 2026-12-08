@@ -452,6 +452,20 @@ impl PreCheckEvaluation {
             && self.declaration_scope == other.declaration_scope
     }
 
+    pub(crate) fn parts(&self) -> (Option<&Arc<PackageDeclarationScope>>, bool) {
+        (self.declaration_scope.as_ref(), self.needs_scope_check)
+    }
+
+    pub(crate) fn from_parts(
+        declaration_scope: Option<Arc<PackageDeclarationScope>>,
+        needs_scope_check: bool,
+    ) -> Self {
+        Self {
+            declaration_scope,
+            needs_scope_check,
+        }
+    }
+
     /// Records the evaluation requests written inside the declarations of a
     /// freshly typed program on those declarations. The owner of the typing
     /// calls this once it has the program, before any narrowing or

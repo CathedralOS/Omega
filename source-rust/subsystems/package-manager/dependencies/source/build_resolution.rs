@@ -17,7 +17,10 @@ use std::sync::Arc;
 pub struct DeclaredBuildSource {
     pub(super) custody: PackageSourceCustody,
     pub(super) backings: std::collections::BTreeMap<
-        (package_compilation::build_declarations::DependencyPurpose, usize),
+        (
+            package_compilation::build_declarations::DependencyPurpose,
+            usize,
+        ),
         project_build::build_execution::DependencyBacking,
     >,
     pub(super) root_request: PackageRootSourceRequest,
@@ -37,6 +40,20 @@ impl DeclaredBuildSource {
 
     pub fn identity(&self) -> PackageKeyIdentity {
         self.custody.key().identity()
+    }
+
+    pub(crate) fn backings_are_empty(&self) -> bool {
+        self.backings.values().all(|backing| {
+            backing.frozen.is_none()
+                && backing.programs.is_empty()
+                && backing.directories.is_empty()
+                && backing.delegated_filesystem.is_none()
+                && backing.network.is_none()
+        })
+    }
+
+    pub(crate) fn build_entries(&self) -> &package_compilation::PackageBuildEntries {
+        &self.custody.build_entries
     }
 
     pub fn source_binding(&self) -> Result<PackageSourceBinding, String> {
@@ -281,11 +298,13 @@ impl ResolvedBuildSources {
         let selections = node
             .dependencies()
             .iter()
-            .map(|dependency| project_build::build_execution::BuildDependencySelection {
-                purpose: dependency.purpose(),
-                request_ordinal: dependency.dependency_index(),
-                package: dependency.target().identity(),
-            })
+            .map(
+                |dependency| project_build::build_execution::BuildDependencySelection {
+                    purpose: dependency.purpose(),
+                    request_ordinal: dependency.dependency_index(),
+                    package: dependency.target().identity(),
+                },
+            )
             .collect::<Vec<_>>();
         let inputs = self.compilation_inputs(root)?;
         result.join_dependency_sources(&inputs, &selections)?;

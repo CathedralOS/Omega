@@ -15,7 +15,9 @@ Commitment rules (`OMEGA-BUILD-STAGED-OUTPUT-TREE\0`, schema v2):
 */
 
 use crate::build_output::capture::{StagedOutputEntry, StagedOutputEntryKind};
-use crate::build_output::materialization::{checked_retained_commitment, materialize_retained_tree};
+use crate::build_output::materialization::{
+    checked_retained_commitment, materialize_retained_tree,
+};
 use diagnostics::Diagnostic;
 
 use std::collections::BTreeSet;
@@ -43,7 +45,7 @@ pub(crate) const MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 pub(crate) const MAX_STAGED_OUTPUT_PATH_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct BuildStagedOutputTreeCommitment {
     digest: [u8; 32],
     entry_count: u64,
@@ -73,7 +75,7 @@ impl BuildStagedOutputTreeCommitment {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct BuildStagedOutputTree {
     pub(crate) commitment: BuildStagedOutputTreeCommitment,
     pub(crate) entries: Vec<RetainedStagedOutputEntry>,
@@ -112,7 +114,8 @@ impl PackageGeneratedSource {
 
     #[doc(hidden)]
     pub fn from_retained_parts(relative_path: Vec<u8>, bytes: Arc<[u8]>) -> Self {
-        let digest: [u8; 32] = crate::build_output::digest_encoder::content_identity(bytes.as_ref());
+        let digest: [u8; 32] =
+            crate::build_output::digest_encoder::content_identity(bytes.as_ref());
         Self {
             relative_path,
             bytes,
@@ -294,7 +297,9 @@ impl BuildStagedOutputTree {
     ) -> impl Iterator<Item = (Vec<u8>, crate::build_output::CapturedSourceEntry)> {
         self.entries.into_iter().map(|entry| {
             let kind = match entry.kind {
-                RetainedStagedOutputEntryKind::Directory => crate::build_output::CapturedSourceEntry::Directory,
+                RetainedStagedOutputEntryKind::Directory => {
+                    crate::build_output::CapturedSourceEntry::Directory
+                }
                 RetainedStagedOutputEntryKind::File { bytes, executable } => {
                     crate::build_output::CapturedSourceEntry::file(bytes, executable)
                 }
@@ -363,7 +368,8 @@ impl BuildStagedOutputTree {
         let mut path_bytes = 0;
         let mut entries = Vec::with_capacity(selected.len());
         for (name, kind) in selected {
-            path_bytes = crate::build_output::portable_paths::reserve_path_bytes(path_bytes, name.len())?;
+            path_bytes =
+                crate::build_output::portable_paths::reserve_path_bytes(path_bytes, name.len())?;
             entries.push(RetainedStagedOutputEntry {
                 relative_path: name.to_vec(),
                 kind,
@@ -424,13 +430,13 @@ impl fmt::Display for BuildStagedOutputMaterializationError {
 
 impl std::error::Error for BuildStagedOutputMaterializationError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct RetainedStagedOutputEntry {
     pub(crate) relative_path: Vec<u8>,
     pub(crate) kind: RetainedStagedOutputEntryKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub(crate) enum RetainedStagedOutputEntryKind {
     Directory,
     File { bytes: Arc<[u8]>, executable: bool },
@@ -468,8 +474,9 @@ pub(crate) fn commitment_for_retained_entries(
     entries: &[RetainedStagedOutputEntry],
 ) -> Option<BuildStagedOutputTreeCommitment> {
     let entry_count = u64::try_from(entries.len()).expect("staged-output entry ceiling fits u64");
-    let mut digest =
-        crate::build_output::digest_encoder::DomainDigestEncoder::new(STAGED_OUTPUT_TREE_COMMITMENT_DOMAIN);
+    let mut digest = crate::build_output::digest_encoder::DomainDigestEncoder::new(
+        STAGED_OUTPUT_TREE_COMMITMENT_DOMAIN,
+    );
     let mut distinct_content = BTreeSet::new();
     let mut file_bytes = 0u64;
     digest.u32(STAGED_OUTPUT_TREE_SCHEMA_VERSION);
@@ -483,7 +490,8 @@ pub(crate) fn commitment_for_retained_entries(
                 digest.u32(DIRECTORY_MODE);
             }
             RetainedStagedOutputEntryKind::File { bytes, executable } => {
-                let content_digest: [u8; 32] = crate::build_output::digest_encoder::content_identity(bytes);
+                let content_digest: [u8; 32] =
+                    crate::build_output::digest_encoder::content_identity(bytes);
                 let content_length = u64::try_from(bytes.len()).ok()?;
                 if distinct_content.insert((content_digest, content_length)) {
                     file_bytes = file_bytes

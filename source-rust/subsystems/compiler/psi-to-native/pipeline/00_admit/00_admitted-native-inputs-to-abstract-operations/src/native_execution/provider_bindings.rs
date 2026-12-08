@@ -14,21 +14,35 @@ fn selected_intrinsic_provenance<'a>(
     static NON_INTRINSIC_EXECUTION: [Option<
         native_intrinsics::CompilerIntrinsicExecutionIdentity,
     >; 1] = [None];
+    let original_plans = proposal.providers().selection.plans();
+    let mut original_order = original_plans
+        .iter()
+        .enumerate()
+        .map(|(position, plan)| (plan.name.as_str(), position))
+        .collect::<Vec<_>>();
+    original_order.sort_unstable_by_key(|(name, _)| *name);
+    let direct_leaves = &proposal.providers().direct_boundary_leaves;
+    let mut direct_leaf_order = direct_leaves
+        .iter()
+        .enumerate()
+        .map(|(position, leaf)| (leaf.plan.name.as_str(), position))
+        .collect::<Vec<_>>();
+    direct_leaf_order.sort_unstable_by_key(|(name, _)| *name);
     selection
         .plans()
         .iter()
         .map(|plan| -> Result<_, Vec<Diagnostic>> {
-            if let Some(position) = proposal
-                .providers()
-                .selection
-                .plans()
+            let original_first =
+                original_order.partition_point(|(name, _)| *name < plan.name.as_str());
+            if let Some((_, position)) = original_order[original_first..]
                 .iter()
-                .position(|original| original == plan)
+                .take_while(|(name, _)| *name == plan.name.as_str())
+                .find(|(_, pos)| original_plans[*pos] == *plan)
             {
                 let row_executions = proposal
                     .providers()
                     .intrinsic_executions
-                    .get(position)
+                    .get(*position)
                     .ok_or_else(|| {
                         vec![
                             Diagnostic::error(
@@ -43,10 +57,12 @@ fn selected_intrinsic_provenance<'a>(
                     row_executions,
                 });
             }
-            let leaf = proposal
-                .providers()
-                .direct_boundary_leaves
+            let leaf_first =
+                direct_leaf_order.partition_point(|(name, _)| *name < plan.name.as_str());
+            let leaf = direct_leaf_order[leaf_first..]
                 .iter()
+                .take_while(|(name, _)| *name == plan.name.as_str())
+                .map(|(_, pos)| &direct_leaves[*pos])
                 .find(|leaf| leaf.plan == *plan)
                 .ok_or_else(|| {
                     vec![

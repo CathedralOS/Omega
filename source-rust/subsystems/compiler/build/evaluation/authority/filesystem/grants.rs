@@ -1,6 +1,8 @@
 //! Grant roots, logical handles and target metadata layouts for Build operation evidence.
 
-use crate::filesystem_authority::{CanonicalFilesystemMetadataIndex, FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT};
+use crate::filesystem_authority::{
+    CanonicalFilesystemMetadataIndex, FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT,
+};
 
 macro_rules! filesystem_record {
     (
@@ -28,13 +30,13 @@ macro_rules! filesystem_record {
     };
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum FilesystemOperationResult {
     Scalar(i64),
     LogicalHandle(FilesystemLogicalHandleIdentity),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum FilesystemObservationProvider {
     Virtual,
     RealUnscoped,
@@ -42,13 +44,13 @@ pub enum FilesystemObservationProvider {
     Captured,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum FilesystemGrantAccess {
     Read,
     Write,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum FilesystemGrantRefusalReason {
     Unresolvable,
     OutsideGrantedRoots,
@@ -57,7 +59,7 @@ pub enum FilesystemGrantRefusalReason {
 }
 
 filesystem_record!(
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
     pub struct FilesystemGrantRefusal {
         pub(crate) operand_ordinal: u8,
         pub(crate) access: FilesystemGrantAccess,
@@ -142,7 +144,7 @@ pub struct FsGrants {
     pub write_roots: Vec<FilesystemGrantRoot>, // Trees granted for read/write access.
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct FilesystemLogicalHandleIdentity(u64);
 
 impl FilesystemLogicalHandleIdentity {
@@ -156,14 +158,14 @@ impl FilesystemLogicalHandleIdentity {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum FilesystemLogicalHandleKind {
     Descriptor,
     Native,
     Find,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum FilesystemLogicalHandleInputResolution {
     Resolved(FilesystemLogicalHandleIdentity),
     Null,
@@ -171,7 +173,7 @@ pub enum FilesystemLogicalHandleInputResolution {
 }
 
 filesystem_record!(
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
     pub struct FilesystemLogicalHandleInput {
         pub(crate) operand_ordinal: u8,
         pub(crate) kind: FilesystemLogicalHandleKind,
@@ -179,7 +181,7 @@ filesystem_record!(
     }
 );
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum FilesystemLogicalHandleOutputSource {
     Created,
     Duplicated(FilesystemLogicalHandleIdentity),
@@ -187,7 +189,7 @@ pub enum FilesystemLogicalHandleOutputSource {
 }
 
 filesystem_record!(
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
     pub struct FilesystemLogicalHandleOutput {
         pub(crate) kind: FilesystemLogicalHandleKind,
         pub(crate) identity: FilesystemLogicalHandleIdentity,

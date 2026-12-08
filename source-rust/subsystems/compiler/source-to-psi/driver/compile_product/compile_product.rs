@@ -427,9 +427,10 @@ pub(crate) fn prepare_lower_and_check(
         // Resolve default layouts and providers on the lowered closure before
         // running Stage 06, avoiding wasted checks on replaced rosters.
         let lowered = loop {
-            let closure = match judge_lowered_source::SourcePublication::lower_closure(
+            let closure = match lower_product_closure_demanded(
                 &current.source,
                 current.roster,
+                current.demanded.clone(),
                 pass.timings,
             ) {
                 Ok(closure) => closure,
@@ -471,6 +472,13 @@ pub(crate) fn prepare_lower_and_check(
                 LoweredWork::Settle(ProviderWork::JudgeProviders(supplies)) => {
                     let mut roster = closure.into_roster();
                     roster.supplies.extend(supplies);
+                    current.demanded = Some(Arc::new(demanded_for_roster(
+                        current.source.trees(),
+                        &roster,
+                        &current.dependencies,
+                        &pass.explicit_providers,
+                        &current.provider_defaults,
+                    )?));
                     current.roster = roster;
                 }
                 LoweredWork::Settle(ProviderWork::PrepareLayouts(chosen)) => {
@@ -527,11 +535,24 @@ pub(crate) fn prepare_lower_and_check(
             ProviderWork::JudgeProviders(supplies) => {
                 let mut roster = judged.publication.roster()?.clone();
                 roster.supplies.extend(supplies);
+                let source = judged.publication.accepted()?.prepared().clone();
+                let dependencies = Arc::new(
+                    crate::source_state::references::ComputationDependencyRows::of(source.trees()),
+                );
+                let demanded = Arc::new(demanded_for_roster(
+                    source.trees(),
+                    &roster,
+                    &dependencies,
+                    &pass.explicit_providers,
+                    &judged.provider_defaults,
+                )?);
                 current = PreparedProduct {
                     program: judged.program,
-                    source: judged.publication.accepted()?.prepared().clone(),
+                    source,
                     roster,
                     provider_defaults: judged.provider_defaults,
+                    dependencies,
+                    demanded: Some(demanded),
                 };
             }
             // The lowered-closure loop already finalized layouts and dropped
@@ -796,6 +817,100 @@ struct PreparedProduct {
     source: prepared_source::PreparedTypedTrees,
     roster: lowered_source_publication::source_roster::SourceCompilationRoster,
     provider_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,
+    dependencies: Arc<crate::source_state::references::ComputationDependencyRows>,
+    demanded: Option<Arc<crate::source_state::references::DeclarationSelection>>,
+}
+
+fn demanded_for_roster(
+    program: &crate::source_state::TypedTrees,
+    roster: &lowered_source_publication::source_roster::SourceCompilationRoster,
+    dependencies: &crate::source_state::references::ComputationDependencyRows,
+    explicit_providers: &[provider_choice_inputs::ProviderSelection],
+    provider_defaults: &[provider_choice_inputs::TargetProviderDefaults],
+) -> Result<crate::source_state::references::DeclarationSelection, Vec<Diagnostic>> {
+    let mut selected = roster.selected.clone();
+    for &symbol in &roster.exported_machines {
+        if !selected.contains(&symbol) {
+            selected.push(symbol);
+        }
+    }
+    if let Some(inspection) = roster.inspection_root
+        && !selected.contains(&inspection)
+    {
+        selected.push(inspection);
+    }
+    let mut supplies = roster.supplies.clone();
+    for selection in explicit_providers.iter().chain(
+        provider_defaults
+            .iter()
+            .flat_map(|row| row.selections.iter()),
+    ) {
+        supplies.extend(provider_settlement::selected_supplies(selection));
+    }
+    let calling = roster.normalization.calling.borrow(program);
+    let compilation = lowered_source_publication::Compilation {
+        declaration_metadata: &roster.declaration_metadata,
+        entries: roster.publication_entries(),
+        subjects: std::slice::from_ref(&roster.subject),
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &selected,
+        bindings: &roster.bindings,
+        supplies: &supplies,
+        calling: calling.selection(),
+        providers: roster.normalization.providers(program),
+    };
+    crate::compile_time_invocations::demanded_declarations(program, compilation, &[], dependencies)
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+            ]
+        })
+}
+
+fn lower_product_closure_demanded<'source>(
+    source: &'source prepared_source::PreparedTypedTrees,
+    roster: lowered_source_publication::source_roster::SourceCompilationRoster,
+    demanded: Option<Arc<crate::source_state::references::DeclarationSelection>>,
+    timings: &mut crate::CompileTimings,
+) -> Result<prepared_typed_trees_to_lowered_program::LoweredRosterClosure<'source>, Vec<Diagnostic>>
+{
+    let Some(demanded) = demanded else {
+        return judge_lowered_source::SourcePublication::lower_closure(source, roster, timings);
+    };
+    let prepared_bodies = timings
+        .is_enabled()
+        .then(|| source.trees().machines().len() as u64);
+    timings
+        .record_result_counted(
+            stages::LOWER,
+            || {
+                prepared_typed_trees_to_lowered_program::lower(
+                    prepared_typed_trees_to_lowered_program::DemandedRosterClosureLowering {
+                        owner: source,
+                        roster,
+                        demanded,
+                    },
+                )
+            },
+            |result| {
+                let input = prepared_bodies.unwrap_or(0);
+                match result {
+                    Ok(closure) => artifacts::compile_timings::BoundaryCounts::new(
+                        input,
+                        "prepared_bodies",
+                        closure
+                            .closure()
+                            .map_or(0, |program| program.module.operation_count()),
+                        "lowered_instructions",
+                    ),
+                    Err(_) => {
+                        artifacts::compile_timings::BoundaryCounts::input(input, "prepared_bodies")
+                    }
+                }
+            },
+        )
+        .map_err(|rows| diagnostics::DiagnosticStage::Lowering.attribute(rows))
 }
 
 struct JudgedSource {
@@ -845,4 +960,25 @@ fn resolve_deferred_services(
             })?;
     }
     Ok(Arc::new(policy))
+}
+
+#[doc(hidden)]
+pub fn interpreted_provider_selection_parts(
+    selections: &crate::InterpretedProviderSelections,
+) -> (
+    &[retained_product_selections::RetainedProviderSelection],
+    &[retained_product_selections::RetainedProviderSelection],
+) {
+    (&selections.overrides, &selections.defaults)
+}
+
+#[doc(hidden)]
+pub fn interpreted_provider_selections_from_parts(
+    overrides: Vec<retained_product_selections::RetainedProviderSelection>,
+    defaults: Vec<retained_product_selections::RetainedProviderSelection>,
+) -> crate::InterpretedProviderSelections {
+    crate::InterpretedProviderSelections {
+        overrides,
+        defaults,
+    }
 }

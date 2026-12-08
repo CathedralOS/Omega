@@ -2,10 +2,10 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(windows, feature(windows_by_handle))]
 
-#[path = "../filesystem/filesystem_authority.rs"]
-pub mod filesystem_authority;
 #[path = "../../../inputs/trees/trees.rs"]
 pub mod build_output;
+#[path = "../filesystem/filesystem_authority.rs"]
+pub mod filesystem_authority;
 #[path = "../../../../../package-manager/source-acquisition/source_acquisition.rs"]
 pub mod source_acquisition;
 
@@ -31,7 +31,7 @@ pub struct RestrictedBuildSite {
     pub entry: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum RestrictedBuildOperation {
     ProgramLaunch(Box<RestrictedProgramLaunch>),
     SendDatagram { peer: BuildNetworkPeer },
@@ -106,14 +106,72 @@ impl BuildNetworkPeer {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+impl record_storage::Record for BuildNetworkPeer {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            match self.address {
+                std::net::SocketAddr::V4(v4) => {
+                    0u8.write(output)?;
+                    v4.ip().octets().write(output)?;
+                    v4.port().write(output)?;
+                }
+                std::net::SocketAddr::V6(v6) => {
+                    1u8.write(output)?;
+                    v6.ip().octets().write(output)?;
+                    v6.port().write(output)?;
+                    v6.flowinfo().write(output)?;
+                    v6.scope_id().write(output)?;
+                }
+            }
+            self.max_datagram_bytes.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let address = match u8::read(input)? {
+                0 => {
+                    let octets = <[u8; 4]>::read(input)?;
+                    let port = u16::read(input)?;
+                    std::net::SocketAddr::V4(std::net::SocketAddrV4::new(
+                        std::net::Ipv4Addr::from(octets),
+                        port,
+                    ))
+                }
+                1 => {
+                    let octets = <[u8; 16]>::read(input)?;
+                    let port = u16::read(input)?;
+                    let flowinfo = u32::read(input)?;
+                    let scope_id = u32::read(input)?;
+                    std::net::SocketAddr::V6(std::net::SocketAddrV6::new(
+                        std::net::Ipv6Addr::from(octets),
+                        port,
+                        flowinfo,
+                        scope_id,
+                    ))
+                }
+                _ => return Err(input.error("unknown SocketAddr variant")),
+            };
+            let max_datagram_bytes = u16::read(input)?;
+            Self::new(address, max_datagram_bytes)
+                .map_err(|_| input.error("invalid BuildNetworkPeer"))
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, record_storage::Record)]
 pub enum RestrictedBuildGrantRoot {
     SourceInventory, // Package's source inventory.
     StagedOutput,    // Activation's staged build-output tree.
     Other(u32),      // Compiler-issued grant root identity.
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct RestrictedBuildGrant {
     root: RestrictedBuildGrantRoot,
     narrowed: bool, // Canonical metadata index narrows every operation to captured membership and kind.
@@ -147,7 +205,7 @@ impl RestrictedBuildGrant {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct RestrictedBuildBounds {
     filesystem_sponsor_limits: Option<filesystem_authority::FilesystemSponsorLimits>,
     evaluation_sponsor_limits: Option<BuildEvaluationSponsorLimits>,
@@ -192,7 +250,7 @@ impl RestrictedBuildBounds {
 
 /// Portable review meaning for one bound executable grant. The installed image
 /// digest pins its bytes at grant creation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct RestrictedProgramLaunch {
     pub logical_path: String,
     pub image_sha256: [u8; 32],
@@ -201,7 +259,7 @@ pub struct RestrictedProgramLaunch {
     pub timeout_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct RestrictedBuildRequest {
     /// The checked path is evidence for the current proposal. Persistent
     /// approval compares the operation, resources, bounds and profiles.

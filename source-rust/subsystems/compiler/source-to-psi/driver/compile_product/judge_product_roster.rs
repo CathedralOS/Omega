@@ -437,11 +437,52 @@ pub(super) fn prepare_roster(
         calling: calling_inputs,
         providers: provider_inputs,
     });
+    let dependencies =
+        Arc::new(crate::source_state::references::ComputationDependencyRows::of(program));
+    let mut selected_with_exports = roster.selected.clone();
+    for &symbol in &roster.exported_machines {
+        if !selected_with_exports.contains(&symbol) {
+            selected_with_exports.push(symbol);
+        }
+    }
+    if let Some(inspection) = roster.inspection_root
+        && !selected_with_exports.contains(&inspection)
+    {
+        selected_with_exports.push(inspection);
+    }
+    let demanded = {
+        let calling = roster.normalization.calling.borrow(program);
+        let compilation = lowered_source_publication::Compilation {
+            declaration_metadata: &roster.declaration_metadata,
+            entries: roster.publication_entries(),
+            subjects: std::slice::from_ref(&roster.subject),
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &selected_with_exports,
+            bindings: &roster.bindings,
+            supplies: &roster.supplies,
+            calling: calling.selection(),
+            providers: roster.normalization.providers(program),
+        };
+        crate::compile_time_invocations::demanded_declarations(
+            program,
+            compilation,
+            &layout_scopes,
+            &dependencies,
+        )
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+            ]
+        })?
+    };
     Ok(PreparedProduct {
         program: Arc::clone(program),
         source: prepared,
         roster,
         provider_defaults,
+        dependencies,
+        demanded: Some(Arc::new(demanded)),
     })
 }
 

@@ -5,9 +5,10 @@
 // a build evaluation settles its filesystem and output obligations.
 
 use build_consent::build_output::BuildStagedOutputTree;
-pub use build_consent::build_output::{BuildCanonicalSourceMetadataIdentity, BuildCapturedSourceInventory};
+pub use build_consent::build_output::{
+    BuildCanonicalSourceMetadataIdentity, BuildCapturedSourceInventory,
+};
 
-pub use build_model::contracts::BuildEvaluationUsage;
 pub use build_consent::filesystem_authority::{
     FilesystemGrantAccess as BuildFilesystemGrantAccess,
     FilesystemGrantRefusal as BuildFilesystemGrantRefusal,
@@ -21,10 +22,11 @@ pub use build_consent::filesystem_authority::{
     FilesystemObservationProvider as BuildFilesystemProvider,
     FilesystemOperationResult as BuildFilesystemOperationResult,
 };
+pub use build_model::contracts::BuildEvaluationUsage;
 
 pub const BUILD_OBSERVATION_SCHEMA_VERSION: u32 = 86;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, record_storage::Record)]
 pub struct BuildActivation {
     pub(crate) root_package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub(crate) root_role: Option<crate::BuildDeclarationKind>,
@@ -45,7 +47,7 @@ impl BuildActivation {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct BuildFilesystemAuthorizedPath {
     pub(crate) operand_ordinal: u8,
     pub(crate) access: BuildFilesystemGrantAccess,
@@ -53,7 +55,7 @@ pub struct BuildFilesystemAuthorizedPath {
     pub(crate) relative_path: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum BuildFilesystemRoot {
     Source,
     Output,
@@ -79,7 +81,7 @@ impl BuildFilesystemAuthorizedPath {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct BuildFilesystemOperationAttempt {
     pub(crate) operation_tag: u16,
     pub(crate) provider: BuildFilesystemProvider,
@@ -130,7 +132,7 @@ impl BuildFilesystemOperationAttempt {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct BuildObservationSummary {
     pub(crate) filesystem_host_observed: bool,
     pub(crate) filesystem_operation_schema_version: u32,
@@ -145,7 +147,7 @@ pub struct BuildObservationSummary {
     pub(crate) build_log: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct BuildRequiredOutputSettlement {
     pub(crate) relative_path: Vec<u8>,
     pub(super) staged_file: Vec<u8>,

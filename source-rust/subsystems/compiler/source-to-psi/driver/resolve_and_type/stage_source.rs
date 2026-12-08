@@ -166,6 +166,18 @@ impl<'a> StageSource<'a> {
             source_provenance::DependencyScope::Product,
             primary,
         )?;
+        let mut target_profiles: Vec<String> = self
+            .product
+            .targets
+            .iter()
+            .map(|profile| profile.name.to_owned())
+            .collect();
+        target_profiles.sort_unstable();
+        target_profiles.dedup();
+        request.core_scope = super::PrecheckedCoreScope {
+            optimizations: self.product.optimizations.clone(),
+            target_profiles,
+        };
         request.selection_authority = self.product.declaration_scope.clone();
         let continuation = prepare(
             request.with_build_entry(self.product.policy.activation),

@@ -180,6 +180,7 @@ pub(super) fn parse_admitted(
     timings: &mut CompileTimings,
     catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<source_compiler::ParsedSourceBatch, Vec<Diagnostic>> {
+    crate::core_artifact_store::ensure_registered();
     let files = admitted.sources.span_or_empty(admitted.batch);
     if let Some(entry) = &storage.entry {
         catalogue.retain_parse(&entry.path, &entry.syntax);

@@ -14,7 +14,15 @@ pub(super) fn lower_roster(
     roster: SourceCompilationRoster,
     typed: PreparedTypedTrees,
 ) -> Result<LoweredSourcePublication, Vec<Diagnostic>> {
-    Ok(lower_roster_closure(roster, &typed)?.complete())
+    lower_roster_demanded(roster, typed, None)
+}
+
+pub(super) fn lower_roster_demanded(
+    roster: SourceCompilationRoster,
+    typed: PreparedTypedTrees,
+    demanded: Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
+) -> Result<LoweredSourcePublication, Vec<Diagnostic>> {
+    Ok(lower_roster_closure_demanded(roster, &typed, demanded)?.complete())
 }
 
 /// A roster lowered as far as its closure. Product provider settlement reads
@@ -33,13 +41,21 @@ pub(super) fn lower_roster_closure(
     roster: SourceCompilationRoster,
     typed: &PreparedTypedTrees,
 ) -> Result<LoweredRosterClosure<'_>, Vec<Diagnostic>> {
+    lower_roster_closure_demanded(roster, typed, None)
+}
+
+pub(super) fn lower_roster_closure_demanded(
+    roster: SourceCompilationRoster,
+    typed: &PreparedTypedTrees,
+    demanded: Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
+) -> Result<LoweredRosterClosure<'_>, Vec<Diagnostic>> {
     let address_type = roster.address_model.as_ref().map_or_else(
         semantic_vocabulary::IntegerType::supported_address_representation,
         |model| model.carrier.as_checking(),
     );
     let prepared = {
         let calling = roster.normalization.calling.borrow(typed.trees());
-        crate::compilation::prepare_closure_with_address_type(
+        crate::compilation::prepare_closure_with_address_type_and_demand(
             typed,
             Compilation {
                 declaration_metadata: &roster.declaration_metadata,
@@ -54,6 +70,7 @@ pub(super) fn lower_roster_closure(
             },
             terminal_codec::TerminalPublication::Portable,
             address_type,
+            demanded,
         )?
     };
     Ok(LoweredRosterClosure {

@@ -38,12 +38,12 @@ use crate::resolution::graph::{
     ResolvedPackageSourceClosure,
 };
 use crate::resolution::source::{AcquiredBuildSource, BuildSourceAcquisitions};
-use package_compilation::PackageCompilationInputError;
 use build_consent::source_acquisition::PrimaryGitChoices;
 use build_consent::source_acquisition::git::resolution::GitExactRevisionAcquisition;
 use build_consent::source_acquisition::{
     ExternalSourceContext, LocalSourceLimits, SourceResolveError, SourceResolver,
 };
+use package_compilation::PackageCompilationInputError;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -556,12 +556,18 @@ impl LocalProjectPreparation {
         self.require_current_files()
     }
 
+    pub(crate) fn has_accepted_lock(&self) -> bool {
+        self.accepted.is_some()
+    }
+
     pub fn entry_path(&self) -> PathBuf {
         self.canonical_root.join(&self.entry_relative)
     }
 
     pub fn acquire_root(&self) -> Result<AcquiredBuildSource, PrepareLocalProjectError> {
-        self.acquire_selected_root(&build_consent::source_acquisition::SourceCaptureRequest::entire_tree())
+        self.acquire_selected_root(
+            &build_consent::source_acquisition::SourceCaptureRequest::entire_tree(),
+        )
     }
 
     pub fn acquire_selected_root(

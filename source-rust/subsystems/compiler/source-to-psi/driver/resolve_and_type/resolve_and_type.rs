@@ -16,8 +16,15 @@ use symbol_resolved_trees_to_typed_trees as typing;
 use syntax_trees_to_symbol_resolved_trees as resolution;
 
 mod activation;
+mod core_store;
 mod stage_source;
 use activation::SourceContext;
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct PrecheckedCoreScope {
+    pub optimizations: optimization::PsiOptimizationSelections,
+    pub target_profiles: Vec<String>,
+}
 
 mod authored_completion;
 use authored_completion::AuthoredCompletions;
@@ -53,6 +60,7 @@ pub struct ResolveAndTypeRequest {
     pub sources: Arc<crate::source_inputs::SourceMap>,
     pub top_level_bindings: Vec<crate::source_symbols::SourceScopedTopLevelBinding>,
     pub selection_authority: Option<Arc<PackageDeclarationScope>>,
+    pub core_scope: PrecheckedCoreScope,
     pub(super) body_demand: BodyDemandRequest,
 }
 
@@ -187,6 +195,42 @@ impl ResolveAndTypeRequest {
             build_helper_identity: self.build_helper_identity.into(),
             purpose: self.purpose,
         };
+        let should_store_core = retain_frontend
+            && self.purpose == source_provenance::DependencyScope::Product
+            && !matches!(body_demand, BodyDemandRequest::DeclarationEntryFiles(_))
+            && core_store::has_toolchain_sources(&self.sources);
+        let selection_digest = should_store_core
+            .then(|| {
+                core_store::source_selection_digest(
+                    &self.root_sources,
+                    &self.source_items,
+                    &self.syntax.trees,
+                )
+            })
+            .flatten();
+        let will_retain = retain_frontend && self.frontends.is_shared();
+        if should_store_core
+            && let Some(input) = core_store::load_prechecked_core(&self, &context, &body_demand)
+        {
+            let has_no_pending = input.pending_bodies.pending_machines().next().is_none();
+            if !will_retain && has_no_pending {
+                return Ok(SourceTypingCheckpoint {
+                    state: CheckpointState::Finalized(Arc::new(FinalizedSource {
+                        typed: input.typing.shared_typed(),
+                        pending_pre_checks: input.pending_pre_checks.clone(),
+                    })),
+                    completions: Default::default(),
+                });
+            }
+            let source = SourceTypingCheckpoint {
+                state: CheckpointState::Seeded(input),
+                completions: Default::default(),
+            };
+            if will_retain {
+                self.frontends.retain(&source)?;
+            }
+            return Ok(source);
+        }
         let activation = activation::select_retained_source(&self, &context, timings)?;
         let mut retained_requests = Ok(());
         if let Some(activation) = &activation {
@@ -201,7 +245,6 @@ impl ResolveAndTypeRequest {
         }
         let syntax = self.syntax.trees;
         let pre_check = PreCheckEvaluation::new(self.selection_authority);
-        let will_retain = retain_frontend && self.frontends.is_shared();
         let (mut typing, mut pending_bodies, mut pending_pre_checks) =
             if let Some(mut activation) = activation {
                 let base = activation.typing.resolved_base_for_extension()?;
@@ -210,7 +253,7 @@ impl ResolveAndTypeRequest {
                     resolution::ExtensionRequest {
                         base,
                         syntax,
-                        sources: self.sources,
+                        sources: Arc::clone(&self.sources),
                         // Activation already installed the complete binding set for these sources.
                         top_level_bindings: Vec::new(),
                     },
@@ -221,7 +264,7 @@ impl ResolveAndTypeRequest {
                 let frontier = resolve_eager_bodies(
                     resolution::ResolutionRequest {
                         syntax,
-                        sources: Some(self.sources),
+                        sources: Some(Arc::clone(&self.sources)),
                         top_level_bindings: self.top_level_bindings,
                         retained_base: None,
                     },
@@ -230,6 +273,7 @@ impl ResolveAndTypeRequest {
                     timings,
                 )?;
                 let finalized_without_frontier = !will_retain
+                    && !should_store_core
                     && (matches!(body_demand, BodyDemandRequest::DeclarationEntryFiles(_))
                         || frontier.pending_machines().next().is_none());
                 if finalized_without_frontier {
@@ -351,16 +395,7 @@ impl ResolveAndTypeRequest {
         // checking that they are would rescan the program to no effect.
         retained_requests?;
         pending_pre_checks.push(pre_check);
-        if !will_retain && pending_bodies.pending_machines().next().is_none() {
-            drop(pending_bodies);
-            return Ok(SourceTypingCheckpoint {
-                state: CheckpointState::Finalized(Arc::new(FinalizedSource {
-                    typed: Arc::new(typing.into_typed()),
-                    pending_pre_checks,
-                })),
-                completions: Default::default(),
-            });
-        }
+        let has_no_pending = pending_bodies.pending_machines().next().is_none();
         let input = Arc::new(SourceCompletionInput {
             typing,
             pending_bodies,
@@ -368,6 +403,24 @@ impl ResolveAndTypeRequest {
             context,
             demand_completed,
         });
+        if let Some(selection_digest) = &selection_digest {
+            core_store::store_prechecked_core(
+                &self.sources,
+                selection_digest,
+                &self.core_scope,
+                &body_demand,
+                &input,
+            );
+        }
+        if !will_retain && has_no_pending {
+            return Ok(SourceTypingCheckpoint {
+                state: CheckpointState::Finalized(Arc::new(FinalizedSource {
+                    typed: input.typing.shared_typed(),
+                    pending_pre_checks: input.pending_pre_checks.clone(),
+                })),
+                completions: Default::default(),
+            });
+        }
         let source = SourceTypingCheckpoint {
             state: CheckpointState::Seeded(input),
             completions: Default::default(),

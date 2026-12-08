@@ -26,6 +26,7 @@ provider-choice-inputs = { path = "../source-to-psi/representations/provider-cho
 retained-product-selections = { path = "../source-to-psi/representations/retained-product-selections" }
 review-evidence = { path = "../../package-manager/review/evidence" }
 runtime-abi = { path = "../psi-to-native/targets/runtime-abi" }
+record-storage = { path = "../../../foundation/record-storage" }
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 installation-conditions = { path = "../psi-to-native/verification/installation-admission/conditions" }
 source-completion-accounting = { path = "../source-to-psi/representations/evaluation-receipts" }

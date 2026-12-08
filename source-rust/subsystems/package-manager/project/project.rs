@@ -1,4 +1,5 @@
 //! Resolves package dependencies and runs each declaration's Build.
+mod bundled_store;
 mod dependency_executions;
 mod services;
 mod stages;
@@ -103,6 +104,9 @@ pub fn resolve_build_sources(
         observed: Vec::new(),
         active: Vec::new(),
         settled: Vec::new(),
+        target_profiles: vec![profile],
+        toolchain_identity_slot: None,
+        active_bundled_children: Vec::new(),
     };
     let result = host.resolve(&acquired.entry_path(), acquired, inputs.snapshot);
     if let Err(error) = &result {
@@ -125,6 +129,9 @@ pub fn resolve_build_sources(
         })?;
     host.session
         .record_source_completion(root.evaluated().source_completion_accounting.clone());
+    for index in 0..host.settled.len() {
+        host.ensure_live_settled(index)?;
+    }
     let mut builds: Vec<_> = host
         .settled
         .into_iter()
@@ -165,6 +172,12 @@ impl ExecutedBuild {
                 let supplier = &settled[selected.settled];
                 let graph = supplier
                     .graph
+                    .as_ref()
+                    .ok_or_else(|| {
+                        PackageCommandError::from(
+                            "settled dependency lost its resolved source graph".to_owned(),
+                        )
+                    })?
                     .rooted_at(&supplier.declaration, &selected.acquisition)?;
                 inputs.push(CatalogInput {
                     preparation: Some(CatalogPreparation {
@@ -208,6 +221,12 @@ impl ExecutedBuild {
                 graph: Arc::new(
                     provider
                         .graph
+                        .as_ref()
+                        .ok_or_else(|| {
+                            PackageCommandError::from(
+                                "settled dependency lost its resolved source graph".to_owned(),
+                            )
+                        })?
                         .rooted_at(&provider.declaration, &request.acquisition)?,
                 ),
             });
@@ -248,6 +267,9 @@ struct SourceHost<'session, 'policy> {
     observed: Vec<(AcquiredBuildSource, ExecutedBuild)>,
     active: Vec<AcquiredBuildSource>,
     settled: Vec<SettledSource>,
+    target_profiles: Vec<TargetProfile>,
+    toolchain_identity_slot: Option<(String, std::path::PathBuf)>,
+    active_bundled_children: Vec<Vec<bundled_store::StoredBundledChild>>,
 }
 
 impl SourceHost<'_, '_> {
@@ -412,13 +434,17 @@ impl SourceHost<'_, '_> {
         &mut self,
         workspace: AcquiredWorkspaceBuild,
     ) -> Result<AcquiredBuildSource, PackageCommandError> {
-        let mut root = self.execute(
+        let root = self.execute(
             &workspace.entry_path(),
             workspace.acquired_source(),
             None,
             Some((DependencyPurpose::Build, &Default::default())),
             &[],
         )?;
+        for index in 0..self.settled.len() {
+            self.ensure_live_settled(index)?;
+        }
+        let mut root = root;
         let inputs = root.catalog_inputs(&self.settled)?;
         let declaration = root.stage.settle_workspace_declaration()?;
         let members = self
@@ -809,6 +835,9 @@ fn open_products_with(
         if let Some(started) = step {
             open_timings.add_completed(OPEN_ACQUIRE_ROOT, started.elapsed().as_micros());
         }
+        let mut canonical_targets = profiles.to_vec();
+        canonical_targets.sort_unstable_by_key(|target| target.target_name());
+        canonical_targets.dedup();
         let mut host = SourceHost {
             staged,
             check_log: match purpose {
@@ -826,6 +855,9 @@ fn open_products_with(
             observed: Vec::new(),
             active: Vec::new(),
             settled: Vec::new(),
+            target_profiles: canonical_targets,
+            toolchain_identity_slot: None,
+            active_bundled_children: Vec::new(),
         };
         let entry = if matches!(purpose, OpenPurpose::Check(_))
             && root.file_name().is_some_and(|name| name == "main.omg")
@@ -900,6 +932,7 @@ fn open_products_with(
         let step = timings.then(std::time::Instant::now);
         let resolved =
             open_timings.record_result(OPEN_RESOLVE_JOIN, || host.join(acquired, returned))?;
+        host.ensure_live_before_lock(&resolved.root, profiles, preparation.has_accepted_lock())?;
         let settled = host.settled;
         let project = open_timings.record_result(OPEN_RESOLVE_LOCKFILE, || {
             preparation.complete_source_resolution(resolved.sources)

@@ -14,7 +14,7 @@ pub struct NormalizedNativeSupply {
 /// produced; the refusal applies only once a requirement needs the call graph.
 pub(super) fn resolve_installation_reach(
     module: &TerminalModule,
-    analyses: Result<&terminal_semantics::ModuleAnalyses<'_>, &String>,
+    analyses: &crate::execution::CallAnalysesAccess<'_, '_>,
     installation_requirements: &[BoundaryMachineId],
     selected: build_providers::selections::SelectedProviderPlanFacts,
 ) -> Result<build_providers::selections::SelectedProviderPlanFacts, Vec<Diagnostic>> {
@@ -58,7 +58,7 @@ pub(super) fn resolve_installation_reach(
             .map(str::to_owned)
             .ok_or_else(|| fail(format!("installation reach lost exact service {id:?}")))
     };
-    let graph = analyses.map_err(|error| fail(error.clone()))?.calls();
+    let graph = analyses.get().map_err(|error| fail(error.clone()))?.calls();
     let mut rows = Vec::new();
     for row in target_provider_admission::selected_checked_invocation_rows(selected.plans(), module)
         .map_err(fail)?

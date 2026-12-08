@@ -1,0 +1,592 @@
+//! Bounded `record_storage` serialization helpers for bundled Build handoffs,
+//! compilation inputs, and Build configuration settings.
+
+use super::{
+    PackageBuildHandoff, PackageCompilationInputs, PackageCompilationSourceInputs,
+    PackageCompilationTargetInputs, PackageDependencyClosure,
+};
+use crate::PackageSourceConsumptionCommitment;
+use crate::normalized_build_settings::{
+    ElfInterpreterSelections, EvaluatedBuildSettings, X86DeploymentClaim,
+};
+use build_consent::build_output::PackageGeneratedSource;
+use build_model::receipts::NativeBuildEvaluation;
+use language_core::core_vocabulary::UnsafeAtom;
+use optimization_selections::{Optimization, OptimizationSelections};
+use record_storage::{Record, RecordError, RecordReader, RecordWriter};
+use retained_product_selections::{
+    CapturedNativeDeclaration, RetainedOperatorCoordinate, RetainedOperatorFamily,
+    RetainedProductApplication, RetainedProviderSelection, RetainedProviderSubject,
+};
+use semantic_vocabulary::PackageKeyIdentity;
+use semantic_vocabulary::source_selections::{
+    CompositionMode, NativeBindingProducer, ProductTarget,
+};
+use source_admission::{RetainedDeclaration, SourceFile, SourceResolutionStratum};
+use source_declarations::declaration_selection::{
+    BuildSelectionOrigin, CapturedNativeIntent, NativeBindingSource,
+    product_operands::ProductStaticOperandGraph,
+};
+use source_symbol_table::source_inputs::SourceMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use symbols::SymbolKind;
+use target::{ApplicationIdentifier, HostedApplicationIntent, TargetProfile};
+
+pub fn write_retained_declaration(
+    decl: &RetainedDeclaration,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        decl.source().write(output)?;
+        decl.span().write(output)?;
+        decl.kind().write(output)
+    })
+}
+
+pub fn read_retained_declaration<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<RetainedDeclaration, RecordError> {
+    input.record(|input| {
+        let source = SourceFile::read(input)?;
+        let span = source_text::Span::read(input)?;
+        let kind = SymbolKind::read(input)?;
+        RetainedDeclaration::from_retained_parts(source, span, kind)
+            .map_err(|reason| input.error(reason))
+    })
+}
+
+pub fn write_commitment(
+    value: PackageSourceConsumptionCommitment,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    value.digest().write(output)
+}
+
+pub fn read_commitment<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<PackageSourceConsumptionCommitment, RecordError> {
+    Ok(PackageSourceConsumptionCommitment::from_retained_digest(
+        <[u8; 32]>::read(input)?,
+    ))
+}
+
+pub fn write_slice_with<T>(
+    items: &[T],
+    output: &mut RecordWriter,
+    mut write_item: impl FnMut(&T, &mut RecordWriter) -> Result<(), RecordError>,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        items.len().write(output)?;
+        for item in items {
+            write_item(item, output)?;
+        }
+        Ok(())
+    })
+}
+
+pub fn read_vec_with<T, Context>(
+    input: &mut RecordReader<'_, Context>,
+    mut read_item: impl FnMut(&mut RecordReader<'_, Context>) -> Result<T, RecordError>,
+) -> Result<Vec<T>, RecordError> {
+    input.record(|input| {
+        let len = usize::read(input)?;
+        let mut items = Vec::with_capacity(len.min(4096));
+        for _ in 0..len {
+            items.push(read_item(input)?);
+        }
+        Ok(items)
+    })
+}
+
+pub fn write_option_with<T>(
+    value: Option<&T>,
+    output: &mut RecordWriter,
+    write_some: impl FnOnce(&T, &mut RecordWriter) -> Result<(), RecordError>,
+) -> Result<(), RecordError> {
+    output.record(|output| match value {
+        None => 0u8.write(output),
+        Some(inner) => {
+            1u8.write(output)?;
+            write_some(inner, output)
+        }
+    })
+}
+
+pub fn read_option_with<T, Context>(
+    input: &mut RecordReader<'_, Context>,
+    read_some: impl FnOnce(&mut RecordReader<'_, Context>) -> Result<T, RecordError>,
+) -> Result<Option<T>, RecordError> {
+    input.record(|input| match u8::read(input)? {
+        0 => Ok(None),
+        1 => read_some(input).map(Some),
+        _ => Err(input.error("unknown Option variant")),
+    })
+}
+
+pub fn write_build_selection_origin(
+    origin: &BuildSelectionOrigin,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        write_retained_declaration(origin.activation(), output)?;
+        write_retained_declaration(origin.author(), output)?;
+        origin.occurrence().write(output)?;
+        origin.event_ordinal().write(output)
+    })
+}
+
+pub fn read_build_selection_origin<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<BuildSelectionOrigin, RecordError> {
+    input.record(|input| {
+        let activation = read_retained_declaration(input)?;
+        let author = read_retained_declaration(input)?;
+        let occurrence = source_text::Span::read(input)?;
+        let event_ordinal = Option::<u64>::read(input)?;
+        BuildSelectionOrigin::from_retained_parts(activation, author, occurrence, event_ordinal)
+            .map_err(|reason| input.error(reason))
+    })
+}
+
+pub fn write_retained_product_application(
+    app: &RetainedProductApplication,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        app.graph.write(output)?;
+        app.sources.write(output)?;
+        app.identity.write(output)
+    })
+}
+
+pub fn read_retained_product_application<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<RetainedProductApplication, RecordError> {
+    input.record(|input| {
+        Ok(RetainedProductApplication {
+            graph: ProductStaticOperandGraph::read(input)?,
+            sources: Arc::<SourceMap>::read(input)?,
+            identity: String::read(input)?,
+        })
+    })
+}
+
+pub fn write_retained_provider_selection(
+    selection: &RetainedProviderSelection,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        match &selection.subject {
+            RetainedProviderSubject::Declaration {
+                declaration,
+                identity,
+                application,
+            } => {
+                0u8.write(output)?;
+                write_retained_declaration(declaration, output)?;
+                identity.write(output)?;
+                write_option_with(
+                    application.as_ref(),
+                    output,
+                    write_retained_product_application,
+                )?;
+            }
+            RetainedProviderSubject::OperatorFamily(family) => {
+                1u8.write(output)?;
+                family.canonical_path.write(output)?;
+                write_slice_with(family.coordinates(), output, |coord, output| {
+                    output.record(|output| {
+                        write_retained_declaration(&coord.declaration, output)?;
+                        coord.requirement_identity.write(output)?;
+                        coord.static_parameter_count.write(output)
+                    })
+                })?;
+            }
+        }
+        write_retained_declaration(&selection.provider, output)?;
+        write_slice_with(
+            &selection.record_constants,
+            output,
+            write_retained_declaration,
+        )?;
+        selection.provider_identity.write(output)?;
+        write_option_with(
+            selection.provider_application.as_ref(),
+            output,
+            write_retained_product_application,
+        )?;
+        selection.target.write(output)?;
+        selection.composition_mode.write(output)?;
+        write_build_selection_origin(&selection.origin, output)
+    })
+}
+
+pub fn read_retained_provider_selection<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<RetainedProviderSelection, RecordError> {
+    input.record(|input| {
+        let subject = match u8::read(input)? {
+            0 => RetainedProviderSubject::Declaration {
+                declaration: read_retained_declaration(input)?,
+                identity: String::read(input)?,
+                application: read_option_with(input, read_retained_product_application)?,
+            },
+            1 => {
+                let canonical_path = String::read(input)?;
+                let coordinates = read_vec_with(input, |input| {
+                    input.record(|input| {
+                        Ok(RetainedOperatorCoordinate {
+                            declaration: read_retained_declaration(input)?,
+                            requirement_identity: String::read(input)?,
+                            static_parameter_count: usize::read(input)?,
+                        })
+                    })
+                })?;
+                RetainedProviderSubject::OperatorFamily(
+                    RetainedOperatorFamily::new(canonical_path, coordinates)
+                        .map_err(|reason| input.error(reason))?,
+                )
+            }
+            _ => return Err(input.error("unknown RetainedProviderSubject variant")),
+        };
+        Ok(RetainedProviderSelection {
+            subject,
+            provider: read_retained_declaration(input)?,
+            record_constants: read_vec_with(input, read_retained_declaration)?,
+            provider_identity: String::read(input)?,
+            provider_application: read_option_with(input, read_retained_product_application)?,
+            target: Option::<ProductTarget>::read(input)?,
+            composition_mode: CompositionMode::read(input)?,
+            origin: read_build_selection_origin(input)?,
+        })
+    })
+}
+
+pub fn write_native_binding_producer(
+    producer: &NativeBindingProducer,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        producer.package.write(output)?;
+        producer.declaration_path.write(output)?;
+        producer.callable_identity.write(output)
+    })
+}
+
+pub fn read_native_binding_producer<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<NativeBindingProducer, RecordError> {
+    input.record(|input| {
+        Ok(NativeBindingProducer {
+            package: PackageKeyIdentity::read(input)?,
+            declaration_path: String::read(input)?,
+            callable_identity: String::read(input)?,
+        })
+    })
+}
+
+fn write_native_binding_source(
+    source: &NativeBindingSource,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        write_native_binding_producer(&source.producer, output)?;
+        source.requirement_path.write(output)?;
+        source.source_occurrence_digest.write(output)?;
+        source.resolution_stratum.write(output)
+    })
+}
+
+fn read_native_binding_source<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<NativeBindingSource, RecordError> {
+    input.record(|input| {
+        Ok(NativeBindingSource {
+            producer: read_native_binding_producer(input)?,
+            requirement_path: String::read(input)?,
+            source_occurrence_digest: <[u8; 32]>::read(input)?,
+            resolution_stratum: SourceResolutionStratum::read(input)?,
+        })
+    })
+}
+
+fn write_captured_native_declaration(
+    decl: &CapturedNativeDeclaration,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        write_option_with(
+            decl.application.as_ref(),
+            output,
+            write_retained_product_application,
+        )?;
+        write_native_binding_source(&decl.source, output)?;
+        write_retained_declaration(&decl.requirement, output)?;
+        decl.requirement_identity.write(output)?;
+        decl.service_declaration.write(output)?;
+        decl.dependency_alias.write(output)
+    })
+}
+
+fn read_captured_native_declaration<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<CapturedNativeDeclaration, RecordError> {
+    input.record(|input| {
+        Ok(CapturedNativeDeclaration {
+            application: read_option_with(input, read_retained_product_application)?,
+            source: read_native_binding_source(input)?,
+            requirement: read_retained_declaration(input)?,
+            requirement_identity: String::read(input)?,
+            service_declaration: <[u8; 32]>::read(input)?,
+            dependency_alias: Option::<String>::read(input)?,
+        })
+    })
+}
+
+fn write_captured_native_intent(
+    intent: &CapturedNativeIntent,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        intent.declaration.write(output)?;
+        intent.target.write(output)?;
+        intent.locator.write(output)
+    })
+}
+
+fn read_captured_native_intent<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<CapturedNativeIntent, RecordError> {
+    input.record(|input| {
+        Ok(CapturedNativeIntent {
+            declaration: u32::read(input)?,
+            target: ProductTarget::read(input)?,
+            locator: semantic_vocabulary::NativeBindingLocator::read(input)?,
+        })
+    })
+}
+
+pub fn write_evaluated_build_settings(
+    settings: &EvaluatedBuildSettings,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        let intent_tag: u8 = match settings.application_intent {
+            None => 0,
+            Some(HostedApplicationIntent::Console) => 1,
+            Some(HostedApplicationIntent::Gui) => 2,
+        };
+        intent_tag.write(output)?;
+        let identifier = settings
+            .application_identifier
+            .as_ref()
+            .map(|id| id.as_str().to_owned());
+        identifier.write(output)?;
+        settings.subsystem.write(output)?;
+        write_slice_with(settings.optimizations.as_slice(), output, |opt, output| {
+            opt.build_case_name().to_owned().write(output)
+        })?;
+        settings.x86_deployment_claim.write(output)?;
+        write_slice_with(
+            settings.elf_interpreters.explicit_plans(),
+            output,
+            |plan, output| {
+                output.record(|output| {
+                    plan.target().write(output)?;
+                    plan.interpreter_path().to_vec().write(output)
+                })
+            },
+        )?;
+        settings.tests_disabled.write(output)?;
+        settings.proof_index_expansion_terms.write(output)
+    })
+}
+
+pub fn read_evaluated_build_settings<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<EvaluatedBuildSettings, RecordError> {
+    input.record(|input| {
+        let application_intent = match u8::read(input)? {
+            0 => None,
+            1 => Some(HostedApplicationIntent::Console),
+            2 => Some(HostedApplicationIntent::Gui),
+            _ => return Err(input.error("unknown HostedApplicationIntent variant")),
+        };
+        let application_identifier = Option::<String>::read(input)?
+            .map(|text| {
+                ApplicationIdentifier::new(text.as_bytes()).map_err(|reason| input.error(reason))
+            })
+            .transpose()?;
+        let subsystem = u16::read(input)?;
+        let opt_names = read_vec_with(input, String::read)?;
+        let opts = opt_names
+            .iter()
+            .map(|name| {
+                Optimization::from_build_case_name(name)
+                    .ok_or_else(|| input.error("unknown Optimization name"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let optimizations =
+            OptimizationSelections::new(opts).map_err(|_| input.error("duplicate Optimization"))?;
+        let x86_deployment_claim = X86DeploymentClaim::read(input)?;
+        let interpreter_rows = read_vec_with(input, |input| {
+            input.record(|input| {
+                let target = TargetProfile::read(input)?;
+                let path = Vec::<u8>::read(input)?;
+                target::normalize_elf_interpreter_plan(path, target)
+                    .map_err(|_| input.error("invalid NormalizedElfInterpreterPlan"))
+            })
+        })?;
+        let mut elf_interpreters = ElfInterpreterSelections::default();
+        for row in interpreter_rows {
+            elf_interpreters.set_explicit(row);
+        }
+        let tests_disabled = bool::read(input)?;
+        let proof_index_expansion_terms = u64::read(input)?;
+        Ok(EvaluatedBuildSettings {
+            application_intent,
+            application_identifier,
+            subsystem,
+            optimizations,
+            x86_deployment_claim,
+            elf_interpreters,
+            tests_disabled,
+            proof_index_expansion_terms,
+        })
+    })
+}
+
+pub fn write_build_handoff(
+    handoff: &PackageBuildHandoff,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        handoff.package().write(output)?;
+        handoff.purpose().write(output)?;
+        handoff.target().write(output)?;
+        handoff.build_execution_profile().write(output)?;
+        handoff.dependency_closure().write(output)?;
+        write_commitment(handoff.source_consumption_commitment(), output)?;
+        write_slice_with(handoff.sources(), output, |source, output| {
+            source.write(output)
+        })?;
+        write_slice_with(
+            handoff.provider_selections(),
+            output,
+            write_retained_provider_selection,
+        )?;
+        handoff.selection_observation().write(output)?;
+        write_slice_with(
+            handoff.native_declarations(),
+            output,
+            write_captured_native_declaration,
+        )?;
+        write_slice_with(
+            handoff.native_intents(),
+            output,
+            write_captured_native_intent,
+        )?;
+        write_option_with(handoff.native_evaluation(), output, |eval, output| {
+            eval.write(output)
+        })?;
+        handoff.enabled_unsafe_atoms().write(output)
+    })
+}
+
+pub fn read_build_handoff<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<PackageBuildHandoff, RecordError> {
+    input.record(|input| {
+        let package = PackageKeyIdentity::read(input)?;
+        let purpose = crate::build_declarations::DependencyPurpose::read(input)?;
+        let target = TargetProfile::read(input)?;
+        let build_execution_profile = Option::<TargetProfile>::read(input)?;
+        let dependency_closure = PackageDependencyClosure::read(input)?;
+        let source_consumption_commitment = read_commitment(input)?;
+        let sources = Vec::<PackageGeneratedSource>::read(input)?;
+        let selections = read_vec_with(input, read_retained_provider_selection)?;
+        let selection_observation = Option::<[u8; 32]>::read(input)?;
+        let declarations = read_vec_with(input, read_captured_native_declaration)?;
+        let intents = read_vec_with(input, read_captured_native_intent)?;
+        let evaluation = Option::<Arc<NativeBuildEvaluation>>::read(input)?;
+        let enabled_unsafe_atoms = BTreeSet::<UnsafeAtom>::read(input)?;
+        let handoff = PackageBuildHandoff::from_source_consumption(
+            package,
+            purpose,
+            target,
+            build_execution_profile,
+            dependency_closure,
+            source_consumption_commitment,
+            sources,
+        )
+        .with_retained_provider_selections(selections, selection_observation)
+        .map_err(|reason| input.error(reason))?
+        .with_native_binding_outputs(declarations, intents, evaluation)
+        .map_err(|reason| input.error(reason))?
+        .with_enabled_unsafe_atoms(enabled_unsafe_atoms);
+        Ok(handoff)
+    })
+}
+
+pub fn write_compilation_inputs(
+    inputs: &PackageCompilationInputs,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        inputs.source.write(output)?;
+        inputs.target.purpose.write(output)?;
+        write_slice_with(
+            &inputs
+                .target
+                .dependency_build_handoffs
+                .iter()
+                .collect::<Vec<_>>(),
+            output,
+            |(key, handoff), output| {
+                output.record(|output| {
+                    key.write(output)?;
+                    write_build_handoff(handoff, output)
+                })
+            },
+        )?;
+        inputs.target.accepted_semantic_bindings.write(output)?;
+        inputs
+            .target
+            .independent_component_descriptions
+            .write(output)
+    })
+}
+
+pub fn read_compilation_inputs<Context>(
+    input: &mut RecordReader<'_, Context>,
+) -> Result<PackageCompilationInputs, RecordError> {
+    input.record(|input| {
+        let source = Arc::<PackageCompilationSourceInputs>::read(input)?;
+        let purpose = crate::build_declarations::DependencyPurpose::read(input)?;
+        let handoff_entries = read_vec_with(input, |input| {
+            input.record(|input| {
+                let key = <(
+                    PackageKeyIdentity,
+                    crate::build_declarations::DependencyPurpose,
+                )>::read(input)?;
+                let handoff = read_build_handoff(input)?;
+                Ok((key, handoff))
+            })
+        })?;
+        let mut dependency_build_handoffs = BTreeMap::new();
+        for (key, handoff) in handoff_entries {
+            dependency_build_handoffs.insert(key, handoff);
+        }
+        let accepted_semantic_bindings = BTreeMap::read(input)?;
+        let independent_component_descriptions = BTreeMap::read(input)?;
+        let target = PackageCompilationTargetInputs {
+            purpose,
+            dependency_build_handoffs,
+            accepted_semantic_bindings,
+            independent_component_descriptions,
+        };
+        PackageCompilationInputs::from_parts(source, target)
+            .map_err(|_| input.error("invalid restored PackageCompilationInputs"))
+    })
+}

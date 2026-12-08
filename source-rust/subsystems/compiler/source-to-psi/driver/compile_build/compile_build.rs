@@ -310,6 +310,10 @@ impl BuildStageSource {
             self.entry.source_id,
         )?;
         request.frontends = preparation.frontends.clone();
+        request.core_scope = crate::driver::resolve_and_type::PrecheckedCoreScope {
+            optimizations: Default::default(),
+            target_profiles: vec![host.to_owned()],
+        };
         request.selection_authority = authority;
         request.body_demand = crate::driver::resolve_and_type::BodyDemandRequest::BuildDemand {
             entry_machine: entry_span,

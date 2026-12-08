@@ -13,7 +13,10 @@ pub(super) struct SettledRegistration {
 }
 
 impl SettledRegistration {
-    pub(super) fn matches(&self, backing: &project_build::build_execution::DependencyBacking) -> bool {
+    pub(super) fn matches(
+        &self,
+        backing: &project_build::build_execution::DependencyBacking,
+    ) -> bool {
         let same_network = match (&self.network, &backing.network) {
             (Some(prior), Some(current)) => Arc::ptr_eq(prior, current),
             (None, None) => true,
@@ -31,7 +34,17 @@ pub(super) struct SettledSource {
     pub(super) source: AcquiredBuildSource,
     pub(super) declaration: DeclaredBuildSource,
     pub(super) build: project_build::SettledDependency,
-    pub(super) graph: ResolvedBuildSources,
+    pub(super) graph: Option<ResolvedBuildSources>,
+    pub(super) stored_handoffs: Vec<(
+        (
+            package_compilation::build_declarations::DependencyPurpose,
+            target::TargetProfile,
+            [u8; 32],
+        ),
+        package_compilation::PackageBuildHandoff,
+    )>,
+    pub(super) bundled_store_key: Option<[u8; 32]>,
+    pub(super) transitive_bundled_children: Vec<super::bundled_store::StoredBundledChild>,
 }
 
 pub(super) fn require_programs(
@@ -68,6 +81,17 @@ impl SourceHost<'_, '_> {
                 ));
             }
             earlier.registrations.append(&mut source.registrations);
+            for entry in source.stored_handoffs {
+                if !earlier.stored_handoffs.iter().any(|(k, _)| *k == entry.0) {
+                    earlier.stored_handoffs.push(entry);
+                }
+            }
+            if earlier.graph.is_none() && source.graph.is_some() {
+                earlier.graph = source.graph;
+            }
+            if !earlier.build.has_live_source() && source.build.has_live_source() {
+                earlier.build = source.build;
+            }
             return Ok(index);
         }
         let index = self.settled.len();

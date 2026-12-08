@@ -14,10 +14,11 @@ pub mod normalized_build_settings;
 #[path = "../settings/optimizations/requests.rs"]
 pub mod optimization_requests;
 
-pub use source::anonymous_owner::{AnonymousSourceCapture, CompletedAnonymousSource};
 pub use build_consent::source_acquisition::local::resolution_observations::CapturedLocalSource;
+pub use source::anonymous_owner::{AnonymousSourceCapture, CompletedAnonymousSource};
 #[path = "build_execution/build_execution.rs"]
 pub mod build_execution;
+mod core_artifact_store;
 use wire::codec_bytes;
 mod source;
 pub(crate) use ::wire::digest_encoder;
@@ -33,6 +34,8 @@ mod package;
 
 pub use crate::build_declarations::BuildDeclarationKind;
 pub use build_providers::acceptance::{AcceptedSemanticBinding, AcceptedSemanticBindingRole};
+#[doc(hidden)]
+pub use package::bundled_record;
 pub use package::{
     IndependentComponentDescription, PackageBuildEntries, PackageBuildHandoff,
     PackageCompilationInputError, PackageCompilationInputs, PackageCompilationSourceInputs,
@@ -71,17 +74,20 @@ pub fn capture_selected_anonymous_compilation_source(
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| std::path::Path::new("."))
     };
-    let captured = build_consent::source_acquisition::local::operations::capture_selected_local_source_input(
-        root,
-        build_consent::source_acquisition::LocalSourceLimits::default(),
-        selected,
-    )
-    .map_err(|reason| {
-        vec![
-            diagnostics::Diagnostic::error(format!("cannot capture anonymous source: {reason}"))
+    let captured =
+        build_consent::source_acquisition::local::operations::capture_selected_local_source_input(
+            root,
+            build_consent::source_acquisition::LocalSourceLimits::default(),
+            selected,
+        )
+        .map_err(|reason| {
+            vec![
+                diagnostics::Diagnostic::error(format!(
+                    "cannot capture anonymous source: {reason}"
+                ))
                 .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
-        ]
-    })?;
+            ]
+        })?;
     if root != root_path
         && !root_path
             .file_name()

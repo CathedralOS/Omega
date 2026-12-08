@@ -60,6 +60,7 @@ pub(crate) fn elaborate_source_for<'source>(
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn elaborate_source_with_address_type_for<'source>(
     typed: &'source TypedTrees,
     compilation: Compilation<'_>,
@@ -68,12 +69,33 @@ pub(crate) fn elaborate_source_with_address_type_for<'source>(
     domain_schemas: &[prepared_source::DomainSchema],
     address_type: semantic_vocabulary::IntegerType,
 ) -> Result<PreparedProgram<'source>, Vec<Refusal>> {
+    elaborate_source_with_address_type_and_demand_for(
+        typed,
+        compilation,
+        publication,
+        captures,
+        domain_schemas,
+        address_type,
+        None,
+    )
+}
+
+pub(crate) fn elaborate_source_with_address_type_and_demand_for<'source>(
+    typed: &'source TypedTrees,
+    compilation: Compilation<'_>,
+    publication: terminal_codec::TerminalPublication,
+    captures: SharedReading,
+    domain_schemas: &[prepared_source::DomainSchema],
+    address_type: semantic_vocabulary::IntegerType,
+    demanded: Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
+) -> Result<PreparedProgram<'source>, Vec<Refusal>> {
     let shared_for_warm = captures.clone();
     let mut program = read::Program::with_captures(typed, false, compilation.purpose, captures);
     program.address_type = address_type;
     program.local_summary_scope = Some(read::LocalSummaryScope::Compilation(
         compilation.subjects.to_vec(),
     ));
+    program.demanded_toolchain_scope = demanded;
     program.publication = publication;
     program.declaration_metadata = compilation.declaration_metadata.to_vec();
     if let Some(providers) = compilation.providers {

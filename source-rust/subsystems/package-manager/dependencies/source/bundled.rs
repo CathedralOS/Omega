@@ -7,12 +7,12 @@ use super::{
 };
 use crate::declarations::PackageName;
 use crate::resolution::graph::PackageRootSourceRequest;
-use package_compilation::toolchain_library;
 use build_consent::source_acquisition::local::resolution_observations::CapturedLocalSource;
 use build_consent::source_acquisition::{
     ImmutableSourceResolution, LocalSourceLimits, SourceContentDigest, SourceLineage,
     SourceRelativePath,
 };
+use package_compilation::toolchain_library;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -80,6 +80,15 @@ impl BundledPackages {
 }
 
 impl BuildSourceAcquisitions<'_> {
+    pub(crate) fn acquire_bundled_package(
+        &mut self,
+        name: &str,
+        limits: LocalSourceLimits,
+    ) -> Result<AcquiredBuildSource, String> {
+        let name = PackageName::parse(name)?;
+        self.acquire_bundled(&name, limits)
+    }
+
     pub(super) fn acquire_bundled(
         &mut self,
         name: &PackageName,

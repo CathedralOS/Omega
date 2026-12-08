@@ -102,7 +102,7 @@ impl FoldedEntryReach {
     /// refusal that building them produced.
     pub(crate) fn capture(
         artifact: terminal_codec::TerminalArtifactView<'_>,
-        analyses: Result<&ModuleAnalyses<'_>, &String>,
+        analyses: &crate::execution::CallAnalysesAccess<'_, '_>,
         target: &str,
         bindings: &[terminal_semantics::callable_values::CallableBoundaryImplementation],
         has_applications: bool,
@@ -136,8 +136,12 @@ impl FoldedEntryReach {
                 .collect();
             selected.sort_unstable();
             selected.dedup();
-            reached =
-                scalar_boundaries(analyses.map_err(Clone::clone)?, target, &roots, &selected)?;
+            reached = scalar_boundaries(
+                analyses.get().map_err(Clone::clone)?,
+                target,
+                &roots,
+                &selected,
+            )?;
         }
         Ok(Self {
             program: artifact.identity(),
@@ -298,10 +302,8 @@ mod tests {
         let target = "linux_x86_64";
         let analyses =
             terminal_semantics::synchronous_calls::call_analyses(program.view().module());
-        assert!(
-            FoldedEntryReach::capture(program.view(), analyses.as_ref(), target, &[], false)
-                .is_err()
-        );
+        let access = crate::execution::CallAnalysesAccess::from(analyses.as_ref());
+        assert!(FoldedEntryReach::capture(program.view(), &access, target, &[], false).is_err());
     }
 
     #[test]
@@ -368,10 +370,8 @@ mod tests {
         let program = CanonicalTerminalArtifact::from_parts(executable, record, None).unwrap();
         let analyses =
             terminal_semantics::synchronous_calls::call_analyses(program.view().module());
-        assert!(
-            FoldedEntryReach::capture(program.view(), analyses.as_ref(), target, &[], false)
-                .is_ok()
-        );
+        let access = crate::execution::CallAnalysesAccess::from(analyses.as_ref());
+        assert!(FoldedEntryReach::capture(program.view(), &access, target, &[], false).is_ok());
 
         // Negative twin: a module with only a bodyless declaration machine and
         // no ProgramEntry contracts still has no executable entry to fold.
@@ -381,9 +381,7 @@ mod tests {
         let program = CanonicalTerminalArtifact::from_parts(bodyless, record, None).unwrap();
         let analyses =
             terminal_semantics::synchronous_calls::call_analyses(program.view().module());
-        assert!(
-            FoldedEntryReach::capture(program.view(), analyses.as_ref(), target, &[], false)
-                .is_err()
-        );
+        let access = crate::execution::CallAnalysesAccess::from(analyses.as_ref());
+        assert!(FoldedEntryReach::capture(program.view(), &access, target, &[], false).is_err());
     }
 }

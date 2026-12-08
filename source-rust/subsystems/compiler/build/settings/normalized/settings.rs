@@ -53,6 +53,10 @@ impl ElfInterpreterSelections {
             self.explicit.push(plan);
         }
     }
+
+    pub fn explicit_plans(&self) -> &[target::NormalizedElfInterpreterPlan] {
+        &self.explicit
+    }
 }
 
 impl Default for EvaluatedBuildSettings {
@@ -70,7 +74,7 @@ impl Default for EvaluatedBuildSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
 pub enum X86DeploymentClaim {
     #[default]
     Baseline,

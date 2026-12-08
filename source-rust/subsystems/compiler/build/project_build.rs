@@ -118,11 +118,27 @@ pub enum DependencyCheck {
 /// A named dependency whose Build has finished against this source graph.
 pub struct SettledDependency {
     evaluated: EvaluatedBuild,
-    source: source::PlanningSource,
+    source: Option<source::PlanningSource>,
     inputs: PackageCompilationInputs,
 }
 
 impl SettledDependency {
+    #[doc(hidden)]
+    pub fn from_restored_bundled(
+        evaluated: EvaluatedBuild,
+        inputs: PackageCompilationInputs,
+    ) -> Self {
+        Self {
+            evaluated,
+            source: None,
+            inputs,
+        }
+    }
+
+    pub fn has_live_source(&self) -> bool {
+        self.source.is_some()
+    }
+
     pub fn inputs(&self) -> &PackageCompilationInputs {
         &self.inputs
     }
@@ -155,7 +171,12 @@ impl SettledDependency {
             evaluated.subject_validation =
                 crate::build_execution::BuildSubjectValidation::NeedsOwnerCheck;
         }
-        self.source.clone().open_pending(evaluated, Some(&inputs))
+        let source = self
+            .source
+            .as_ref()
+            .ok_or_else(|| refusal("restored bundled Build has no live planning source".into()))?
+            .clone();
+        source.open_pending(evaluated, Some(&inputs))
     }
 
     /// Opens only the entry, operand, and imported files needed for a dependency Build
@@ -165,9 +186,12 @@ impl SettledDependency {
         inputs: PackageCompilationInputs,
     ) -> Result<PendingProduct, CompileFailure> {
         self.require_own_graph(&inputs)?;
-        self.source
-            .clone()
-            .open_pending_for_handoff(self.evaluated.clone(), Some(&inputs))
+        let source = self
+            .source
+            .as_ref()
+            .ok_or_else(|| refusal("restored bundled Build has no live planning source".into()))?
+            .clone();
+        source.open_pending_for_handoff(self.evaluated.clone(), Some(&inputs))
     }
 
     fn require_own_graph(&self, inputs: &PackageCompilationInputs) -> Result<(), CompileFailure> {
@@ -368,6 +392,24 @@ impl ReturnedPlanningStage {
                 .any(|(_, build)| !build.dependency_validation.is_empty())
     }
 
+    pub fn has_independent_composition(&self) -> bool {
+        self.returned.product_selections.iter().any(|selection| {
+            selection.composition
+                == Some(semantic_vocabulary::source_selections::CompositionMode::Independent)
+        }) || self.preparations.stages.iter().any(|(_, build)| {
+            build
+                .configuration
+                .product_selection_requests
+                .iter()
+                .any(|request| {
+                    request.composition
+                        == Some(
+                            semantic_vocabulary::source_selections::CompositionMode::Independent,
+                        )
+                })
+        })
+    }
+
     pub fn observe_source_declaration(&self) -> Result<SourceBuildDeclaration, CompileFailure> {
         self.evaluation.observe_source_declaration(&self.returned)
     }
@@ -444,7 +486,7 @@ impl ReturnedPlanningStage {
             .complete_with_sources(self.returned, Some(&inputs))?;
         Ok(SettledDependency {
             evaluated: retain_preparations(self.preparations, evaluated),
-            source: self.source,
+            source: Some(self.source),
             inputs,
         })
     }

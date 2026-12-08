@@ -194,33 +194,71 @@ pub(crate) fn plan_inputs_and_review(
     // carry custom `Calling` policies (such as `InterruptEntry`). Include their
     // declaring schemas and requirements so `SelectedPolicies::plan` evaluates
     // them alongside outbound provider and native-binding boundaries.
-    for callback in module.interfaces.callback_applications.iter().chain(
-        module
+    if !module.interfaces.callback_applications.is_empty()
+        || module
             .interfaces
             .installed_interrupt_registrations
             .iter()
-            .filter(|registration| reached.contains(&registration.installer))
-            .flat_map(|registration| registration.callbacks.iter()),
-    ) {
-        if !callback.entry_admitted {
-            continue;
-        }
-        let Some(boundary) = callback.boundary else {
-            continue;
-        };
-        let abi = module.boundary_calling_abi(boundary).map_err(refuse)?;
-        let requirement = module
-            .identities
-            .text(abi.requirement_identity)
-            .filter(|text| !text.is_empty())
-            .ok_or_else(|| refuse("callback entry lost its requirement identity".into()))?;
-        requirements.push(requirement);
-        for schema in &module.interfaces.service_schemas {
-            if schema.application == abi.declaring_application
-                || module.identities.text(schema.application)
-                    == Some(callback.calling_owner_application.as_str())
+            .any(|registration| reached.contains(&registration.installer))
+    {
+        let mut schemas_by_application = module
+            .interfaces
+            .service_schemas
+            .iter()
+            .map(|schema| (schema.application, schema.declaration))
+            .collect::<Vec<_>>();
+        schemas_by_application.sort_unstable();
+        let mut schemas_by_name = module
+            .interfaces
+            .service_schemas
+            .iter()
+            .filter_map(|schema| {
+                module
+                    .identities
+                    .text(schema.application)
+                    .map(|name| (name, schema.declaration, schema.application))
+            })
+            .collect::<Vec<_>>();
+        schemas_by_name.sort_unstable();
+        for callback in module.interfaces.callback_applications.iter().chain(
+            module
+                .interfaces
+                .installed_interrupt_registrations
+                .iter()
+                .filter(|registration| reached.contains(&registration.installer))
+                .flat_map(|registration| registration.callbacks.iter()),
+        ) {
+            if !callback.entry_admitted {
+                continue;
+            }
+            let Some(boundary) = callback.boundary else {
+                continue;
+            };
+            let abi = module.boundary_calling_abi(boundary).map_err(refuse)?;
+            let requirement = module
+                .identities
+                .text(abi.requirement_identity)
+                .filter(|text| !text.is_empty())
+                .ok_or_else(|| refuse("callback entry lost its requirement identity".into()))?;
+            requirements.push(requirement);
+            let first = schemas_by_application
+                .partition_point(|(candidate, _)| *candidate < abi.declaring_application);
+            for (app, decl) in schemas_by_application[first..]
+                .iter()
+                .take_while(|(candidate, _)| *candidate == abi.declaring_application)
             {
-                provider_schemas.push((schema.declaration, schema.application));
+                provider_schemas.push((*decl, *app));
+            }
+            let owner_name = callback.calling_owner_application.as_str();
+            let first_name =
+                schemas_by_name.partition_point(|(candidate, _, _)| *candidate < owner_name);
+            for (_, decl, app) in schemas_by_name[first_name..]
+                .iter()
+                .take_while(|(candidate, _, _)| *candidate == owner_name)
+            {
+                if *app != abi.declaring_application {
+                    provider_schemas.push((*decl, *app));
+                }
             }
         }
     }
@@ -237,6 +275,12 @@ pub(crate) fn plan_inputs_and_review(
     });
     let mut external_bindings = Vec::with_capacity(native_bindings.len());
     let mut evaluated_native_bindings = Vec::with_capacity(native_bindings.len());
+    let mut calling_by_req = calling_applications
+        .iter()
+        .enumerate()
+        .map(|(position, application)| (application.requirement_identity.as_str(), position))
+        .collect::<Vec<_>>();
+    calling_by_req.sort_unstable_by_key(|(requirement, _)| *requirement);
     for supply in native_bindings {
         let evaluated = supply.binding;
         let schema =
@@ -264,10 +308,15 @@ pub(crate) fn plan_inputs_and_review(
                 "native binding lost its unique complete service method".into(),
             ));
         };
-        let applications = calling_applications
+        let first = calling_by_req
+            .partition_point(|(candidate, _)| *candidate < abi.requirement_identity.as_str());
+        let applications = calling_by_req[first..]
             .iter()
-            .filter(|application| application.abi == abi)
-            .cloned()
+            .take_while(|(candidate, _)| *candidate == abi.requirement_identity.as_str())
+            .filter_map(|(_, position)| {
+                let application = &calling_applications[*position];
+                (application.abi == abi).then(|| application.clone())
+            })
             .collect::<Vec<_>>();
         if applications.is_empty() {
             return Err(refuse(

@@ -4,6 +4,7 @@
 mod batch;
 mod import_advisories;
 mod parsed_files;
+mod toolchain_store;
 pub use import_advisories::FileImportAdvisories;
 pub use parsed_files::{
     ParsedSourceBatch, ParsedSourceSummary, RetainedSourceParse, SourceImport, SourceImportTarget,
@@ -44,6 +45,7 @@ impl CompilationSources {
                 .get(&file.path)
                 .filter(|unit| unit.unit.source == file.source)
                 .cloned()
+                .or_else(|| toolchain_store::load_retained_parse(file.origin, &file.source))
         };
         let mut units: Vec<_> = files.iter().map(retained).collect();
         let missing: Vec<_> = units
@@ -64,6 +66,7 @@ impl CompilationSources {
                 .zip(SourceInput(inputs).into_parsed_units(timings)?)
             {
                 let unit = std::sync::Arc::new(unit);
+                toolchain_store::store_retained_parse(files[i].origin, &files[i].source, &unit);
                 self.parsed.insert(files[i].path.clone(), unit.clone());
                 units[i] = Some(unit);
             }
@@ -85,6 +88,67 @@ impl SourceInput {
     ) -> Result<ParsedSourceBatch, Vec<Diagnostic>> {
         let parsed = self.append_pages(&mut syntax.trees, Layout::Shared, timings)?;
         Ok(syntax.retain_batch(parsed))
+    }
+
+    /// Parse while reusing any stored `SourceOrigin::Toolchain` parses across
+    /// invocations and populating the store with newly parsed toolchain files.
+    pub fn append_with_toolchain_store(
+        self,
+        syntax: &mut SourceSyntax,
+        timings: &mut CompileTimings,
+    ) -> Result<ParsedSourceBatch, Vec<Diagnostic>> {
+        let toolchain_positions: Vec<usize> = {
+            let files = self.0.sources.span_or_empty(self.0.batch);
+            files
+                .iter()
+                .enumerate()
+                .filter_map(|(index, file)| {
+                    (file.origin == Some(source_files::SourceOrigin::Toolchain)).then_some(index)
+                })
+                .collect()
+        };
+        if toolchain_positions.is_empty() {
+            return self.append(syntax, timings);
+        }
+        let mut units: Vec<Option<std::sync::Arc<RetainedSourceParse>>> = {
+            let files = self.0.sources.span_or_empty(self.0.batch);
+            files
+                .iter()
+                .map(|file| toolchain_store::load_retained_parse(file.origin, &file.source))
+                .collect()
+        };
+        let missing_toolchain: Vec<usize> = toolchain_positions
+            .into_iter()
+            .filter(|&index| units[index].is_none())
+            .collect();
+        if !missing_toolchain.is_empty() {
+            let inputs: LoadedSources = {
+                let files = self.0.sources.span_or_empty(self.0.batch);
+                missing_toolchain
+                    .iter()
+                    .enumerate()
+                    .map(|(offset, &index)| LoadedSource {
+                        source_id: source_text::SourceId(usize::MAX - offset),
+                        ..files[index].clone()
+                    })
+                    .collect()
+            };
+            let parsed = SourceInput(inputs).into_parsed_units(timings)?;
+            let files = self.0.sources.span_or_empty(self.0.batch);
+            for (index, unit) in missing_toolchain.into_iter().zip(parsed) {
+                let unit = std::sync::Arc::new(unit);
+                toolchain_store::store_retained_parse(
+                    files[index].origin,
+                    &files[index].source,
+                    &unit,
+                );
+                units[index] = Some(unit);
+            }
+        }
+        let unit_refs: Vec<Option<&RetainedSourceParse>> =
+            units.iter().map(|unit| unit.as_deref()).collect();
+        let mut iter = unit_refs.into_iter();
+        self.append_reusing(syntax, timings, |_| iter.next().flatten())
     }
 
     pub fn append_reusing<'unit>(

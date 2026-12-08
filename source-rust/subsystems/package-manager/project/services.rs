@@ -138,26 +138,130 @@ impl SourceHost<'_, '_> {
         ).ok_or_else(|| refused("incoming package binding has no matching settled Build and frozen dependency closure"))
     }
 
+    pub(super) fn toolchain_identity(
+        &mut self,
+    ) -> Result<(String, std::path::PathBuf), PackageCommandError> {
+        if let Some((identity, root)) = &self.toolchain_identity_slot {
+            return Ok((identity.clone(), root.clone()));
+        }
+        let identity = package_compilation::toolchain_library::identity()?;
+        let root = package_compilation::toolchain_library::root()?;
+        self.toolchain_identity_slot = Some((identity.clone(), root.clone()));
+        Ok((identity, root))
+    }
+
+    pub(super) fn ensure_live_settled(&mut self, index: usize) -> Result<(), PackageCommandError> {
+        if self.settled[index].build.has_live_source() && self.settled[index].graph.is_some() {
+            return Ok(());
+        }
+        let child = self.settled[index].source.clone();
+        let purpose = self.settled[index].build.inputs().compilation_purpose();
+        let executed = self.member_or_execute(&child, purpose, &Default::default(), None)?;
+        let child = &executed.receiving;
+        let stage = executed.stage;
+        let declared = child.declare_build(stage.returned())?;
+        declared.require_dependency()?;
+        let resolved = self.join(child.clone(), stage)?;
+        let settled = resolved.root.settle_dependency(resolved.inputs)?;
+        self.settled[index].build = settled;
+        self.settled[index].graph = Some(resolved.sources);
+        Ok(())
+    }
+
+    pub(super) fn ensure_live_before_lock(
+        &mut self,
+        root: &project_build::ReturnedPlanningStage,
+        profiles: &[target::TargetProfile],
+        has_accepted_lock: bool,
+    ) -> Result<(), PackageCommandError> {
+        let needs_all_live = has_accepted_lock
+            || root.has_dependency_validation()
+            || root.has_independent_composition()
+            || self.settled.iter().any(|settled| {
+                settled
+                    .build
+                    .evaluated()
+                    .configuration
+                    .product_selection_requests
+                    .iter()
+                    .any(|request| {
+                        request.composition
+                            == Some(semantic_vocabulary::source_selections::CompositionMode::Independent)
+                    })
+            });
+        if needs_all_live {
+            for index in 0..self.settled.len() {
+                self.ensure_live_settled(index)?;
+            }
+            return Ok(());
+        }
+        for index in 0..self.settled.len() {
+            if self.settled[index].build.has_live_source() {
+                continue;
+            }
+            let has_missing_product_target = profiles.iter().any(|target| {
+                !self.settled[index].stored_handoffs.iter().any(
+                    |((purpose, stored_target, _), _)| {
+                        *purpose == DependencyPurpose::Product && stored_target == target
+                    },
+                )
+            });
+            if has_missing_product_target {
+                self.ensure_live_settled(index)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn library_input(
-        &self,
-        settled: &SettledSource,
+        &mut self,
+        index: usize,
         purpose: DependencyPurpose,
         alias: String,
         max_reach: semantic_vocabulary::dependency_reach::DependencyReach,
     ) -> Result<ProductQueryDependency, CompileFailure> {
-        let child_build_source = settled.build.evaluated().base_source_consumption_commitment;
+        let child_build_source = self.settled[index]
+            .build
+            .evaluated()
+            .base_source_consumption_commitment;
         if purpose == DependencyPurpose::Product {
             // Build has returned; the Product's consumer chooses its deployment.
             return Ok(ProductQueryDependency {
                 max_reach,
                 alias,
                 child_build_source,
-                inputs: settled.build.inputs().clone(),
+                inputs: self.settled[index].build.inputs().clone(),
                 generated: None,
             });
         }
+        if !self.settled[index].stored_handoffs.is_empty() {
+            let mut products = DependencyProducts::default();
+            let handoffs = self.handoffs();
+            let child_inputs = handoffs.dependency_inputs(
+                &self.settled[index].build,
+                purpose,
+                self.profile,
+                &mut products,
+            )?;
+            let digest = super::bundled_store::compilation_inputs_digest(&child_inputs)
+                .map_err(|reason| vec![diagnostics::Diagnostic::error(reason)])?;
+            if let Some((_, handoff)) = self.settled[index]
+                .stored_handoffs
+                .iter()
+                .find(|((p, t, d), _)| *p == purpose && *t == self.profile && *d == digest)
+            {
+                return Ok(ProductQueryDependency {
+                    max_reach,
+                    alias,
+                    child_build_source,
+                    inputs: child_inputs,
+                    generated: Some(handoff.clone()),
+                });
+            }
+        }
+        self.ensure_live_settled(index).map_err(failure)?;
         let (product, handoff) = self.handoffs().dependency_handoff(
-            &settled.build,
+            &self.settled[index].build,
             purpose,
             self.profile,
             &mut DependencyProducts::default(),
@@ -221,7 +325,7 @@ impl SourceHost<'_, '_> {
                 Some(library.alias.as_str()),
             )?;
             let input = self.library_input(
-                &self.settled[index],
+                index,
                 DependencyPurpose::Build,
                 library.alias.as_str().to_owned(),
                 library.max_reach.clone(),
@@ -262,6 +366,27 @@ impl SourceHost<'_, '_> {
                 .find(|r| r.matches(backing))
             {
                 super::require_programs(&registration.required_programs, &backing.programs)?;
+                if let Some(key) = self.settled[i].bundled_store_key {
+                    let children = self.settled[i].transitive_bundled_children.clone();
+                    let name = self.settled[i].declaration.package_name().to_owned();
+                    if let Some(frame) = self.active_bundled_children.last_mut() {
+                        for gc in children {
+                            if !frame
+                                .iter()
+                                .any(|existing| existing.store_key == gc.store_key)
+                            {
+                                frame.push(gc);
+                            }
+                        }
+                        if !frame.iter().any(|existing| existing.store_key == key) {
+                            frame.push(super::bundled_store::StoredBundledChild {
+                                package_name: name,
+                                purpose,
+                                store_key: key,
+                            });
+                        }
+                    }
+                }
                 return Ok(i);
             }
             // An incoming library already holds the resolved Product and its
@@ -274,18 +399,157 @@ impl SourceHost<'_, '_> {
                 return Ok(index);
             }
         }
-        let executed = self.member_or_execute(child, purpose, backing, alias)?;
-        let child = &executed.receiving;
-        let stage = executed.stage;
-        let required_programs = stage.used_programs();
-        let declared = child.declare_build(stage.returned())?;
-        declared.require_dependency()?;
-        let resolved = self.join(child.clone(), stage)?;
-        let settled = resolved.root.settle_dependency(resolved.inputs)?;
+        let maybe_store_key = if super::bundled_store::is_eligible_bundled_child(child, backing) {
+            let (toolchain_identity, toolchain_root) = self.toolchain_identity()?;
+            super::bundled_store::compute_bundled_store_key(
+                child,
+                purpose,
+                self.profile,
+                self.profile,
+                &self.target_profiles,
+                self.staged,
+                &toolchain_identity,
+                &toolchain_root,
+                backing,
+            )
+        } else {
+            None
+        };
+        if let Some(key) = maybe_store_key
+            && let Some(index) =
+                super::bundled_store::restore_bundled_into_host(self, child, purpose, key, backing)?
+        {
+            self.session.record_source_completion(
+                self.settled[index]
+                    .build
+                    .evaluated()
+                    .source_completion_accounting
+                    .clone(),
+            );
+            return Ok(index);
+        }
+        self.active_bundled_children.push(Vec::new());
+        let live_result = (|| -> Result<_, PackageCommandError> {
+            let executed = self.member_or_execute(child, purpose, backing, alias)?;
+            let child = executed.receiving;
+            let stage = executed.stage;
+            let required_programs = stage.used_programs();
+            let source_requests: Vec<_> = stage.returned().source_requests().cloned().collect();
+            let declared = child.declare_build(stage.returned())?;
+            declared.require_dependency()?;
+            let resolved = self.join(child.clone(), stage)?;
+            let settled = resolved.root.settle_dependency(resolved.inputs)?;
+            Ok((
+                child,
+                declared,
+                resolved.sources,
+                settled,
+                required_programs,
+                source_requests,
+            ))
+        })();
+        let transitive_children = self.active_bundled_children.pop().unwrap_or_default();
+        let (child, declared, graph, settled, required_programs, source_requests) = live_result?;
         self.session
             .record_source_completion(settled.evaluated().source_completion_accounting.clone());
+
+        let mut stored_handoffs = Vec::new();
+        let all_deps_bundled = settled
+            .inputs()
+            .required_dependency_source_instances()
+            .into_iter()
+            .all(|(dep_id, _)| {
+                self.settled.iter().any(|candidate| {
+                    candidate.declaration.identity() == dep_id
+                        && candidate.bundled_store_key.is_some()
+                })
+            });
+        if let Some(key) = maybe_store_key
+            && declared.backings_are_empty()
+            && required_programs.is_empty()
+            && all_deps_bundled
+            && let Some(declaration) = settled
+                .evaluated()
+                .configuration
+                .project_declaration
+                .clone()
+        {
+            let handoff_targets: Vec<(DependencyPurpose, target::TargetProfile)> = match purpose {
+                DependencyPurpose::Build => vec![(DependencyPurpose::Build, self.profile)],
+                DependencyPurpose::Product => {
+                    if self.target_profiles.is_empty() {
+                        vec![(DependencyPurpose::Product, self.profile)]
+                    } else {
+                        self.target_profiles
+                            .iter()
+                            .copied()
+                            .map(|target| (DependencyPurpose::Product, target))
+                            .collect()
+                    }
+                }
+            };
+            let mut precompute_ok = true;
+            for (handoff_purpose, handoff_target) in handoff_targets {
+                let mut products = DependencyProducts::default();
+                let Ok((product, handoff)) = self.handoffs().dependency_handoff(
+                    &settled,
+                    handoff_purpose,
+                    handoff_target,
+                    &mut products,
+                ) else {
+                    precompute_ok = false;
+                    break;
+                };
+                let Some(child_inputs) = product.package_inputs() else {
+                    precompute_ok = false;
+                    break;
+                };
+                let Ok(digest) = super::bundled_store::compilation_inputs_digest(child_inputs)
+                else {
+                    precompute_ok = false;
+                    break;
+                };
+                stored_handoffs.push(((handoff_purpose, handoff_target, digest), handoff));
+            }
+            if precompute_ok {
+                let record = std::sync::Arc::new(super::bundled_store::BundledStoreRecord {
+                    declaration,
+                    build_entries: declared.build_entries().clone(),
+                    source_requests,
+                    evaluated: settled.evaluated().clone(),
+                    inputs: settled.inputs().clone(),
+                    stored_handoffs: stored_handoffs.clone(),
+                    transitive_children: transitive_children.clone(),
+                });
+                super::bundled_store::store_record(key, record);
+                let child_name = match child.root_request() {
+                    crate::resolution::graph::PackageRootSourceRequest::Bundled { name } => {
+                        name.as_str().to_owned()
+                    }
+                    _ => declared.package_name().to_owned(),
+                };
+                if let Some(frame) = self.active_bundled_children.last_mut() {
+                    for gc in &transitive_children {
+                        if !frame
+                            .iter()
+                            .any(|existing| existing.store_key == gc.store_key)
+                        {
+                            frame.push(gc.clone());
+                        }
+                    }
+                    if !frame.iter().any(|existing| existing.store_key == key) {
+                        frame.push(super::bundled_store::StoredBundledChild {
+                            package_name: child_name,
+                            purpose,
+                            store_key: key,
+                        });
+                    }
+                }
+            }
+        }
+
         Ok(self.remember_settled(SettledSource {
-            source: child.clone(),
+            source: child,
             registrations: vec![SettledRegistration {
                 network: backing.network.clone(),
                 granted_programs: backing.programs.clone(),
@@ -295,7 +559,10 @@ impl SourceHost<'_, '_> {
             }],
             declaration: declared,
             build: settled,
-            graph: resolved.sources,
+            graph: Some(graph),
+            stored_handoffs,
+            bundled_store_key: maybe_store_key,
+            transitive_bundled_children: transitive_children,
         })?)
     }
 }
@@ -324,6 +591,7 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
                 self.host.frozen_library(binding.library())?
             }
         };
+        self.host.ensure_live_settled(index).map_err(failure)?;
         let build = &self.host.settled[index].build;
         Ok(
             project_build::build_execution::DependencyValidationSubject {
@@ -352,7 +620,7 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
             .unwrap_or_else(|| settled.declaration.package_name())
             .to_owned();
         self.host
-            .library_input(settled, request.purpose, alias, max_reach.clone())
+            .library_input(i, request.purpose, alias, max_reach.clone())
     }
 
     fn query_dependencies(
@@ -386,6 +654,17 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
         &mut self,
         handoff: &PackageBuildHandoff,
     ) -> Result<project_build::PlannedProduct, CompileFailure> {
+        let matching: Vec<usize> = self
+            .host
+            .settled
+            .iter()
+            .enumerate()
+            .filter(|(_, settled)| settled.declaration.identity() == handoff.package())
+            .map(|(index, _)| index)
+            .collect();
+        for index in matching {
+            self.host.ensure_live_settled(index).map_err(failure)?;
+        }
         let products = self.host.handoffs();
         for settled in self
             .host
@@ -744,6 +1023,23 @@ impl HandoffSources<'_> {
                 self.dependency_inputs(&child.build, purpose, deployment, products)?;
             let keep_supplier = purpose == DependencyPurpose::Product
                 && products.independent_target == Some(deployment);
+            if !keep_supplier && !child.stored_handoffs.is_empty() {
+                let digest = super::bundled_store::compilation_inputs_digest(&child_inputs)
+                    .map_err(refused)?;
+                if let Some((_, bundle)) = child
+                    .stored_handoffs
+                    .iter()
+                    .find(|((p, t, d), _)| *p == purpose && *t == deployment && *d == digest)
+                {
+                    let rows = products.by_package.entry(package).or_default();
+                    rows.push(CompletedDependency {
+                        handoff: bundle.clone(),
+                        supplier: None,
+                    });
+                    bundles.push(bundle.clone());
+                    continue;
+                }
+            }
             let product = if keep_supplier {
                 child.build.open_pending(
                     child_inputs,
