@@ -1093,28 +1093,48 @@ public machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutabl
     }
     machine handle_cp(ir: @|fir|::FlatIR, alias: @mutable [u16], pv: @mutable [u16], any_a: @mutable bool, ins: |fir|::Inst) terminates? {
         let is_agg_store: bool = |fir|::is_data_type(ins.type_id) || ins.type_id == |fir|::TY_ARRAY || ins.type_id == |fir|::TY_SLICE || |fir|::is_simd_type(ins.type_id);
+        let op: u8 = ins.op;
+        let is_local_agg_wr: bool = op == |fir|::OP_FIELD_WRITE || op == |fir|::OP_INDEX_WRITE || op == |fir|::OP_MAKE_CASE;
+        let clobbers_mem: bool = op == |fir|::OP_CALL || op == |fir|::OP_IO_CALL || op == |fir|::OP_FOREIGN_CALL
+            || op == |fir|::OP_ASM_INST || op == |fir|::OP_HW_WRITE
+            || op == |fir|::OP_BORROW || op == |fir|::OP_BORROW_FIELD || op == |fir|::OP_REBORROW
+            || op == |fir|::OP_DEREF_WRITE || op == |fir|::OP_DEREF_FIELD_WRITE
+            || op == |fir|::OP_SLICE_WRITE || op == |fir|::OP_WIRE_STORE
+            || op == |fir|::OP_ATOMIC_STORE || op == |fir|::OP_ATOMIC_SWAP
+            || op == |fir|::OP_ATOMIC_CAS || op == |fir|::OP_ATOMIC_RMW || op == |fir|::OP_ATOMIC_FENCE;
         transition {
-            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < pv.length && is_agg_store -> { pv[ins.dst] = 0; },
-            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < pv.length && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> set_pv(alias, pv, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_READ && ins.dst > 0 && ins.dst < alias.length && ins.arg0 > 0 && ins.arg0 < pv.length && !is_agg_store -> try_fwd(alias, pv, any_a, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_CAST && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.dst < alias.length && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id -> set_alias(alias, any_a, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < alias.length && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && ins.arg1 == ins.imm -> set_alias(alias, any_a, ins.dst, ins.arg1),
-            ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_BORROW_FIELD || ins.op == |fir|::OP_DEREF_WRITE || ins.op == |fir|::OP_FIELD_WRITE || ins.op == |fir|::OP_INDEX_WRITE -> clr_u16_slice(pv, 1, ir.place_count),
+            op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < pv.length && is_agg_store -> { pv[ins.dst] = 0; },
+            op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < pv.length && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> set_pv(alias, pv, ins.dst, ins.arg0),
+            op == |fir|::OP_READ && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.dst < alias.length && ins.arg0 > 0 && ins.arg0 < pv.length && !is_agg_store -> try_fwd(ir, alias, pv, any_a, ins.dst, ins.arg0),
+            op == |fir|::OP_CAST && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.dst < alias.length && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id -> set_alias(alias, any_a, ins.dst, ins.arg0),
+            op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.dst < alias.length && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && ins.imm > 0 && ins.imm < |fir|::MAX_VALS -> try_sel_same(ir, alias, any_a, ins.dst, ins.arg1, ins.imm),
+            is_local_agg_wr && ins.dst > 0 && ins.dst < pv.length -> { pv[ins.dst] = 0; },
+            clobbers_mem -> clr_u16_slice(pv, 1, ir.place_count),
             _ -> {}
         }
+    }
+    machine try_sel_same(ir: @|fir|::FlatIR, alias: @mutable [u16], any_a: @mutable bool, dst: u64, v1: u64, v2: u64)
+    requires dst < |fir|::MAX_VALS, dst < alias.length, v1 < |fir|::MAX_VALS, v2 < |fir|::MAX_VALS terminates? {
+        let r1: u64 = resolve_alias(alias, v1);
+        let r2: u64 = resolve_alias(alias, v2);
+        match r1 > 0 && r1 < |fir|::MAX_VALS && r1 == r2 && ir.vals[dst].type_id == ir.vals[r1].type_id {
+            true -> set_alias(alias, any_a, dst, r1),
+            _ -> {}
+        };
     }
     machine set_pv(alias: @[u16], pv: @mutable [u16], pid: u64, vid: u64)
     requires pid < pv.length, vid < |fir|::MAX_VALS terminates? {
         let root: u64 = resolve_alias(alias, vid);
         pv[pid] = (root & 65535) as u16;
     }
-    machine try_fwd(alias: @mutable [u16], pv: @[u16], any_a: @mutable bool, dst: u64, pid: u64)
-    requires dst < alias.length, pid < pv.length terminates? {
+    machine try_fwd(ir: @|fir|::FlatIR, alias: @mutable [u16], pv: @mutable [u16], any_a: @mutable bool, dst: u64, pid: u64)
+    requires dst < |fir|::MAX_VALS, dst < alias.length, pid < pv.length terminates? {
         let cur: u64 = pv[pid] as u64;
-        match cur > 0 && cur < |fir|::MAX_VALS && cur != dst {
-            true -> set_alias(alias, any_a, dst, cur),
+        transition {
+            cur > 0 && cur < |fir|::MAX_VALS && cur != dst && ir.vals[dst].type_id == ir.vals[cur].type_id -> set_alias(alias, any_a, dst, cur),
+            cur == 0 -> { pv[pid] = (dst & 65535) as u16; },
             _ -> {}
-        };
+        }
     }
     machine set_alias(alias: @mutable [u16], any_a: @mutable bool, dst: u64, src: u64)
     requires dst < alias.length, src < |fir|::MAX_VALS terminates? {
