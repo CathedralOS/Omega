@@ -75,78 +75,12 @@ pub(super) fn lower_operation(
                 (32, ScalarBitOperation::TrailingZeros) => out.push(Instruction::I32Ctz),
                 (32, ScalarBitOperation::LeadingZeros) => out.push(Instruction::I32Clz),
                 (32, ScalarBitOperation::SwapBytes) => {
-                    let t = ctx.tmp_i32_a;
-                    out.extend([
-                        Instruction::LocalTee(t),
-                        Instruction::I32Const(24),
-                        Instruction::I32Shl,
-                        Instruction::LocalGet(t),
-                        Instruction::I32Const(0xFF00),
-                        Instruction::I32And,
-                        Instruction::I32Const(8),
-                        Instruction::I32Shl,
-                        Instruction::I32Or,
-                        Instruction::LocalGet(t),
-                        Instruction::I32Const(8),
-                        Instruction::I32ShrU,
-                        Instruction::I32Const(0xFF00),
-                        Instruction::I32And,
-                        Instruction::I32Or,
-                        Instruction::LocalGet(t),
-                        Instruction::I32Const(24),
-                        Instruction::I32ShrU,
-                        Instruction::I32Or,
-                    ]);
+                    emit_bswap32(ctx.tmp_i32_a, out);
                 }
                 (64, ScalarBitOperation::TrailingZeros) => out.push(Instruction::I64Ctz),
                 (64, ScalarBitOperation::LeadingZeros) => out.push(Instruction::I64Clz),
                 (64, ScalarBitOperation::SwapBytes) => {
-                    let t = ctx.tmp_i64_a;
-                    out.extend([
-                        Instruction::LocalTee(t),
-                        Instruction::I64Const(56),
-                        Instruction::I64Shl,
-                        Instruction::LocalGet(t),
-                        Instruction::I64Const(0xFF00),
-                        Instruction::I64And,
-                        Instruction::I64Const(40),
-                        Instruction::I64Shl,
-                        Instruction::I64Or,
-                        Instruction::LocalGet(t),
-                        Instruction::I64Const(0xFF_0000),
-                        Instruction::I64And,
-                        Instruction::I64Const(24),
-                        Instruction::I64Shl,
-                        Instruction::I64Or,
-                        Instruction::LocalGet(t),
-                        Instruction::I64Const(0xFF00_0000u32 as i64),
-                        Instruction::I64And,
-                        Instruction::I64Const(8),
-                        Instruction::I64Shl,
-                        Instruction::I64Or,
-                        Instruction::LocalGet(t),
-                        Instruction::I64Const(8),
-                        Instruction::I64ShrU,
-                        Instruction::I64Const(0xFF00_0000u32 as i64),
-                        Instruction::I64And,
-                        Instruction::I64Or,
-                        Instruction::LocalGet(t),
-                        Instruction::I64Const(24),
-                        Instruction::I64ShrU,
-                        Instruction::I64Const(0xFF_0000),
-                        Instruction::I64And,
-                        Instruction::I64Or,
-                        Instruction::LocalGet(t),
-                        Instruction::I64Const(40),
-                        Instruction::I64ShrU,
-                        Instruction::I64Const(0xFF00),
-                        Instruction::I64And,
-                        Instruction::I64Or,
-                        Instruction::LocalGet(t),
-                        Instruction::I64Const(56),
-                        Instruction::I64ShrU,
-                        Instruction::I64Or,
-                    ]);
+                    emit_bswap64(ctx.tmp_i64_a, out);
                 }
                 _ => {
                     return Err(vec![Diagnostic::error(format!(
@@ -2189,4 +2123,233 @@ pub(super) fn lower_operation(
         }
     }
     Ok(())
+}
+
+/// Emit `((x & 0x00FF_00FF) rotr 8) | ((x & 0xFF00_FF00) rotl 8)` (11 Wasm ops vs 19).
+fn emit_bswap32(tmp: u32, out: &mut Vec<Instruction>) {
+    out.extend([
+        Instruction::LocalTee(tmp),
+        Instruction::I32Const(0x00FF_00FFu32 as i32),
+        Instruction::I32And,
+        Instruction::I32Const(8),
+        Instruction::I32Rotr,
+        Instruction::LocalGet(tmp),
+        Instruction::I32Const(0xFF00_FF00u32 as i32),
+        Instruction::I32And,
+        Instruction::I32Const(8),
+        Instruction::I32Rotl,
+        Instruction::I32Or,
+    ]);
+}
+
+/// Emit 3-step logarithmic 64-bit byte swap using `i64.rotr 32` (24 Wasm ops vs 45).
+fn emit_bswap64(tmp: u32, out: &mut Vec<Instruction>) {
+    out.extend([
+        Instruction::LocalTee(tmp),
+        Instruction::I64Const(0x00FF_00FF_00FF_00FFu64 as i64),
+        Instruction::I64And,
+        Instruction::I64Const(8),
+        Instruction::I64Shl,
+        Instruction::LocalGet(tmp),
+        Instruction::I64Const(8),
+        Instruction::I64ShrU,
+        Instruction::I64Const(0x00FF_00FF_00FF_00FFu64 as i64),
+        Instruction::I64And,
+        Instruction::I64Or,
+        Instruction::LocalTee(tmp),
+        Instruction::I64Const(0x0000_FFFF_0000_FFFFu64 as i64),
+        Instruction::I64And,
+        Instruction::I64Const(16),
+        Instruction::I64Shl,
+        Instruction::LocalGet(tmp),
+        Instruction::I64Const(16),
+        Instruction::I64ShrU,
+        Instruction::I64Const(0x0000_FFFF_0000_FFFFu64 as i64),
+        Instruction::I64And,
+        Instruction::I64Or,
+        Instruction::I64Const(32),
+        Instruction::I64Rotr,
+    ]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{emit_bswap32, emit_bswap64};
+    use crate::wasm::codec::{
+        DefinedFunction, Export, ExportKind, FuncType, Instruction, ValType, WasmModule,
+    };
+    use crate::wasm::validate::{ValidationContract, validate_wasm_binary};
+
+    fn eval_i32_ops(input: u32, ops: &[Instruction]) -> u32 {
+        let mut stack: Vec<u32> = vec![input];
+        let mut locals = [0u32; 4];
+        for op in ops {
+            match op {
+                Instruction::LocalTee(idx) => {
+                    let v = *stack.last().expect("stack underflow");
+                    locals[*idx as usize] = v;
+                }
+                Instruction::LocalGet(idx) => stack.push(locals[*idx as usize]),
+                Instruction::I32Const(v) => stack.push(*v as u32),
+                Instruction::I32And => {
+                    let b = stack.pop().unwrap();
+                    let a = stack.pop().unwrap();
+                    stack.push(a & b);
+                }
+                Instruction::I32Or => {
+                    let b = stack.pop().unwrap();
+                    let a = stack.pop().unwrap();
+                    stack.push(a | b);
+                }
+                Instruction::I32Rotl => {
+                    let b = stack.pop().unwrap();
+                    let a = stack.pop().unwrap();
+                    stack.push(a.rotate_left(b & 31));
+                }
+                Instruction::I32Rotr => {
+                    let b = stack.pop().unwrap();
+                    let a = stack.pop().unwrap();
+                    stack.push(a.rotate_right(b & 31));
+                }
+                other => panic!("unexpected i32 op in bswap32: {other:?}"),
+            }
+        }
+        assert_eq!(stack.len(), 1);
+        stack[0]
+    }
+
+    fn eval_i64_ops(input: u64, ops: &[Instruction]) -> u64 {
+        let mut stack: Vec<u64> = vec![input];
+        let mut locals = [0u64; 4];
+        for op in ops {
+            match op {
+                Instruction::LocalTee(idx) => {
+                    let v = *stack.last().expect("stack underflow");
+                    locals[*idx as usize] = v;
+                }
+                Instruction::LocalGet(idx) => stack.push(locals[*idx as usize]),
+                Instruction::I64Const(v) => stack.push(*v as u64),
+                Instruction::I64And => {
+                    let b = stack.pop().unwrap();
+                    let a = stack.pop().unwrap();
+                    stack.push(a & b);
+                }
+                Instruction::I64Or => {
+                    let b = stack.pop().unwrap();
+                    let a = stack.pop().unwrap();
+                    stack.push(a | b);
+                }
+                Instruction::I64Shl => {
+                    let b = stack.pop().unwrap();
+                    let a = stack.pop().unwrap();
+                    stack.push(a.wrapping_shl((b & 63) as u32));
+                }
+                Instruction::I64ShrU => {
+                    let b = stack.pop().unwrap();
+                    let a = stack.pop().unwrap();
+                    stack.push(a.wrapping_shr((b & 63) as u32));
+                }
+                Instruction::I64Rotr => {
+                    let b = stack.pop().unwrap();
+                    let a = stack.pop().unwrap();
+                    stack.push(a.rotate_right((b & 63) as u32));
+                }
+                other => panic!("unexpected i64 op in bswap64: {other:?}"),
+            }
+        }
+        assert_eq!(stack.len(), 1);
+        stack[0]
+    }
+
+    #[test]
+    fn compact_wasm_bswap32_and_bswap64_validate_and_match_swap_bytes() {
+        let mut ops32 = Vec::new();
+        emit_bswap32(1, &mut ops32);
+        assert_eq!(ops32.len(), 11);
+        assert!(ops32.contains(&Instruction::I32Rotr));
+        assert!(ops32.contains(&Instruction::I32Rotl));
+        for x in [
+            0u32,
+            1,
+            0x0000_00FF,
+            0xFF00_0000,
+            0x1234_5678,
+            0xDEAD_BEEF,
+            0x8000_0001,
+            u32::MAX,
+        ] {
+            assert_eq!(eval_i32_ops(x, &ops32), x.swap_bytes(), "bswap32({x:#x})");
+        }
+
+        let mut ops64 = Vec::new();
+        emit_bswap64(1, &mut ops64);
+        assert_eq!(ops64.len(), 24);
+        assert!(ops64.contains(&Instruction::I64Rotr));
+        for x in [
+            0u64,
+            1,
+            0x0000_0000_0000_00FF,
+            0xFF00_0000_0000_0000,
+            0x0123_4567_89AB_CDEF,
+            0xFEDC_BA98_7654_3210,
+            0x8000_0000_0000_0001,
+            u64::MAX,
+        ] {
+            assert_eq!(eval_i64_ops(x, &ops64), x.swap_bytes(), "bswap64({x:#x})");
+        }
+
+        let mut body32 = vec![Instruction::LocalGet(0)];
+        body32.extend(ops32);
+        let mut body64 = vec![Instruction::LocalGet(0)];
+        body64.extend(ops64);
+
+        let module = WasmModule {
+            types: vec![
+                FuncType {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                FuncType {
+                    params: vec![ValType::I64],
+                    results: vec![ValType::I64],
+                },
+            ],
+            functions: vec![
+                DefinedFunction {
+                    type_idx: 0,
+                    name: Some("bswap32".into()),
+                    locals: vec![ValType::I32],
+                    body: body32,
+                },
+                DefinedFunction {
+                    type_idx: 1,
+                    name: Some("bswap64".into()),
+                    locals: vec![ValType::I64],
+                    body: body64,
+                },
+            ],
+            exports: vec![
+                Export {
+                    name: "bswap32".into(),
+                    kind: ExportKind::Func,
+                    index: 0,
+                },
+                Export {
+                    name: "bswap64".into(),
+                    kind: ExportKind::Func,
+                    index: 1,
+                },
+            ],
+            ..Default::default()
+        };
+        let bytes = module.encode();
+        validate_wasm_binary(
+            &bytes,
+            &ValidationContract {
+                expect_memory64: false,
+                expected_imports: Vec::new(),
+            },
+        )
+        .expect("compact bswap32/bswap64 Wasm module validates cleanly");
+    }
 }
