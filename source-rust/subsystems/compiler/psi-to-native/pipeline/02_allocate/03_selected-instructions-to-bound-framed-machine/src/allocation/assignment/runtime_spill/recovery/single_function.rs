@@ -249,6 +249,61 @@ fn take_owned_selected_plan(
     }
 }
 
+fn flush_pending_spills(
+    current: RuntimeSpillStepRewrite,
+    pending_spills_function: &mut Option<usize>,
+    pending_spills: &mut Vec<(
+        VirtualRegisterId,
+        crate::allocation::rewrites::runtime_spill::RuntimeSpillDerivation<'_>,
+    )>,
+    claimed_shared_slots: &mut Vec<selected_instructions::LocalStorageSlotId>,
+) -> Result<RuntimeSpillStepRewrite, RuntimeSpillAllocationError> {
+    claimed_shared_slots.clear();
+    let Some(function) = pending_spills_function.take() else {
+        return Ok(current);
+    };
+    if pending_spills.is_empty() {
+        return Ok(current);
+    }
+    let batch = std::mem::take(pending_spills);
+    let (plan, optimization_unit, work_schedule) = take_owned_selected_plan(current);
+    let transformed =
+        crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spills_batch(
+            plan, function, batch,
+        )
+        .map_err(RuntimeSpillAllocationError::Rewrite)?;
+    Ok(RuntimeSpillStepRewrite::Merged(
+        selected_instructions::SelectedProgram {
+            plan: std::sync::Arc::new(transformed),
+            optimization_unit,
+            work_schedule,
+        },
+    ))
+}
+
+fn record_claimed_shared_slots(
+    admitted: &crate::allocation::rewrites::runtime_spill::RuntimeSpillDerivation<'_>,
+    claimed: &mut Vec<selected_instructions::LocalStorageSlotId>,
+) {
+    let private = admitted.assignment.private;
+    let mut push = |slot: selected_instructions::LocalStorageSlotId| {
+        if slot != private && !claimed.contains(&slot) {
+            claimed.push(slot);
+        }
+    };
+    for &slot in &admitted.assignment.stores {
+        push(slot);
+    }
+    for block_loads in &admitted.assignment.loads {
+        for &slot in block_loads.instructions.values() {
+            push(slot);
+        }
+        if let Some(slot) = block_loads.end_of_block {
+            push(slot);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn recover_single_function_pass(
     func_idx: usize,
@@ -281,6 +336,12 @@ fn recover_single_function_pass(
     let mut cached_loop_depths: Option<Vec<u32>> = None;
     let mut round_had_single_failure = pending_pressure.is_empty();
     let mut batch_spills = 0usize;
+    let mut pending_spills: Vec<(
+        VirtualRegisterId,
+        crate::allocation::rewrites::runtime_spill::RuntimeSpillDerivation<'_>,
+    )> = Vec::new();
+    let mut pending_spills_function: Option<usize> = None;
+    let mut claimed_shared_slots: Vec<selected_instructions::LocalStorageSlotId> = Vec::new();
     let finish = |rewrite: RuntimeSpillStepRewrite,
                   unsealed: UnsealedRecoveryFacts,
                   home_reuse: &mut FunctionHomeReuse,
@@ -334,9 +395,38 @@ fn recover_single_function_pass(
             let depths = cached_loop_depths.get_or_insert_with(|| {
                 candidates::compute_loop_block_depths(func_ranges, func_body)
             });
+            let mut focus = Vec::with_capacity(pending_pressure.len() + 1);
+            let push_failure = |err: &crate::allocation::RegisterHomeError,
+                                out: &mut Vec<VirtualRegisterId>| {
+                match err {
+                    crate::allocation::RegisterHomeError::NoCompatibleHome {
+                        function,
+                        register,
+                    }
+                    | crate::allocation::RegisterHomeError::NoCommonCandidate {
+                        function,
+                        register,
+                    }
+                    | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions {
+                        function,
+                        register,
+                        ..
+                    } if *function == f => out.push(VirtualRegisterId(*register)),
+                    _ => {}
+                }
+            };
+            push_failure(&failure, &mut focus);
+            for err in &pending_pressure {
+                push_failure(err, &mut focus);
+            }
             batch_indices.insert(
                 f,
-                BatchFunctionIndex::with_function_and_depths(func_ranges, func_body, Some(depths)),
+                BatchFunctionIndex::with_function_depths_and_focus(
+                    func_ranges,
+                    func_body,
+                    Some(depths),
+                    Some(&focus),
+                ),
             );
         }
         let domain =
@@ -435,6 +525,18 @@ fn recover_single_function_pass(
         } else {
             None
         };
+        if (batch.is_some() || split.is_some() || before_use.is_some() || remat.is_some())
+            && !pending_spills.is_empty()
+        {
+            drop(domain);
+            current = flush_pending_spills(
+                current,
+                &mut pending_spills_function,
+                &mut pending_spills,
+                &mut claimed_shared_slots,
+            )?;
+            continue;
+        }
         let mut failed_crossing = None;
         let rewritten_candidate;
         let (rewrite, step_transformation) = if let Some((batch, victims)) = batch {
@@ -490,8 +592,19 @@ fn recover_single_function_pass(
             let Some((function, register)) =
                 select_roster_candidate(&failure, roster, domain.as_ref())
             else {
-                if *selected.selected_plan() != *analysis_source.selected().selected_plan() {
+                if !pending_spills.is_empty() {
                     drop(domain);
+                    current = flush_pending_spills(
+                        current,
+                        &mut pending_spills_function,
+                        &mut pending_spills,
+                        &mut claimed_shared_slots,
+                    )?;
+                } else {
+                    drop(domain);
+                }
+                let selected = current.selected();
+                if *selected.selected_plan() != *analysis_source.selected().selected_plan() {
                     batch_indices.clear();
                     let unsealed = reanalyze_unsealed(
                         environment,
@@ -552,13 +665,44 @@ fn recover_single_function_pass(
                 }
             };
             if let Some(rewrite) = remat_result {
-                (
-                    RuntimeSpillStepRewrite::Rematerialization(rewrite),
-                    PostAllocationSelectedTransformation::RuntimeRematerialization,
-                )
+                if !pending_spills.is_empty() {
+                    current = flush_pending_spills(
+                        current,
+                        &mut pending_spills_function,
+                        &mut pending_spills,
+                        &mut claimed_shared_slots,
+                    )?;
+                    let flushed_selected = current.selected();
+                    match rematerialize_selected_runtime_value(
+                        &flushed_selected,
+                        function,
+                        register,
+                        environment,
+                        budget,
+                        dominance,
+                    ) {
+                        Ok(flushed_remat) => (
+                            RuntimeSpillStepRewrite::Rematerialization(flushed_remat),
+                            PostAllocationSelectedTransformation::RuntimeRematerialization,
+                        ),
+                        Err(_) => {
+                            roster.mark_remat_inadmissible(register);
+                            continue;
+                        }
+                    }
+                } else {
+                    (
+                        RuntimeSpillStepRewrite::Rematerialization(rewrite),
+                        PostAllocationSelectedTransformation::RuntimeRematerialization,
+                    )
+                }
             } else {
                 let mut bounded_already = None;
-                if allow_shared && pending_pressure.is_empty() && round_had_single_failure {
+                if allow_shared
+                    && pending_pressure.is_empty()
+                    && round_had_single_failure
+                    && pending_spills.is_empty()
+                {
                     match spill_selected_runtime_value_with_crossing_status(
                         &selected,
                         function,
@@ -654,67 +798,153 @@ fn recover_single_function_pass(
                     } else {
                         RuntimeSpillSpanPolicy::PerUse
                     };
+                    let can_stay_batched =
+                        pending_spills.is_empty() || pending_spills_function == Some(function);
+                    if !can_stay_batched {
+                        current = flush_pending_spills(
+                            current,
+                            &mut pending_spills_function,
+                            &mut pending_spills,
+                            &mut claimed_shared_slots,
+                        )?;
+                    }
+                    let selected_for_spill = current.selected();
                     let admitted =
-                        match crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
-                            &selected,
+                        match crate::allocation::rewrites::runtime_spill::derive_runtime_spill_with_excluded_slots(
+                            &selected_for_spill,
                             function,
                             register,
                             environment,
                             span_policy,
                             budget,
                             dominance,
+                            &claimed_shared_slots,
                         ) {
                             Ok(admitted) => admitted,
                             Err(error) if inadmissible(&error) => continue,
                             Err(error) => return Err(RuntimeSpillAllocationError::Rewrite(error)),
                         };
-                    let (plan, optimization_unit, work_schedule) =
-                        take_owned_selected_plan(current);
-                    let transformed =
-                        match crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spill(
-                            plan,
-                            function,
-                            register,
-                            admitted,
-                        ) {
-                            Ok(transformed) => transformed,
-                            Err(error) => return Err(RuntimeSpillAllocationError::Rewrite(error)),
+                    let batchable = selected_for_spill
+                        .plan()
+                        .functions
+                        .get(function)
+                        .is_some_and(|body| {
+                            crate::allocation::rewrites::runtime_spill::rewrite::is_batchable_runtime_spill(
+                                body,
+                                &admitted,
+                            )
+                        });
+                    if batchable && (!pending_pressure.is_empty() || !pending_spills.is_empty()) {
+                        record_claimed_shared_slots(&admitted, &mut claimed_shared_slots);
+                        pending_spills_function = Some(function);
+                        pending_spills.push((register, admitted));
+                        *performed_spill = true;
+                        batch_spills += 1;
+                        recorded.push(PostAllocationSelectedTransformation::RuntimeSpill);
+                        if let Some(domain) = &domain {
+                            domain.retain_unrelieved(register, &mut pending_pressure);
+                        } else {
+                            pending_pressure.clear();
+                        }
+                        if let Some(next_failure) = pending_pressure.pop() {
+                            failure = next_failure;
+                            continue;
+                        }
+                        (current, PostAllocationSelectedTransformation::RuntimeSpill)
+                    } else {
+                        let (current_after_flush, admitted) = if !pending_spills.is_empty() {
+                            let flushed = flush_pending_spills(
+                                current,
+                                &mut pending_spills_function,
+                                &mut pending_spills,
+                                &mut claimed_shared_slots,
+                            )?;
+                            let flushed_selected = flushed.selected();
+                            let re_admitted = match crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
+                                &flushed_selected,
+                                function,
+                                register,
+                                environment,
+                                span_policy,
+                                budget,
+                                dominance,
+                            ) {
+                                Ok(admitted) => admitted,
+                                Err(error) if inadmissible(&error) => {
+                                    current = flushed;
+                                    continue;
+                                }
+                                Err(error) => {
+                                    return Err(RuntimeSpillAllocationError::Rewrite(error));
+                                }
+                            };
+                            (flushed, re_admitted)
+                        } else {
+                            (current, admitted)
                         };
-                    *performed_spill = true;
-                    (
-                        RuntimeSpillStepRewrite::Merged(selected_instructions::SelectedProgram {
-                            plan: std::sync::Arc::new(transformed),
-                            optimization_unit,
-                            work_schedule,
-                        }),
-                        PostAllocationSelectedTransformation::RuntimeSpill,
-                    )
+                        let (plan, optimization_unit, work_schedule) =
+                            take_owned_selected_plan(current_after_flush);
+                        let transformed =
+                            match crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spill(
+                                plan,
+                                function,
+                                register,
+                                admitted,
+                            ) {
+                                Ok(transformed) => transformed,
+                                Err(error) => {
+                                    return Err(RuntimeSpillAllocationError::Rewrite(error));
+                                }
+                            };
+                        *performed_spill = true;
+                        (
+                            RuntimeSpillStepRewrite::Merged(
+                                selected_instructions::SelectedProgram {
+                                    plan: std::sync::Arc::new(transformed),
+                                    optimization_unit,
+                                    work_schedule,
+                                },
+                            ),
+                            PostAllocationSelectedTransformation::RuntimeSpill,
+                        )
+                    }
                 }
             }
         };
-        if matches!(
-            step_transformation,
-            PostAllocationSelectedTransformation::RuntimeSpill
-        ) {
-            batch_spills += 1;
-        }
-        recorded.push(step_transformation);
-        if let Some(domain) = &domain {
-            domain.retain_unrelieved(rewritten_candidate.1, &mut pending_pressure);
-        } else {
-            pending_pressure.clear();
-        }
-        if let Some(next_failure) = pending_pressure.pop() {
-            current = rewrite;
-            failure = next_failure;
-            continue;
+        if pending_spills.is_empty() {
+            if matches!(
+                step_transformation,
+                PostAllocationSelectedTransformation::RuntimeSpill
+            ) {
+                batch_spills += 1;
+            }
+            recorded.push(step_transformation);
+            if let Some(domain) = &domain {
+                domain.retain_unrelieved(rewritten_candidate.1, &mut pending_pressure);
+            } else {
+                pending_pressure.clear();
+            }
+            if let Some(next_failure) = pending_pressure.pop() {
+                current = rewrite;
+                failure = next_failure;
+                continue;
+            }
         }
         // When a single batch spills many registers out of a saturated clique,
         // all K hardware registers remain occupied across the newly inserted
         // reload sequences (`FrameAddress` + `Load`). Reserving two cold
         // (`loop_uses == 0`) interfering registers for reload scratch avoids
         // cascading single-register reanalysis rounds.
-        let mut rewrite = rewrite;
+        let mut rewrite = if !pending_spills.is_empty() {
+            flush_pending_spills(
+                rewrite,
+                &mut pending_spills_function,
+                &mut pending_spills,
+                &mut claimed_shared_slots,
+            )?
+        } else {
+            rewrite
+        };
         if batch_spills >= 8
             && failed_crossing.is_none()
             && let Some(domain) = &domain

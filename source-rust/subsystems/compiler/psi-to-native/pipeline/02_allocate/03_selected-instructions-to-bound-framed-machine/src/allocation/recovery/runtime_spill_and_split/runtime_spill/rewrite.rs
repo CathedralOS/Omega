@@ -93,6 +93,297 @@ pub fn spill_selected_runtime_value_with_crossing_status(
     Ok((sealed, crossed_unit_write))
 }
 
+/// Whether a derived runtime spill can be combined with other independent
+/// spills in a single pass over the function's blocks without rebuilding
+/// block lookup summaries or cloning block instruction vectors per spill.
+pub(crate) fn is_batchable_runtime_spill(
+    _function: &selected_instructions::SelectedFunction,
+    admitted: &RuntimeSpillDerivation<'_>,
+) -> bool {
+    if !admitted.self_pass_edges.is_empty()
+        || !admitted.structural_uses.is_empty()
+        || !admitted.resident_bindings.is_empty()
+        || admitted.bits_conversion.is_some()
+    {
+        return false;
+    }
+    let constraints = [admitted.address, admitted.load, admitted.store];
+    let reads_written_unit = constraints.iter().any(|reader| {
+        reader.implicit_uses.iter().any(|unit| {
+            constraints
+                .iter()
+                .any(|writer| writer.clobbers.contains(unit) || writer.implicit_defs.contains(unit))
+        })
+    });
+    !reads_written_unit
+}
+
+/// Apply a batch of independent, batchable runtime spills derived against the
+/// same `SelectedInstructionPlan` in a single pass over each touched block.
+pub(crate) fn apply_runtime_spills_batch(
+    mut transformed: selected_instructions::SelectedInstructionPlan,
+    function_index: usize,
+    mut batch: Vec<(VirtualRegisterId, RuntimeSpillDerivation<'_>)>,
+) -> Result<selected_instructions::SelectedInstructionPlan, RuntimeSpillError> {
+    if batch.is_empty() {
+        return Ok(transformed);
+    }
+    if batch.len() == 1 {
+        let (register, admitted) = batch.pop().expect("single batch item");
+        return apply_runtime_spill(transformed, function_index, register, admitted);
+    }
+    let block_count = batch[0].1.block_count;
+    let max_victim_id = batch
+        .iter()
+        .map(|(reg, _)| reg.0 as usize)
+        .max()
+        .unwrap_or(0);
+    let mut victim_to_spill = vec![u32::MAX; max_victim_id + 1];
+    let mut block_spills: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+    for (spill_idx, (reg, admitted)) in batch.iter().enumerate() {
+        victim_to_spill[reg.0 as usize] = spill_idx as u32;
+        let mut touched_blocks: Vec<usize> = admitted.use_blocks.clone();
+        for def in &admitted.definitions {
+            touched_blocks.push(def.block_index);
+        }
+        touched_blocks.sort_unstable();
+        touched_blocks.dedup();
+        for b in touched_blocks {
+            block_spills[b].push(spill_idx);
+        }
+    }
+    let mut next_instruction = batch[0].1.first_instruction;
+    let mut next_register = batch[0].1.first_register;
+    transformed.functions.function_parts_mut(
+        function_index,
+        |local_storage_slots,
+         virtual_registers,
+         boundary_settlements,
+         blocks|
+         -> Result<(), RuntimeSpillError> {
+            for (_, admitted) in &batch {
+                if admitted.assignment.declares_private {
+                    let (byte_size, alignment) = admitted.width.slot_shape();
+                    local_storage_slots.push(SelectedLocalStorageSlot {
+                        id: admitted.assignment.private,
+                        byte_size,
+                        alignment,
+                    });
+                }
+            }
+            let mut open_reloads: Vec<Option<VirtualRegisterId>> = vec![None; batch.len()];
+            let mut after_defs: Vec<(usize, usize, usize)> = Vec::new();
+            let mut span_close_events: Vec<(usize, usize)> = Vec::new();
+            for (block_index, active_spills) in block_spills.iter().enumerate() {
+                if active_spills.is_empty() {
+                    continue;
+                }
+                for &s_idx in active_spills {
+                    open_reloads[s_idx] = None;
+                }
+                let (block_id, old_instructions, mut terminator) =
+                    blocks.take_block_contents(block_index);
+                let old_len = old_instructions.len();
+                let has_settlements = boundary_settlements
+                    .iter()
+                    .any(|settlement| settlement.block == block_id);
+                let mut instructions = Vec::with_capacity(old_len + active_spills.len() * 6);
+                let cap = usize::from(has_settlements) * (old_len + 1);
+                let (mut boundaries, mut positions) =
+                    (Vec::with_capacity(cap), Vec::with_capacity(cap));
+                after_defs.clear();
+                span_close_events.clear();
+                for &s_idx in active_spills {
+                    let admitted = &batch[s_idx].1;
+                    for (def_idx, definition) in admitted.definitions.iter().enumerate() {
+                        if definition.block_index != block_index {
+                            continue;
+                        }
+                        if matches!(definition.position, super::StoragePosition::BlockStart) {
+                            let store = admission::store(
+                                admitted,
+                                admitted.assignment.store_slot(def_idx),
+                                definition.register,
+                                &mut next_instruction,
+                                &mut next_register,
+                            )?;
+                            let (registers, sequence) = store.into_streams();
+                            virtual_registers.extend(registers);
+                            instructions.extend(sequence);
+                        } else if let Some(anchor_idx) = admitted.definition_anchors[def_idx] {
+                            after_defs.push((anchor_idx, s_idx, def_idx));
+                        }
+                    }
+                    for &close_idx in &admitted.span_closes[block_index] {
+                        span_close_events.push((close_idx, s_idx));
+                    }
+                }
+                after_defs.sort_unstable();
+                span_close_events.sort_unstable();
+                let mut after_cursor = 0usize;
+                let mut close_cursor = 0usize;
+                for (instruction_index, mut rewritten) in old_instructions.into_iter().enumerate() {
+                    let original_id = rewritten.id;
+                    push_position(&mut boundaries, has_settlements, instructions.len())
+                        .ok_or(RuntimeSpillError::IdentityOverflow)?;
+                    for operand in &mut rewritten.operands {
+                        let reg_idx = operand.virtual_register.0 as usize;
+                        let Some(&s_idx_u32) = victim_to_spill.get(reg_idx) else {
+                            continue;
+                        };
+                        if s_idx_u32 == u32::MAX
+                            || !matches!(
+                                operand.access,
+                                RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                            )
+                        {
+                            continue;
+                        }
+                        let s_idx = s_idx_u32 as usize;
+                        let (register, admitted) = &batch[s_idx];
+                        if !admitted.retained_uses.is_empty()
+                            && admitted
+                                .retained_uses
+                                .contains(&(original_id, operand.operand))
+                        {
+                            continue;
+                        }
+                        let dedicated = !admitted.dedicated_tie_uses[block_index].is_empty()
+                            && admitted.dedicated_tie_uses[block_index]
+                                .contains(&(instruction_index, operand.operand));
+                        let reloaded = reload_for_use(
+                            admitted,
+                            admitted
+                                .assignment
+                                .load_slot(block_index, instruction_index),
+                            *register,
+                            admitted.shared_reload[block_index]
+                                && operand.fixed_view.is_none()
+                                && !dedicated,
+                            &mut open_reloads[s_idx],
+                            virtual_registers,
+                            &mut instructions,
+                            &mut next_instruction,
+                            &mut next_register,
+                        )?;
+                        operand.virtual_register = reloaded;
+                    }
+                    let emitted_pos = instructions.len();
+                    push_position(&mut positions, has_settlements, emitted_pos)
+                        .ok_or(RuntimeSpillError::IdentityOverflow)?;
+                    instructions.push(rewritten);
+                    while close_cursor < span_close_events.len()
+                        && span_close_events[close_cursor].0 == instruction_index
+                    {
+                        open_reloads[span_close_events[close_cursor].1] = None;
+                        close_cursor += 1;
+                    }
+                    while after_cursor < after_defs.len()
+                        && after_defs[after_cursor].0 == instruction_index
+                    {
+                        let (_, s_idx, def_idx) = after_defs[after_cursor];
+                        after_cursor += 1;
+                        let admitted = &batch[s_idx].1;
+                        let definition = &admitted.definitions[def_idx];
+                        let stored = match definition.position {
+                            super::StoragePosition::AfterUseDef { operand, .. } => instructions
+                                [emitted_pos]
+                                .operand(operand)
+                                .map(|operand| operand.virtual_register)
+                                .ok_or(RuntimeSpillError::SourceMismatch)?,
+                            _ => definition.register,
+                        };
+                        let store = admission::store(
+                            admitted,
+                            admitted.assignment.store_slot(def_idx),
+                            stored,
+                            &mut next_instruction,
+                            &mut next_register,
+                        )?;
+                        let (registers, sequence) = store.into_streams();
+                        virtual_registers.extend(registers);
+                        instructions.extend(sequence);
+                    }
+                }
+                let mut end_of_block_reload =
+                    |s_idx: usize| -> Result<VirtualRegisterId, RuntimeSpillError> {
+                        let (register, admitted) = &batch[s_idx];
+                        let mut unshared = None;
+                        reload_for_use(
+                            admitted,
+                            admitted.assignment.end_of_block_slot(block_index),
+                            *register,
+                            false,
+                            &mut unshared,
+                            virtual_registers,
+                            &mut instructions,
+                            &mut next_instruction,
+                            &mut next_register,
+                        )
+                    };
+                for operand in &mut super::control_mut(&mut terminator).operands {
+                    if operand.access != RegisterOperandAccess::Use {
+                        continue;
+                    }
+                    if let Some(&s_idx) = victim_to_spill.get(operand.virtual_register.0 as usize)
+                        && s_idx != u32::MAX
+                    {
+                        operand.virtual_register = end_of_block_reload(s_idx as usize)?;
+                    }
+                }
+                for successor in super::control_successors_mut(&mut terminator)
+                    .into_iter()
+                    .flatten()
+                {
+                    for binding in &mut successor.bindings {
+                        if let SelectedValueTransport::Registers { argument, .. } =
+                            &mut binding.transport
+                            && let Some(&s_idx) = victim_to_spill.get(argument.0 as usize)
+                            && s_idx != u32::MAX
+                        {
+                            *argument = end_of_block_reload(s_idx as usize)?;
+                        }
+                    }
+                    for binding in &mut successor.structural_bindings {
+                        if let SelectedStructuralTransport::ScalarReference { base, .. }
+                        | SelectedStructuralTransport::Address { base, .. } =
+                            &mut binding.transport
+                            && let selected_instructions::SelectedAddressBase::Register(reg) = *base
+                            && let Some(&s_idx) = victim_to_spill.get(reg.0 as usize)
+                            && s_idx != u32::MAX
+                        {
+                            let reloaded = end_of_block_reload(s_idx as usize)?;
+                            *base = selected_instructions::SelectedAddressBase::Register(reloaded);
+                        }
+                    }
+                    if let Some(case) = &mut successor.structural_case {
+                        for payload in &mut case.payloads {
+                            if let SelectedCasePayloadTransport::Registers { argument, .. } =
+                                &mut payload.transport
+                                && let Some(&s_idx) = victim_to_spill.get(argument.0 as usize)
+                                && s_idx != u32::MAX
+                            {
+                                *argument = end_of_block_reload(s_idx as usize)?;
+                            }
+                        }
+                    }
+                }
+                push_position(&mut boundaries, has_settlements, instructions.len())
+                    .ok_or(RuntimeSpillError::IdentityOverflow)?;
+                push_position(&mut positions, has_settlements, instructions.len())
+                    .ok_or(RuntimeSpillError::IdentityOverflow)?;
+                if has_settlements {
+                    remap(boundary_settlements, &boundaries, &positions, block_id)
+                        .ok_or(RuntimeSpillError::SourceMismatch)?;
+                }
+                blocks.replace_block_contents(block_index, instructions, terminator);
+            }
+            Ok(())
+        },
+    )?;
+    Ok(transformed)
+}
+
 /// Apply an already-derived runtime spill in place on an owned
 /// `SelectedInstructionPlan`, avoiding `Arc` cloning of `SelectedFunctionContracts`
 /// and unchanged `SelectedInstruction`s when the caller holds the unique reference.
@@ -528,7 +819,15 @@ pub(crate) fn apply_runtime_spill(
                         remap(boundary_settlements, &boundaries, &positions, block_id)
                             .ok_or(RuntimeSpillError::SourceMismatch)?;
                     }
-                    blocks.replace_block_contents(block_index, instructions, terminator);
+                    push_position(&mut boundaries, has_settlements, instructions.len())
+                    .ok_or(RuntimeSpillError::IdentityOverflow)?;
+                push_position(&mut positions, has_settlements, instructions.len())
+                    .ok_or(RuntimeSpillError::IdentityOverflow)?;
+                if has_settlements {
+                    remap(boundary_settlements, &boundaries, &positions, block_id)
+                        .ok_or(RuntimeSpillError::SourceMismatch)?;
+                }
+                blocks.replace_block_contents(block_index, instructions, terminator);
                 }
                 Ok(())
             },

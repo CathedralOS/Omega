@@ -75,8 +75,12 @@ pub(crate) fn transformations(
 
 pub(crate) struct BatchFunctionIndex {
     pub(super) components: crate::allocation::assignment::same_home::SameHomeComponents,
+    degrees: Vec<u32>,
+    indexed_bits: Option<Vec<u64>>,
     neighbor_offsets: Vec<u32>,
     neighbor_targets: Vec<VirtualRegisterId>,
+    extra_neighbors:
+        std::cell::RefCell<std::collections::HashMap<VirtualRegisterId, Vec<VirtualRegisterId>>>,
     pub(super) live_points: Vec<u64>,
     pub(super) occurrence_counts: Vec<u32>,
     pub(super) zero_relief: Vec<bool>,
@@ -683,18 +687,21 @@ impl BatchFunctionIndex {
         body: Option<&SelectedFunction>,
         cached_depths: Option<&[u32]>,
     ) -> Self {
+        Self::with_function_depths_and_focus(ranges, body, cached_depths, None)
+    }
+
+    pub(crate) fn with_function_depths_and_focus(
+        ranges: &FunctionLiveRanges,
+        body: Option<&SelectedFunction>,
+        cached_depths: Option<&[u32]>,
+        focus: Option<&[VirtualRegisterId]>,
+    ) -> Self {
         let components =
             crate::allocation::assignment::same_home::SameHomeComponents::from_ranges(ranges);
-        let max_reg_id = ranges
+        let mut max_reg_id = ranges
             .virtual_registers
             .iter()
             .map(|r| r.virtual_register.0 as usize)
-            .chain(
-                ranges
-                    .interference
-                    .iter()
-                    .flat_map(|p| [p.lower.0 as usize, p.higher.0 as usize]),
-            )
             .chain(
                 ranges
                     .edge_transfers
@@ -703,39 +710,100 @@ impl BatchFunctionIndex {
             )
             .max()
             .unwrap_or(0);
-        let mut counts = vec![0u32; max_reg_id + 1];
+        let mut degrees = vec![0u32; max_reg_id + 1];
         for pair in &ranges.interference {
-            counts[pair.lower.0 as usize] += 1;
-            counts[pair.higher.0 as usize] += 1;
+            let l_idx = pair.lower.0 as usize;
+            let h_idx = pair.higher.0 as usize;
+            let needed = l_idx.max(h_idx);
+            if needed > max_reg_id {
+                max_reg_id = needed;
+                degrees.resize(max_reg_id + 1, 0);
+            }
+            degrees[l_idx] += 1;
+            degrees[h_idx] += 1;
         }
+        let indexed_bits = focus.map(|regs| {
+            let mut bits = vec![0u64; (max_reg_id + 1).div_ceil(64)];
+            for &reg in regs {
+                components.visit_members(reg, |member| {
+                    let idx = member.0 as usize;
+                    if idx <= max_reg_id {
+                        bits[idx >> 6] |= 1u64 << (idx & 63);
+                    }
+                });
+            }
+            bits
+        });
         let mut neighbor_offsets = vec![0u32; max_reg_id + 2];
-        for i in 0..=max_reg_id {
-            neighbor_offsets[i + 1] = neighbor_offsets[i] + counts[i];
+        if let Some(bits) = indexed_bits.as_deref() {
+            for i in 0..=max_reg_id {
+                let add = if (bits[i >> 6] & (1u64 << (i & 63))) != 0 {
+                    degrees[i]
+                } else {
+                    0
+                };
+                neighbor_offsets[i + 1] = neighbor_offsets[i] + add;
+            }
+        } else {
+            for i in 0..=max_reg_id {
+                neighbor_offsets[i + 1] = neighbor_offsets[i] + degrees[i];
+            }
         }
         let mut cursors = neighbor_offsets.clone();
         let mut neighbor_targets =
             vec![VirtualRegisterId(0); neighbor_offsets[max_reg_id + 1] as usize];
         let mut row_unsorted = vec![false; max_reg_id + 1];
         let mut any_row_unsorted = false;
-        for pair in &ranges.interference {
-            let l_idx = pair.lower.0 as usize;
-            let h_idx = pair.higher.0 as usize;
-            let l_pos = cursors[l_idx] as usize;
-            if l_pos > neighbor_offsets[l_idx] as usize && neighbor_targets[l_pos - 1] > pair.higher
-            {
-                row_unsorted[l_idx] = true;
-                any_row_unsorted = true;
+        if let Some(bits) = indexed_bits.as_deref() {
+            for pair in &ranges.interference {
+                let l_idx = pair.lower.0 as usize;
+                if (bits[l_idx >> 6] & (1u64 << (l_idx & 63))) != 0 {
+                    let l_pos = cursors[l_idx] as usize;
+                    if l_pos > neighbor_offsets[l_idx] as usize
+                        && neighbor_targets[l_pos - 1] > pair.higher
+                    {
+                        row_unsorted[l_idx] = true;
+                        any_row_unsorted = true;
+                    }
+                    neighbor_targets[l_pos] = pair.higher;
+                    cursors[l_idx] = (l_pos + 1) as u32;
+                }
+                let h_idx = pair.higher.0 as usize;
+                if (bits[h_idx >> 6] & (1u64 << (h_idx & 63))) != 0 {
+                    let h_pos = cursors[h_idx] as usize;
+                    if h_pos > neighbor_offsets[h_idx] as usize
+                        && neighbor_targets[h_pos - 1] > pair.lower
+                    {
+                        row_unsorted[h_idx] = true;
+                        any_row_unsorted = true;
+                    }
+                    neighbor_targets[h_pos] = pair.lower;
+                    cursors[h_idx] = (h_pos + 1) as u32;
+                }
             }
-            neighbor_targets[l_pos] = pair.higher;
-            cursors[l_idx] = (l_pos + 1) as u32;
-            let h_pos = cursors[h_idx] as usize;
-            if h_pos > neighbor_offsets[h_idx] as usize && neighbor_targets[h_pos - 1] > pair.lower
-            {
-                row_unsorted[h_idx] = true;
-                any_row_unsorted = true;
+        } else {
+            for pair in &ranges.interference {
+                let l_idx = pair.lower.0 as usize;
+                let h_idx = pair.higher.0 as usize;
+                let l_pos = cursors[l_idx] as usize;
+                if l_pos > neighbor_offsets[l_idx] as usize
+                    && neighbor_targets[l_pos - 1] > pair.higher
+                {
+                    row_unsorted[l_idx] = true;
+                    any_row_unsorted = true;
+                }
+                neighbor_targets[l_pos] = pair.higher;
+                cursors[l_idx] = (l_pos + 1) as u32;
+                let h_pos = cursors[h_idx] as usize;
+                if h_pos > neighbor_offsets[h_idx] as usize
+                    && neighbor_targets[h_pos - 1] > pair.lower
+                {
+                    row_unsorted[h_idx] = true;
+                    any_row_unsorted = true;
+                }
+                neighbor_targets[h_pos] = pair.lower;
+                cursors[h_idx] = (h_pos + 1) as u32;
             }
-            neighbor_targets[h_pos] = pair.lower;
-            cursors[h_idx] = (h_pos + 1) as u32;
         }
         if any_row_unsorted {
             for reg_idx in 0..=max_reg_id {
@@ -789,8 +857,11 @@ impl BatchFunctionIndex {
         let loop_use_index = LoopUseIndex::new(ranges, depths, max_reg_id, reg_to_range);
         Self {
             components,
+            degrees,
+            indexed_bits,
             neighbor_offsets,
             neighbor_targets,
+            extra_neighbors: std::cell::RefCell::new(std::collections::HashMap::new()),
             live_points,
             occurrence_counts,
             zero_relief,
@@ -808,13 +879,47 @@ impl BatchFunctionIndex {
     }
 
     #[inline]
-    pub(super) fn register_neighbors(&self, register: VirtualRegisterId) -> &[VirtualRegisterId] {
+    pub(super) fn register_degree(&self, register: VirtualRegisterId) -> usize {
+        self.degrees.get(register.0 as usize).copied().unwrap_or(0) as usize
+    }
+
+    #[inline]
+    fn is_indexed(&self, register: VirtualRegisterId) -> bool {
+        let Some(bits) = self.indexed_bits.as_deref() else {
+            return true;
+        };
+        let idx = register.0 as usize;
+        bits.get(idx >> 6)
+            .is_some_and(|&w| (w & (1u64 << (idx & 63))) != 0)
+    }
+
+    pub(super) fn register_neighbors(
+        &self,
+        ranges: &FunctionLiveRanges,
+        register: VirtualRegisterId,
+    ) -> std::borrow::Cow<'_, [VirtualRegisterId]> {
         let idx = register.0 as usize;
         if idx + 1 >= self.neighbor_offsets.len() {
-            return &[];
+            return std::borrow::Cow::Borrowed(&[]);
         }
-        let start = self.neighbor_offsets[idx] as usize;
-        let end = self.neighbor_offsets[idx + 1] as usize;
-        &self.neighbor_targets[start..end]
+        if self.is_indexed(register) {
+            let start = self.neighbor_offsets[idx] as usize;
+            let end = self.neighbor_offsets[idx + 1] as usize;
+            return std::borrow::Cow::Borrowed(&self.neighbor_targets[start..end]);
+        }
+        let mut cache = self.extra_neighbors.borrow_mut();
+        let entry = cache.entry(register).or_insert_with(|| {
+            let mut list = Vec::with_capacity(self.register_degree(register));
+            for pair in &ranges.interference {
+                if pair.lower == register {
+                    list.push(pair.higher);
+                } else if pair.higher == register {
+                    list.push(pair.lower);
+                }
+            }
+            list.sort_unstable();
+            list
+        });
+        std::borrow::Cow::Owned(entry.clone())
     }
 }

@@ -25,6 +25,7 @@ impl DomainPair {
 
 pub(crate) struct PreparedConflicts {
     offsets: Vec<u32>,
+    row_ends: Vec<u32>,
     entries: Vec<PreparedNeighbor>,
     affinity_offsets: Vec<u32>,
     affinity_entries: Vec<PreparedNeighbor>,
@@ -299,21 +300,15 @@ impl PreparedConflicts {
             }
         }
         if any_row_unsorted {
-            let mut write_pos = 0usize;
             let mut relations = None;
             for domain in 0..domain_count {
-                let start = offsets[domain] as usize;
-                let end = cursors[domain] as usize;
-                offsets[domain] = write_pos as u32;
-                let len = end - start;
-                if len == 0 {
+                if !row_unsorted[domain] {
                     continue;
                 }
-                if !row_unsorted[domain] {
-                    if write_pos != start {
-                        entries.copy_within(start..end, write_pos);
-                    }
-                    write_pos += len;
+                let start = offsets[domain] as usize;
+                let end = cursors[domain] as usize;
+                let len = end - start;
+                if len <= 1 {
                     continue;
                 }
                 let row = &mut entries[start..end];
@@ -337,14 +332,10 @@ impl PreparedConflicts {
                         .get_or_insert_with(|| NeighborRelations::new(domain_count))
                         .merge_sorted(row)
                 };
-                if write_pos != start {
-                    entries.copy_within(start..start + new_len, write_pos);
-                }
-                write_pos += new_len;
+                cursors[domain] = (start + new_len) as u32;
             }
-            offsets[domain_count] = write_pos as u32;
-            entries.truncate(write_pos);
         }
+        let row_ends = cursors;
         let model = physical.model();
         let view_count = model.views.len();
         let mut used_views = vec![false; view_count];
@@ -599,7 +590,7 @@ impl PreparedConflicts {
                 }
                 active_affinity_domains.push(v);
                 let start = offsets[v] as usize;
-                let end = offsets[v + 1] as usize;
+                let end = row_ends[v] as usize;
                 for entry in &entries[start..end] {
                     aff_counts[entry.neighbor() as usize] += 1;
                 }
@@ -614,7 +605,7 @@ impl PreparedConflicts {
                 affinity_entries = vec![PreparedNeighbor::default(); total_aff];
                 for v in active_affinity_domains {
                     let start = offsets[v] as usize;
-                    let end = offsets[v + 1] as usize;
+                    let end = row_ends[v] as usize;
                     let v_shifted = (v as u32) << 3;
                     for entry in &entries[start..end] {
                         let u = entry.neighbor() as usize;
@@ -630,6 +621,7 @@ impl PreparedConflicts {
         }
         Ok(Self {
             offsets,
+            row_ends,
             entries,
             affinity_offsets,
             affinity_entries,
@@ -677,7 +669,7 @@ impl PreparedConflicts {
 
     #[inline]
     pub(crate) fn degree(&self, domain: usize) -> usize {
-        (self.offsets[domain + 1] - self.offsets[domain]) as usize
+        (self.row_ends[domain] - self.offsets[domain]) as usize
     }
 
     #[inline]
@@ -693,7 +685,7 @@ impl PreparedConflicts {
     #[inline]
     fn row(&self, domain: usize) -> &[PreparedNeighbor] {
         let start = self.offsets[domain] as usize;
-        let end = self.offsets[domain + 1] as usize;
+        let end = self.row_ends[domain] as usize;
         &self.entries[start..end]
     }
 

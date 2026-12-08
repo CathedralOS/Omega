@@ -57,6 +57,29 @@ pub(crate) fn derive_runtime_spill<'env>(
     budget: optimization_core::OptimizationWorkBudget,
     dominance: &BlockDominance,
 ) -> Result<RuntimeSpillDerivation<'env>, RuntimeSpillError> {
+    derive_runtime_spill_with_excluded_slots(
+        source,
+        function_index,
+        register,
+        environment,
+        span_policy,
+        budget,
+        dominance,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
+    source: &impl crate::allocation::ValidatedSelectedAnalysis,
+    function_index: usize,
+    register: VirtualRegisterId,
+    environment: &'env ValidatedTargetRegisterEnvironment,
+    span_policy: RuntimeSpillSpanPolicy,
+    budget: optimization_core::OptimizationWorkBudget,
+    dominance: &BlockDominance,
+    excluded_slots: &[selected_instructions::LocalStorageSlotId],
+) -> Result<RuntimeSpillDerivation<'env>, RuntimeSpillError> {
     let (plan, function) =
         crate::allocation::rewrites::plan_function(source, function_index, environment, || {
             RuntimeSpillError::SourceMismatch
@@ -163,6 +186,7 @@ pub(crate) fn derive_runtime_spill<'env>(
         &spans.shared_reload,
         &spans.span_closes,
         reuse_slots,
+        excluded_slots,
     );
     let definition_anchors = scanned
         .definitions

@@ -69,7 +69,7 @@ impl<'ranges> FailedDomain<'ranges> {
     ) -> Self {
         let members = index.components.members(leader);
         if let [member] = members.as_slice() {
-            let neighbors = index.register_neighbors(*member);
+            let neighbors = index.register_neighbors(ranges, *member);
             let split = neighbors.partition_point(|&r| r < *member);
             let mut direct_pressure = Vec::with_capacity(neighbors.len() + 1);
             for &r in &neighbors[..split] {
@@ -89,7 +89,7 @@ impl<'ranges> FailedDomain<'ranges> {
                 if neighbors.len() > 256 && reg_count <= 65_536 {
                     let mut bits = vec![0u64; reg_count.div_ceil(64)];
                     let mut overflow = false;
-                    for &other in neighbors {
+                    for &other in neighbors.iter() {
                         let leader = index.components.leader(other).0 as usize;
                         if leader >= reg_count {
                             overflow = true;
@@ -142,7 +142,7 @@ impl<'ranges> FailedDomain<'ranges> {
         let reg_count = index.live_points.len();
         let total_neighbors: usize = members
             .iter()
-            .map(|&member| index.register_neighbors(member).len())
+            .map(|&member| index.register_degree(member))
             .sum();
         let (pressure, direct_pressure) = if total_neighbors > 256
             && reg_count <= 16_384
@@ -161,7 +161,7 @@ impl<'ranges> FailedDomain<'ranges> {
                     direct_stamp[m_idx] = stamp;
                     direct_counts[m_idx] += 1;
                 }
-                for &other in index.register_neighbors(member) {
+                for &other in index.register_neighbors(ranges, member).iter() {
                     let o_idx = other.0 as usize;
                     let leader = index.components.leader(other);
                     let l_idx = leader.0 as usize;
@@ -199,10 +199,10 @@ impl<'ranges> FailedDomain<'ranges> {
                     .collect();
                 (pressure, direct_pressure)
             } else {
-                Self::collect_multi_member_pressures(&members, index)
+                Self::collect_multi_member_pressures(&members, ranges, index)
             }
         } else {
-            Self::collect_multi_member_pressures(&members, index)
+            Self::collect_multi_member_pressures(&members, ranges, index)
         };
         Self {
             function,
@@ -219,6 +219,7 @@ impl<'ranges> FailedDomain<'ranges> {
 
     fn collect_multi_member_pressures(
         members: &[VirtualRegisterId],
+        ranges: &FunctionLiveRanges,
         index: &BatchFunctionIndex,
     ) -> (
         Vec<(VirtualRegisterId, usize)>,
@@ -228,7 +229,7 @@ impl<'ranges> FailedDomain<'ranges> {
         let mut direct_covered = Vec::new();
         for &member in members {
             direct_covered.push((member, member));
-            for &other in index.register_neighbors(member) {
+            for &other in index.register_neighbors(ranges, member).iter() {
                 covered.push((index.components.leader(other), member));
                 direct_covered.push((other, member));
             }
@@ -353,7 +354,7 @@ impl<'ranges> FailedDomain<'ranges> {
         };
         if let Some(index) = self.index {
             if !components.has_multiple_members(component) {
-                let neighbors = index.register_neighbors(component);
+                let neighbors = index.register_neighbors(self.ranges, component);
                 if neighbors
                     .iter()
                     .all(|&other| components.leader(other) == other)
@@ -384,7 +385,7 @@ impl<'ranges> FailedDomain<'ranges> {
             let total_neighbors: usize = components
                 .members(component)
                 .into_iter()
-                .map(|member| index.register_neighbors(member).len())
+                .map(|member| index.register_degree(member))
                 .sum();
             if total_neighbors > 256 && reg_count <= 65_536 && (component.0 as usize) < reg_count {
                 let mut relieved_bits = vec![0u64; reg_count.div_ceil(64)];
@@ -399,7 +400,7 @@ impl<'ranges> FailedDomain<'ranges> {
                 };
                 set_bit(&mut relieved_bits, component);
                 for member in components.members(component) {
-                    for &other in index.register_neighbors(member) {
+                    for &other in index.register_neighbors(self.ranges, member).iter() {
                         if !set_bit(&mut relieved_bits, components.leader(other)) {
                             overflow = true;
                             break;
@@ -435,7 +436,7 @@ impl<'ranges> FailedDomain<'ranges> {
             }
             let mut relieved = vec![component];
             for member in components.members(component) {
-                for &other in index.register_neighbors(member) {
+                for &other in index.register_neighbors(self.ranges, member).iter() {
                     relieved.push(components.leader(other));
                 }
             }
@@ -500,7 +501,7 @@ impl<'ranges> FailedDomain<'ranges> {
     #[inline]
     fn neighbor_degree(&self, register: VirtualRegisterId) -> usize {
         self.index
-            .map_or(0, |index| index.register_neighbors(register).len())
+            .map_or(0, |index| index.register_degree(register))
     }
 
     fn direct_relief(&self, register: VirtualRegisterId) -> usize {
