@@ -278,6 +278,14 @@ pub(crate) fn establish_validated(
     let storage =
         replay.canonical_storage(machine, state, predicate.subject.exact_location()?, None)?;
     if state.cases.copies.is_empty() {
+        if state
+            .cases
+            .facts
+            .get(&storage)
+            .is_some_and(|known| known.unique() == Some(predicate.case))
+        {
+            return Some(());
+        }
         Arc::make_mut(&mut state.cases)
             .facts
             .insert(storage, CaseSet::singleton(predicate.case));
@@ -287,6 +295,15 @@ pub(crate) fn establish_validated(
         .cases
         .copies
         .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
+    if subjects.iter().all(|subject| {
+        state
+            .cases
+            .facts
+            .get(subject)
+            .is_some_and(|known| known.unique() == Some(predicate.case))
+    }) {
+        return Some(());
+    }
     let cases = Arc::make_mut(&mut state.cases);
     for subject in subjects {
         cases
@@ -406,9 +423,11 @@ pub(crate) fn select(
                 return Some(false);
             }
             let possible = CaseSet::from_sorted_unique(possible);
-            Arc::make_mut(&mut state.cases)
-                .facts
-                .insert(subject, possible);
+            if state.cases.facts.get(&subject) != Some(&possible) {
+                Arc::make_mut(&mut state.cases)
+                    .facts
+                    .insert(subject, possible);
+            }
             Some(true)
         }
         Selection::Exact { subjects, possible } => {
@@ -416,9 +435,14 @@ pub(crate) fn select(
                 return Some(false);
             }
             let possible = CaseSet::from_sorted_unique(possible);
-            let cases = Arc::make_mut(&mut state.cases);
-            for subject in subjects {
-                cases.facts.insert(subject, possible.clone());
+            if !subjects
+                .iter()
+                .all(|subject| state.cases.facts.get(subject) == Some(&possible))
+            {
+                let cases = Arc::make_mut(&mut state.cases);
+                for subject in subjects {
+                    cases.facts.insert(subject, possible.clone());
+                }
             }
             Some(true)
         }
@@ -459,6 +483,9 @@ pub(crate) fn assume(
         (!possible.is_empty()).then(|| CaseSet::from_sorted_unique(possible))
     };
     if state.cases.copies.is_empty() {
+        if state.cases.facts.get(&storage) == possible.as_ref() {
+            return Some(());
+        }
         let facts = &mut Arc::make_mut(&mut state.cases).facts;
         if let Some(possible) = possible {
             facts.insert(storage, possible);
@@ -471,6 +498,12 @@ pub(crate) fn assume(
         .cases
         .copies
         .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
+    if subjects
+        .iter()
+        .all(|subject| state.cases.facts.get(subject) == possible.as_ref())
+    {
+        return Some(());
+    }
     let facts = &mut Arc::make_mut(&mut state.cases).facts;
     if let Some(possible) = possible {
         for subject in subjects {
@@ -698,7 +731,7 @@ pub(crate) fn transport<'locations>(
     let keep_copy =
         |subject: &DescriptorLocation| survival.keeps(storage, subject, values::overlaps);
     let mut cases = if base.cases.is_empty() {
-        CurrentCases::default()
+        None
     } else {
         // Calls carry a conservative mutation ceiling for their arguments. It can
         // leave a privately held tag intact even when their referents are unknown.
@@ -714,29 +747,42 @@ pub(crate) fn transport<'locations>(
             })
             .flatten();
         if writes.is_none() && private_writes.is_none() {
-            CurrentCases::default()
+            Some(CurrentCases::default())
         } else {
-            let mut cases = (*base.cases).clone();
-            if !cases.facts.is_empty() {
-                cases.facts.retain(|subject, _| {
-                    survival.keeps(storage, subject, values::overwrites_tag)
-                        || private_writes.is_some_and(|writes| {
-                            storage.owns_location(subject)
-                                && machine
-                                    .private_storage
-                                    .case_tags
-                                    .binary_search(subject)
-                                    .is_ok()
-                                && writes
-                                    .iter()
-                                    .all(|write| !values::overwrites_tag(write, subject))
-                        })
-                });
+            let keep_fact = |subject: &DescriptorLocation| {
+                survival.keeps(storage, subject, values::overwrites_tag)
+                    || private_writes.is_some_and(|writes| {
+                        storage.owns_location(subject)
+                            && machine
+                                .private_storage
+                                .case_tags
+                                .binary_search(subject)
+                                .is_ok()
+                            && writes
+                                .iter()
+                                .all(|write| !values::overwrites_tag(write, subject))
+                    })
+            };
+            let facts_drop = !base.cases.facts.is_empty()
+                && base
+                    .cases
+                    .facts
+                    .iter()
+                    .any(|(subject, _)| !keep_fact(subject));
+            let copies_drop =
+                !base.cases.copies.is_empty() && !base.cases.copies.all_match(keep_copy);
+            if facts_drop || copies_drop {
+                let mut next = (*base.cases).clone();
+                if facts_drop {
+                    next.facts.retain(|subject, _| keep_fact(subject));
+                }
+                if copies_drop {
+                    next.copies.retain(keep_copy);
+                }
+                Some(next)
+            } else {
+                None
             }
-            if !cases.copies.is_empty() {
-                cases.copies.retain(keep_copy);
-            }
-            cases
         }
     };
     if derivations.peek().is_some() && (!before.cases.facts.is_empty() || has_case_types) {
@@ -809,11 +855,20 @@ pub(crate) fn transport<'locations>(
             }
         }
         if !assigned.is_empty() {
-            cases.facts.extend(
-                assigned
-                    .into_iter()
-                    .map(|(target, set)| (target, CaseSet::from_unsorted(set))),
-            );
+            let assigned = assigned
+                .into_iter()
+                .map(|(target, set)| (target, CaseSet::from_unsorted(set)))
+                .collect::<Vec<_>>();
+            if cases.is_some()
+                || assigned
+                    .iter()
+                    .any(|(target, set)| base.cases.facts.get(target) != Some(set))
+            {
+                cases
+                    .get_or_insert_with(|| (*base.cases).clone())
+                    .facts
+                    .extend(assigned);
+            }
         }
         if !copies.is_empty() {
             let mut captured = BTreeMap::<
@@ -827,19 +882,24 @@ pub(crate) fn transport<'locations>(
                 receivers.insert(destination);
             }
             for (_, (old_members, receivers)) in captured {
-                let members = old_members
+                let members: BTreeSet<_> = old_members
                     .into_iter()
                     .filter(|source| Arc::ptr_eq(&before.cases, &base.cases) && keep_copy(source))
                     .chain(receivers)
                     .collect();
-                cases.copies.insert_class(members, storage.limit)?;
+                if members.len() >= 2 {
+                    cases
+                        .get_or_insert_with(|| (*base.cases).clone())
+                        .copies
+                        .insert_class(members, storage.limit)?;
+                }
             }
         }
     }
-    Some(if cases == *base.cases {
-        base.cases.clone()
-    } else {
-        Arc::new(cases)
+    Some(match cases {
+        None => base.cases.clone(),
+        Some(cases) if cases == *base.cases => base.cases.clone(),
+        Some(cases) => Arc::new(cases),
     })
 }
 
@@ -847,11 +907,21 @@ pub(crate) fn retire_location(state: &mut State, written: &DescriptorLocation) {
     if state.cases.is_empty() {
         return;
     }
+    let facts_drop =
+        !state.cases.facts.is_empty() && state.cases.facts.descendants(written).next().is_some();
+    let copies_drop = !state.cases.copies.is_empty()
+        && !state
+            .cases
+            .copies
+            .all_match(|subject| !written.contains(subject));
+    if !facts_drop && !copies_drop {
+        return;
+    }
     let cases = Arc::make_mut(&mut state.cases);
-    if !cases.facts.is_empty() {
+    if facts_drop {
         cases.facts.retain(|subject, _| !written.contains(subject));
     }
-    if !cases.copies.is_empty() {
+    if copies_drop {
         cases.copies.retain(|subject| !written.contains(subject));
     }
 }
@@ -889,13 +959,27 @@ pub(crate) fn retire_query(
                 .collect::<Option<Vec<_>>>()
         });
     let survival = Survival::new(storage, writes.as_deref());
+    let facts_drop = !after.cases.facts.is_empty()
+        && after
+            .cases
+            .facts
+            .iter()
+            .any(|(subject, _)| !survival.keeps(storage, subject, values::overwrites_tag));
+    let copies_drop = !after.cases.copies.is_empty()
+        && !after
+            .cases
+            .copies
+            .all_match(|subject| survival.keeps(storage, subject, values::overlaps));
+    if !facts_drop && !copies_drop {
+        return;
+    }
     let cases = Arc::make_mut(&mut after.cases);
-    if !cases.facts.is_empty() {
+    if facts_drop {
         cases
             .facts
             .retain(|subject, _| survival.keeps(storage, subject, values::overwrites_tag));
     }
-    if !cases.copies.is_empty() {
+    if copies_drop {
         cases
             .copies
             .retain(|subject| survival.keeps(storage, subject, values::overlaps));

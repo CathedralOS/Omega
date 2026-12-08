@@ -145,6 +145,10 @@ impl Copies {
         (self.members.len() <= limit).then_some(())
     }
 
+    pub(crate) fn all_match(&self, keep: impl Fn(&DescriptorLocation) -> bool) -> bool {
+        self.members.iter().all(|(location, _)| keep(location))
+    }
+
     pub(crate) fn retain(&mut self, keep: impl Fn(&DescriptorLocation) -> bool) {
         let before = self.members.len();
         self.members.retain(|(location, _)| keep(location));

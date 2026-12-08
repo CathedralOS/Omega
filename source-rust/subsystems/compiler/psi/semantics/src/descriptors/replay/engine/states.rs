@@ -298,9 +298,11 @@ impl<'a> Replay<'a> {
                         } else {
                             Origin::Backing(origin.clone())
                         };
-                        after
-                            .slots_mut()
-                            .insert(location.clone(), Some(OriginSet::singleton(origin)));
+                        if !after.slots.has_singleton(location, &origin) {
+                            after
+                                .slots_mut()
+                                .insert(location.clone(), Some(OriginSet::singleton(origin)));
+                        }
                     }
                 }
                 if let Some(formation) = step.native_borrow.as_deref() {
@@ -318,7 +320,9 @@ impl<'a> Replay<'a> {
                     for source in sources {
                         values.extend(self.observed_native_source(machine, source, &reads)?);
                     }
-                    after.slots_mut().insert(destination.clone(), Some(values));
+                    if !after.slots.has_origins(destination, &values) {
+                        after.slots_mut().insert(destination.clone(), Some(values));
+                    }
                 }
                 if let Some(call) = direct_call
                     && call.argument_contents.iter().all(Option::is_some)
@@ -738,9 +742,11 @@ impl<'a> Replay<'a> {
                         } else {
                             Origin::Backing(origin.clone())
                         };
-                        after
-                            .slots_mut()
-                            .insert(location.clone(), Some(OriginSet::singleton(origin)));
+                        if !after.slots.has_singleton(location, &origin) {
+                            after
+                                .slots_mut()
+                                .insert(location.clone(), Some(OriginSet::singleton(origin)));
+                        }
                     }
                 }
                 if let Some(formation) = step.native_borrow.as_deref() {
@@ -758,7 +764,9 @@ impl<'a> Replay<'a> {
                     for source in sources {
                         values.extend(self.observed_native_source(machine, source, &reads)?);
                     }
-                    after.slots_mut().insert(destination.clone(), Some(values));
+                    if !after.slots.has_origins(destination, &values) {
+                        after.slots_mut().insert(destination.clone(), Some(values));
+                    }
                 }
                 if let Some(call) = direct_call
                     && call.argument_contents.iter().all(Option::is_some)
