@@ -16,6 +16,7 @@ use calling_conventions::{
 use native_compiler::test_support::compile_runtime_foreign_adapter;
 use target::{ForeignLocatorCandidate, ObjectFormat, TargetProfile, normalize_foreign_locator};
 
+#[cfg(unix)]
 pub(super) fn compile(command: &mut Command) {
     let result = command.output().unwrap();
     assert!(
@@ -24,6 +25,147 @@ pub(super) fn compile(command: &mut Command) {
         result.status,
         String::from_utf8_lossy(&result.stderr)
     );
+}
+
+#[cfg(not(unix))]
+fn compile(command: &mut Command) {
+    let result = command.output().unwrap();
+    assert!(
+        result.status.success(),
+        "{command:?}: {:?}\nstdout:\n{}\nstderr:\n{}",
+        result.status,
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[cfg(windows)]
+fn find_vcvarsall() -> Option<std::path::PathBuf> {
+    let vswhere = std::path::PathBuf::from(
+        std::env::var_os("ProgramFiles(x86)").unwrap_or_else(|| r"C:\Program Files (x86)".into()),
+    )
+    .join(r"Microsoft Visual Studio\Installer\vswhere.exe");
+    let output = Command::new(vswhere)
+        .args(["-latest", "-products", "*", "-property", "installationPath"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let install = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if install.is_empty() {
+        return None;
+    }
+    let vcvarsall = std::path::PathBuf::from(install).join(r"VC\Auxiliary\Build\vcvarsall.bat");
+    vcvarsall.is_file().then_some(vcvarsall)
+}
+
+#[cfg(windows)]
+fn compile_msvc_dll(
+    directory: &std::path::Path,
+    library: &std::path::Path,
+    sources: &[&std::path::Path],
+) {
+    let compat = directory.join("msvc_compat.h");
+    std::fs::write(
+        &compat,
+        "#include <intrin.h>\n#if defined(_M_AMD64) || defined(_M_IX86)\n#define __builtin_trap() __ud2()\n#else\n#define __builtin_trap() __fastfail(7)\n#endif\n",
+    )
+    .unwrap();
+    if Command::new("cl.exe").arg("/?").output().is_ok() {
+        let mut command = Command::new("cl.exe");
+        command
+            .current_dir(directory)
+            .args(["/nologo", "/std:c11", "/O2", "/LD"])
+            .arg(format!("/FI{}", compat.display()))
+            .arg(format!("/Fe{}", library.display()));
+        for source in sources {
+            command.arg(source);
+        }
+        compile(&mut command);
+        return;
+    }
+    let vcvarsall = find_vcvarsall().expect(
+        "Windows C fixture compiler requires `CC`, `clang`, `cl.exe` on PATH, or Visual Studio Build Tools",
+    );
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    let mut cl_line = format!(
+        "call \"{}\" {arch} >NUL && cl.exe /nologo /std:c11 /O2 /LD \"/FI{}\" \"/Fe{}\"",
+        vcvarsall.display(),
+        compat.display(),
+        library.display(),
+    );
+    for source in sources {
+        cl_line.push_str(&format!(" \"{}\"", source.display()));
+    }
+    // Use `cmd /C` via `raw_arg` so `cmd.exe` preserves our inner quotes verbatim.
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new("cmd");
+    command
+        .current_dir(directory)
+        .arg("/C")
+        .raw_arg(format!("\"{cl_line}\""));
+    compile(&mut command);
+}
+
+pub(super) fn compile_shared_library(
+    directory: &std::path::Path,
+    library: &std::path::Path,
+    version_script: &std::path::Path,
+    sources: &[&std::path::Path],
+) {
+    let target = TargetProfile::host().native_target();
+    let cc_env = std::env::var_os("CC");
+    #[cfg(windows)]
+    {
+        let explicit_msvc = cc_env.as_ref().is_some_and(|cc| {
+            let name = std::path::Path::new(cc)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            name.eq_ignore_ascii_case("cl") || name.eq_ignore_ascii_case("cl.exe")
+        });
+        let clang_available = cc_env.is_none()
+            && Command::new("clang").arg("--version").output().is_ok();
+        if explicit_msvc || (cc_env.is_none() && !clang_available) {
+            compile_msvc_dll(directory, library, sources);
+            return;
+        }
+    }
+    let _ = directory;
+    let compiler = cc_env.unwrap_or_else(|| {
+        if cfg!(windows) {
+            "clang".into()
+        } else {
+            "cc".into()
+        }
+    });
+    let mut command = Command::new(compiler);
+    command.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]);
+    match target.object_format {
+        ObjectFormat::MachO => {
+            command
+                .arg("-dynamiclib")
+                .arg(format!("-Wl,-install_name,{}", library.display()));
+        }
+        ObjectFormat::Elf => {
+            command
+                .args(["-shared", "-fPIC"])
+                .arg(format!("-Wl,--version-script={}", version_script.display()));
+        }
+        ObjectFormat::Coff => {
+            command.arg("-shared");
+        }
+    }
+    for source in sources {
+        command.arg(source);
+    }
+    command.arg("-o").arg(library);
+    compile(&mut command);
 }
 
 #[test]
@@ -59,36 +201,12 @@ fn real_provider_retains_original_mapped_roots_and_faults_without_replay() {
         "RETAIN_1.0 { global: retention_*; local: *; };\n",
     )
     .unwrap();
-    let compiler = std::env::var_os("CC").unwrap_or_else(|| {
-        if cfg!(windows) {
-            "clang".into()
-        } else {
-            "cc".into()
-        }
-    });
-    let mut command = Command::new(compiler);
-    command.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]);
-    match target.object_format {
-        ObjectFormat::MachO => {
-            command
-                .arg("-dynamiclib")
-                .arg(format!("-Wl,-install_name,{}", library.display()));
-        }
-        ObjectFormat::Elf => {
-            command
-                .args(["-shared", "-fPIC"])
-                .arg(format!("-Wl,--version-script={}", version_script.display()));
-        }
-        ObjectFormat::Coff => {
-            command.arg("-shared");
-        }
-    }
-    compile(
-        command
-            .arg(provider)
-            .arg(manifest.join("src/physical_tests/process_exit.c"))
-            .arg("-o")
-            .arg(&library),
+    let process_exit = manifest.join("src/physical_tests/process_exit.c");
+    compile_shared_library(
+        &directory,
+        &library,
+        &version_script,
+        &[&provider, &process_exit],
     );
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args([

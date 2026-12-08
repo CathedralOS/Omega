@@ -1,7 +1,7 @@
 //! Real provider-cell reads test physical identity and bounded transport. The
 //! host above this API still owes every semantic access and lifetime contract.
 
-use super::{Command, TIMEOUT, native_calls::compile};
+use super::{Command, TIMEOUT, native_calls::compile_shared_library};
 use crate::native_provider_runtime::test_session::TestProviderProcess;
 use crate::{NativeAdapterId, NativeProviderReference, NativeResultStorage, wire::Packet};
 use calling_conventions::{
@@ -55,34 +55,9 @@ impl Fixture {
             "REFERENCE_1.0 { global: provider_reference_*; local: *; };\n",
         )
         .unwrap();
-        let compiler = std::env::var_os("CC")
-            .unwrap_or_else(|| if cfg!(windows) { "clang" } else { "cc" }.into());
-        let mut command = Command::new(compiler);
-        command.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]);
-        match target.object_format {
-            ObjectFormat::Elf => {
-                command
-                    .args(["-shared", "-fPIC"])
-                    .arg(format!("-Wl,--version-script={}", script.display()));
-            }
-            ObjectFormat::MachO => {
-                command
-                    .arg("-dynamiclib")
-                    .arg(format!("-Wl,-install_name,{}", library.display()));
-            }
-            ObjectFormat::Coff => {
-                command.arg("-shared");
-            }
-        }
-        compile(
-            command
-                .arg(
-                    Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("src/physical_tests/provider_references.c"),
-                )
-                .arg("-o")
-                .arg(&library),
-        );
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/physical_tests/provider_references.c");
+        compile_shared_library(&self.directory, &library, &script, &[&source]);
         library
     }
 
