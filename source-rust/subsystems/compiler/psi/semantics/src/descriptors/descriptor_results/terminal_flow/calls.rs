@@ -529,7 +529,7 @@ impl FlowAdapter<'_> {
         let preserves_descriptor_liveness =
             boundary_call_preserves_descriptor_storage(self.module, self.machine, operation)
                 || super::super::boundary_calls::boundary_completion_preserves_descriptor_storage(
-                    self.module.types.structural_types.iter(),
+                    self.zeroed_cases.types(),
                     declaration,
                     match result {
                         Some(result) => super::super::BoundaryCompletionResult::Structural(

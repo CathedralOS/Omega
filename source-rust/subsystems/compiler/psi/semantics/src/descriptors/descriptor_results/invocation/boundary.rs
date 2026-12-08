@@ -7,7 +7,7 @@ use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{PlaceId, ScalarType, StructuralTypeId};
 use terminal_psi::{
     BoundaryContentGuarantee, BoundaryMachineDeclaration, BoundaryMachineResult, OperationResult,
-    StructuralArgument, StructuralTypeDeclaration,
+    StructuralArgument,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -659,7 +659,7 @@ pub(super) fn checked_park_anchor(
 }
 
 pub fn boundary_completion_preserves_descriptor_storage<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     declaration: &BoundaryMachineDeclaration,
     result: BoundaryCompletionResult,
     has_completion_receipts: bool,

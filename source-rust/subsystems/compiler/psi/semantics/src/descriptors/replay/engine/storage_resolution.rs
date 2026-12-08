@@ -606,13 +606,8 @@ impl<'a> Replay<'a> {
             let crossing = base
                 .iter()
                 .rposition(|step| *step == StructuralPathSegment::Referent)?;
-            crate::descriptor_lifetimes::descriptor_location(
-                self.types,
-                source,
-                ty,
-                &base[..crossing],
-                None,
-            )
+            self.type_index
+                .descriptor_location(source, ty, &base[..crossing], None)
         });
         self.resolve_storage_branch(machine, state, target, depth, entry, expansions)
     }
@@ -1150,9 +1145,8 @@ impl<'a> Replay<'a> {
                             }
                             let Some(descriptor) = query.exact_location() else {
                                 let (_, _, root_type) = self.parameter(machine, query.root)?;
-                                query.validate(self.types, root_type)?;
                                 let source =
-                                    query.selected_type(self.types, root_type).flatten()?;
+                                    query.selected_type_indexed(&self.type_index, root_type)??;
                                 let StructuralTypeShape::Reference {
                                     referent: source_referent,
                                     ..
@@ -1223,7 +1217,7 @@ impl<'a> Replay<'a> {
                                 continue;
                             };
                             let (_, _, root_type) = self.parameter(machine, descriptor.root)?;
-                            query.validate(self.types, root_type)?;
+                            query.validate_indexed(&self.type_index, root_type)?;
                             let source = self
                                 .resolved_location(machine, state, &descriptor, depth)?
                                 .1?;

@@ -636,9 +636,9 @@ impl DescriptorContentsQuery {
     /// when the end has one. A leaf need not: a byte view held in a
     /// field resolves and has no declaration of its own. A query may
     /// end at such a leaf and may not step through it.
-    pub(crate) fn validate_using(
+    pub(crate) fn validate_using_indexed(
         &self,
-        types: &[StructuralTypeDeclaration],
+        index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
         root_type: StructuralTypeId,
         location_type: impl FnMut(
             StructuralTypeId,
@@ -646,8 +646,54 @@ impl DescriptorContentsQuery {
             bool,
         ) -> Option<Option<StructuralTypeId>>,
     ) -> Option<()> {
-        self.selected_type_using(types, root_type, location_type)
+        self.selected_type_using_indexed(index, root_type, location_type)
             .map(|_| ())
+    }
+
+    pub(crate) fn selected_type_using_indexed(
+        &self,
+        index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        root_type: StructuralTypeId,
+        mut location_type: impl FnMut(
+            StructuralTypeId,
+            &[DescriptorPathSegment],
+            bool,
+        ) -> Option<Option<StructuralTypeId>>,
+    ) -> Option<Option<StructuralTypeId>> {
+        let mut tip = root_type;
+        let mut original = true;
+        let mut path = Vec::new();
+        for step in &self.steps {
+            match step {
+                DescriptorContentsStep::Address(segment) => path.push(*segment),
+                DescriptorContentsStep::Element { element, .. } => {
+                    tip = location_type(tip, &path, original)??;
+                    let declaration = index.find(tip)?;
+                    match declaration.shape {
+                        StructuralTypeShape::FixedArray {
+                            element: actual, ..
+                        }
+                        | StructuralTypeShape::ElementView {
+                            element: actual, ..
+                        } if actual == *element => {}
+                        _ => return None,
+                    }
+                    tip = *element;
+                    original = false;
+                    path.clear();
+                }
+            }
+        }
+        if path.last() == Some(&DescriptorPathSegment::UnknownContents) {
+            path.pop();
+            let carrier = location_type(tip, &path, original)??;
+            return index
+                .find(carrier)?
+                .shape
+                .carries_hidden_contents()
+                .then_some(Some(carrier));
+        }
+        location_type(tip, &path, original)
     }
 
     pub(crate) fn selected_type_using(
@@ -892,10 +938,7 @@ impl DescriptorContentsQuery {
         }
         let input = projection
             .enclosing_window_input_path(&mut position_exists)
-            .or_else(|| {
-                projection
-                    .window_presentation_input_path(index.types().iter(), &mut position_exists)
-            })?;
+            .or_else(|| projection.window_presentation_input_path(index, &mut position_exists))?;
         let array = self.projected(index, root_type, &Projection::new(input), through_contents)?;
         let ty = array.selected_type_indexed(index, root_type)??;
         match index.find(ty)?.shape {
@@ -910,13 +953,13 @@ impl DescriptorContentsQuery {
         }
     }
 
-    pub(crate) fn conservative_projection(
+    pub(crate) fn conservative_projection_indexed(
         &self,
-        types: &[StructuralTypeDeclaration],
+        index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
         root_type: StructuralTypeId,
     ) -> Option<Projection> {
         let prefix = self.observation();
-        let mut projection = Projection::new(&descriptor_path(types, root_type, &prefix.path)?);
+        let mut projection = Projection::new(&index.descriptor_path(root_type, &prefix.path)?);
         projection.exact = false;
         projection.indirect = true;
         Some(projection.without_captured_address())

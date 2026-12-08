@@ -1,10 +1,9 @@
-use crate::exactly_one::exactly_one;
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::ByteSequenceCarrier;
-use terminal_psi::{StructuralFieldType, StructuralTypeDeclaration, StructuralTypeShape};
+use terminal_psi::{StructuralFieldType, StructuralTypeShape};
 
 pub(crate) fn plain_owned_shape<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
 ) -> bool {
     owned_shape(types, root, false)
@@ -110,7 +109,7 @@ pub(crate) fn plain_owned_shape_indexed(
 }
 
 pub(crate) fn owned_shared_byte_descriptor_shape<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
 ) -> bool {
     owned_shape(types, root, true)
@@ -120,11 +119,11 @@ pub(crate) fn owned_shared_byte_descriptor_shape<'a>(
 /// caller-visible storage: every mutable/write referent is `plain_owned_shape`,
 /// shared borrows cannot mutate, and byte views hold only bytes.
 pub(crate) fn owned_plain_referent_shape<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
 ) -> bool {
     fn visit<'a>(
-        types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+        types: impl crate::StructuralDeclarations<'a>,
         root: StructuralTypeId,
         active: &mut Vec<StructuralTypeId>,
         complete: &mut Vec<StructuralTypeId>,
@@ -135,8 +134,7 @@ pub(crate) fn owned_plain_referent_shape<'a>(
         if active.contains(&root) {
             return false;
         }
-        let Some(declaration) = exactly_one(types.clone(), |declaration| declaration.id == root)
-        else {
+        let Some(declaration) = types.unique(root) else {
             return false;
         };
         active.push(root);
@@ -215,12 +213,12 @@ pub(crate) fn owned_plain_referent_shape<'a>(
 }
 
 fn owned_shape<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     shared_byte_slots: bool,
 ) -> bool {
     fn visit<'a>(
-        types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+        types: impl crate::StructuralDeclarations<'a>,
         root: StructuralTypeId,
         active: &mut Vec<StructuralTypeId>,
         complete: &mut Vec<StructuralTypeId>,
@@ -232,8 +230,7 @@ fn owned_shape<'a>(
         if active.contains(&root) {
             return false;
         }
-        let Some(declaration) = exactly_one(types.clone(), |declaration| declaration.id == root)
-        else {
+        let Some(declaration) = types.unique(root) else {
             return false;
         };
         if declaration.has_erased_lifetimes && !shared_byte_slots {

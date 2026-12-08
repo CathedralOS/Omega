@@ -1501,7 +1501,7 @@ impl Projection {
     /// presentations (`[T; N]`) whose elements have plain owned shapes.
     pub(crate) fn window_presentation_input_path<'a>(
         &self,
-        types: impl Iterator<Item = &'a terminal_psi::StructuralTypeDeclaration> + Clone,
+        types: impl crate::StructuralDeclarations<'a>,
         mut position_exists: impl FnMut(Position) -> bool,
     ) -> Option<&[StructuralPathSegment]> {
         let mut presentation_index_allowed = false;

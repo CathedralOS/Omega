@@ -203,7 +203,7 @@ impl Replay<'_> {
             return None;
         }
         let root = *machine.place_types.get(&query.root)?;
-        let carrier = query.selected_type(self.types, root)??;
+        let carrier = query.selected_type_indexed(&self.type_index, root)??;
         self.type_index
             .find(carrier)?
             .shape
@@ -245,7 +245,7 @@ impl Replay<'_> {
             != Some(&DescriptorContentsStep::Address(
                 DescriptorPathSegment::UnknownContents,
             ))
-            || query.selected_type(self.types, root)? != Some(expected)
+            || query.selected_type_indexed(&self.type_index, root)? != Some(expected)
         {
             return None;
         }
@@ -279,7 +279,7 @@ impl Replay<'_> {
         depth: &DescriptorReadDepth<'_>,
     ) -> Option<()> {
         let root = *machine.place_types.get(&query.root)?;
-        query.validate_using(self.types, root, |carrier, path, original| {
+        query.validate_using_indexed(&self.type_index, root, |carrier, path, original| {
             if original {
                 let location = DescriptorLocation {
                     root: query.root,
@@ -994,8 +994,7 @@ impl Replay<'_> {
                     return None;
                 }
                 let (_, _, root_type) = self.parameter(machine, query.root)?;
-                query.validate(self.types, root_type)?;
-                let base_type = query.selected_type(self.types, root_type).flatten()?;
+                let base_type = query.selected_type_indexed(&self.type_index, root_type)??;
                 if projection.window.is_some() {
                     let (backing_path, byte_recast) = projection
                         .captured_window_reference_backing(
@@ -1169,7 +1168,7 @@ impl Replay<'_> {
             path.push(*segment);
         }
         query.steps.extend_from_slice(&steps[..length]);
-        query.validate(self.types, self.parameter(machine, query.root)?.2)?;
+        query.validate_indexed(&self.type_index, self.parameter(machine, query.root)?.2)?;
         let Some(boundary) = steps.get(length) else {
             return Some(BTreeSet::from([DescriptorPayloadTarget::Incoming(query)]));
         };
@@ -1484,8 +1483,7 @@ impl Replay<'_> {
                     return None;
                 }
                 let (_, _, root_type) = self.parameter(machine, query.root)?;
-                query.validate(self.types, root_type)?;
-                let base_type = query.selected_type(self.types, root_type).flatten()?;
+                let base_type = query.selected_type_indexed(&self.type_index, root_type)??;
                 let raw_path = projection
                     .captured_window_or_storage_address(|at| machine.flow.contains_key(&at))?;
                 let path = match raw_path.split_last() {
@@ -1950,9 +1948,7 @@ impl Replay<'_> {
                     query.steps.push(step.clone());
                 }
                 DescriptorContentsStep::Element { element, selector } => {
-                    let selected = crate::descriptor_lifetimes::descriptor_location_type(
-                        self.types, carrier, &path,
-                    )?;
+                    let selected = self.type_index.descriptor_location_type(carrier, &path)?;
                     let shape = &self.type_index.find(selected)?.shape;
                     let term = selector.as_ref().and_then(|selector| {
                         crate::substitution::substitute_bound_scalar_term(

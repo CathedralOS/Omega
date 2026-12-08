@@ -270,7 +270,10 @@ impl<'a> Replay<'a> {
         let Some(root_type) = machine.place_types.get(&query.root) else {
             return Err("storage write has no declared root type");
         };
-        if query.validate(self.types, *root_type).is_none() {
+        if query
+            .validate_indexed(&self.type_index, *root_type)
+            .is_none()
+        {
             return Err("storage write query does not follow its declared type");
         }
         let prefix = query.observation();
@@ -445,7 +448,10 @@ impl<'a> Replay<'a> {
             let Some(root_type) = machine.place_types.get(&query.root) else {
                 return Err("storage write has no declared root type");
             };
-            if query.validate(self.types, *root_type).is_none() {
+            if query
+                .validate_indexed(&self.type_index, *root_type)
+                .is_none()
+            {
                 return Err("storage write query does not follow its declared type");
             }
             // An indexed write covers its collection. Do not enumerate
