@@ -11,6 +11,8 @@ pub(super) struct SpillAccessConstraints<'source> {
     pub address: &'source RegisterInstructionConstraint,
     pub load: &'source RegisterInstructionConstraint,
     pub store: &'source RegisterInstructionConstraint,
+    pub direct_frame_load: bool,
+    pub direct_frame_store: bool,
     pub carrier_class: RegisterClassId,
     pub bits_conversion: Option<BitsConversion<'source>>,
     pub reload_clobbers: Vec<RegisterUnitId>,
@@ -33,21 +35,32 @@ pub(super) fn verify_spill_constraints<'source>(
                 .ok_or(RuntimeSpillError::ConstraintMismatch)?,
         )
         .ok_or(RuntimeSpillError::ConstraintMismatch)?;
-    let (load_key, store_key) = match width {
+    let (load_key, store_key, direct_packed_load, direct_packed_store) = match width {
         SpillWidth::Word => (
             keys.load64_frame
                 .or(keys.load64)
                 .ok_or(RuntimeSpillError::ConstraintMismatch)?,
             keys.store64.ok_or(RuntimeSpillError::ConstraintMismatch)?,
+            false,
+            false,
         ),
-        // A target without 128-bit packed moves cannot spill a 128-bit packed vector.
-        SpillWidth::Packed128 => match (keys.packed_load_128, keys.packed_store_128) {
-            (Some(load), Some(store)) => (load, store),
+        // Prefer direct stack-relative 128-bit frame loads/stores when the target
+        // exposes them, avoiding an extra `FrameAddress` instruction per spill/reload.
+        SpillWidth::Packed128 => match (
+            keys.packed_load_128_frame.or(keys.packed_load_128),
+            keys.packed_store_128_frame.or(keys.packed_store_128),
+        ) {
+            (Some(load), Some(store)) => (
+                load,
+                store,
+                keys.packed_load_128_frame.is_some(),
+                keys.packed_store_128_frame.is_some(),
+            ),
             _ => return Err(RuntimeSpillError::UnsupportedValue),
         },
         // A target without 256-bit packed moves cannot spill a 256-bit packed vector.
         SpillWidth::Packed256 => match (keys.packed_load_256, keys.packed_store_256) {
-            (Some(load), Some(store)) => (load, store),
+            (Some(load), Some(store)) => (load, store, false, false),
             _ => return Err(RuntimeSpillError::UnsupportedValue),
         },
     };
@@ -57,13 +70,23 @@ pub(super) fn verify_spill_constraints<'source>(
     let store = environment
         .constraint(store_key)
         .ok_or(RuntimeSpillError::ConstraintMismatch)?;
-    let direct_frame_load = !packed && load.operands.len() == 1;
+    let direct_frame_load = (!packed && load.operands.len() == 1) || direct_packed_load;
+    let direct_frame_store = !packed || direct_packed_store;
     if direct_frame_load {
         if load.implicit_uses != address.implicit_uses {
             return Err(RuntimeSpillError::ConstraintMismatch);
         }
     } else if !load.implicit_uses.is_empty() {
         return Err(RuntimeSpillError::ConstraintMismatch);
+    }
+    if packed {
+        if direct_frame_store {
+            if store.implicit_uses != address.implicit_uses {
+                return Err(RuntimeSpillError::ConstraintMismatch);
+            }
+        } else if !store.implicit_uses.is_empty() {
+            return Err(RuntimeSpillError::ConstraintMismatch);
+        }
     }
     let carrier_class = address
         .operands
@@ -85,6 +108,8 @@ pub(super) fn verify_spill_constraints<'source>(
             store,
             carrier_class,
             expected_bits,
+            direct_frame_load,
+            direct_frame_store,
         )?;
     } else if matches!(
         victim.origin,
@@ -152,8 +177,8 @@ pub(super) fn verify_spill_constraints<'source>(
     } else {
         Some(bits_transport(environment, victim, carrier_class)?)
     };
-    // A packed store takes the slot address first, so it writes what
-    // `FrameAddress` writes too.
+    // An indirect spill load or store takes the slot address first, so it writes
+    // what `FrameAddress` writes too.
     let reload_clobbers: Vec<RegisterUnitId> = if direct_frame_load {
         load.clobbers.clone()
     } else {
@@ -164,18 +189,22 @@ pub(super) fn verify_spill_constraints<'source>(
             .copied()
             .collect()
     };
-    let store_clobbers: Vec<RegisterUnitId> = if packed {
+    let store_clobbers: Vec<RegisterUnitId> = if direct_frame_store {
+        store.clobbers.clone()
+    } else {
         address
             .clobbers
             .iter()
             .chain(&store.clobbers)
             .copied()
             .collect()
-    } else {
-        store.clobbers.clone()
     };
     let store_cost = if packed {
-        3
+        if direct_frame_store {
+            store.operands.len()
+        } else {
+            3
+        }
     } else {
         (if bits_conversion.is_some() { 3 } else { 1 }) + store.operands.len() - 1
     };
@@ -184,6 +213,8 @@ pub(super) fn verify_spill_constraints<'source>(
         address,
         load,
         store,
+        direct_frame_load,
+        direct_frame_store,
         carrier_class,
         bits_conversion,
         reload_clobbers,
@@ -193,11 +224,12 @@ pub(super) fn verify_spill_constraints<'source>(
     })
 }
 
-/// Check the rows a 16-byte spill uses: `FrameAddress` defines a pointer,
-/// `PackedLoad128` reads 16 bytes through it into the victim's class and
-/// `PackedStore128` writes 16 bytes from it. Every allocatable view of the
-/// victim's class must be exactly 128 bits, so those 16 bytes are the whole
-/// register: nothing is truncated and nothing wider is left behind.
+/// Check the rows a packed spill uses: either direct stack-relative
+/// `PackedLoad128Frame`/`PackedStore128Frame` (with optional pointer-class scratch
+/// operand) or indirect `FrameAddress` + `PackedLoad*`/`PackedStore*`. Every
+/// allocatable view of the victim's class must be exactly `expected_bits` wide,
+/// so the spill covers the whole register without truncation.
+#[allow(clippy::too_many_arguments)]
 fn packed_rows_fit(
     environment: &ValidatedTargetRegisterEnvironment,
     victim: &VirtualRegister,
@@ -206,6 +238,8 @@ fn packed_rows_fit(
     store: &RegisterInstructionConstraint,
     pointer_class: RegisterClassId,
     expected_bits: u16,
+    direct_frame_load: bool,
+    direct_frame_store: bool,
 ) -> Result<(), RuntimeSpillError> {
     use register_model::RegisterOperandAccess::{Def, Use};
     let physical = environment.physical().model();
@@ -225,10 +259,30 @@ fn packed_rows_fit(
     if !whole_register {
         return Err(RuntimeSpillError::UnsupportedValue);
     }
+    let load_shape: &[(register_model::RegisterOperandAccess, RegisterClassId)] =
+        if direct_frame_load {
+            if load.operands.len() == 2 {
+                &[(Def, victim.class), (Def, pointer_class)]
+            } else {
+                &[(Def, victim.class)]
+            }
+        } else {
+            &[(Use, pointer_class), (Def, victim.class)]
+        };
+    let store_shape: &[(register_model::RegisterOperandAccess, RegisterClassId)] =
+        if direct_frame_store {
+            if store.operands.len() == 2 {
+                &[(Use, victim.class), (Def, pointer_class)]
+            } else {
+                &[(Use, victim.class)]
+            }
+        } else {
+            &[(Use, pointer_class), (Use, victim.class)]
+        };
     for (row, shape) in [
         (address, &[(Def, pointer_class)][..]),
-        (load, &[(Use, pointer_class), (Def, victim.class)][..]),
-        (store, &[(Use, pointer_class), (Use, victim.class)][..]),
+        (load, load_shape),
+        (store, store_shape),
     ] {
         if row.operands.len() != shape.len() || !row.implicit_defs.is_empty() {
             return Err(RuntimeSpillError::ConstraintMismatch);
