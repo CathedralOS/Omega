@@ -72,7 +72,7 @@ impl SymbolResolvedTrees {
                 return Err((self, AuthoredSelectionExtensionRebaseError::Ledger(error)));
             }
         };
-        let expressions = match self.prepare_occurrence_rebase(frontier, rebase) {
+        let expressions = match self.prepare_occurrence_remap(frontier, rebase) {
             Ok(prepared) => prepared,
             Err(error) => return Err((self, error)),
         };
@@ -84,11 +84,11 @@ impl SymbolResolvedTrees {
         } = expressions;
         trees
             .expression_table_mut()
-            .apply_authored_selection_rebase(expressions);
+            .apply_selection_occurrence_remap(expressions);
         for (handle, prepared) in tree_arguments {
             let arguments = trees
                 .expression_table_mut()
-                .apply_static_argument_rebase(prepared);
+                .apply_static_argument_remap(prepared);
             let statement::Statement::Call(call) =
                 trees.declarations_mut().state_statements.get_mut(handle)
             else {
@@ -100,20 +100,20 @@ impl SymbolResolvedTrees {
             let bodies = &mut trees.tables.bodies;
             bodies
                 .statements
-                .apply_static_argument_rebases(&mut bodies.expressions, folded_arguments);
+                .apply_static_argument_remaps(&mut bodies.expressions, folded_arguments);
         }
-        trees.apply_tree_statement_rebase(frontier.tree_statements, rebase);
+        trees.apply_tree_statement_remap(frontier.tree_statements, rebase);
         trees.statement_table_mut().remap_selection_occurrences(
             frontier.statements,
             frontier.transition_targets,
             rebase,
         );
-        trees.apply_proof_fact_rebase(frontier.proof_facts, rebase);
+        trees.apply_proof_fact_remap(frontier.proof_facts, rebase);
         trees.tables.authored_declaration_selections = ledger;
         Ok(trees)
     }
 
-    fn prepare_occurrence_rebase(
+    fn prepare_occurrence_remap(
         &self,
         frontier: AuthoredSelectionExtensionFrontier,
         rebase: AuthoredDeclarationSelectionSuffixRebase,
@@ -127,14 +127,14 @@ impl SymbolResolvedTrees {
         }
         let expressions = self
             .expression_table()
-            .prepare_authored_selection_rebase(frontier.expressions, rebase)
+            .prepare_selection_occurrence_remap(frontier.expressions, rebase)
             .map_err(|()| {
                 AuthoredSelectionExtensionRebaseError::OccurrenceOutsideOwnerFrontier(
                     AuthoredSelectionOccurrenceStore::Expressions,
                 )
             })?;
 
-        self.validate_tree_statement_rebase(frontier.tree_statements, rebase)?;
+        self.validate_tree_statement_remap(frontier.tree_statements, rebase)?;
 
         if frontier.statements > self.statement_table().statement_count() {
             return Err(
@@ -169,7 +169,7 @@ impl SymbolResolvedTrees {
                 })
             })?;
 
-        self.validate_proof_fact_rebase(frontier.proof_facts, rebase)?;
+        self.validate_proof_fact_remap(frontier.proof_facts, rebase)?;
         let mut tree_arguments = Vec::new();
         for (index, (handle, statement)) in self.declarations().state_statements.iter().enumerate()
         {
@@ -178,7 +178,7 @@ impl SymbolResolvedTrees {
             };
             let prepared = self
                 .expression_table()
-                .prepare_static_argument_rebase(&call.machine_arguments, |occurrence| {
+                .prepare_static_argument_remap(&call.machine_arguments, |occurrence| {
                     if index < frontier.tree_statements {
                         rebase.retain_base(occurrence)
                     } else {
@@ -196,7 +196,7 @@ impl SymbolResolvedTrees {
         }
         let folded_arguments = self
             .statement_table()
-            .prepare_static_argument_rebases(self.expression_table(), frontier.statements, rebase)
+            .prepare_static_argument_remaps(self.expression_table(), frontier.statements, rebase)
             .map_err(|()| {
                 AuthoredSelectionExtensionRebaseError::OccurrenceOutsideOwnerFrontier(
                     AuthoredSelectionOccurrenceStore::Statements,
@@ -209,39 +209,27 @@ impl SymbolResolvedTrees {
         })
     }
 
-    fn validate_tree_statement_rebase(
+    fn validate_tree_statement_remap(
         &self,
         frontier: usize,
         rebase: AuthoredDeclarationSelectionSuffixRebase,
     ) -> Result<(), AuthoredSelectionExtensionRebaseError> {
         let statements = &self.declarations().state_statements;
-        if frontier > statements.len() {
-            return Err(
-                AuthoredSelectionExtensionRebaseError::StoreFrontierOutOfRange(
-                    AuthoredSelectionOccurrenceStore::TreeStatements,
-                ),
-            );
-        }
-        for (index, (_, statement)) in statements.iter().enumerate() {
-            for occurrence in tree_statement_occurrences(statement) {
-                let valid = if index < frontier {
-                    rebase.retain_base(occurrence)
-                } else {
-                    rebase.rebase_appended(occurrence)
-                };
-                if valid.is_none() {
-                    return Err(
-                        AuthoredSelectionExtensionRebaseError::OccurrenceOutsideOwnerFrontier(
-                            AuthoredSelectionOccurrenceStore::TreeStatements,
-                        ),
-                    );
-                }
-            }
-        }
-        Ok(())
+        validate_frontier_occurrences(
+            statements.len(),
+            frontier,
+            AuthoredSelectionOccurrenceStore::TreeStatements,
+            statements
+                .iter()
+                .enumerate()
+                .flat_map(|(index, (_, statement))| {
+                    tree_statement_occurrences(statement).map(move |occ| (index, occ))
+                }),
+            rebase,
+        )
     }
 
-    fn apply_tree_statement_rebase(
+    fn apply_tree_statement_remap(
         &mut self,
         frontier: usize,
         rebase: AuthoredDeclarationSelectionSuffixRebase,
@@ -252,47 +240,33 @@ impl SymbolResolvedTrees {
             .map(|(handle, _)| handle)
             .collect();
         for handle in handles {
-            rebase_tree_statement_occurrences(statements.get_mut(handle), rebase);
+            remap_tree_statement_occurrences(statements.get_mut(handle), rebase);
         }
     }
 
-    fn validate_proof_fact_rebase(
+    fn validate_proof_fact_remap(
         &self,
         frontier: usize,
         rebase: AuthoredDeclarationSelectionSuffixRebase,
     ) -> Result<(), AuthoredSelectionExtensionRebaseError> {
         let facts = &self.declarations().proof_facts;
-        if frontier > facts.len() {
-            return Err(
-                AuthoredSelectionExtensionRebaseError::StoreFrontierOutOfRange(
-                    AuthoredSelectionOccurrenceStore::ProofFacts,
-                ),
-            );
-        }
-        for (index, (_, fact)) in facts.iter().enumerate() {
-            let domain::ProofFact::Membership(membership) = fact else {
-                continue;
-            };
-            let Some(occurrence) = membership.authored_domain_selection else {
-                continue;
-            };
-            let valid = if index < frontier {
-                rebase.retain_base(occurrence)
-            } else {
-                rebase.rebase_appended(occurrence)
-            };
-            if valid.is_none() {
-                return Err(
-                    AuthoredSelectionExtensionRebaseError::OccurrenceOutsideOwnerFrontier(
-                        AuthoredSelectionOccurrenceStore::ProofFacts,
-                    ),
-                );
-            }
-        }
-        Ok(())
+        validate_frontier_occurrences(
+            facts.len(),
+            frontier,
+            AuthoredSelectionOccurrenceStore::ProofFacts,
+            facts.iter().enumerate().filter_map(|(index, (_, fact))| {
+                let domain::ProofFact::Membership(membership) = fact else {
+                    return None;
+                };
+                membership
+                    .authored_domain_selection
+                    .map(|occurrence| (index, occurrence))
+            }),
+            rebase,
+        )
     }
 
-    fn apply_proof_fact_rebase(
+    fn apply_proof_fact_remap(
         &mut self,
         frontier: usize,
         rebase: AuthoredDeclarationSelectionSuffixRebase,
@@ -447,7 +421,32 @@ fn tree_statement_occurrences(
     occurrences.into_iter().flatten()
 }
 
-fn rebase_tree_statement_occurrences(
+fn validate_frontier_occurrences(
+    len: usize,
+    frontier: usize,
+    store: AuthoredSelectionOccurrenceStore,
+    occurrences: impl IntoIterator<Item = (usize, AuthoredDeclarationSelectionOccurrenceId)>,
+    rebase: AuthoredDeclarationSelectionSuffixRebase,
+) -> Result<(), AuthoredSelectionExtensionRebaseError> {
+    if frontier > len {
+        return Err(AuthoredSelectionExtensionRebaseError::StoreFrontierOutOfRange(store));
+    }
+    for (index, occurrence) in occurrences {
+        let valid = if index < frontier {
+            rebase.retain_base(occurrence)
+        } else {
+            rebase.rebase_appended(occurrence)
+        };
+        if valid.is_none() {
+            return Err(
+                AuthoredSelectionExtensionRebaseError::OccurrenceOutsideOwnerFrontier(store),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn remap_tree_statement_occurrences(
     statement: &mut statement::Statement,
     rebase: AuthoredDeclarationSelectionSuffixRebase,
 ) {

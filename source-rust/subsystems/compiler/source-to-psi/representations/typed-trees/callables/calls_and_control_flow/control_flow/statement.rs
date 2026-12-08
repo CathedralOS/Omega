@@ -779,11 +779,4 @@ pub enum TransitionTargetNode {
     Terminal,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
-pub struct TableNamePath {
-    pub unresolved_name: crate::source_symbols::UnresolvedName,
-    pub receiver_symbol: SymbolHandle,
-    pub members: HandleSpan<Identifier>,
-    pub head_symbol: SymbolHandle,
-    pub symbol: SymbolHandle,
-}
+pub type TableNamePath = crate::source_symbols::StatementNameResolution<Identifier>;

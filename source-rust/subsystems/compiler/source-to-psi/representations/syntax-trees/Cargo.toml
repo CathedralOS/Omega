@@ -18,3 +18,4 @@ arena = { path = "../../../../../foundation/arena" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
 language-core = { path = "../../../foundation/language-core" }
 numerics = { path = "../../../foundation/numerics" }
+semantic-vocabulary = { path = "../../../foundation/semantic-records" }

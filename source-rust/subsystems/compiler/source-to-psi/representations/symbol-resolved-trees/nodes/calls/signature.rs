@@ -125,8 +125,4 @@ pub enum SignatureContractKind {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
-pub enum CrashCause {
-    Trap,
-    Abort,
-}
+pub use semantic_vocabulary::CrashCause;

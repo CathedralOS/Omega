@@ -118,4 +118,5 @@ coordinate_free!(
     numeric_literals::EvaluatedConstant,
     language_core::Multiplicity,
     language_core::CallableContractAxes,
+    semantic_vocabulary::CrashCause,
 );
