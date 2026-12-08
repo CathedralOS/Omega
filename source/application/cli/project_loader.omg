@@ -72,13 +72,60 @@ reaches |fsauth|::FilesystemContentRead
         let rel_l: u64 = pool.file_path_len[cur];
         mutable dpath: [u8; 512];
         let dlen: u64 = |pl_stm|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath[..]);
+        let is_omega_skip: bool = pkg_id == |arena|::PKG_OMEGA && !|pl_pool|::is_scannable_omega_rel(@pool.buf[..], rel_s, rel_l);
+        transition {
+            dlen == 0 || dlen > |pl_pool|::PATH_BUF_CAP -> { pool.err_file_idx = cur; |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH) },
+            is_omega_skip -> blocks? check_omega_skip(pool, cur, @dpath[0..dlen], ts, prog),
+            _ -> blocks? read_non_skip(pool, cur, pkg_id, rel_s, rel_l, @dpath[0..dlen], ts, prog)
+        }
+    }
+
+    machine check_omega_skip(
+        pool: @mutable |pl_pool|::ProjectPool,
+        cur: u64,
+        dpath: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+    requires cur < |pl_pool|::MAX_LOADED_FILES
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let ex: bool = blocks? |pl_pool|::probe_file_exists(dpath);
+        transition ex {
+            true -> {
+                pool.file_src_start[cur] = 0;
+                pool.file_src_len[cur] = 0;
+                blocks? mark_skip_and_next(pool, cur, ts, prog)
+            },
+            _ -> { pool.err_file_idx = cur; |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_IO_READ) }
+        }
+    }
+
+    machine read_non_skip(
+        pool: @mutable |pl_pool|::ProjectPool,
+        cur: u64,
+        pkg_id: u16,
+        rel_s: u64,
+        rel_l: u64,
+        dpath: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+    requires cur < |pl_pool|::MAX_LOADED_FILES
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
         mutable src_s: u64 = 0;
         mutable avail_l: u64 = 0;
         mutable total_l: u64 = 0;
-        let ok_r: bool = dlen > 0 && dlen <= |pl_pool|::PATH_BUF_CAP && blocks? |pl_pool|::pool_read_file_streaming(pool, @dpath[0..dlen], @mutable src_s, @mutable avail_l, @mutable total_l);
-        transition {
-            dlen == 0 || dlen > |pl_pool|::PATH_BUF_CAP -> { pool.err_file_idx = cur; |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH) },
-            ok_r -> blocks? after_read_one(pool, cur, pkg_id, rel_s, rel_l, src_s, avail_l, total_l, ts, prog),
+        let ok_r: bool = blocks? |pl_pool|::pool_read_file_streaming(pool, dpath, @mutable src_s, @mutable avail_l, @mutable total_l);
+        transition ok_r {
+            true -> blocks? after_read_one(pool, cur, pkg_id, rel_s, rel_l, src_s, avail_l, total_l, ts, prog),
             _ -> { pool.err_file_idx = cur; |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_IO_READ) }
         }
     }
@@ -658,8 +705,7 @@ reaches |fsauth|::FilesystemContentRead
         sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires win_len <= |pl_pool|::STREAM_WIN_CAP terminates? {
-        |pl_pool|::materialize_stream_boundaries(@pool.buf[0 .. |pl_pool|::META_CAP + win_len], prog, sidx);
-        let ok: bool = |index|::finish_stream_file_batch_ex(@pool.buf[0 .. |pl_pool|::META_CAP + win_len], fid, ts, prog, false);
+        let ok: bool = |pl_stm|::finish_and_validate_stream_batch(pool, scan.file_index, scan.package, @pool.buf[0 .. |pl_pool|::META_CAP + win_len], fid, ts, prog, sidx, false, false);
         transition {
             !ok -> { pool.err_file_idx = scan.file_index; |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INDEX) },
             scan.file_index >= |pl_pool|::MAX_LOADED_FILES || !|pl_stm|::collect_stream_proofs(pool, prog, scan.file_index, win_len) -> {
@@ -1849,7 +1895,7 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    blocks? |pl_deps|::find_enclosing_build(@mutable out_path[..])
+    blocks? |pl_pool|::find_enclosing_build(@mutable out_path[..])
 }
 
 public machine inspect_build_tokens(
@@ -1909,6 +1955,19 @@ public machine materialize_stream_stubs_for_file(
     cur_fhash: u32
 ) terminates? {
     |pl_stm|::materialize_stream_stubs_for_file(pool, src, prog, sidx, ts, cur_pkg, cur_fhash)
+}
+
+public machine prepare_stream_batch_stubs(
+    pool: @mutable |pl_pool|::ProjectPool,
+    src_len: u64,
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    ts: @mutable |lex|::TokenStream,
+    pkg_id: u16,
+    fhash: u32
+) -> u64
+requires src_len <= |pl_pool|::POOL_CAP terminates? {
+    |pl_stm|::prepare_stream_batch_stubs(pool, src_len, prog, sidx, ts, pkg_id, fhash)
 }
 
 public machine materialize_stream_stubs_for_file_ex(
@@ -1983,6 +2042,21 @@ public machine resolve_file_disk_path(
     out: @mutable [u8; 512]
 ) -> u64 terminates? {
     |pl_stm|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable out[..])
+}
+
+public machine finish_and_validate_stream_batch(
+    pool: @|pl_pool|::ProjectPool,
+    fidx: u64,
+    pkg_id: u16,
+    src: @[u8],
+    fid: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex,
+    do_term: bool,
+    validate_sat: bool
+) -> bool terminates? {
+    |pl_stm|::finish_and_validate_stream_batch(pool, fidx, pkg_id, src, fid, ts, prog, sidx, do_term, validate_sat)
 }
 
 public const SCAN_FAIL_NAME_STRIDE: u64 = |pl_pool|::SCAN_FAIL_NAME_STRIDE;

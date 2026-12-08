@@ -1093,7 +1093,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
     let is_m: bool = d.kind == |arena|::DECL_MACHINE
         && (d.flags & |arena|::FLAG_HAS_BODY) != 0
         && !|lr_hlp|::is_gen_tpl(prog, did)
-        && pkg_id != |arena|::PKG_OMEGA
+        && (pkg_id != |arena|::PKG_OMEGA || |loader|::is_emittable_bundled_rel(@pool.buf, pool.file_path_start[fidx], pool.file_path_len[fidx]))
         && (round == 0 || retry.pending[did] != 0);
     transition is_m {
         true -> blocks? run_one_m(pool, src, sidx, prov, batch_excl_svc_mask, excl_std_mask, excl_active, fidx, pkg_id, fhash, did, round, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, retry, fk, fp, ft),
@@ -1145,7 +1145,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
 machine do_batch_machines(
     pool: @|pl_pool|::ProjectPool, src: @[u8], sidx: @mutable |pops|::StreamDeclIndex,
     prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, mode: u8, target: u8, disable_opt: bool,
+    fidx: u64, pkg_id: u16, fhash: u32, orig_decls: u64, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
     ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats, link: @mutable |pl_pool|::StreamLinkView, ef: @mutable |sa_cor|::ExclFacts,
@@ -1153,13 +1153,6 @@ machine do_batch_machines(
 ) -> bool
 requires fidx < |loader|::MAX_LOADED_FILES
 blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
-    let orig_decls: u64 = prog.decl_count;
-    |loader|::materialize_stream_stubs_for_file(pool, src, prog, sidx, ts, pkg_id, fhash);
-    let _lay_ok: bool = |cli|::cli_stream_resolve_layouts(src, prog);
-    |arena|::stream_decl_refresh_data(src, prog, pkg_id, fhash, orig_decls, sidx);
-    prog.ok = true;
-    prog.err_kind = 0;
-    prog.err_pos = 0;
     |cli|::cli_stream_reset_mono(ms);
     |cli|::reset_excl_facts(ef);
     let batch_excl_svc_mask: u64 = match excl_active && excl_targets.count > 0 {
@@ -1177,7 +1170,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
     walked && fl_ok
 }
 machine run_batch_p234(
-    pool: @|pl_pool|::ProjectPool, sidx: @mutable |pops|::StreamDeclIndex,
+    pool: @mutable |pl_pool|::ProjectPool, sidx: @mutable |pops|::StreamDeclIndex,
     prov: @|ptab|::ProviderTable, excl_std_mask: u64, excl_targets: @|sa_cor|::ExclTargetList, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, win_len: u64, fid: u64, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ms: @mutable |sa_cor|::CliMonoState,
@@ -1187,11 +1180,13 @@ machine run_batch_p234(
 ) -> bool
 requires fidx < |loader|::MAX_LOADED_FILES, win_len <= 229376
 blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
-    let src: @[u8] = @pool.buf[0 .. 32768 + win_len];
-    |loader|::materialize_stream_boundaries(src, prog, sidx);
-    let fin_ok: bool = |cli|::cli_stream_finish_batch(src, fid, ts, prog) && |cli|::cli_stream_validate_sat_sidx(src, prog, sidx);
+    let src_len: u64 = 32768 + win_len;
+    let fin_ok: bool = |loader|::finish_and_validate_stream_batch(pool, fidx, pkg_id, @pool.buf[0..src_len], fid, ts, prog, sidx, true, true);
     transition fin_ok {
-        true -> blocks? do_batch_machines(pool, src, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+        true -> {
+            let orig_decls: u64 = |loader|::prepare_stream_batch_stubs(pool, src_len, prog, sidx, ts, pkg_id, fhash);
+            blocks? do_batch_machines(pool, @pool.buf[0..src_len], sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, orig_decls, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft)
+        },
         _ -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos)
     }
 }
@@ -1397,7 +1392,7 @@ reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fs
     saved_imps.count = 0;
     |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
     mutable dpath: [u8; 512];
-    let dlen: u64 = |lr_pol|::resolve_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath[..]);
+    let dlen: u64 = |loader|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
     let oflags: u8 = (match excl_active { true -> 1, _ -> 0 }) | (match disable_opt { true -> 2, _ -> 0 });
     let ok: bool = match dlen > 0 && dlen <= 512 {
         true -> {

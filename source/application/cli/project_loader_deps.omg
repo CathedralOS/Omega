@@ -6,7 +6,6 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
-use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use cli/project_loader_pool.omg as pl_pool;
 
 // Append persistent metadata (paths, package names, entry names) into `pool.buf[0..META_CAP]`.
@@ -173,63 +172,6 @@ requires raw_len <= raw.length terminates? {
         transition next_olen <= out.length {
             true -> walk(raw, raw_len, seg_e, out, next_olen),
             _ -> |pl_pool|::PATH_BUF_ERR
-        }
-    }
-}
-
-// `omega --check` with no path argument: search CWD and up to 8 ancestors for `build.omg`.
-public machine find_enclosing_build(out_path: @mutable [u8]) -> u64
-blocks?
-reaches |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
-    blocks? walk(0, out_path)
-    machine walk(depth: u64, out_path: @mutable [u8]) -> u64
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
-        transition depth <= 8 {
-            true -> blocks? try_depth(depth, out_path),
-            _ -> 0
-        }
-    }
-    machine try_depth(depth: u64, out_path: @mutable [u8]) -> u64
-    requires depth <= 8
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let pfx_len: u64 = |pl_pool|::build_up_prefix(depth, out_path);
-        blocks? check_cand(depth, out_path, pfx_len)
-    }
-    machine check_cand(depth: u64, out_path: @mutable [u8], pfx_len: u64) -> u64
-    requires depth <= 8, pfx_len <= out_path.length
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let total: u64 = |pl_pool|::pathbuf_append(out_path, pfx_len, "build.omg");
-        transition total <= out_path.length {
-            true -> blocks? test_it(depth, out_path, total),
-            _ -> 0
-        }
-    }
-    machine test_it(depth: u64, out_path: @mutable [u8], total: u64) -> u64
-    requires depth <= 8, total <= out_path.length
-    blocks?
-    reaches |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let found: bool = blocks? |pl_pool|::probe_file_exists(@out_path[0..total]);
-        transition found {
-            true -> total,
-            _ -> blocks? walk(depth + 1, out_path)
         }
     }
 }
@@ -1295,7 +1237,7 @@ public machine materialize_stream_stubs_for_file_ex(
                     let fm: u64 = prog.member_count + 1;
                     let mc: u64 = match fcnt > 16 && prog.member_count + fcnt >= |arena|::MAX_MEMBERS - 256 {
                         true -> push_stub_fields_bloom(prog, sidx, fstart, fcnt, 0, 0, bloom),
-                        _ -> push_stub_fields(prog, sidx, fstart, fcnt, 0, 0)
+                        _ -> push_stub_fields(prog, sidx, fstart, fcnt, 0, 0, false)
                     };
                     prog.decls[did].first_member = fm;
                     prog.decls[did].member_count = mc;
@@ -1354,8 +1296,12 @@ public machine materialize_stream_stubs_for_file_ex(
         }
         machine intern_stub_qual(prog: @mutable |pops|::ProgramArena, base_ty: u16, dom_bit: u64) -> u16
         requires dom_bit < 64 terminates? {
-            let cl: u64 = prog.domains[dom_bit].cleanup_decl;
-            |fir|::intern_qual_type(prog, base_ty, 1u64 << dom_bit, cl)
+            let de: |ptab|::DomainEntry = prog.domains[dom_bit];
+            let dom_mask: u64 = match de.ancestor_mask != 0 {
+                true -> de.ancestor_mask,
+                _ -> |arena|::bit_u64(dom_bit as u8)
+            };
+            |fir|::intern_qual_type(prog, base_ty, dom_mask, de.cleanup_decl)
         }
         machine find_stub_dom_bit(src: @[u8], prog: @|pops|::ProgramArena, base_ty: u16, dhash: u64, b: u64) -> u64 terminates? {
             transition b <= prog.domain_count && b < 64 {
@@ -1421,11 +1367,9 @@ public machine materialize_stream_stubs_for_file_ex(
         }
         machine step_imp(src: @[u8], prog: @mutable |pops|::ProgramArena, cur_pkg: u16, tgt_pkg: u16, tgt_fhash: u32, i: u64) -> u64
         requires i < |arena|::MAX_IMPORTS terminates? {
-            let rs: u64 = prog.mods.imp_root_start[i];
-            let rl: u64 = prog.mods.imp_root_len[i];
             let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_start[i], _ -> prog.imports[i].path_start };
             let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_len[i], _ -> prog.imports[i].path_len };
-            let imp_pkg: u16 = match rl > 0 { true -> |arena|::resolve_pkg_dep(src, prog, cur_pkg, rs, rl), _ -> cur_pkg };
+            let imp_pkg: u16 = resolve_imp_pkg(src, prog, cur_pkg, i);
             let imp_fh: u32 = match rel_l > 0 && rel_s <= src.length && rel_l <= src.length - rel_s {
                 true -> |arena|::fnv1a_span32(src, rel_s, rel_l),
                 _ -> 0
@@ -1621,18 +1565,22 @@ public machine materialize_stream_stubs_for_file_ex(
         machine step_fin(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, cur_fid: u64, mslot: u64, bloom: @|pl_pool|::DotBloom)
         requires mslot < |arena|::MAX_MEMBERS terminates? {
             let m: |ptab|::Member = prog.members[mslot];
-            match m.type_len == 0 && m.type_start > 0 && m.type_start <= 16384 {
-                true -> resolve_one(src, prog, sidx, cur_fid, mslot, m.type_start - 1, bloom),
+            match m.type_len == 0 && m.type_start > 0 && m.type_start <= 32768 {
+                true -> {
+                    let is_var: bool = m.type_start > 16384;
+                    let fslot: u64 = match is_var { true -> m.type_start - 16385, _ -> m.type_start - 1 };
+                    resolve_one(src, prog, sidx, cur_fid, mslot, fslot, is_var, bloom);
+                },
                 _ -> {}
             };
             transition { _ -> finalize_stub_fields(src, prog, sidx, cur_fid, mslot + 1, bloom) }
         }
-        machine resolve_one(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, cur_fid: u64, mslot: u64, fslot: u64, bloom: @|pl_pool|::DotBloom)
+        machine resolve_one(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, cur_fid: u64, mslot: u64, fslot: u64, is_var: bool, bloom: @|pl_pool|::DotBloom)
         requires mslot < |arena|::MAX_MEMBERS, fslot < 16384 terminates? {
             let sf: |ptab|::StreamFieldSummary = sidx.fields[fslot];
             transition {
                 sf.type_id == 6 && sf.array_len > 0 -> resolve_arr(src, prog, sidx, cur_fid, mslot, sf, bloom),
-                sf.type_id == 100 && sf.elem_name_hash != 0 -> resolve_data(src, prog, sidx, cur_fid, mslot, sf, bloom),
+                sf.type_id == 100 && sf.elem_name_hash != 0 -> resolve_data(src, prog, sidx, cur_fid, mslot, sf, is_var, bloom),
                 sf.type_id == 101 && sf.elem_type_id != 0 -> resolve_atomic(prog, mslot, sf),
                 _ -> { prog.members[mslot].type_start = 0; }
             }
@@ -1707,12 +1655,12 @@ public machine materialize_stream_stubs_for_file_ex(
                 }
             };
         }
-        machine resolve_data(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, cur_fid: u64, mslot: u64, sf: |ptab|::StreamFieldSummary, bloom: @|pl_pool|::DotBloom)
+        machine resolve_data(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, cur_fid: u64, mslot: u64, sf: |ptab|::StreamFieldSummary, is_var: bool, bloom: @|pl_pool|::DotBloom)
         requires mslot < |arena|::MAX_MEMBERS terminates? {
             let ex_did: u64 = find_decl_by_hash(src, prog, sf.elem_name_hash, 1);
             let sdid: u64 = match ex_did > 0 {
                 true -> ex_did,
-                _ -> match |pl_pool|::dot_bloom_has(bloom, sf.name_hash) {
+                _ -> match is_var || |pl_pool|::dot_bloom_has(bloom, sf.name_hash) {
                     true -> find_or_mat_data_by_hash(src, prog, sidx, cur_fid, sf.elem_name_hash),
                     _ -> 0
                 }
@@ -1763,7 +1711,7 @@ public machine materialize_stream_stubs_for_file_ex(
             let fc: u64 = match (sf.array_len as u64) <= 64 { true -> (sf.array_len as u64), _ -> 64 };
             let vf_first: u64 = match fc > 0 && prog.member_count < |arena|::MAX_MEMBERS - 1 { true -> prog.member_count + 1, _ -> 0 };
             let vf_cnt: u64 = match fc > 0 && fstart < 16384 && k + 1 < 256 && fstart + k + 1 < 16384 {
-                true -> push_stub_fields(prog, sidx, fstart + k + 1, fc, 0, 0),
+                true -> push_stub_fields(prog, sidx, fstart + k + 1, fc, 0, 0, true),
                 _ -> 0
             };
             let pushed: bool = |arena|::push_variant(prog, |ptab|::Variant {
@@ -1810,10 +1758,11 @@ public machine materialize_stream_stubs_for_file_ex(
         fstart: u64,
         fcnt: u64,
         k: u64,
-        acc: u64
+        acc: u64,
+        is_var: bool
     ) -> u64 terminates? {
         transition k < fcnt && k < 256 && fstart < 16384 && fstart + k < 16384 && prog.member_count < |arena|::MAX_MEMBERS - 1 {
-            true -> step_sf(prog, sidx, fstart, fcnt, k, fstart + k, acc),
+            true -> step_sf(prog, sidx, fstart, fcnt, k, fstart + k, acc, is_var),
             _ -> acc
         }
         machine step_sf(
@@ -1823,7 +1772,8 @@ public machine materialize_stream_stubs_for_file_ex(
             fcnt: u64,
             k: u64,
             fslot: u64,
-            acc: u64
+            acc: u64,
+            is_var: bool
         ) -> u64
         requires k < 256, fslot < 16384, prog.member_count < |arena|::MAX_MEMBERS - 1 terminates? {
             let sf: |ptab|::StreamFieldSummary = sidx.fields[fslot];
@@ -1833,12 +1783,12 @@ public machine materialize_stream_stubs_for_file_ex(
                 type_id: match defer_te { true -> 0, _ -> sf.type_id },
                 name_start: sf.name_hash,
                 name_len: 0,
-                type_start: match defer_te { true -> fslot + 1, _ -> 0 },
+                type_start: match defer_te { true -> match is_var { true -> fslot + 16385, _ -> fslot + 1 }, _ -> 0 },
                 type_len: 0,
                 byte_offset: sf.byte_offset as u64
             }, 0);
             let nacc: u64 = match pushed && acc < |arena|::MAX_MEMBERS { true -> acc + 1, _ -> acc };
-            transition { _ -> push_stub_fields(prog, sidx, fstart, fcnt, k + 1, nacc) }
+            transition { _ -> push_stub_fields(prog, sidx, fstart, fcnt, k + 1, nacc, is_var) }
         }
     }
 
@@ -1978,7 +1928,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 }
             };
             let mc: u64 = match is_rec {
-                true -> push_stub_fields(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0),
+                true -> push_stub_fields(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0, false),
                 _ -> match is_sum {
                     true -> push_stub_variants(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0),
                     _ -> match is_ret_hi {
@@ -2119,6 +2069,27 @@ public machine materialize_stream_stubs_for_file_ex(
         };
     }
 
+    machine resolve_imp_fhash(src: @[u8], prog: @|pops|::ProgramArena, cur_fid: u64, cur_pkg: u16, i: u64) -> u32
+    requires i < |arena|::MAX_IMPORTS terminates? {
+        let rl: u64 = prog.mods.imp_root_len[i];
+        let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_start[i], _ -> prog.imports[i].path_start };
+        let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_len[i], _ -> prog.imports[i].path_len };
+        match rl == 0 && cur_pkg == |arena|::PKG_OMEGA {
+            true -> |arena|::omega_rel_fhash32(src, prog, cur_fid, rel_s, rel_l),
+            _ -> match rel_l > 0 && rel_s <= src.length && rel_l <= src.length - rel_s {
+                true -> |arena|::fnv1a_span32(src, rel_s, rel_l),
+                _ -> 0
+            }
+        }
+    }
+
+    machine resolve_imp_pkg(src: @[u8], prog: @|pops|::ProgramArena, cur_pkg: u16, i: u64) -> u16
+    requires i < |arena|::MAX_IMPORTS terminates? {
+        let rs: u64 = prog.mods.imp_root_start[i];
+        let rl: u64 = prog.mods.imp_root_len[i];
+        match rl > 0 { true -> |arena|::resolve_pkg_dep(src, prog, cur_pkg, rs, rl), _ -> cur_pkg }
+    }
+
     machine ensure_qual_stub(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -2151,15 +2122,10 @@ public machine materialize_stream_stubs_for_file_ex(
             nl: u64,
             with_fields: bool
         ) requires i < |arena|::MAX_IMPORTS terminates? {
-            let rs: u64 = prog.mods.imp_root_start[i];
-            let rl: u64 = prog.mods.imp_root_len[i];
             let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_start[i], _ -> prog.imports[i].path_start };
             let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_len[i], _ -> prog.imports[i].path_len };
-            let tgt_pkg: u16 = match rl > 0 { true -> |arena|::resolve_pkg_dep(src, prog, cur_pkg, rs, rl), _ -> cur_pkg };
-            let fhash: u32 = match rl == 0 && cur_pkg == |arena|::PKG_OMEGA {
-                true -> |arena|::omega_rel_fhash32(src, prog, cur_fid, rel_s, rel_l),
-                _ -> |arena|::fnv1a_span32(src, rel_s, rel_l)
-            };
+            let tgt_pkg: u16 = resolve_imp_pkg(src, prog, cur_pkg, i);
+            let fhash: u32 = resolve_imp_fhash(src, prog, cur_fid, cur_pkg, i);
             let nh: u64 = |arena|::fnv1a_span(src, ns, nl);
             let slot: u64 = match tgt_pkg != |arena|::PKG_INVALID {
                 true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, nh, 0, tgt_pkg != cur_pkg),
@@ -2199,15 +2165,10 @@ public machine materialize_stream_stubs_for_file_ex(
             src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
             cur_fid: u64, cur_pkg: u16, i: u64, car_s: u64, car_l: u64, dom_s: u64, dom_l: u64
         ) requires i < |arena|::MAX_IMPORTS terminates? {
-            let rs: u64 = prog.mods.imp_root_start[i];
-            let rl: u64 = prog.mods.imp_root_len[i];
             let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_start[i], _ -> prog.imports[i].path_start };
             let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_len[i], _ -> prog.imports[i].path_len };
-            let tgt_pkg: u16 = match rl > 0 { true -> |arena|::resolve_pkg_dep(src, prog, cur_pkg, rs, rl), _ -> cur_pkg };
-            let fhash: u32 = match rl == 0 && cur_pkg == |arena|::PKG_OMEGA {
-                true -> |arena|::omega_rel_fhash32(src, prog, cur_fid, rel_s, rel_l),
-                _ -> |arena|::fnv1a_span32(src, rel_s, rel_l)
-            };
+            let tgt_pkg: u16 = resolve_imp_pkg(src, prog, cur_pkg, i);
+            let fhash: u32 = resolve_imp_fhash(src, prog, cur_fid, cur_pkg, i);
             let dom_nh: u64 = |arena|::fnv1a_span(src, dom_s, dom_l);
             let car_nh: u64 = |arena|::fnv1a_span(src, car_s, car_l);
             let slot: u64 = match tgt_pkg != |arena|::PKG_INVALID && dom_nh != 0 {
@@ -2364,15 +2325,8 @@ public machine materialize_stream_stubs_for_file_ex(
                 },
                 _ -> {}
             };
-            let rs: u64 = prog.mods.imp_root_start[imp];
-            let rl: u64 = prog.mods.imp_root_len[imp];
-            let rel_s: u64 = match prog.mods.imp_rel_len[imp] > 0 { true -> prog.mods.imp_rel_start[imp], _ -> prog.imports[imp].path_start };
-            let rel_l: u64 = match prog.mods.imp_rel_len[imp] > 0 { true -> prog.mods.imp_rel_len[imp], _ -> prog.imports[imp].path_len };
-            let tgt_pkg: u16 = match rl > 0 { true -> |arena|::resolve_pkg_dep(src, prog, cur_pkg, rs, rl), _ -> cur_pkg };
-            let fhash: u32 = match rl == 0 && cur_pkg == |arena|::PKG_OMEGA {
-                true -> |arena|::omega_rel_fhash32(src, prog, cur_fid, rel_s, rel_l),
-                _ -> |arena|::fnv1a_span32(src, rel_s, rel_l)
-            };
+            let tgt_pkg: u16 = resolve_imp_pkg(src, prog, cur_pkg, imp);
+            let fhash: u32 = resolve_imp_fhash(src, prog, cur_fid, cur_pkg, imp);
             let bnd_nh: u64 = |arena|::fnv1a_span(src, bnd_s, bnd_l);
             let slot: u64 = match tgt_pkg != |arena|::PKG_INVALID && bnd_nh != 0 {
                 true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, bnd_nh, |arena|::DECL_BOUNDARY, tgt_pkg != cur_pkg),
@@ -2986,104 +2940,6 @@ public machine materialize_stream_stubs_for_file_ex(
             };
             transition { _ -> walk_toks(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, base, i + 1, bloom, seen_local, seen_qual) }
         }
-    }
-}
-
-
-// --- Cross-File Streaming Pass 2 (Lower) -> Pass 3 (Check) -> Pass 4 (Emit) ---
-
-public machine resolve_batch_decl_sym(
-    src: @[u8],
-    prog: @|pops|::ProgramArena,
-    sidx: @|pops|::StreamDeclIndex,
-    cur_pkg: u16,
-    cur_fhash: u32,
-    did: u64,
-    link: @mutable |pl_pool|::StreamLinkView
-) -> u32 terminates? {
-    transition did > 0 && did < |arena|::MAX_DECLS {
-        true -> do_res(src, prog, sidx, cur_pkg, cur_fhash, did, link),
-        _ -> {
-            link.ok = false;
-            0
-        }
-    }
-    machine do_res(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        sidx: @|pops|::StreamDeclIndex,
-        cur_pkg: u16,
-        cur_fhash: u32,
-        did: u64,
-        link: @mutable |pl_pool|::StreamLinkView
-    ) -> u32
-    requires did < |arena|::MAX_DECLS terminates? {
-        let d: |ptab|::Decl = prog.decls[did];
-        let nh: u64 = |arena|::fnv1a_span(src, d.name_start, d.name_len);
-        let sat_ph: u64 = match d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS {
-            true -> sat_parent_hash(src, prog.decls[d.parent_decl]),
-            _ -> 0
-        };
-        transition {
-            d.file_id <= 1 -> {
-                let ph: u64 = |pl_pool|::compute_parent_hash(src, prog, did, 0);
-                |pl_pool|::stream_sym_intern(link, cur_pkg, cur_fhash, ph, nh)
-            },
-            d.file_id < |arena|::MAX_FILES -> res_cross_file(src, prog, sidx, d.file_id, sat_ph, nh, link),
-            _ -> {
-                link.ok = false;
-                0
-            }
-        }
-    }
-    machine sat_parent_hash(src: @[u8], pd: |ptab|::Decl) -> u64 terminates? {
-        match pd.kind == |arena|::DECL_SATISFIES {
-            true -> match pd.name_len > 0 { true -> |arena|::fnv1a_span(src, pd.name_start, pd.name_len), _ -> pd.name_start },
-            _ -> 0
-        }
-    }
-    machine res_cross_file(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        sidx: @|pops|::StreamDeclIndex,
-        fid: u64,
-        sat_ph: u64,
-        nh: u64,
-        link: @mutable |pl_pool|::StreamLinkView
-    ) -> u32
-    requires fid < |arena|::MAX_FILES terminates? {
-        let sf: |ptab|::SourceFile = prog.files[fid];
-        let fp_pkg: u16 = prog.mods.file_pkg_id[fid];
-        let fp_hash: u32 = |arena|::fnv1a_span32(src, sf.path_start, sf.path_len);
-        let sat_slot: u64 = match sat_ph != 0 {
-            true -> |arena|::stream_decl_lookup(sidx, fp_pkg, 0, sat_ph, |arena|::DECL_SATISFIES, false),
-            _ -> 0
-        };
-        let slot1: u64 = match sat_slot == 0 {
-            true -> {
-                let s1: u64 = |arena|::stream_decl_lookup(sidx, fp_pkg, fp_hash, nh, |arena|::DECL_MACHINE, false);
-                match s1 == 0 && fp_pkg == |arena|::PKG_OMEGA && prog.file_count >= 1 && sf.path_len > 0 {
-                    true -> |arena|::stream_decl_lookup(sidx, fp_pkg, |arena|::omega_rel_fhash32(src, prog, 1, sf.path_start, sf.path_len), nh, |arena|::DECL_MACHINE, false),
-                    _ -> s1
-                }
-            },
-            _ -> 0
-        };
-        transition {
-            sat_slot > 0 && sat_slot < 8192 -> intern_sat_from_slot(sidx, sat_slot, sat_ph, nh, link),
-            slot1 > 0 && slot1 < 8192 -> intern_from_slot(sidx, slot1, link),
-            _ -> |pl_pool|::stream_sym_intern(link, fp_pkg, fp_hash, sat_ph, nh)
-        }
-    }
-    machine intern_sat_from_slot(sidx: @|pops|::StreamDeclIndex, slot: u64, sat_ph: u64, nh: u64, link: @mutable |pl_pool|::StreamLinkView) -> u32
-    requires slot < 8192 terminates? {
-        let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
-        |pl_pool|::stream_sym_intern(link, e.pkg_id, e.file_path_hash, sat_ph, nh)
-    }
-    machine intern_from_slot(sidx: @|pops|::StreamDeclIndex, slot: u64, link: @mutable |pl_pool|::StreamLinkView) -> u32
-    requires slot < 8192 terminates? {
-        let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
-        |pl_pool|::stream_sym_intern(link, e.pkg_id, e.file_path_hash, 0, e.name_hash)
     }
 }
 
