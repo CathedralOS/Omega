@@ -1,6 +1,7 @@
 //! One source storage-description pass over the shared reader's canonical
 //! record namespace. This pass parses no body and grants no value, lifetime,
 //! access, initialization, disposal or claim authority.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use semantic_vocabulary::MachineId;

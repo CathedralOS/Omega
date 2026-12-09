@@ -870,13 +870,29 @@ impl Program<'_> {
         Ok(())
     }
 
+    fn require_callback_relation_signature(
+        id: MachineId,
+        signature: &crate::body::Signature,
+    ) -> Checked<()> {
+        if !signature.erased.is_empty()
+            || signature.borrowed.iter().any(|b| b.access.is_exclusive())
+        {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract(
+                    "callback result relation over mutable or erased arguments is not supported yet",
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn callback_result_relation_proposition(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
         call: &crate::source_state::expression::TableCallExpression,
     ) -> Checked<Proposition> {
-        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
         let identity = |what: &'static str| crate::publication::identity(id, what);
         let target = call.callback_result_relation;
         let actuals: Vec<ExpressionHandle> = self
@@ -897,13 +913,7 @@ impl Program<'_> {
                 .get(req_id)
                 .ok_or_else(|| identity("callback binder lost its lowered signature"))?
                 .clone();
-            if !req_sig.erased.is_empty()
-                || req_sig.borrowed.iter().any(|b| b.access.is_exclusive())
-            {
-                return Err(unavailable(
-                    "callback result relation over mutable or erased arguments is not supported yet",
-                ));
-            }
+            Self::require_callback_relation_signature(id, &req_sig)?;
             let mut expected: Vec<ValueType> = req_sig.parameters.clone();
             if let Some(result) = req_sig.result {
                 expected.push(result);
@@ -937,8 +947,11 @@ impl Program<'_> {
                     enclosing_terms.push(term);
                 }
                 if enclosing_terms.len() != enclosing {
-                    return Err(unavailable(
-                        "callback result relation of a binder sized by its owner's const binder",
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract(
+                            "callback result relation of a binder sized by its owner's const binder",
+                        ),
                     ));
                 }
             }
@@ -1034,16 +1047,7 @@ impl Program<'_> {
             .get(selected_id)
             .ok_or_else(|| identity("selected callback lost its signature"))?
             .clone();
-        if !selected_sig.erased.is_empty()
-            || selected_sig
-                .borrowed
-                .iter()
-                .any(|b| b.access.is_exclusive())
-        {
-            return Err(unavailable(
-                "callback result relation over mutable or erased arguments is not supported yet",
-            ));
-        }
+        Self::require_callback_relation_signature(id, &selected_sig)?;
         let mut expected: Vec<ValueType> = selected_sig.parameters.clone();
         if let Some(result) = selected_sig.result {
             expected.push(result);
@@ -1095,9 +1099,15 @@ impl Program<'_> {
                                 "callback result relation argument differs from its scalar type",
                             ));
                         }
-                        _ => {
-                            return Err(unavailable(
-                                "callback result relation argument differs from its scalar type",
+                        ClauseTerm::Operand(_)
+                        | ClauseTerm::TypeParameter(_)
+                        | ClauseTerm::Proposition(_)
+                        | ClauseTerm::Integer(_) => {
+                            return Err(refuse_at(
+                                id,
+                                Unserved::Contract(
+                                    "callback result relation argument differs from its scalar type",
+                                ),
                             ));
                         }
                     };
@@ -1140,17 +1150,23 @@ impl Program<'_> {
                                 "callback result relation structural argument differs from its parameter type",
                             ));
                         }
-                        _ => {
-                            return Err(unavailable(
-                                "callback result relation structural argument has no place",
+                        ClauseTerm::Operand(_)
+                        | ClauseTerm::TypeParameter(_)
+                        | ClauseTerm::Constructed(..) => {
+                            return Err(refuse_at(
+                                id,
+                                Unserved::Contract(
+                                    "callback result relation structural argument has no place",
+                                ),
                             ));
                         }
                     };
                     structural_values.push(place.into());
                 }
                 ValueType::Rigid(_) => {
-                    return Err(unavailable(
-                        "callback result relation over rigid type parameter",
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract("callback result relation over rigid type parameter"),
                     ));
                 }
             }
@@ -1163,7 +1179,7 @@ impl Program<'_> {
             &scalar_values,
             &structural_values,
         )
-        .map_err(unavailable)?;
+        .map_err(|what| refuse_at(id, Unserved::Contract(what)))?;
         let mut substituted = Vec::with_capacity(mapped.len());
         for clause in mapped {
             substituted.push(crate::canonical::canonical_clause(clause, id)?);

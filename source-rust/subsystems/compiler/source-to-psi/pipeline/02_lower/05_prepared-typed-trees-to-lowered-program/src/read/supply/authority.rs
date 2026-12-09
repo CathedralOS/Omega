@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::read::refuse_at;
 /*
 What a declared domain on a value lets the machine being read do with that

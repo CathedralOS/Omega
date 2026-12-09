@@ -1,5 +1,6 @@
 //! Retained generic applications share one complete binder tuple, regardless
 //! of whether the declaration combines types, value consts or schema consts.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use crate::body::ValueType;
 use crate::publication::identity as foreign;
@@ -95,7 +96,6 @@ impl<'source> Program<'source> {
         application: crate::source_state::static_applications::StaticMachineApplicationHandle,
         authored: &[crate::source_state::expression::StaticMachineArgument],
     ) -> Checked<ApplicationBindings<'source>> {
-        let unavailable = |reason| crate::read::unavailable(id, reason);
         let typed = self.typed;
         let parameters = if let Some(machine) = typed.machine_by_symbol(target) {
             typed.machine_type_parameters(machine)
@@ -143,7 +143,8 @@ impl<'source> Program<'source> {
                 || source.conformance_selection.is_some()
                 || source.callable_contract_source.is_valid()
             {
-                return Err(unavailable(
+                return Err(crate::read::unavailable(
+                    id,
                     "generic application has another static feature",
                 ));
             }
@@ -268,7 +269,6 @@ impl<'source> Program<'source> {
         reference: Option<crate::source_state::types::TypeReferenceHandle>,
     ) -> Checked<ValueArgument> {
         let typed = self.typed;
-        let unavailable = |reason| crate::read::unavailable(id, reason);
         let carrier = self.value_type(id, type_reference)?;
         let Some(scalar_type) = carrier.scalar() else {
             if let Some(reference) = reference
@@ -310,7 +310,10 @@ impl<'source> Program<'source> {
                     .type_reference(reference)
                     .as_named_symbol()
                     .ok_or_else(|| {
-                        unavailable("structural static argument has no supplying formal")
+                        crate::read::unavailable(
+                            id,
+                            "structural static argument has no supplying formal",
+                        )
                     })?,
             };
             let supplied = typed
@@ -322,7 +325,11 @@ impl<'source> Program<'source> {
                     | crate::source_state::data::TypeParameterKind::Value { type_reference } => {
                         Some(type_reference)
                     }
-                    _ => None,
+                    crate::source_state::data::TypeParameterKind::Type
+                    | crate::source_state::data::TypeParameterKind::Implementation
+                    | crate::source_state::data::TypeParameterKind::Proof { .. }
+                    | crate::source_state::data::TypeParameterKind::Machine { .. }
+                    | crate::source_state::data::TypeParameterKind::Proposition { .. } => None,
                 })
                 .ok_or_else(|| {
                     foreign(
@@ -340,7 +347,8 @@ impl<'source> Program<'source> {
                 ));
             }
             if !crate::source_state::canonical_const_carrier_is_supported(typed, type_reference) {
-                return Err(unavailable(
+                return Err(crate::read::unavailable(
+                    id,
                     "structural static argument uses an unsupported const carrier",
                 ));
             }
@@ -373,7 +381,6 @@ impl<'source> Program<'source> {
         application: crate::source_state::static_applications::StaticMachineApplicationHandle,
         authored: &[crate::source_state::expression::StaticMachineArgument],
     ) -> Checked<ApplicationArguments<'source>> {
-        let unavailable = |reason| crate::read::unavailable(id, reason);
         let typed = self.typed;
         let prepared = self.application_bindings(id, caller, target, application, authored)?;
         let parameters = prepared.parameters;
@@ -546,7 +553,8 @@ impl<'source> Program<'source> {
                             typed, actual_ref, caller,
                         );
                         if scope.is_none() {
-                            return Err(unavailable(
+                            return Err(crate::read::unavailable(
+                                id,
                                 "record actual has no represented complete schema construction",
                             ));
                         }

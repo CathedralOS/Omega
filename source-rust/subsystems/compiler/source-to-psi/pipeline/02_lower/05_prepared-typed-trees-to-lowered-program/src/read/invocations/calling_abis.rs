@@ -1,5 +1,7 @@
 //! Reads declaration ABIs and selected calling-policy bodies alongside the
 //! product; targets evaluate those checked bodies later with their ABI layout.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::publication::identity as foreign;
 use crate::read::unavailable;
 
@@ -483,7 +485,14 @@ impl Program<'_> {
                         .map_err(|error| error.detail)?;
                     (carrier, access, referent)
                 }
-                _ => (
+                TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named { .. }
+                | TypeReferenceNode::Unit => (
                     reference,
                     StructuralAccess::Owned,
                     crate::body::BorrowedReferent::Value,

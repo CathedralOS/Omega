@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::read::refuse_at;
 /*
 A named domain's `requires` predicates, stated as ordinary contracts on the
@@ -245,11 +247,14 @@ impl<'t> Program<'t> {
         if nominal {
             // Match `ensures` subjects against the result or formal storage by
             // local identity before portable parameter positions are assigned.
-            let result_subject = match (&subject, scope.result) {
+            let result_subject = matches!(
+                (&subject, scope.result),
                 (
                     crate::body::RuntimeMembershipSubject::Scalar(ScalarTerm::Value { id, .. }),
                     ResultTerm::Named(result, ..),
-                ) => *id == result,
+                ) if *id == result
+            ) || matches!(
+                (&subject, scope.result),
                 (
                     crate::body::RuntimeMembershipSubject::Structural { root, .. }
                     | crate::body::RuntimeMembershipSubject::Scalar(
@@ -258,9 +263,8 @@ impl<'t> Program<'t> {
                         | ScalarTerm::IeeeFloatField { root, .. },
                     ),
                     ResultTerm::Structural(result, _),
-                ) => *root == result,
-                _ => false,
-            };
+                ) if *root == result
+            );
             let formal_subject = match &subject {
                 crate::body::RuntimeMembershipSubject::Scalar(ScalarTerm::Value {
                     id: value,
@@ -282,6 +286,9 @@ impl<'t> Program<'t> {
                         && crate::read::contracts::formal_place(id, scope.slots, index).ok()
                             == Some(*root)
                 }),
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Only scalar value and projected field/structural subjects can
+                // directly name a formal parameter slot.
                 _ => false,
             };
             if !result_subject && !formal_subject {
@@ -905,7 +912,27 @@ impl<'t> Program<'t> {
                     pending.push(binary.left);
                 }
                 ExpressionNode::Unary(unary) => pending.push(unary.operand),
-                _ => {}
+                ExpressionNode::Name(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::ZeroValue(_)
+                | ExpressionNode::MachineValue(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::SavedSubject(_) => {}
             }
         }
         SymbolHandle::invalid()

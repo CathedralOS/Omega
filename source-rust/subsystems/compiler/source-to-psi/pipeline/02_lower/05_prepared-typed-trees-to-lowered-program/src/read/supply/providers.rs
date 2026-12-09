@@ -1,5 +1,6 @@
 //! Discover only demanded or selected native promises, retaining their exact
 //! source owners. Binding intent is not a checked conformance or an invocation.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use crate::source_state::machine::Machine;
 use crate::source_state::signature::StateSignature;
@@ -335,11 +336,12 @@ impl Program<'_> {
             provider,
             package: typed.symbols.symbol_package_identity(machine.symbol),
             requirement_package: typed.symbols.symbol_package_identity(required.symbol),
-            target: match sealed_intrinsic {
-                Some(terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(_)) => {
-                    Some(FixedImageOperation::TARGET.to_owned())
-                }
-                _ => None,
+            target: if let Some(terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(_)) =
+                sealed_intrinsic
+            {
+                Some(FixedImageOperation::TARGET.to_owned())
+            } else {
+                None
             },
             binding,
             sealed_intrinsic,
@@ -423,7 +425,11 @@ fn has_native_provider_owner(typed: &crate::source_state::TypedTrees, machine: &
                 .sealed_declaration(machine.symbol, machine.name.as_str()),
             Some(SealedIntrinsic::FixedImageRealization(_) | SealedIntrinsic::WasmRealization(_))
         ),
-        _ => false,
+        MachineSupplyMode::CheckedBody
+        | MachineSupplyMode::Requirement
+        | MachineSupplyMode::TopLevelRequirement
+        | MachineSupplyMode::AdmissionClaim
+        | MachineSupplyMode::CompilerProvided => false,
     }
 }
 
@@ -479,6 +485,8 @@ fn native_binding(
             let _: WasmOperation = actual;
             terminal_psi::TerminalSealedNativeIntrinsic::Wasm(actual)
         }
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Only matched FixedImage or Wasm realization/requirement pairs carry a sealed native intrinsic.
         _ => {
             return Err(foreign(
                 context,

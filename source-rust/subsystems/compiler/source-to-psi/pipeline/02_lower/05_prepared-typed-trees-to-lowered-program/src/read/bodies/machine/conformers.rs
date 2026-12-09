@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::*;
 use crate::publication::identity as foreign;
 

@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::*;
 use crate::publication::identity as foreign;
 
@@ -244,7 +246,11 @@ impl<'t> Program<'t> {
                                 | crate::source_state::data::MachineParameterContract::Nominal { .. },
                         } => {}
                         crate::source_state::data::TypeParameterKind::Type => {}
-                        _ => {
+                        crate::source_state::data::TypeParameterKind::Machine {
+                            contract:
+                                crate::source_state::data::MachineParameterContract::RequirementIdentity,
+                        }
+                        | crate::source_state::data::TypeParameterKind::Proposition { .. } => {
                             return unserved_parameters(
                                 "parameter without a supported static contract",
                             );

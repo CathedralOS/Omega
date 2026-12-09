@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::members::{foreign, reject_unpositioned};
 use super::*;
 
@@ -157,7 +159,7 @@ pub(in crate::read) fn with_regions(
         ValueType::Record(record, qualification, _) => {
             ValueType::Record(record, qualification, regions)
         }
-        other => other,
+        other @ (ValueType::Scalar(..) | ValueType::Rigid(_)) => other,
     }
 }
 

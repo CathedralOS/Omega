@@ -1,5 +1,12 @@
 use super::*;
 
+fn unformed_template_type(entry: MachineId) -> terminal_check_tables::Refusal {
+    refuse_at(
+        entry,
+        Unserved::Type("type that cannot be formed under its declared generic binders"),
+    )
+}
+
 impl Program<'_> {
     /// Validates a generic data declaration's header and member types as
     /// written (for example `data Buffer<T, const Capacity: u64>`).
@@ -61,7 +68,9 @@ impl Program<'_> {
                                 .static_record_schema(type_reference, data.symbol)
                                 .is_some()))
                 }
-                _ => false,
+                TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Proposition { .. } => false,
             };
             if !served {
                 return Err(unserved(
@@ -290,7 +299,9 @@ impl Program<'_> {
                         ));
                     }
                 }
-                _ => {
+                TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Proposition { .. } => {
                     return Err(unserved(
                         "generic data cleanup selection with an unsupported parameter kind",
                     ));
@@ -678,7 +689,9 @@ impl Program<'_> {
                         ));
                     }
                 }
-                _ => {
+                TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Proposition { .. } => {
                     return Err(refuse_at(
                         machine,
                         Unserved::Type("static call with an unsupported parameter kind"),
@@ -849,12 +862,7 @@ impl Program<'_> {
         use crate::source_state::data::TypeParameterKind;
         use crate::source_state::types::{FixedArrayLength, TypeReferenceNode};
         let typed = self.typed;
-        let unserved = || {
-            refuse_at(
-                entry,
-                Unserved::Type("type that cannot be formed under its declared generic binders"),
-            )
-        };
+        let unserved = || unformed_template_type(entry);
         let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         // Guard against cyclic or deeply nested type graphs.
         if depth > 64 {
@@ -1265,12 +1273,7 @@ impl Program<'_> {
         use crate::source_state::data::TypeParameterKind;
         use crate::source_state::types::TypeReferenceNode;
         let typed = self.typed;
-        let unserved = || {
-            refuse_at(
-                entry,
-                Unserved::Type("type that cannot be formed under its declared generic binders"),
-            )
-        };
+        let unserved = || unformed_template_type(entry);
         let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         let (TypeParameterKind::Const { type_reference }
         | TypeParameterKind::Value { type_reference }) = *formal
@@ -1402,7 +1405,9 @@ impl Program<'_> {
                         scalar_type: self.scalar_type(diagnostic, type_reference)?,
                     });
                 }
-                _ => {
+                TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Proposition { .. } => {
                     return Err(refuse_at(
                         diagnostic,
                         Unserved::Type(
@@ -1475,7 +1480,10 @@ impl Program<'_> {
                             .static_record_schema(type_reference, alias.symbol)
                             .is_some())
                 }
-                _ => false,
+                TypeParameterKind::Value { .. }
+                | TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Proposition { .. } => false,
             };
             if !supported {
                 return Err(refuse_at(
@@ -1767,7 +1775,12 @@ fn served_trait_parameters(
                     }
                 }
             }
-            _ => return Err("trait with an unsupported static parameter"),
+            TypeParameterKind::Const { .. }
+            | TypeParameterKind::Value { .. }
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine {
+                contract: crate::source_state::data::MachineParameterContract::Nominal { .. },
+            } => return Err("trait with an unsupported static parameter"),
         }
     }
     if declared.conformance_bounds.len() != implementations {

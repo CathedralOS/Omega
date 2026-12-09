@@ -1,6 +1,8 @@
 //! The explicit type of Identity retains the same nested declarations that
 //! name resolution attached to the call. Its arguments select the carrier
 //! of both subjects, even when two record applications share their head.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::*;
 use crate::read::refuse_at;
 use crate::source_state::data::TypeParameterKind;
@@ -220,11 +222,12 @@ impl Program<'_> {
                 let authored = argument.type_reference;
                 let substitutions: Vec<_> = bindings
                     .iter()
-                    .filter_map(|binding| match binding.value {
-                        StaticMachineBindingValue::Type(reference) => {
+                    .filter_map(|binding| {
+                        if let StaticMachineBindingValue::Type(reference) = binding.value {
                             Some((binding.parameter, reference))
+                        } else {
+                            None
                         }
-                        _ => None,
                     })
                     .collect();
                 if !applied
@@ -260,7 +263,6 @@ impl Program<'_> {
         head: SourceSpan,
         mut selections: Vec<(SourceSpan, SymbolHandle)>,
     ) -> Checked<()> {
-        let unavailable = |reason| refuse_at(id, Unserved::Contract(reason));
         let typed = self.typed;
         selections.sort_unstable_by_key(|(source, _)| source.span.start);
         let mut selections = selections.into_iter();
@@ -290,7 +292,12 @@ impl Program<'_> {
                     }
                     let definition = typed
                         .unique_data_definition_by_symbol(*base_symbol)
-                        .ok_or_else(|| unavailable("Identity needs a nominal data application"))?;
+                        .ok_or_else(|| {
+                            refuse_at(
+                                id,
+                                Unserved::Contract("Identity needs a nominal data application"),
+                            )
+                        })?;
                     let parameters = typed.data_type_parameters(definition);
                     let arguments = typed
                         .type_reference_table
@@ -308,16 +315,26 @@ impl Program<'_> {
                         .iter()
                         .any(|parameter| parameter.kind != TypeParameterKind::Type)
                     {
-                        return Err(unavailable(
-                            "Identity needs the complete declared type argument tuple",
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Contract(
+                                "Identity needs the complete declared type argument tuple",
+                            ),
                         ));
                     }
                     pending.extend(arguments.iter().rev().copied());
                     *base_symbol
                 }
-                _ => {
-                    return Err(unavailable(
-                        "Identity has an unsupported nested type argument",
+                TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Unit => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract("Identity has an unsupported nested type argument"),
                     ));
                 }
             };

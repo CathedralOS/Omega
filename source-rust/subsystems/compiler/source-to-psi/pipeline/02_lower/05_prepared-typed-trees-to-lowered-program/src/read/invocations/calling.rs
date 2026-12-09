@@ -1,6 +1,7 @@
 //! Check inherited boundary contracts and prepare the selected calling policies.
 //! Policy bodies follow the ordinary machine and conformance readers. ABI storage
 //! is prepared by the common metadata-storage owner, independently of value use.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use std::sync::Arc;
 
@@ -387,7 +388,7 @@ impl Program<'_> {
                 {
                     None
                 }
-                _ => {
+                (None, None) | (Some(_), Some(_)) | (None, Some(_)) => {
                     return Err(crate::read::unavailable(
                         context,
                         "selected schema has no unique prepared Calling relationship",
@@ -542,7 +543,7 @@ impl Program<'_> {
                         .filter(|(_, row)| row.id == id);
                     let (row_index, row) = match (rows.next(), rows.next()) {
                         (Some(row), None) => row,
-                        _ => {
+                        (None, None) | (Some(_), Some(_)) | (None, Some(_)) => {
                             return Err(foreign(
                                 context,
                                 "Calling signature has no unique complete ABI key",
@@ -1536,13 +1537,14 @@ mod header_reading_tests {
                 let conjunction = typed
                     .expression_table
                     .iter_backing_expressions()
-                    .find_map(|(handle, node)| match node {
-                        ExpressionNode::Binary(binary)
-                            if binary.operator == BinaryOperator::And =>
+                    .find_map(|(handle, node)| {
+                        if let ExpressionNode::Binary(binary) = node
+                            && binary.operator == BinaryOperator::And
                         {
                             Some(handle)
+                        } else {
+                            None
                         }
-                        _ => None,
                     })
                     .unwrap();
                 let occurrence = typed

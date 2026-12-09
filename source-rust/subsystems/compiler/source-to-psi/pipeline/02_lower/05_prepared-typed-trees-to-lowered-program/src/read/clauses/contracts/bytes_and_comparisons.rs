@@ -206,7 +206,6 @@ impl Program<'_> {
         {
             return Ok(None);
         }
-        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
         let identity = |what: &'static str| crate::publication::identity(id, what);
         self.direct_selection(
             id,
@@ -273,7 +272,7 @@ impl Program<'_> {
         }
         terminal_semantics::numeric_primitives::comparison_predicate(meaning, left, right)
             .map(Some)
-            .map_err(unavailable)
+            .map_err(|what| refuse_at(id, Unserved::Contract(what)))
     }
 
     /// A clause's authored text, each formal left open by position, for
@@ -685,7 +684,6 @@ impl Program<'_> {
         expression: ExpressionHandle,
         divisors: &mut Vec<IntegerMathTerm>,
     ) -> Checked<RationalClauseTerm> {
-        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
         let table = &typed.expression_table;
         if self.wholly_anonymous(expression) {
@@ -711,7 +709,12 @@ impl Program<'_> {
                     admitted
                 },
             )
-            .ok_or_else(|| unavailable("anonymous rational without an exact meaning"))?;
+            .ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Contract("anonymous rational without an exact meaning"),
+                )
+            })?;
             if !operators.is_empty() {
                 let owner = self.machine_symbol(id)?;
                 self.complete_anonymous_operators(id, owner, &operators)?;
@@ -727,10 +730,16 @@ impl Program<'_> {
                     })
             };
             let numer = big_literal(evaluated.value.numerator()).ok_or_else(|| {
-                unavailable("rational numerator outside mathematical literal support")
+                refuse_at(
+                    id,
+                    Unserved::Contract("rational numerator outside mathematical literal support"),
+                )
             })?;
             let denom = big_literal(evaluated.value.denominator()).ok_or_else(|| {
-                unavailable("rational denominator outside mathematical literal support")
+                refuse_at(
+                    id,
+                    Unserved::Contract("rational denominator outside mathematical literal support"),
+                )
             })?;
             return Ok(RationalClauseTerm {
                 numer,

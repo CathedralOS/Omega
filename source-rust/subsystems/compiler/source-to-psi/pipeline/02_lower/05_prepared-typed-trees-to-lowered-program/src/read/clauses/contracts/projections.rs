@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::*;
 
 impl Program<'_> {
@@ -99,7 +101,9 @@ impl Program<'_> {
                         ResultTerm::Structural(root, value_type) => {
                             Some((root, Vec::new(), value_type))
                         }
-                        _ => None,
+                        ResultTerm::Named(..)
+                        | ResultTerm::Absent(_)
+                        | ResultTerm::Unsupported(_) => None,
                     });
                 }
                 if !path.symbol.is_valid() {
@@ -186,7 +190,7 @@ impl Program<'_> {
                 };
                 let regions = match subject.value_type {
                     ValueType::Record(_, _, regions) => regions,
-                    _ => crate::body::Regions::NONE,
+                    ValueType::Scalar(..) | ValueType::Rigid(_) => crate::body::Regions::NONE,
                 };
                 (
                     subject.root,
@@ -211,14 +215,13 @@ impl Program<'_> {
                 };
                 let regions = match receiver {
                     ValueType::Record(_, _, regions) => regions,
-                    _ => crate::body::Regions::NONE,
+                    ValueType::Scalar(..) | ValueType::Rigid(_) => crate::body::Regions::NONE,
                 };
                 let (record, regions) =
                     self.through_shared_referent(id, &mut base, record, regions)?;
                 (root, base, record, regions, member.selection.field_symbol())
             }
             ExpressionNode::Indexed(indexed) => {
-                let unavailable = |what| refuse_at(id, Unserved::Contract(what));
                 let Some((root, mut path, receiver)) =
                     self.read_projection(id, scope, indexed.collection, location_query)?
                 else {
@@ -237,7 +240,7 @@ impl Program<'_> {
                 };
                 let regions = match receiver {
                     ValueType::Record(_, _, regions) => regions,
-                    _ => crate::body::Regions::NONE,
+                    ValueType::Scalar(..) | ValueType::Rigid(_) => crate::body::Regions::NONE,
                 };
                 let (array, _) = self.through_shared_referent(id, &mut path, array, regions)?;
                 let (value_type, extent) = if self.is_readable_byte_view(id, array.record())? {
@@ -289,8 +292,9 @@ impl Program<'_> {
                         ScalarReadProjection::Index(Box::new(index))
                     }
                     (terminal_semantics::CollectionExtent::LiveLength { .. }, _) => {
-                        return Err(unavailable(
-                            "contract index needs the actual collection extent",
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Contract("contract index needs the actual collection extent"),
                         ));
                     }
                 };
@@ -317,12 +321,14 @@ impl Program<'_> {
                         ExpressionNode::Member(_) | ExpressionNode::Indexed(_)
                     ) =>
             {
-                let unavailable = |what| refuse_at(id, Unserved::Contract(what));
                 let Some((root, mut path, carrier)) =
                     self.read_projection(id, scope, unary.operand, location_query)?
                 else {
-                    return Err(unavailable(
-                        "dereference of other than a borrowed formal in a clause",
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract(
+                            "dereference of other than a borrowed formal in a clause",
+                        ),
                     ));
                 };
                 let ValueType::Record(carrier, _, regions) = carrier else {
@@ -332,43 +338,12 @@ impl Program<'_> {
                         "dereference of a value that is not a stored reference",
                     ));
                 };
-                let referent = match self.data_type(id, carrier)?.shape {
-                    StorageShape::Reference {
-                        referent,
-                        access: terminal_psi::StructuralAccess::SharedBorrow,
-                    } => referent,
-                    StorageShape::Reference {
-                        access: terminal_psi::StructuralAccess::WriteOnlyBorrow,
-                        ..
-                    } => {
-                        return Err(reject(
-                            id,
-                            origin(),
-                            "clause through a write-only stored reference",
-                        ));
-                    }
-                    StorageShape::Reference {
-                        access: terminal_psi::StructuralAccess::MutableBorrow,
-                        ..
-                    } => {
-                        return Err(unavailable("clause through an exclusive stored reference"));
-                    }
-                    StorageShape::Reference {
-                        access: terminal_psi::StructuralAccess::Owned,
-                        ..
-                    } => {
-                        return Err(foreign_identity(
-                            id,
-                            "stored reference carries owned access",
-                        ));
-                    }
-                    _ => {
-                        return Err(reject(
-                            id,
-                            origin(),
-                            "dereference of a value that is not a stored reference",
-                        ));
-                    }
+                let Some(referent) = self.stored_shared_referent(id, carrier, origin())? else {
+                    return Err(reject(
+                        id,
+                        origin(),
+                        "dereference of a value that is not a stored reference",
+                    ));
                 };
                 path.push(ScalarReadProjection::Referent);
                 let nested = self
@@ -500,45 +475,27 @@ impl Program<'_> {
     /// fact about it holds for as long as the reference does. Storage behind
     /// an exclusive reference can be written through it, so a clause there is
     /// refused by name. Anything that is not a reference is `record` itself.
-    pub(in crate::read) fn through_shared_referent(
-        &mut self,
+    /// Inspect a stored reference's access mode for a clause projection:
+    /// shared references yield their referent, write-only references are a
+    /// language violation, exclusive references remain an unsupported clause
+    /// capability, and owned access on a stored reference is a handoff defect.
+    fn stored_shared_referent(
+        &self,
         id: MachineId,
-        path: &mut Vec<ScalarReadProjection>,
-        record: crate::read::authority::Opened,
-        regions: crate::body::Regions,
-    ) -> Checked<(crate::read::authority::Opened, crate::body::Regions)> {
-        match self.data_type(id, record.record())?.shape {
+        carrier: semantic_vocabulary::StructuralTypeId,
+        origin: SourceOrigin,
+    ) -> Checked<Option<semantic_vocabulary::StructuralTypeId>> {
+        match self.data_type(id, carrier)?.shape {
             StorageShape::Reference {
                 referent,
                 access: terminal_psi::StructuralAccess::SharedBorrow,
-            } => {
-                path.push(ScalarReadProjection::Referent);
-                let nested = self
-                    .region_tuple(regions)
-                    .split_first()
-                    .map(|(_, nested)| nested.to_vec());
-                let inner_regions = nested
-                    .map(|nested| self.intern_regions(nested))
-                    .unwrap_or(crate::body::Regions::NONE);
-                let opened = self
-                    .opened(
-                        id,
-                        Some(ValueType::Record(
-                            referent,
-                            Qualification::NONE,
-                            inner_regions,
-                        )),
-                        Access::Read,
-                    )?
-                    .expect("ValueType::Record always opens when authorized");
-                Ok((opened, inner_regions))
-            }
+            } => Ok(Some(referent)),
             StorageShape::Reference {
                 access: terminal_psi::StructuralAccess::WriteOnlyBorrow,
                 ..
             } => Err(reject(
                 id,
-                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                origin,
                 "clause through a write-only stored reference",
             )),
             StorageShape::Reference {
@@ -555,8 +512,54 @@ impl Program<'_> {
                 id,
                 "stored reference carries owned access",
             )),
-            _ => Ok((record, regions)),
+            StorageShape::Opaque
+            | StorageShape::BorrowingOpaque { .. }
+            | StorageShape::TypeParameter(_)
+            | StorageShape::Record(_)
+            | StorageShape::Sum(_)
+            | StorageShape::ByteSequence(_)
+            | StorageShape::ElementView { .. }
+            | StorageShape::FixedArray { .. }
+            | StorageShape::AtomicCell(..)
+            | StorageShape::PrimitiveScalar { .. } => Ok(None),
         }
+    }
+
+    pub(in crate::read) fn through_shared_referent(
+        &mut self,
+        id: MachineId,
+        path: &mut Vec<ScalarReadProjection>,
+        record: crate::read::authority::Opened,
+        regions: crate::body::Regions,
+    ) -> Checked<(crate::read::authority::Opened, crate::body::Regions)> {
+        let Some(referent) = self.stored_shared_referent(
+            id,
+            record.record(),
+            SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+        )?
+        else {
+            return Ok((record, regions));
+        };
+        path.push(ScalarReadProjection::Referent);
+        let nested = self
+            .region_tuple(regions)
+            .split_first()
+            .map(|(_, nested)| nested.to_vec());
+        let inner_regions = nested
+            .map(|nested| self.intern_regions(nested))
+            .unwrap_or(crate::body::Regions::NONE);
+        let opened = self
+            .opened(
+                id,
+                Some(ValueType::Record(
+                    referent,
+                    Qualification::NONE,
+                    inner_regions,
+                )),
+                Access::Read,
+            )?
+            .expect("ValueType::Record always opens when authorized");
+        Ok((opened, inner_regions))
     }
 }
 
@@ -567,15 +570,14 @@ pub(in crate::read) fn stored_referent_read(
     table: &crate::source_state::expression::ExpressionTable,
     node: &ExpressionNode,
 ) -> bool {
-    match node {
-        ExpressionNode::Unary(unary) => {
-            unary.operator == UnaryOperator::Dereference
-                && matches!(
-                    table.expression(unary.operand),
-                    ExpressionNode::Member(_) | ExpressionNode::Indexed(_)
-                )
-        }
-        _ => true,
+    if let ExpressionNode::Unary(unary) = node {
+        unary.operator == UnaryOperator::Dereference
+            && matches!(
+                table.expression(unary.operand),
+                ExpressionNode::Member(_) | ExpressionNode::Indexed(_)
+            )
+    } else {
+        true
     }
 }
 

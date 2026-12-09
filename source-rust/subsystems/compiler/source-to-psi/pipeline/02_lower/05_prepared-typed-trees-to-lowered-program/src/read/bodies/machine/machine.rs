@@ -475,7 +475,7 @@ fn callback_result_relation_statement(
     if !signature.erased.is_empty() || signature.borrowed.iter().any(|b| b.access.is_exclusive()) {
         return Ok(None);
     }
-    let unavailable = |what| foreign(id, what);
+    let defect = |what| foreign(id, what);
     let mut values = Vec::new();
     let mut scalar_count = 0u64;
     let mut place_count = 0u64;
@@ -485,8 +485,7 @@ fn callback_result_relation_statement(
         let (carrier, operand) = match subject {
             ValueType::Scalar(scalar_type, _) => {
                 scalar_count += 1;
-                let value =
-                    ValueId::new(scalar_count).ok_or_else(|| unavailable("formal identity"))?;
+                let value = ValueId::new(scalar_count).ok_or_else(|| defect("formal identity"))?;
                 (
                     ClauseCarrier::Scalar(scalar_type),
                     ClauseOperand::Scalar(ScalarTerm::value(value, scalar_type)),
@@ -495,7 +494,7 @@ fn callback_result_relation_statement(
             ValueType::Record(record, ..) => {
                 place_count += 1;
                 let place = semantic_vocabulary::PlaceId::new(place_count)
-                    .ok_or_else(|| unavailable("formal place identity"))?;
+                    .ok_or_else(|| defect("formal place identity"))?;
                 (
                     ClauseCarrier::Structural(record),
                     ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
@@ -504,7 +503,7 @@ fn callback_result_relation_statement(
                     )),
                 )
             }
-            _ => return Ok(None),
+            ValueType::Rigid(_) => return Ok(None),
         };
         values.push(ClauseValue { carrier, operand });
     }
@@ -512,7 +511,7 @@ fn callback_result_relation_statement(
         let (carrier, operand) = match result {
             ValueType::Scalar(scalar_type, _) => {
                 let value =
-                    ValueId::new(scalar_count + 1).ok_or_else(|| unavailable("result identity"))?;
+                    ValueId::new(scalar_count + 1).ok_or_else(|| defect("result identity"))?;
                 (
                     ClauseCarrier::Scalar(scalar_type),
                     ClauseOperand::Scalar(ScalarTerm::value(value, scalar_type)),
@@ -520,7 +519,7 @@ fn callback_result_relation_statement(
             }
             ValueType::Record(record, ..) => {
                 let place = semantic_vocabulary::PlaceId::new(place_count + 1)
-                    .ok_or_else(|| unavailable("result place identity"))?;
+                    .ok_or_else(|| defect("result place identity"))?;
                 (
                     ClauseCarrier::Structural(record),
                     ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
@@ -535,7 +534,7 @@ fn callback_result_relation_statement(
     }
     let declaration = Program::callback_result_relation_declaration(parameter);
     let arg_count =
-        u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
+        u32::try_from(values.len()).map_err(|_| defect("clause term table overflow"))?;
     values.push(ClauseValue {
         carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
         operand: ClauseOperand::Application {

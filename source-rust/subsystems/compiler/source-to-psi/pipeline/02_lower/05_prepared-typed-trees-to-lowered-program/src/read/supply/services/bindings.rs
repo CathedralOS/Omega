@@ -1,4 +1,5 @@
 //! Service binding preparation, entry ceilings, application binders, and readiness publication.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use semantic_vocabulary::{MachineId, ServiceId, ServiceReachId, ServiceReachRowId};
 use terminal_check_tables::Checked;

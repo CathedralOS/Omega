@@ -1212,7 +1212,6 @@ impl Program<'_> {
         use crate::source_state::static_applications::StaticMachineBindingValue;
 
         let foreign = |reason| identity(id, reason);
-        let unavailable = |reason| refuse_at(id, Unserved::Contract(reason));
         let mut bound = Vec::new();
         let mut type_scope = Vec::new();
         let mut type_sources = Vec::new();
@@ -1270,9 +1269,16 @@ impl Program<'_> {
             let (is_value_param, type_reference) = match parameter.kind {
                 TypeParameterKind::Const { type_reference } => (false, type_reference),
                 TypeParameterKind::Value { type_reference } => (true, type_reference),
-                _ => {
-                    return Err(unavailable(
-                        "a clause helper requires a type or scalar static parameter",
+                TypeParameterKind::Type
+                | TypeParameterKind::Implementation
+                | TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Proposition { .. } => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract(
+                            "a clause helper requires a type or scalar static parameter",
+                        ),
                     ));
                 }
             };
