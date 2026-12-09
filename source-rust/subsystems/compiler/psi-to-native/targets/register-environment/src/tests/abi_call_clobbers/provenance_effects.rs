@@ -32,6 +32,7 @@ fn sibling_target(target: NativeTarget) -> NativeTarget {
                 NativeTarget::linux_arm64()
             }
         }
+        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
     }
 }
 
@@ -39,6 +40,7 @@ fn foreign_architecture_target(target: NativeTarget) -> NativeTarget {
     match target.architecture {
         Architecture::X86_64 => NativeTarget::linux_arm64(),
         Architecture::Aarch64 => NativeTarget::linux_x64(),
+        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
     }
 }
 

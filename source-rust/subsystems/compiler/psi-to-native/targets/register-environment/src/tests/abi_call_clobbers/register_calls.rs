@@ -23,6 +23,7 @@ fn every_register_call_arity_retains_exact_target_abi() {
             Architecture::Aarch64 => target_aarch64::aarch64_float_scalar_call_keys(
                 case.target == NativeTarget::macos_arm64(),
             ),
+            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
         };
         assert_eq!(floating_keys, expected_floating_keys);
         assert_eq!(keys.len(), case.arguments.len() + 1);
@@ -33,6 +34,7 @@ fn every_register_call_arity_retains_exact_target_abi() {
             let selected_uses: &[&str] = match case.target.architecture {
                 Architecture::X86_64 => &["rsp", "rip"],
                 Architecture::Aarch64 => &["sp", "pc"],
+                Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
             };
             assert_eq!(
                 row.implicit_uses,
@@ -64,6 +66,7 @@ fn every_register_call_arity_retains_exact_target_abi() {
         let float_name = match case.target.architecture {
             Architecture::X86_64 => "xmm0",
             Architecture::Aarch64 => "d0",
+            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
         };
         let expected_inputs = selected_keys
             .call_unit

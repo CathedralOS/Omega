@@ -206,6 +206,7 @@ fn floating_control_storage_binds_exact_architectural_state_on_every_target() {
         let (stack_name, controls_name, byte_count) = match case.target.architecture {
             Architecture::X86_64 => ("rsp", "mxcsr", 4),
             Architecture::Aarch64 => ("sp", "fpcr", 8),
+            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
         };
         let stack = model.view_named(stack_name).unwrap();
         let controls = model.view_named(controls_name).unwrap();
@@ -728,6 +729,7 @@ fn expected_size(
             | Load32 | Load64 => MachineSizeKnowledge::ExactBytes(4),
             other => panic!("{other:?} is not a selected memory rule"),
         },
+        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
     }
 }
 

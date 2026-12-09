@@ -71,6 +71,7 @@ fn append_encoded_call(
     let (call_start, call_size, mnemonic) = match target.architecture {
         Architecture::X86_64 => (call_field - 1, 5, "call"),
         Architecture::Aarch64 => (call_field, 4, "bl"),
+        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
     };
     for part in [&bytes[..call_start], &bytes[call_start + call_size..]]
         .iter()
@@ -315,6 +316,7 @@ fn returning_job_bridge_plans_and_encodes_on_all_six_hosted_targets() {
                 assert_eq!(&bytes[call_field..call_field + 4], &[0, 0, 0, 0]);
                 assert_eq!(bridge.frame_bytes() % 16, 8);
             }
+            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
         }
     }
 }

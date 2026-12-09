@@ -29,7 +29,9 @@ pub use vocabulary::{
     CallPlan, CallSignature, CallingPolicy, EntryControl, EntryStack, IndirectPointerLocation,
     MachineRegime, MachineRegister, MachineState, MachineStateSet, Preemption, RegisterSet,
     StatePlan, SystemVEightbyteClass, ValueClass, ValueLocation, ValuePlacement, ValueShape,
-    byte_size_at_offset_zero, encode_state_plan_identity, gpr_code,
+    adapter_register_view_name, byte_size_at_offset_zero, encode_state_plan_identity,
+    entry_bridge_scratch_candidates, gpr_code, indirect_result_return_register, is_vector_register,
+    link_register, machine_state_for_register, requires_distinct_address_scratch,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
