@@ -809,6 +809,19 @@ impl SelectedInstructionKind {
                 control_flow: false,
                 rematerialization: RematerializationClass::None,
             },
+            Self::MultiplyHighU64 => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: true,
+                pure_scalar_dce: true,
+                pure_packed_dce: false,
+                licm_hoistable: true,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: false,
+                rematerialization: RematerializationClass::None,
+            },
             Self::ExactDivideU64 { .. }
             | Self::ExactRemainderU64 { .. }
             | Self::WrappingRemainderI64 { .. }
@@ -1452,6 +1465,7 @@ impl SelectedInstructionKind {
             | Self::WrappingDivideI64 { .. }
             | Self::ExactDivideI64 { .. }
             | Self::ExactRemainderI64 { .. }
+            | Self::MultiplyHighU64
             | Self::SaturatingAdd { .. }
             | Self::SaturatingSubtract { .. }
             | Self::SaturatingDivide { .. }

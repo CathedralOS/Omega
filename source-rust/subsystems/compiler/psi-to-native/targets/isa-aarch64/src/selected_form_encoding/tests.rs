@@ -132,6 +132,7 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         (Kind::ExactSubtractI64Immediate { immediate: IntegerValue::Unsigned(16), obligation: ob(), accepted_fact: fact() }, Fam::ExactSubtractI64Immediate, &["x1", "x2"], &[0xd100_4022], false),
         (Kind::WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(55) }, Fam::WrappingSubtractI64Immediate, &["x1", "x2"], &[0xd100_dc22], false),
         (Kind::ExactDivideU64 { obligation: ob(), accepted_fact: fact() }, Fam::ExactDivideU64, &["x9", "x10", "x11"], &[0x9aca_092b], false),
+        (Kind::MultiplyHighU64, Fam::MultiplyHighU64, &["x9", "x10", "x11"], &[0x9bca_7d2b], false),
         (Kind::ExactDivideI64 { obligation: ob(), accepted_fact: fact() }, Fam::ExactDivideI64, &["x9", "x10", "x11"], &[0x9aca_0d2b], false),
         (Kind::ExactRemainderU64 { obligation: ob(), accepted_fact: fact() }, Fam::ExactRemainderU64, &["x9", "x10", "x11"], &[0x9aca_092b, 0x9b0a_a56b], false),
         (Kind::WrappingRemainderI64 { obligation: ob(), accepted_fact: fact() }, Fam::WrappingRemainderI64, &["x9", "x10", "x11"], &[0x9aca_0d2b, 0x9b0a_a56b], false),

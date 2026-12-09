@@ -9595,17 +9595,67 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
 
         let mut div10 = build_fn(false, 10);
         assert!(
-            !super::strength_reduce::strength_reduce_constant_multiplies(
+            super::strength_reduce::strength_reduce_constant_multiplies(
                 &mut div10, &env, &keys, gpr_class
             ),
-            "{target:?}: non-power-of-two u64 / 10 must stay untouched"
+            "{target:?}: non-power-of-two u64 / 10 must reduce via MultiplyHighU64"
         );
+        assert!(
+            div10.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.kind, SelectedInstructionKind::MultiplyHighU64)),
+            "{target:?}: u64 / 10 must emit MultiplyHighU64"
+        );
+        assert!(
+            !div10.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.kind, SelectedInstructionKind::ExactDivideU64 { .. })),
+            "{target:?}: u64 / 10 must remove ExactDivideU64"
+        );
+
         let mut rem10 = build_fn(true, 10);
         assert!(
-            !super::strength_reduce::strength_reduce_constant_multiplies(
+            super::strength_reduce::strength_reduce_constant_multiplies(
                 &mut rem10, &env, &keys, gpr_class
             ),
-            "{target:?}: non-power-of-two u64 % 10 must stay untouched"
+            "{target:?}: non-power-of-two u64 % 10 must reduce via MultiplyHighU64"
+        );
+        assert!(
+            rem10.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.kind, SelectedInstructionKind::MultiplyHighU64)),
+            "{target:?}: u64 % 10 must emit MultiplyHighU64"
+        );
+        assert_eq!(
+            rem10.blocks[0].instructions.last().unwrap().kind,
+            SelectedInstructionKind::WrappingSubtractI64,
+            "{target:?}: u64 % 10 must end with WrappingSubtractI64"
+        );
+
+        let mut div7 = build_fn(false, 7);
+        assert!(
+            super::strength_reduce::strength_reduce_constant_multiplies(
+                &mut div7, &env, &keys, gpr_class
+            ),
+            "{target:?}: add-indicator u64 / 7 must reduce via MultiplyHighU64"
+        );
+        assert!(
+            div7.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.kind, SelectedInstructionKind::WrappingAddI64)),
+            "{target:?}: add-indicator u64 / 7 must emit WrappingAddI64"
+        );
+
+        let mut div0 = build_fn(false, 0);
+        assert!(
+            !super::strength_reduce::strength_reduce_constant_multiplies(
+                &mut div0, &env, &keys, gpr_class
+            ),
+            "{target:?}: u64 / 0 must stay untouched"
         );
     }
 }

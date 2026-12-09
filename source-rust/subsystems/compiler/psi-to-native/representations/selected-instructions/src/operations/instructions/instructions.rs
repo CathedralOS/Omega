@@ -1023,6 +1023,7 @@ pub enum SelectedInstructionKind {
         obligation: ObligationId,
         accepted_fact: AcceptedObligationFactIdentity,
     },
+    MultiplyHighU64,
     SaturatingAdd {
         carrier: SaturatingCarrier,
     },
