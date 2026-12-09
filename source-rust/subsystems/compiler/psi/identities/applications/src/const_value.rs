@@ -93,8 +93,16 @@ impl FiniteScalarValue {
 }
 
 fn canonical_application_identity(value: &CanonicalConstValue) -> String {
-    use crate::type_identity::{encoding::compound, vocabulary::TypeForm};
-    compound(TypeForm::Named, [value.canonical_const_compound()])
+    use crate::type_identity::vocabulary::{Spelled, TypeForm};
+    let named_tag = TypeForm::Named.spelling();
+    let (type_escaped_len, encoding_escaped_len, compound_len) =
+        value.canonical_const_compound_lengths();
+    let mut output = String::with_capacity(named_tag.len() + compound_len + 2);
+    output.push_str(named_tag);
+    output.push('(');
+    value.push_canonical_const_compound(&mut output, type_escaped_len, encoding_escaped_len);
+    output.push(')');
+    output
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, record_storage::Record)]
@@ -194,27 +202,77 @@ impl CanonicalConstValue {
     /// Returns the index key: scalar keys directly, or the raw compound form
     /// for aggregates.
     pub fn index_identity(&self) -> Option<String> {
-        if !self.is_canonical_static_value() {
+        if self.type_name.is_empty() {
             return None;
         }
-        if let Some(identity) = self.scalar_index_identity() {
-            return Some(identity);
+        let decoded = self.decode_encoding()?;
+        if encoding::encode(&decoded).as_deref() != Some(self.encoding.as_str()) {
+            return None;
         }
-        Some(self.canonical_const_compound())
+        Some(match decoded {
+            DecodedCanonicalConstValue::Integer { value, .. } => {
+                use crate::type_identity::{encoding::atom, vocabulary::IndexForm};
+                atom(IndexForm::Integer, &value.to_string())
+            }
+            DecodedCanonicalConstValue::Boolean(value) => {
+                use crate::type_identity::{encoding::atom, vocabulary::IndexForm};
+                atom(IndexForm::Boolean, if value { "true" } else { "false" })
+            }
+            _ => self.canonical_const_compound(),
+        })
+    }
+
+    fn canonical_const_compound_lengths(&self) -> (usize, usize, usize) {
+        use crate::type_identity::{
+            encoding::escaped_len,
+            vocabulary::{IndexForm, Label, Spelled},
+        };
+        let type_escaped_len = escaped_len(&self.type_name);
+        let encoding_escaped_len = escaped_len(&self.encoding);
+        // `canonical-const(type(<t>),encoding(<e>))`
+        let total = IndexForm::CanonicalConst.spelling().len()
+            + Label::Type.spelling().len()
+            + Label::Encoding.spelling().len()
+            + type_escaped_len
+            + encoding_escaped_len
+            + 7;
+        (type_escaped_len, encoding_escaped_len, total)
+    }
+
+    fn push_canonical_const_compound(
+        &self,
+        output: &mut String,
+        type_escaped_len: usize,
+        encoding_escaped_len: usize,
+    ) {
+        use crate::type_identity::{
+            encoding::push_framed_atom_with_len,
+            vocabulary::{IndexForm, Label, Spelled},
+        };
+        output.push_str(IndexForm::CanonicalConst.spelling());
+        output.push('(');
+        push_framed_atom_with_len(
+            output,
+            Label::Type.spelling(),
+            &self.type_name,
+            type_escaped_len,
+        );
+        output.push(',');
+        push_framed_atom_with_len(
+            output,
+            Label::Encoding.spelling(),
+            &self.encoding,
+            encoding_escaped_len,
+        );
+        output.push(')');
     }
 
     fn canonical_const_compound(&self) -> String {
-        use crate::type_identity::{
-            encoding::{atom, compound},
-            vocabulary::{IndexForm, Label},
-        };
-        compound(
-            IndexForm::CanonicalConst,
-            [
-                atom(Label::Type, &self.type_name),
-                atom(Label::Encoding, &self.encoding),
-            ],
-        )
+        let (type_escaped_len, encoding_escaped_len, total) =
+            self.canonical_const_compound_lengths();
+        let mut output = String::with_capacity(total);
+        self.push_canonical_const_compound(&mut output, type_escaped_len, encoding_escaped_len);
+        output
     }
 
     pub fn scalar_index_identity(&self) -> Option<String> {
@@ -416,7 +474,7 @@ fn decode_node(
         while !rest.is_empty() {
             let child = take_canonical_piece(&mut rest)?;
             let value = decode_node(child, depth + 1, decoded_nodes, declaration)?;
-            values.try_reserve_exact(1).ok()?;
+            values.try_reserve(1).ok()?;
             values.push(value);
         }
         return Some(DecodedCanonicalConstValue::Array {
@@ -468,7 +526,7 @@ fn decode_fields(
         }
         let child = take_canonical_piece(rest)?;
         let value = decode_node(child, depth + 1, decoded_nodes, declaration)?;
-        fields.try_reserve_exact(1).ok()?;
+        fields.try_reserve(1).ok()?;
         fields.push((field_name.to_owned(), value));
     }
     Some(fields)
