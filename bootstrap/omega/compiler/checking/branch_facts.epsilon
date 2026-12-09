@@ -396,11 +396,11 @@ machine OmegaScalarCompiler::index_statement_match_edges(@mutable self, body: Om
 
 machine OmegaScalarCompiler::immutable_integer_cell(@mutable self, state: i32, root: i32, kind: i32) -> i32 {
     transition (omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0) {
-        true -> storage(self.parser.machine_states[self.local_state_row(state)])
+        true -> storage(self.state_first_parameter(state), self.state_parameter_count(state))
         _ -> return 0
     }
-    machine storage(body: OmegaMachineStateSyntax) {
-        transition (root >= body.first_parameter) && (root < body.first_parameter + body.parameter_count) {
+    machine storage(first: i32, count: i32) {
+        transition (root >= first) && (root < first + count) {
             true -> return (self.parameter_types[root] == kind) &&
                 (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)
             _ -> local()
@@ -414,8 +414,9 @@ machine OmegaScalarCompiler::immutable_integer_cell(@mutable self, state: i32, r
     }
 }
 
-// A fixed-offset integer field inside an immutable owned parameter or local
-// cannot be written by calls, so guards and bounds naming it stay valid across calls.
+// A fixed-offset integer field inside an immutable owned parameter/local or an
+// immutable shared record reference cannot be written by calls, so guards and
+// bounds naming it stay valid across calls.
 machine OmegaScalarCompiler::immutable_integer_place(@mutable self, state: i32, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Place -> place()
@@ -423,9 +424,24 @@ machine OmegaScalarCompiler::immutable_integer_place(@mutable self, state: i32, 
     }
     machine place() {
         let kind: i32 = self.place_types[expression];
-        transition (self.place_indirect[expression] == 0) &&
-            ((omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0)) {
-            true -> shape(self.place_roots[expression], kind)
+        transition (omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0) {
+            true -> indirection(self.place_roots[expression], kind)
+            _ -> return 0
+        }
+    }
+    machine indirection(root: i32, kind: i32) {
+        transition self.place_indirect[expression] {
+            0 -> shape(root, kind)
+            1 -> shared_field(root)
+            _ -> return 0
+        }
+    }
+    machine shared_field(root: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (self.place_fields[expression] >= 0) && (self.place_offsets[expression] >= 0) &&
+            (root >= first) && (root < first + self.state_parameter_count(state)) {
+            true -> return (self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096) &&
+                (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)
             _ -> return 0
         }
     }
@@ -437,12 +453,12 @@ machine OmegaScalarCompiler::immutable_integer_place(@mutable self, state: i32, 
     }
     machine field(root: i32) {
         transition (self.place_fields[expression] >= 0) && (self.place_offsets[expression] >= 0) {
-            true -> storage(root, self.parser.machine_states[self.local_state_row(state)])
+            true -> storage(root, self.state_first_parameter(state), self.state_parameter_count(state))
             _ -> return 0
         }
     }
-    machine storage(root: i32, body: OmegaMachineStateSyntax) {
-        transition (root >= body.first_parameter) && (root < body.first_parameter + body.parameter_count) {
+    machine storage(root: i32, first: i32, count: i32) {
+        transition (root >= first) && (root < first + count) {
             true -> return (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
                 (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)
             _ -> local(root)

@@ -256,7 +256,8 @@ machine OmegaScalarCompiler::slice_length_operand(@mutable self, expression: i32
     }
 }
 
-machine OmegaScalarCompiler::slice_term_proves_index(@mutable self, source: @[u8], state: i32, before: i32, slot: i32, expression: i32) -> i32 {
+machine OmegaScalarCompiler::slice_term_proves_index(@mutable self, source: @[u8], state: i32, before: i32,
+    slot: i32, expression: i32, strict: i32) -> i32 {
     transition self.preserve_entry_place(state, before, slot, 8) { 1 -> subject(self.extent_index_value(expression, 64)) _ -> return 0 }
     machine subject(value: i32) {
         transition value >= 0 { true -> matched(value) _ -> return 0 }
@@ -269,7 +270,7 @@ machine OmegaScalarCompiler::slice_term_proves_index(@mutable self, source: @[u8
     }
     machine add(value: i32, sum: OmegaBinaryExpressionSyntax) {
         transition self.slice_sum_order(source, state, before, slot, self.sum_operand(state, sum.left),
-            self.sum_operand(state, sum.right), 64, 1) {
+            self.sum_operand(state, sum.right), 64, strict) {
             1 -> return 1
             _ -> next(value, 0)
         }
@@ -287,19 +288,22 @@ machine OmegaScalarCompiler::slice_term_proves_index(@mutable self, source: @[u8
         }
     }
     machine compare(value: i32, index: i32, descriptor: i32, term: i32, order: OmegaSumRelation) {
-        transition (slot == descriptor) && (((omega_sum_entails(order, OmegaSumRelation::Strict) == 1) &&
+        let exact_ok: i32 = ((strict == 0) && (omega_sum_entails(order, OmegaSumRelation::AtMost) == 1)) ||
+            (omega_sum_entails(order, OmegaSumRelation::Strict) == 1);
+        transition (slot == descriptor) && (((exact_ok == 1) &&
             (self.match_equation_term(state, term, OmegaEquationValue::Checked(value), OmegaEquationBindings::Current) == 1)) ||
-            (self.offset_index_fits(state, before, value, term, order) == 1)) {
+            (self.offset_index_fits(state, before, value, term, order, strict) == 1)) {
             true -> return 1
             _ -> next(value, index + 1)
         }
     }
 }
 
-// An extent on base + limit admits base + offset when the latter is strictly
-// below the slice length. Both sides use the original value of the same base.
+// An extent on base + limit admits base + offset when the latter stays within
+// the slice length (strictly below when strict == 1, at most when strict == 0).
+// Both sides use the original value of the same base.
 machine OmegaScalarCompiler::offset_index_fits(@mutable self, state: i32, before: i32, value: i32,
-    term: i32, order: OmegaSumRelation) -> i32 {
+    term: i32, order: OmegaSumRelation, strict: i32) -> i32 {
     transition self.equation_terms[term] {
         OmegaEquationTerm::Addition{left, right} -> operands(left, right)
         _ -> return 0
@@ -341,7 +345,7 @@ machine OmegaScalarCompiler::offset_index_fits(@mutable self, state: i32, before
     }
     machine compare(base: i32, slot: i32, limit: i32, amount: i32) {
         return (base == slot) && ((amount < limit) ||
-            ((amount == limit) && (omega_sum_entails(order, OmegaSumRelation::Strict) == 1)));
+            ((amount == limit) && ((strict == 0) || (omega_sum_entails(order, OmegaSumRelation::Strict) == 1))));
     }
 }
 

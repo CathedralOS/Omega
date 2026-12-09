@@ -1,5 +1,24 @@
 // Entry predicates describe what a caller supplies. Exit predicates must be
-// proved about the checked return value before this body can be emitted.
+// proved about the checked return value or parameter fields before this body
+// can be emitted.
+machine OmegaScalarCompiler::check_transfer_exit_contract(@mutable self, state_index: i32) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+    transition true { true -> next(body.first_requirement, body.first_requirement + body.requirement_count) }
+    machine next(index: i32, end: i32) {
+        transition index < end {
+            true -> check(index, end, self.parser.requirements[index])
+            _ -> return 1
+        }
+    }
+    machine check(index: i32, end: i32, row: OmegaRequirementSyntax) {
+        transition row.direction {
+            OmegaPredicateDirection::Exit -> refuse(row.start)
+            _ -> next(index + 1, end)
+        }
+    }
+    machine refuse(start: i32) { self.record_incomplete(4, start); return 0; }
+}
+
 machine OmegaScalarCompiler::check_result_contract(
     @mutable self, source: @[u8], state_index: i32, result_expression: i32, statement_offset: i32
 ) -> i32 {
@@ -19,13 +38,6 @@ machine OmegaScalarCompiler::check_result_contract(
     }
     machine discharge(index: i32, end: i32, before: i32, row: OmegaRequirementSyntax) {
         self.diagnostic_offset = row.start;
-        transition result_expression >= 0 {
-            true -> checked_result(index, end, before, row)
-            _ -> missing_result()
-        }
-    }
-    machine missing_result() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
-    machine checked_result(index: i32, end: i32, before: i32, row: OmegaRequirementSyntax) {
         transition self.prove_result_predicate(source, state_index, before, result_expression, row.expression) {
             1 -> next(index + 1, end, before)
             _ -> return 0
@@ -44,55 +56,107 @@ machine OmegaScalarCompiler::prove_result_predicate(
     machine operator(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::And -> conjunction(row)
-            _ -> result_place(row)
+            _ -> subject_kind(row)
         }
     }
     machine conjunction(row: OmegaBinaryExpressionSyntax) {
         return (self.prove_result_predicate(source, state_index, before, result_expression, row.left) == 1) &&
             (self.prove_result_predicate(source, state_index, before, result_expression, row.right) == 1);
     }
-    machine result_place(row: OmegaBinaryExpressionSyntax) {
+    machine subject_kind(row: OmegaBinaryExpressionSyntax) {
         transition self.is_result_binding(source, row.left) {
-            1 -> bound(row, self.parser.expressions[row.right], self.state_types[state_index])
+            1 -> require_result(row)
+            _ -> place_exit(row)
+        }
+    }
+    machine require_result(row: OmegaBinaryExpressionSyntax) {
+        transition result_expression >= 0 {
+            true -> bound(row, self.parser.expressions[row.right], self.state_types[state_index], 1, -1, 0, 0, -1)
             _ -> unsupported()
         }
     }
-    machine bound(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32) {
+    // Parameter/field exit predicates require either a Unit exit or a pure
+    // terminal result so nothing can mutate the place after `before`.
+    machine place_exit(row: OmegaBinaryExpressionSyntax) {
+        transition (result_expression < 0) || (self.pure_value(result_expression) == 1) {
+            true -> place_path(row, self.parser.expressions[row.left])
+            _ -> unsupported()
+        }
+    }
+    machine place_path(row: OmegaBinaryExpressionSyntax, left: OmegaExpressionSyntax) {
+        transition left.kind {
+            OmegaExpressionKind::Path -> check_exit_place(row)
+            _ -> unsupported()
+        }
+    }
+    machine check_exit_place(row: OmegaBinaryExpressionSyntax) {
+        transition self.check_place(source, state_index, before, row.left, 0) {
+            1 -> place_param(row, self.place_roots[row.left], self.place_offsets[row.left],
+                self.place_extent[row.left], self.place_fields[row.left], self.place_types[row.left])
+            _ -> return 0
+        }
+    }
+    machine place_param(row: OmegaBinaryExpressionSyntax, root: i32, off: i32, ext: i32, field: i32, kind: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (root >= first) && (root < first + self.state_parameter_count(state_index)) &&
+            (off >= 0) && (ext == self.type_size(source, kind)) {
+            true -> bound(row, self.parser.expressions[row.right], kind, 0, root, off, ext, field)
+            _ -> unsupported()
+        }
+    }
+    machine bound(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32,
+        is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
         transition (kind == 8) || (kind == 32) || (kind == 64) {
-            true -> literal(row, right, kind)
+            true -> literal(row, right, kind, is_result, root, off, ext, field)
             _ -> unsupported()
         }
     }
-    machine literal(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32) {
+    machine literal(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32,
+        is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
         transition right.kind {
-            OmegaExpressionKind::Integer -> scan(row, right, kind)
+            OmegaExpressionKind::Integer -> scan(row, right, kind, is_result, root, off, ext, field)
             _ -> unsupported()
         }
     }
-    machine scan(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32) {
+    machine scan(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32,
+        is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
         self.scan_integer(source, right, kind);
         transition (self.literal_status == 1) && (self.literal_value >= 0) {
-            true -> interval(row.operator, self.literal_value)
+            true -> interval(row.operator, self.literal_value, kind, is_result, root, off, ext, field)
             _ -> unsupported()
         }
     }
-    machine interval(op: OmegaBinaryOperatorKind, value: i32) {
+    machine interval(op: OmegaBinaryOperatorKind, value: i32, kind: i32,
+        is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
         transition op {
-            OmegaBinaryOperatorKind::LessEqual -> prove(0, value)
-            OmegaBinaryOperatorKind::GreaterEqual -> prove(value, -1)
-            OmegaBinaryOperatorKind::Equal -> prove(value, value)
-            OmegaBinaryOperatorKind::Less -> below(value)
-            OmegaBinaryOperatorKind::Greater -> above(value)
+            OmegaBinaryOperatorKind::LessEqual -> dispatch_prove(0, value, kind, is_result, root, off, ext, field)
+            OmegaBinaryOperatorKind::GreaterEqual -> dispatch_prove(value, -1, kind, is_result, root, off, ext, field)
+            OmegaBinaryOperatorKind::Equal -> dispatch_prove(value, value, kind, is_result, root, off, ext, field)
+            OmegaBinaryOperatorKind::Less -> below(value, kind, is_result, root, off, ext, field)
+            OmegaBinaryOperatorKind::Greater -> above(value, kind, is_result, root, off, ext, field)
             _ -> unsupported()
         }
     }
-    machine below(value: i32) {
-        transition value > 0 { true -> prove(0, value - 1) _ -> contradicted() }
+    machine below(value: i32, kind: i32, is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
+        transition value > 0 {
+            true -> dispatch_prove(0, value - 1, kind, is_result, root, off, ext, field)
+            _ -> contradicted()
+        }
     }
-    machine above(value: i32) {
-        transition value < 2147483647 { true -> prove(value + 1, -1) _ -> unsupported() }
+    machine above(value: i32, kind: i32, is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
+        transition value < 2147483647 {
+            true -> dispatch_prove(value + 1, -1, kind, is_result, root, off, ext, field)
+            _ -> unsupported()
+        }
     }
-    machine prove(minimum: i32, maximum: i32) {
+    machine dispatch_prove(minimum: i32, maximum: i32, kind: i32,
+        is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
+        transition is_result {
+            1 -> prove_result(minimum, maximum)
+            _ -> return self.prove_exit_place_bound(source, state_index, before, root, off, ext, field, kind, minimum, maximum)
+        }
+    }
+    machine prove_result(minimum: i32, maximum: i32) {
         transition self.prove_bound(source, state_index, before, result_expression, minimum, maximum, -1, 0) {
             1 -> return 1
             _ -> missing_proof()
@@ -106,6 +170,84 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine literal_counterexample() {
         transition self.value_payloads[result_expression] >= 0 { true -> contradicted() _ -> unsupported() }
+    }
+    machine contradicted() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+}
+
+// Prove an exit bound on a parameter or field by walking straight-line
+// statements backward from `before` until an exact dominating assignment or
+// state entry, ensuring no subsequent call effect overlaps the place.
+machine OmegaScalarCompiler::prove_exit_place_bound(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    root: i32, off: i32, ext: i32, field: i32, kind: i32, minimum: i32, maximum: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+    transition true { true -> step(body.first_statement, before - 1) }
+    machine step(first_stmt: i32, cursor: i32) {
+        transition cursor >= 0 {
+            true -> inspect(first_stmt, cursor, self.parser.statements[first_stmt + cursor])
+            _ -> from_entry()
+        }
+    }
+    machine inspect(first_stmt: i32, cursor: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::Assignment -> assignment(first_stmt, cursor, self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::LocalData -> step(first_stmt, cursor - 1)
+            OmegaStatementKind::Call -> step(first_stmt, cursor - 1)
+            OmegaStatementKind::Discard -> step(first_stmt, cursor - 1)
+            OmegaStatementKind::Assembly -> assembly_target(first_stmt, cursor, self.parser.expressions[row.item_index].payload2)
+            _ -> unsupported()
+        }
+    }
+    machine assembly_target(first_stmt: i32, cursor: i32, target: i32) {
+        transition (self.place_roots[target] != root) ||
+            (self.place_offsets[target] + self.place_extent[target] <= off) ||
+            (off + ext <= self.place_offsets[target]) {
+            true -> step(first_stmt, cursor - 1)
+            _ -> unsupported()
+        }
+    }
+    machine assignment(first_stmt: i32, cursor: i32, row: OmegaAssignmentStatementSyntax) {
+        let target: i32 = row.target;
+        transition (self.place_roots[target] != root) ||
+            (self.place_offsets[target] + self.place_extent[target] <= off) ||
+            (off + ext <= self.place_offsets[target]) {
+            true -> step(first_stmt, cursor - 1)
+            _ -> match_assignment(cursor, target, row.value)
+        }
+    }
+    machine match_assignment(cursor: i32, target: i32, value: i32) {
+        transition (self.place_roots[target] == root) && (self.place_offsets[target] == off) &&
+            (self.place_extent[target] == ext) && (self.place_types[target] == kind) &&
+            (self.call_effects.preserves_since(state_index, cursor + 1, before - 1, root, off) == 1) {
+            true -> prove_rhs(cursor, value)
+            _ -> unsupported()
+        }
+    }
+    machine prove_rhs(cursor: i32, value: i32) {
+        transition self.prove_bound(source, state_index, cursor, value, minimum, maximum,
+            self.value_guard.condition, self.value_guard.truth) {
+            1 -> return 1
+            _ -> rhs_counterexample(value)
+        }
+    }
+    machine rhs_counterexample(value: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Literal -> literal_fail(value)
+            _ -> unsupported()
+        }
+    }
+    machine literal_fail(value: i32) {
+        transition self.value_payloads[value] >= 0 { true -> contradicted() _ -> unsupported() }
+    }
+    machine from_entry() {
+        transition (self.call_effects.preserves_since(state_index, 0, before - 1, root, off) == 1) &&
+            (self.prove_place_bound(source, state_index, before, root, off, field, kind,
+                minimum, maximum, self.value_guard.condition, self.value_guard.truth) == 1) {
+            1 -> return 1
+            _ -> unsupported()
+        }
     }
     machine contradicted() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }

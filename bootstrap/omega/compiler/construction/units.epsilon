@@ -1078,6 +1078,8 @@ machine OmegaScalarCompiler::prepare_nested_parameters(@mutable self, source: @[
     }
     machine assign(slot: i32, limit: i32, kind: i32) {
         self.parameter_types[slot] = kind;
+        self.param_write_start[slot] = -2;
+        self.param_write_end[slot] = 0;
         transition self.require_cell(source, self.construction.parameter_states[slot], slot, kind) {
             1 -> slots(slot + 1, limit)
             _ -> return 0
