@@ -14,17 +14,22 @@ use super::{same_source_identity, verify_selected_live_source_unchanged};
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::tree::StorageCustodyKind;
 use crate::source_acquisition::error::local_snapshot_invalid;
-use crate::source_acquisition::limits::{LOCAL_SNAPSHOT_METADATA, LOCAL_SNAPSHOT_SOURCE, LocalSourceLimits};
+use crate::source_acquisition::limits::{
+    LOCAL_SNAPSHOT_METADATA, LOCAL_SNAPSHOT_SOURCE, LocalSourceLimits,
+};
 use crate::source_acquisition::snapshot::construction::{
     create_snapshot_symlink_from_open_root, open_or_create_snapshot_directory,
     write_snapshot_file_from_open_root,
 };
-use crate::source_acquisition::snapshot::metadata::{local_snapshot_metadata, verify_local_snapshot};
+use crate::source_acquisition::snapshot::metadata::{
+    local_snapshot_metadata, verify_local_snapshot,
+};
 use crate::source_acquisition::snapshot::permissions::make_open_snapshot_read_only;
 use crate::source_acquisition::snapshot::publication::PendingMaterializedSnapshot;
-use crate::source_acquisition::tree::capture::{CapturedLocalEntryKind, CapturedLocalTree, capture_exact_materialized};
+use crate::source_acquisition::tree::capture::{
+    CapturedLocalEntryKind, CapturedLocalTree, capture_exact_materialized,
+};
 use crate::source_acquisition::tree::filesystem::IoResultAt;
-use cap_fs_ext::DirExt;
 use std::path::Path;
 
 #[cfg(test)]
@@ -52,7 +57,7 @@ pub(super) fn materialize_local_snapshot(
 
 pub(super) fn materialize_local_snapshot_from_open_parent(
     snapshots: &Path,
-    retained_snapshots: &cap_std::fs::Dir,
+    retained_snapshots: &platform_custody::capability::fs::Dir,
     publication: &Path,
     captured: &CapturedLocalTree,
     expected_live: &ResolvedLocalSource,

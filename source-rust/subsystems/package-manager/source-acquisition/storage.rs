@@ -7,7 +7,7 @@ use super::custody::tree::{StorageCustodyKind, verify_retained_cache_custody_roo
 use crate::source_acquisition::tree::filesystem::{
     IoResultAt, io_error, open_absolute_directory_nofollow,
 };
-use cap_std::fs::Dir as CapabilityDirectory;
+use platform_custody::capability::fs::Dir as CapabilityDirectory;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 

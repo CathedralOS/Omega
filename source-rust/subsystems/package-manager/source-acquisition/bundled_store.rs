@@ -12,7 +12,9 @@ use super::custody::tree::{StorageCustodyKind, verify_retained_cache_custody_roo
 use super::limits::STAGING_SEQUENCE;
 use super::storage::current_user_cache_base;
 use super::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
-use cap_std::fs::{Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions};
+use platform_custody::capability::fs::{
+    Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions,
+};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -265,7 +267,6 @@ impl PrivateArtifactStoreRoot {
         options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use cap_std::fs::OpenOptionsExt;
             options.mode(0o600);
         }
         let mut staged = self.dir.open_with(&stage_name, &options).at(&stage_path)?;
@@ -297,7 +298,8 @@ impl PrivateArtifactStoreRoot {
         let Ok(entries) = self.dir.entries() else {
             return 0;
         };
-        let mut candidates: Vec<(cap_std::time::SystemTime, String, u64)> = Vec::new();
+        let mut candidates: Vec<(platform_custody::capability::time::SystemTime, String, u64)> =
+            Vec::new();
         let mut total_bytes = 0_u64;
         for entry in entries {
             let Ok(entry) = entry else {

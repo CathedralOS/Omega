@@ -50,8 +50,8 @@ pub(crate) enum SourceTreePolicy {
 impl SourceTreePolicy {
     pub(super) fn verify_entry(
         self,
-        opening: &cap_std::fs::Metadata,
-        closing: &cap_std::fs::Metadata,
+        opening: &platform_custody::capability::fs::Metadata,
+        closing: &platform_custody::capability::fs::Metadata,
         path: &std::path::Path,
     ) -> Result<(), crate::source_acquisition::SourceResolveError> {
         // Local directory timestamps and length can change when an excluded
@@ -59,7 +59,9 @@ impl SourceTreePolicy {
         if self == Self::LocalPackage && opening.is_dir() {
             crate::source_acquisition::tree::filesystem::require_same_entry(opening, closing, path)
         } else {
-            crate::source_acquisition::tree::filesystem::require_unchanged_entry(opening, closing, path)
+            crate::source_acquisition::tree::filesystem::require_unchanged_entry(
+                opening, closing, path,
+            )
         }
     }
 }

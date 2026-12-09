@@ -10,9 +10,9 @@ use crate::source_acquisition::tree::capture::*;
 #[cfg(unix)]
 use crate::source_acquisition::tree::filesystem::*;
 #[cfg(unix)]
-use cap_std::ambient_authority;
+use platform_custody::capability::ambient_authority;
 #[cfg(unix)]
-use cap_std::fs::Dir as CapabilityDirectory;
+use platform_custody::capability::fs::Dir as CapabilityDirectory;
 #[cfg(unix)]
 use std::ffi::OsStr;
 #[cfg(unix)]

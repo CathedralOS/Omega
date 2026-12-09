@@ -33,8 +33,6 @@ source-syntax = { path = "../compiler/source-to-psi/source-syntax" }
 syntax-trees = { path = "../compiler/source-to-psi/representations/syntax-trees" }
 terminal-psi = { path = "../compiler/psi" }
 tokens = { path = "../compiler/source-to-psi/representations/tokens" }
-cap-std = "4.0.3"
-cap-fs-ext = "4.0.3"
 
 
 [[test]]

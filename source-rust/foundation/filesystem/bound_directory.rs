@@ -1,7 +1,7 @@
 //! File operations rooted at a directory handle issued by the caller.
 
-use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
-use cap_std::fs::{Dir, OpenOptions};
+use crate::capability::ambient_authority;
+use crate::capability::fs::{Dir, File as CapabilityFile, FollowSymlinks, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,10 +23,7 @@ impl BoundDirectory {
     pub fn bind(root: &Path) -> io::Result<Self> {
         let host_root = std::fs::canonicalize(root)?;
         Ok(Self {
-            dir: Arc::new(Dir::open_ambient_dir(
-                &host_root,
-                cap_std::ambient_authority(),
-            )?),
+            dir: Arc::new(Dir::open_ambient_dir(&host_root, ambient_authority())?),
             host_root: Arc::new(host_root),
         })
     }
@@ -218,7 +215,7 @@ impl BoundDirectory {
             .follow(FollowSymlinks::No);
         directory
             .open_with(name, &options)
-            .map(cap_std::fs::File::into_std)
+            .map(CapabilityFile::into_std)
     }
 }
 

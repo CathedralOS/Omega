@@ -36,6 +36,8 @@ Submodules:
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod bound_directory;
+#[path = "capability/mod.rs"]
+pub mod capability;
 pub mod directory_mappings;
 pub mod file_publication;
 pub mod lock_file;

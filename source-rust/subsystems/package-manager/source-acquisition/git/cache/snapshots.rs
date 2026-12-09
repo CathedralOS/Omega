@@ -4,7 +4,9 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use cap_std::fs::{Dir as CapabilityDirectory, Metadata as CapabilityMetadata};
+use platform_custody::capability::fs::{
+    Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
+};
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::publication::direct_cache_child_name;

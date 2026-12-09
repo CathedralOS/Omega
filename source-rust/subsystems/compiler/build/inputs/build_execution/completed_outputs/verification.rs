@@ -7,8 +7,8 @@
 
 use crate::build_execution::message;
 use build_consent::build_output::{BuildStagedOutputEntryKind, BuildStagedOutputTree};
-use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
-use cap_std::fs::{
+use platform_custody::capability::fs::FollowSymlinks;
+use platform_custody::capability::fs::{
     Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
     OpenOptions as CapabilityOpenOptions,
 };
@@ -32,9 +32,11 @@ pub(super) fn verify_existing_set(
     manifest: &[u8],
 ) -> Result<(), String> {
     let check = || -> Result<(), String> {
-        let build =
-            CapabilityDirectory::open_ambient_dir(build_directory, cap_std::ambient_authority())
-                .map_err(|error| error.to_string())?;
+        let build = CapabilityDirectory::open_ambient_dir(
+            build_directory,
+            platform_custody::capability::ambient_authority(),
+        )
+        .map_err(|error| error.to_string())?;
         let sets = message(build.open_dir_nofollow("completed"))?;
         let sets_metadata = sets.dir_metadata().map_err(|error| error.to_string())?;
         let directory = message(sets.open_dir_nofollow(name))?;
@@ -178,12 +180,9 @@ fn verify_file(
 
 fn require_same(initial: &CapabilityMetadata, observed: &CapabilityMetadata) -> Result<(), String> {
     #[cfg(not(windows))]
-    let identity_matches = cap_fs_ext::MetadataExt::dev(initial)
-        == cap_fs_ext::MetadataExt::dev(observed)
-        && cap_fs_ext::MetadataExt::ino(initial) == cap_fs_ext::MetadataExt::ino(observed);
+    let identity_matches = initial.dev() == observed.dev() && initial.ino() == observed.ino();
     #[cfg(windows)]
     let identity_matches = {
-        use cap_primitives::fs::_WindowsByHandle;
         let (Some(left_volume), Some(left_index), Some(right_volume), Some(right_index)) = (
             initial.volume_serial_number(),
             initial.file_index(),
@@ -195,10 +194,8 @@ fn require_same(initial: &CapabilityMetadata, observed: &CapabilityMetadata) -> 
         left_volume == right_volume && left_index == right_index
     };
     #[cfg(unix)]
-    let change_time_matches = {
-        use cap_fs_ext::OsMetadataExt;
-        initial.ctime() == observed.ctime() && initial.ctime_nsec() == observed.ctime_nsec()
-    };
+    let change_time_matches =
+        { initial.ctime() == observed.ctime() && initial.ctime_nsec() == observed.ctime_nsec() };
     #[cfg(not(unix))]
     let change_time_matches = true;
     if !identity_matches
@@ -216,7 +213,6 @@ fn require_same(initial: &CapabilityMetadata, observed: &CapabilityMetadata) -> 
 
 #[cfg(unix)]
 fn is_executable(metadata: &CapabilityMetadata) -> bool {
-    use cap_fs_ext::OsMetadataExt;
     metadata.mode() & 0o111 != 0
 }
 
@@ -227,12 +223,11 @@ fn is_executable(_metadata: &CapabilityMetadata) -> bool {
 
 #[cfg(not(windows))]
 fn has_single_link(metadata: &CapabilityMetadata) -> Result<bool, String> {
-    Ok(cap_fs_ext::MetadataExt::nlink(metadata) == 1)
+    Ok(metadata.nlink() == 1)
 }
 
 #[cfg(windows)]
 fn has_single_link(metadata: &CapabilityMetadata) -> Result<bool, String> {
-    use cap_primitives::fs::_WindowsByHandle;
     metadata
         .number_of_links()
         .map(|count| count == 1)

@@ -43,7 +43,10 @@ impl Fixture {
             .unwrap()
     }
 
-    fn capture(&self, storage: &SourceResolver) -> crate::source_acquisition::ResolvedLocalSnapshot {
+    fn capture(
+        &self,
+        storage: &SourceResolver,
+    ) -> crate::source_acquisition::ResolvedLocalSnapshot {
         resolve_local_source_snapshot(self.0.join("source"), storage, LocalSourceLimits::default())
             .unwrap()
     }
@@ -99,7 +102,9 @@ fn recovery_uses_only_the_published_origin_and_content_address() {
     // still match, so this distinguishes an exact lookup from a fallback scan.
     let mut old_key = crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(b"");
     old_key.bytes(b"omega-local-source-snapshot-custody-v1");
-    old_key.bytes(&crate::source_acquisition::tree::filesystem::raw_os_bytes(origin.as_os_str()));
+    old_key.bytes(&crate::source_acquisition::tree::filesystem::raw_os_bytes(
+        origin.as_os_str(),
+    ));
     old_key.bytes(identity.as_bytes());
     let name = format!(
         "source-{}",

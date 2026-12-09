@@ -33,8 +33,9 @@ use crate::source_acquisition::limits::{
     LocalSourceLimits,
 };
 use crate::source_acquisition::tree::filesystem::{IoResultAt, open_absolute_directory_nofollow};
-use cap_fs_ext::DirExt;
-use cap_std::fs::{Dir as CapabilityDirectory, Metadata as CapabilityMetadata};
+use platform_custody::capability::fs::{
+    Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
+};
 use platform_custody::record_file::{RecordFileLimits, RecordFileRoot};
 use std::path::{Path, PathBuf};
 

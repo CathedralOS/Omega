@@ -1,8 +1,7 @@
 // Capability-handle custody (`ProjectDirectories`) for the canonical project root and its `build/package-manager` transaction state directory, verifying device/inode identity across operations.
 // On Unix, ambient and child directory handles are `O_PATH` descriptors on Linux that `fsync` rejects, so `synchronize` reopens `"."` for a writable-sync descriptor.
 
-use cap_fs_ext::{DirExt, MetadataExt};
-use cap_std::fs::Dir;
+use platform_custody::capability::fs::Dir;
 use std::path::{Path, PathBuf};
 
 use super::error::io_error;
@@ -17,8 +16,11 @@ pub(super) struct ProjectDirectories {
 impl ProjectDirectories {
     pub fn open(root: &Path) -> Result<Self, PackagePublicationError> {
         let root_path = root.canonicalize().map_err(|error| io_error(root, error))?;
-        let directory = Dir::open_ambient_dir(&root_path, cap_std::ambient_authority())
-            .map_err(|error| io_error(&root_path, error))?;
+        let directory = Dir::open_ambient_dir(
+            &root_path,
+            platform_custody::capability::ambient_authority(),
+        )
+        .map_err(|error| io_error(&root_path, error))?;
         let build = child(&directory, "build", &root_path)?;
         let state = child(&build, STATE_DIRECTORY, &root_path.join("build"))?;
         let result = Self {
@@ -35,8 +37,11 @@ impl ProjectDirectories {
     }
 
     pub fn verify(&self) -> Result<(), PackagePublicationError> {
-        let current = Dir::open_ambient_dir(&self.root_path, cap_std::ambient_authority())
-            .map_err(|error| io_error(&self.root_path, error))?;
+        let current = Dir::open_ambient_dir(
+            &self.root_path,
+            platform_custody::capability::ambient_authority(),
+        )
+        .map_err(|error| io_error(&self.root_path, error))?;
         same_directory(&self.root, &current)?;
         let build = current
             .open_dir_nofollow("build")
@@ -67,7 +72,7 @@ pub(super) fn same_directory(left: &Dir, right: &Dir) -> Result<(), PackagePubli
     let right = right
         .dir_metadata()
         .map_err(|error| io_error(Path::new("project directory"), error))?;
-    if left.dev() != right.dev() || left.ino() != right.ino() {
+    if !left.same_identity(&right) {
         return Err(PackagePublicationError::DirectoryChanged);
     }
     Ok(())

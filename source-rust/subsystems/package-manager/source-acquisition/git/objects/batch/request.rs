@@ -7,8 +7,8 @@ use crate::source_acquisition::custody::tree::StorageCustodyKind;
 use crate::source_acquisition::error::{SourceResolveError, cache_invalid};
 use crate::source_acquisition::limits::STAGING_SEQUENCE;
 use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error};
-use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
-use cap_std::fs::{
+use platform_custody::capability::fs::FollowSymlinks;
+use platform_custody::capability::fs::{
     Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
     OpenOptions as CapabilityOpenOptions,
 };
@@ -19,9 +19,6 @@ use std::sync::atomic::Ordering;
 // Private request-file allocation, capability identity verification, and
 // fail-closed cleanup (`PendingGitBatchRequest`) for `git cat-file` batch
 // operations inside the retained cache parent.
-
-#[cfg(unix)]
-use cap_std::fs::OpenOptionsExt as CapabilityOpenOptionsExt;
 
 #[cfg(unix)]
 use crate::source_acquisition::custody::publication::synchronize_directory;
@@ -178,8 +175,6 @@ fn verify_git_batch_request_identity(
     verify_capability_cache_node_owner_and_mode(StorageCustodyKind::Git, path, &named)?;
     #[cfg(unix)]
     {
-        use cap_fs_ext::OsMetadataExt;
-
         if named.mode() & 0o777 != 0o600 {
             return Err(cache_invalid(
                 path,

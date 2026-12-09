@@ -19,8 +19,12 @@ use super::publication::direct_cache_child_name;
 use super::tree::{StorageCustodyKind, cache_custody_invalid, verify_cache_custody_root};
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::limits::PROCESS_POLL_INTERVAL;
-use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
-use cap_std::fs::{Dir as CapabilityDirectory, Metadata as CapabilityMetadata};
+use crate::source_acquisition::tree::filesystem::{
+    IoResultAt, io_error, open_absolute_directory_nofollow,
+};
+use platform_custody::capability::fs::{
+    Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
+};
 use platform_custody::lock_file::open_or_create_lock_file;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -114,7 +118,11 @@ impl StorageEntryLock {
     ) -> Result<Self, SourceResolveError> {
         let opened = Self::open_retained(StorageCustodyKind::LocalSnapshot, path)?;
         wait_within_timeout(&opened.0, path, timeout)?;
-        Self::verified(StorageCustodyKind::LocalSnapshot, path.to_path_buf(), opened)
+        Self::verified(
+            StorageCustodyKind::LocalSnapshot,
+            path.to_path_buf(),
+            opened,
+        )
     }
 
     pub(crate) fn acquire_local_from_parent(
@@ -273,13 +281,10 @@ pub(crate) fn same_std_and_capability_file_identity(
 ) -> bool {
     #[cfg(unix)]
     {
-        use cap_fs_ext::MetadataExt;
-
         left.dev() == right.dev() && left.ino() == right.ino()
     }
     #[cfg(windows)]
     {
-        use cap_primitives::fs::_WindowsByHandle;
         use std::os::windows::fs::MetadataExt;
         matches!(
             (left.volume_serial_number(), left.file_index(), right.volume_serial_number(), right.file_index()),
@@ -325,8 +330,9 @@ mod file_identity_tests {
         {
             let first = std::fs::File::create(root.join("first")).expect("create first");
             let second = std::fs::File::create(root.join("second")).expect("create second");
-            let duplicate =
-                cap_std::fs::File::from_std(first.try_clone().expect("duplicate first"));
+            let duplicate = platform_custody::capability::fs::File::from_std(
+                first.try_clone().expect("duplicate first"),
+            );
             let capability = duplicate.metadata().expect("capability metadata");
             assert!(same_std_and_capability_file_identity(
                 &first.metadata().expect("first metadata"),

@@ -11,7 +11,9 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use crate::source_acquisition::git::execution::ResolverExecutionPhase;
-use cap_std::fs::{Dir as CapabilityDirectory, Metadata as CapabilityMetadata};
+use platform_custody::capability::fs::{
+    Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
+};
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::lock::verify_retained_cache_parent_path;
@@ -22,8 +24,8 @@ use crate::source_acquisition::custody::publication::{
     ProvisionalCacheDirectory, create_private_cache_directory, retain_private_cache_directory,
 };
 use crate::source_acquisition::custody::tree::{
-    StorageCustodyKind, git_cache_custody_byte_limit, read_bounded_cache_record_from_open_directory,
-    verify_cache_custody_from_open_root,
+    StorageCustodyKind, git_cache_custody_byte_limit,
+    read_bounded_cache_record_from_open_directory, verify_cache_custody_from_open_root,
 };
 use crate::source_acquisition::git::cache::replace_canonical_git_control_file_from_open_repository;
 use crate::source_acquisition::git::executable::GitExecutor;

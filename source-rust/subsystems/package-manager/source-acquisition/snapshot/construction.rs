@@ -7,10 +7,10 @@ use crate::source_acquisition::custody::tree::{StorageCustodyKind, cache_custody
 use crate::source_acquisition::error::git_tree_invalid;
 use crate::source_acquisition::tree::filesystem::IoResultAt;
 use crate::source_acquisition::tree::filesystem::io_error;
-use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
-#[cfg(unix)]
-use cap_std::fs::OpenOptionsExt as CapabilityOpenOptionsExt;
-use cap_std::fs::{Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions};
+use platform_custody::capability::fs::FollowSymlinks;
+use platform_custody::capability::fs::{
+    Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions,
+};
 #[cfg(unix)]
 use std::ffi::OsString;
 use std::io::Write;
@@ -153,20 +153,20 @@ pub(crate) fn create_snapshot_symlink_from_open_root(
 
 #[cfg(unix)]
 pub(super) fn set_open_snapshot_file_mode(
-    file: &cap_std::fs::File,
+    file: &platform_custody::capability::fs::File,
     path: &Path,
     executable: bool,
 ) -> Result<(), SourceResolveError> {
-    use cap_std::fs::PermissionsExt;
-
     let mode = if executable { 0o555 } else { 0o444 };
-    file.set_permissions(cap_std::fs::Permissions::from_mode(mode))
-        .at(path)
+    file.set_permissions(platform_custody::capability::fs::Permissions::from_mode(
+        mode,
+    ))
+    .at(path)
 }
 
 #[cfg(not(unix))]
 pub(super) fn set_open_snapshot_file_mode(
-    file: &cap_std::fs::File,
+    file: &platform_custody::capability::fs::File,
     path: &Path,
     _executable: bool,
 ) -> Result<(), SourceResolveError> {

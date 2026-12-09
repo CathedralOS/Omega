@@ -18,7 +18,7 @@ pub(crate) use traversal::{canonical_relative_path_bytes, excluded_from_capture}
 
 use std::path::{Path, PathBuf};
 
-use cap_std::fs::Dir as CapabilityDirectory;
+use platform_custody::capability::fs::Dir as CapabilityDirectory;
 
 use traversal_observations::SourceEntryKind;
 pub(crate) use traversal_observations::{
@@ -262,7 +262,8 @@ mod tests {
 
     #[test]
     fn parallel_capture_is_deterministic_and_closing_sweep_detects_nested_drift() {
-        let root = crate::source_acquisition::test_support::temp_root("parallel-capture-determinism");
+        let root =
+            crate::source_acquisition::test_support::temp_root("parallel-capture-determinism");
         for dir_index in 0..8 {
             let dir = root.join(format!("pkg_{dir_index}/sub_{}", dir_index % 3));
             std::fs::create_dir_all(&dir).expect("create nested dirs");

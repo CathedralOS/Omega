@@ -389,7 +389,7 @@ pub(crate) enum ProjectFileInspection {
     Locked(PackageFileTransaction),
     ReadOnly {
         root_path: std::path::PathBuf,
-        root: cap_std::fs::Dir,
+        root: platform_custody::capability::fs::Dir,
         project: RecordFileRoot,
         limits: PackagePublicationLimits,
     },
@@ -404,9 +404,11 @@ impl ProjectFileInspection {
             return Ok(Self::Locked(transaction));
         }
         let root_path = root.canonicalize().map_err(|error| io_error(root, error))?;
-        let directory =
-            cap_std::fs::Dir::open_ambient_dir(&root_path, cap_std::ambient_authority())
-                .map_err(|error| io_error(&root_path, error))?;
+        let directory = platform_custody::capability::fs::Dir::open_ambient_dir(
+            &root_path,
+            platform_custody::capability::ambient_authority(),
+        )
+        .map_err(|error| io_error(&root_path, error))?;
         let project = RecordFileRoot::from_directory(
             directory
                 .try_clone()
@@ -462,8 +464,11 @@ impl ProjectFileInspection {
         else {
             return Ok(());
         };
-        let current = cap_std::fs::Dir::open_ambient_dir(root_path, cap_std::ambient_authority())
-            .map_err(|error| io_error(root_path, error))?;
+        let current = platform_custody::capability::fs::Dir::open_ambient_dir(
+            root_path,
+            platform_custody::capability::ambient_authority(),
+        )
+        .map_err(|error| io_error(root_path, error))?;
         super::directory::same_directory(root, &current)?;
         let state_path = root_path.join("build").join(super::STATE_DIRECTORY);
         match std::fs::symlink_metadata(&state_path) {
