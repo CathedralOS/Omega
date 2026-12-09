@@ -290,7 +290,7 @@ impl PrimitiveStorageEncoding {
 }
 
 impl PrimitiveStorage {
-    fn canonical(endpoint: PrimitiveStorageEndpoint) -> Self {
+    pub(crate) fn canonical(endpoint: PrimitiveStorageEndpoint) -> Self {
         Self {
             endpoint,
             encoding: None,

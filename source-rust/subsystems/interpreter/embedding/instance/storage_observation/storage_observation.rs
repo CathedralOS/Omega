@@ -5,13 +5,20 @@ use crate::boundary::structural_inputs::byte_arrays::byte_array_length;
 use crate::boundary::values::aggregates::result_cases;
 use crate::boundary::values::{
     StructuralByteSequenceRuntimeField, StructuralFieldNamespace, StructuralRuntimePlace,
-    TerminalStructuralValue,
+    StructuralScalarRuntimeField, TerminalStructuralValue,
 };
 use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
+use crate::storage::primitive_storage::{PrimitiveStorage, PrimitiveStorageEndpoint};
 use crate::storage::structural_storage::contents::{self, StorageLeaf, StorageLeafKind};
-use semantic_vocabulary::{CanonicalStructuralPathSegment as Path, PlaceId};
-use terminal_psi::{StructuralAccess, StructuralTypeShape};
+use semantic_vocabulary::{
+    AuthoredFieldStorage, CanonicalStructuralPathSegment as Path, IntegerSign, IntegerType,
+    PlaceId, ScalarType, StructuralCaseId, StructuralTypeId,
+};
+use terminal_psi::{
+    StructuralAccess, StructuralFieldDeclaration, StructuralFieldType, StructuralPathSegment,
+    StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+};
 
 /// The interpreter establishes when each source of observable storage is available.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +71,289 @@ pub struct TerminalStorageCursor<'instance, 'artifact> {
     target: CursorTarget,
 }
 
+/// Direct top-down storage walker borrowed from a [`TerminalStorageCursor`].
+///
+/// Tracks the current runtime place as a caller descends a structural type tree
+/// so each scalar leaf and sum tag is read directly from storage without
+/// re-walking from the root or scanning live owners per leaf. Only constructed
+/// when no byte-region overlay or conflicting live owner can divert lookups
+/// inside the rooted value.
+pub struct TerminalStorageWalker<'instance, 'artifact> {
+    execution: &'instance TerminalExecution<'artifact>,
+    source: PlaceId,
+    place: StructuralRuntimePlace,
+    has_byte_storage: bool,
+}
+
+impl<'instance, 'artifact> TerminalStorageWalker<'instance, 'artifact> {
+    pub fn push_field(&mut self, identity: TerminalIdentityIndex) {
+        self.place.path.push(StructuralPathSegment::Field(identity));
+    }
+
+    pub fn push_case(&mut self, case: StructuralCaseId) {
+        self.place.path.push(StructuralPathSegment::Case(case));
+    }
+
+    pub fn push_index(&mut self, index: u64) {
+        self.place
+            .path
+            .push(StructuralPathSegment::FixedIndex(index));
+    }
+
+    pub fn pop(&mut self) {
+        self.place.path.pop();
+    }
+
+    pub fn observe_sum_case(
+        &self,
+        expected_type: StructuralTypeId,
+    ) -> Result<StructuralCaseId, TerminalStorageObservationError> {
+        let contents = self.execution.require_case(&self.place)?;
+        if contents.structural_type != expected_type {
+            return Err(malformed().into());
+        }
+        Ok(contents.case)
+    }
+
+    pub fn observe_scalar_field(
+        &self,
+        fields: &[StructuralFieldDeclaration],
+        field: &StructuralFieldDeclaration,
+        payload: bool,
+    ) -> Result<crate::TerminalStorageContents, TerminalStorageObservationError> {
+        if field.relevance.is_erased()
+            || matches!(
+                field.field_type,
+                StructuralFieldType::Erased { .. }
+                    | StructuralFieldType::Atomic(_)
+                    | StructuralFieldType::AtomicBoundedInteger(_)
+            )
+        {
+            return Err(TerminalStorageObservationError::UnknownPath);
+        }
+        if matches!(field.storage, Some(AuthoredFieldStorage::Fragmented(_))) {
+            return Err(malformed().into());
+        }
+        let Some(scalar) = field.field_type.scalar_type() else {
+            return Err(malformed().into());
+        };
+        if fields
+            .iter()
+            .filter(|candidate| candidate.id == field.id)
+            .count()
+            != 1
+        {
+            return Err(malformed().into());
+        }
+        let cell = if payload {
+            StructuralScalarRuntimeField::case_payload(self.place.clone(), field.id)
+        } else {
+            StructuralScalarRuntimeField::member(self.place.clone(), field.id)
+        };
+        let value = self.execution.read_primitive_storage(
+            self.source,
+            PrimitiveStorage::canonical(PrimitiveStorageEndpoint::ScalarField(cell)),
+            scalar,
+            scalar,
+            true,
+        )?;
+        if !value.satisfies_field(&field.field_type) {
+            return Err(malformed().into());
+        }
+        let stored_scalar = field
+            .storage
+            .as_ref()
+            .and_then(|storage| storage.stored_scalar())
+            .unwrap_or(scalar);
+        Ok(crate::TerminalStorageContents::Scalar {
+            value,
+            stored_scalar,
+        })
+    }
+
+    /// Reads a `PrimitiveScalar` leaf directly when positioned at an array
+    /// element or standalone root. Returns `None` when positioned at a
+    /// structural field so the caller falls back to full path observation.
+    pub fn observe_primitive_scalar(
+        &self,
+        declaration: &StructuralTypeDeclaration,
+        scalar: ScalarType,
+    ) -> Option<Result<crate::TerminalStorageContents, TerminalStorageObservationError>> {
+        if matches!(
+            self.place.path.last(),
+            Some(StructuralPathSegment::Field(_))
+        ) {
+            return None;
+        }
+        let endpoint = if self.has_byte_storage {
+            if let Some((StructuralPathSegment::FixedIndex(index), parent_path)) =
+                self.place.path.split_last()
+            {
+                let array = StructuralRuntimePlace {
+                    opaque_identity: self.place.opaque_identity,
+                    path: parent_path.to_vec(),
+                };
+                if let Some(bytes) = self.execution.structural_byte_storage.get(&array) {
+                    let byte_type = match IntegerType::new(IntegerSign::Unsigned, 8) {
+                        Ok(byte_type) => byte_type,
+                        Err(_) => return Some(Err(malformed().into())),
+                    };
+                    let Ok(index) = usize::try_from(*index) else {
+                        return Some(Err(malformed().into()));
+                    };
+                    if scalar != ScalarType::Integer(byte_type)
+                        || index >= bytes.len()
+                        || self
+                            .execution
+                            .structural_primitive_storage
+                            .contains_key(&self.place)
+                    {
+                        return Some(Err(malformed().into()));
+                    }
+                    PrimitiveStorageEndpoint::ArrayElement {
+                        array: array.into(),
+                        index,
+                    }
+                } else {
+                    if self.execution.structural_byte_storage.keys().any(|array| {
+                        array.opaque_identity == self.place.opaque_identity
+                            && self.place.path.starts_with(&array.path)
+                    }) {
+                        return Some(Err(malformed().into()));
+                    }
+                    PrimitiveStorageEndpoint::Scalar(self.place.clone())
+                }
+            } else {
+                if self.execution.structural_byte_storage.keys().any(|array| {
+                    array.opaque_identity == self.place.opaque_identity
+                        && self.place.path.starts_with(&array.path)
+                }) {
+                    return Some(Err(malformed().into()));
+                }
+                PrimitiveStorageEndpoint::Scalar(self.place.clone())
+            }
+        } else {
+            PrimitiveStorageEndpoint::Scalar(self.place.clone())
+        };
+        let value = match self.execution.read_primitive_storage(
+            self.source,
+            PrimitiveStorage::canonical(endpoint),
+            scalar,
+            scalar,
+            true,
+        ) {
+            Ok(value) => value,
+            Err(error) => return Some(Err(error.into())),
+        };
+        if declaration
+            .scalar_restriction
+            .as_ref()
+            .is_some_and(|field| !value.satisfies_field(field))
+        {
+            return Some(Err(malformed().into()));
+        }
+        Some(Ok(crate::TerminalStorageContents::Scalar {
+            value,
+            stored_scalar: scalar,
+        }))
+    }
+}
+
 impl<'instance, 'artifact> TerminalStorageCursor<'instance, 'artifact> {
+    /// Returns a direct top-down walker rooted at `expected_root` when no
+    /// byte-region overlay or conflicting live owner can divert descendant
+    /// lookups. Callers fall back to [`Self::observe`] when this returns `None`.
+    pub fn direct_walker(
+        &self,
+        expected_root: StructuralTypeId,
+    ) -> Option<TerminalStorageWalker<'instance, 'artifact>> {
+        let CursorTarget::Structural {
+            source,
+            root_value,
+            value,
+        } = &self.target
+        else {
+            return None;
+        };
+        if value.structural_type != expected_root {
+            return None;
+        }
+        let has_byte_regions = self
+            .execution
+            .reference_referents
+            .values()
+            .any(|captured| captured.byte_region.is_some())
+            || self
+                .execution
+                .aggregate_argument_backings
+                .values()
+                .any(|backing| backing.byte_region.is_some());
+        if has_byte_regions {
+            return None;
+        }
+        let is_backed_owner = value.opaque_identity != root_value.opaque_identity
+            || value.path != root_value.path
+            || value.structural_type != root_value.structural_type;
+        if !is_backed_owner {
+            if self
+                .execution
+                .activation_storage
+                .owners
+                .keys()
+                .any(|home| home.opaque_identity == value.opaque_identity)
+            {
+                return None;
+            }
+            let mut matched = false;
+            for owner in
+                self.execution
+                    .live_structural_values()
+                    .chain(
+                        self.execution
+                            .borrowed_entry_storage
+                            .iter()
+                            .map(|(_, _, owner)| owner),
+                    )
+                    .chain(
+                        self.execution.element_view_values.values().flat_map(
+                            crate::storage::element_views::ElementView::immutable_elements,
+                        ),
+                    )
+                    .chain(self.execution.call_stack.values().flat_map(|frame| {
+                        frame.element_view_values.values().flat_map(
+                            crate::storage::element_views::ElementView::immutable_elements,
+                        )
+                    }))
+                    .chain(self.execution.provider_storage.residents.iter().flat_map(
+                        |(_, slot)| match slot {
+                            crate::storage_providers::ResidentStorageSlot::PlainElements {
+                                elements,
+                                ..
+                            } => elements.as_slice(),
+                            _ => &[],
+                        },
+                    ))
+            {
+                if owner.opaque_identity != value.opaque_identity {
+                    continue;
+                }
+                if owner.path != value.path || owner.structural_type != value.structural_type {
+                    return None;
+                }
+                matched = true;
+            }
+            if !matched {
+                return None;
+            }
+        }
+        Some(TerminalStorageWalker {
+            execution: self.execution,
+            source: *source,
+            place: StructuralRuntimePlace::from(value),
+            has_byte_storage: !self.execution.structural_byte_storage.is_empty(),
+        })
+    }
+
     pub fn observe(
         &self,
         path: &[Path],

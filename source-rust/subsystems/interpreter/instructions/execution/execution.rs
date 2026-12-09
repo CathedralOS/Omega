@@ -188,7 +188,9 @@ impl<'artifact> TerminalExecution<'artifact> {
 
         let program = std::sync::Arc::clone(&self.program);
         let compiled = program.compiled();
-        let resolve_block = |machine_id: MachineId, block_id: BlockId| -> Result<
+        let resolve_block = |machine_id: MachineId,
+                             block_id: BlockId|
+         -> Result<
             (
                 &terminal_psi::Block,
                 Option<&crate::instructions::vm::CompiledBlock>,
@@ -199,15 +201,21 @@ impl<'artifact> TerminalExecution<'artifact> {
                 && let Some(m_idx) = cp.machine_index(machine_id)
                 && let Some(machine) = program.catalogs.machines.get(m_idx)
                 && machine.id == machine_id
-                && let Some(b_idx) = cp.machines[m_idx].block_index(machine, block_id)
             {
-                return Ok((&machine.blocks[b_idx], Some(&cp.machines[m_idx].blocks[b_idx])));
+                let compiled_machine = cp.machine(&program, m_idx);
+                if let Some(b_idx) = compiled_machine.block_index(machine, block_id) {
+                    return Ok((
+                        &machine.blocks[b_idx],
+                        Some(&compiled_machine.blocks[b_idx]),
+                    ));
+                }
             }
             Ok((program.verified_block(machine_id, block_id)?, None))
         };
         loop {
             self.reclaim_orphan_scalar_records();
-            let (mut block, mut compiled_block) = resolve_block(self.current_machine, self.current)?;
+            let (mut block, mut compiled_block) =
+                resolve_block(self.current_machine, self.current)?;
             while let Some(operation) = block.operations.get(self.next_operation) {
                 if self.retired_storage_dirty || self.account.is_some() {
                     self.collect_retired_descriptor_storage(None);

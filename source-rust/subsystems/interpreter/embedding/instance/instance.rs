@@ -13,7 +13,7 @@ pub use discard::{TerminalDiscardStatus, TerminalOutstandingCustody};
 pub(crate) mod storage_observation;
 pub use storage_observation::{
     TerminalObservationRoot, TerminalStorageCursor, TerminalStorageObservationError,
-    TerminalStorageObservationValue,
+    TerminalStorageObservationValue, TerminalStorageWalker,
 };
 
 use semantic_vocabulary::BoundaryMachineId;
