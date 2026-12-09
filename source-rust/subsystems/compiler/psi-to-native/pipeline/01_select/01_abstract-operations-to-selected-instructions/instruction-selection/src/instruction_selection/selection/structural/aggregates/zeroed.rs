@@ -155,8 +155,16 @@ mod tests {
     };
 
     fn run_zeroed_u8_array(length: u64) -> Vec<SelectedInstructionKind> {
+        run_zeroed_u8_array_with_vector_policy(length, true)
+    }
+
+    fn run_zeroed_u8_array_with_vector_policy(
+        length: u64,
+        allow_vector128_copy: bool,
+    ) -> Vec<SelectedInstructionKind> {
         let mut kinds = Vec::new();
         with_builder(NativeTarget::host(), |builder, _| {
+            builder.allow_vector128_copy = allow_vector128_copy;
             let block_id = BlockId::new(1).unwrap();
             builder.open_block = Some(OpenBlock {
                 id: SelectedBlockId(0),
@@ -366,5 +374,35 @@ mod tests {
                 .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
             "arrays larger than INLINE_HOME_MAX_BYTES should still use ZeroBytes: {kinds:?}"
         );
+    }
+
+    #[test]
+    fn no_vector_zero_init_falls_back_to_scalar_stores_and_zero_bytes() {
+        for length in [16u64, 64, 256] {
+            let kinds = run_zeroed_u8_array_with_vector_policy(length, false);
+            assert!(
+                !kinds.iter().any(|k| matches!(
+                    k,
+                    SelectedInstructionKind::PackedMaterializeZero
+                        | SelectedInstructionKind::PackedStore128 { .. }
+                )),
+                "{length}-byte zero-init must not emit vector instructions when vector copies are forbidden: {kinds:?}"
+            );
+            if length <= 64 {
+                assert!(
+                    kinds
+                        .iter()
+                        .any(|k| matches!(k, SelectedInstructionKind::Store { .. })),
+                    "{length}-byte scalar zero-init should emit scalar Store instructions: {kinds:?}"
+                );
+            } else {
+                assert!(
+                    kinds
+                        .iter()
+                        .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
+                    "{length}-byte scalar zero-init above scalar inline limit should emit ZeroBytes: {kinds:?}"
+                );
+            }
+        }
     }
 }

@@ -224,29 +224,34 @@ pub(in crate::selected_form_encoding) fn try_encode(
                     Ok(r) => r,
                     Err(e) => return Some(Err(e)),
                 };
-            // 32-byte SIMD loop (2x str q31) followed by 16-byte, 8-byte, and 1-byte tails.
-            // Preserves dst and count; clobbers nzcv and q31.
+            // 32-byte scalar pair loop (2x stp xzr, xzr) followed by 16-byte, 8-byte,
+            // and 1-byte tails. Preserves dst and count; clobbers only nzcv (no vector
+            // registers touched, safe for no-vector interrupt handlers).
+            let stp_xzr_neg32 =
+                0xa900_0000 | (0x7c_u32 << 15) | (31 << 10) | (u32::from(cur) << 5) | 31;
+            let stp_xzr_neg16 =
+                0xa900_0000 | (0x7e_u32 << 15) | (31 << 10) | (u32::from(cur) << 5) | 31;
             let words = [
-                0x6f00_e400 | 31,         // 0: movi v31.2d, #0
-                enc::movz(cur, 32, 0),    // 1: cur = 32
-                enc::cmp_reg(cur, count), // 2: cur vs count
-                enc::b_cond(enc::HI, 9),  // 3: if cur > count -> check16 (12)
-                // loop32 (4):
-                enc::rri12(0xd100_0000, cur, cur, 32), // 4: cur -= 32
-                enc::rrr(0x3ca0_6800, 31, dst, cur),   // 5: str q31, [dst, cur]
-                enc::rri12(0x9100_0000, cur, cur, 16), // 6: cur += 16
-                enc::rrr(0x3ca0_6800, 31, dst, cur),   // 7: str q31, [dst, cur]
-                enc::rri12(0xb100_0000, cur, cur, 48), // 8: adds cur, cur, #48
-                enc::b_cond(enc::HS, 3),               // 9: b.cs check16 (12) on u64 wrap
-                enc::cmp_reg(cur, count),              // 10: cur vs count
-                enc::b_cond(enc::LS, -7),              // 11: if cur <= count -> loop32 (4)
-                // check16 (12): cur == off + 32
-                enc::rri12(0xd100_0000, cur, cur, 16), // 12: cur = off + 16
-                enc::cmp_reg(cur, count),              // 13: cur vs count
-                enc::b_cond(enc::HI, 4),               // 14: if cur > count -> check8 (18)
-                enc::rri12(0xd100_0000, cur, cur, 16), // 15: cur = off
-                enc::rrr(0x3ca0_6800, 31, dst, cur),   // 16: str q31, [dst, cur]
-                enc::rri12(0x9100_0000, cur, cur, 32), // 17: cur = (off + 16) + 16
+                enc::movz(cur, 32, 0),    // 0: cur = 32
+                enc::cmp_reg(cur, count), // 1: cur vs count
+                enc::b_cond(enc::HI, 9),  // 2: if cur > count -> check16 (11)
+                // loop32 (3):
+                enc::rrr(0x8b00_0000, cur, cur, dst), // 3: add cur, cur, dst
+                stp_xzr_neg32,                        // 4: stp xzr, xzr, [cur, #-32]
+                stp_xzr_neg16,                        // 5: stp xzr, xzr, [cur, #-16]
+                enc::rrr(0xcb00_0000, cur, cur, dst), // 6: sub cur, cur, dst
+                enc::rri12(0xb100_0000, cur, cur, 32), // 7: adds cur, cur, #32
+                enc::b_cond(enc::HS, 3),              // 8: b.cs check16 (11) on u64 wrap
+                enc::cmp_reg(cur, count),             // 9: cur vs count
+                enc::b_cond(enc::LS, -7),             // 10: if cur <= count -> loop32 (3)
+                // check16 (11): cur == off + 32
+                enc::rri12(0xd100_0000, cur, cur, 16), // 11: cur = off + 16
+                enc::cmp_reg(cur, count),              // 12: cur vs count
+                enc::b_cond(enc::HI, 5),               // 13: if cur > count -> check8 (18)
+                enc::rrr(0x8b00_0000, cur, cur, dst),  // 14: add cur, cur, dst
+                stp_xzr_neg16,                         // 15: stp xzr, xzr, [cur, #-16]
+                enc::rrr(0xcb00_0000, cur, cur, dst),  // 16: sub cur, cur, dst
+                enc::rri12(0x9100_0000, cur, cur, 16), // 17: cur = (off + 16) + 16
                 // check8 (18): cur == off + 16
                 enc::rri12(0xd100_0000, cur, cur, 8), // 18: cur = off + 8
                 enc::cmp_reg(cur, count),             // 19: cur vs count
@@ -264,35 +269,14 @@ pub(in crate::selected_form_encoding) fn try_encode(
                 enc::cmp_reg(cur, count),                 // 29: cur vs count
                 enc::b_cond(enc::NE, -3),                 // 30: if cur != count -> byte_loop (27)
             ];
-            let bytes = enc::to_bytes(&words);
-            let mut result = match nzcv_effects_encoding(
-                physical,
-                operands,
-                &bytes,
+            (
+                enc::to_bytes(&words),
                 2,
                 MemEff::ZeroBytesV1 {
                     destination_pointer_operand: 0,
                     count_operand: 1,
                 },
-            ) {
-                Ok(encoded) => encoded,
-                Err(e) => return Some(Err(e)),
-            };
-            let Some(q31) = physical.model().view_named("q31") else {
-                return Some(Err(Error::EncodedFormMismatch));
-            };
-            result
-                .footprint
-                .encoded
-                .implicit_unit_clobbers
-                .extend(&q31.units);
-            result
-                .footprint
-                .encoded
-                .implicit_unit_clobbers
-                .sort_unstable();
-            result.footprint.encoded.implicit_unit_clobbers.dedup();
-            return Some(Ok(result));
+            )
         }
         Kind::CompareByteSequences => {
             let [lb, lc, rb, rc, cur, lbyte, rbyte, res] = match request_registers::<8>(

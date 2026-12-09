@@ -43,7 +43,15 @@ pub fn select_instructions(
         .selections()
         .contains(optimization_core::Optimization::UnsignedPowerOfTwoRemainderMask);
     bound.scaled_loads = true;
-    bound.allow_vector128_copy = installations.permits_opportunistic_vector_registers();
+    // x86-64 packed vector encodings use VEX (AVX) prefixes, which firmware on
+    // freestanding UEFI targets does not guarantee to enable before entry, and
+    // callers that disable `SelectedPackedVectorPromotion` opt out of
+    // opportunistic 128-bit vector copies and zero-fill as well.
+    bound.allow_vector128_copy = installations.permits_opportunistic_vector_registers()
+        && !matches!(target.profile, Some(target::TargetProfile::UefiX64))
+        && program
+            .selections
+            .contains(optimization_core::Optimization::SelectedPackedVectorPromotion);
     let selected = instruction_selection::select_bound_instructions(&bound, &register_environment)
         .map_err(OptimizedSelectionPipelineError::Selection)?;
     let custody = selected::selection_custody_core(&program, &register_environment, &bound);
