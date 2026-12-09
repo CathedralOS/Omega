@@ -2362,8 +2362,15 @@ fn promote_function(
         &post_mem_multi_def,
         &mut post_addr_mem_remap,
     );
+    let strength_reduced =
+        strength_reduce::strength_reduce_constant_multiplies(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+        ) | strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
     let cse_addr = address_cse::cse_same_block_address_offsets_and_immediates(function);
-    if folded_addr || folded_mem_alu || cse_addr {
+    if folded_addr || folded_mem_alu || strength_reduced || cse_addr {
         let post_fold_multi_def = collect_multi_def_vregs(function);
         cleanup::eliminate_redundant_sign_extends(
             function,
@@ -2442,6 +2449,27 @@ pub(crate) fn fold_constant_branches_in_function(
     cleanup::fold_constant_branches(function, environment, &keys, &multi_def, preserve_calls)
 }
 
+fn run_baseline_dce(function: &mut SelectedFunction) {
+    let slot_sizes: HashMap<LocalStorageSlotId, usize> = function
+        .local_storage_slots
+        .iter()
+        .map(|s| (s.id, s.byte_size as usize))
+        .collect();
+    let empty_non_escaping = HashSet::new();
+    let empty_edge_reads = HashMap::new();
+    let empty_folded_ext = HashSet::new();
+    let post_multi_def = collect_multi_def_vregs(function);
+    cleanup::dce_and_copy_prop_with_policy(
+        function,
+        &slot_sizes,
+        &empty_non_escaping,
+        &empty_edge_reads,
+        &post_multi_def,
+        &empty_folded_ext,
+        false,
+    );
+}
+
 pub(crate) fn normalize_baseline_addressing(
     program: &mut selected_instructions::SelectedProgram,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -2504,24 +2532,7 @@ pub(crate) fn normalize_baseline_addressing(
         }
         if changed {
             any_changed = true;
-            let slot_sizes: HashMap<LocalStorageSlotId, usize> = function
-                .local_storage_slots
-                .iter()
-                .map(|s| (s.id, s.byte_size as usize))
-                .collect();
-            let empty_non_escaping = HashSet::new();
-            let empty_edge_reads = HashMap::new();
-            let empty_folded_ext = HashSet::new();
-            let post_multi_def = collect_multi_def_vregs(function);
-            cleanup::dce_and_copy_prop_with_policy(
-                function,
-                &slot_sizes,
-                &empty_non_escaping,
-                &empty_edge_reads,
-                &post_multi_def,
-                &empty_folded_ext,
-                false,
-            );
+            run_baseline_dce(function);
             reconcile_memory_accesses(function, &mem_remap, &HashSet::new());
             prune_dead_metadata(function);
             renumber_function(function);
@@ -2542,27 +2553,24 @@ pub(crate) fn normalize_baseline_addressing(
                 if ccmp::fold_select_chains_to_ccmp(function, environment, &keys) {
                     if_convert::fold_select_flag_reuse(function, environment, &keys);
                 }
-                let slot_sizes: HashMap<LocalStorageSlotId, usize> = function
-                    .local_storage_slots
-                    .iter()
-                    .map(|s| (s.id, s.byte_size as usize))
-                    .collect();
-                let empty_non_escaping = HashSet::new();
-                let empty_edge_reads = HashMap::new();
-                let empty_folded_ext = HashSet::new();
-                let post_if_multi_def = collect_multi_def_vregs(function);
-                cleanup::dce_and_copy_prop_with_policy(
-                    function,
-                    &slot_sizes,
-                    &empty_non_escaping,
-                    &empty_edge_reads,
-                    &post_if_multi_def,
-                    &empty_folded_ext,
-                    false,
-                );
+                run_baseline_dce(function);
                 reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
                 prune_dead_metadata(function);
                 cleanup::fuse_compare_zero_branches(function, environment, &keys);
+                renumber_function(function);
+                any_changed = true;
+            }
+            let strength_reduced =
+                strength_reduce::strength_reduce_constant_multiplies(
+                    function,
+                    environment,
+                    &keys,
+                    gpr64_class,
+                ) | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
+            if strength_reduced {
+                run_baseline_dce(function);
+                reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+                prune_dead_metadata(function);
                 renumber_function(function);
                 any_changed = true;
             }
@@ -2906,6 +2914,7 @@ mod licm;
 mod scalar_float_promotion;
 mod scalar_immediates;
 mod slot_analysis;
+mod strength_reduce;
 mod vec256_promotion;
 
 use block_promotion::is_call_like_inst;
