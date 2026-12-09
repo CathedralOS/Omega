@@ -177,25 +177,59 @@ pub(super) fn verify_spill_constraints<'source>(
     } else {
         Some(bits_transport(environment, victim, carrier_class)?)
     };
+    // On x86-64, frame-relative memory and address instructions (`FrameAddress`,
+    // `Load64Frame`, `Store64`, `PackedLoad128Frame`, `PackedStore128Frame`)
+    // encode with `alignment_bytes == 1` (`lea` / `mov [rsp+disp]` / `movdqu [rsp+disp]`)
+    // whenever `slot.alignment <= 16` (all `Word` and `Packed128` spill slots,
+    // including reused 8-byte spill slots), and never modify `RFLAGS`. Only
+    // overaligned slots (`Packed256`, alignment 32) emit alignment arithmetic
+    // that clobbers `condition_flags`.
+    let abi_stack_alignment_bytes = 16u16;
+    let x86_alignment_is_one = environment.target().architecture == target::Architecture::X86_64
+        && width.slot_shape().1 <= abi_stack_alignment_bytes;
+    let condition_flags_units: &[RegisterUnitId] = if x86_alignment_is_one {
+        environment
+            .physical()
+            .model()
+            .view_named("condition_flags")
+            .map_or(&[], |view| view.units.as_slice())
+    } else {
+        &[]
+    };
+    let effective_clobbers =
+        |row: &'source RegisterInstructionConstraint| -> &'source [RegisterUnitId] {
+            let flags_only = !condition_flags_units.is_empty()
+                && !row.clobbers.is_empty()
+                && row
+                    .clobbers
+                    .iter()
+                    .all(|unit| condition_flags_units.contains(unit));
+            if flags_only {
+                &[]
+            } else {
+                row.clobbers.as_slice()
+            }
+        };
     // An indirect spill load or store takes the slot address first, so it writes
     // what `FrameAddress` writes too.
+    let address_clobbers = effective_clobbers(address);
+    let load_clobbers = effective_clobbers(load);
+    let store_row_clobbers = effective_clobbers(store);
     let reload_clobbers: Vec<RegisterUnitId> = if direct_frame_load {
-        load.clobbers.clone()
+        load_clobbers.to_vec()
     } else {
-        address
-            .clobbers
+        address_clobbers
             .iter()
-            .chain(&load.clobbers)
+            .chain(load_clobbers)
             .copied()
             .collect()
     };
     let store_clobbers: Vec<RegisterUnitId> = if direct_frame_store {
-        store.clobbers.clone()
+        store_row_clobbers.to_vec()
     } else {
-        address
-            .clobbers
+        address_clobbers
             .iter()
-            .chain(&store.clobbers)
+            .chain(store_row_clobbers)
             .copied()
             .collect()
     };
@@ -208,7 +242,7 @@ pub(super) fn verify_spill_constraints<'source>(
     } else {
         (if bits_conversion.is_some() { 3 } else { 1 }) + store.operands.len() - 1
     };
-    let has_access_clobbers = access_rows.iter().any(|row| !row.clobbers.is_empty());
+    let has_access_clobbers = !reload_clobbers.is_empty() || !store_clobbers.is_empty();
     Ok(SpillAccessConstraints {
         address,
         load,

@@ -156,6 +156,13 @@ impl BlockDominance {
         self.function
     }
 
+    /// Whether `block` is reachable from the function's entry block.
+    pub(crate) fn is_reachable(&self, block: usize) -> bool {
+        self.enter
+            .get(block)
+            .is_some_and(|&enter| enter != Self::UNREACHED)
+    }
+
     /// Whether every path from the entry to `block` passes through `anchor`.
     /// A block the entry cannot reach is dominated by nothing.
     pub(crate) fn dominates(&self, anchor: usize, block: usize) -> bool {
@@ -171,8 +178,10 @@ impl BlockDominance {
     }
 }
 
-/// Refuse a rewrite unless the entry reaches `anchor` and `anchor` dominates
-/// every block in `use_blocks`.
+/// Refuse a rewrite unless every reachable block in `use_blocks` is dominated
+/// by `anchor`. Unreachable blocks have no path from the entry, so uses there
+/// never execute at runtime and remain spillable/rematerializable when
+/// allocation still assigns homes to unreachable blocks.
 pub(crate) fn require_dominated_uses(
     dominance: &BlockDominance,
     function_index: usize,
@@ -183,10 +192,11 @@ pub(crate) fn require_dominated_uses(
     if dominance.function != function_index || dominance.enter.len() != function.blocks.len() {
         return Err(RuntimeSpillError::SourceMismatch);
     }
-    if !dominance.dominates(anchor, anchor)
-        || use_blocks
-            .iter()
-            .any(|&block| !dominance.dominates(anchor, block))
+    if anchor >= function.blocks.len()
+        || use_blocks.iter().any(|&block| {
+            block >= function.blocks.len()
+                || (dominance.is_reachable(block) && !dominance.dominates(anchor, block))
+        })
     {
         return Err(RuntimeSpillError::UnsupportedUse);
     }
