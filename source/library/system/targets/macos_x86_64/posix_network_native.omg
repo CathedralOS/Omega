@@ -1,0 +1,40 @@
+use calling.omg as abi;
+use families/darwin/posix_network_native.omg as darwin_net;
+use families/posix/byte_view_calling.omg as byte_views;
+use {omega}/language/core/authority/network_authority.omg as authority;
+
+// macOS x86-64 POSIX socket boundary trait over `/usr/lib/libSystem.B.dylib`.
+
+boundary trait PosixNetworkDarwinX86: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
+    machine socket(domain: i32, sock_type: i32, protocol: i32) -> i32 reaches |authority|::Network;
+    machine connect(fd: i32, sockaddr: @[u8]) -> i32 reaches |authority|::NetworkInitiateContact;
+    machine bind(fd: i32, sockaddr: @[u8]) -> i32 reaches |authority|::Network;
+    machine listen(fd: i32, backlog: i32) -> i32 reaches |authority|::NetworkServe;
+    machine accept(fd: i32, addr: @mutable [u8; 28], addrlen: @mutable u32) -> i32 reaches |authority|::NetworkServe;
+    machine getsockname(fd: i32, addr: @mutable [u8; 28], addrlen: @mutable u32) -> i32 reaches none;
+    machine setsockopt(fd: i32, level: i32, optname: i32, optval: @[u8]) -> i32 reaches none;
+    machine send(fd: i32, bytes: @[u8], flags: i32) -> i64 reaches |authority|::NetworkSend;
+    machine recv(fd: i32, buffer: @mutable [u8], flags: i32) -> i64 reaches |authority|::NetworkReceive;
+    machine sendto(fd: i32, bytes: @[u8], flags: i32, dest: @[u8]) -> i64 reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend;
+    machine recvfrom(fd: i32, buffer: @mutable [u8], flags: i32, src: @mutable [u8; 28], addrlen: @mutable u32) -> i64 reaches |authority|::NetworkReceive;
+    machine shutdown(fd: i32, how: i32) -> i32 reaches none;
+    machine close(fd: i32) -> i32 reaches none;
+    machine fcntl(fd: i32, cmd: i32, arg: i64) -> i32 reaches none;
+}
+
+public MacosX8664PosixNetworkIo satisfies |darwin_net|::DarwinPosixNetworkIo {
+    machine socket(domain: i32, sock_type: i32, protocol: i32) -> i32 reaches |authority|::Network { PosixNetworkDarwinX86::socket(domain, sock_type, protocol) }
+    machine connect(fd: i32, sockaddr: @[u8]) -> i32 reaches |authority|::NetworkInitiateContact { PosixNetworkDarwinX86::connect(fd, sockaddr) }
+    machine bind(fd: i32, sockaddr: @[u8]) -> i32 reaches |authority|::Network { PosixNetworkDarwinX86::bind(fd, sockaddr) }
+    machine listen(fd: i32, backlog: i32) -> i32 reaches |authority|::NetworkServe { PosixNetworkDarwinX86::listen(fd, backlog) }
+    machine accept(fd: i32, addr: @mutable [u8; 28], addrlen: @mutable u32) -> i32 reaches |authority|::NetworkServe { PosixNetworkDarwinX86::accept(fd, addr, addrlen) }
+    machine getsockname(fd: i32, addr: @mutable [u8; 28], addrlen: @mutable u32) -> i32 reaches none { PosixNetworkDarwinX86::getsockname(fd, addr, addrlen) }
+    machine setsockopt(fd: i32, level: i32, optname: i32, optval: @[u8]) -> i32 reaches none { PosixNetworkDarwinX86::setsockopt(fd, level, optname, optval) }
+    machine send(fd: i32, bytes: @[u8], flags: i32) -> i64 reaches |authority|::NetworkSend { PosixNetworkDarwinX86::send(fd, bytes, flags) }
+    machine recv(fd: i32, buffer: @mutable [u8], flags: i32) -> i64 reaches |authority|::NetworkReceive { PosixNetworkDarwinX86::recv(fd, buffer, flags) }
+    machine sendto(fd: i32, bytes: @[u8], flags: i32, dest: @[u8]) -> i64 reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend { PosixNetworkDarwinX86::sendto(fd, bytes, flags, dest) }
+    machine recvfrom(fd: i32, buffer: @mutable [u8], flags: i32, src: @mutable [u8; 28], addrlen: @mutable u32) -> i64 reaches |authority|::NetworkReceive { PosixNetworkDarwinX86::recvfrom(fd, buffer, flags, src, addrlen) }
+    machine shutdown(fd: i32, how: i32) -> i32 reaches none { PosixNetworkDarwinX86::shutdown(fd, how) }
+    machine close(fd: i32) -> i32 reaches none { PosixNetworkDarwinX86::close(fd) }
+    machine fcntl(fd: i32, cmd: i32, arg: i64) -> i32 reaches none { PosixNetworkDarwinX86::fcntl(fd, cmd, arg) }
+}

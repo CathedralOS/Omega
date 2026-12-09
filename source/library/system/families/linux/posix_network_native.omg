@@ -3,6 +3,7 @@
 // Each Linux architecture target supplies its own syscall boundary trait and
 // `LinuxPosixNetworkIo` adapter.
 
+use network.omg as net;
 use families/posix/network_host.omg as raw_net;
 use {omega}/language/core/authority/network_authority.omg as authority;
 
@@ -55,6 +56,9 @@ public LinuxPosixNetworkTarget satisfies |raw_net|::PosixNetworkTarget {
     machine sock_cloexec() -> i32 reaches none { 524288 }
     machine msg_nosignal() -> i32 reaches none { 16384 }
     machine sockaddr_has_len_byte() -> bool reaches none { false }
+    machine error_kind(neg_errno: i32) -> |net|::NetworkErrorKind reaches none {
+        |raw_net|::posix_errno_to_kind(neg_errno)
+    }
 }
 
 machine copy_sockaddr_out(src: @[u8; 28], dst: @mutable [u8])

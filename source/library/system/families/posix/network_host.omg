@@ -97,6 +97,7 @@ public boundary trait PosixNetworkTarget {
     machine sock_cloexec() -> i32 reaches none;
     machine msg_nosignal() -> i32 reaches none;
     machine sockaddr_has_len_byte() -> bool reaches none;
+    machine error_kind(neg_errno: i32) -> |net|::NetworkErrorKind reaches none;
 }
 
 public machine posix_errno_to_kind(neg_errno: i32) -> |net|::NetworkErrorKind {

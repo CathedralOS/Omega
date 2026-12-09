@@ -25,6 +25,8 @@ machine build(builder: @mutable BuildPlan) {
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
 }
 "#;
 
@@ -320,22 +322,18 @@ fn linux_native_console_process_pipes_env_cwd_terminate_and_negatives() {
         "linux-console-process ok"
     );
 
-    // Cross-compile check for linux_arm64 as well.
-    let arm = project::omega(
-        dir,
-        &[
-            "--target",
-            "linux_arm64",
-            "--build-dir",
-            "out-arm64",
-            "build.omg",
-        ],
-    );
-    assert!(
-        arm.status.success(),
-        "linux_arm64 build failed: {}",
-        String::from_utf8_lossy(&arm.stderr)
-    );
+    for target in ["linux_arm64", "macos_arm64", "macos_x86_64"] {
+        let out_dir = format!("out-{target}");
+        let cross = project::omega(
+            dir,
+            &["--target", target, "--build-dir", &out_dir, "build.omg"],
+        );
+        assert!(
+            cross.status.success(),
+            "{target} build failed: {}",
+            String::from_utf8_lossy(&cross.stderr)
+        );
+    }
 }
 
 #[test]

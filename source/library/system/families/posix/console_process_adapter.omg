@@ -62,7 +62,7 @@ reaches none {
 machine errno_from_i64(n: i64) -> |cp|::ProcessErrorKind
 reaches none {
     transition n >= -4095 && n < 0 {
-        true -> |raw_cp|::posix_process_errno_to_kind(n as i32),
+        true -> |raw_cp|::PosixConsoleProcessTarget::error_kind(n as i32),
         false -> |cp|::ProcessErrorKind::Other
     }
 }
@@ -146,7 +146,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
                 },
                 false -> |cp|::SpawnOutcome::Error {
                     kind: match raw.pid < 0 {
-                        true -> |raw_cp|::posix_process_errno_to_kind(raw.pid),
+                        true -> |raw_cp|::PosixConsoleProcessTarget::error_kind(raw.pid),
                         false -> |cp|::ProcessErrorKind::StartFailed
                     }
                 }
@@ -168,7 +168,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
             transition {
                 w.rc == 0 -> |cp|::WaitPollOutcome::Running { child: child },
                 w.rc > 0 -> |cp|::WaitPollOutcome::Exited { status: decode_wait_status(w.wstatus) },
-                _ -> |cp|::WaitPollOutcome::Error { kind: |raw_cp|::posix_process_errno_to_kind(w.rc) }
+                _ -> |cp|::WaitPollOutcome::Error { kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(w.rc) }
             }
         }
     }
@@ -188,7 +188,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
             let w: |raw_cp|::PosixWaitRaw = blocks? |raw_cp|::PosixConsoleProcessHost::wait_blocking_raw(pid);
             transition w.rc > 0 {
                 true -> |cp|::WaitOutcome::Ok { status: decode_wait_status(w.wstatus) },
-                false -> |cp|::WaitOutcome::Error { kind: |raw_cp|::posix_process_errno_to_kind(w.rc) }
+                false -> |cp|::WaitOutcome::Error { kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(w.rc) }
             }
         }
     }
@@ -210,7 +210,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
             let w: |raw_cp|::PosixWaitRaw = blocks? |raw_cp|::PosixConsoleProcessHost::wait_blocking_raw(pid);
             transition w.rc > 0 {
                 true -> |cp|::WaitOutcome::Ok { status: decode_wait_status(w.wstatus) },
-                false -> |cp|::WaitOutcome::Error { kind: |raw_cp|::posix_process_errno_to_kind(w.rc) }
+                false -> |cp|::WaitOutcome::Error { kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(w.rc) }
             }
         }
     }
@@ -281,7 +281,7 @@ reaches none {
                 let rc: i32 = |raw_cp|::PosixConsoleProcessHost::pipe_close_raw(fd);
                 transition rc == 0 {
                     true -> |cp|::ProcessUnitOutcome::Ok,
-                    false -> |cp|::ProcessUnitOutcome::Error { kind: |raw_cp|::posix_process_errno_to_kind(rc) }
+                    false -> |cp|::ProcessUnitOutcome::Error { kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(rc) }
                 }
             },
             false -> |cp|::ProcessUnitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }

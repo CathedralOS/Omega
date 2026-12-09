@@ -39,7 +39,7 @@ reaches none {
 machine errno_from_i64(n: i64) -> |net|::NetworkErrorKind
 reaches none {
     transition n >= -4095 && n < 0 {
-        true -> |raw_net|::posix_errno_to_kind(n as i32),
+        true -> |raw_net|::PosixNetworkTarget::error_kind(n as i32),
         false -> |net|::NetworkErrorKind::Other
     }
 }
@@ -320,7 +320,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             let fd: i32 = |raw_net|::PosixNetworkHost::socket_open(dom, stype, 0);
             transition fd >= 0 {
                 true -> blocks? do_connect(fd, sa, peer),
-                false -> |net|::FlowOutcome::Error { kind: |raw_net|::posix_errno_to_kind(fd) }
+                false -> |net|::FlowOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(fd) }
             }
         }
 
@@ -335,7 +335,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
                 },
                 false -> {
                     _ = |raw_net|::PosixNetworkHost::close_raw(fd);
-                    |net|::FlowOutcome::Error { kind: |raw_net|::posix_errno_to_kind(rc) }
+                    |net|::FlowOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(rc) }
                 }
             }
         }
@@ -358,7 +358,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             let fd: i32 = |raw_net|::PosixNetworkHost::socket_open(dom, stype, 0);
             transition fd >= 0 {
                 true -> bind_and_listen(fd, sa, local, backlog),
-                false -> |net|::ListenerOutcome::Error { kind: |raw_net|::posix_errno_to_kind(fd) }
+                false -> |net|::ListenerOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(fd) }
             }
         }
 
@@ -371,7 +371,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
                 true -> do_listen(fd, local, backlog),
                 false -> {
                     _ = |raw_net|::PosixNetworkHost::close_raw(fd);
-                    |net|::ListenerOutcome::Error { kind: |raw_net|::posix_errno_to_kind(brc) }
+                    |net|::ListenerOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(brc) }
                 }
             }
         }
@@ -391,7 +391,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
                 true -> finish_bound(fd, local),
                 false -> {
                     _ = |raw_net|::PosixNetworkHost::close_raw(fd);
-                    |net|::ListenerOutcome::Error { kind: |raw_net|::posix_errno_to_kind(lrc) }
+                    |net|::ListenerOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(lrc) }
                 }
             }
         }
@@ -433,7 +433,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
                         peer: decode_sockaddr(@peer_raw),
                     }
                 },
-                false -> |net|::FlowOutcome::Error { kind: |raw_net|::posix_errno_to_kind(cfd) }
+                false -> |net|::FlowOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(cfd) }
             }
         }
     }
@@ -497,7 +497,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             let fd: i32 = |raw_net|::PosixNetworkHost::socket_open(dom, stype, 0);
             transition fd >= 0 {
                 true -> do_bind(fd, sa, local),
-                false -> |net|::DatagramSocketOutcome::Error { kind: |raw_net|::posix_errno_to_kind(fd) }
+                false -> |net|::DatagramSocketOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(fd) }
             }
         }
 
@@ -509,7 +509,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
                 true -> finish_dgram(fd, local),
                 false -> {
                     _ = |raw_net|::PosixNetworkHost::close_raw(fd);
-                    |net|::DatagramSocketOutcome::Error { kind: |raw_net|::posix_errno_to_kind(brc) }
+                    |net|::DatagramSocketOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(brc) }
                 }
             }
         }
@@ -574,7 +574,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
                 },
                 false -> {
                     _ = |raw_net|::PosixNetworkHost::close_raw(fd);
-                    |net|::DatagramSocketOutcome::Error { kind: |raw_net|::posix_errno_to_kind(rc) }
+                    |net|::DatagramSocketOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(rc) }
                 }
             }
         }
@@ -676,7 +676,7 @@ reaches none {
             let rc: i32 = |raw_net|::PosixNetworkHost::close_raw(fd);
             transition rc == 0 {
                 true -> |net|::NetworkUnitOutcome::Ok,
-                false -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::posix_errno_to_kind(rc) }
+                false -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(rc) }
             }
         },
         false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Closed }

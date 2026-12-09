@@ -1,0 +1,274 @@
+// Shared Darwin POSIX networking provider over `/usr/lib/libSystem.B.dylib`.
+// Converts libc's `-1` plus thread-local `errno` (`___error`) into negated
+// Darwin `errno`, sets `FD_CLOEXEC` and `SO_NOSIGPIPE` on opened/accepted
+// sockets, and supplies Darwin's `sockaddr` length-byte and errno table.
+
+use network.omg as net;
+use families/posix/filesystem_adapter.omg as fs_adapter;
+use families/posix/network_host.omg as raw_net;
+use {omega}/language/core/authority/network_authority.omg as authority;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+
+const DARWIN_SOL_SOCKET: i32   = 65535; // 0xFFFF
+const DARWIN_SO_REUSEADDR: i32 = 4;     // 0x0004
+const DARWIN_SO_NOSIGPIPE: i32 = 4130;  // 0x1022
+const DARWIN_F_SETFD: i32      = 2;
+const DARWIN_FD_CLOEXEC: i32   = 1;
+
+public trait DarwinPosixNetworkIo {
+    machine socket(domain: i32, sock_type: i32, protocol: i32) -> i32
+    reaches |authority|::Network;
+
+    machine connect(fd: i32, sockaddr: @[u8]) -> i32
+    reaches |authority|::NetworkInitiateContact;
+
+    machine bind(fd: i32, sockaddr: @[u8]) -> i32
+    reaches |authority|::Network;
+
+    machine listen(fd: i32, backlog: i32) -> i32
+    reaches |authority|::NetworkServe;
+
+    machine accept(fd: i32, addr: @mutable [u8; 28], addrlen: @mutable u32) -> i32
+    reaches |authority|::NetworkServe;
+
+    machine getsockname(fd: i32, addr: @mutable [u8; 28], addrlen: @mutable u32) -> i32
+    reaches none;
+
+    machine setsockopt(fd: i32, level: i32, optname: i32, optval: @[u8]) -> i32
+    reaches none;
+
+    machine send(fd: i32, bytes: @[u8], flags: i32) -> i64
+    reaches |authority|::NetworkSend;
+
+    machine recv(fd: i32, buffer: @mutable [u8], flags: i32) -> i64
+    reaches |authority|::NetworkReceive;
+
+    machine sendto(fd: i32, bytes: @[u8], flags: i32, dest: @[u8]) -> i64
+    reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend;
+
+    machine recvfrom(fd: i32, buffer: @mutable [u8], flags: i32, src: @mutable [u8; 28], addrlen: @mutable u32) -> i64
+    reaches |authority|::NetworkReceive;
+
+    machine shutdown(fd: i32, how: i32) -> i32
+    reaches none;
+
+    machine close(fd: i32) -> i32
+    reaches none;
+
+    machine fcntl(fd: i32, cmd: i32, arg: i64) -> i32
+    reaches none;
+}
+
+public DarwinPosixNetworkTarget satisfies |raw_net|::PosixNetworkTarget {
+    machine af_inet() -> i32 reaches none { 2 }
+    machine af_inet6() -> i32 reaches none { 30 }
+    machine sock_stream() -> i32 reaches none { 1 }
+    machine sock_dgram() -> i32 reaches none { 2 }
+    machine sock_cloexec() -> i32 reaches none { 0 }
+    machine msg_nosignal() -> i32 reaches none { 0 }
+    machine sockaddr_has_len_byte() -> bool reaches none { true }
+
+    machine error_kind(neg_errno: i32) -> |net|::NetworkErrorKind reaches none {
+        transition neg_errno {
+            -4  -> |net|::NetworkErrorKind::Interrupted,
+            -13 -> |net|::NetworkErrorKind::PermissionDenied,
+            -22 -> |net|::NetworkErrorKind::InvalidInput,
+            -35 -> |net|::NetworkErrorKind::WouldBlock,
+            -40 -> |net|::NetworkErrorKind::BufferTooSmall,
+            -45 -> |net|::NetworkErrorKind::Unsupported,
+            -48 -> |net|::NetworkErrorKind::AddrInUse,
+            -49 -> |net|::NetworkErrorKind::AddrNotAvailable,
+            -51 -> |net|::NetworkErrorKind::Unreachable,
+            -54 -> |net|::NetworkErrorKind::Reset,
+            -57 -> |net|::NetworkErrorKind::Closed,
+            -60 -> |net|::NetworkErrorKind::TimedOut,
+            -61 -> |net|::NetworkErrorKind::Refused,
+            -65 -> |net|::NetworkErrorKind::Unreachable,
+            _ -> |net|::NetworkErrorKind::Other
+        }
+    }
+}
+
+machine darwin_neg_errno_i32() -> i32
+reaches none {
+    let code: i64 = |numeric|::widen_i32_to_i64(|fs_adapter|::posix_errno());
+    let neg: i32 = |numeric|::narrow_i64_to_i32_wrapping(0 - code);
+    transition neg < 0 {
+        true -> neg,
+        false -> -22
+    }
+}
+
+machine darwin_neg_errno_i64() -> i64
+reaches none {
+    let code: i64 = |numeric|::widen_i32_to_i64(|fs_adapter|::posix_errno());
+    let neg: i64 = 0 - code;
+    transition neg < 0 {
+        true -> neg,
+        false -> -22
+    }
+}
+
+machine settle_i32(rc: i32) -> i32
+reaches none {
+    transition rc < 0 {
+        true -> darwin_neg_errno_i32(),
+        false -> rc
+    }
+}
+
+machine settle_i64(rc: i64) -> i64
+reaches none {
+    transition rc < 0 {
+        true -> darwin_neg_errno_i64(),
+        false -> rc
+    }
+}
+
+machine clamp_u64(v: u64, hi: u64) -> u64
+reaches none
+ensures result <= v && result <= hi {
+    transition v <= hi {
+        true -> v,
+        false -> hi
+    }
+}
+
+machine copy_sockaddr_out(src: @[u8; 28], dst: @mutable [u8])
+reaches none {
+    let lim: u64 = clamp_u64(28, dst.length);
+    walk(src, dst, lim)
+    machine walk(src: @[u8; 28], dst: @mutable [u8], remaining: u64)
+    requires remaining <= 28 && remaining <= dst.length
+    terminates by remaining {
+        transition remaining > 0 {
+            true -> {
+                let idx: u64 = remaining - 1;
+                dst[idx] = src[idx];
+                walk(src, dst, idx)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine configure_new_socket<const Io: DarwinPosixNetworkIo>(fd: i32)
+reaches none {
+    _ = Io::fcntl(fd, DARWIN_F_SETFD, DARWIN_FD_CLOEXEC as i64);
+    let one: [u8; 4] = [1, 0, 0, 0];
+    _ = Io::setsockopt(fd, DARWIN_SOL_SOCKET, DARWIN_SO_NOSIGPIPE, @one[..]);
+}
+
+public machine darwin_socket_open<const Io: DarwinPosixNetworkIo>(domain: i32, sock_type: i32, protocol: i32) -> i32
+reaches |authority|::Network {
+    let fd: i32 = settle_i32(Io::socket(domain, sock_type, protocol));
+    transition fd >= 0 {
+        true -> {
+            configure_new_socket::<Io>(fd);
+            fd
+        },
+        false -> fd
+    }
+}
+
+public machine darwin_connect_raw<const Io: DarwinPosixNetworkIo>(fd: i32, sockaddr: @[u8]) -> i32
+reaches |authority|::NetworkInitiateContact {
+    settle_i32(Io::connect(fd, sockaddr))
+}
+
+public machine darwin_bind_raw<const Io: DarwinPosixNetworkIo>(fd: i32, sockaddr: @[u8]) -> i32
+reaches |authority|::Network {
+    settle_i32(Io::bind(fd, sockaddr))
+}
+
+public machine darwin_listen_raw<const Io: DarwinPosixNetworkIo>(fd: i32, backlog: i32) -> i32
+reaches |authority|::NetworkServe {
+    settle_i32(Io::listen(fd, backlog))
+}
+
+public machine darwin_accept_raw<const Io: DarwinPosixNetworkIo>(fd: i32, peer_out: @mutable [u8]) -> i32
+reaches |authority|::NetworkServe {
+    mutable addr: [u8; 28];
+    mutable addrlen: u32 = 28;
+    let cfd: i32 = settle_i32(Io::accept(fd, @mutable addr, @mutable addrlen));
+    transition cfd >= 0 {
+        true -> {
+            configure_new_socket::<Io>(cfd);
+            copy_sockaddr_out(@addr, peer_out);
+            cfd
+        },
+        false -> cfd
+    }
+}
+
+public machine darwin_send_raw<const Io: DarwinPosixNetworkIo>(fd: i32, bytes: @[u8], flags: i32) -> i64
+reaches |authority|::NetworkSend {
+    settle_i64(Io::send(fd, bytes, flags))
+}
+
+public machine darwin_recv_raw<const Io: DarwinPosixNetworkIo>(fd: i32, buffer: @mutable [u8], count: u64, flags: i32) -> i64
+reaches |authority|::NetworkReceive {
+    let want: u64 = clamp_u64(count, buffer.length);
+    settle_i64(Io::recv(fd, @mutable buffer[0..want], flags))
+}
+
+public machine darwin_sendto_raw<const Io: DarwinPosixNetworkIo>(fd: i32, bytes: @[u8], flags: i32, dest_addr: @[u8]) -> i64
+reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend {
+    settle_i64(Io::sendto(fd, bytes, flags, dest_addr))
+}
+
+public machine darwin_recvfrom_raw<const Io: DarwinPosixNetworkIo>(
+    fd: i32,
+    buffer: @mutable [u8],
+    count: u64,
+    flags: i32,
+    src_addr_out: @mutable [u8]
+) -> i64
+reaches |authority|::NetworkReceive {
+    let want: u64 = clamp_u64(count, buffer.length);
+    mutable addr: [u8; 28];
+    mutable addrlen: u32 = 28;
+    let n: i64 = settle_i64(Io::recvfrom(fd, @mutable buffer[0..want], flags, @mutable addr, @mutable addrlen));
+    transition n >= 0 {
+        true -> {
+            copy_sockaddr_out(@addr, src_addr_out);
+            n
+        },
+        false -> n
+    }
+}
+
+public machine darwin_getaddrinfo_raw(node: @[u8], service: @[u8], family: i32, out_addr: @mutable [u8]) -> i32
+reaches |authority|::NetworkResolveName {
+    -45
+}
+
+public machine darwin_getsockname_raw<const Io: DarwinPosixNetworkIo>(fd: i32, local_out: @mutable [u8]) -> i32
+reaches none {
+    mutable addr: [u8; 28];
+    mutable addrlen: u32 = 28;
+    let rc: i32 = settle_i32(Io::getsockname(fd, @mutable addr, @mutable addrlen));
+    transition rc == 0 {
+        true -> {
+            copy_sockaddr_out(@addr, local_out);
+            0
+        },
+        false -> rc
+    }
+}
+
+public machine darwin_setsockopt_reuseaddr<const Io: DarwinPosixNetworkIo>(fd: i32) -> i32
+reaches none {
+    let one: [u8; 4] = [1, 0, 0, 0];
+    settle_i32(Io::setsockopt(fd, DARWIN_SOL_SOCKET, DARWIN_SO_REUSEADDR, @one[..]))
+}
+
+public machine darwin_shutdown_raw<const Io: DarwinPosixNetworkIo>(fd: i32, how: i32) -> i32
+reaches none {
+    settle_i32(Io::shutdown(fd, how))
+}
+
+public machine darwin_close_raw<const Io: DarwinPosixNetworkIo>(fd: i32) -> i32
+reaches none {
+    settle_i32(Io::close(fd))
+}

@@ -10,8 +10,15 @@
 // an `O_CLOEXEC` status pipe so `spawn_raw` fails cleanly and reaps the child
 // with zero leaked descriptors or zombie processes.
 
+use console_process.omg as cp;
 use families/posix/console_process_host.omg as raw_cp;
 use {omega}/language/core/process/program_launch.omg as authority;
+
+public LinuxPosixConsoleProcessTarget satisfies |raw_cp|::PosixConsoleProcessTarget {
+    machine error_kind(neg_errno: i32) -> |cp|::ProcessErrorKind reaches none {
+        |raw_cp|::posix_process_errno_to_kind(neg_errno)
+    }
+}
 
 const PATH_BUF_CAP: u64 = 4096;
 const SLAB_CAP: u64     = 32768;
