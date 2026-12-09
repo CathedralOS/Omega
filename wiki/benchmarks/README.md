@@ -22,7 +22,7 @@ GitHub Pages dashboard above.
 | `linux_x86_64` | Intel Core i7-11800H (8c/16t · 32 GiB) | [data/linux_x86_64--intel-i7-11800h-8c-32g.json](data/linux_x86_64--intel-i7-11800h-8c-32g.json) | [linux_x86_64--intel-i7-11800h-8c-32g.md](linux_x86_64--intel-i7-11800h-8c-32g.md) | `eb46ad17eeb` |
 | `linux_arm64` | — | pending | — | — |
 | `macos_x86_64` | Intel Core i9-9880H (8c/16t · 16 GiB) | [data/macos_x86_64--intel-i9-9880h-8c-16g.json](data/macos_x86_64--intel-i9-9880h-8c-16g.json) | [macos_x86_64.md](macos_x86_64.md) | `9eff257f844` |
-| `macos_x86_64` | Intel Core i9-8950HK (6c/12t · 16 GiB) | [data/macos_x86_64--intel-i9-8950hk-6c-16g.json](data/macos_x86_64--intel-i9-8950hk-6c-16g.json) | [macos_x86_64--intel-i9-8950hk-6c-16g.md](macos_x86_64--intel-i9-8950hk-6c-16g.md) | `b5b54c2bcc8` |
+| `macos_x86_64` | Intel Core i9-8950HK (6c/12t · 16 GiB) | [data/macos_x86_64--intel-i9-8950hk-6c-16g.json](data/macos_x86_64--intel-i9-8950hk-6c-16g.json) | [macos_x86_64--intel-i9-8950hk-6c-16g.md](macos_x86_64--intel-i9-8950hk-6c-16g.md) | `b4cffeaedb0` |
 | `windows_x86_64` | Intel Core i9-12900K (16c/24t · 128 GiB) | [data/windows_x86_64--intel-i9-12900k-16c-128g.json](data/windows_x86_64--intel-i9-12900k-16c-128g.json) | [windows_x86_64.md](windows_x86_64.md) | `09ef8f7d331` |
 | `windows_arm64` | — | pending | — | — |
 
