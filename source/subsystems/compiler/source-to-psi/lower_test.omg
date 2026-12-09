@@ -527,6 +527,69 @@ machine test_body_ast_neg_type_parse_twins(
         && expect_bast_staged_err(@n_paren[..], |an|::ANALYZE_ERR_INPUT, ts, prog, mono, ir)
 }
 
+machine test_mono_runtime_val_aliases_and_impl_regions(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    // 1. Runtime-capable value binders (`Limit: u32`) vs static `const N: u64`.
+    let rv_src: @[u8] = "data Indexed<Limit: u32> [copy] { value: u32; } data Fixed<const N: u64> { items: [u8; N]; } data BadArr<Limit: u32> { items: [u8; Limit]; } machine use_rt(limit: u32, other: u32) { let a: Indexed<16> = Indexed { value: 1 }; let b: Indexed<limit> = Indexed { value: 2 }; }";
+    let ok_rv_sc: bool = |index|::scan_file(rv_src, ts, prog);
+    |mono|::reset_mono(mono);
+    let es: |mcor|::TypeSubst = |mono|::empty_subst();
+    let rt_16: |mcor|::ResolvedType = |mono|::resolve_type_mono(rv_src, prog, mono, 189, 11, @es, 0);
+    let rt_lim: |mcor|::ResolvedType = |mono|::resolve_type_mono(rv_src, prog, mono, 232, 14, @es, 0);
+    let ok_rv_pos: bool = ok_rv_sc && rt_16.ok && rt_lim.ok && rt_16.type_id != rt_lim.type_id;
+
+    let rv_neg_const: @[u8] = "data Fixed<const N: u64> { items: [u8; N]; } machine bad(limit: u32) { let x: Fixed<limit> = Fixed { items: [0] }; }";
+    let ok_rv_nc: bool = !scan_and_lower_last(rv_neg_const, ts, prog, mono, ir) && mono.err_code == |arena|::CHK_GENERIC_ARITY;
+
+    let rv_neg_stat: @[u8] = "data BadArr<Limit: u32> { items: [u8; Limit]; } machine bad(limit: u32) { let x: BadArr<limit> = BadArr { items: [0] }; }";
+    let ok_rv_ns: bool = !scan_and_lower_last(rv_neg_stat, ts, prog, mono, ir) && mono.err_code == |arena|::CHK_GENERIC_ARITY;
+
+    // 2. Transparent generic aliases: `[u8; Count + Bias]` satisfies `T [copy]`, distinct extents do not collide,
+    //    and non-copy args to `Alias<T [copy]>` reject with `CHK_BOUND_FAILED`.
+    let al_src: @[u8] = "const Bias: u64 = 1; data Padded<const Count: u64> = [u8; Count + Bias]; data Packet<T [copy]> [copy] { value: T; } data NonCopy { v: u64; } data CopyAl<T [copy]> = [T; 2]; machine m() { let a: Packet<Padded<3u64>>; let b: Packet<Padded<4u64>>; }";
+    let ok_al_sc: bool = |index|::scan_file(al_src, ts, prog);
+    |mono|::reset_mono(mono);
+    let p3: |mcor|::ResolvedType = |mono|::resolve_type_mono(al_src, prog, mono, 194, 20, @es, 0);
+    let p4: |mcor|::ResolvedType = |mono|::resolve_type_mono(al_src, prog, mono, 223, 20, @es, 0);
+    let ok_al_pos: bool = ok_al_sc && p3.ok && p4.ok && p3.type_id != p4.type_id && p3.copy_kind == |arena|::COPY_COPY;
+
+    let al_neg_src: @[u8] = "data NonCopy { v: u64; } data CopyAl<T [copy]> = [T; 2]; machine bad() { let x: CopyAl<NonCopy>; }";
+    let ok_al_neg: bool = !scan_and_lower_last(al_neg_src, ts, prog, mono, ir) && mono.err_code == |arena|::CHK_BOUND_FAILED;
+
+    // 3. Borrow referent preservation through generic `GPARAM_TYPE` substitution & dedup.
+    let br_src: @[u8] = "data Ticket [copy] { number: u64; } data BoxRef<T [copy]> [copy] { item: T; } machine m(t: @Ticket, u: @u64) { let a: BoxRef<@Ticket>; let b: BoxRef<@u64>; }";
+    let ok_br_sc: bool = |index|::scan_file(br_src, ts, prog);
+    |mono|::reset_mono(mono);
+    let br1: |mcor|::ResolvedType = |mono|::resolve_type_mono(br_src, prog, mono, 118, 15, @es, 0);
+    let br2: |mcor|::ResolvedType = |mono|::resolve_type_mono(br_src, prog, mono, 142, 12, @es, 0);
+    let ok_br: bool = ok_br_sc && br1.ok && br2.ok && br1.type_id != br2.type_id;
+
+    // 4. Generic `DECL_SATISFIES` impl arguments with lifetime/const region forwarding (positive + negative twin).
+    let irf_pos: @[u8] = "trait Tag { machine mark(); } Choice<'held, const Index: u64> satisfies Tag { machine mark() {} } data Holder<const Implementation: Tag> [copy] { value: u64; } machine forward<'storage, const N: u64>(value: Holder<Choice<'storage, N>>) -> Holder<Choice<'storage, N>> { value } machine observed<'environment, 'storage, const N: u64>(value: Holder<Choice<'environment, N>>) -> Holder<Choice<'environment, N>> { forward::<N>(value) } machine ex<'environment, 'storage>(e: @'environment u64, s: @'storage u64) -> u64 { let v: Holder<Choice<'environment, 7u64>> = Holder { value: 42u64 }; let r: Holder<Choice<'environment, 7u64>> = observed::<7u64>(v); r.value }";
+    let ok_irf_p: bool = scan_and_lower_last(irf_pos, ts, prog, mono, ir) && ir.ok;
+
+    let irf_neg: @[u8] = "trait Tag { machine mark(); } Choice<'held, const Index: u64> satisfies Tag { machine mark() {} } data Holder<const Implementation: Tag> [copy] { value: u64; } machine forward<'storage, const N: u64>(value: Holder<Choice<'storage, N>>) -> Holder<Choice<'storage, N>> { value } machine observed<'environment, 'storage, const N: u64>(value: Holder<Choice<'environment, N>>) -> Holder<Choice<'storage, N>> { forward::<N>(value) } machine ex<'environment, 'storage>(e: @'environment u64, s: @'storage u64) -> u64 { let v: Holder<Choice<'environment, 7u64>> = Holder { value: 42u64 }; let r: Holder<Choice<'environment, 7u64>> = observed::<7u64>(v); r.value }";
+    let ok_irf_n: bool = !scan_and_lower_last(irf_neg, ts, prog, mono, ir);
+
+    ok_rv_pos && ok_rv_nc && ok_rv_ns && ok_al_pos && ok_al_neg && ok_br && ok_irf_p && ok_irf_n
+
+    machine scan_and_lower_last(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool terminates? {
+        let ok_s: bool = |index|::scan_file(src, ts, prog);
+        let did: u64 = find_last_machine_did(prog);
+        ok_s && did > 0 && lower_plain(src, prog, mono, did, ts, ir)
+    }
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |lower|::lifecycle_example(ts, prog, ir)
         && test_lower_add_consts(ts, prog, mono, ir)
@@ -548,4 +611,5 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::P
         && test_body_ast_drop5_blk(ts, prog, mono, ir)
         && test_body_ast_neg_res_twins(ts, prog, mono, ir)
         && test_body_ast_neg_type_parse_twins(ts, prog, mono, ir)
+        && test_mono_runtime_val_aliases_and_impl_regions(ts, prog, mono, ir)
 }
