@@ -172,6 +172,7 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         Kind::BitwiseAndI64Mask { .. } => (Family::BitwiseAndI64Mask, 2, 0),
         Kind::WrappingAddI64Immediate { .. } => (Family::WrappingAddI64Immediate, 2, 0),
         Kind::BitwiseAndI64Immediate { .. } => (Family::BitwiseAndI64Immediate, 2, 0),
+        Kind::BitwiseOrI64Immediate { .. } => (Family::BitwiseOrI64Immediate, 2, 0),
         Kind::BitwiseXorI64Immediate { .. } => (Family::BitwiseXorI64Immediate, 2, 0),
         Kind::ReturnScalar => (Family::ReturnScalar, 1, 0),
         Kind::ReturnAggregate { fragment_count } => {
@@ -183,6 +184,7 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         Kind::ReturnUnit => (Family::ReturnUnit, 0, 0),
         Kind::MultiplyAddI64
         | Kind::ShiftedAluI64 { .. }
+        | Kind::ExtractBitsU64 { .. }
         | Kind::ConditionalCompareI64 { .. }
         | Kind::ConditionalCompareI64Immediate { .. } => {
             return Err(Error::AlternativeMismatch);

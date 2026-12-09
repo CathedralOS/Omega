@@ -771,16 +771,22 @@ pub(crate) fn encode_unchecked(
                 bytes.extend(mask.to_le_bytes());
             }
         }
-        Kind::BitwiseAndI64Immediate { mask } | Kind::BitwiseXorI64Immediate { mask } => {
+        Kind::BitwiseAndI64Immediate { mask }
+        | Kind::BitwiseOrI64Immediate { mask }
+        | Kind::BitwiseXorI64Immediate { mask } => {
+            let Ok(imm32) = i32::try_from(mask as i64) else {
+                return Err(Error::EncodedFormMismatch);
+            };
             if regs[1] != regs[0] {
                 rr64(&mut bytes, 0x89, regs[0], regs[1]);
             }
-            let ext = if matches!(kind, Kind::BitwiseAndI64Immediate { .. }) {
-                4
-            } else {
-                6
+            let ext = match kind {
+                Kind::BitwiseAndI64Immediate { .. } => 4,
+                Kind::BitwiseOrI64Immediate { .. } => 1,
+                Kind::BitwiseXorI64Immediate { .. } => 6,
+                _ => unreachable!(),
             };
-            if let Ok(imm8) = i8::try_from(mask) {
+            if let Ok(imm8) = i8::try_from(imm32) {
                 bytes.extend([
                     rex64(0, 0, regs[1]),
                     0x83,
@@ -789,7 +795,7 @@ pub(crate) fn encode_unchecked(
                 ]);
             } else {
                 bytes.extend([rex64(0, 0, regs[1]), 0x81, modrm(3, ext, regs[1])]);
-                bytes.extend(mask.to_le_bytes());
+                bytes.extend(imm32.to_le_bytes());
             }
         }
         Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 => match alternative.variant {
@@ -834,6 +840,7 @@ pub(crate) fn encode_unchecked(
         }
         Kind::MultiplyAddI64
         | Kind::ShiftedAluI64 { .. }
+        | Kind::ExtractBitsU64 { .. }
         | Kind::ConditionalCompareI64 { .. }
         | Kind::ConditionalCompareI64Immediate { .. } => {
             return Err(Error::AlternativeMismatch);
@@ -954,6 +961,7 @@ pub(crate) fn footprint(
         | Kind::RotateRightI64Immediate { .. }
         | Kind::BitwiseAndI64Mask { .. }
         | Kind::BitwiseAndI64Immediate { .. }
+        | Kind::BitwiseOrI64Immediate { .. }
         | Kind::BitwiseXorI64Immediate { .. } => (vec![0], vec![1], true),
         Kind::CompareI64Zero | Kind::CompareI64Immediate { .. } => (vec![0], vec![], true),
         Kind::CompareI64 => (vec![0, 1], vec![], true),

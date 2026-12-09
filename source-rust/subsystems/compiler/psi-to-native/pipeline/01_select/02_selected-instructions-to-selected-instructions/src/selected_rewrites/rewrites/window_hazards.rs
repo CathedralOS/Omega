@@ -56,8 +56,10 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | ShiftRightI64Immediate { .. }
         | RotateRightI64Immediate { .. }
         | BitwiseAndI64Mask { .. }
+        | ExtractBitsU64 { .. }
         | WrappingAddI64Immediate { .. }
         | BitwiseAndI64Immediate { .. }
+        | BitwiseOrI64Immediate { .. }
         | BitwiseXorI64Immediate { .. }
         | SaturatingAdd { .. }
         | WrappingAddI64

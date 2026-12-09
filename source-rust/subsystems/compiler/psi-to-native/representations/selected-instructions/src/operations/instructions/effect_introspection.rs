@@ -572,7 +572,9 @@ impl SelectedInstructionKind {
             | Self::RotateRightI64Immediate { .. }
             | Self::BitwiseAndI64Mask { .. }
             | Self::BitwiseAndI64Immediate { .. }
-            | Self::BitwiseXorI64Immediate { .. } => InstructionEffect {
+            | Self::BitwiseOrI64Immediate { .. }
+            | Self::BitwiseXorI64Immediate { .. }
+            | Self::ExtractBitsU64 { .. } => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
                 touches_flags: true,
@@ -1187,7 +1189,9 @@ impl SelectedInstructionKind {
             | Self::RotateRightI64Immediate { .. }
             | Self::BitwiseAndI64Mask { .. }
             | Self::BitwiseAndI64Immediate { .. }
+            | Self::BitwiseOrI64Immediate { .. }
             | Self::BitwiseXorI64Immediate { .. }
+            | Self::ExtractBitsU64 { .. }
             | Self::ConditionalBranchNonZero
             | Self::ConditionalBranchZero
             | Self::BranchIfNonZeroI64

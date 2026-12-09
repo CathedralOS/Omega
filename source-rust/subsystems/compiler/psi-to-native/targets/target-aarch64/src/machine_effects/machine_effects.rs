@@ -935,8 +935,10 @@ fn encoded_effects(
         | S::ShiftRightI64Immediate
         | S::RotateRightI64Immediate
         | S::BitwiseAndI64Mask
+        | S::ExtractBitsU64
         | S::WrappingAddI64Immediate
         | S::BitwiseAndI64Immediate
+        | S::BitwiseOrI64Immediate
         | S::BitwiseXorI64Immediate => plain(vec![0], vec![1]),
         S::SaturatingAdd(_)
         | S::SaturatingSubtract(_)

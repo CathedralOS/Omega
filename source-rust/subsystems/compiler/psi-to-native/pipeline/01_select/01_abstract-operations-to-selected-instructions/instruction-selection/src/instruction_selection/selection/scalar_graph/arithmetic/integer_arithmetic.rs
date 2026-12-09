@@ -24,6 +24,21 @@ pub(crate) fn bitwise_and_mask_width(mask: u64, architecture: target::Architectu
     (1..=max_width).contains(&width).then_some(width)
 }
 
+/// Return true when `mask` can be encoded directly as an immediate operand of
+/// `Bitwise{And,Or,Xor}I64Immediate` on `architecture`.
+pub(crate) fn bitwise_logical_immediate_supported(
+    mask: u64,
+    architecture: target::Architecture,
+) -> bool {
+    match architecture {
+        target::Architecture::Aarch64 => {
+            selected_instructions::instructions::aarch64_logical_immediate_encoding(mask).is_some()
+        }
+        target::Architecture::X86_64 => i32::try_from(mask as i64).is_ok(),
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
+    }
+}
+
 struct ConstantEntry<'a> {
     value: semantic_vocabulary::ValueId,
     constant: IntegerValue,
@@ -63,6 +78,13 @@ struct FoldedBitwiseAndMask<'a> {
     other: semantic_vocabulary::ValueId,
     constant: semantic_vocabulary::ValueId,
     width: u8,
+    folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
+}
+
+struct FoldedBitwiseLogicalImmediate<'a> {
+    other: semantic_vocabulary::ValueId,
+    constant: semantic_vocabulary::ValueId,
+    kind: SelectedInstructionKind,
     folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
 }
 
@@ -364,6 +386,51 @@ impl<'a> ImmediateConstants<'a> {
                 other,
                 constant: constant_value,
                 width,
+                folded_constant: (entry.folded_into == Some(operation.operation))
+                    .then_some(entry.row),
+            });
+        }
+        None
+    }
+
+    fn bitwise_logical_immediate(
+        &self,
+        operation: &legalized_operations::LegalizedScalarInstruction,
+        architecture: target::Architecture,
+    ) -> Option<FoldedBitwiseLogicalImmediate<'a>> {
+        let (left, right, make_kind): (_, _, fn(u64) -> SelectedInstructionKind) = match operation
+            .kind
+        {
+            LegalizedScalarInstructionKind::BitwiseAnd { left, right } => (left, right, |mask| {
+                SelectedInstructionKind::BitwiseAndI64Immediate { mask }
+            }),
+            LegalizedScalarInstructionKind::BitwiseOr { left, right } => (left, right, |mask| {
+                SelectedInstructionKind::BitwiseOrI64Immediate { mask }
+            }),
+            LegalizedScalarInstructionKind::BitwiseXor { left, right } => (left, right, |mask| {
+                SelectedInstructionKind::BitwiseXorI64Immediate { mask }
+            }),
+            _ => return None,
+        };
+        let result = operation.result?;
+        fixed_integer_word(result.scalar_type)?;
+        for (constant_value, other) in [(right, left), (left, right)] {
+            let Some(entry) = self.entry(constant_value) else {
+                continue;
+            };
+            if entry.scalar_type != result.scalar_type {
+                continue;
+            }
+            let Some(mask) = decode_integer_constant_bits(entry.constant) else {
+                continue;
+            };
+            if !bitwise_logical_immediate_supported(mask, architecture) {
+                continue;
+            }
+            return Some(FoldedBitwiseLogicalImmediate {
+                other,
+                constant: constant_value,
+                kind: make_kind(mask),
                 folded_constant: (entry.folded_into == Some(operation.operation))
                     .then_some(entry.row),
             });
@@ -811,7 +878,27 @@ fn selected_constant_for(
                 let Some(mask) = decode_integer_constant_bits(entry.constant) else {
                     continue;
                 };
-                if bitwise_and_mask_width(mask, capabilities.architecture).is_some() {
+                if bitwise_and_mask_width(mask, capabilities.architecture).is_some()
+                    || bitwise_logical_immediate_supported(mask, capabilities.architecture)
+                {
+                    return Some(candidate);
+                }
+            }
+            None
+        }
+        LegalizedScalarInstructionKind::BitwiseOr { left, right }
+        | LegalizedScalarInstructionKind::BitwiseXor { left, right } => {
+            for candidate in [right, left] {
+                let Some(entry) = lookup(candidate) else {
+                    continue;
+                };
+                if entry.scalar_type != result.scalar_type {
+                    continue;
+                }
+                let Some(mask) = decode_integer_constant_bits(entry.constant) else {
+                    continue;
+                };
+                if bitwise_logical_immediate_supported(mask, capabilities.architecture) {
                     return Some(candidate);
                 }
             }
@@ -1046,6 +1133,35 @@ pub(crate) fn emit(
                     SelectedInstructionKind::BitwiseAndI64Mask {
                         width: folded.width,
                     },
+                    constraints.keys.extend_integer_word,
+                    &[other_register, output],
+                    merged_operation_provenance(
+                        folded.folded_constant,
+                        operation,
+                        vec![*left, *right, result.value],
+                        Vec::new(),
+                    ),
+                )?;
+                return Ok(output);
+            }
+            if let Some(folded) = immediate_constants
+                .bitwise_logical_immediate(operation, environment.target().architecture)
+            {
+                let (_, other_register, _, other_type) =
+                    builder.resolve(folded.other).ok_or_else(invalid)?;
+                if folded.folded_constant.is_none() {
+                    let (_, _, _, constant_type) =
+                        builder.resolve(folded.constant).ok_or_else(invalid)?;
+                    if constant_type != scalar_type {
+                        return Err(invalid());
+                    }
+                }
+                if other_type != scalar_type || fixed_integer_word(scalar_type).is_none() {
+                    return Err(invalid());
+                }
+                let output = builder.register(result.value, result.definition_site, scalar_type)?;
+                builder.emit_integer(
+                    folded.kind,
                     constraints.keys.extend_integer_word,
                     &[other_register, output],
                     merged_operation_provenance(

@@ -77,7 +77,10 @@ impl PreparedTwoAddressPreferences {
                     | SelectedInstructionKind::ShiftRightU64Immediate { .. }
                     | SelectedInstructionKind::ShiftRightI64Immediate { .. }
                     | SelectedInstructionKind::RotateRightI64Immediate { .. }
-                    | SelectedInstructionKind::BitwiseAndI64Mask { .. } => {
+                    | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+                    | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
+                    | SelectedInstructionKind::BitwiseOrI64Immediate { .. }
+                    | SelectedInstructionKind::BitwiseXorI64Immediate { .. } => {
                         if let [src, dst] = instruction.operands.as_slice() {
                             push_edge(src.virtual_register, dst.virtual_register, 1);
                         }

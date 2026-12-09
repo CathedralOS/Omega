@@ -9601,6 +9601,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
     }
 }
 
+#[test]
 fn fuse_shifted_alu_and_adds_across_targets() {
     use selected_instructions::{
         SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedFunction,
@@ -9858,6 +9859,328 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                 gpr_class
             ),
             "{target:?}: multi-use shift must not fuse"
+        );
+
+        // ShiftRightU64Immediate + BitwiseAndI64Mask / ZeroExtendU8 -> ExtractBitsU64 on AArch64 only.
+        let build_extract = |shift: u8, mask_kind: SelectedInstructionKind, extra_use: bool| {
+            let mut insts = vec![
+                mk_inst(
+                    0,
+                    SelectedInstructionKind::ShiftRightU64Immediate { shift },
+                    keys.extend_integer_word,
+                    shift_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(2)],
+                ),
+                mk_inst(
+                    1,
+                    mask_kind,
+                    keys.extend_integer_word,
+                    shift_row,
+                    &[VirtualRegisterId(2), VirtualRegisterId(3)],
+                ),
+            ];
+            if extra_use {
+                insts.push(mk_inst(
+                    2,
+                    SelectedInstructionKind::WrappingAddI64,
+                    keys.add_i64,
+                    add_row,
+                    &[
+                        VirtualRegisterId(3),
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(3),
+                    ],
+                ));
+            }
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    virtual_registers: vec![
+                        mk_vreg(
+                            0,
+                            VirtualRegisterOrigin::EntryParameter {
+                                parameter_index: 0,
+                                source_value: ValueId::new(1).unwrap(),
+                            },
+                        ),
+                        mk_vreg(
+                            1,
+                            VirtualRegisterOrigin::EntryParameter {
+                                parameter_index: 1,
+                                source_value: ValueId::new(2).unwrap(),
+                            },
+                        ),
+                        mk_vreg(
+                            2,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(0),
+                                operand: 1,
+                            },
+                        ),
+                        mk_vreg(
+                            3,
+                            VirtualRegisterOrigin::InstructionResult {
+                                instruction: SelectedInstructionId(1),
+                                source_value: ValueId::new(3).unwrap(),
+                            },
+                        ),
+                    ],
+                    structural_block_parameters: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: insts,
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            4,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(3)],
+                        ),
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]),
+            }
+        };
+
+        let mut ubfx_mask = build_extract(
+            10,
+            SelectedInstructionKind::BitwiseAndI64Mask { width: 10 },
+            false,
+        );
+        assert_eq!(
+            super::strength_reduce::fuse_shifted_alu_and_adds(
+                &mut ubfx_mask,
+                &env,
+                &keys,
+                gpr_class
+            ),
+            is_aarch64
+        );
+        if is_aarch64 {
+            assert_eq!(ubfx_mask.blocks[0].instructions.len(), 1);
+            assert_eq!(
+                ubfx_mask.blocks[0].instructions[0].kind,
+                SelectedInstructionKind::ExtractBitsU64 {
+                    shift: 10,
+                    width: 10,
+                }
+            );
+        }
+
+        let mut ubfx_zext8 = build_extract(8, SelectedInstructionKind::ZeroExtendU8, false);
+        assert_eq!(
+            super::strength_reduce::fuse_shifted_alu_and_adds(
+                &mut ubfx_zext8,
+                &env,
+                &keys,
+                gpr_class
+            ),
+            is_aarch64
+        );
+        if is_aarch64 {
+            assert_eq!(
+                ubfx_zext8.blocks[0].instructions[0].kind,
+                SelectedInstructionKind::ExtractBitsU64 { shift: 8, width: 8 }
+            );
+        }
+
+        // Negative: shift + width > 64 or multi-use shift must not fuse.
+        let mut ubfx_overflow = build_extract(60, SelectedInstructionKind::ZeroExtendU8, false);
+        assert!(!super::strength_reduce::fuse_shifted_alu_and_adds(
+            &mut ubfx_overflow,
+            &env,
+            &keys,
+            gpr_class
+        ));
+        let mut ubfx_multi = build_extract(
+            2,
+            SelectedInstructionKind::BitwiseAndI64Mask { width: 2 },
+            true,
+        );
+        assert!(!super::strength_reduce::fuse_shifted_alu_and_adds(
+            &mut ubfx_multi,
+            &env,
+            &keys,
+            gpr_class
+        ));
+    }
+}
+
+#[test]
+fn logical_immediates_fold_across_aarch64_and_x86_64() {
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedFunction,
+        SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+        SelectedInstructionKind, SelectedInstructionProvenance, SelectedTerminator,
+        VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, ScalarType, ValueId,
+    };
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let is_aarch64 = target == NativeTarget::macos_arm64();
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let sub_row = env.constraint(keys.subtract_i64).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: u64_ty,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: super::make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let run_case = |op: SelectedInstructionKind, mask: u64| -> SelectedInstructionKind {
+            let mut func = SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    virtual_registers: vec![
+                        mk_vreg(
+                            0,
+                            VirtualRegisterOrigin::EntryParameter {
+                                parameter_index: 0,
+                                source_value: ValueId::new(1).unwrap(),
+                            },
+                        ),
+                        mk_vreg(
+                            1,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(0),
+                                operand: 0,
+                            },
+                        ),
+                        mk_vreg(
+                            2,
+                            VirtualRegisterOrigin::InstructionResult {
+                                instruction: SelectedInstructionId(1),
+                                source_value: ValueId::new(2).unwrap(),
+                            },
+                        ),
+                    ],
+                    structural_block_parameters: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![
+                        mk_inst(
+                            0,
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(u128::from(mask)),
+                            },
+                            keys.materialize_i64,
+                            mat_row,
+                            &[VirtualRegisterId(1)],
+                        ),
+                        mk_inst(
+                            1,
+                            op,
+                            keys.subtract_i64,
+                            sub_row,
+                            &[
+                                VirtualRegisterId(0),
+                                VirtualRegisterId(1),
+                                VirtualRegisterId(2),
+                            ],
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            2,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(2)],
+                        ),
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]),
+            };
+            super::cleanup::fold_scalar_immediates(&mut func, &env, &keys, &HashSet::new());
+            func.blocks[0].instructions.last().unwrap().kind
+        };
+
+        // 0x3c and 1 are valid logical immediates on both AArch64 and x86-64.
+        assert_eq!(
+            run_case(SelectedInstructionKind::BitwiseOrI64, 1),
+            SelectedInstructionKind::BitwiseOrI64Immediate { mask: 1 }
+        );
+        assert_eq!(
+            run_case(SelectedInstructionKind::BitwiseXorI64, 0x3c),
+            SelectedInstructionKind::BitwiseXorI64Immediate { mask: 0x3c }
+        );
+        assert_eq!(
+            run_case(SelectedInstructionKind::BitwiseAndI64, 0x3c),
+            SelectedInstructionKind::BitwiseAndI64Immediate { mask: 0x3c }
+        );
+
+        // 0x8000_0000_0000_0000 fits AArch64 bitmask immediates, not x86-64 sign-extended i32.
+        assert_eq!(
+            run_case(
+                SelectedInstructionKind::BitwiseXorI64,
+                0x8000_0000_0000_0000
+            ),
+            if is_aarch64 {
+                SelectedInstructionKind::BitwiseXorI64Immediate {
+                    mask: 0x8000_0000_0000_0000,
+                }
+            } else {
+                SelectedInstructionKind::BitwiseXorI64
+            }
+        );
+
+        // 0xa5 fits x86-64 imm8, not AArch64 bitmask immediates.
+        assert_eq!(
+            run_case(SelectedInstructionKind::BitwiseXorI64, 0xa5),
+            if is_aarch64 {
+                SelectedInstructionKind::BitwiseXorI64
+            } else {
+                SelectedInstructionKind::BitwiseXorI64Immediate { mask: 0xa5 }
+            }
         );
     }
 }

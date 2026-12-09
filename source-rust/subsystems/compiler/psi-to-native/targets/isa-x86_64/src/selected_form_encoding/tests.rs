@@ -2613,6 +2613,16 @@ fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
             &["rdx", "rdx"][..],
         ),
         (
+            Kind::BitwiseOrI64Immediate { mask: 1 },
+            Family::BitwiseOrI64Immediate,
+            &["rax", "rax"][..],
+        ),
+        (
+            Kind::BitwiseOrI64Immediate { mask: 0x00ff_0000 },
+            Family::BitwiseOrI64Immediate,
+            &["r9", "rcx"][..],
+        ),
+        (
             Kind::CompareI64Immediate {
                 immediate: IntegerValue::Signed(-32768),
             },

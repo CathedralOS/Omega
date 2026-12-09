@@ -654,6 +654,12 @@ impl SelectedConstraintKeys {
                     None => None,
                 };
             }
+            MachineSemanticKind::ExtractBitsU64 => {
+                return match self.rows.multiply_add_i64 {
+                    Some(_) => Some(self.rows.extend_integer_word),
+                    None => None,
+                };
+            }
             MachineSemanticKind::CopyFloat64 => return self.rows.copy_float64,
             MachineSemanticKind::PackedSubF32x4Reg => return self.rows.packed_sub_f32x4_reg,
             MachineSemanticKind::PackedMulF32x4Reg => return self.rows.packed_mul_f32x4_reg,
@@ -928,6 +934,7 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::RotateRightI64Immediate
             | MachineSemanticKind::BitwiseAndI64Mask
             | MachineSemanticKind::BitwiseAndI64Immediate
+            | MachineSemanticKind::BitwiseOrI64Immediate
             | MachineSemanticKind::BitwiseXorI64Immediate => self.rows.extend_integer_word,
             MachineSemanticKind::ByteViewAddress
             | MachineSemanticKind::AddShiftedLeftI64

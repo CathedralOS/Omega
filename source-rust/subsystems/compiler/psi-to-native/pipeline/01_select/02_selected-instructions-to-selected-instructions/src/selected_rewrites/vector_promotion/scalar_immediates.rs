@@ -23,7 +23,15 @@ pub(super) fn fold_scalar_immediates(
     let sub_imm_row = environment.constraint(keys.subtract_i64_immediate);
     let cmp0_row = environment.constraint(keys.compare_i64_zero);
     let cmp_imm_row = environment.constraint(keys.compare_i64_immediate);
-    let is_x86_64 = environment.physical().model().architecture == target::Architecture::X86_64;
+    let arch = environment.physical().model().architecture;
+    let is_x86_64 = arch == target::Architecture::X86_64;
+    let is_aarch64 = arch == target::Architecture::Aarch64;
+    let can_encode_logical_imm = |mask: u64| -> bool {
+        (is_x86_64 && i32::try_from(mask as i64).is_ok())
+            || (is_aarch64
+                && selected_instructions::instructions::aarch64_logical_immediate_encoding(mask)
+                    .is_some())
+    };
 
     let is_untied = |row: &RegisterInstructionConstraint, expected_len: usize| -> bool {
         row.operands.len() == expected_len
@@ -573,17 +581,16 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        let mask_u64 = i64::from(mask) as u64;
                         consts.remove(&dst);
                         u8_clean.remove(&dst);
                         u16_clean.remove(&dst);
                         u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
-                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                        if let (Some(c), Some(row)) = (get_const(src, &consts), mat_row)
                             && is_untied(row, 1)
                         {
-                            let val = c & mask_u64;
+                            let val = c & mask;
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
@@ -606,36 +613,40 @@ pub(super) fn fold_scalar_immediates(
                                     u32_clean.insert(dst);
                                 }
                             }
-                        } else if !multi_def_vregs.contains(&dst) && mask >= 0 {
-                            clean_bits.insert(dst, (64 - mask_u64.leading_zeros()) as u8);
-                            if mask_u64 <= 0xff {
+                        } else if !multi_def_vregs.contains(&dst) {
+                            clean_bits.insert(dst, (64 - mask.leading_zeros()) as u8);
+                            if mask <= 0xff {
                                 u8_clean.insert(dst);
                             }
-                            if mask_u64 <= 0xffff {
+                            if mask <= 0xffff {
                                 u16_clean.insert(dst);
                             }
-                            if mask_u64 <= 0xffff_ffff {
+                            if mask <= 0xffff_ffff {
                                 u32_clean.insert(dst);
                             }
                         }
                         continue;
                     }
-                    SelectedInstructionKind::BitwiseXorI64Immediate { mask }
+                    SelectedInstructionKind::BitwiseOrI64Immediate { mask }
+                    | SelectedInstructionKind::BitwiseXorI64Immediate { mask }
                         if inst.operands.len() == 2 =>
                     {
+                        let is_or = matches!(
+                            inst.kind,
+                            SelectedInstructionKind::BitwiseOrI64Immediate { .. }
+                        );
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        let mask_u64 = i64::from(mask) as u64;
                         consts.remove(&dst);
                         u8_clean.remove(&dst);
                         u16_clean.remove(&dst);
                         u32_clean.remove(&dst);
                         clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
-                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                        if let (Some(c), Some(row)) = (get_const(src, &consts), mat_row)
                             && is_untied(row, 1)
                         {
-                            let val = c ^ mask_u64;
+                            let val = if is_or { c | mask } else { c ^ mask };
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
@@ -657,6 +668,65 @@ pub(super) fn fold_scalar_immediates(
                                 if val <= 0xffff_ffff {
                                     u32_clean.insert(dst);
                                 }
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::ExtractBitsU64 { shift, width }
+                        if inst.operands.len() == 2
+                            && shift >= 1
+                            && width >= 1
+                            && u16::from(shift) + u16::from(width) <= 64 =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if let (Some(c), Some(row)) = (get_const(src, &consts), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let shifted = c >> shift;
+                            let val = if width == 64 {
+                                shifted
+                            } else {
+                                shifted & ((1u64 << width) - 1)
+                            };
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                        } else if !multi_def_vregs.contains(&dst) {
+                            clean_bits.insert(dst, width);
+                            if width <= 8 {
+                                u8_clean.insert(dst);
+                            }
+                            if width <= 16 {
+                                u16_clean.insert(dst);
+                            }
+                            if width <= 32 {
+                                u32_clean.insert(dst);
                             }
                         }
                         continue;
@@ -1132,16 +1202,13 @@ pub(super) fn fold_scalar_immediates(
                                         mask6_defs.insert(dst, (b_idx, i_idx));
                                     }
                                 }
-                            } else if is_x86_64
-                                && i32::try_from(c as i64).is_ok()
+                            } else if can_encode_logical_imm(c)
                                 && let Some(erow) = ext_row
                                 && is_untied(erow, 2)
                             {
                                 rewrite(
                                     inst,
-                                    SelectedInstructionKind::BitwiseAndI64Immediate {
-                                        mask: c as i64 as i32,
-                                    },
+                                    SelectedInstructionKind::BitwiseAndI64Immediate { mask: c },
                                     keys.extend_integer_word,
                                     erow,
                                     &[base, dst],
@@ -1173,8 +1240,8 @@ pub(super) fn fold_scalar_immediates(
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
-                        if let (Some(&a), Some(&b), Some(row)) =
-                            (consts.get(&lhs), consts.get(&rhs), mat_row)
+                        if let (Some(a), Some(b), Some(row)) =
+                            (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
                             && is_untied(row, 1)
                         {
                             let val = a ^ b;
@@ -1207,11 +1274,9 @@ pub(super) fn fold_scalar_immediates(
                             }
                             continue;
                         }
-                        let pair = consts
-                            .get(&rhs)
-                            .copied()
+                        let pair = get_const(rhs, &consts)
                             .map(|c| (lhs, c))
-                            .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
+                            .or_else(|| get_const(lhs, &consts).map(|c| (rhs, c)));
                         if let Some((base, c)) = pair {
                             if c == 0
                                 && let Some(row) = copy_row
@@ -1224,16 +1289,13 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[base, dst],
                                 );
-                            } else if is_x86_64
-                                && i32::try_from(c as i64).is_ok()
+                            } else if can_encode_logical_imm(c)
                                 && let Some(erow) = ext_row
                                 && is_untied(erow, 2)
                             {
                                 rewrite(
                                     inst,
-                                    SelectedInstructionKind::BitwiseXorI64Immediate {
-                                        mask: c as i64 as i32,
-                                    },
+                                    SelectedInstructionKind::BitwiseXorI64Immediate { mask: c },
                                     keys.extend_integer_word,
                                     erow,
                                     &[base, dst],
@@ -1251,8 +1313,8 @@ pub(super) fn fold_scalar_immediates(
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
-                        if let (Some(&a), Some(&b), Some(row)) =
-                            (consts.get(&lhs), consts.get(&rhs), mat_row)
+                        if let (Some(a), Some(b), Some(row)) =
+                            (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
                             && is_untied(row, 1)
                         {
                             let val = a | b;
@@ -1285,22 +1347,56 @@ pub(super) fn fold_scalar_immediates(
                             }
                             continue;
                         }
-                        let pair = consts
-                            .get(&rhs)
-                            .copied()
+                        let pair = get_const(rhs, &consts)
                             .map(|c| (lhs, c))
-                            .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
-                        if let Some((base, 0)) = pair
-                            && let Some(row) = copy_row
-                            && is_untied(row, 2)
-                        {
-                            rewrite(
-                                inst,
-                                SelectedInstructionKind::CopyI64,
-                                keys.copy_i64,
-                                row,
-                                &[base, dst],
-                            );
+                            .or_else(|| get_const(lhs, &consts).map(|c| (rhs, c)));
+                        if let Some((base, c)) = pair {
+                            if c == 0
+                                && let Some(row) = copy_row
+                                && is_untied(row, 2)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CopyI64,
+                                    keys.copy_i64,
+                                    row,
+                                    &[base, dst],
+                                );
+                            } else if c == u64::MAX
+                                && let Some(mrow) = mat_row
+                                && is_untied(mrow, 1)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::MaterializeI64 {
+                                        value: IntegerValue::Unsigned(u128::from(u64::MAX)),
+                                    },
+                                    keys.materialize_i64,
+                                    mrow,
+                                    &[dst],
+                                );
+                                consts.remove(&dst);
+                                clean_bits.remove(&dst);
+                                u8_clean.remove(&dst);
+                                u16_clean.remove(&dst);
+                                u32_clean.remove(&dst);
+                                if !multi_def_vregs.contains(&dst) {
+                                    consts.insert(dst, u64::MAX);
+                                    clean_bits.insert(dst, 64);
+                                }
+                                continue;
+                            } else if can_encode_logical_imm(c)
+                                && let Some(erow) = ext_row
+                                && is_untied(erow, 2)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::BitwiseOrI64Immediate { mask: c },
+                                    keys.extend_integer_word,
+                                    erow,
+                                    &[base, dst],
+                                );
+                            }
                         }
                         consts.remove(&dst);
                         clean_bits.remove(&dst);

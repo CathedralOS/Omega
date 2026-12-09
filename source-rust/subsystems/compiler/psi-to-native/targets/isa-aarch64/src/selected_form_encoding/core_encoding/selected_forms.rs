@@ -306,6 +306,31 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::BitwiseAndI64Mask { width } if (1..=63).contains(&width) => {
             (Fam::BitwiseAndI64Mask, S::Rr(0x9240_0000 | (u32::from(width - 1) << 10)))
         }
+        Kind::ExtractBitsU64 { shift, width }
+            if shift >= 1 && width >= 1 && u16::from(shift) + u16::from(width) <= 64 =>
+        {
+            let immr = u32::from(shift);
+            let imms = u32::from(shift + width - 1);
+            (
+                Fam::ExtractBitsU64,
+                S::Rr(0xd340_0000 | (immr << 16) | (imms << 10)),
+            )
+        }
+        Kind::BitwiseAndI64Immediate { mask } => {
+            let imm13 =
+                selected_instructions::instructions::aarch64_logical_immediate_encoding(mask)?;
+            (Fam::BitwiseAndI64Immediate, S::Rr(0x9200_0000 | (imm13 << 10)))
+        }
+        Kind::BitwiseOrI64Immediate { mask } => {
+            let imm13 =
+                selected_instructions::instructions::aarch64_logical_immediate_encoding(mask)?;
+            (Fam::BitwiseOrI64Immediate, S::Rr(0xb200_0000 | (imm13 << 10)))
+        }
+        Kind::BitwiseXorI64Immediate { mask } => {
+            let imm13 =
+                selected_instructions::instructions::aarch64_logical_immediate_encoding(mask)?;
+            (Fam::BitwiseXorI64Immediate, S::Rr(0xd200_0000 | (imm13 << 10)))
+        }
         Kind::ByteViewAddress => (Fam::ByteViewAddress, S::Rrr(0x8b00_0000)),
         Kind::AddShiftedLeftI64 { shift } if (1..=63).contains(&shift) => {
             (Fam::AddShiftedLeftI64, S::Rrr(0x8b00_0000 | (u32::from(shift) << 10)))
