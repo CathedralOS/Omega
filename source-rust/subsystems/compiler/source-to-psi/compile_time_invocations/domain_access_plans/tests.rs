@@ -4836,3 +4836,137 @@ public machine main(x: i64) -> i64 reaches none {
     )
     .expect("program using statement call and named transition domain casts must check");
 }
+
+#[test]
+fn superseded_domain_arena_copies_do_not_hide_live_demanded_access_plans() {
+    let source = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Packet { val: i64; }
+public domain Packet::Alpha access PacketAccess;
+public domain Packet::Beta access PacketAccess;
+public domain Packet::Gamma access PacketAccess;
+public domain Packet::Unused access PacketAccess;
+public PacketAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+
+public machine main(x: i64) -> i64 reaches none {
+    let a: Packet in Packet::Alpha = Packet { val: x } as +Packet::Alpha;
+    let b: Packet in Packet::Beta = Packet { val: a.val } as +Packet::Beta;
+    let c: Packet in Packet::Gamma = Packet { val: b.val } as +Packet::Gamma;
+    c.val
+}
+"#;
+    let mut typed = typed_source(source);
+    let main_sym = typed.realized_machine_named("main").unwrap().symbol;
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &[main_sym],
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+
+    // Simulate multi-package `RetainedArena` reallocations by relocating
+    // `roots.domain_definitions` twice, leaving superseded copies of every
+    // domain ahead of the live root span under the same `domain.symbol`.
+    for _ in 0..2 {
+        let existing: Vec<_> = typed
+            .roots
+            .domain_definitions
+            .handles()
+            .map(|h| typed.domain_definitions.get(h).clone())
+            .collect();
+        let mut relocated = arena::HandleSpan::empty();
+        for domain in existing {
+            typed
+                .tables
+                .domain_definitions
+                .append_to_span(&mut relocated, domain);
+        }
+        typed.roots.domain_definitions = relocated;
+    }
+    assert!(
+        typed.domain_definitions.len() >= typed.roots.domain_definitions.count() as usize * 3,
+        "test setup must retain superseded arena copies ahead of roots.domain_definitions"
+    );
+
+    // Negative twin: before evaluation, checking must still refuse the unevaluated plans.
+    let unevaluated = preparation::prepare_typed_trees(typed.clone(), &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        unevaluated,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect_err("unevaluated demanded access plans must be refused");
+
+    // Positive: `evaluate` must demand and write `Checked(_)` onto the live
+    // `roots.domain_definitions` handles (not superseded arena copies), while
+    // leaving `Packet::Unused` unevaluated.
+    evaluate(
+        &mut typed,
+        request,
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("demanded access plans must evaluate cleanly with superseded arena copies present");
+
+    for used_name in ["Packet::Alpha", "Packet::Beta", "Packet::Gamma"] {
+        let sym = typed
+            .roots
+            .domain_definitions
+            .handles()
+            .map(|h| typed.domain_definitions.get(h))
+            .find(|d| d.name.as_str() == used_name)
+            .unwrap()
+            .symbol;
+        let live_plan = typed
+            .domain_definition(sym)
+            .and_then(|d| d.access_policy.as_ref())
+            .map(|p| p.plan.clone())
+            .unwrap();
+        assert!(
+            matches!(
+                live_plan,
+                crate::source_state::domain::AccessPlanJudgment::Checked(_)
+            ),
+            "live root domain {used_name} must be Checked(_), got {live_plan:?}"
+        );
+    }
+    let unused_sym = typed
+        .roots
+        .domain_definitions
+        .handles()
+        .map(|h| typed.domain_definitions.get(h))
+        .find(|d| d.name.as_str() == "Packet::Unused")
+        .unwrap()
+        .symbol;
+    let unused_plan = typed
+        .domain_definition(unused_sym)
+        .and_then(|d| d.access_policy.as_ref())
+        .map(|p| p.plan.clone())
+        .unwrap();
+    assert!(
+        matches!(
+            unused_plan,
+            crate::source_state::domain::AccessPlanJudgment::Unevaluated
+        ),
+        "unused domain Packet::Unused must remain Unevaluated, got {unused_plan:?}"
+    );
+
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("live evaluated access plans must lower and check cleanly");
+}
