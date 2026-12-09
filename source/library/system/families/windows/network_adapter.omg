@@ -1,0 +1,698 @@
+// Portable `NetworkService` provider backed by `WindowsNetworkHost`
+// (`ws2_32.dll`, shared by `windows_x86_64` and `windows_arm64`).
+//
+// Encodes/decodes Winsock2 `sockaddr_in` (16 bytes, `AF_INET = 2`) and
+// `sockaddr_in6` (28 bytes, `AF_INET6 = 23`), stores non-zero `SOCKET` values
+// directly in `SocketHandle`, and closes partially-opened sockets on failure.
+
+use network.omg as net;
+use families/windows/network_host.omg as raw_net;
+use {omega}/language/core/authority/network_authority.omg as authority;
+
+const WIN_AF_INET: i32      = 2;
+const WIN_AF_INET6: i32     = 23;
+const WIN_SOCK_STREAM: i32  = 1;
+const WIN_SOCK_DGRAM: i32   = 2;
+const WIN_IPPROTO_TCP: i32  = 6;
+const WIN_IPPROTO_UDP: i32  = 17;
+
+data WinSockAddrBuf [copy] {
+    bytes: [u8; 28];
+    len: u64;
+}
+
+machine clamp_u64(v: u64, hi: u64) -> u64
+reaches none
+ensures result <= v && result <= hi {
+    transition v <= hi {
+        true -> v,
+        false -> hi
+    }
+}
+
+machine wsa_err_from_i32(rc: i32) -> |net|::NetworkErrorKind
+reaches none {
+    transition rc < 0 && rc > -2147483648 {
+        true -> |raw_net|::windows_wsa_error_to_kind(0 - rc),
+        false -> |net|::NetworkErrorKind::Other
+    }
+}
+
+machine encode_win_sockaddr(addr: @|net|::EndpointAddress, out: @mutable WinSockAddrBuf) -> bool
+reaches none {
+    out.len = 0;
+    transition addr.family {
+        |net|::AddressFamily::Ipv4 -> encode_v4(addr, out),
+        |net|::AddressFamily::Ipv6 -> encode_v6(addr, out),
+        _ -> false
+    }
+
+    machine encode_v4(addr: @|net|::EndpointAddress, out: @mutable WinSockAddrBuf) -> bool {
+        out.bytes[0] = 2;
+        out.bytes[1] = 0;
+        out.bytes[2] = ((addr.port >> 8) & 255) as u8;
+        out.bytes[3] = (addr.port & 255) as u8;
+        out.bytes[4] = addr.octets[0];
+        out.bytes[5] = addr.octets[1];
+        out.bytes[6] = addr.octets[2];
+        out.bytes[7] = addr.octets[3];
+        out.len = 16;
+        true
+    }
+
+    machine encode_v6(addr: @|net|::EndpointAddress, out: @mutable WinSockAddrBuf) -> bool {
+        out.bytes[0] = 23;
+        out.bytes[1] = 0;
+        out.bytes[2] = ((addr.port >> 8) & 255) as u8;
+        out.bytes[3] = (addr.port & 255) as u8;
+        out.bytes[8]  = addr.octets[0];
+        out.bytes[9]  = addr.octets[1];
+        out.bytes[10] = addr.octets[2];
+        out.bytes[11] = addr.octets[3];
+        out.bytes[12] = addr.octets[4];
+        out.bytes[13] = addr.octets[5];
+        out.bytes[14] = addr.octets[6];
+        out.bytes[15] = addr.octets[7];
+        out.bytes[16] = addr.octets[8];
+        out.bytes[17] = addr.octets[9];
+        out.bytes[18] = addr.octets[10];
+        out.bytes[19] = addr.octets[11];
+        out.bytes[20] = addr.octets[12];
+        out.bytes[21] = addr.octets[13];
+        out.bytes[22] = addr.octets[14];
+        out.bytes[23] = addr.octets[15];
+        let sc: u32 = addr.scope_id;
+        out.bytes[24] = (sc & 255) as u8;
+        out.bytes[25] = ((sc >> 8) & 255) as u8;
+        out.bytes[26] = ((sc >> 16) & 255) as u8;
+        out.bytes[27] = ((sc >> 24) & 255) as u8;
+        out.len = 28;
+        true
+    }
+}
+
+machine decode_win_sockaddr(raw: @[u8; 28]) -> |net|::EndpointAddress
+reaches none {
+    let fam: i32 = (raw[0] as i32) | ((raw[1] as i32) << 8);
+    let port: u16 = ((raw[2] as u16) << 8) | (raw[3] as u16);
+    transition {
+        fam == WIN_AF_INET -> |net|::ipv4_endpoint(raw[4], raw[5], raw[6], raw[7], port),
+        fam == WIN_AF_INET6 -> decode_v6(raw, port),
+        _ -> empty_ep()
+    }
+
+    machine empty_ep() -> |net|::EndpointAddress {
+        mutable ep: |net|::EndpointAddress;
+        ep
+    }
+
+    machine decode_v6(raw: @[u8; 28], port: u16) -> |net|::EndpointAddress {
+        mutable ep: |net|::EndpointAddress;
+        ep.family = |net|::AddressFamily::Ipv6;
+        ep.port = port;
+        ep.octets[0]  = raw[8];
+        ep.octets[1]  = raw[9];
+        ep.octets[2]  = raw[10];
+        ep.octets[3]  = raw[11];
+        ep.octets[4]  = raw[12];
+        ep.octets[5]  = raw[13];
+        ep.octets[6]  = raw[14];
+        ep.octets[7]  = raw[15];
+        ep.octets[8]  = raw[16];
+        ep.octets[9]  = raw[17];
+        ep.octets[10] = raw[18];
+        ep.octets[11] = raw[19];
+        ep.octets[12] = raw[20];
+        ep.octets[13] = raw[21];
+        ep.octets[14] = raw[22];
+        ep.octets[15] = raw[23];
+        ep.scope_id = (raw[24] as u32)
+            | ((raw[25] as u32) << 8)
+            | ((raw[26] as u32) << 16)
+            | ((raw[27] as u32) << 24);
+        ep
+    }
+}
+
+machine win_family_domain(fam: |net|::AddressFamily) -> i32
+reaches none {
+    transition fam {
+        |net|::AddressFamily::Ipv4 -> WIN_AF_INET,
+        |net|::AddressFamily::Ipv6 -> WIN_AF_INET6,
+        _ -> -1
+    }
+}
+
+machine bytes_eq_lit(a: @[u8], b: @[u8]) -> bool
+reaches none {
+    transition a.length == b.length {
+        true -> walk(a, b, a.length),
+        false -> false
+    }
+    machine walk(a: @[u8], b: @[u8], remaining: u64) -> bool
+    requires a.length == b.length && remaining <= a.length
+    terminates by remaining {
+        transition remaining > 0 {
+            true -> match a[remaining - 1] == b[remaining - 1] {
+                true -> walk(a, b, remaining - 1),
+                false -> false
+            },
+            false -> true
+        }
+    }
+}
+
+data WinIpv4Parse [copy] {
+    ok: bool;
+    octets: [u8; 4];
+}
+
+machine parse_ipv4_literal(s: @[u8]) -> WinIpv4Parse
+reaches none {
+    mutable out: WinIpv4Parse;
+    match s.length > 0 && s.length <= 15 {
+        true -> {
+            out.ok = walk(s, 0, s.length, 0, 0, 0, @mutable out);
+        },
+        false -> {}
+    };
+    out
+
+    machine walk(
+        s: @[u8],
+        i: u64,
+        fuel: u64,
+        slot: u64,
+        acc: u64,
+        digits: u64,
+        out: @mutable WinIpv4Parse
+    ) -> bool
+    requires slot < 4 && acc <= 255
+    terminates by fuel {
+        transition i < s.length && fuel > 0 {
+            true -> {
+                let ch: u8 = s[i];
+                match ch >= 48 && ch <= 57 {
+                    true -> {
+                        let d: u64 = (ch - 48) as u64;
+                        let next: u64 = acc * 10 + d;
+                        match digits < 3 && next <= 255 {
+                            true -> walk(s, i + 1, fuel - 1, slot, next, digits + 1, out),
+                            false -> false
+                        }
+                    },
+                    false -> match ch == 46 && digits > 0 && slot < 3 {
+                        true -> {
+                            out.octets[slot] = acc as u8;
+                            walk(s, i + 1, fuel - 1, slot + 1, 0, 0, out)
+                        },
+                        false -> false
+                    }
+                }
+            },
+            false -> match i == s.length && digits > 0 && slot == 3 {
+                true -> {
+                    out.octets[3] = acc as u8;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine is_valid_hostname(host: @[u8]) -> bool
+reaches none {
+    transition host.length > 0 && host.length <= 253 {
+        true -> walk(host, host.length),
+        false -> false
+    }
+    machine walk(host: @[u8], remaining: u64) -> bool
+    requires remaining <= host.length
+    terminates by remaining {
+        transition remaining > 0 {
+            true -> {
+                let b: u8 = host[remaining - 1];
+                let ok: bool = (b >= 48 && b <= 57)
+                    || (b >= 65 && b <= 90)
+                    || (b >= 97 && b <= 122)
+                    || b == 45 || b == 46 || b == 58;
+                match ok {
+                    true -> walk(host, remaining - 1),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+machine sock_open_err() -> |net|::NetworkErrorKind
+reaches none {
+    let e: i32 = |raw_net|::WindowsNetworkHost::wsa_get_last_error();
+    transition e > 0 {
+        true -> |raw_net|::windows_wsa_error_to_kind(e),
+        false -> |net|::NetworkErrorKind::Other
+    }
+}
+
+public NetworkWindowsProvider satisfies |net|::NetworkService {
+    machine resolve_name(host: @[u8], port: u16, family: |net|::AddressFamily) -> |net|::ResolveOutcome
+    blocks?
+    reaches |authority|::NetworkResolveName {
+        transition is_valid_hostname(host) {
+            true -> resolve_checked(host, port, family),
+            false -> |net|::ResolveOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+        }
+
+        machine resolve_checked(host: @[u8], port: u16, family: |net|::AddressFamily) -> |net|::ResolveOutcome
+        reaches |authority|::NetworkResolveName {
+            let v4: WinIpv4Parse = parse_ipv4_literal(host);
+            transition v4.ok {
+                true -> match family {
+                    |net|::AddressFamily::Ipv6 -> |net|::ResolveOutcome::Error { kind: |net|::NetworkErrorKind::NameResolutionFailed },
+                    _ -> |net|::ResolveOutcome::Ok {
+                        address: |net|::ipv4_endpoint(v4.octets[0], v4.octets[1], v4.octets[2], v4.octets[3], port)
+                    }
+                },
+                false -> resolve_special(host, port, family)
+            }
+        }
+
+        machine resolve_special(host: @[u8], port: u16, family: |net|::AddressFamily) -> |net|::ResolveOutcome
+        reaches |authority|::NetworkResolveName {
+            transition bytes_eq_lit(host, "::1") {
+                true -> match family {
+                    |net|::AddressFamily::Ipv4 -> |net|::ResolveOutcome::Error { kind: |net|::NetworkErrorKind::NameResolutionFailed },
+                    _ -> |net|::ResolveOutcome::Ok { address: |net|::ipv6_loopback(port) }
+                },
+                false -> match bytes_eq_lit(host, "localhost") {
+                    true -> match family {
+                        |net|::AddressFamily::Ipv6 -> |net|::ResolveOutcome::Ok { address: |net|::ipv6_loopback(port) },
+                        _ -> |net|::ResolveOutcome::Ok { address: |net|::ipv4_endpoint(127, 0, 0, 1, port) }
+                    },
+                    false -> |net|::ResolveOutcome::Error { kind: |net|::NetworkErrorKind::NameResolutionFailed }
+                }
+            }
+        }
+    }
+
+    machine connect_flow(peer: |net|::EndpointAddress) -> |net|::FlowOutcome
+    blocks?
+    reaches |authority|::NetworkInitiateContact {
+        mutable sa: WinSockAddrBuf;
+        let dom: i32 = win_family_domain(peer.family);
+        transition dom >= 0 && encode_win_sockaddr(@peer, @mutable sa) && sa.len <= 28 {
+            true -> blocks? open_and_connect(dom, peer, @sa),
+            false -> |net|::FlowOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+        }
+
+        machine open_and_connect(dom: i32, peer: |net|::EndpointAddress, sa: @WinSockAddrBuf) -> |net|::FlowOutcome
+        requires sa.len <= 28
+        blocks?
+        reaches |authority|::NetworkInitiateContact {
+            let sock: u64 = blocks? |raw_net|::WindowsNetworkHost::socket_open(dom, WIN_SOCK_STREAM, WIN_IPPROTO_TCP);
+            transition sock != 0 {
+                true -> blocks? do_connect(sock, peer, sa),
+                false -> |net|::FlowOutcome::Error { kind: sock_open_err() }
+            }
+        }
+
+        machine do_connect(sock: u64, peer: |net|::EndpointAddress, sa: @WinSockAddrBuf) -> |net|::FlowOutcome
+        requires sa.len <= 28
+        blocks?
+        reaches |authority|::NetworkInitiateContact {
+            let rc: i32 = blocks? |raw_net|::WindowsNetworkHost::connect_raw(sock, @sa.bytes[0..sa.len]);
+            transition rc == 0 {
+                true -> |net|::FlowOutcome::Ok {
+                    flow: |net|::ConnectedFlow {
+                        socket: |net|::socket_handle_open(sock),
+                        peer: peer,
+                    }
+                },
+                false -> {
+                    _ = blocks? |raw_net|::WindowsNetworkHost::closesocket_raw(sock);
+                    |net|::FlowOutcome::Error { kind: wsa_err_from_i32(rc) }
+                }
+            }
+        }
+    }
+
+    machine bind_listener(local: |net|::EndpointAddress, backlog: u32) -> |net|::ListenerOutcome
+    blocks?
+    reaches |authority|::NetworkServe {
+        mutable sa: WinSockAddrBuf;
+        let dom: i32 = win_family_domain(local.family);
+        transition dom >= 0 && encode_win_sockaddr(@local, @mutable sa) && sa.len <= 28 {
+            true -> blocks? open_and_bind(dom, local, backlog, @sa),
+            false -> |net|::ListenerOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+        }
+
+        machine open_and_bind(dom: i32, local: |net|::EndpointAddress, backlog: u32, sa: @WinSockAddrBuf) -> |net|::ListenerOutcome
+        requires sa.len <= 28
+        blocks?
+        reaches |authority|::NetworkServe {
+            let sock: u64 = blocks? |raw_net|::WindowsNetworkHost::socket_open(dom, WIN_SOCK_STREAM, WIN_IPPROTO_TCP);
+            transition sock != 0 {
+                true -> blocks? setup_listener(sock, local, backlog, sa),
+                false -> |net|::ListenerOutcome::Error { kind: sock_open_err() }
+            }
+        }
+
+        machine setup_listener(sock: u64, local: |net|::EndpointAddress, backlog: u32, sa: @WinSockAddrBuf) -> |net|::ListenerOutcome
+        requires sa.len <= 28
+        blocks?
+        reaches |authority|::NetworkServe {
+            _ = blocks? |raw_net|::WindowsNetworkHost::setsockopt_reuseaddr_raw(sock);
+            let brc: i32 = blocks? |raw_net|::WindowsNetworkHost::bind_raw(sock, @sa.bytes[0..sa.len]);
+            transition brc == 0 {
+                true -> blocks? do_listen(sock, local, backlog),
+                false -> {
+                    _ = blocks? |raw_net|::WindowsNetworkHost::closesocket_raw(sock);
+                    |net|::ListenerOutcome::Error { kind: wsa_err_from_i32(brc) }
+                }
+            }
+        }
+
+        machine do_listen(sock: u64, local: |net|::EndpointAddress, backlog: u32) -> |net|::ListenerOutcome
+        blocks?
+        reaches |authority|::NetworkServe {
+            let eff_backlog: i32 = match backlog == 0 {
+                true -> 128,
+                false -> match backlog > 1024 {
+                    true -> 1024,
+                    false -> backlog as i32
+                }
+            };
+            let lrc: i32 = blocks? |raw_net|::WindowsNetworkHost::listen_raw(sock, eff_backlog);
+            transition lrc == 0 {
+                true -> blocks? finalize_listener(sock, local),
+                false -> {
+                    _ = blocks? |raw_net|::WindowsNetworkHost::closesocket_raw(sock);
+                    |net|::ListenerOutcome::Error { kind: wsa_err_from_i32(lrc) }
+                }
+            }
+        }
+
+        machine finalize_listener(sock: u64, fallback_local: |net|::EndpointAddress) -> |net|::ListenerOutcome
+        blocks?
+        reaches none {
+            mutable bound_raw: [u8; 28];
+            let grc: i32 = blocks? |raw_net|::WindowsNetworkHost::getsockname_raw(sock, @mutable bound_raw);
+            let bound: |net|::EndpointAddress = match grc == 0 {
+                true -> {
+                    let dec: |net|::EndpointAddress = decode_win_sockaddr(@bound_raw);
+                    match |net|::endpoint_is_specified(@dec) {
+                        true -> dec,
+                        false -> fallback_local
+                    }
+                },
+                false -> fallback_local
+            };
+            |net|::ListenerOutcome::Ok {
+                listener: |net|::ListenerSocket {
+                    socket: |net|::socket_handle_open(sock),
+                    local: bound,
+                }
+            }
+        }
+    }
+
+    machine accept_flow(listener: @|net|::ListenerSocket) -> |net|::FlowOutcome
+    blocks?
+    reaches |authority|::NetworkServe {
+        transition listener.socket.handle != 0 {
+            true -> blocks? do_accept(listener.socket.handle),
+            false -> |net|::FlowOutcome::Error { kind: |net|::NetworkErrorKind::Closed }
+        }
+
+        machine do_accept(sock: u64) -> |net|::FlowOutcome
+        blocks?
+        reaches |authority|::NetworkServe {
+            mutable peer_raw: [u8; 28];
+            let client: u64 = blocks? |raw_net|::WindowsNetworkHost::accept_raw(sock, @mutable peer_raw[..]);
+            transition client != 0 {
+                true -> |net|::FlowOutcome::Ok {
+                    flow: |net|::ConnectedFlow {
+                        socket: |net|::socket_handle_open(client),
+                        peer: decode_win_sockaddr(@peer_raw),
+                    }
+                },
+                false -> |net|::FlowOutcome::Error { kind: sock_open_err() }
+            }
+        }
+    }
+
+    machine send_flow(flow: @|net|::ConnectedFlow, bytes: @[u8]) -> |net|::TransferOutcome
+    blocks?
+    reaches |authority|::NetworkSend {
+        transition flow.socket.handle != 0 {
+            true -> blocks? do_send(flow.socket.handle, bytes),
+            false -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::Closed }
+        }
+
+        machine do_send(sock: u64, bytes: @[u8]) -> |net|::TransferOutcome
+        blocks?
+        reaches |authority|::NetworkSend {
+            let n: i32 = blocks? |raw_net|::WindowsNetworkHost::send_raw(sock, bytes, 0);
+            transition n >= 0 {
+                true -> |net|::TransferOutcome::Ok { count: n as u64 },
+                false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(n) }
+            }
+        }
+    }
+
+    machine receive_flow(flow: @|net|::ConnectedFlow, buffer: @mutable [u8], count: u64) -> |net|::TransferOutcome
+    blocks?
+    reaches |authority|::NetworkReceive {
+        transition flow.socket.handle != 0 {
+            true -> blocks? do_recv(flow.socket.handle, buffer, clamp_u64(count, buffer.length)),
+            false -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::Closed }
+        }
+
+        machine do_recv(sock: u64, buffer: @mutable [u8], want: u64) -> |net|::TransferOutcome
+        requires want <= buffer.length
+        blocks?
+        reaches |authority|::NetworkReceive {
+            let n: i32 = blocks? |raw_net|::WindowsNetworkHost::recv_raw(sock, buffer, want, 0);
+            transition n >= 0 {
+                true -> |net|::TransferOutcome::Ok { count: n as u64 },
+                false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(n) }
+            }
+        }
+    }
+
+    machine bind_datagram(local: |net|::EndpointAddress) -> |net|::DatagramSocketOutcome
+    blocks?
+    reaches |authority|::Network {
+        mutable sa: WinSockAddrBuf;
+        let dom: i32 = win_family_domain(local.family);
+        transition dom >= 0 && encode_win_sockaddr(@local, @mutable sa) && sa.len <= 28 {
+            true -> blocks? open_and_bind(dom, local, @sa),
+            false -> |net|::DatagramSocketOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+        }
+
+        machine open_and_bind(dom: i32, local: |net|::EndpointAddress, sa: @WinSockAddrBuf) -> |net|::DatagramSocketOutcome
+        requires sa.len <= 28
+        blocks?
+        reaches |authority|::Network {
+            let sock: u64 = blocks? |raw_net|::WindowsNetworkHost::socket_open(dom, WIN_SOCK_DGRAM, WIN_IPPROTO_UDP);
+            transition sock != 0 {
+                true -> blocks? do_bind(sock, local, sa),
+                false -> |net|::DatagramSocketOutcome::Error { kind: sock_open_err() }
+            }
+        }
+
+        machine do_bind(sock: u64, local: |net|::EndpointAddress, sa: @WinSockAddrBuf) -> |net|::DatagramSocketOutcome
+        requires sa.len <= 28
+        blocks?
+        reaches |authority|::Network {
+            let brc: i32 = blocks? |raw_net|::WindowsNetworkHost::bind_raw(sock, @sa.bytes[0..sa.len]);
+            transition brc == 0 {
+                true -> blocks? finalize_dgram(sock, local),
+                false -> {
+                    _ = blocks? |raw_net|::WindowsNetworkHost::closesocket_raw(sock);
+                    |net|::DatagramSocketOutcome::Error { kind: wsa_err_from_i32(brc) }
+                }
+            }
+        }
+
+        machine finalize_dgram(sock: u64, fallback_local: |net|::EndpointAddress) -> |net|::DatagramSocketOutcome
+        blocks?
+        reaches none {
+            mutable bound_raw: [u8; 28];
+            let grc: i32 = blocks? |raw_net|::WindowsNetworkHost::getsockname_raw(sock, @mutable bound_raw);
+            let bound: |net|::EndpointAddress = match grc == 0 {
+                true -> {
+                    let dec: |net|::EndpointAddress = decode_win_sockaddr(@bound_raw);
+                    match |net|::endpoint_is_specified(@dec) {
+                        true -> dec,
+                        false -> fallback_local
+                    }
+                },
+                false -> fallback_local
+            };
+            mutable empty_peer: |net|::EndpointAddress;
+            |net|::DatagramSocketOutcome::Ok {
+                socket: |net|::DatagramSocket {
+                    socket: |net|::socket_handle_open(sock),
+                    local: bound,
+                    connected: false,
+                    peer: empty_peer,
+                }
+            }
+        }
+    }
+
+    machine connect_datagram(socket: |net|::DatagramSocket, peer: |net|::EndpointAddress) -> |net|::DatagramSocketOutcome
+    blocks?
+    reaches |authority|::NetworkInitiateContact {
+        mutable sa: WinSockAddrBuf;
+        let sock: u64 = socket.socket.handle;
+        transition sock != 0 && encode_win_sockaddr(@peer, @mutable sa) && sa.len <= 28 {
+            true -> blocks? do_connect(socket, sock, peer, @sa),
+            false -> blocks? fail_invalid(socket, sock)
+        }
+
+        machine fail_invalid(socket: |net|::DatagramSocket, sock: u64) -> |net|::DatagramSocketOutcome
+        blocks?
+        reaches none {
+            match sock != 0 {
+                true -> {
+                    _ = blocks? |raw_net|::WindowsNetworkHost::closesocket_raw(sock);
+                    |net|::DatagramSocketOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+                },
+                false -> |net|::DatagramSocketOutcome::Error { kind: |net|::NetworkErrorKind::Closed }
+            }
+        }
+
+        machine do_connect(socket: |net|::DatagramSocket, sock: u64, peer: |net|::EndpointAddress, sa: @WinSockAddrBuf) -> |net|::DatagramSocketOutcome
+        requires sa.len <= 28
+        blocks?
+        reaches |authority|::NetworkInitiateContact {
+            let local: |net|::EndpointAddress = socket.local;
+            let rc: i32 = blocks? |raw_net|::WindowsNetworkHost::connect_raw(sock, @sa.bytes[0..sa.len]);
+            transition rc == 0 {
+                true -> |net|::DatagramSocketOutcome::Ok {
+                    socket: |net|::DatagramSocket {
+                        socket: socket.socket,
+                        local: local,
+                        connected: true,
+                        peer: peer,
+                    }
+                },
+                false -> {
+                    _ = blocks? |raw_net|::WindowsNetworkHost::closesocket_raw(sock);
+                    |net|::DatagramSocketOutcome::Error { kind: wsa_err_from_i32(rc) }
+                }
+            }
+        }
+    }
+
+    machine send_datagram(socket: @|net|::DatagramSocket, bytes: @[u8]) -> |net|::TransferOutcome
+    blocks?
+    reaches |authority|::NetworkSend {
+        transition socket.socket.handle != 0 && socket.connected {
+            true -> blocks? do_send(socket.socket.handle, bytes),
+            false -> |net|::TransferOutcome::Error {
+                kind: match socket.socket.handle == 0 {
+                    true -> |net|::NetworkErrorKind::Closed,
+                    false -> |net|::NetworkErrorKind::InvalidInput
+                }
+            }
+        }
+
+        machine do_send(sock: u64, bytes: @[u8]) -> |net|::TransferOutcome
+        blocks?
+        reaches |authority|::NetworkSend {
+            let n: i32 = blocks? |raw_net|::WindowsNetworkHost::send_raw(sock, bytes, 0);
+            transition n >= 0 {
+                true -> |net|::TransferOutcome::Ok { count: n as u64 },
+                false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(n) }
+            }
+        }
+    }
+
+    machine send_datagram_to(socket: @|net|::DatagramSocket, peer: |net|::EndpointAddress, bytes: @[u8]) -> |net|::TransferOutcome
+    blocks?
+    reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend {
+        mutable sa: WinSockAddrBuf;
+        transition socket.socket.handle != 0 && encode_win_sockaddr(@peer, @mutable sa) && sa.len <= 28 {
+            true -> blocks? do_sendto(socket.socket.handle, bytes, @sa),
+            false -> |net|::TransferOutcome::Error {
+                kind: match socket.socket.handle == 0 {
+                    true -> |net|::NetworkErrorKind::Closed,
+                    false -> |net|::NetworkErrorKind::InvalidInput
+                }
+            }
+        }
+
+        machine do_sendto(sock: u64, bytes: @[u8], sa: @WinSockAddrBuf) -> |net|::TransferOutcome
+        requires sa.len <= 28
+        blocks?
+        reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend {
+            let n: i32 = blocks? |raw_net|::WindowsNetworkHost::sendto_raw(sock, bytes, 0, @sa.bytes[0..sa.len]);
+            transition n >= 0 {
+                true -> |net|::TransferOutcome::Ok { count: n as u64 },
+                false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(n) }
+            }
+        }
+    }
+
+    machine receive_datagram(socket: @|net|::DatagramSocket, buffer: @mutable [u8], count: u64) -> |net|::DatagramReceiveOutcome
+    blocks?
+    reaches |authority|::NetworkReceive {
+        transition socket.socket.handle != 0 {
+            true -> blocks? do_recvfrom(socket.socket.handle, buffer, clamp_u64(count, buffer.length)),
+            false -> |net|::DatagramReceiveOutcome::Error { kind: |net|::NetworkErrorKind::Closed }
+        }
+
+        machine do_recvfrom(sock: u64, buffer: @mutable [u8], want: u64) -> |net|::DatagramReceiveOutcome
+        requires want <= buffer.length
+        blocks?
+        reaches |authority|::NetworkReceive {
+            mutable from_raw: [u8; 28];
+            let n: i32 = blocks? |raw_net|::WindowsNetworkHost::recvfrom_raw(sock, buffer, want, 0, @mutable from_raw[..]);
+            transition n >= 0 {
+                true -> |net|::DatagramReceiveOutcome::Ok {
+                    count: n as u64,
+                    peer: decode_win_sockaddr(@from_raw),
+                },
+                false -> |net|::DatagramReceiveOutcome::Error { kind: wsa_err_from_i32(n) }
+            }
+        }
+    }
+
+    machine close_flow(flow: |net|::ConnectedFlow) -> |net|::NetworkUnitOutcome
+    reaches none
+    blocks? {
+        blocks? close_raw_socket(flow.socket.handle)
+    }
+
+    machine close_listener(listener: |net|::ListenerSocket) -> |net|::NetworkUnitOutcome
+    reaches none
+    blocks? {
+        blocks? close_raw_socket(listener.socket.handle)
+    }
+
+    machine close_datagram(socket: |net|::DatagramSocket) -> |net|::NetworkUnitOutcome
+    reaches none
+    blocks? {
+        blocks? close_raw_socket(socket.socket.handle)
+    }
+}
+
+machine close_raw_socket(sock: u64) -> |net|::NetworkUnitOutcome
+reaches none
+blocks? {
+    transition sock != 0 {
+        true -> {
+            let rc: i32 = blocks? |raw_net|::WindowsNetworkHost::closesocket_raw(sock);
+            match rc == 0 {
+                true -> |net|::NetworkUnitOutcome::Ok,
+                false -> |net|::NetworkUnitOutcome::Error { kind: wsa_err_from_i32(rc) }
+            }
+        },
+        false -> |net|::NetworkUnitOutcome::Ok
+    }
+}

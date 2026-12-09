@@ -1,0 +1,227 @@
+// Portable `ConsoleProcessService` provider backed by `WindowsConsoleProcessHost`
+// (`kernel32.dll`, shared by `windows_x86_64` and `windows_arm64`).
+
+use console_process.omg as cp;
+use families/windows/console_process_host.omg as raw_cp;
+use {omega}/language/core/process/program_launch.omg as authority;
+
+machine clamp_u64(v: u64, hi: u64) -> u64
+reaches none
+ensures result <= v && result <= hi {
+    transition v <= hi {
+        true -> v,
+        false -> hi
+    }
+}
+
+machine stream_mode_code(m: |cp|::StreamMode) -> i32
+reaches none {
+    transition m {
+        |cp|::StreamMode::Inherit -> 0,
+        |cp|::StreamMode::Null -> 1,
+        |cp|::StreamMode::Pipe -> 2
+    }
+}
+
+machine err_from_i64(n: i64) -> |cp|::ProcessErrorKind
+reaches none {
+    transition n < 0 && n >= -2147483647 {
+        true -> |raw_cp|::windows_process_error_to_kind((0 - n) as u32),
+        false -> |cp|::ProcessErrorKind::Other
+    }
+}
+
+machine all_slices_no_nul(items: @[@[u8]]) -> bool
+reaches none {
+    walk(items, items.length)
+    machine walk(items: @[@[u8]], remaining: u64) -> bool
+    requires remaining <= items.length
+    terminates by remaining {
+        transition remaining > 0 {
+            true -> match |cp|::has_no_nul(items[remaining - 1]) {
+                true -> walk(items, remaining - 1),
+                false -> false
+            },
+            false -> true
+        }
+    }
+}
+
+public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
+    machine spawn(
+        executable: @[u8],
+        arguments: @[@[u8]],
+        working_directory: @[u8],
+        environment: @[@[u8]],
+        stdio: |cp|::StdioConfig
+    ) -> |cp|::SpawnOutcome
+    blocks?
+    reaches |authority|::ProgramLaunch {
+        let valid: bool = executable.length > 0
+            && |cp|::has_no_nul(executable)
+            && |cp|::has_no_nul(working_directory)
+            && arguments.length <= |cp|::CONSOLE_MAX_ARGS
+            && environment.length <= |cp|::CONSOLE_MAX_ENV
+            && all_slices_no_nul(arguments)
+            && all_slices_no_nul(environment);
+        transition valid {
+            true -> blocks? do_spawn(executable, arguments, working_directory, environment, stdio),
+            false -> |cp|::SpawnOutcome::Error { kind: |cp|::ProcessErrorKind::InvalidInput }
+        }
+
+        machine do_spawn(
+            executable: @[u8],
+            arguments: @[@[u8]],
+            working_directory: @[u8],
+            environment: @[@[u8]],
+            stdio: |cp|::StdioConfig
+        ) -> |cp|::SpawnOutcome
+        blocks?
+        reaches |authority|::ProgramLaunch {
+            let raw: |raw_cp|::WindowsSpawnRaw = blocks? |raw_cp|::WindowsConsoleProcessHost::spawn_raw(
+                executable,
+                arguments,
+                working_directory,
+                environment,
+                stream_mode_code(stdio.stdin),
+                stream_mode_code(stdio.stdout),
+                stream_mode_code(stdio.stderr)
+            );
+            transition raw.process_handle != 0 {
+                true -> |cp|::SpawnOutcome::Ok {
+                    child: |cp|::SpawnedChild {
+                        process: |cp|::ChildProcess { handle: raw.process_handle },
+                        stdin: |cp|::PipeWriter { handle: raw.stdin_handle },
+                        stdout: |cp|::PipeReader { handle: raw.stdout_handle },
+                        stderr: |cp|::PipeReader { handle: raw.stderr_handle },
+                    }
+                },
+                false -> |cp|::SpawnOutcome::Error {
+                    kind: match raw.error_code != 0 {
+                        true -> |raw_cp|::windows_process_error_to_kind(raw.error_code),
+                        false -> |cp|::ProcessErrorKind::StartFailed
+                    }
+                }
+            }
+        }
+    }
+
+    machine try_wait(child: |cp|::ChildProcess) -> |cp|::WaitPollOutcome
+    reaches none {
+        let h: u64 = child.handle;
+        transition h != 0 {
+            true -> poll_handle(child, h),
+            false -> |cp|::WaitPollOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+
+        machine poll_handle(child: |cp|::ChildProcess, h: u64) -> |cp|::WaitPollOutcome
+        reaches none {
+            let w: |raw_cp|::WindowsWaitRaw = |raw_cp|::WindowsConsoleProcessHost::wait_nonblocking_raw(h);
+            transition w.state {
+                0 -> |cp|::WaitPollOutcome::Running { child: child },
+                1 -> |cp|::WaitPollOutcome::Exited { status: |cp|::ExitStatus::Exited { code: w.exit_code } },
+                _ -> |cp|::WaitPollOutcome::Error { kind: |raw_cp|::windows_process_error_to_kind(w.error_code) }
+            }
+        }
+    }
+
+    machine wait(child: |cp|::ChildProcess) -> |cp|::WaitOutcome
+    blocks?
+    reaches none {
+        let h: u64 = child.handle;
+        transition h != 0 {
+            true -> {
+                let w: |raw_cp|::WindowsWaitRaw = blocks? |raw_cp|::WindowsConsoleProcessHost::wait_blocking_raw(h);
+                match w.state == 1 {
+                    true -> |cp|::WaitOutcome::Ok { status: |cp|::ExitStatus::Exited { code: w.exit_code } },
+                    false -> |cp|::WaitOutcome::Error { kind: |raw_cp|::windows_process_error_to_kind(w.error_code) }
+                }
+            },
+            false -> |cp|::WaitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+    }
+
+    machine terminate(child: |cp|::ChildProcess) -> |cp|::WaitOutcome
+    blocks?
+    reaches none {
+        let h: u64 = child.handle;
+        transition h != 0 {
+            true -> {
+                let w: |raw_cp|::WindowsWaitRaw = blocks? |raw_cp|::WindowsConsoleProcessHost::terminate_and_wait_raw(h);
+                match w.state == 1 {
+                    true -> |cp|::WaitOutcome::Ok { status: |cp|::ExitStatus::Exited { code: w.exit_code } },
+                    false -> |cp|::WaitOutcome::Error { kind: |raw_cp|::windows_process_error_to_kind(w.error_code) }
+                }
+            },
+            false -> |cp|::WaitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+    }
+
+    machine write_pipe(pipe: @|cp|::PipeWriter, bytes: @[u8]) -> |cp|::PipeTransferOutcome
+    blocks?
+    reaches none {
+        transition pipe.handle != 0 {
+            true -> blocks? do_write(pipe.handle, bytes),
+            false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+
+        machine do_write(h: u64, bytes: @[u8]) -> |cp|::PipeTransferOutcome
+        blocks?
+        reaches none {
+            let n: i64 = blocks? |raw_cp|::WindowsConsoleProcessHost::pipe_write_raw(h, bytes);
+            transition n >= 0 {
+                true -> |cp|::PipeTransferOutcome::Ok { count: n as u64 },
+                false -> |cp|::PipeTransferOutcome::Error { kind: err_from_i64(n) }
+            }
+        }
+    }
+
+    machine read_pipe(pipe: @|cp|::PipeReader, buffer: @mutable [u8], count: u64) -> |cp|::PipeTransferOutcome
+    blocks?
+    reaches none {
+        transition pipe.handle != 0 {
+            true -> blocks? do_read(pipe.handle, buffer, clamp_u64(count, buffer.length)),
+            false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+
+        machine do_read(h: u64, buffer: @mutable [u8], want: u64) -> |cp|::PipeTransferOutcome
+        requires want <= buffer.length
+        blocks?
+        reaches none {
+            let n: i64 = blocks? |raw_cp|::WindowsConsoleProcessHost::pipe_read_raw(h, buffer, want);
+            transition n >= 0 {
+                true -> |cp|::PipeTransferOutcome::Ok { count: n as u64 },
+                false -> |cp|::PipeTransferOutcome::Error { kind: err_from_i64(n) }
+            }
+        }
+    }
+
+    machine close_writer(pipe: |cp|::PipeWriter) -> |cp|::ProcessUnitOutcome
+    reaches none {
+        close_pipe_handle(pipe.handle)
+    }
+
+    machine close_reader(pipe: |cp|::PipeReader) -> |cp|::ProcessUnitOutcome
+    reaches none {
+        close_pipe_handle(pipe.handle)
+    }
+}
+
+machine close_pipe_handle(h: u64) -> |cp|::ProcessUnitOutcome
+reaches none {
+    transition h != 0 {
+        true -> {
+            let rc: i32 = |raw_cp|::WindowsConsoleProcessHost::close_handle_raw(h);
+            match rc == 0 {
+                true -> |cp|::ProcessUnitOutcome::Ok,
+                false -> |cp|::ProcessUnitOutcome::Error {
+                    kind: match rc < 0 && rc > -2147483648 {
+                        true -> |raw_cp|::windows_process_error_to_kind((0 - rc) as u32),
+                        false -> |cp|::ProcessErrorKind::Other
+                    }
+                }
+            }
+        },
+        false -> |cp|::ProcessUnitOutcome::Ok
+    }
+}

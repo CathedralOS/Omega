@@ -1,0 +1,95 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use network.omg as net;
+use families/windows/network_adapter.omg as win_net_adapter;
+use families/windows/network_host.omg as win_net_host;
+use families/windows/network_native.omg as win_net_native;
+
+// Select Windows networking providers and bind `ws2_32.dll` PE imports for
+// both `windows_x86_64` and `windows_arm64`.
+machine configure_windows_network(builder: @mutable BuildPlan) {
+    Build::select_provider::<|net|::NetworkService, |win_net_adapter|::NetworkWindowsProvider>(builder, windows_x86_64);
+    Build::select_provider::<|net|::NetworkService, |win_net_adapter|::NetworkWindowsProvider>(builder, windows_arm64);
+
+    Build::select_provider::<|win_net_host|::WindowsNetworkHost, |win_net_native|::NativeWindowsNetwork>(builder, windows_x86_64);
+    Build::select_provider::<|win_net_host|::WindowsNetworkHost, |win_net_native|::NativeWindowsNetwork>(builder, windows_arm64);
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::wsa_startup>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "WSAStartup" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::wsa_startup>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "WSAStartup" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::wsa_cleanup>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "WSACleanup" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::wsa_cleanup>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "WSACleanup" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::wsa_get_last_error>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "WSAGetLastError" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::wsa_get_last_error>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "WSAGetLastError" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::socket>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "socket" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::socket>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "socket" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::connect>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "connect" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::connect>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "connect" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::bind>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "bind" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::bind>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "bind" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::listen>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "listen" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::listen>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "listen" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::accept>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "accept" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::accept>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "accept" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::getsockname>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "getsockname" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::getsockname>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "getsockname" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::setsockopt>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "setsockopt" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::setsockopt>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "setsockopt" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::send>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "send" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::send>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "send" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::recv>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "recv" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::recv>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "recv" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::sendto>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "sendto" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::sendto>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "sendto" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::recvfrom>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "recvfrom" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::recvfrom>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "recvfrom" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::shutdown>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "shutdown" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::shutdown>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "shutdown" } });
+
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::closesocket>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "closesocket" } });
+    Build::bind_native::<|win_net_native|::WindowsNetworkIo::closesocket>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "closesocket" } });
+}

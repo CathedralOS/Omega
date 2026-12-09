@@ -74,10 +74,12 @@ use families/windows/filesystem/raw/transfer_native.omg as windows_filesystem_tr
 use families/windows/gui.omg as windows_gui_impl;
 
 use bindings/console_process_posix.omg as build_cp_posix;
+use bindings/console_process_windows.omg as build_cp_windows;
 use bindings/filesystem_posix.omg as build_fs_posix;
 use bindings/filesystem_windows.omg as build_fs_windows;
 use bindings/gui_windows.omg as build_gui_windows;
 use bindings/network_posix.omg as build_net_posix;
+use bindings/network_windows.omg as build_net_windows;
 use bindings/uefi.omg as build_uefi;
 
 use targets/wasm32_freestanding/virtual_memory_impl.omg as wasm32_freestanding_virtual_memory_impl;
@@ -123,7 +125,9 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     |build_fs_posix|::configure_posix_filesystem(builder);
     |build_fs_posix|::configure_posix_filesystem_darwin(builder);
     |build_net_posix|::configure_posix_network(builder);
+    |build_net_windows|::configure_windows_network(builder);
     |build_cp_posix|::configure_posix_console_process(builder);
+    |build_cp_windows|::configure_windows_console_process(builder);
     configure_console(builder);
     configure_stderr(builder);
     configure_arguments(builder);

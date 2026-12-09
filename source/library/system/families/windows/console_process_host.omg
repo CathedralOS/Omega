@@ -1,0 +1,94 @@
+// Raw Windows child-process host trait (`kernel32.dll`) shared by
+// `windows_x86_64` and `windows_arm64`.
+//
+// Conventions:
+// - `WindowsSpawnRaw.process_handle > 0` on success; `0` means failure and
+//   `error_code` holds the Win32 `GetLastError()` code.
+// - Pipe handles are `> 0` when `StreamMode::Pipe` was requested, `0` otherwise.
+// - `WindowsWaitRaw.state`: `0` = still running, `1` = exited (`exit_code` valid),
+//   `< 0` = negated Win32 error code.
+
+use console_process.omg as cp;
+use {omega}/language/core/process/program_launch.omg as authority;
+
+public const WIN_ERR_FILE_NOT_FOUND: u32    = 2;
+public const WIN_ERR_PATH_NOT_FOUND: u32    = 3;
+public const WIN_ERR_ACCESS_DENIED: u32     = 5;
+public const WIN_ERR_INVALID_HANDLE: u32    = 6;
+public const WIN_ERR_NOT_ENOUGH_MEMORY: u32 = 8;
+public const WIN_ERR_OUTOFMEMORY: u32       = 14;
+public const WIN_ERR_INVALID_PARAMETER: u32 = 87;
+public const WIN_ERR_BROKEN_PIPE: u32       = 109;
+public const WIN_ERR_NO_DATA: u32           = 232;
+public const WIN_ERR_PIPE_NOT_CONN: u32     = 233;
+public const WIN_ERR_DIRECTORY: u32         = 267;
+public const WIN_ERR_OP_ABORTED: u32        = 995;
+
+public data WindowsSpawnRaw [copy] {
+    process_handle: u64;
+    stdin_handle: u64;
+    stdout_handle: u64;
+    stderr_handle: u64;
+    error_code: u32;
+}
+
+public data WindowsWaitRaw [copy] {
+    state: i32;
+    exit_code: u32;
+    error_code: u32;
+}
+
+public boundary trait WindowsConsoleProcessHost {
+    machine spawn_raw(
+        executable: @[u8],
+        arguments: @[@[u8]],
+        working_directory: @[u8],
+        environment: @[@[u8]],
+        stdin_mode: i32,
+        stdout_mode: i32,
+        stderr_mode: i32
+    ) -> WindowsSpawnRaw
+    blocks?
+    reaches |authority|::ProgramLaunch;
+
+    machine wait_nonblocking_raw(process_handle: u64) -> WindowsWaitRaw
+    reaches none;
+
+    machine wait_blocking_raw(process_handle: u64) -> WindowsWaitRaw
+    blocks?
+    reaches none;
+
+    machine terminate_and_wait_raw(process_handle: u64) -> WindowsWaitRaw
+    blocks?
+    reaches none;
+
+    machine pipe_write_raw(handle: u64, bytes: @[u8]) -> i64
+    blocks?
+    reaches none;
+
+    machine pipe_read_raw(handle: u64, buffer: @mutable [u8], count: u64) -> i64
+    blocks?
+    reaches none;
+
+    machine close_handle_raw(handle: u64) -> i32
+    reaches none;
+}
+
+public machine windows_process_error_to_kind(code: u32) -> |cp|::ProcessErrorKind
+reaches none {
+    transition code {
+        2 -> |cp|::ProcessErrorKind::NotFound,
+        3 -> |cp|::ProcessErrorKind::NotFound,
+        267 -> |cp|::ProcessErrorKind::NotFound,
+        5 -> |cp|::ProcessErrorKind::PermissionDenied,
+        6 -> |cp|::ProcessErrorKind::Closed,
+        8 -> |cp|::ProcessErrorKind::ResourceExhausted,
+        14 -> |cp|::ProcessErrorKind::ResourceExhausted,
+        87 -> |cp|::ProcessErrorKind::InvalidInput,
+        109 -> |cp|::ProcessErrorKind::BrokenPipe,
+        232 -> |cp|::ProcessErrorKind::BrokenPipe,
+        233 -> |cp|::ProcessErrorKind::BrokenPipe,
+        995 -> |cp|::ProcessErrorKind::Interrupted,
+        _ -> |cp|::ProcessErrorKind::Other
+    }
+}

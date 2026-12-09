@@ -88,6 +88,16 @@ public boundary trait WindowsNetworkHost {
     blocks?
 ;
 
+    machine getsockname_raw(sock: u64, addr_out: @mutable [u8; 28]) -> i32
+    reaches none
+    blocks?
+;
+
+    machine setsockopt_reuseaddr_raw(sock: u64) -> i32
+    reaches none
+    blocks?
+;
+
     machine shutdown_raw(sock: u64, how: i32) -> i32
     reaches none
     blocks?
