@@ -1773,6 +1773,7 @@ fn promote_function(
             forwarded_state.insert(target_idx, ctx.save_state());
             ctx.pending_vec_writes.clear();
         } else {
+            let mut epilogue: Vec<SelectedInstruction> = Vec::new();
             // 1. Resolve incoming `VECTOR128` BlockParameter arguments for every promoted successor,
             //    caching per `(slot, offset)` so multi-edge terminators share one resolved value.
             let mut resolved_chunks: HashMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
@@ -1790,7 +1791,12 @@ fn promote_function(
                         cached
                     } else {
                         let (_, resolved) = ctx.resolve_packed_local_slice(
-                            &mut out, vp.slot, vp.offset, 16, false, None,
+                            &mut epilogue,
+                            vp.slot,
+                            vp.offset,
+                            16,
+                            false,
+                            None,
                         )?;
                         resolved_chunks.insert((vp.slot, vp.offset), resolved);
                         resolved
@@ -1812,7 +1818,7 @@ fn promote_function(
                     .is_some_and(|set| set.contains(&slot))
                 {
                     let size = slot_sizes.get(&slot).copied().unwrap_or(0) as u32;
-                    ctx.flush_pending_overlap(&mut out, slot, 0, size, false)?;
+                    ctx.flush_pending_overlap(&mut epilogue, slot, 0, size, false)?;
                     continue;
                 }
                 let entries = ctx
@@ -1845,11 +1851,52 @@ fn promote_function(
                         c_off += 16;
                     }
                     if needs_flush {
-                        ctx.flush_pending_overlap(&mut out, slot, entry.offset, entry.len, false)?;
+                        ctx.flush_pending_overlap(
+                            &mut epilogue,
+                            slot,
+                            entry.offset,
+                            entry.len,
+                            false,
+                        )?;
                     }
                 }
             }
             ctx.pending_vec_writes.clear();
+
+            // Place block-end resolution and deferred-store flushes before any
+            // flag-defining instruction feeding the block terminator so neither
+            // `FrameAddress`/frame accesses nor subsequent register-allocator
+            // spill reloads fall inside a live condition-flag span.
+            if !epilogue.is_empty() {
+                let term_inst = terminator_instruction(&block.terminator);
+                let flag_def_idx = if term_inst.implicit_uses.is_empty() {
+                    None
+                } else {
+                    out.iter().rposition(|inst| {
+                        inst.implicit_defs
+                            .iter()
+                            .any(|u| term_inst.implicit_uses.contains(u))
+                    })
+                };
+                let can_splice_before_flags = flag_def_idx.is_some_and(|idx| {
+                    !epilogue.iter().any(|inst| {
+                        inst.operands.iter().any(|op| {
+                            op.access != RegisterOperandAccess::Def
+                                && out[idx..].iter().any(|tail| {
+                                    tail.operands.iter().any(|tail_op| {
+                                        tail_op.access != RegisterOperandAccess::Use
+                                            && tail_op.virtual_register == op.virtual_register
+                                    })
+                                })
+                        })
+                    })
+                });
+                if let (Some(idx), true) = (flag_def_idx, can_splice_before_flags) {
+                    out.splice(idx..idx, epilogue);
+                } else {
+                    out.extend(epilogue);
+                }
+            }
 
             // 3. Attach edge bindings, inserting `PackedCopy128Reg` when `early_clobber` or
             //    `SameHomeComponents` interference could arise.
