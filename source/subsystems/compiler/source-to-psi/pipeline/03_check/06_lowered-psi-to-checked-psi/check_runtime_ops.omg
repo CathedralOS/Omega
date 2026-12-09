@@ -32,6 +32,61 @@ public machine check_simd_packed_mem_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, 
 
 // --- M16 Pass 3 Lowered-Form Checkers (opcodes 110..=120, 0 bytes added to CfgStates) ---
 
+machine gparam_kind_eq(tk: u8, ak: u8) -> bool terminates? {
+    let t_val: bool = tk == |arena|::GPARAM_CONST || tk == |arena|::GPARAM_RUNTIME_VAL;
+    let a_val: bool = ak == |arena|::GPARAM_CONST || ak == |arena|::GPARAM_RUNTIME_VAL;
+    tk == ak || (t_val && a_val)
+}
+
+machine gparam_kinds_match(prog: @|pops|::ProgramArena, tfg: u64, afg: u64, cnt: u64) -> bool terminates? {
+    walk_gm(prog, tfg, afg, cnt, 0)
+    machine walk_gm(prog: @|pops|::ProgramArena, tfg: u64, afg: u64, cnt: u64, k: u64) -> bool terminates? {
+        transition k >= cnt {
+            true -> true,
+            _ -> check_bounds_gm(prog, tfg, afg, cnt, k)
+        }
+    }
+    machine check_bounds_gm(prog: @|pops|::ProgramArena, tfg: u64, afg: u64, cnt: u64, k: u64) -> bool terminates? {
+        transition tfg < |arena|::MAX_GPARAMS && afg < |arena|::MAX_GPARAMS && k < |arena|::MAX_GPARAMS {
+            true -> check_sum_gm(prog, tfg, afg, cnt, k),
+            _ -> false
+        }
+    }
+    machine check_sum_gm(prog: @|pops|::ProgramArena, tfg: u64, afg: u64, cnt: u64, k: u64) -> bool
+    requires tfg < |arena|::MAX_GPARAMS, afg < |arena|::MAX_GPARAMS, k < |arena|::MAX_GPARAMS terminates? {
+        let ts: u64 = tfg + k;
+        let aslot: u64 = afg + k;
+        transition ts < |arena|::MAX_GPARAMS && aslot < |arena|::MAX_GPARAMS {
+            true -> step_gm(prog, tfg, afg, cnt, k, ts, aslot),
+            _ -> false
+        }
+    }
+    machine step_gm(prog: @|pops|::ProgramArena, tfg: u64, afg: u64, cnt: u64, k: u64, ts: u64, aslot: u64) -> bool
+    requires k < |arena|::MAX_GPARAMS, ts < |arena|::MAX_GPARAMS, aslot < |arena|::MAX_GPARAMS terminates? {
+        transition gparam_kind_eq(prog.gparams[ts].kind, prog.gparams[aslot].kind) {
+            true -> walk_gm(prog, tfg, afg, cnt, k + 1),
+            _ -> false
+        }
+    }
+}
+
+machine sel_generic_matches_alias(prog: @|pops|::ProgramArena, tgt: u64, al: u64) -> bool
+requires tgt < |arena|::MAX_DECLS terminates? {
+    transition al > 0 && al < |arena|::MAX_DECLS {
+        true -> cmp_al(prog, tgt, al),
+        _ -> false
+    }
+    machine cmp_al(prog: @|pops|::ProgramArena, tgt: u64, al: u64) -> bool
+    requires tgt < |arena|::MAX_DECLS, al < |arena|::MAX_DECLS terminates? {
+        let td: |ptab|::Decl = prog.decls[tgt];
+        let ad: |ptab|::Decl = prog.decls[al];
+        transition ad.gparam_count > 0 && ad.gparam_count == td.gparam_count {
+            true -> gparam_kinds_match(prog, td.first_gparam, ad.first_gparam, td.gparam_count),
+            _ -> false
+        }
+    }
+}
+
 public machine check_select_machine_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
     transition ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= prog.decl_count && ins.arg0 < |arena|::MAX_DECLS {
         true -> do_sel(prog, ir, ins, idx, ins.dst, ins.arg0, ins.imm, cs),
@@ -40,7 +95,7 @@ public machine check_select_machine_inst(prog: @|pops|::ProgramArena, ir: @|fir|
     machine do_sel(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, tgt: u64, al: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, tgt < |arena|::MAX_DECLS terminates? {
         let td: |ptab|::Decl = prog.decls[tgt];
-        let is_unclosed: bool = (td.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
+        let is_unclosed: bool = (td.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && !sel_generic_matches_alias(prog, tgt, al);
         let is_proof: bool = (prog.decl_proof_flags[tgt] & (|arena|::FLAG_IS_THEOREM | |arena|::FLAG_IS_AXIOM)) != 0;
         transition {
             td.kind != |arena|::DECL_MACHINE || is_proof -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),

@@ -2083,6 +2083,58 @@ public machine check_issuance_policy(prog: @|pops|::ProgramArena, caller_did: u6
     }
 }
 
+// Check whether value `v0` was returned by an authorized `IssuedBy`/`IssuedByAny` callable
+// (tracing through local `let x = Call(); x as +Domain` and chained `as +D1 +D2`), so the
+// caller may admit the domain on that returned value while unissued local values remain rejected.
+public machine val_issued_by_authorized_call(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState,
+    v0: u64,
+    added_mask: u64
+) -> bool terminates? {
+    walk_src(prog, ir, cs, v0, added_mask, 0)
+    machine walk_src(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, mask: u64, depth: u64) -> bool terminates? {
+        transition depth < 6 && v > 0 && v < |fir|::MAX_VALS {
+            true -> inspect_v(prog, ir, cs, v, mask, depth),
+            _ -> false
+        }
+    }
+    machine inspect_v(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, mask: u64, depth: u64) -> bool
+    requires v < |fir|::MAX_VALS, depth < 6 terminates? {
+        let di: u64 = ir.vals[v].def_inst;
+        transition di > 0 && di < |fir|::MAX_INSTS {
+            true -> step_di(prog, ir, cs, di, ir.insts[di], mask, depth),
+            _ -> false
+        }
+    }
+    machine step_di(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, di: u64, ins: |fir|::Inst, mask: u64, depth: u64) -> bool
+    requires di < |fir|::MAX_INSTS, depth < 6 terminates? {
+        transition {
+            ins.op == |fir|::OP_CALL -> chk_call_issuer(prog, ir, di, ins.arg0, mask),
+            ins.op == |fir|::OP_ADMIT_DOMAIN -> walk_src(prog, ir, cs, ins.arg0, mask, depth + 1),
+            (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> {
+                let sl: u64 = |cint|::place_slot(ir, ins.arg0);
+                let pv: u64 = match sl > 0 && sl < |fir|::MAX_PLACES { true -> cs.place_val[sl], _ -> 0 };
+                walk_src(prog, ir, cs, pv, mask, depth + 1)
+            },
+            _ -> false
+        }
+    }
+    machine chk_call_issuer(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, di: u64, call_did: u64, mask: u64) -> bool
+    requires di < |fir|::MAX_INSTS terminates? {
+        let raw_cid: u64 = ir.inst_contract[di];
+        let eff_cid: u64 = match raw_cid > 0 && raw_cid <= prog.decl_count && raw_cid < |arena|::MAX_DECLS {
+            true -> raw_cid,
+            _ -> call_did
+        };
+        let has_ens: bool = eff_cid > 0 && eff_cid < |arena|::MAX_DECLS && prog.decls[eff_cid].contract_count > 0;
+        let auth_ok: bool = (eff_cid > 0 && eff_cid < |arena|::MAX_DECLS && check_issuance_policy(prog, eff_cid, mask))
+            || (call_did > 0 && call_did < |arena|::MAX_DECLS && check_issuance_policy(prog, call_did, mask));
+        has_ens && auth_ok
+    }
+}
+
 public machine check_rw_access_policy(prog: @|pops|::ProgramArena, caller_did: u64, subj_ty: u16, want_read: bool, want_write: bool) -> bool terminates? {
     transition prog.access_policies.dirty == 0 {
         true -> true,

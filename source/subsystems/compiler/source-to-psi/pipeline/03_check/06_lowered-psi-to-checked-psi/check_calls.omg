@@ -1331,7 +1331,7 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         transition {
             ins.type_id == |fir|::TY_NEVER || must_crash -> mark_never_call(cs),
             ins.dst == 0 -> true,
-            ins.dst < |fir|::MAX_VALS -> write_ret(prog, ir, ins.arg0, ins.arg1, ins.imm, ins.dst, match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ins.type_id), _ -> ins.type_id }, ret_lid, is_contract_call, cs),
+            ins.dst < |fir|::MAX_VALS -> write_ret(prog, ir, idx, ins.arg0, ins.arg1, ins.imm, ins.dst, match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ins.type_id), _ -> ins.type_id }, ret_lid, is_contract_call, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }
     }
@@ -1341,7 +1341,7 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         true
     }
 
-    machine write_ret(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, callee_id: u64, first_a: u64, argc: u64, dst: u64, ty: u16, ret_lid: u8, is_contract_call: bool, cs: @mutable |cst|::CheckState) -> bool
+    machine write_ret(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, callee_id: u64, first_a: u64, argc: u64, dst: u64, ty: u16, ret_lid: u8, is_contract_call: bool, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS terminates? {
         cs.val_loan_id[dst] = ret_lid;
         match ret_lid > 0 && (ret_lid as u64) < 32 && cs.loan_carrier[ret_lid as u64] == 0 {
@@ -1357,10 +1357,11 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
             && cs.ret_sum_dcount == prog.decl_count
             && prog.decl_count >= 1
             && (prog.decls[1].body_start ^ ((prog.decls[1].body_len & 1048575) << 20)) == cs.ret_sum_gen;
-        transition gen_ok && callee_id < |arena|::MAX_DECLS {
+        let ok: bool = match gen_ok && callee_id < |arena|::MAX_DECLS {
             true -> apply_sum(ir, callee_id, first_a, argc, dst, cmin, cmax, cs),
             _ -> |cint|::set_val_bounds(dst, cmin, cmax, cs)
-        }
+        };
+        finalize_call_ret_pure(prog, ir, idx, callee_id, first_a, argc, dst, ty, is_contract_call, ok, cs)
     }
 
     machine apply_sum(ir: @|fir|::FlatIR, callee_id: u64, first_a: u64, argc: u64, dst: u64, cmin: |cint|::SmInt, cmax: |cint|::SmInt, cs: @mutable |cst|::CheckState) -> bool
@@ -1420,6 +1421,181 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
             };
             transition { _ -> raise_lo_from_args(ir, cs, rmask, first_a, argc, k + 1, next_acc) }
         }
+    }
+}
+
+machine finalize_call_ret_pure(
+    prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, callee_id: u64, first_a: u64, argc: u64, dst: u64, ty: u16, is_contract_call: bool, ok: bool, cs: @mutable |cst|::CheckState
+) -> bool
+requires dst < |fir|::MAX_VALS terminates? {
+    match ok && !is_contract_call && argc == 1 && first_a > 0 && first_a < 512 && callee_id > 0 && callee_id < |arena|::MAX_DECLS {
+        true -> inherit_prior_pure_call(prog, ir, idx, callee_id, first_a, dst, ty, cs),
+        _ -> {}
+    };
+    match ok && cs.val_key[dst] == 0 {
+        true -> { cs.val_key[dst] = |cown|::fresh_val_key(cs); },
+        _ -> {}
+    };
+    ok
+}
+
+// Pure 1-arg scalar call congruence: when an earlier call in the same block or entry block
+// invokes the same `reaches none` / `crashes none` machine on an argument with the exact same
+// `val_key` (or exact constant), inherit its bounds and value identity into `dst`.
+machine inherit_prior_pure_call(
+    prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, callee_id: u64, first_a: u64, dst: u64, ty: u16, cs: @mutable |cst|::CheckState
+)
+requires callee_id < |arena|::MAX_DECLS, first_a < 512, dst < |fir|::MAX_VALS terminates? {
+    let pure_c: bool = prog.effects.decl_reaches[callee_id] == 0 && prog.effects.decl_crashes[callee_id] == 0;
+    let ret_sc: bool = |fir|::is_uint_width(ty) || |fir|::is_sint_width(ty) || |fir|::is_float_type(ty) || ty == |fir|::TY_BOOL;
+    let a0: u64 = ir.call_args[first_a];
+    transition pure_c && ret_sc && a0 > 0 && a0 < |fir|::MAX_VALS {
+        true -> inherit_prior_pure_call_arg(prog, ir, idx, callee_id, a0, dst, ty, cs),
+        _ -> {}
+    }
+}
+
+machine inherit_prior_pure_call_arg(
+    prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, callee_id: u64, a0: u64, dst: u64, ty: u16, cs: @mutable |cst|::CheckState
+)
+requires a0 < |fir|::MAX_VALS, dst < |fir|::MAX_VALS terminates? {
+    let aty: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
+    let arg_sc: bool = |fir|::is_uint_width(aty) || |fir|::is_sint_width(aty) || |fir|::is_float_type(aty) || aty == |fir|::TY_BOOL;
+    transition arg_sc {
+        true -> {
+            let prev: u64 = find_prior_pure_call(ir, cs, idx, callee_id, a0);
+            match prev > 0 && prev < |fir|::MAX_VALS && prev != dst {
+                true -> apply_prev_pure_call(dst, prev, ty, cs),
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine apply_prev_pure_call(dst: u64, prev: u64, ty: u16, cs: @mutable |cst|::CheckState)
+requires dst < |fir|::MAX_VALS, prev < |fir|::MAX_VALS terminates? {
+    transition cs.val_known[prev] == 1 {
+        true -> {
+            match !|fir|::is_float_type(ty) && cs.val_known[dst] == 1 {
+                true -> {
+                    let lo: |cint|::SmInt = |cint|::sm_max(
+                        |cint|::SmInt { neg: cs.val_lo_neg[dst], mag: cs.val_lo[dst] },
+                        |cint|::SmInt { neg: cs.val_lo_neg[prev], mag: cs.val_lo[prev] }
+                    );
+                    let hi: |cint|::SmInt = |cint|::sm_min(
+                        |cint|::SmInt { neg: cs.val_hi_neg[dst], mag: cs.val_hi[dst] },
+                        |cint|::SmInt { neg: cs.val_hi_neg[prev], mag: cs.val_hi[prev] }
+                    );
+                    match |cint|::sm_le(lo, hi) {
+                        true -> { let _ok: bool = |cint|::set_val_bounds(dst, lo, hi, cs); },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            match cs.val_key[prev] != 0 {
+                true -> { cs.val_key[dst] = cs.val_key[prev]; },
+                _ -> {}
+            };
+            |crel|::record_val_alias(dst, prev, cs);
+            match dst < 1024 && prev < 1024 {
+                true -> { |crel|::record_rel_le(dst, prev, cs); |crel|::record_rel_le(prev, dst, cs); },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    }
+}
+
+machine same_pure_call_arg(cs: @|cst|::CheckState, a: u64, b: u64) -> bool
+requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
+    let same_k: bool = cs.val_key[a] != 0 && cs.val_key[a] == cs.val_key[b];
+    let same_c: bool = cs.val_known[a] == 1 && cs.val_known[b] == 1
+        && cs.val_lo_neg[a] == cs.val_hi_neg[a] && cs.val_lo[a] == cs.val_hi[a]
+        && cs.val_lo_neg[b] == cs.val_hi_neg[b] && cs.val_lo[b] == cs.val_hi[b]
+        && cs.val_lo_neg[a] == cs.val_lo_neg[b] && cs.val_lo[a] == cs.val_lo[b];
+    a == b || same_k || same_c
+}
+
+machine match_pure_call_at(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, j: u64, callee_id: u64, a0: u64) -> u64
+requires j < |fir|::MAX_INSTS, a0 < |fir|::MAX_VALS terminates? {
+    let ins: |fir|::Inst = ir.insts[j];
+    transition ins.op == |fir|::OP_CALL && ins.arg0 == callee_id && ins.imm == 1
+        && ins.arg1 > 0 && ins.arg1 < 512 && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
+        true -> match cs.val_known[ins.dst] == 1 {
+            true -> {
+                let pa0: u64 = ir.call_args[ins.arg1];
+                match pa0 > 0 && pa0 < |fir|::MAX_VALS {
+                    true -> match same_pure_call_arg(cs, a0, pa0) { true -> ins.dst, _ -> 0 },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        },
+        _ -> 0
+    }
+}
+
+machine find_prior_pure_call(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, idx: u64, callee_id: u64, a0: u64) -> u64
+requires a0 < |fir|::MAX_VALS terminates? {
+    let sb: u64 = match idx > 1 && idx < |fir|::MAX_INSTS {
+        true -> scan_pure_call_sb(ir, cs, idx - 1, callee_id, a0, 0),
+        _ -> 0
+    };
+    transition sb > 0 {
+        true -> sb,
+        _ -> scan_pure_call_b1(ir, cs, idx, callee_id, a0)
+    }
+}
+
+machine scan_pure_call_sb(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, j: u64, callee_id: u64, a0: u64, steps: u64) -> u64
+requires a0 < |fir|::MAX_VALS terminates? {
+    transition j > 0 && j < |fir|::MAX_INSTS && steps < 96 {
+        true -> step_pure_call_sb(ir, cs, j, callee_id, a0, steps),
+        _ -> 0
+    }
+}
+
+machine step_pure_call_sb(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, j: u64, callee_id: u64, a0: u64, steps: u64) -> u64
+requires j < |fir|::MAX_INSTS, a0 < |fir|::MAX_VALS, steps < 96 terminates? {
+    let op: u8 = ir.insts[j].op;
+    let is_end: bool = op == |fir|::OP_BRANCH || op == |fir|::OP_JUMP || op == |fir|::OP_RETURN || op == |fir|::OP_UNREACHABLE;
+    let hit: u64 = match is_end { true -> 0, _ -> match_pure_call_at(ir, cs, j, callee_id, a0) };
+    transition {
+        is_end -> 0,
+        hit > 0 -> hit,
+        j > 1 -> scan_pure_call_sb(ir, cs, j - 1, callee_id, a0, steps + 1),
+        _ -> 0
+    }
+}
+
+machine scan_pure_call_b1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, idx: u64, callee_id: u64, a0: u64) -> u64
+requires a0 < |fir|::MAX_VALS terminates? {
+    let b1_first: u64 = match ir.block_count >= 1 { true -> ir.blocks[1].first_inst, _ -> 0 };
+    let b1_cnt: u64 = match ir.block_count >= 1 { true -> ir.blocks[1].inst_count, _ -> 0 };
+    let b1_end0: u64 = match b1_first < |fir|::MAX_INSTS && b1_cnt < |fir|::MAX_INSTS && b1_first + b1_cnt <= |fir|::MAX_INSTS { true -> b1_first + b1_cnt, _ -> |fir|::MAX_INSTS };
+    let b1_end: u64 = match b1_end0 <= ir.inst_count { true -> b1_end0, _ -> ir.inst_count };
+    transition b1_first > 0 {
+        true -> walk_pure_call_b1(ir, cs, b1_first, b1_end, idx, callee_id, a0),
+        _ -> 0
+    }
+}
+
+machine walk_pure_call_b1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, k: u64, end_k: u64, idx: u64, callee_id: u64, a0: u64) -> u64
+requires a0 < |fir|::MAX_VALS terminates? {
+    transition k < end_k && k < idx && k < |fir|::MAX_INSTS {
+        true -> step_pure_call_b1(ir, cs, k, end_k, idx, callee_id, a0),
+        _ -> 0
+    }
+}
+
+machine step_pure_call_b1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, k: u64, end_k: u64, idx: u64, callee_id: u64, a0: u64) -> u64
+requires k < |fir|::MAX_INSTS, a0 < |fir|::MAX_VALS terminates? {
+    let hit: u64 = match_pure_call_at(ir, cs, k, callee_id, a0);
+    transition hit > 0 {
+        true -> hit,
+        _ -> walk_pure_call_b1(ir, cs, k + 1, end_k, idx, callee_id, a0)
     }
 }
 

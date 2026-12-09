@@ -737,7 +737,73 @@ public machine resolve_accessor_type(src: @[u8], prog: @mutable |pops|::ProgramA
     }
 }
 
+public const LAYOUT_CONST_PHASH_SEED: u64 = 11400714819323198485u64;
+
+data PolicyConstRes [copy] {
+    ok: bool;
+    val: u64;
+}
+
+public machine canonical_policy_const_phash(val: u64) -> u64 terminates? {
+    |arena|::fnv1a_mix_u64(LAYOUT_CONST_PHASH_SEED, val)
+}
+
+machine parse_policy_u64_lit(src: @[u8], s0: u64, l0: u64) -> PolicyConstRes terminates? {
+    transition s0 <= src.length && l0 > 0 && l0 <= src.length - s0 {
+        true -> trim_l(src, s0, s0 + l0),
+        _ -> PolicyConstRes { ok: false, val: 0 }
+    }
+    machine trim_l(src: @[u8], s: u64, e: u64) -> PolicyConstRes
+    requires e <= src.length terminates? {
+        transition {
+            s < e && (src[s] == 32 || src[s] == 9 || src[s] == 10 || src[s] == 13) -> trim_l(src, s + 1, e),
+            s < e -> trim_r(src, s, e),
+            _ -> PolicyConstRes { ok: false, val: 0 }
+        }
+    }
+    machine trim_r(src: @[u8], s: u64, e: u64) -> PolicyConstRes
+    requires s <= e, e <= src.length terminates? {
+        transition {
+            e > s && (src[e - 1] == 32 || src[e - 1] == 9 || src[e - 1] == 10 || src[e - 1] == 13) -> trim_r(src, s, e - 1),
+            s < e && src[s] >= 48 && src[s] <= 57 -> scan_digits(src, s, e, 0, false),
+            _ -> PolicyConstRes { ok: false, val: 0 }
+        }
+    }
+    machine scan_digits(src: @[u8], i: u64, e: u64, acc: u64, seen: bool) -> PolicyConstRes
+    requires i <= e, e <= src.length terminates? {
+        transition {
+            i >= e -> PolicyConstRes { ok: seen, val: acc },
+            src[i] == 95 -> scan_digits(src, i + 1, e, acc, seen),
+            src[i] >= 48 && src[i] <= 57 -> add_digit(src, i, e, acc, (src[i] - 48) as u64),
+            seen && (src[i] == 117 || src[i] == 105) -> chk_suffix(src, i + 1, e, acc),
+            _ -> PolicyConstRes { ok: false, val: 0 }
+        }
+    }
+    machine add_digit(src: @[u8], i: u64, e: u64, acc: u64, d: u64) -> PolicyConstRes
+    requires i < e, e <= src.length, d < 10 terminates? {
+        transition acc <= 1844674407370955160u64 {
+            true -> scan_digits(src, i + 1, e, acc * 10 + d, true),
+            _ -> PolicyConstRes { ok: false, val: 0 }
+        }
+    }
+    machine chk_suffix(src: @[u8], i: u64, e: u64, acc: u64) -> PolicyConstRes
+    requires i <= e, e <= src.length terminates? {
+        transition {
+            i < e && e - i == 1 -> PolicyConstRes { ok: src[i] == 56, val: acc },
+            i < e && e - i == 2 && i + 1 < e -> PolicyConstRes {
+                ok: (src[i] == 49 && src[i + 1] == 54) || (src[i] == 51 && src[i + 1] == 50) || (src[i] == 54 && src[i + 1] == 52),
+                val: acc
+            },
+            _ -> PolicyConstRes { ok: false, val: 0 }
+        }
+    }
+}
+
 public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |pops|::ProgramArena, start: u64, len: u64, max_did: u64) -> u16 terminates? {
+    resolve_layout_storage_type_phash(src, prog, start, len, max_did, 0)
+}
+
+public machine resolve_layout_storage_type_phash(src: @[u8], prog: @mutable |pops|::ProgramArena, start: u64, len: u64, max_did: u64, phash_override: u64) -> u16 terminates? {
     let unw: NameArgsSpan = unwrap_alias_name(src, prog, start, len);
     let sp: NameArgsSpan = split_name_and_args(src, unw.name_s, unw.name_l);
     let qn: NameArgsSpan = strip_qual_span(src, sp.name_s, sp.name_l);
@@ -747,7 +813,7 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |pops|::Pr
     transition {
         sp.args_l > 0 && span_eq_lit(src, qn.name_s, qn.name_l, @k_c[..]) -> resolve_one_arg(src, prog, sp.args_s, sp.args_l, 1, max_did, start),
         sp.args_l > 0 && span_eq_lit(src, qn.name_s, qn.name_l, @k_p[..]) -> resolve_one_arg(src, prog, sp.args_s, sp.args_l, 2, max_did, start),
-        sp.args_l > 0 && span_eq_lit(src, qn.name_s, qn.name_l, @k_ls[..]) -> resolve_two_args(src, prog, sp.args_s, sp.args_l, max_did, start),
+        sp.args_l > 0 && span_eq_lit(src, qn.name_s, qn.name_l, @k_ls[..]) -> resolve_two_args(src, prog, sp.args_s, sp.args_l, max_did, start, phash_override),
         _ -> 0
     }
     machine find_target_data(src: @[u8], prog: @mutable |pops|::ProgramArena, a_s: u64, a_l: u64, max_did: u64) -> u64 terminates? {
@@ -763,7 +829,7 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |pops|::Pr
             _ -> 0
         }
     }
-    machine resolve_two_args(src: @[u8], prog: @mutable |pops|::ProgramArena, args_s: u64, args_l: u64, max_did: u64, err_pos: u64) -> u16 terminates? {
+    machine resolve_two_args(src: @[u8], prog: @mutable |pops|::ProgramArena, args_s: u64, args_l: u64, max_did: u64, err_pos: u64, phash_ov: u64) -> u16 terminates? {
         let a0: NameArgsSpan = nth_comma_span(src, args_s, args_l, 0);
         let a1: NameArgsSpan = nth_comma_span(src, args_s, args_l, 1);
         let a0_s: u64 = a0.name_s;
@@ -781,18 +847,18 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |pops|::Pr
         };
         transition {
             td > 0 && builtin_pk > 0 -> build_and_intern_layout_storage(prog, td, builtin_pk, err_pos),
-            td > 0 && a1.name_l > 0 -> resolve_custom_policy(src, prog, td, p_sp.name_s, p_sp.name_l, p_sp.args_s, p_sp.args_l, err_pos),
+            td > 0 && a1.name_l > 0 -> resolve_custom_policy(src, prog, td, p_sp.name_s, p_sp.name_l, p_sp.args_s, p_sp.args_l, err_pos, phash_ov),
             _ -> 0
         }
     }
-    machine resolve_custom_policy(src: @[u8], prog: @mutable |pops|::ProgramArena, td: u64, pn_s: u64, pn_l: u64, pa_s: u64, pa_l: u64, err_pos: u64) -> u16 terminates? {
+    machine resolve_custom_policy(src: @[u8], prog: @mutable |pops|::ProgramArena, td: u64, pn_s: u64, pn_l: u64, pa_s: u64, pa_l: u64, err_pos: u64, phash_ov: u64) -> u16 terminates? {
         let sat_did: u64 = lookup_decl_qual_or_scoped(src, prog, 0, |arena|::DECL_SATISFIES, pn_s, pn_l);
         transition td < |arena|::MAX_DECLS && sat_did > 0 && sat_did < |arena|::MAX_DECLS {
-            true -> check_sat_target(src, prog, td, sat_did, pa_s, pa_l, err_pos),
+            true -> check_sat_target(src, prog, td, sat_did, pa_s, pa_l, err_pos, phash_ov),
             _ -> 0
         }
     }
-    machine check_sat_target(src: @[u8], prog: @mutable |pops|::ProgramArena, td: u64, sat_did: u64, pa_s: u64, pa_l: u64, err_pos: u64) -> u16
+    machine check_sat_target(src: @[u8], prog: @mutable |pops|::ProgramArena, td: u64, sat_did: u64, pa_s: u64, pa_l: u64, err_pos: u64, phash_ov: u64) -> u16
     requires td < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS terminates? {
         let sd: |ptab|::Decl = prog.decls[sat_did];
         let k_fl: [u8; 11] = "FixedLayout";
@@ -821,7 +887,16 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |pops|::Pr
             },
             _ -> false
         };
-        let phash: u64 = match pa_l > 0 { true -> |arena|::fnv1a_span(src, pa_s, pa_l), _ -> 0 };
+        let lit_r: PolicyConstRes = match phash_ov == 0 && pa_l > 0 {
+            true -> parse_policy_u64_lit(src, pa_s, pa_l),
+            _ -> PolicyConstRes { ok: false, val: 0 }
+        };
+        let phash: u64 = match {
+            phash_ov != 0 -> phash_ov,
+            lit_r.ok -> canonical_policy_const_phash(lit_r.val),
+            pa_l > 0 -> |arena|::fnv1a_span(src, pa_s, pa_l),
+            _ -> 0
+        };
         transition is_fl && tgt_ok {
             true -> intern_pending_plan(prog, td, sat_did, pa_s, pa_l, phash, err_pos),
             _ -> 0

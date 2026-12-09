@@ -148,6 +148,26 @@ public machine check_soundness_case(
             |drv|::check_source("machine copy_arr(src: @[u8; 4], dst: @mutable [u8; 4]) { $dst = $src; } machine main() -> u8 { let a: [u8; 4] = [1, 2, 3, 4]; mutable b: [u8; 4] = [0, 0, 0, 0]; copy_arr(@a, @mutable b); b[0] }", ts, prog, ir, cs),
             |drv|::check_source("machine copy_arr(src: @[u8; 4], dst: @[u8; 4]) { $dst = $src; } machine main() -> u8 { let a: [u8; 4] = [1, 2, 3, 4]; let b: [u8; 4] = [0, 0, 0, 0]; copy_arr(@a, @b); b[0] }", ts, prog, ir, cs)
         ),
+        18u64 -> pair_status(
+            |drv|::check_source("data P [copy] requires ((self in P::A) && (self.v >= 40 && self.v <= 80)) || ((self in P::B) && (self.v >= 40 && self.v <= 80)) || ((self in P::C) && (self.v >= 40 && self.v <= 80)) || ((self in P::D) && (self.v >= 40 && self.v <= 80)) { case A(v: u64); case B(v: u64); case C(v: u64); case D(v: u64); } machine extract(p: P) -> u64 ensures result >= 40 && result <= 80 { transition p { P::A { v } -> v, P::B { v } -> v, P::C { v } -> v, P::D { v } -> v } }", ts, prog, ir, cs),
+            |drv|::check_source("data P [copy] requires ((self in P::A) && (self.v >= 40 && self.v <= 80)) || ((self in P::B) && (self.v >= 40 && self.v <= 80)) || ((self in P::C) && (self.v >= 40 && self.v <= 80)) || ((self in P::D) && (self.v >= 40 && self.v <= 90)) { case A(v: u64); case B(v: u64); case C(v: u64); case D(v: u64); } machine extract(p: P) -> u64 ensures result >= 40 && result <= 80 { transition p { P::A { v } -> v, P::B { v } -> v, P::C { v } -> v, P::D { v } -> v } }", ts, prog, ir, cs)
+        ),
+        19u64 -> pair_status(
+            |drv|::check_source("machine rt(bits: u32) -> u32 requires bits >= 5u32 ensures result == bits && result >= 5u32 { let view: @f32 = @bits as @f32; let value: f32 = $view; let back: @u32 = @value as @u32; $back }", ts, prog, ir, cs),
+            |drv|::check_source("machine rt(bits: u32) -> u32 requires bits >= 5u32 ensures result == 0u32 { let view: @f32 = @bits as @f32; let value: f32 = $view; let back: @u32 = @value as @u32; $back }", ts, prog, ir, cs)
+        ),
+        20u64 -> pair_status(
+            |drv|::check_source("machine is_nan(value: f32) -> bool ensures (result && value != value) || (!result && value == value) { value != value }", ts, prog, ir, cs),
+            |drv|::check_source("machine is_nan(value: f32) -> bool ensures (result && value != value) || (!result && value == value) { value == value }", ts, prog, ir, cs)
+        ),
+        21u64 -> pair_status(
+            |drv|::check_source("data Interval [copy] requires (self in Interval::Empty) || ((self in Interval::Point) && (self.lo == self.hi)) { case Empty; case Point(lo: u64, hi: u64); } machine width(iv: Interval) -> u64 { transition iv { Interval::Point { lo, hi } -> (hi - lo), Interval::Empty -> 0 } }", ts, prog, ir, cs),
+            |drv|::check_source("data Interval [copy] requires (self in Interval::Empty) || (self in Interval::Point) { case Empty; case Point(lo: u64, hi: u64); } machine width(iv: Interval) -> u64 { transition iv { Interval::Point { lo, hi } -> (hi - lo), Interval::Empty -> 0 } }", ts, prog, ir, cs)
+        ),
+        22u64 -> pair_status(
+            |drv|::check_source("data ByteParcel [copy] requires (self in ByteParcel::Empty) || ((self in ByteParcel::Byte) && self.value >= 0 && self.value <= 255) { case Empty; case Byte(value: i32); } machine consume(p: ByteParcel) -> i32 { transition p { ByteParcel::Byte { value } -> (255 - value), ByteParcel::Empty -> (-1) } }", ts, prog, ir, cs),
+            |drv|::check_source("data ByteParcel [copy] requires (self in ByteParcel::Empty) || ((self in ByteParcel::Byte) && self.value >= 0) { case Empty; case Byte(value: i32); } machine consume(p: ByteParcel) -> i32 ensures result >= 0 { transition p { ByteParcel::Byte { value } -> (255 - value), ByteParcel::Empty -> 0 } }", ts, prog, ir, cs)
+        ),
         _ -> 0u8
     }
 }
@@ -175,6 +195,11 @@ public machine run_all_soundness_diag(
         check_soundness_case(15u64, ts, prog, ir, cs) != 0u8 -> 915u64,
         check_soundness_case(16u64, ts, prog, ir, cs) != 0u8 -> 916u64,
         check_soundness_case(17u64, ts, prog, ir, cs) != 0u8 -> 917u64,
+        check_soundness_case(18u64, ts, prog, ir, cs) != 0u8 -> 918u64,
+        check_soundness_case(19u64, ts, prog, ir, cs) != 0u8 -> 919u64,
+        check_soundness_case(20u64, ts, prog, ir, cs) != 0u8 -> 920u64,
+        check_soundness_case(21u64, ts, prog, ir, cs) != 0u8 -> 921u64,
+        check_soundness_case(22u64, ts, prog, ir, cs) != 0u8 -> 922u64,
         _ -> 0u64
     }
 }

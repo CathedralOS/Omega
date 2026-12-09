@@ -85,24 +85,71 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
                         run_awl(ir, awl, c2, steps + 1, cs)
                     },
                     ins.op == |fir|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> {
-                        let a: u64 = ins.arg0;
-                        let b: u64 = ins.arg1;
-                        match expr_intact(ir, cs, a) && expr_intact(ir, cs, b) {
-                            true -> {
-                                let a_f: bool = eval_cur_bool(ir, cs, a) == 1;
-                                let b_f: bool = eval_cur_bool(ir, cs, b) == 1;
-                                match {
-                                    a_f && b_f -> { cs.blk_dead = 1; },
-                                    a_f -> apply_flat_wl(ir, b, true, cs),
-                                    b_f -> apply_flat_wl(ir, a, true, cs),
-                                    _ -> {}
-                                };
-                            },
-                            _ -> {}
-                        };
+                        eval_or_disjuncts(ir, ins.arg0, ins.arg1, cs);
                         run_awl(ir, awl, ncnt, steps + 1, cs)
                     },
                     _ -> run_awl(ir, awl, ncnt, steps + 1, cs)
+                }
+            }
+            machine eval_or_disjuncts(ir: @|fir|::FlatIR, a0: u64, b0: u64, cs: @mutable |cst|::CheckState) terminates? {
+                mutable stk: [u64; 16];
+                mutable disj: [u64; 16];
+                stk[0] = a0;
+                stk[1] = b0;
+                let dcnt: u64 = flatten_or(ir, @mutable stk, 2, @mutable disj, 0, 0);
+                match dcnt > 0 && dcnt <= 16 {
+                    true -> scan_disj(ir, @disj, dcnt, 0, 0, 0, cs),
+                    _ -> {}
+                }
+                machine flatten_or(ir: @|fir|::FlatIR, stk: @mutable [u64; 16], sc: u64, disj: @mutable [u64; 16], dc: u64, steps: u64) -> u64
+                requires sc <= 16, dc <= 16 terminates? {
+                    transition {
+                        sc == 0 -> dc,
+                        steps >= 32 -> 0,
+                        _ -> pop_or(ir, stk, sc - 1, disj, dc, steps)
+                    }
+                }
+                machine pop_or(ir: @|fir|::FlatIR, stk: @mutable [u64; 16], nsc: u64, disj: @mutable [u64; 16], dc: u64, steps: u64) -> u64
+                requires nsc < 16, dc <= 16, steps < 32 terminates? {
+                    let v: u64 = stk[nsc];
+                    let di: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+                    let is_or: bool = di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_LOG_OR
+                        && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < |fir|::MAX_VALS
+                        && ir.insts[di].arg1 > 0 && ir.insts[di].arg1 < |fir|::MAX_VALS;
+                    transition {
+                        is_or && di < |fir|::MAX_INSTS && nsc + 1 < 16 -> {
+                            stk[nsc] = ir.insts[di].arg0;
+                            stk[nsc + 1] = ir.insts[di].arg1;
+                            flatten_or(ir, stk, nsc + 2, disj, dc, steps + 1)
+                        },
+                        !is_or && dc < 16 -> {
+                            disj[dc] = v;
+                            flatten_or(ir, stk, nsc, disj, dc + 1, steps + 1)
+                        },
+                        _ -> 0
+                    }
+                }
+                machine scan_disj(ir: @|fir|::FlatIR, disj: @[u64; 16], dcnt: u64, i: u64, live_cnt: u64, surv: u64, cs: @mutable |cst|::CheckState)
+                requires dcnt <= 16, live_cnt <= 2 terminates? {
+                    transition {
+                        i >= dcnt -> match {
+                            live_cnt == 0 -> { cs.blk_dead = 1; },
+                            live_cnt == 1 && surv > 0 && surv < |fir|::MAX_VALS -> apply_flat_wl(ir, surv, true, cs),
+                            _ -> {}
+                        },
+                        i < 16 -> {
+                            let dv: u64 = disj[i];
+                            let intact: bool = expr_intact(ir, cs, dv);
+                            let ev: u8 = match intact { true -> eval_cur_bool(ir, cs, dv), _ -> 0 };
+                            let next_live: u64 = match live_cnt < 2 { true -> live_cnt + 1, _ -> 2 };
+                            match {
+                                !intact -> {},
+                                ev == 1 -> scan_disj(ir, disj, dcnt, i + 1, live_cnt, surv, cs),
+                                _ -> scan_disj(ir, disj, dcnt, i + 1, next_live, dv, cs)
+                            }
+                        },
+                        _ -> {}
+                    }
                 }
             }
         }
@@ -134,7 +181,7 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
                 let p_ok: bool = pid > 0 && pid < |fir|::MAX_PLACES && cs.place_ver[pid] == 0;
                 transition {
                     op == |fir|::OP_CONST_INT -> run_ewl(ir, cs, ewl, ncnt, steps + 1),
-                    (op == |fir|::OP_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ || op == |fir|::OP_SLICE_LEN) && p_ok
+                    (op == |fir|::OP_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ || op == |fir|::OP_SLICE_LEN || op == |fir|::OP_GET_TAG || op == |fir|::OP_CASE_PAYLOAD) && p_ok
                         -> run_ewl(ir, cs, ewl, ncnt, steps + 1),
                     op == |fir|::OP_LOG_NOT || op == |fir|::OP_CAST || op == |fir|::OP_STRIP_DOMAIN || op == |fir|::OP_ADMIT_DOMAIN -> {
                         ewl[ncnt] = ins.arg0;
@@ -283,14 +330,41 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
                     _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
                 }
             }
+            machine eval_tag_cmp(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, op: u8, tv: u64, cv: u64) -> u8
+            requires tv < |fir|::MAX_VALS, cv < |fir|::MAX_VALS terminates? {
+                let dtv: u64 = ir.vals[tv].def_inst;
+                let is_gt: bool = dtv > 0 && dtv < |fir|::MAX_INSTS && ir.insts[dtv].op == |fir|::OP_GET_TAG;
+                let tpid: u64 = match is_gt && dtv < |fir|::MAX_INSTS { true -> ir.insts[dtv].arg0, _ -> 0 };
+                let clo: |cint|::SmOpt = cur_lo(ir, cs, cv);
+                let chi: |cint|::SmOpt = cur_hi(ir, cs, cv);
+                let c_ok: bool = clo.ok && chi.ok && clo.val.neg == 0 && |cint|::sm_eq(clo.val, chi.val) && clo.val.mag < 64;
+                transition tpid > 0 && tpid < |fir|::MAX_PLACES && c_ok && (op == |fir|::OP_CMP_EQ || op == |fir|::OP_CMP_NEQ) {
+                    true -> {
+                        let pcv: |cst|::CaseValue = cs.place_case[tpid];
+                        let km: u64 = |cint|::known_tags(cs, pcv, 1, |cint|::possible_tags(pcv.mask));
+                        let eff_m: u64 = match km == |cint|::U64_MAX { true -> pcv.mask, _ -> km };
+                        let bit: u64 = 1u64 << clo.val.mag;
+                        let absent: bool = eff_m != 0 && (eff_m & bit) == 0;
+                        let exact: bool = eff_m != 0 && eff_m == bit;
+                        match op == |fir|::OP_CMP_EQ {
+                            true -> match { absent -> 1, exact -> 2, _ -> 0 },
+                            _ -> match { exact -> 1, absent -> 2, _ -> 0 }
+                        }
+                    },
+                    _ -> 0
+                }
+            }
             machine eval_cmp_cur(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, op: u8, a: u64, b: u64) -> u8
             requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
+                let tc1: u8 = eval_tag_cmp(ir, cs, op, a, b);
+                let tc2: u8 = match tc1 == 0 { true -> eval_tag_cmp(ir, cs, op, b, a), _ -> tc1 };
                 let la: |cint|::SmOpt = cur_lo(ir, cs, a);
                 let ha: |cint|::SmOpt = cur_hi(ir, cs, a);
                 let lb: |cint|::SmOpt = cur_lo(ir, cs, b);
                 let hb: |cint|::SmOpt = cur_hi(ir, cs, b);
-                transition !(la.ok && ha.ok && lb.ok && hb.ok) {
-                    true -> 0,
+                transition {
+                    tc2 != 0 -> tc2,
+                    !(la.ok && ha.ok && lb.ok && hb.ok) -> 0,
                     _ -> match op {
                         |fir|::OP_CMP_LE -> match {
                             |cint|::sm_lt(hb.val, la.val) -> 1,
@@ -1780,6 +1854,7 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
     requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
         |crel|::record_rel_le(a, b, cs);
         |crel|::record_rel_le(b, a, cs);
+        copy_eq_val_key(a, b, cs);
         commit_eq(ir, a, b, new_lo, new_hi, cs);
         try_tighten_sum_eq(ir, a, new_lo, new_hi, cs);
     }
@@ -2112,4 +2187,14 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
         }
     }
 }
+
+machine copy_eq_val_key(a: u64, b: u64, cs: @mutable |cst|::CheckState)
+requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
+    transition {
+        cs.val_key[a] == 0 && cs.val_key[b] != 0 -> { cs.val_key[a] = cs.val_key[b]; },
+        cs.val_key[b] == 0 && cs.val_key[a] != 0 -> { cs.val_key[b] = cs.val_key[a]; },
+        _ -> {}
+    }
+}
+
 

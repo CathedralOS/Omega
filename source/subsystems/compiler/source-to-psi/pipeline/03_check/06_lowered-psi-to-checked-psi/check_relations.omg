@@ -2079,11 +2079,12 @@ public machine vals_struct_equiv(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a0:
     }
     machine chk_const_or_bin(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a: u64, b: u64) -> bool
     requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
+        let same_k: bool = cs.val_key[a] != 0 && cs.val_key[a] == cs.val_key[b];
         let same_c: bool = cs.val_known[a] == 1 && cs.val_known[b] == 1
             && cs.val_lo_neg[a] == cs.val_hi_neg[a] && cs.val_lo[a] == cs.val_hi[a]
             && cs.val_lo_neg[b] == cs.val_hi_neg[b] && cs.val_lo[b] == cs.val_hi[b]
             && cs.val_lo_neg[a] == cs.val_lo_neg[b] && cs.val_lo[a] == cs.val_lo[b];
-        transition same_c || is_add_sub_inverse(ir, cs, a, b) || is_add_sub_inverse(ir, cs, b, a) {
+        transition same_k || same_c || is_add_sub_inverse(ir, cs, a, b) || is_add_sub_inverse(ir, cs, b, a) {
             true -> true,
             _ -> chk_bin_eq(ir, cs, a, b)
         }
@@ -2195,6 +2196,9 @@ public machine vals_struct_equiv(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a0:
             4  -> |fir|::MATH_OP_ADD,
             5  -> |fir|::MATH_OP_SUB,
             19 -> |fir|::MATH_OP_MUL,
+            22 -> 101,
+            23 -> 102,
+            41 -> 103,
             65 -> ins.imm,
             _  -> 0
         }
@@ -2205,7 +2209,7 @@ public machine vals_struct_equiv(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a0:
         transition {
             x == y && x > 0 -> true,
             px > 0 && px == py -> true,
-            x > 0 && x < 1024 && y > 0 && y < 1024 -> same_c(cs, x, y),
+            x > 0 && x < 1024 && y > 0 && y < 1024 -> ((cs.val_key[x] != 0 && cs.val_key[x] == cs.val_key[y]) || same_c(cs, x, y)),
             _ -> false
         }
     }
@@ -2223,22 +2227,256 @@ public machine vals_struct_equiv(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a0:
         let ua1: u64 = canon_read_val(ir, cs, unwrap_math_val(ir, ia.arg1, 0));
         let ub0: u64 = canon_read_val(ir, cs, unwrap_math_val(ir, ib.arg0, 0));
         let ub1: u64 = canon_read_val(ir, cs, unwrap_math_val(ir, ib.arg1, 0));
-        let comm: bool = ka == |fir|::MATH_OP_ADD || ka == |fir|::MATH_OP_MUL;
+        let comm: bool = ka == |fir|::MATH_OP_ADD || ka == |fir|::MATH_OP_MUL || ka >= 101;
         let dir_ok: bool = ka > 0 && ka == kb && leaf_equiv(ir, cs, ua0, ub0) && leaf_equiv(ir, cs, ua1, ub1);
         let swp_ok: bool = comm && ka == kb && leaf_equiv(ir, cs, ua0, ub1) && leaf_equiv(ir, cs, ua1, ub0);
         let fcvt_ok: bool = ia.op == |fir|::OP_FCVT && ib.op == |fir|::OP_FCVT && ia.imm == ib.imm && ia.type_id == ib.type_id && leaf_equiv(ir, cs, ua0, ub0);
         let fld_ok: bool = ia.op == |fir|::OP_FIELD_READ && ib.op == |fir|::OP_FIELD_READ && ia.arg0 == ib.arg0 && ia.arg1 == ib.arg1;
         let cp_ok: bool = ia.op == |fir|::OP_CASE_PAYLOAD && ib.op == |fir|::OP_CASE_PAYLOAD && ia.arg0 == ib.arg0 && ia.arg1 == ib.arg1 && ia.imm == ib.imm;
-        dir_ok || swp_ok || fcvt_ok || fld_ok || cp_ok
+        let deref_recast_ok: bool = ia.op == |fir|::OP_DEREF_READ && ib.op == |fir|::OP_DEREF_READ && ia.type_id == ib.type_id && same_recast_deref_src(ir, cs, ia.arg0, ib.arg0);
+        dir_ok || swp_ok || fcvt_ok || fld_ok || cp_ok || deref_recast_ok
+    }
+    machine same_recast_deref_src(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, pa: u64, pb: u64) -> bool terminates? {
+        let ra: u64 = recast_root_place(ir, cs, pa);
+        let rb: u64 = recast_root_place(ir, cs, pb);
+        ra > 0 && ra == rb && ra < |fir|::MAX_PLACES && cs.place_ver[ra] == 0
+        machine recast_root_place(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, vpid: u64) -> u64 terminates? {
+            let sl: u64 = match vpid > 0 && vpid < |fir|::MAX_PLACES { true -> |cint|::place_slot(ir, vpid), _ -> 0 };
+            let rv: u64 = match sl > 0 && sl < |fir|::MAX_PLACES { true -> cs.place_val[sl], _ -> 0 };
+            let rdi: u64 = match rv > 0 && rv < |fir|::MAX_VALS { true -> ir.vals[rv].def_inst, _ -> 0 };
+            let bv: u64 = match rdi > 0 && rdi < |fir|::MAX_INSTS && ir.insts[rdi].op == |fir|::OP_RECAST { true -> ir.insts[rdi].arg0, _ -> 0 };
+            let bdi: u64 = match bv > 0 && bv < |fir|::MAX_VALS { true -> ir.vals[bv].def_inst, _ -> 0 };
+            match bdi > 0 && bdi < |fir|::MAX_INSTS && ir.insts[bdi].op == |fir|::OP_BORROW { true -> ir.insts[bdi].arg0, _ -> 0 }
+        }
     }
     machine cmp_insts_2(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ia: |fir|::Inst, ib: |fir|::Inst) -> bool terminates? {
         let ka: u64 = bin_kind(ia);
         let kb: u64 = bin_kind(ib);
-        let comm: bool = ka == |fir|::MATH_OP_ADD || ka == |fir|::MATH_OP_MUL;
+        let comm: bool = ka == |fir|::MATH_OP_ADD || ka == |fir|::MATH_OP_MUL || ka >= 101;
         let dir_ok: bool = ka > 0 && ka == kb && bin_eq_1(ir, cs, ia.arg0, ib.arg0) && bin_eq_1(ir, cs, ia.arg1, ib.arg1);
         let swp_ok: bool = comm && ka == kb && bin_eq_1(ir, cs, ia.arg0, ib.arg1) && bin_eq_1(ir, cs, ia.arg1, ib.arg0);
         let fcvt_ok: bool = ia.op == |fir|::OP_FCVT && ib.op == |fir|::OP_FCVT && ia.imm == ib.imm && ia.type_id == ib.type_id && bin_eq_1(ir, cs, ia.arg0, ib.arg0);
         dir_ok || swp_ok || fcvt_ok
+    }
+}
+
+// Bounded 3-atom propositional tautology checker (strictly acyclic + tail-recursive worklist).
+// Discharges `ensures (result && A) || (!result && !A)` for `float::is_nan` / `is_signaling_nan`.
+public machine is_bool_tautology(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, root_v: u64) -> bool
+requires root_v < 1024 terminates? {
+    let rdi: u64 = ir.vals[root_v].def_inst;
+    let is_or: bool = rdi > 0 && rdi < |fir|::MAX_INSTS && ir.insts[rdi].op == |fir|::OP_LOG_OR;
+    transition is_or {
+        true -> run_taut(ir, cs, root_v),
+        _ -> false
+    }
+    machine run_taut(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, rv: u64) -> bool
+    requires rv < 1024 terminates? {
+        mutable atoms: [u64; 3];
+        mutable stk: [u64; 16];
+        stk[0] = rv;
+        let acnt: u64 = collect_wl(ir, cs, @mutable stk, 1, @mutable atoms, 0, 0);
+        transition acnt > 0 && acnt <= 3 {
+            true -> {
+                let lim: u64 = match acnt { 1 -> 2, 2 -> 4, _ -> 8 };
+                check_all_assigns(ir, cs, rv, @atoms, acnt, 0, lim)
+            },
+            _ -> false
+        }
+    }
+    machine expand_bool_val(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> u64 terminates? {
+        let di: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+        transition di > 0 && di < |fir|::MAX_INSTS {
+            true -> {
+                let i0: |fir|::Inst = ir.insts[di];
+                match {
+                    i0.op == |fir|::OP_READ && i0.arg0 > 0 && i0.arg0 < |fir|::MAX_PLACES -> {
+                        let sl: u64 = |cint|::place_slot(ir, i0.arg0);
+                        match sl > 0 && sl < |fir|::MAX_PLACES && cs.place_val[sl] > 0 { true -> cs.place_val[sl], _ -> v }
+                    },
+                    i0.op == |fir|::OP_CALL -> find_call_bicond(ir, cs, di + 1, v, 0),
+                    _ -> v
+                }
+            },
+            _ -> v
+        }
+        machine find_call_bicond(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, k: u64, cv: u64, steps: u64) -> u64 terminates? {
+            transition k <= ir.inst_count && k < |fir|::MAX_INSTS && steps < 24 {
+                true -> {
+                    let i0: |fir|::Inst = ir.insts[k];
+                    let is_end: bool = i0.op == |fir|::OP_BRANCH || i0.op == |fir|::OP_JUMP || i0.op == |fir|::OP_RETURN;
+                    let hit_v: u64 = match i0.op == |fir|::OP_ASSUME && i0.arg0 > 0 && i0.arg0 < |fir|::MAX_VALS {
+                        true -> match_bicond(ir, cs, i0.arg0, cv),
+                        _ -> 0
+                    };
+                    match {
+                        is_end -> cv,
+                        hit_v > 0 -> hit_v,
+                        _ -> find_call_bicond(ir, cs, k + 1, cv, steps + 1)
+                    }
+                },
+                _ -> cv
+            }
+        }
+        machine match_bicond(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, av: u64, cv: u64) -> u64
+        requires av < |fir|::MAX_VALS terminates? {
+            let d: u64 = ir.vals[av].def_inst;
+            transition d > 0 && d < |fir|::MAX_INSTS && ir.insts[d].op == |fir|::OP_LOG_OR {
+                true -> {
+                    let a: u64 = ir.insts[d].arg0;
+                    let b: u64 = ir.insts[d].arg1;
+                    let da: u64 = match a > 0 && a < |fir|::MAX_VALS { true -> ir.vals[a].def_inst, _ -> 0 };
+                    let db: u64 = match b > 0 && b < |fir|::MAX_VALS { true -> ir.vals[b].def_inst, _ -> 0 };
+                    let ok_ab: bool = da > 0 && da < |fir|::MAX_INSTS && db > 0 && db < |fir|::MAX_INSTS
+                        && ir.insts[da].op == |fir|::OP_LOG_AND && ir.insts[db].op == |fir|::OP_LOG_AND;
+                    match ok_ab && da < |fir|::MAX_INSTS && db < |fir|::MAX_INSTS {
+                        true -> {
+                            let p: u64 = match ir.insts[da].arg0 == cv { true -> ir.insts[da].arg1, _ -> 0 };
+                            let nb0: u64 = ir.insts[db].arg0;
+                            let dnb: u64 = match nb0 > 0 && nb0 < |fir|::MAX_VALS { true -> ir.vals[nb0].def_inst, _ -> 0 };
+                            let neg_ok: bool = dnb > 0 && dnb < |fir|::MAX_INSTS && ir.insts[dnb].op == |fir|::OP_LOG_NOT && ir.insts[dnb].arg0 == cv;
+                            let q: u64 = match neg_ok { true -> ir.insts[db].arg1, _ -> 0 };
+                            match p > 0 && q > 0 && are_complementary_atoms(ir, cs, p, q) { true -> p, _ -> 0 }
+                        },
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        }
+    }
+    machine same_atom_core(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a: u64, b: u64) -> bool terminates? {
+        let da: u64 = match a > 0 && a < |fir|::MAX_VALS { true -> ir.vals[a].def_inst, _ -> 0 };
+        let db: u64 = match b > 0 && b < |fir|::MAX_VALS { true -> ir.vals[b].def_inst, _ -> 0 };
+        transition da > 0 && da < |fir|::MAX_INSTS && db > 0 && db < |fir|::MAX_INSTS {
+            true -> {
+                let ia: |fir|::Inst = ir.insts[da];
+                let ib: |fir|::Inst = ir.insts[db];
+                let eq_fcmp: bool = ia.op == |fir|::OP_FCMP && ib.op == |fir|::OP_FCMP
+                    && (ia.imm == ib.imm || (ia.imm == |fir|::FCMP_EQ && ib.imm == |fir|::FCMP_NEQ) || (ia.imm == |fir|::FCMP_NEQ && ib.imm == |fir|::FCMP_EQ))
+                    && vals_struct_equiv(ir, cs, ia.arg0, ib.arg0) && vals_struct_equiv(ir, cs, ia.arg1, ib.arg1);
+                let eq_icmp: bool = (ia.op == |fir|::OP_CMP_EQ || ia.op == |fir|::OP_CMP_NEQ)
+                    && (ib.op == |fir|::OP_CMP_EQ || ib.op == |fir|::OP_CMP_NEQ)
+                    && vals_struct_equiv(ir, cs, ia.arg0, ib.arg0) && vals_struct_equiv(ir, cs, ia.arg1, ib.arg1);
+                a == b || eq_fcmp || eq_icmp
+            },
+            _ -> (a == b && a > 0)
+        }
+    }
+    machine atom_is_neg(ir: @|fir|::FlatIR, v: u64) -> bool terminates? {
+        let d: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+        d > 0 && d < |fir|::MAX_INSTS && ((ir.insts[d].op == |fir|::OP_FCMP && ir.insts[d].imm == |fir|::FCMP_NEQ) || ir.insts[d].op == |fir|::OP_CMP_NEQ)
+    }
+    machine are_complementary_atoms(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, p: u64, q: u64) -> bool terminates? {
+        same_atom_core(ir, cs, p, q) && (atom_is_neg(ir, p) != atom_is_neg(ir, q))
+    }
+    machine find_atom(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, atoms: @[u64; 3], cnt: u64, v: u64, i: u64) -> u64 terminates? {
+        transition {
+            i >= cnt || i >= 3 -> 3,
+            same_atom_core(ir, cs, atoms[i], v) -> i,
+            _ -> find_atom(ir, cs, atoms, cnt, v, i + 1)
+        }
+    }
+    machine collect_wl(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, stk: @mutable [u64; 16], sc: u64, atoms: @mutable [u64; 3], cnt: u64, steps: u64) -> u64
+    requires sc <= 16, cnt <= 4 terminates? {
+        transition {
+            sc == 0 -> cnt,
+            cnt > 3 || steps >= 32 -> 4,
+            _ -> pop_wl(ir, cs, stk, sc - 1, atoms, cnt, steps)
+        }
+        machine pop_wl(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, stk: @mutable [u64; 16], nsc: u64, atoms: @mutable [u64; 3], cnt: u64, steps: u64) -> u64
+        requires nsc < 16, cnt <= 3, steps < 32 terminates? {
+            let v: u64 = expand_bool_val(ir, cs, stk[nsc]);
+            let di: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+            transition {
+                di == 0 || di >= |fir|::MAX_INSTS -> 4,
+                ir.insts[di].op == |fir|::OP_LOG_NOT -> {
+                    stk[nsc] = ir.insts[di].arg0;
+                    collect_wl(ir, cs, stk, nsc + 1, atoms, cnt, steps + 1)
+                },
+                (ir.insts[di].op == |fir|::OP_LOG_AND || ir.insts[di].op == |fir|::OP_LOG_OR) && nsc + 1 < 16 -> {
+                    stk[nsc] = ir.insts[di].arg0;
+                    stk[nsc + 1] = ir.insts[di].arg1;
+                    collect_wl(ir, cs, stk, nsc + 2, atoms, cnt, steps + 1)
+                },
+                ir.insts[di].op == |fir|::OP_LOG_AND || ir.insts[di].op == |fir|::OP_LOG_OR -> 4,
+                _ -> {
+                    let hit: u64 = find_atom(ir, cs, atoms, cnt, v, 0);
+                    match {
+                        hit < 3 -> collect_wl(ir, cs, stk, nsc, atoms, cnt, steps + 1),
+                        cnt < 3 -> { atoms[cnt] = v; collect_wl(ir, cs, stk, nsc, atoms, cnt + 1, steps + 1) },
+                        _ -> 4
+                    }
+                }
+            }
+        }
+    }
+    machine eval_leaf(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v0: u64, atoms: @[u64; 3], cnt: u64, mask: u64) -> bool terminates? {
+        let v: u64 = expand_bool_val(ir, cs, v0);
+        let hit: u64 = find_atom(ir, cs, atoms, cnt, v, 0);
+        let raw: bool = hit < 3 && ((mask >> hit) & 1) != 0;
+        let flip: bool = hit < 3 && (atom_is_neg(ir, v) != atom_is_neg(ir, atoms[hit]));
+        match flip { true -> !raw, _ -> raw }
+    }
+    machine eval_a1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v0: u64, atoms: @[u64; 3], cnt: u64, mask: u64) -> bool terminates? {
+        let v: u64 = expand_bool_val(ir, cs, v0);
+        let di: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+        transition di > 0 && di < |fir|::MAX_INSTS {
+            true -> match ir.insts[di].op {
+                |fir|::OP_LOG_NOT -> (!eval_leaf(ir, cs, ir.insts[di].arg0, atoms, cnt, mask)),
+                |fir|::OP_LOG_AND -> (eval_leaf(ir, cs, ir.insts[di].arg0, atoms, cnt, mask) && eval_leaf(ir, cs, ir.insts[di].arg1, atoms, cnt, mask)),
+                |fir|::OP_LOG_OR -> (eval_leaf(ir, cs, ir.insts[di].arg0, atoms, cnt, mask) || eval_leaf(ir, cs, ir.insts[di].arg1, atoms, cnt, mask)),
+                _ -> eval_leaf(ir, cs, v, atoms, cnt, mask)
+            },
+            _ -> false
+        }
+    }
+    machine eval_a2(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v0: u64, atoms: @[u64; 3], cnt: u64, mask: u64) -> bool terminates? {
+        let v: u64 = expand_bool_val(ir, cs, v0);
+        let di: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+        transition di > 0 && di < |fir|::MAX_INSTS {
+            true -> match ir.insts[di].op {
+                |fir|::OP_LOG_NOT -> (!eval_a1(ir, cs, ir.insts[di].arg0, atoms, cnt, mask)),
+                |fir|::OP_LOG_AND -> (eval_a1(ir, cs, ir.insts[di].arg0, atoms, cnt, mask) && eval_a1(ir, cs, ir.insts[di].arg1, atoms, cnt, mask)),
+                |fir|::OP_LOG_OR -> (eval_a1(ir, cs, ir.insts[di].arg0, atoms, cnt, mask) || eval_a1(ir, cs, ir.insts[di].arg1, atoms, cnt, mask)),
+                _ -> eval_leaf(ir, cs, v, atoms, cnt, mask)
+            },
+            _ -> false
+        }
+    }
+    machine eval_a3(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v0: u64, atoms: @[u64; 3], cnt: u64, mask: u64) -> bool terminates? {
+        let v: u64 = expand_bool_val(ir, cs, v0);
+        let di: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+        transition di > 0 && di < |fir|::MAX_INSTS {
+            true -> match ir.insts[di].op {
+                |fir|::OP_LOG_NOT -> (!eval_a2(ir, cs, ir.insts[di].arg0, atoms, cnt, mask)),
+                |fir|::OP_LOG_AND -> (eval_a2(ir, cs, ir.insts[di].arg0, atoms, cnt, mask) && eval_a2(ir, cs, ir.insts[di].arg1, atoms, cnt, mask)),
+                |fir|::OP_LOG_OR -> (eval_a2(ir, cs, ir.insts[di].arg0, atoms, cnt, mask) || eval_a2(ir, cs, ir.insts[di].arg1, atoms, cnt, mask)),
+                _ -> eval_leaf(ir, cs, v, atoms, cnt, mask)
+            },
+            _ -> false
+        }
+    }
+    machine eval_a4(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v0: u64, atoms: @[u64; 3], cnt: u64, mask: u64) -> bool terminates? {
+        let v: u64 = expand_bool_val(ir, cs, v0);
+        let di: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+        transition di > 0 && di < |fir|::MAX_INSTS {
+            true -> match ir.insts[di].op {
+                |fir|::OP_LOG_NOT -> (!eval_a3(ir, cs, ir.insts[di].arg0, atoms, cnt, mask)),
+                |fir|::OP_LOG_AND -> (eval_a3(ir, cs, ir.insts[di].arg0, atoms, cnt, mask) && eval_a3(ir, cs, ir.insts[di].arg1, atoms, cnt, mask)),
+                |fir|::OP_LOG_OR -> (eval_a3(ir, cs, ir.insts[di].arg0, atoms, cnt, mask) || eval_a3(ir, cs, ir.insts[di].arg1, atoms, cnt, mask)),
+                _ -> eval_leaf(ir, cs, v, atoms, cnt, mask)
+            },
+            _ -> false
+        }
+    }
+    machine check_all_assigns(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, rv: u64, atoms: @[u64; 3], cnt: u64, mask: u64, lim: u64) -> bool
+    requires lim <= 8 terminates? {
+        transition {
+            mask >= lim -> true,
+            eval_a4(ir, cs, rv, atoms, cnt, mask) -> check_all_assigns(ir, cs, rv, atoms, cnt, mask + 1, lim),
+            _ -> false
+        }
     }
 }
 
