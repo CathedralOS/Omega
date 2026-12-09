@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use terminal_psi::{TerminalModule, TerminalPsiIdentity};
 
-use crate::{ClosedTypeCatalog, CodecError, EvidenceSeals, ObligationEvidenceSeal};
+use crate::{ClosedTypeCatalog, CodecError, EvidenceSeals};
 
 #[derive(Debug, Clone)]
 pub struct ClosedTerminalModule {
@@ -163,10 +163,10 @@ impl ClosedTerminalModule {
 
     /// Binds evidence to this exact closed module without encoding or
     /// closing it again. The owner retains the bytes behind this identity.
-    pub fn evidence_seals(&self, seals: Vec<ObligationEvidenceSeal>) -> EvidenceSeals {
+    pub fn evidence_seals(&self, seals: impl Into<crate::EvidenceSealList>) -> EvidenceSeals {
         EvidenceSeals {
             module: self.identity,
-            seals,
+            seals: seals.into(),
         }
     }
 }

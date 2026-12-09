@@ -24,6 +24,203 @@ use crate::CodecError;
 use crate::wire::bounded_count;
 use crate::wire::{Reader, Writer};
 
+/// Stack-buffered child collector avoiding per-term heap allocation for common
+/// small-arity nodes, spilling seamlessly to `Vec` when a node has more than
+/// 16 children.
+pub struct ChildSink<'term, T> {
+    inline: [Option<&'term T>; 16],
+    len: usize,
+    spill: Vec<&'term T>,
+}
+
+impl<'term, T> ChildSink<'term, T> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            inline: [None; 16],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.len = 0;
+        if !self.spill.is_empty() {
+            self.spill.clear();
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    pub fn push(&mut self, child: &'term T) {
+        if self.spill.is_empty() {
+            if self.len < self.inline.len() {
+                self.inline[self.len] = Some(child);
+                self.len += 1;
+                return;
+            }
+            self.spill.reserve(self.inline.len() * 2);
+            for slot in &self.inline[..self.len] {
+                if let Some(existing) = *slot {
+                    self.spill.push(existing);
+                }
+            }
+        }
+        self.spill.push(child);
+        self.len += 1;
+    }
+
+    #[inline]
+    pub fn extend<I>(&mut self, iter: I)
+    where
+        I: IntoIterator<Item = &'term T>,
+    {
+        for child in iter {
+            self.push(child);
+        }
+    }
+
+    #[inline]
+    fn for_each_rev(&self, mut f: impl FnMut(&'term T)) {
+        if self.spill.is_empty() {
+            for idx in (0..self.len).rev() {
+                if let Some(child) = self.inline[idx] {
+                    f(child);
+                }
+            }
+        } else {
+            for &child in self.spill.iter().rev() {
+                f(child);
+            }
+        }
+    }
+}
+
+struct SmallU32Stack {
+    inline: [u32; 32],
+    len: usize,
+    spill: Vec<u32>,
+}
+
+impl SmallU32Stack {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            inline: [0; 32],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, value: u32) {
+        if self.spill.is_empty() {
+            if self.len < self.inline.len() {
+                self.inline[self.len] = value;
+                self.len += 1;
+                return;
+            }
+            self.spill.reserve(self.inline.len() * 2);
+            self.spill.extend_from_slice(&self.inline[..self.len]);
+        }
+        self.spill.push(value);
+        self.len += 1;
+    }
+
+    #[inline]
+    fn drain_tail_to(&mut self, count: usize, writer: &mut Writer) {
+        let base = self.len - count;
+        if self.spill.is_empty() {
+            for &handle in &self.inline[base..self.len] {
+                writer.u32(handle);
+            }
+        } else {
+            for handle in self.spill.drain(base..) {
+                writer.u32(handle);
+            }
+        }
+        self.len = base;
+    }
+}
+
+enum Step<'term, T> {
+    Visit(&'term T),
+    Emit(&'term T, usize),
+}
+
+impl<T> Clone for Step<'_, T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Step<'_, T> {}
+
+struct SmallStepStack<'term, T> {
+    inline: [Option<Step<'term, T>>; 32],
+    len: usize,
+    spill: Vec<Step<'term, T>>,
+}
+
+impl<'term, T> SmallStepStack<'term, T> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            inline: [None; 32],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    fn push(&mut self, step: Step<'term, T>) {
+        if self.spill.is_empty() {
+            if self.len < self.inline.len() {
+                self.inline[self.len] = Some(step);
+                self.len += 1;
+                return;
+            }
+            self.spill.reserve(self.inline.len() * 2);
+            for slot in &self.inline[..self.len] {
+                if let Some(existing) = *slot {
+                    self.spill.push(existing);
+                }
+            }
+        }
+        self.spill.push(step);
+        self.len += 1;
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<Step<'term, T>> {
+        if self.len == 0 {
+            return None;
+        }
+        self.len -= 1;
+        if self.spill.is_empty() {
+            self.inline[self.len]
+        } else {
+            self.spill.pop()
+        }
+    }
+}
+
 /// Each term family supplies the fields in one row. The table writer assigns the child indices.
 pub trait TermEncoding: Sized {
     type Term;
@@ -31,7 +228,7 @@ pub trait TermEncoding: Sized {
     const LABEL: &'static str;
 
     /// Pushes this node's recursive children in declared order.
-    fn children<'term>(term: &'term Self::Term, children: &mut Vec<&'term Self::Term>);
+    fn children<'term>(term: &'term Self::Term, children: &mut ChildSink<'term, Self::Term>);
 
     /// Writes this node's row without its child handles.
     fn write_row(term: &Self::Term, writer: &mut Writer) -> Result<(), CodecError>;
@@ -102,21 +299,18 @@ pub fn encode_rows<'term, T: 'term>(
     writer: &mut Writer,
     label: &'static str,
     roots: impl IntoIterator<Item = &'term T>,
-    mut children: impl FnMut(&'term T, &mut Vec<&'term T>) -> Result<(), CodecError>,
+    mut children: impl FnMut(&'term T, &mut ChildSink<'term, T>) -> Result<(), CodecError>,
     mut write_row: impl FnMut(&'term T, &mut Writer) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
-    enum Step<'term, T> {
-        Visit(&'term T),
-        Emit(&'term T, usize),
-    }
     // Patch the row count in place rather than buffering into a nested writer
-    // and copying every encoded table twice. Leaf terms emit directly without
-    // allocating traversal stacks.
+    // and copying every encoded table twice. Stack-buffered stacks avoid heap
+    // allocation for common small/medium term trees, spilling cleanly to Vec
+    // for deep or wide trees.
     let count_offset = writer.reserve_u32();
     let mut count = 0_u32;
-    let mut completed: Vec<u32> = Vec::new();
-    let mut pending = Vec::new();
-    let mut scratch = Vec::new();
+    let mut completed = SmallU32Stack::new();
+    let mut pending = SmallStepStack::new();
+    let mut scratch = ChildSink::new();
     for root in roots {
         scratch.clear();
         children(root, &mut scratch)?;
@@ -128,7 +322,7 @@ pub fn encode_rows<'term, T: 'term>(
             continue;
         }
         pending.push(Step::Emit(root, scratch.len()));
-        pending.extend(scratch.iter().rev().map(|child| Step::Visit(*child)));
+        scratch.for_each_rev(|child| pending.push(Step::Visit(child)));
         while let Some(step) = pending.pop() {
             match step {
                 Step::Visit(term) => {
@@ -142,15 +336,12 @@ pub fn encode_rows<'term, T: 'term>(
                             .ok_or(CodecError::CollectionTooLong(label))?;
                     } else {
                         pending.push(Step::Emit(term, scratch.len()));
-                        pending.extend(scratch.iter().rev().map(|child| Step::Visit(*child)));
+                        scratch.for_each_rev(|child| pending.push(Step::Visit(child)));
                     }
                 }
                 Step::Emit(term, child_count) => {
                     write_row(term, writer)?;
-                    let base = completed.len() - child_count;
-                    for handle in completed.drain(base..) {
-                        writer.u32(handle);
-                    }
+                    completed.drain_tail_to(child_count, writer);
                     if !pending.is_empty() {
                         completed.push(count);
                     }
@@ -328,7 +519,7 @@ mod tests {
         impl TermEncoding for NodeTable {
             type Term = Node;
             const LABEL: &'static str = "test node";
-            fn children<'term>(term: &'term Node, out: &mut Vec<&'term Node>) {
+            fn children<'term>(term: &'term Node, out: &mut ChildSink<'term, Node>) {
                 out.extend(term.children.iter());
             }
             fn write_row(term: &Node, writer: &mut Writer) -> Result<(), CodecError> {
@@ -386,5 +577,44 @@ mod tests {
         assert_eq!(decoded[1].children[1].id, 4);
         assert_eq!(decoded[1].children[1].children[0].id, 5);
         assert_eq!(decoded[2].id, 6);
+
+        // Wide (>16 children) + deep (>32 depth) spill exercise.
+        let mut wide_children = Vec::new();
+        for i in 0..24u8 {
+            let mut chain = Node {
+                id: i.wrapping_add(100),
+                children: Vec::new(),
+            };
+            if i == 23 {
+                for d in 0..40u8 {
+                    chain = Node {
+                        id: d.wrapping_add(10),
+                        children: vec![chain],
+                    };
+                }
+            }
+            wide_children.push(chain);
+        }
+        let wide_root = Node {
+            id: 99,
+            children: wide_children,
+        };
+        let mut spill_writer = Writer::default();
+        encode_term_table::<NodeTable>(&mut spill_writer, &wide_root).unwrap();
+        let spill_bytes = spill_writer.finish();
+        let mut spill_reader = Reader::new(&spill_bytes);
+        let spill_decoded = decode_term_table::<NodeTable>(&mut spill_reader).unwrap();
+        assert_eq!(spill_reader.remaining(), 0);
+        assert_eq!(spill_decoded.id, 99);
+        assert_eq!(spill_decoded.children.len(), 24);
+        assert_eq!(spill_decoded.children[0].id, 100);
+        let mut cur = &spill_decoded.children[23];
+        for d in (0..40u8).rev() {
+            assert_eq!(cur.id, d.wrapping_add(10));
+            assert_eq!(cur.children.len(), 1);
+            cur = &cur.children[0];
+        }
+        assert_eq!(cur.id, 123);
+        assert!(cur.children.is_empty());
     }
 }

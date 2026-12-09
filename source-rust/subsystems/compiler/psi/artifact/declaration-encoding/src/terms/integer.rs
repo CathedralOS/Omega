@@ -3,7 +3,9 @@ use semantic_vocabulary::{IntegerMathLiteral, IntegerMathTerm};
 use crate::CodecError;
 use crate::terms::scalar::{decode_scalar_term, encode_scalar_term};
 use crate::terms::scalar_types::{decode_integer_type, encode_integer_type};
-use crate::terms::table::{TableChildren, TermEncoding, decode_term_table, encode_term_table};
+use crate::terms::table::{
+    ChildSink, TableChildren, TermEncoding, decode_term_table, encode_term_table,
+};
 use crate::wire::{Reader, Writer};
 
 /// Encodes one integer math term as a postorder table; an embedded scalar
@@ -25,7 +27,7 @@ impl TermEncoding for IntegerMathTable {
     type Term = IntegerMathTerm;
     const LABEL: &'static str = "integer math term";
 
-    fn children<'term>(term: &'term Self::Term, children: &mut Vec<&'term Self::Term>) {
+    fn children<'term>(term: &'term Self::Term, children: &mut ChildSink<'term, Self::Term>) {
         match term {
             IntegerMathTerm::Add(left, right)
             | IntegerMathTerm::Subtract(left, right)

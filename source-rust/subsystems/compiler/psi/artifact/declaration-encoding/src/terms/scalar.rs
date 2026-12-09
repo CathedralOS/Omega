@@ -11,7 +11,9 @@ use crate::terms::scalar_types::{
     decode_integer_type, decode_integer_value, decode_scalar_type, encode_integer_type,
     encode_integer_value, encode_scalar_type,
 };
-use crate::terms::table::{TableChildren, TermEncoding, decode_term_table, encode_term_table};
+use crate::terms::table::{
+    ChildSink, TableChildren, TermEncoding, decode_term_table, encode_term_table,
+};
 use crate::wire::{Reader, Writer, decode_counted};
 
 pub fn encode_scalar_terms(writer: &mut Writer, terms: &[ScalarTerm]) -> Result<(), CodecError> {
@@ -48,7 +50,7 @@ impl TermEncoding for ScalarTermTable {
     type Term = ScalarTerm;
     const LABEL: &'static str = "scalar term";
 
-    fn children<'term>(term: &'term Self::Term, children: &mut Vec<&'term Self::Term>) {
+    fn children<'term>(term: &'term Self::Term, children: &mut ChildSink<'term, Self::Term>) {
         children.extend(term.operands());
     }
 

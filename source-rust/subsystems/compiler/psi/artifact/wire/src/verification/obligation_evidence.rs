@@ -88,23 +88,118 @@ impl ObligationEvidenceSeal {
     }
 }
 
+/// Copy-on-write shared list of evidence seals. Cloning is an O(1) `Arc`
+/// bump, avoiding deep clones of proof trees across checked-program
+/// publication and folded-entry rebinding while preserving value semantics.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EvidenceSealList(std::sync::Arc<Vec<ObligationEvidenceSeal>>);
+
+impl EvidenceSealList {
+    pub fn new(seals: Vec<ObligationEvidenceSeal>) -> Self {
+        Self(std::sync::Arc::new(seals))
+    }
+
+    pub fn as_slice(&self) -> &[ObligationEvidenceSeal] {
+        self.0.as_slice()
+    }
+
+    pub fn make_mut(&mut self) -> &mut Vec<ObligationEvidenceSeal> {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+
+    pub fn into_vec(self) -> Vec<ObligationEvidenceSeal> {
+        std::sync::Arc::unwrap_or_clone(self.0)
+    }
+
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::ops::Deref for EvidenceSealList {
+    type Target = [ObligationEvidenceSeal];
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.0.as_slice()
+    }
+}
+
+impl std::ops::DerefMut for EvidenceSealList {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        std::sync::Arc::make_mut(&mut self.0).as_mut_slice()
+    }
+}
+
+impl From<Vec<ObligationEvidenceSeal>> for EvidenceSealList {
+    fn from(seals: Vec<ObligationEvidenceSeal>) -> Self {
+        Self::new(seals)
+    }
+}
+
+impl PartialEq<Vec<ObligationEvidenceSeal>> for EvidenceSealList {
+    fn eq(&self, other: &Vec<ObligationEvidenceSeal>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl PartialEq<[ObligationEvidenceSeal]> for EvidenceSealList {
+    fn eq(&self, other: &[ObligationEvidenceSeal]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl PartialEq<&[ObligationEvidenceSeal]> for EvidenceSealList {
+    fn eq(&self, other: &&[ObligationEvidenceSeal]) -> bool {
+        self.as_slice() == *other
+    }
+}
+
+impl<'a> IntoIterator for &'a EvidenceSealList {
+    type Item = &'a ObligationEvidenceSeal;
+    type IntoIter = std::slice::Iter<'a, ObligationEvidenceSeal>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut EvidenceSealList {
+    type Item = &'a mut ObligationEvidenceSeal;
+    type IntoIter = std::slice::IterMut<'a, ObligationEvidenceSeal>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.make_mut().iter_mut()
+    }
+}
+
+impl IntoIterator for EvidenceSealList {
+    type Item = ObligationEvidenceSeal;
+    type IntoIter = std::vec::IntoIter<ObligationEvidenceSeal>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.into_vec().into_iter()
+    }
+}
+
 /// The seals produced beside one in-memory module, bound to that module's
 /// identity. A consumer attaches them only to the module they name, so seals
 /// from an earlier build never reach a different module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvidenceSeals {
     pub module: crate::TerminalPsiIdentity,
-    pub seals: Vec<ObligationEvidenceSeal>,
+    pub seals: EvidenceSealList,
 }
 
 impl EvidenceSeals {
     pub fn for_module(
         module: &terminal_psi::TerminalModule,
-        seals: Vec<ObligationEvidenceSeal>,
+        seals: impl Into<EvidenceSealList>,
     ) -> Result<Self, CodecError> {
         Ok(Self {
             module: crate::terminal_psi_identity(module)?,
-            seals,
+            seals: seals.into(),
         })
     }
 }
@@ -137,20 +232,58 @@ pub fn encode_operation_evidence(evidence: &EvidenceSeals) -> Result<Vec<u8>, Co
     Ok(writer.finish())
 }
 
+/// Partitions `seals` into contiguous, order-preserving ranges balanced by
+/// approximate encoding work (`1 + assumptions + axioms`) so skewed machines
+/// with many chained assumptions spread evenly across workers.
+fn weighted_seal_ranges(
+    seals: &[ObligationEvidenceSeal],
+    workers: usize,
+) -> Vec<std::ops::Range<usize>> {
+    const MAX_SEALS_PER_CHUNK: usize = 64;
+    if seals.is_empty() {
+        return Vec::new();
+    }
+    let target_chunks = workers.saturating_mul(4).clamp(1, seals.len());
+    let total_weight: usize = seals
+        .iter()
+        .map(|seal| 1usize + seal.assumptions.len() + seal.axioms.len())
+        .sum();
+    let target_weight = total_weight.div_ceil(target_chunks).max(1);
+    let mut ranges = Vec::with_capacity(target_chunks + 4);
+    let mut start = 0usize;
+    while start < seals.len() {
+        let mut end = start;
+        let mut weight = 0usize;
+        while end < seals.len() && (end - start) < MAX_SEALS_PER_CHUNK {
+            let seal_weight = 1usize + seals[end].assumptions.len() + seals[end].axioms.len();
+            if end > start && weight + seal_weight > target_weight {
+                break;
+            }
+            weight += seal_weight;
+            end += 1;
+            if weight >= target_weight {
+                break;
+            }
+        }
+        ranges.push(start..end);
+        start = end;
+    }
+    ranges
+}
+
 fn encode_operation_evidence_into(
     evidence: &EvidenceSeals,
     writer: &mut Writer,
 ) -> Result<(), CodecError> {
     const BATCH_SEALS: usize = 4096;
-    const SUB_CHUNK: usize = 64;
+    const SERIAL_CHUNK: usize = 64;
     let encode_and_verify_chunk =
         |seals: &[ObligationEvidenceSeal]| -> Result<Vec<u8>, CodecError> {
-            let mut out = Vec::new();
-            let mut local = Writer::default();
+            let mut out = Writer::default();
             for seal in seals {
-                local.clear();
-                write_operation_evidence_seal_parts(&mut local, seal)?;
-                let bytes = local.as_bytes();
+                let start = out.as_bytes().len();
+                write_operation_evidence_seal_parts(&mut out, seal)?;
+                let bytes = &out.as_bytes()[start..];
                 let mut digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
                 let length =
                     u64::try_from(bytes.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
@@ -161,22 +294,23 @@ fn encode_operation_evidence_into(
                         "operation evidence seal fingerprint mismatch",
                     ));
                 }
-                out.extend_from_slice(bytes);
-                out.extend_from_slice(&seal.fingerprint);
+                out.bytes(&seal.fingerprint);
             }
-            Ok(out)
+            Ok(out.finish())
         };
     writer.bytes(OPERATION_EVIDENCE_MAGIC);
     writer.u16(OPERATION_EVIDENCE_FORMAT_MARKER);
     writer.u16(evidence.module.vocabulary_marker.get());
     writer.bytes(evidence.module.program_fingerprint.as_bytes());
     writer.len("operation evidence seals", evidence.seals.len())?;
-    if worker_budget::current_workers() > 1 && evidence.seals.len() >= 16 {
+    let workers = worker_budget::current_workers();
+    if workers > 1 && evidence.seals.len() >= 16 {
         use rayon::prelude::*;
         for batch in evidence.seals.chunks(BATCH_SEALS) {
-            let chunks: Vec<Vec<u8>> = batch
-                .par_chunks(SUB_CHUNK)
-                .map(encode_and_verify_chunk)
+            let ranges = weighted_seal_ranges(batch, workers);
+            let chunks: Vec<Vec<u8>> = ranges
+                .into_par_iter()
+                .map(|range| encode_and_verify_chunk(&batch[range]))
                 .collect::<Result<Vec<_>, _>>()?;
             let batch_bytes: usize = chunks.iter().map(Vec::len).sum();
             writer.reserve(batch_bytes);
@@ -185,7 +319,7 @@ fn encode_operation_evidence_into(
             }
         }
     } else {
-        for chunk in evidence.seals.chunks(SUB_CHUNK) {
+        for chunk in evidence.seals.chunks(SERIAL_CHUNK) {
             let bytes = encode_and_verify_chunk(chunk)?;
             writer.bytes(&bytes);
         }
@@ -232,7 +366,10 @@ pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecErr
                     fingerprint: reader.array()?,
                 });
             }
-            let evidence = EvidenceSeals { module, seals };
+            let evidence = EvidenceSeals {
+                module,
+                seals: EvidenceSealList::new(seals),
+            };
             Ok(evidence)
         },
         encode_operation_evidence,
@@ -394,9 +531,18 @@ impl EvidenceSeals {
         let selected = self.validate_projection_scope(identity, module, selected, || {
             EvidenceSealValidator::validate_all_seals(module, &self.seals, false)
         })?;
+        let seals = if self
+            .seals
+            .iter()
+            .all(|seal| selected.binary_search(&seal.machine).is_ok())
+        {
+            self.seals.clone()
+        } else {
+            EvidenceSealList::new(self.clone_retained_seals(&selected))
+        };
         Ok(Self {
             module: self.module,
-            seals: self.clone_retained_seals(&selected),
+            seals,
         })
     }
 
@@ -430,7 +576,7 @@ impl EvidenceSeals {
         }
         std::sync::Arc::new(Self {
             module: evidence.module,
-            seals: evidence.clone_retained_seals(selected),
+            seals: EvidenceSealList::new(evidence.clone_retained_seals(selected)),
         })
     }
 }
@@ -950,6 +1096,28 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             groups.push((machine, &order[start..end]));
             start = end;
         }
+        let workers = worker_budget::current_workers();
+        let prechecked_intact: Option<Vec<Result<bool, CodecError>>> =
+            if !already_intact && seals.len() >= 16 && workers > 1 {
+                use rayon::prelude::*;
+                let ranges = weighted_seal_ranges(seals, workers);
+                let chunk_results: Vec<Vec<Result<bool, CodecError>>> = ranges
+                    .into_par_iter()
+                    .map(|range| {
+                        seals[range]
+                            .iter()
+                            .map(ObligationEvidenceSeal::intact)
+                            .collect()
+                    })
+                    .collect();
+                let mut flat = Vec::with_capacity(seals.len());
+                for chunk in chunk_results {
+                    flat.extend(chunk);
+                }
+                Some(flat)
+            } else {
+                None
+            };
         let validate_group = |(machine_id, positions): (MachineId, &[usize])| -> Option<(usize, EvidenceSealValidationError)> {
             let Some(lowered) = unique_by_id(&sorted_machines, machine_id, |m| m.id).copied() else {
                 let first_pos = positions.iter().copied().min().expect("nonempty group");
@@ -985,6 +1153,14 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                 let site = goal.site;
                 let intact = if already_intact {
                     true
+                } else if let Some(cached) = &prechecked_intact {
+                    match &cached[position] {
+                        Ok(intact) => *intact,
+                        Err(err) => {
+                            best_error = Some((position, err.clone().into()));
+                            continue;
+                        }
+                    }
                 } else {
                     match seal.intact() {
                         Ok(intact) => intact,
@@ -1356,7 +1532,7 @@ mod precheck_tests {
         let identity = crate::terminal_psi_identity(&module).unwrap();
         let shared = std::sync::Arc::new(EvidenceSeals {
             module: identity,
-            seals: vec![seal_a.clone(), seal_b.clone()],
+            seals: vec![seal_a.clone(), seal_b.clone()].into(),
         });
 
         // Selecting all machines with seals reuses the existing Arc with zero cloning.
@@ -1398,11 +1574,80 @@ mod precheck_tests {
         damaged_b.fingerprint[0] ^= 0xff;
         let damaged = std::sync::Arc::new(EvidenceSeals {
             module: identity,
-            seals: vec![seal_a, damaged_b],
+            seals: vec![seal_a, damaged_b].into(),
         });
         assert!(
             EvidenceSeals::project_arc_for_machines(&damaged, identity, &module, &[machine_a])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn weighted_encoding_matches_serial_and_copy_on_write_isolates_mutations() {
+        use semantic_vocabulary::{IntegerSign, IntegerType, ScalarTerm, ScalarType, ValueId};
+        use terminal_psi::{ProofNode, ProofRule};
+
+        let machine = MachineId::new(1).unwrap();
+        let make_seal = |idx: u64, assumption_count: usize| -> ObligationEvidenceSeal {
+            let ob = ObligationId::new(idx + 1).unwrap();
+            let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+            let mut assumptions = Vec::with_capacity(assumption_count);
+            for k in 0..assumption_count {
+                let v = ScalarTerm::Value {
+                    id: ValueId::new(k as u64 + 1).unwrap(),
+                    scalar_type: ty,
+                };
+                assumptions.push(Proposition::Equal(v.clone(), v));
+            }
+            let goal = assumptions.first().cloned().unwrap_or(Proposition::Truth);
+            ObligationEvidenceSeal::seal(
+                machine,
+                ob,
+                goal.clone(),
+                assumptions,
+                Vec::new(),
+                CertificateEnvelope {
+                    identity: EvidenceIdentity::new(idx + 1).unwrap(),
+                    proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
+                    proof: ProofNode {
+                        conclusion: goal,
+                        rule: ProofRule::Assumption { index: 0 },
+                    },
+                },
+            )
+            .unwrap()
+        };
+
+        // Skewed workload: 20 small seals + 8 heavy seals with 40 assumptions each.
+        let mut seals = Vec::new();
+        for i in 0..20u64 {
+            seals.push(make_seal(i, 1));
+        }
+        for i in 20..28u64 {
+            seals.push(make_seal(i, 40));
+        }
+        let module = TerminalModule::for_entry(machine);
+        let evidence = EvidenceSeals::for_module(&module, seals).unwrap();
+
+        // Clone shares backing Arc; mutating the clone detaches via copy-on-write.
+        let mut cloned = evidence.clone();
+        assert!(evidence.seals.ptr_eq(&cloned.seals));
+        cloned.seals[0].fingerprint[0] ^= 1;
+        assert!(!evidence.seals.ptr_eq(&cloned.seals));
+        assert!(encode_operation_evidence(&cloned).is_err());
+
+        // Weighted parallel encoding matches serial encoding byte-for-byte.
+        let serial_bytes = encode_operation_evidence(&evidence).unwrap();
+        let budget = worker_budget::ExecutionBudget::with_workers(4).unwrap();
+        let parallel_bytes = budget.run(|| encode_operation_evidence(&evidence).unwrap());
+        assert_eq!(parallel_bytes, serial_bytes);
+        let decoded = decode_operation_evidence(&parallel_bytes).unwrap();
+        assert_eq!(decoded, evidence);
+
+        // Negative twin in parallel: tampering one heavy seal rejects encoding.
+        let mut tampered = evidence.clone();
+        tampered.seals[25].fingerprint[31] ^= 0x80;
+        let tampered_result = budget.run(|| encode_operation_evidence(&tampered));
+        assert!(tampered_result.is_err());
     }
 }
