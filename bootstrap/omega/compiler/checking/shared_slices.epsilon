@@ -748,7 +748,25 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
                 lcell, loff, rcell, roff, guard, truth, need_strict) ||
             (self.checked_field_upper(source, state_index, before, left, right, guard, truth, strict) == 1) ||
             (self.checked_place_order(a, b, guard, truth, need_strict) == 1) ||
-            (self.sum_implies_scalar_order(state_index, left, right, strict, guard, truth) == 1);
+            (self.sum_implies_scalar_order(state_index, left, right, strict, guard, truth) == 1) ||
+            (self.derived_scalar_order(source, state_index, before, left, right, guard, truth, strict) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::derived_scalar_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    left: i32, right: i32, guard: i32, truth: i32, strict: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(left);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::MatchExpr ->
+            return self.match_meets_bound(source, state_index, before,
+                self.parser.expressions[origin], OmegaMatchBound::ScalarUpper(right, strict))
+        OmegaCheckedValueKind::ExactSubtraction -> sub(self.parser.binary_expressions[self.value_payloads[origin]])
+        _ -> return 0
+    }
+    machine sub(row: OmegaBinaryExpressionSyntax) {
+        return self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, strict);
     }
 }
 
@@ -827,6 +845,35 @@ machine OmegaScalarCompiler::known_slice_length(@mutable self, source: @[u8], va
     }
     machine span(first: i32, limit: i32) {
         transition (first >= 0) && (limit >= first) { true -> return limit - first _ -> return -1 }
+    }
+}
+
+machine OmegaScalarCompiler::prove_actual_slice_length_to_scalar(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    slice: i32, scalar: i32, guard: i32, truth: i32, strict: i32
+) -> i32 {
+    transition self.value_kinds[slice] {
+        OmegaCheckedValueKind::ForwardedReference -> forwarded(self.value_payloads[slice])
+        _ -> known(self.known_slice_length(source, slice))
+    }
+    machine known(count: i32) {
+        transition (count >= 0) && (count <= 2147483647 - strict) {
+            true -> return self.prove_bound(source, state_index, before, scalar, count + strict, -1, guard, truth)
+            _ -> return 0
+        }
+    }
+    machine forwarded(slot: i32) {
+        let cell: i32 = self.ordered_scalar_cell(source, state_index, before, scalar, 1, 1);
+        transition cell >= 0 {
+            true -> return self.parameter_order(source, state_index, before, slot, 8, cell, 0, guard, truth, strict)
+            _ -> literal(slot, self.interval_literal(scalar))
+        }
+    }
+    machine literal(slot: i32, count: i32) {
+        transition count >= strict {
+            true -> return self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, 0, count - strict, guard, truth)
+            _ -> return 0
+        }
     }
 }
 

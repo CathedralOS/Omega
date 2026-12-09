@@ -554,6 +554,7 @@ machine OmegaScalarCompiler::statement_arm_walk(
 data OmegaMatchBound {
     case Interval(minimum: i32, maximum: i32);
     case Word(low: i32, high: i32);
+    case ScalarUpper(upper: i32, strict: i32);
 }
 
 machine OmegaScalarCompiler::match_meets_bound(
@@ -604,6 +605,8 @@ machine OmegaScalarCompiler::match_result_meets_bound(
                 return self.prove_bound(source, state, before, value, minimum, maximum, guard, truth)
             OmegaMatchBound::Word{low, high} ->
                 return self.prove_word_ceiling(source, state, before, value, low, high, guard, truth)
+            OmegaMatchBound::ScalarUpper{upper, strict} ->
+                return self.prove_actual_scalar_order(source, state, before, value, upper, guard, truth, strict)
         }
     }
 }
