@@ -64,11 +64,13 @@ impl Spelled for CoordinateTag {
 pub fn callable_declaration_path(path: &str, callable: &str) -> String {
     let decl_tag = CoordinateTag::Declaration.spelling();
     let path_tag = CoordinateTag::Path.spelling();
-    let mut output =
-        String::with_capacity(decl_tag.len() + path_tag.len() + path.len() + callable.len() + 5);
+    let path_escaped_len = escaped_len(path);
+    let mut output = String::with_capacity(
+        decl_tag.len() + path_tag.len() + path_escaped_len + callable.len() + 5,
+    );
     output.push_str(decl_tag);
     output.push('(');
-    push_framed_atom(&mut output, path_tag, path);
+    push_framed_atom_with_len(&mut output, path_tag, path, path_escaped_len);
     output.push(',');
     output.push_str(callable);
     output.push(')');
@@ -83,28 +85,52 @@ pub fn atom(tag: impl Spelled, value: &str) -> String {
     framed_atom(tag.spelling(), value)
 }
 
-fn push_framed_atom(output: &mut String, tag: &str, value: &str) {
+#[inline]
+pub(crate) fn escaped_len(value: &str) -> usize {
+    let extra = value
+        .as_bytes()
+        .iter()
+        .filter(|&&byte| matches!(byte, b'\\' | b'(' | b')' | b','))
+        .count();
+    value.len() + extra
+}
+
+#[inline]
+pub(crate) fn push_framed_atom_with_len(
+    output: &mut String,
+    tag: &str,
+    value: &str,
+    value_escaped_len: usize,
+) {
+    output.reserve(tag.len() + value_escaped_len + 2);
     output.push_str(tag);
     output.push('(');
-    if value
-        .bytes()
-        .any(|byte| matches!(byte, b'\\' | b'(' | b')' | b','))
-    {
-        for character in value.chars() {
-            if matches!(character, '\\' | '(' | ')' | ',') {
-                output.push('\\');
-            }
-            output.push(character);
-        }
-    } else {
+    if value_escaped_len == value.len() {
         output.push_str(value);
+    } else {
+        let bytes = value.as_bytes();
+        let mut start = 0;
+        for (index, &byte) in bytes.iter().enumerate() {
+            if matches!(byte, b'\\' | b'(' | b')' | b',') {
+                if start < index {
+                    output.push_str(&value[start..index]);
+                }
+                output.push('\\');
+                output.push(byte as char);
+                start = index + 1;
+            }
+        }
+        if start < bytes.len() {
+            output.push_str(&value[start..]);
+        }
     }
     output.push(')');
 }
 
 pub(super) fn framed_atom(tag: &str, value: &str) -> String {
-    let mut output = String::with_capacity(tag.len() + value.len() + 2);
-    push_framed_atom(&mut output, tag, value);
+    let value_escaped_len = escaped_len(value);
+    let mut output = String::with_capacity(tag.len() + value_escaped_len + 2);
+    push_framed_atom_with_len(&mut output, tag, value, value_escaped_len);
     output
 }
 

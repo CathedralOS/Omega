@@ -465,3 +465,60 @@ fn a_declaration_value_past_its_own_node_bound_is_refused() {
     assert!(CanonicalConstIdentity::from_declaration_value(&flags(limit - 1)).is_some());
     assert!(CanonicalConstIdentity::from_declaration_value(&flags(limit)).is_none());
 }
+
+#[test]
+fn canonical_const_identities_escape_delimiters_and_reject_malformed_values() {
+    let int_val = CanonicalConstValue::from_decoded(
+        &DecodedCanonicalConstValue::Integer {
+            integer_type: super::LandedIntegerType::from_name("u32").expect("u32 integer type"),
+            value: 42.into(),
+        },
+        "42",
+    )
+    .expect("valid integer const");
+    assert_eq!(int_val.index_identity().as_deref(), Some("integer(42)"));
+    assert_eq!(
+        int_val.application_identity().as_deref(),
+        Some("named(integer-const(42))")
+    );
+
+    let bool_val = CanonicalConstValue::boolean(true);
+    assert_eq!(bool_val.index_identity().as_deref(), Some("boolean(true)"));
+    assert_eq!(
+        bool_val.application_identity().as_deref(),
+        Some("named(canonical-const(type(bool),encoding(boolean4:true)))")
+    );
+
+    // Aggregate with delimiters `(`, `)`, `,`, `\` and multi-byte UTF-8 in type name.
+    let agg_decoded = DecodedCanonicalConstValue::Record {
+        type_name: "pkg::Pair(a,b\\μ)".to_owned(),
+        fields: vec![(
+            "flag".to_owned(),
+            DecodedCanonicalConstValue::Boolean(false),
+        )],
+    };
+    let agg = CanonicalConstValue::from_decoded(&agg_decoded, "Pair").expect("valid aggregate");
+    let expected_compound = format!(
+        "canonical-const(type(pkg::Pair\\(a\\,b\\\\μ\\)),encoding({}))",
+        agg.encoding
+            .replace('\\', "\\\\")
+            .replace('(', "\\(")
+            .replace(')', "\\)")
+            .replace(',', "\\,")
+    );
+    assert_eq!(
+        agg.index_identity().as_deref(),
+        Some(expected_compound.as_str())
+    );
+    assert_eq!(
+        agg.application_identity().as_deref(),
+        Some(format!("named({expected_compound})").as_str())
+    );
+
+    // Negative controls: empty type_name and non-canonical encoding must be rejected.
+    let empty_type = CanonicalConstValue::new("", agg.encoding.clone(), "Pair");
+    assert_eq!(empty_type.index_identity(), None);
+    let malformed = CanonicalConstValue::new("u32", "integer03:u322:42", "42");
+    assert_eq!(malformed.index_identity(), None);
+    assert_eq!(malformed.application_identity(), None);
+}
