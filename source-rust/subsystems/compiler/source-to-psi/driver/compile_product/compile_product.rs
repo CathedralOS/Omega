@@ -655,6 +655,12 @@ fn prepare_lower_and_check_with_mode(
                 }) && pass.explicit_providers.is_empty()
                     && pass.native_supplies.is_empty()
                     && pass.declarations.deferred_services.is_empty()
+                    && !pass
+                        .inputs
+                        .reach_policy
+                        .edges
+                        .iter()
+                        .any(|edge| edge.max_reach.deferred_service_paths().next().is_some())
                     && module_has_no_entry_contracts));
         let can_drop_frontend_before_check = check_only
             && pass.inputs.optimizations.is_empty()
@@ -1213,45 +1219,56 @@ struct JudgedSource {
     )>,
 }
 
-/// The root Build may name a dependency's own service in that dependency's
-/// ceiling before the dependency is admitted. Replace each such reference on
-/// the root's edges with the service the Product resolved it to.
+/// Replace deferred dependency-service references on the root's edges with the
+/// identities resolved by the Product, and refuse any non-root edge whose
+/// requester handoff left a deferred service unresolved.
 fn resolve_deferred_services(
     policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
     resolved: &[(String, Vec<String>)],
 ) -> Result<Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>, Vec<Diagnostic>> {
-    if !policy.edges.iter().any(|edge| {
-        edge.requester == policy.root && edge.max_reach.deferred_service_paths().next().is_some()
-    }) {
+    if !policy
+        .edges
+        .iter()
+        .any(|edge| edge.max_reach.deferred_service_paths().next().is_some())
+    {
         return Ok(policy);
     }
     let mut policy = Arc::unwrap_or_clone(policy);
     let root = policy.root;
-    for edge in policy
-        .edges
-        .iter_mut()
-        .filter(|edge| edge.requester == root)
-    {
-        edge.max_reach = edge
-            .max_reach
-            .resolve_deferred(|path| {
-                resolved
-                    .iter()
-                    .find(|(authored, _)| authored == path)
-                    .map(|(_, identities)| identities.clone())
-                    .ok_or_else(|| {
-                        format!(
-                            "dependency `{}` ceiling names Build service `{path}`, which the Product did not resolve",
-                            edge.alias
-                        )
-                    })
-            })
-            .map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
-                ]
-            })?;
+    for edge in &mut policy.edges {
+        if edge.max_reach.deferred_service_paths().next().is_none() {
+            continue;
+        }
+        if edge.requester == root {
+            edge.max_reach = edge
+                .max_reach
+                .resolve_deferred(|path| {
+                    resolved
+                        .iter()
+                        .find(|(authored, _)| authored == path)
+                        .map(|(_, identities)| identities.clone())
+                        .ok_or_else(|| {
+                            format!(
+                                "dependency `{}` ceiling names Build service `{path}`, which the Product did not resolve",
+                                edge.alias
+                            )
+                        })
+                })
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+                    ]
+                })?;
+        } else if let Some(path) = edge.max_reach.deferred_service_paths().next() {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "dependency `{}` ceiling names Build service `{path}`, which the Product did not resolve",
+                    edge.alias
+                ))
+                .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+            ]);
+        }
     }
     Ok(Arc::new(policy))
 }

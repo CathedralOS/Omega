@@ -141,6 +141,14 @@ fn hash_generated_bundle(digest: &mut DomainDigestEncoder, bundle: &PackageBuild
     for atom in bundle.enabled_unsafe_atoms() {
         digest.bytes(atom.name().as_bytes());
     }
+    digest.u64(bundle.deferred_services().len() as u64);
+    for (path, identities) in bundle.deferred_services() {
+        digest.bytes(path.as_bytes());
+        digest.u64(identities.len() as u64);
+        for identity in identities {
+            digest.bytes(identity.as_bytes());
+        }
+    }
     digest.u64(bundle.sources().len() as u64);
     for source in bundle.sources() {
         digest.bytes(source.relative_path());

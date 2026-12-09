@@ -234,7 +234,8 @@ impl PlannedProduct {
                     .as_ref()
                     .map(|summary| summary.identity().digest()),
             )
-            .map_err(|why| refusal(why.to_owned()))?;
+            .map_err(|why| refusal(why.to_owned()))?
+            .with_deferred_services(declarations.deferred_services);
         handoff
             .with_native_binding_outputs(
                 declarations.native,
