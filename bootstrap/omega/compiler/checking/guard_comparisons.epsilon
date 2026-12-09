@@ -258,9 +258,10 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
         OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
             return self.prove_sum_from_difference(left, right, width, subject, other)
         OmegaGuardGoal::IndexAtLength{index, slice, strength} ->
-            return (strict >= strength) && (
+            return ((strict >= strength) && (
                 ((self.slice_length_operand(other, slice) == 1) && (self.same_unsigned_value(subject, index) == 1)) ||
-                (self.guard_sum_at_length(index, slice, subject, other) == 1))
+                (self.guard_sum_at_length(index, slice, subject, other) == 1))) ||
+                (self.guard_offset_at_length(index, slice, subject, other, strength, strict) == 1)
         OmegaGuardGoal::U64BelowMax{state, before, expression} ->
             return self.guard_u64_below_max(state, before, expression, subject, other, strict)
         OmegaGuardGoal::PlaceNotEqual{root, offset, target} -> return 0
@@ -822,5 +823,71 @@ machine OmegaScalarCompiler::guard_sum_at_length(
     machine match_addends(row: OmegaBinaryExpressionSyntax, sub: i32) {
         return ((self.same_unsigned_value(row.left, subject) == 1) && (self.same_unsigned_value(row.right, sub) == 1)) ||
             ((self.same_unsigned_value(row.right, subject) == 1) && (self.same_unsigned_value(row.left, sub) == 1));
+    }
+}
+
+// A guarded offset `base + m <=/< slice.length` entails
+// `base + k <=/< slice.length` (or bare `base` when k = 0) whenever
+// `m >= gap` and `k <= m - gap` for `gap = (strength == 1) && (strict == 0)`.
+machine OmegaScalarCompiler::guard_offset_at_length(
+    @mutable self, index: i32, slice: i32, subject: i32, other: i32, strength: i32, strict: i32
+) -> i32 {
+    transition self.slice_length_operand(other, slice) {
+        1 -> subject_sum(self.immutable_value_source(subject), (strength == 1) && (strict == 0))
+        _ -> return 0
+    }
+    machine subject_sum(sub: i32, gap: i32) {
+        transition self.value_kinds[sub] {
+            OmegaCheckedValueKind::ExactAddition -> subject_addends(self.parser.binary_expressions[self.value_payloads[sub]], gap)
+            OmegaCheckedValueKind::ExactWordArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], gap)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], gap)
+            _ -> return 0
+        }
+    }
+    machine subject_word(row: OmegaBinaryExpressionSyntax, gap: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> subject_addends(row, gap)
+            _ -> return 0
+        }
+    }
+    machine subject_addends(row: OmegaBinaryExpressionSyntax, gap: i32) {
+        return (self.match_offset_pair(index, row.left, row.right, gap) == 1) ||
+            (self.match_offset_pair(index, row.right, row.left, gap) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::match_offset_pair(
+    @mutable self, index: i32, sub_base: i32, sub_delta: i32, gap: i32
+) -> i32 {
+    let m: i32 = self.interval_literal(sub_delta);
+    transition (m >= 0) && (m >= gap) {
+        true -> index_check(self.immutable_value_source(index), m - gap)
+        _ -> return 0
+    }
+    machine index_check(idx: i32, limit: i32) {
+        transition self.same_unsigned_value(idx, sub_base) {
+            1 -> return 1
+            _ -> index_sum(idx, limit)
+        }
+    }
+    machine index_sum(idx: i32, limit: i32) {
+        transition self.value_kinds[idx] {
+            OmegaCheckedValueKind::ExactAddition -> index_addends(self.parser.binary_expressions[self.value_payloads[idx]], limit)
+            OmegaCheckedValueKind::ExactWordArithmetic -> index_word(self.parser.binary_expressions[self.parser.expressions[idx].payload0], limit)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> index_word(self.parser.binary_expressions[self.parser.expressions[idx].payload0], limit)
+            _ -> return 0
+        }
+    }
+    machine index_word(row: OmegaBinaryExpressionSyntax, limit: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> index_addends(row, limit)
+            _ -> return 0
+        }
+    }
+    machine index_addends(row: OmegaBinaryExpressionSyntax, limit: i32) {
+        let kl: i32 = self.interval_literal(row.right);
+        let kr: i32 = self.interval_literal(row.left);
+        return ((kl >= 0) && (kl <= limit) && (self.same_unsigned_value(row.left, sub_base) == 1)) ||
+            ((kr >= 0) && (kr <= limit) && (self.same_unsigned_value(row.right, sub_base) == 1));
     }
 }

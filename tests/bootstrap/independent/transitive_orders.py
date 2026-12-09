@@ -2317,6 +2317,81 @@ machine main() -> u8 terminates? { let _: bool = bad("0x", 0, 2, 2); 0 }
     )
 
 
+def offset_index_at_length_cases():
+    pos_src = rb"""
+machine kw(src: @[u8], start: u64, b0: u8, b1: u8) -> u8
+requires start < 1000000000 terminates? {
+    transition b0 {
+        97 -> match b1 == 115 && start + 3 <= src.length && src[start + 2] == 109 { true -> 1, _ -> 0 },
+        100 -> match b1 == 97 && start + 4 <= src.length && src[start + 2] == 116 && src[start + 3] == 97 { true -> 2, _ -> 0 },
+        _ -> 0
+    }
+}
+
+machine bare_and_strict(src: @[u8], start: u64) -> bool
+requires start < 1000000000 terminates? {
+    let ok0: bool = start + 1 <= src.length && src[start] == 100;
+    let ok3: bool = start + 3 < src.length && src[start + 3] == 97;
+    ok0 && ok3
+}
+
+machine main() -> u8 terminates? {
+    let k1: u8 = kw("asm", 0, 97, 115);
+    let k2: u8 = kw("data!", 0, 100, 97);
+    let k3: u8 = kw("da", 0, 100, 97);
+    let bs: bool = bare_and_strict("data!", 0);
+    transition k1 == 1 && k2 == 2 && k3 == 0 && bs {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_eq_incl = rb"""
+machine bad(src: @[u8], start: u64) -> bool
+requires start < 1000000000 terminates? {
+    start + 3 <= src.length && src[start + 3] == 97
+}
+machine main() -> u8 terminates? { let _: bool = bad("data", 0); 0 }
+"""
+    neg_zero_incl = rb"""
+machine bad(src: @[u8], start: u64) -> bool
+requires start < 1000000000 terminates? {
+    start + 0 <= src.length && src[start] == 97
+}
+machine main() -> u8 terminates? { let _: bool = bad("a", 0); 0 }
+"""
+    neg_past_strict = rb"""
+machine bad(src: @[u8], start: u64) -> bool
+requires start < 1000000000 terminates? {
+    start + 3 < src.length && src[start + 4] == 97
+}
+machine main() -> u8 terminates? { let _: bool = bad("data!", 0); 0 }
+"""
+    neg_wrong_base = rb"""
+machine bad(src: @[u8], start: u64, other: u64) -> bool
+requires start < 1000000000, other < 1000000000 terminates? {
+    other + 3 <= src.length && src[start + 2] == 97
+}
+machine main() -> u8 terminates? { let _: bool = bad("data", 0, 0); 0 }
+"""
+    return (
+        [
+            ("offset-index-at-length",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("offset-index-at-length-equal-incl-refused",
+             encode([("app", 0)], [], [(0, neg_eq_incl)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("offset-index-at-length-zero-incl-refused",
+             encode([("app", 0)], [], [(0, neg_zero_incl)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("offset-index-at-length-past-strict-refused",
+             encode([("app", 0)], [], [(0, neg_past_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("offset-index-at-length-wrong-base-refused",
+             encode([("app", 0)], [], [(0, neg_wrong_base)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -2386,4 +2461,7 @@ if __name__ == "__main__":
     ad_pos, ad_neg = asm_demand_and_transitive_slice_term_cases()
     programs.extend(ad_pos)
     refusals.extend(ad_neg)
+    oi_pos, oi_neg = offset_index_at_length_cases()
+    programs.extend(oi_pos)
+    refusals.extend(oi_neg)
     run_cases(__doc__, programs, refusals)
