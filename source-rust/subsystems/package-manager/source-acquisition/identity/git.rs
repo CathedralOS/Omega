@@ -70,7 +70,7 @@ impl SourceLineage {
     }
 
     #[doc(hidden)]
-    pub fn hash_canonical(&self, hasher: &mut blake3::Hasher) {
+    pub fn hash_canonical(&self, hasher: &mut wire::crypto::blake3::Hasher) {
         match self {
             Self::GitHub(lineage) => {
                 hash_field(hasher, b"github");

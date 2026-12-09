@@ -13,12 +13,12 @@ use super::limits::STAGING_SEQUENCE;
 use super::storage::current_user_cache_base;
 use super::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
 use cap_std::fs::{Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions};
-use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
+use wire::crypto::sha256::Sha256;
 
 /// Default per-lane cache budget (16 GiB) so `core-state-store` and
 /// `bundled-build-store` cannot grow without bound on long-lived developer hosts.
@@ -59,7 +59,7 @@ impl DomainSha256 {
     }
 
     pub fn finish(self) -> [u8; 32] {
-        self.hasher.finalize().into()
+        self.hasher.finalize()
     }
 }
 

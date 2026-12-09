@@ -203,7 +203,7 @@ impl TargetSemantics {
         let carrier =
             semantic_vocabulary::ClosedIntegerType::try_from(profile.address_model()?).ok()?;
         let semantics_version = 1_u32;
-        let mut commitment = blake3::Hasher::new();
+        let mut commitment = wire::crypto::blake3::Hasher::new();
         commitment.update(b"omega.target-semantics.default-address-model.v1");
         commitment.update(profile.identity().as_str().as_bytes());
         commitment.update(&semantics_version.to_le_bytes());

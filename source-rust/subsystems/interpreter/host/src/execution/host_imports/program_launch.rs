@@ -335,7 +335,7 @@ fn verify_and_hash_executable(file: &mut File, metadata: &fs::Metadata) -> io::R
         }
     }
 
-    let mut hasher = blake3::Hasher::new();
+    let mut hasher = wire::crypto::blake3::Hasher::new();
     hasher.update(prefix);
     let mut chunk = [0u8; 64 * 1024];
     loop {
@@ -361,7 +361,7 @@ fn read_prefix(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
 }
 
 fn hash_file(file: &mut File) -> io::Result<[u8; 32]> {
-    let mut hasher = blake3::Hasher::new();
+    let mut hasher = wire::crypto::blake3::Hasher::new();
     let mut chunk = [0u8; 64 * 1024];
     loop {
         let n = file.read(&mut chunk)?;

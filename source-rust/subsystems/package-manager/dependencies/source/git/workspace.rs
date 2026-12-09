@@ -31,7 +31,7 @@ pub(crate) struct BuildDeclarationCommitment([u8; 32]);
 
 impl BuildDeclarationCommitment {
     pub fn derive(bytes: &[u8]) -> Self {
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = wire::crypto::blake3::Hasher::new();
         hasher.update(
             &u64::try_from(BUILD_DECLARATION_COMMITMENT_DOMAIN.len())
                 .expect("fixed domain length fits u64")

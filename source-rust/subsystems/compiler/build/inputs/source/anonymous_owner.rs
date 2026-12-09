@@ -3,8 +3,8 @@
 //! returns, a distinct provisional identity may be used only for checking.
 
 use crate::build_declarations::DependencyPurpose;
-use semantic_vocabulary::PackageKeyIdentity;
 use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+use semantic_vocabulary::PackageKeyIdentity;
 use std::sync::Arc;
 
 #[derive(Clone, record_storage::Record)]
@@ -72,7 +72,9 @@ impl AnonymousSourceCapture {
         &self.filesystem
     }
 
-    pub fn build_input(&self) -> Result<build_consent::build_output::CapturedBuildSourceInput, String> {
+    pub fn build_input(
+        &self,
+    ) -> Result<build_consent::build_output::CapturedBuildSourceInput, String> {
         crate::source::source_snapshot::retained_source_input(&self.capture)
     }
 
@@ -91,7 +93,7 @@ impl AnonymousSourceCapture {
         checked again under its real owner once Build returns.
     */
     pub fn provisional_check_owner(&self) -> Result<PackageKeyIdentity, String> {
-        let mut digest = blake3::Hasher::new();
+        let mut digest = wire::crypto::blake3::Hasher::new();
         field(&mut digest, b"OMEGA-CHECK-ONLY-PROVISIONAL-OWNER-V1\0");
         snapshot(&mut digest, &self.capture)?;
         PackageKeyIdentity::from_digest(digest.finalize().into())
@@ -192,7 +194,7 @@ impl source_compiler::compile_time_invocations::InvocationSourceConsent for Anon
     }
 }
 
-fn field(digest: &mut blake3::Hasher, bytes: &[u8]) {
+fn field(digest: &mut wire::crypto::blake3::Hasher, bytes: &[u8]) {
     digest.update(&(bytes.len() as u64).to_le_bytes());
     digest.update(bytes);
 }
@@ -213,7 +215,7 @@ fn derive<'a>(
     core: impl IntoIterator<Item = [u8; 32]>,
     dependencies: impl IntoIterator<Item = ResolvedEdge<'a>>,
 ) -> Result<PackageKeyIdentity, String> {
-    let mut digest = blake3::Hasher::new();
+    let mut digest = wire::crypto::blake3::Hasher::new();
     field(&mut digest, b"OMEGA-ANONYMOUS-CONTENT-OWNER-V1\0");
     field(&mut digest, b"OMEGA-LANGUAGE-DEFAULT-BUILD-SEMANTICS-V1\0");
     snapshot(&mut digest, capture)?;
@@ -244,13 +246,16 @@ fn derive<'a>(
 }
 
 pub(crate) fn core_snapshot_identity(capture: &CapturedSourceTree) -> Result<[u8; 32], String> {
-    let mut digest = blake3::Hasher::new();
+    let mut digest = wire::crypto::blake3::Hasher::new();
     field(&mut digest, b"OMEGA-ANONYMOUS-CORE-SNAPSHOT-V1\0");
     snapshot(&mut digest, capture)?;
     Ok(digest.finalize().into())
 }
 
-fn snapshot(digest: &mut blake3::Hasher, capture: &CapturedSourceTree) -> Result<(), String> {
+fn snapshot(
+    digest: &mut wire::crypto::blake3::Hasher,
+    capture: &CapturedSourceTree,
+) -> Result<(), String> {
     let mut entries = capture
         .entries()
         .map(|(path, entry)| {
@@ -296,7 +301,9 @@ mod tests {
 
     #[test]
     fn anonymous_owners_bind_canonical_purposes_aliases_and_immutable_resolutions() {
-        use build_consent::source_acquisition::{GitCommitId, GitTreeId, ImmutableSourceResolution};
+        use build_consent::source_acquisition::{
+            GitCommitId, GitTreeId, ImmutableSourceResolution,
+        };
         let capture = snapshot("build.omg", b"machine build() {}");
         let tree = GitTreeId::parse_hex(&"2".repeat(40)).unwrap();
         let revision = |c: char| {
@@ -404,7 +411,8 @@ mod tests {
             .join("anonymous");
         let text = "machine local() {}";
         let tree = Arc::new(snapshot("build.omg", text.as_bytes()));
-        let mut filesystem = build_consent::source_acquisition::capture::SourceFileSystem::default();
+        let mut filesystem =
+            build_consent::source_acquisition::capture::SourceFileSystem::default();
         filesystem
             .add_capture(root.clone(), Arc::clone(&tree))
             .unwrap();

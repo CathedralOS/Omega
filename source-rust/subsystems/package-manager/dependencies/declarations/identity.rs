@@ -1,7 +1,7 @@
 // Package names, snake_case dependency aliases, and domain-separated `PackageKey` nominal identities.
 
-use semantic_vocabulary::PackageKeyIdentity;
 use build_consent::source_acquisition::SourceLineage;
+use semantic_vocabulary::PackageKeyIdentity;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PackageName(String);
@@ -75,7 +75,7 @@ impl PackageKey {
     }
 
     pub fn identity(&self) -> PackageKeyIdentity {
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = wire::crypto::blake3::Hasher::new();
         hash_field(&mut hasher, b"omega-package-key-identity-v1");
         hash_field(&mut hasher, self.name.as_str().as_bytes());
         self.source_lineage.hash_canonical(&mut hasher);
@@ -93,7 +93,7 @@ fn is_snake_case(value: &str) -> bool {
         })
 }
 
-fn hash_field(hasher: &mut blake3::Hasher, bytes: &[u8]) {
+fn hash_field(hasher: &mut wire::crypto::blake3::Hasher, bytes: &[u8]) {
     hasher.update(&(bytes.len() as u64).to_be_bytes());
     hasher.update(bytes);
 }

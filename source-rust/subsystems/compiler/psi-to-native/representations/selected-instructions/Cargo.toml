@@ -22,4 +22,3 @@ runtime-abi = { path = "../../targets/runtime-abi" }
 target = { path = "../../targets/target" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 terminal-psi = { path = "../../../psi" }
-blake3 = "1.8.7"

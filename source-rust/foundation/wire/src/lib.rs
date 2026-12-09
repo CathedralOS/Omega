@@ -42,6 +42,7 @@ assert_eq!(input.remaining(), 0);
 #![forbid(unsafe_code)]
 
 pub mod codec_bytes;
+pub mod crypto;
 pub mod cursor;
 pub mod digest_encoder;
 

@@ -16,4 +16,3 @@ test-support = []
 [dependencies]
 wire = { path = "../../../../../foundation/wire" }
 target = { path = "../target" }
-blake3 = "1.8.7"

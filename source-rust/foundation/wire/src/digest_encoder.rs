@@ -1,11 +1,11 @@
 //! BLAKE3 input framing and lowercase hexadecimal output.
 
 #[derive(Clone)]
-pub struct DomainDigestEncoder(blake3::Hasher);
+pub struct DomainDigestEncoder(crate::crypto::blake3::Hasher);
 
 impl DomainDigestEncoder {
     pub fn new(domain: &[u8]) -> Self {
-        let mut digest = blake3::Hasher::new();
+        let mut digest = crate::crypto::blake3::Hasher::new();
         digest.update(domain);
         Self(digest)
     }

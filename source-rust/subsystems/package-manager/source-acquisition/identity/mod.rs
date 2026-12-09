@@ -30,7 +30,8 @@ macro_rules! domain_digest {
 
         impl $name {
             pub fn derive(canonical_evidence: &[u8]) -> Self {
-                let mut hasher = crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(b"");
+                let mut hasher =
+                    crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(b"");
                 hasher.bytes($domain);
                 hasher.bytes(canonical_evidence);
                 Self(hasher.finish())
@@ -68,12 +69,12 @@ pub use local::{
 };
 pub use resolution::{GitCommitId, GitObjectIdAlgorithm, GitTreeId, ImmutableSourceResolution};
 
-pub(super) fn hash_field(hasher: &mut blake3::Hasher, bytes: &[u8]) {
+pub(super) fn hash_field(hasher: &mut wire::crypto::blake3::Hasher, bytes: &[u8]) {
     hasher.update(&(bytes.len() as u64).to_be_bytes());
     hasher.update(bytes);
 }
 
-pub(super) fn hash_optional_field(hasher: &mut blake3::Hasher, bytes: Option<&[u8]>) {
+pub(super) fn hash_optional_field(hasher: &mut wire::crypto::blake3::Hasher, bytes: Option<&[u8]>) {
     match bytes {
         Some(bytes) => {
             hasher.update(&[1]);

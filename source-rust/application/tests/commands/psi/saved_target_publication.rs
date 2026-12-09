@@ -404,7 +404,11 @@ machine build(builder: @mutable BuildPlan) {{
     );
     let lock = workspace.path().join("approved.lock");
     fs::rename(producer.join("omega.lock"), &lock).unwrap();
-    let approval = { blake3::hash(&fs::read(&lock).unwrap()).to_hex().to_string() };
+    let approval = {
+        wire::crypto::blake3::hash(&fs::read(&lock).unwrap())
+            .to_hex()
+            .to_string()
+    };
 
     // Remove producer source tree after the producer exits.
     fs::remove_dir_all(&producer).unwrap();

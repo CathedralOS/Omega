@@ -17,7 +17,6 @@ native-object = { path = "../../../../representations/object-file" }
 target = { path = "../../../../targets/target" }
 target-aarch64 = { path = "../../../../targets/target-aarch64" }
 target-x86_64 = { path = "../../../../targets/target-x86_64" }
-sha2 = "0.10"
 
 [dev-dependencies]
 image = { path = "../image", features = ["test-support"] }

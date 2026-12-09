@@ -4,8 +4,8 @@
 use crate::source_acquisition::error::SourceResolveError;
 use crate::source_acquisition::identity::GitObjectIdAlgorithm;
 use crate::source_acquisition::identity::digest::format_hex;
-use sha1_checked::Sha1 as CheckedSha1;
-use sha2::{Digest, Sha256};
+use wire::crypto::sha1_checked::Sha1 as CheckedSha1;
+use wire::crypto::sha256::Sha256;
 
 pub(crate) fn verify_git_object_identity(
     expected: &str,

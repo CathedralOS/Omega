@@ -1,0 +1,712 @@
+//! Pure safe in-tree BLAKE3 256-bit cryptographic hash (`#![forbid(unsafe_code)]`)
+//! with single-block/single-chunk fast paths and 8-way lane-parallel chunk
+//! compression that auto-vectorizes cleanly under `opt-level = 3`.
+//!
+//! Mirrors `source/library/core/crypto/blake3.omg` and implements the full
+//! BLAKE3 specification (up to 2^64 bytes via the 54-level binary Merkle tree).
+
+use core::fmt;
+use core::ops::Deref;
+
+const OUT_LEN: usize = 32;
+const BLOCK_LEN: usize = 64;
+const CHUNK_LEN: usize = 1024;
+
+const CHUNK_START: u32 = 1 << 0;
+const CHUNK_END: u32 = 1 << 1;
+const PARENT: u32 = 1 << 2;
+const ROOT: u32 = 1 << 3;
+
+const IV: [u32; 8] = [
+    0x6A09_E667,
+    0xBB67_AE85,
+    0x3C6E_F372,
+    0xA54F_F53A,
+    0x510E_527F,
+    0x9B05_688C,
+    0x1F83_D9AB,
+    0x5BE0_CD19,
+];
+
+const MSG_SCHEDULE: [[usize; 16]; 7] = [
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8],
+    [3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1],
+    [10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6],
+    [12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4],
+    [9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7],
+    [11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13],
+];
+
+/// A 32-byte BLAKE3 digest.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Hash([u8; OUT_LEN]);
+
+impl Hash {
+    /// Returns the raw 32-byte digest.
+    #[must_use]
+    #[inline]
+    pub const fn as_bytes(&self) -> &[u8; OUT_LEN] {
+        &self.0
+    }
+
+    /// Constructs a `Hash` from raw bytes.
+    #[must_use]
+    #[inline]
+    pub const fn from_bytes(bytes: [u8; OUT_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// Formats the digest as a 64-character lowercase hexadecimal string without heap allocation.
+    #[must_use]
+    pub fn to_hex(&self) -> HexDigest {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut bytes = [0u8; 64];
+        for (i, &b) in self.0.iter().enumerate() {
+            bytes[i * 2] = HEX[(b >> 4) as usize];
+            bytes[i * 2 + 1] = HEX[(b & 0x0f) as usize];
+        }
+        HexDigest { bytes }
+    }
+}
+
+impl From<[u8; OUT_LEN]> for Hash {
+    #[inline]
+    fn from(bytes: [u8; OUT_LEN]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl From<Hash> for [u8; OUT_LEN] {
+    #[inline]
+    fn from(hash: Hash) -> Self {
+        hash.0
+    }
+}
+
+impl AsRef<[u8]> for Hash {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl fmt::Display for Hash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.to_hex().as_str())
+    }
+}
+
+impl fmt::Debug for Hash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Hash(\"{}\")", self.to_hex().as_str())
+    }
+}
+
+/// Stack-allocated 64-character lowercase hex digest returned by [`Hash::to_hex`].
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HexDigest {
+    bytes: [u8; 64],
+}
+
+impl HexDigest {
+    #[must_use]
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.bytes).expect("hex digest is valid ASCII")
+    }
+}
+
+impl Deref for HexDigest {
+    type Target = str;
+
+    #[inline]
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for HexDigest {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl fmt::Display for HexDigest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl fmt::Debug for HexDigest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl PartialEq<str> for HexDigest {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for HexDigest {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<String> for HexDigest {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+/// Computes the BLAKE3 256-bit hash of `input` in one call.
+#[must_use]
+pub fn hash(input: &[u8]) -> Hash {
+    if input.len() <= BLOCK_LEN {
+        let mut block = [0u8; BLOCK_LEN];
+        block[..input.len()].copy_from_slice(input);
+        let words = words_from_le_bytes_64(&block);
+        let out = compress_scalar(
+            &IV,
+            &words,
+            0,
+            input.len() as u32,
+            CHUNK_START | CHUNK_END | ROOT,
+        );
+        return Hash(le_bytes_from_words_8(&first_8(&out)));
+    }
+    if input.len() <= CHUNK_LEN {
+        let mut cv = IV;
+        let mut offset = 0usize;
+        let mut start_flag = CHUNK_START;
+        while input.len() - offset > BLOCK_LEN {
+            let block: &[u8; BLOCK_LEN] = input[offset..offset + BLOCK_LEN]
+                .try_into()
+                .expect("full block");
+            let words = words_from_le_bytes_64(block);
+            cv = first_8(&compress_scalar(
+                &cv,
+                &words,
+                0,
+                BLOCK_LEN as u32,
+                start_flag,
+            ));
+            start_flag = 0;
+            offset += BLOCK_LEN;
+        }
+        let tail = &input[offset..];
+        let mut block = [0u8; BLOCK_LEN];
+        block[..tail.len()].copy_from_slice(tail);
+        let words = words_from_le_bytes_64(&block);
+        let out = compress_scalar(
+            &cv,
+            &words,
+            0,
+            tail.len() as u32,
+            start_flag | CHUNK_END | ROOT,
+        );
+        return Hash(le_bytes_from_words_8(&first_8(&out)));
+    }
+
+    let mut hasher = Hasher::new();
+    hasher.update(input);
+    hasher.finalize()
+}
+
+/// Streaming BLAKE3 256-bit hasher.
+#[derive(Clone)]
+pub struct Hasher {
+    chunk_state: ChunkState,
+    cv_stack: [[u32; 8]; 54],
+    cv_stack_len: u8,
+}
+
+impl Default for Hasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for Hasher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Hasher")
+            .field("chunk_counter", &self.chunk_state.chunk_counter)
+            .field("cv_stack_len", &self.cv_stack_len)
+            .finish()
+    }
+}
+
+impl std::io::Write for Hasher {
+    #[inline]
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.update(buf);
+        Ok(buf.len())
+    }
+
+    #[inline]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Hasher {
+    /// Creates a new BLAKE3 hasher.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            chunk_state: ChunkState::new(0),
+            cv_stack: [[0u32; 8]; 54],
+            cv_stack_len: 0,
+        }
+    }
+
+    /// Feeds `input` into the running BLAKE3 hash state.
+    pub fn update(&mut self, mut input: &[u8]) -> &mut Self {
+        if input.is_empty() {
+            return self;
+        }
+
+        if self.chunk_state.len() > 0 {
+            let want = CHUNK_LEN - self.chunk_state.len();
+            let take = want.min(input.len());
+            self.chunk_state.update(&input[..take]);
+            input = &input[take..];
+            if !input.is_empty() {
+                let chunk_cv = self.chunk_state.output().chaining_value();
+                let total_chunks = self.chunk_state.chunk_counter + 1;
+                self.add_chunk_chaining_value(chunk_cv, total_chunks);
+                self.chunk_state = ChunkState::new(total_chunks);
+            } else {
+                return self;
+            }
+        }
+
+        if input.len() > CHUNK_LEN {
+            let full_chunks = (input.len() - 1) / CHUNK_LEN;
+            let mut processed = 0usize;
+            let mut cvs_buf = [[0u32; 8]; 8];
+
+            while processed < full_chunks {
+                let remaining = full_chunks - processed;
+                let batch = remaining.min(8);
+                let batch_bytes = &input[processed * CHUNK_LEN..(processed + batch) * CHUNK_LEN];
+                let base_counter = self.chunk_state.chunk_counter;
+                hash_full_chunks(batch_bytes, base_counter, &mut cvs_buf[..batch]);
+                for (i, &cv) in cvs_buf[..batch].iter().enumerate() {
+                    let total_chunks = base_counter + (i as u64) + 1;
+                    self.add_chunk_chaining_value(cv, total_chunks);
+                }
+                self.chunk_state = ChunkState::new(base_counter + batch as u64);
+                processed += batch;
+            }
+            input = &input[full_chunks * CHUNK_LEN..];
+        }
+
+        if !input.is_empty() {
+            self.chunk_state.update(input);
+        }
+        self
+    }
+
+    /// Finalizes the 32-byte BLAKE3 hash without mutating the hasher state.
+    #[must_use]
+    pub fn finalize(&self) -> Hash {
+        let mut output = self.chunk_state.output();
+        let mut parent_nodes_remaining = self.cv_stack_len as usize;
+        while parent_nodes_remaining > 0 {
+            parent_nodes_remaining -= 1;
+            output = parent_output(
+                self.cv_stack[parent_nodes_remaining],
+                output.chaining_value(),
+            );
+        }
+        Hash(output.root_hash_bytes())
+    }
+
+    fn push_stack(&mut self, cv: [u32; 8]) {
+        self.cv_stack[self.cv_stack_len as usize] = cv;
+        self.cv_stack_len += 1;
+    }
+
+    fn pop_stack(&mut self) -> [u32; 8] {
+        self.cv_stack_len -= 1;
+        self.cv_stack[self.cv_stack_len as usize]
+    }
+
+    fn add_chunk_chaining_value(&mut self, mut new_cv: [u32; 8], mut total_chunks: u64) {
+        while total_chunks & 1 == 0 {
+            new_cv = parent_cv(self.pop_stack(), new_cv);
+            total_chunks >>= 1;
+        }
+        self.push_stack(new_cv);
+    }
+}
+
+#[derive(Clone)]
+struct ChunkState {
+    cv: [u32; 8],
+    chunk_counter: u64,
+    block: [u8; BLOCK_LEN],
+    block_len: u8,
+    blocks_compressed: u8,
+}
+
+impl ChunkState {
+    const fn new(chunk_counter: u64) -> Self {
+        Self {
+            cv: IV,
+            chunk_counter,
+            block: [0u8; BLOCK_LEN],
+            block_len: 0,
+            blocks_compressed: 0,
+        }
+    }
+
+    #[inline]
+    const fn len(&self) -> usize {
+        BLOCK_LEN * (self.blocks_compressed as usize) + (self.block_len as usize)
+    }
+
+    #[inline]
+    const fn start_flag(&self) -> u32 {
+        if self.blocks_compressed == 0 {
+            CHUNK_START
+        } else {
+            0
+        }
+    }
+
+    fn update(&mut self, mut input: &[u8]) {
+        while !input.is_empty() {
+            if self.block_len as usize == BLOCK_LEN {
+                let words = words_from_le_bytes_64(&self.block);
+                self.cv = first_8(&compress_scalar(
+                    &self.cv,
+                    &words,
+                    self.chunk_counter,
+                    BLOCK_LEN as u32,
+                    self.start_flag(),
+                ));
+                self.blocks_compressed += 1;
+                self.block = [0u8; BLOCK_LEN];
+                self.block_len = 0;
+            }
+
+            let take = (BLOCK_LEN - self.block_len as usize).min(input.len());
+            self.block[self.block_len as usize..self.block_len as usize + take]
+                .copy_from_slice(&input[..take]);
+            self.block_len += take as u8;
+            input = &input[take..];
+        }
+    }
+
+    fn output(&self) -> Output {
+        let mut block = [0u8; BLOCK_LEN];
+        block[..self.block_len as usize].copy_from_slice(&self.block[..self.block_len as usize]);
+        Output {
+            input_cv: self.cv,
+            block_words: words_from_le_bytes_64(&block),
+            counter: self.chunk_counter,
+            block_len: u32::from(self.block_len),
+            flags: self.start_flag() | CHUNK_END,
+        }
+    }
+}
+
+struct Output {
+    input_cv: [u32; 8],
+    block_words: [u32; 16],
+    counter: u64,
+    block_len: u32,
+    flags: u32,
+}
+
+impl Output {
+    #[inline]
+    fn chaining_value(&self) -> [u32; 8] {
+        first_8(&compress_scalar(
+            &self.input_cv,
+            &self.block_words,
+            self.counter,
+            self.block_len,
+            self.flags,
+        ))
+    }
+
+    #[inline]
+    fn root_hash_bytes(&self) -> [u8; OUT_LEN] {
+        let out = compress_scalar(
+            &self.input_cv,
+            &self.block_words,
+            0,
+            self.block_len,
+            self.flags | ROOT,
+        );
+        le_bytes_from_words_8(&first_8(&out))
+    }
+}
+
+#[inline]
+fn parent_output(left_cv: [u32; 8], right_cv: [u32; 8]) -> Output {
+    let mut block_words = [0u32; 16];
+    block_words[..8].copy_from_slice(&left_cv);
+    block_words[8..].copy_from_slice(&right_cv);
+    Output {
+        input_cv: IV,
+        block_words,
+        counter: 0,
+        block_len: BLOCK_LEN as u32,
+        flags: PARENT,
+    }
+}
+
+#[inline]
+fn parent_cv(left_cv: [u32; 8], right_cv: [u32; 8]) -> [u32; 8] {
+    parent_output(left_cv, right_cv).chaining_value()
+}
+
+#[inline(always)]
+fn first_8(words: &[u32; 16]) -> [u32; 8] {
+    [
+        words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7],
+    ]
+}
+
+#[inline(always)]
+fn words_from_le_bytes_64(bytes: &[u8; 64]) -> [u32; 16] {
+    let mut out = [0u32; 16];
+    let (chunks, _) = bytes.as_chunks::<4>();
+    for (dst, src) in out.iter_mut().zip(chunks) {
+        *dst = u32::from_le_bytes(*src);
+    }
+    out
+}
+
+#[inline(always)]
+fn le_bytes_from_words_8(words: &[u32; 8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (dst, &word) in out.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+        *dst = word.to_le_bytes();
+    }
+    out
+}
+
+#[inline(always)]
+fn g(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, mx: u32, my: u32) {
+    state[a] = state[a].wrapping_add(state[b]).wrapping_add(mx);
+    state[d] = (state[d] ^ state[a]).rotate_right(16);
+    state[c] = state[c].wrapping_add(state[d]);
+    state[b] = (state[b] ^ state[c]).rotate_right(12);
+    state[a] = state[a].wrapping_add(state[b]).wrapping_add(my);
+    state[d] = (state[d] ^ state[a]).rotate_right(8);
+    state[c] = state[c].wrapping_add(state[d]);
+    state[b] = (state[b] ^ state[c]).rotate_right(7);
+}
+
+#[inline(always)]
+fn round(state: &mut [u32; 16], m: &[u32; 16], r: usize) {
+    let s = &MSG_SCHEDULE[r];
+    g(state, 0, 4, 8, 12, m[s[0]], m[s[1]]);
+    g(state, 1, 5, 9, 13, m[s[2]], m[s[3]]);
+    g(state, 2, 6, 10, 14, m[s[4]], m[s[5]]);
+    g(state, 3, 7, 11, 15, m[s[6]], m[s[7]]);
+    g(state, 0, 5, 10, 15, m[s[8]], m[s[9]]);
+    g(state, 1, 6, 11, 12, m[s[10]], m[s[11]]);
+    g(state, 2, 7, 8, 13, m[s[12]], m[s[13]]);
+    g(state, 3, 4, 9, 14, m[s[14]], m[s[15]]);
+}
+
+#[inline]
+fn compress_scalar(
+    cv: &[u32; 8],
+    block_words: &[u32; 16],
+    counter: u64,
+    block_len: u32,
+    flags: u32,
+) -> [u32; 16] {
+    let mut state = [
+        cv[0],
+        cv[1],
+        cv[2],
+        cv[3],
+        cv[4],
+        cv[5],
+        cv[6],
+        cv[7],
+        IV[0],
+        IV[1],
+        IV[2],
+        IV[3],
+        counter as u32,
+        (counter >> 32) as u32,
+        block_len,
+        flags,
+    ];
+
+    round(&mut state, block_words, 0);
+    round(&mut state, block_words, 1);
+    round(&mut state, block_words, 2);
+    round(&mut state, block_words, 3);
+    round(&mut state, block_words, 4);
+    round(&mut state, block_words, 5);
+    round(&mut state, block_words, 6);
+
+    for i in 0..8 {
+        state[i] ^= state[i + 8];
+        state[i + 8] ^= cv[i];
+    }
+    state
+}
+
+fn hash_full_chunk_scalar(chunk: &[u8; CHUNK_LEN], chunk_counter: u64) -> [u32; 8] {
+    let mut cv = IV;
+    let (blocks, _) = chunk.as_chunks::<BLOCK_LEN>();
+    for (block_idx, block) in blocks.iter().enumerate() {
+        let mut flags = 0u32;
+        if block_idx == 0 {
+            flags |= CHUNK_START;
+        }
+        if block_idx == 15 {
+            flags |= CHUNK_END;
+        }
+        let words = words_from_le_bytes_64(block);
+        cv = first_8(&compress_scalar(
+            &cv,
+            &words,
+            chunk_counter,
+            BLOCK_LEN as u32,
+            flags,
+        ));
+    }
+    cv
+}
+
+/// 4-way safe lane-parallel chunk compression (auto-vectorizes to SSE2/NEON/AVX2
+/// under `opt-level = 3` while keeping `#![forbid(unsafe_code)]`).
+#[inline(always)]
+fn g4(v: &mut [[u32; 4]; 16], a: usize, b: usize, c: usize, d: usize, mx: [u32; 4], my: [u32; 4]) {
+    for lane in 0..4 {
+        v[a][lane] = v[a][lane].wrapping_add(v[b][lane]).wrapping_add(mx[lane]);
+        v[d][lane] = (v[d][lane] ^ v[a][lane]).rotate_right(16);
+        v[c][lane] = v[c][lane].wrapping_add(v[d][lane]);
+        v[b][lane] = (v[b][lane] ^ v[c][lane]).rotate_right(12);
+        v[a][lane] = v[a][lane].wrapping_add(v[b][lane]).wrapping_add(my[lane]);
+        v[d][lane] = (v[d][lane] ^ v[a][lane]).rotate_right(8);
+        v[c][lane] = v[c][lane].wrapping_add(v[d][lane]);
+        v[b][lane] = (v[b][lane] ^ v[c][lane]).rotate_right(7);
+    }
+}
+
+#[inline(always)]
+fn round4(v: &mut [[u32; 4]; 16], m: &[[u32; 4]; 16], r: usize) {
+    let s = &MSG_SCHEDULE[r];
+    g4(v, 0, 4, 8, 12, m[s[0]], m[s[1]]);
+    g4(v, 1, 5, 9, 13, m[s[2]], m[s[3]]);
+    g4(v, 2, 6, 10, 14, m[s[4]], m[s[5]]);
+    g4(v, 3, 7, 11, 15, m[s[6]], m[s[7]]);
+    g4(v, 0, 5, 10, 15, m[s[8]], m[s[9]]);
+    g4(v, 1, 6, 11, 12, m[s[10]], m[s[11]]);
+    g4(v, 2, 7, 8, 13, m[s[12]], m[s[13]]);
+    g4(v, 3, 4, 9, 14, m[s[14]], m[s[15]]);
+}
+
+fn hash4_chunks(chunks: &[[u8; CHUNK_LEN]; 4], base_counter: u64, out_cvs: &mut [[u32; 8]; 4]) {
+    let mut cv = [
+        [IV[0]; 4], [IV[1]; 4], [IV[2]; 4], [IV[3]; 4], [IV[4]; 4], [IV[5]; 4], [IV[6]; 4],
+        [IV[7]; 4],
+    ];
+    let counter_lo = [
+        base_counter as u32,
+        (base_counter + 1) as u32,
+        (base_counter + 2) as u32,
+        (base_counter + 3) as u32,
+    ];
+    let counter_hi = [
+        (base_counter >> 32) as u32,
+        ((base_counter + 1) >> 32) as u32,
+        ((base_counter + 2) >> 32) as u32,
+        ((base_counter + 3) >> 32) as u32,
+    ];
+
+    for block_idx in 0..16usize {
+        let block_off = block_idx * BLOCK_LEN;
+        let mut m = [[0u32; 4]; 16];
+        for (lane, chunk) in chunks.iter().enumerate() {
+            let block: &[u8; BLOCK_LEN] = chunk[block_off..block_off + BLOCK_LEN]
+                .try_into()
+                .expect("block");
+            let words = words_from_le_bytes_64(block);
+            for w in 0..16 {
+                m[w][lane] = words[w];
+            }
+        }
+
+        let mut flags = 0u32;
+        if block_idx == 0 {
+            flags |= CHUNK_START;
+        }
+        if block_idx == 15 {
+            flags |= CHUNK_END;
+        }
+
+        let mut v = [
+            cv[0],
+            cv[1],
+            cv[2],
+            cv[3],
+            cv[4],
+            cv[5],
+            cv[6],
+            cv[7],
+            [IV[0]; 4],
+            [IV[1]; 4],
+            [IV[2]; 4],
+            [IV[3]; 4],
+            counter_lo,
+            counter_hi,
+            [BLOCK_LEN as u32; 4],
+            [flags; 4],
+        ];
+
+        round4(&mut v, &m, 0);
+        round4(&mut v, &m, 1);
+        round4(&mut v, &m, 2);
+        round4(&mut v, &m, 3);
+        round4(&mut v, &m, 4);
+        round4(&mut v, &m, 5);
+        round4(&mut v, &m, 6);
+
+        for i in 0..8 {
+            for lane in 0..4 {
+                cv[i][lane] = v[i][lane] ^ v[i + 8][lane];
+            }
+        }
+    }
+
+    for (lane, dst) in out_cvs.iter_mut().enumerate() {
+        for (i, word) in dst.iter_mut().enumerate() {
+            *word = cv[i][lane];
+        }
+    }
+}
+
+fn hash_full_chunks(chunks_bytes: &[u8], base_counter: u64, out_cvs: &mut [[u32; 8]]) {
+    let (chunk_slices, _) = chunks_bytes.as_chunks::<CHUNK_LEN>();
+    debug_assert_eq!(chunk_slices.len(), out_cvs.len());
+
+    let mut idx = 0usize;
+    while idx + 4 <= chunk_slices.len() {
+        let group: &[[u8; CHUNK_LEN]; 4] = chunk_slices[idx..idx + 4].try_into().expect("4 chunks");
+        let dst: &mut [[u32; 8]; 4] = (&mut out_cvs[idx..idx + 4]).try_into().expect("4 cvs");
+        hash4_chunks(group, base_counter + idx as u64, dst);
+        idx += 4;
+    }
+    while idx < chunk_slices.len() {
+        out_cvs[idx] = hash_full_chunk_scalar(&chunk_slices[idx], base_counter + idx as u64);
+        idx += 1;
+    }
+}

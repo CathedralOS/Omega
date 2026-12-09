@@ -130,7 +130,7 @@ pub fn emit_native_foreign_adapter(
             locator,
             application,
             export,
-            image_digest: blake3::hash(container.contents()).into(),
+            image_digest: wire::crypto::blake3::hash(container.contents()).into(),
             container,
         }),
         Err(diagnostic) => Err(Box::new(NativeForeignAdapterEmissionError {

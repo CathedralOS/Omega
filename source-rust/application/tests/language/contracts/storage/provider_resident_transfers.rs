@@ -89,7 +89,7 @@ fn saved_provider_resident_returns_the_claim_written_before_reborrowing() {
     let lock = consumer.path().join("host.lock");
     std::fs::copy(producer.path().join("omega.lock"), &lock).unwrap();
     let approval = {
-        blake3::hash(&std::fs::read(&lock).unwrap())
+        wire::crypto::blake3::hash(&std::fs::read(&lock).unwrap())
             .to_hex()
             .to_string()
     };
