@@ -476,6 +476,86 @@ machine test_type_id_ranges_and_masks() -> bool terminates? {
     ranges_ok && decl_ok && stream_ok && place_ok && mono_ok
 }
 
+machine test_wave2a_trait_sig_and_contracts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+    // Cluster 1A (index/35): trait gparam substituted with borrowed type `@'frame Frame<'buffer>` + op-level gparam renaming inside `@Value` vs `@Element`.
+    let sig_pos1: @[u8] = "data Frame<'b> { n: u64; } data Pair { x: u64; } trait TryFrom<Source, Output> { machine try_from(source: Source) -> Output; } ReadFrame<'f, 'b> satisfies TryFrom<@'f Frame<'b>, Pair> { machine try_from(source: @'f Frame<'b>) -> Pair { Pair { x: source.n } } }";
+    let ok_sig_pos1: bool = |index|::scan_file(sig_pos1, ts, prog) && prog.ok;
+
+    let sig_pos2: @[u8] = "boundary trait Choosing { machine choose<Value>(value: @Value, number: u64) -> bool reaches none requires number <= 64; } X64Choice satisfies Choosing { machine choose<Element>(element: @Element, amount: u64) -> bool requires amount <= 128 { amount > 0 } }";
+    let ok_sig_pos2: bool = |index|::scan_file(sig_pos2, ts, prog) && prog.ok;
+
+    let sig_neg1: @[u8] = "trait Id<T> { machine id(x: T) -> T; } BadId satisfies Id<u64> { machine id(x: @u64) -> u64 { 0 } }";
+    let ok_sig_neg1: bool = !|index|::scan_file(sig_neg1, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
+
+    let sig_neg2: @[u8] = "trait Choosing { machine choose<Value>(value: @Value) -> bool; } BadChoice satisfies Choosing { machine choose<Element>(value: @u64) -> bool { true } }";
+    let ok_sig_neg2: bool = !|index|::scan_file(sig_neg2, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
+
+    // Cluster 1B (index/36): boundary-issued domain ensures discharge (full & partial), non-boundary refusal, non-issued refusal, contravariant requires.
+    let bnd_pos1: @[u8] = "data Buffer { value: u64; } domain Buffer::Owned access IssuedBy<callable(BufferRoots::grant)>; boundary trait BufferRoots { machine grant(root: Buffer) -> Buffer reaches none ensures result in Buffer::Owned, result.value == root.value; } TestRoots satisfies BufferRoots { machine grant(root: Buffer) -> Buffer reaches none ensures result.value == root.value { root } }";
+    let ok_bnd_pos1: bool = |index|::scan_file(bnd_pos1, ts, prog) && prog.ok;
+
+    let bnd_pos2: @[u8] = "data Extent { len: u64; } domain Extent::Granted access IssuedBy<callable(Roots::grant)>; domain Extent::Vacant access IssuedByAny<1, [callable(Transfer::go)]>; boundary trait Roots { machine grant(e: Extent) -> Extent reaches none ensures result in Granted; } boundary trait Transfer { machine go(e: Extent) -> Extent reaches none ensures result in Granted & Vacant; } TestTransfer satisfies Transfer { machine go(e: Extent) -> Extent reaches none ensures result in Extent::Granted { e } }";
+    let ok_bnd_pos2: bool = |index|::scan_file(bnd_pos2, ts, prog) && prog.ok;
+
+    let req_pos: @[u8] = "trait Lim { machine f(x: u64) -> u64 requires x <= 64u64; } GoodLim satisfies Lim { machine f(y: u64) -> u64 requires y <= 128u64 { y } }";
+    let ok_req_pos: bool = |index|::scan_file(req_pos, ts, prog) && prog.ok;
+
+    // Negative twin: ordinary (non-boundary) trait cannot omit `ensures result in Buffer::Owned`.
+    let bnd_neg_nonbnd: @[u8] = "data Buffer { value: u64; } domain Buffer::Owned access IssuedBy<callable(PlainRoots::grant)>; trait PlainRoots { machine grant(root: Buffer) -> Buffer ensures result in Buffer::Owned; } BadRoots satisfies PlainRoots { machine grant(root: Buffer) -> Buffer { root } }";
+    let ok_bnd_neg_nonbnd: bool = !|index|::scan_file(bnd_neg_nonbnd, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
+
+    // Negative twin: boundary trait cannot omit non-domain ensures (`result.value == root.value`).
+    let bnd_neg_nondom: @[u8] = "data Buffer { value: u64; } domain Buffer::Owned access IssuedBy<callable(BufferRoots::grant)>; boundary trait BufferRoots { machine grant(root: Buffer) -> Buffer reaches none ensures result in Buffer::Owned, result.value == root.value; } BadRoots satisfies BufferRoots { machine grant(root: Buffer) -> Buffer reaches none { root } }";
+    let ok_bnd_neg_nondom: bool = !|index|::scan_file(bnd_neg_nondom, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
+
+    // Negative twin: boundary trait cannot omit a non-issued domain conjunct (`Granted` in `Granted & Vacant`).
+    let bnd_neg_residual: @[u8] = "data Extent { len: u64; } domain Extent::Granted access IssuedBy<callable(Roots::grant)>; domain Extent::Vacant access IssuedByAny<1, [callable(Transfer::go)]>; boundary trait Roots { machine grant(e: Extent) -> Extent reaches none ensures result in Granted; } boundary trait Transfer { machine go(e: Extent) -> Extent reaches none ensures result in Granted & Vacant; } BadTransfer satisfies Transfer { machine go(e: Extent) -> Extent reaches none { e } }";
+    let ok_bnd_neg_residual: bool = !|index|::scan_file(bnd_neg_residual, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
+
+    // Negative twin: stronger precondition (`y <= 32u64` vs `x <= 64u64`) must be rejected.
+    let req_neg: @[u8] = "trait Lim { machine f(x: u64) -> u64 requires x <= 64u64; } BadLim satisfies Lim { machine f(y: u64) -> u64 requires y <= 32u64 { y } }";
+    let ok_req_neg: bool = !|index|::scan_file(req_neg, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
+
+    ok_sig_pos1 && ok_sig_pos2 && ok_sig_neg1 && ok_sig_neg2
+        && ok_bnd_pos1 && ok_bnd_pos2 && ok_req_pos
+        && ok_bnd_neg_nonbnd && ok_bnd_neg_nondom && ok_bnd_neg_residual && ok_req_neg
+}
+
+machine test_wave2a_ingest_and_termination(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+    // Cluster 2 (index/6): width-1, arbitrary-width, unbounded i/u consts with unary `-` and `as`, `()` unit param/ret, `+`-separated trait parents, `>>` in const type.
+    let int_pos: @[u8] = "const C1: u1 = 1u1; const SIGNED_SUM: i = -10i + 52i; const UNSIGNED_DIFF: u = 50u - 8u; const A: i32 = SIGNED_SUM as i32; machine main() { let a: u1 = 0u1; let b: i1 = -1i1; let c: u13 = 17u13; }";
+    let ok_int_pos: bool = |index|::scan_file(int_pos, ts, prog)
+        && prog.ok
+        && prog.decl_count >= 4
+        && prog.decls[1].const_val == 1
+        && prog.decls[2].const_val == 42
+        && prog.decls[3].const_val == 42
+        && prog.decls[4].const_val == 42;
+
+    let syn_pos: @[u8] = "trait A { machine fa() -> (); } trait B { machine fb(x: ()) -> (); } trait C: A + B { machine fc(d: ()) -> (); } machine callable(declaration: ()) -> () {}";
+    let ok_syn_pos: bool = |index|::scan_file(syn_pos, ts, prog) && prog.ok;
+
+    let int_neg_w0: @[u8] = "machine main() { let x: u1 = 0u0; }";
+    let ok_int_neg_w0: bool = !|index|::scan_file(int_neg_w0, ts, prog) && !prog.ok;
+
+    // Cluster 3 (index/56): sibling nested helpers inside cyclic SCC covered by measured cycle head; unmeasured sub-cycles still refused.
+    let term_pos: @[u8] = "machine write_u(n: u64) -> u64 { group(n) machine group(rem: u64) -> u64 terminates by rem { transition rem > 0 { true -> emit(rem - 1), _ -> 0 } } machine emit(rem: u64) -> u64 { more(rem) } machine more(rem: u64) -> u64 { group(rem) } }";
+    let ok_term_pos: bool = |index|::scan_file(term_pos, ts, prog) && prog.ok;
+
+    let term_neg_self: @[u8] = "machine bad(n: u64) -> u64 { bad(n) }";
+    let ok_term_neg_self: bool = !|index|::scan_file(term_neg_self, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TERM_MISSING_MEASURE;
+
+    let term_neg_mut: @[u8] = "machine a(n: u64) -> u64 { b(n) } machine b(n: u64) -> u64 { a(n) }";
+    let ok_term_neg_mut: bool = !|index|::scan_file(term_neg_mut, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TERM_MISSING_MEASURE;
+
+    // Negative twin: unmeasured sub-cycle `b <-> c` inside an SCC that has a measured head `a`.
+    let term_neg_subcyc: @[u8] = "machine a(n: u64) -> u64 terminates by n { transition n > 0 { true -> b(n - 1), _ -> 0 } } machine b(n: u64) -> u64 { c(n) } machine c(n: u64) -> u64 { transition n > 1 { true -> b(n), _ -> a(n) } }";
+    let ok_term_neg_subcyc: bool = !|index|::scan_file(term_neg_subcyc, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TERM_MISSING_MEASURE;
+
+    ok_int_pos && ok_syn_pos && ok_int_neg_w0
+        && ok_term_pos && ok_term_neg_self && ok_term_neg_mut && ok_term_neg_subcyc
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     test_type_id_ranges_and_masks()
         && |index|::lifecycle_example(ts, prog)
@@ -491,4 +571,6 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::P
         && test_index_track_a_refinements_and_bit_plans(ts, prog)
         && test_index_track_a_r3_remediation(ts, prog)
         && test_index_m3_track_b_and_hooks(ts, prog)
+        && test_wave2a_trait_sig_and_contracts(ts, prog)
+        && test_wave2a_ingest_and_termination(ts, prog)
 }

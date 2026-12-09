@@ -135,27 +135,51 @@ machine test_lex_neg_unterminated(ts: @mutable |lex|::TokenStream) -> bool termi
 machine test_lex_int_radix_and_suffixes(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let src: [u8; 48] = "0xFF 0x1_0000u32 0b1010_0101u8 0o755u16 1_000u64";
     let ok: bool = |lex|::lex_slice(@src[..], ts);
-    ok
+    let ok1: bool = ok
         && ts.count == 5
         && ts.tokens[1].kind == |lex|::TOK_INT
         && ts.tokens[2].kind == |lex|::TOK_INT
         && ts.tokens[3].kind == |lex|::TOK_INT
         && ts.tokens[4].kind == |lex|::TOK_INT
+        && ts.tokens[5].kind == |lex|::TOK_INT;
+    let w_src: [u8; 29] = "0u1 1i1 17u13 42u12 50u -52i ";
+    let ok_w: bool = |lex|::lex_slice(@w_src[..], ts)
+        && ts.count == 7
+        && ts.tokens[1].kind == |lex|::TOK_INT
+        && ts.tokens[2].kind == |lex|::TOK_INT
+        && ts.tokens[3].kind == |lex|::TOK_INT
+        && ts.tokens[4].kind == |lex|::TOK_INT
         && ts.tokens[5].kind == |lex|::TOK_INT
+        && ts.tokens[7].kind == |lex|::TOK_INT;
+    let p_u1: |lex|::ParsedInt = |lex|::parse_int_span(@w_src[..], 0, 3);
+    let p_i1: |lex|::ParsedInt = |lex|::parse_int_span(@w_src[..], 4, 3);
+    let p_u13: |lex|::ParsedInt = |lex|::parse_int_span(@w_src[..], 8, 5);
+    let p_u: |lex|::ParsedInt = |lex|::parse_int_span(@w_src[..], 20, 3);
+    let p_i: |lex|::ParsedInt = |lex|::parse_int_span(@w_src[..], 25, 3);
+    let ok_p: bool = p_u1.ok && p_u1.val == 0 && p_u1.suf_kind == |lex|::INT_SUF_UW_BASE + 1
+        && p_i1.ok && p_i1.val == 1 && p_i1.suf_kind == |lex|::INT_SUF_IW_BASE + 1
+        && p_u13.ok && p_u13.val == 17 && p_u13.suf_kind == |lex|::INT_SUF_UW_BASE + 13
+        && p_u.ok && p_u.val == 50 && p_u.suf_kind == |lex|::INT_SUF_U
+        && p_i.ok && p_i.val == 52 && p_i.suf_kind == |lex|::INT_SUF_I;
+    ok1 && ok_w && ok_p
 }
 
 machine test_lex_neg_bad_int_literals(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let s1: [u8; 2] = "0x";
     let s2: [u8; 3] = "0b2";
     let s3: [u8; 3] = "0o8";
-    let s4: [u8; 5] = "42u12";
+    let s4: [u8; 5] = "42u65";
     let s5: [u8; 5] = "0x_u8";
+    let s6: [u8; 3] = "0u0";
+    let s7: [u8; 4] = "0u08";
     let r1: bool = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 0;
     let r2: bool = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 0;
     let r3: bool = !|lex|::lex_slice(@s3[..], ts) && !ts.ok && ts.err_pos == 0;
     let r4: bool = !|lex|::lex_slice(@s4[..], ts) && !ts.ok && ts.err_pos == 0;
     let r5: bool = !|lex|::lex_slice(@s5[..], ts) && !ts.ok && ts.err_pos == 0;
-    r1 && r2 && r3 && r4 && r5
+    let r6: bool = !|lex|::lex_slice(@s6[..], ts) && !ts.ok && ts.err_pos == 0;
+    let r7: bool = !|lex|::lex_slice(@s7[..], ts) && !ts.ok && ts.err_pos == 0;
+    r1 && r2 && r3 && r4 && r5 && r6 && r7
 }
 
 machine test_lex_use_digit_components(ts: @mutable |lex|::TokenStream) -> bool terminates? {

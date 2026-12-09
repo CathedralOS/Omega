@@ -289,8 +289,8 @@ requires f_idx < 4092 terminates? {
             k == |lex|::TOK_MACHINE -> fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, tok_start(ts, cur)),
             depth == 0 && (k == |lex|::TOK_SEMI || k == |lex|::TOK_COMMA || k == |lex|::TOK_RBRACE) && cur > f_idx + 2 && cur < |lex|::TOK_LAST
                 -> push_f(ts, f_idx, cur, k != |lex|::TOK_RBRACE, prog),
-            (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LT) && depth < 16 && cur < |lex|::TOK_LAST -> scan_ty(ts, f_idx, cur + 1, depth + 1, prog),
-            (k == |lex|::TOK_RBRACKET || k == |lex|::TOK_GT) && depth > 0 && cur < |lex|::TOK_LAST -> scan_ty(ts, f_idx, cur + 1, depth - 1, prog),
+            (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LT || k == |lex|::TOK_LPAREN) && depth < 16 && cur < |lex|::TOK_LAST -> scan_ty(ts, f_idx, cur + 1, depth + 1, prog),
+            (k == |lex|::TOK_RBRACKET || k == |lex|::TOK_GT || k == |lex|::TOK_RPAREN) && depth > 0 && cur < |lex|::TOK_LAST -> scan_ty(ts, f_idx, cur + 1, depth - 1, prog),
             k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST -> scan_ty(ts, f_idx, cur + 1, depth - 2, prog),
             k != |lex|::TOK_EOF && cur <= ts.count && cur < |lex|::TOK_LAST -> scan_ty(ts, f_idx, cur + 1, depth, prog),
             _ -> fail_zero(prog, tok_start(ts, f_idx))
@@ -493,6 +493,10 @@ public machine const_suffix_ok(src: @[u8], t_s: u64, t_l: u64, suf_kind: u8) -> 
     let t_i16: [u8; 3] = "i16";
     let t_i32: [u8; 3] = "i32";
     let t_i64: [u8; 3] = "i64";
+    let t_u: [u8; 1] = "u";
+    let t_i: [u8; 1] = "i";
+    let is_uw: bool = suf_kind > |lex|::INT_SUF_UW_BASE && suf_kind <= |lex|::INT_SUF_UW_BASE + 64;
+    let is_iw: bool = suf_kind > |lex|::INT_SUF_IW_BASE && suf_kind <= |lex|::INT_SUF_IW_BASE + 64;
     transition {
         suf_kind == |lex|::INT_SUF_NONE -> true,
         suf_kind == |lex|::INT_SUF_U8   -> span_eq_lit(src, t_s, t_l, @t_u8[..]),
@@ -503,7 +507,26 @@ public machine const_suffix_ok(src: @[u8], t_s: u64, t_l: u64, suf_kind: u8) -> 
         suf_kind == |lex|::INT_SUF_I16  -> span_eq_lit(src, t_s, t_l, @t_i16[..]),
         suf_kind == |lex|::INT_SUF_I32  -> span_eq_lit(src, t_s, t_l, @t_i32[..]),
         suf_kind == |lex|::INT_SUF_I64  -> span_eq_lit(src, t_s, t_l, @t_i64[..]),
+        suf_kind == |lex|::INT_SUF_U    -> span_eq_lit(src, t_s, t_l, @t_u[..]),
+        suf_kind == |lex|::INT_SUF_I    -> span_eq_lit(src, t_s, t_l, @t_i[..]),
+        is_uw -> width_type_matches(src, t_s, t_l, 117, (suf_kind - |lex|::INT_SUF_UW_BASE) as u64),
+        is_iw -> width_type_matches(src, t_s, t_l, 105, (suf_kind - |lex|::INT_SUF_IW_BASE) as u64),
         _ -> false
+    }
+    machine width_type_matches(src: @[u8], s: u64, l: u64, pfx: u8, want_w: u64) -> bool terminates? {
+        transition l >= 2 && src.length >= 2 && s < 1000000000 && s <= src.length - 2 && l <= src.length - s {
+            true -> chk_w(src, s, l, pfx, want_w),
+            _ -> false
+        }
+        machine chk_w(src: @[u8], s: u64, l: u64, pfx: u8, want_w: u64) -> bool
+        requires l >= 2, src.length >= 2, s < 1000000000, s <= src.length - 2, l <= src.length - s terminates? {
+            let last_i: u64 = s + (l - 1);
+            let is_ang: bool = l >= 4 && src[s + 1] == 60 && src[last_i] == 62;
+            let ns: u64 = match is_ang && l >= 4 { true -> s + 2, _ -> s + 1 };
+            let nl: u64 = match is_ang && l >= 4 { true -> l - 3, _ -> l - 1 };
+            let p: |lex|::ParsedInt = |lex|::parse_int_span(src, ns, nl);
+            src[s] == pfx && p.ok && p.suf_kind == |lex|::INT_SUF_NONE && p.val == want_w
+        }
     }
 }
 
@@ -1023,6 +1046,7 @@ requires start <= end, end <= src.length terminates? {
 public machine resolve_scalar_tid(src: @[u8], start: u64, len: u64) -> u16 terminates? {
     transition {
         start >= 1000000000 -> 0,
+        len == 1 && start + 1 <= src.length -> r1(src, start),
         len == 2 && start + 2 <= src.length -> r2(src, start),
         len == 3 && start + 3 <= src.length -> r3(src, start),
         len == 4 && start + 4 <= src.length -> r4(src, start),
@@ -1030,11 +1054,21 @@ public machine resolve_scalar_tid(src: @[u8], start: u64, len: u64) -> u16 termi
         len == 7 && start + 7 <= src.length -> r7(src, start),
         _ -> 0
     }
+    machine r1(src: @[u8], s: u64) -> u16
+    requires s < 1000000000, s + 1 <= src.length terminates? {
+        let b0: u8 = src[s];
+        transition {
+            b0 == 105 -> 20, // i -> TY_INT (unbounded signed integer)
+            b0 == 117 -> 21, // u -> TY_NAT (unbounded unsigned integer)
+            _ -> 0
+        }
+    }
     machine r2(src: @[u8], s: u64) -> u16
     requires s < 1000000000, s + 2 <= src.length terminates? {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
         transition {
+            b0 == 40 && b1 == 41 -> 1,   // () -> TY_UNIT
             b0 == 117 && b1 == 56 -> 3,
             b0 == 105 && b1 == 56 -> 13,
             _ -> 0

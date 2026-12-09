@@ -1,0 +1,659 @@
+// Stage 01 trait conformance type-matching and contract-refinement helpers.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index_types.omg as ityp;
+
+// Compare requirement type span against implementation type span with:
+// - trait generic parameter substitution (using non-lifetime arg positions, before `@` borrow check so `Source -> @'a Frame<'b>` matches)
+// - op-level generic parameter alpha-renaming inside compound/borrowed types (`@Value` vs `@Element`)
+// - lifetime name normalization (`'a` vs `'b`) and `|mod|::` / `Carrier::` qualifier tolerance.
+public machine type_spans_match_subst_ex(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    req_s0: u64,
+    req_l0: u64,
+    impl_s0: u64,
+    impl_l0: u64,
+    trait_did: u64,
+    t_args_s: u64,
+    t_args_l: u64,
+    req_did: u64,
+    impl_did: u64
+) -> bool terminates? {
+    transition {
+        req_l0 == 0 && impl_l0 == 0 -> true,
+        req_l0 == 0 || impl_l0 == 0 -> false,
+        req_s0 <= src.length && req_l0 <= src.length - req_s0 && impl_s0 <= src.length && impl_l0 <= src.length - impl_s0
+            -> cmp_trimmed(src, prog, req_s0, req_s0 + req_l0, impl_s0, impl_s0 + impl_l0, trait_did, t_args_s, t_args_l, req_did, impl_did),
+        _ -> false
+    }
+
+    machine is_ws_b(b: u8) -> bool terminates? {
+        b == 32 || b == 9 || b == 10 || b == 13
+    }
+
+    machine is_id_byte(b: u8) -> bool terminates? {
+        (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+    }
+
+    machine scan_id_end(src: @[u8], i: u64, end: u64) -> u64
+    requires i <= end, end <= src.length terminates? {
+        transition i < end {
+            true -> step_id(src, i, end),
+            _ -> i
+        }
+        machine step_id(src: @[u8], i: u64, end: u64) -> u64
+        requires i < end, end <= src.length terminates? {
+            transition is_id_byte(src[i]) {
+                true -> scan_id_end(src, i + 1, end),
+                _ -> i
+            }
+        }
+    }
+
+    machine skip_mod_qual(src: @[u8], p: u64, end: u64) -> u64
+    requires p <= end, end <= src.length terminates? {
+        transition p < end && src[p] == 124 {
+            true -> scan_mq(src, p + 1, end, p),
+            _ -> p
+        }
+        machine scan_mq(src: @[u8], cur: u64, end: u64, orig: u64) -> u64
+        requires end <= src.length terminates? {
+            transition cur < 1000000000 && end >= 3 && cur < end - 2 {
+                true -> step_mq(src, cur, end, orig),
+                _ -> orig
+            }
+        }
+        machine step_mq(src: @[u8], cur: u64, end: u64, orig: u64) -> u64
+        requires cur < 1000000000, end >= 3, cur < end - 2, end <= src.length terminates? {
+            transition src[cur] == 124 && src[cur + 1] == 58 && src[cur + 2] == 58 {
+                true -> (cur + 3),
+                _ -> scan_mq(src, cur + 1, end, orig)
+            }
+        }
+    }
+
+    machine has_colon2_after(src: @[u8], p_end: u64, end: u64) -> bool
+    requires end <= src.length terminates? {
+        end >= 2 && p_end <= end - 2 && src[p_end] == 58 && src[p_end + 1] == 58
+    }
+
+    machine skip_ws_fwd(src: @[u8], p: u64, end: u64) -> u64
+    requires p <= end, end <= src.length terminates? {
+        transition p < end && is_ws_b(src[p]) {
+            true -> skip_ws_fwd(src, p + 1, end),
+            _ -> p
+        }
+    }
+
+    machine skip_lt_tok(src: @[u8], p: u64, end: u64) -> u64
+    requires p < end, end <= src.length terminates? {
+        transition src[p] == 39 {
+            true -> scan_id_end(src, p + 1, end),
+            _ -> p
+        }
+    }
+
+    machine cmp_trimmed(src: @[u8], prog: @|pops|::ProgramArena, rs0: u64, re0: u64, is0: u64, ie0: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, req_did: u64, impl_did: u64) -> bool
+    requires rs0 <= re0, re0 <= src.length, is0 <= ie0, ie0 <= src.length terminates? {
+        let rs: u64 = |icor|::trim_span_start(src, rs0, re0);
+        let re: u64 = |icor|::trim_span_end(src, rs, re0);
+        let is: u64 = |icor|::trim_span_start(src, is0, ie0);
+        let ie: u64 = |icor|::trim_span_end(src, is, ie0);
+        transition rs <= re && re <= src.length && is <= ie && ie <= src.length {
+            true -> cmp_checked(src, prog, rs, re, is, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            _ -> false
+        }
+    }
+
+    machine cmp_checked(src: @[u8], prog: @|pops|::ProgramArena, rs: u64, re: u64, is: u64, ie: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, req_did: u64, impl_did: u64) -> bool
+    requires rs <= re, re <= src.length, is <= ie, ie <= src.length terminates? {
+        let rl: u64 = re - rs;
+        let il: u64 = ie - is;
+        // Substitute whole-type trait generic parameter BEFORE checking `@`, so `Source -> @'frame Frame<'buffer>` matches.
+        let gp_slot: u64 = match rl > 0 && t_args_l > 0 && trait_did > 0 {
+            true -> |icor|::find_trait_gparam_slot(src, prog, trait_did, rs, rl),
+            _ -> 255
+        };
+        let r_op: u64 = match gp_slot >= 8 && req_did > 0 && impl_did > 0 && rl > 0 && il > 0 {
+            true -> |icor|::find_trait_gparam_slot(src, prog, req_did, rs, rl),
+            _ -> 255
+        };
+        let i_op: u64 = match r_op < 8 {
+            true -> |icor|::find_trait_gparam_slot(src, prog, impl_did, is, il),
+            _ -> 255
+        };
+        let r_at: bool = rs < re && src[rs] == 64;
+        let i_at: bool = is < ie && src[is] == 64;
+        transition {
+            gp_slot < 8 && t_args_l > 0 -> cmp_sub(src, gp_slot, t_args_s, t_args_l, is, ie),
+            r_op < 8 && r_op == i_op -> true,
+            r_at != i_at -> false,
+            r_at && i_at -> cmp_borrow(src, prog, rs + 1, re, is + 1, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            _ -> cmp_core(src, prog, rs, re, is, ie, trait_did, t_args_s, t_args_l, req_did, impl_did)
+        }
+    }
+
+    machine cmp_borrow(src: @[u8], prog: @|pops|::ProgramArena, rs0: u64, re: u64, is0: u64, ie: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, req_did: u64, impl_did: u64) -> bool
+    requires rs0 <= re, re <= src.length, is0 <= ie, ie <= src.length terminates? {
+        let rs1: u64 = |icor|::skip_lt_prefix(src, rs0, re);
+        let is1: u64 = |icor|::skip_lt_prefix(src, is0, ie);
+        let rs: u64 = |icor|::trim_span_start(src, rs1, re);
+        let is: u64 = |icor|::trim_span_start(src, is1, ie);
+        let mut_kw: [u8; 8] = "mutable ";
+        let wr_kw: [u8; 6] = "write ";
+        let r_mut: bool = re >= rs && rs <= 18446744073709551600u64 && (re - rs) > 8 && |icor|::span_eq_lit(src, rs, 8, @mut_kw[..]);
+        let i_mut: bool = ie >= is && is <= 18446744073709551600u64 && (ie - is) > 8 && |icor|::span_eq_lit(src, is, 8, @mut_kw[..]);
+        let r_wr: bool = !r_mut && re >= rs && rs <= 18446744073709551600u64 && (re - rs) > 6 && |icor|::span_eq_lit(src, rs, 6, @wr_kw[..]);
+        let i_wr: bool = !i_mut && ie >= is && is <= 18446744073709551600u64 && (ie - is) > 6 && |icor|::span_eq_lit(src, is, 6, @wr_kw[..]);
+        let r_next: u64 = match r_mut && rs <= 18446744073709551600u64 && rs + 8 <= re { true -> |icor|::trim_span_start(src, rs + 8, re), _ -> match r_wr && rs <= 18446744073709551600u64 && rs + 6 <= re { true -> |icor|::trim_span_start(src, rs + 6, re), _ -> rs } };
+        let i_next: u64 = match i_mut && is <= 18446744073709551600u64 && is + 8 <= ie { true -> |icor|::trim_span_start(src, is + 8, ie), _ -> match i_wr && is <= 18446744073709551600u64 && is + 6 <= ie { true -> |icor|::trim_span_start(src, is + 6, ie), _ -> is } };
+        transition r_mut == i_mut && r_wr == i_wr && r_next <= re && i_next <= ie {
+            true -> cmp_checked(src, prog, r_next, re, i_next, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            _ -> false
+        }
+    }
+
+    machine cmp_core(src: @[u8], prog: @|pops|::ProgramArena, rs: u64, re: u64, is: u64, ie: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, req_did: u64, impl_did: u64) -> bool
+    requires rs <= re, re <= src.length, is <= ie, ie <= src.length terminates? {
+        let rl: u64 = re - rs;
+        let il: u64 = ie - is;
+        transition {
+            |icor|::spans_eq(src, rs, rl, is, il) -> true,
+            _ -> walk_subst(src, prog, rs, re, is, ie, trait_did, t_args_s, t_args_l, req_did, impl_did)
+        }
+    }
+
+    // Compare two concrete type spans (no further substitution), tolerating whitespace, lifetime names, and `|mod|::` / `Carrier::` qualifiers.
+    machine match_norm_prefix(src: @[u8], a0: u64, ae: u64, b0: u64, be: u64) -> u64
+    requires a0 <= ae, ae <= src.length, b0 <= be, be <= src.length terminates? {
+        let a: u64 = skip_ws_fwd(src, a0, ae);
+        let b: u64 = skip_ws_fwd(src, b0, be);
+        transition {
+            a >= ae -> b,
+            b >= be -> 0,
+            _ -> step_np(src, a, ae, b, be)
+        }
+        machine step_np(src: @[u8], a: u64, ae: u64, b: u64, be: u64) -> u64
+        requires a < ae, ae <= src.length, b < be, be <= src.length terminates? {
+            let ab: u8 = src[a];
+            let bb: u8 = src[b];
+            let a_mq: u64 = match ab == 124 { true -> skip_mod_qual(src, a, ae), _ -> a };
+            let b_mq: u64 = match bb == 124 { true -> skip_mod_qual(src, b, be), _ -> b };
+            let a_id_e: u64 = match a_mq == a && is_id_byte(ab) { true -> scan_id_end(src, a, ae), _ -> a };
+            let b_id_e: u64 = match b_mq == b && is_id_byte(bb) { true -> scan_id_end(src, b, be), _ -> b };
+            let a_c2: bool = a_id_e > a && has_colon2_after(src, a_id_e, ae);
+            let b_c2: bool = b_id_e > b && has_colon2_after(src, b_id_e, be);
+            let a_lt_e: u64 = match ab == 39 { true -> skip_lt_tok(src, a, ae), _ -> a };
+            let b_lt_e: u64 = match bb == 39 { true -> skip_lt_tok(src, b, be), _ -> b };
+            transition {
+                a_mq > a && a_mq <= ae -> match_norm_prefix(src, a_mq, ae, b, be),
+                b_mq > b && b_mq <= be -> match_norm_prefix(src, a, ae, b_mq, be),
+                a_c2 && !b_c2 && ae >= 2 && a_id_e <= ae - 2 -> match_norm_prefix(src, a_id_e + 2, ae, b, be),
+                b_c2 && !a_c2 && be >= 2 && b_id_e <= be - 2 -> match_norm_prefix(src, a, ae, b_id_e + 2, be),
+                ab == 39 && bb == 39 && a_lt_e > a && b_lt_e > b && a_lt_e <= ae && b_lt_e <= be -> match_norm_prefix(src, a_lt_e, ae, b_lt_e, be),
+                is_id_byte(ab) && is_id_byte(bb) && a_id_e >= a && a_id_e <= ae && b_id_e >= b && b_id_e <= be && (a_id_e - a) == (b_id_e - b) && |icor|::spans_eq(src, a, a_id_e - a, b, b_id_e - b)
+                    -> match_norm_prefix(src, a_id_e, ae, b_id_e, be),
+                !is_id_byte(ab) && ab == bb -> match_norm_prefix(src, a + 1, ae, b + 1, be),
+                _ -> 0
+            }
+        }
+    }
+
+    machine cmp_sub(src: @[u8], gp_slot: u64, t_args_s: u64, t_args_l: u64, is: u64, ie: u64) -> bool
+    requires is <= ie, ie <= src.length terminates? {
+        let arg: |icor|::NameArgsSpan = |ityp|::nth_non_lt_arg(src, t_args_s, t_args_l, gp_slot);
+        let a_ok: bool = arg.name_l > 0 && arg.name_s <= src.length && arg.name_l <= src.length - arg.name_s;
+        transition a_ok {
+            true -> cmp_sub_norm(src, arg.name_s, arg.name_s + arg.name_l, is, ie),
+            _ -> false
+        }
+        machine cmp_sub_norm(src: @[u8], as0: u64, ae0: u64, is: u64, ie: u64) -> bool
+        requires as0 <= ae0, ae0 <= src.length, is <= ie, ie <= src.length terminates? {
+            let end_b: u64 = match_norm_prefix(src, as0, ae0, is, ie);
+            end_b > 0 && end_b <= ie && skip_ws_fwd(src, end_b, ie) == ie
+        }
+    }
+
+    machine walk_subst(src: @[u8], prog: @|pops|::ProgramArena, r0: u64, re: u64, i0: u64, ie: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, req_did: u64, impl_did: u64) -> bool
+    requires r0 <= re, re <= src.length, i0 <= ie, ie <= src.length terminates? {
+        let r: u64 = skip_ws_fwd(src, r0, re);
+        let i: u64 = skip_ws_fwd(src, i0, ie);
+        transition {
+            r == re && i == ie -> true,
+            r < re && i < ie -> step_subst(src, prog, r, re, i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            _ -> false
+        }
+    }
+
+    machine step_subst(src: @[u8], prog: @|pops|::ProgramArena, r: u64, re: u64, i: u64, ie: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, req_did: u64, impl_did: u64) -> bool
+    requires r < re, re <= src.length, i < ie, ie <= src.length terminates? {
+        let rb: u8 = src[r];
+        let ib: u8 = src[i];
+        let r_mq: u64 = match rb == 124 { true -> skip_mod_qual(src, r, re), _ -> r };
+        let i_mq: u64 = match ib == 124 { true -> skip_mod_qual(src, i, ie), _ -> i };
+        let r_end: u64 = match r_mq == r && is_id_byte(rb) { true -> scan_id_end(src, r, re), _ -> r };
+        let i_end: u64 = match i_mq == i && is_id_byte(ib) { true -> scan_id_end(src, i, ie), _ -> i };
+        let r_c2: bool = r_end > r && has_colon2_after(src, r_end, re);
+        let i_c2: bool = i_end > i && has_colon2_after(src, i_end, ie);
+        let r_lt_e: u64 = match rb == 39 { true -> skip_lt_tok(src, r, re), _ -> r };
+        let i_lt_e: u64 = match ib == 39 { true -> skip_lt_tok(src, i, ie), _ -> i };
+        transition {
+            r_mq > r && r_mq <= re -> walk_subst(src, prog, r_mq, re, i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            i_mq > i && i_mq <= ie -> walk_subst(src, prog, r, re, i_mq, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            r_c2 && !i_c2 && re >= 2 && r_end <= re - 2 -> walk_subst(src, prog, r_end + 2, re, i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            i_c2 && !r_c2 && ie >= 2 && i_end <= ie - 2 -> walk_subst(src, prog, r, re, i_end + 2, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            rb == 39 && ib == 39 && r_lt_e > r && i_lt_e > i && r_lt_e <= re && i_lt_e <= ie -> walk_subst(src, prog, r_lt_e, re, i_lt_e, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            is_id_byte(rb) -> match_ident(src, prog, r, re, i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            rb == ib -> walk_subst(src, prog, r + 1, re, i + 1, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            _ -> false
+        }
+    }
+
+    machine match_ident(src: @[u8], prog: @|pops|::ProgramArena, r: u64, re: u64, i: u64, ie: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, req_did: u64, impl_did: u64) -> bool
+    requires r < re, re <= src.length, i < ie, ie <= src.length terminates? {
+        let r_end: u64 = scan_id_end(src, r, re);
+        let r_len: u64 = match r_end >= r { true -> r_end - r, _ -> 0 };
+        let gp_slot: u64 = match t_args_l > 0 && trait_did > 0 { true -> |icor|::find_trait_gparam_slot(src, prog, trait_did, r, r_len), _ -> 255 };
+        let i_end: u64 = match is_id_byte(src[i]) { true -> scan_id_end(src, i, ie), _ -> i };
+        let i_len: u64 = match i_end >= i { true -> i_end - i, _ -> 0 };
+        let r_op: u64 = match gp_slot >= 8 && req_did > 0 && impl_did > 0 && r_len > 0 && i_len > 0 {
+            true -> |icor|::find_trait_gparam_slot(src, prog, req_did, r, r_len),
+            _ -> 255
+        };
+        let i_op: u64 = match r_op < 8 {
+            true -> |icor|::find_trait_gparam_slot(src, prog, impl_did, i, i_len),
+            _ -> 255
+        };
+        transition {
+            r <= r_end && r_end <= re && gp_slot < 8 -> match_arg(src, prog, r_end, re, i, ie, gp_slot, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            r <= r_end && r_end <= re && r_op < 8 && r_op == i_op && i_end <= ie -> walk_subst(src, prog, r_end, re, i_end, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            r <= r_end && r_end <= re -> match_lit_id(src, prog, r, r_end, re, i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            _ -> false
+        }
+    }
+
+    machine match_arg(src: @[u8], prog: @|pops|::ProgramArena, r_end: u64, re: u64, i: u64, ie: u64, gp_slot: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, req_did: u64, impl_did: u64) -> bool
+    requires r_end <= re, re <= src.length, i <= ie, ie <= src.length terminates? {
+        let arg: |icor|::NameArgsSpan = |ityp|::nth_non_lt_arg(src, t_args_s, t_args_l, gp_slot);
+        let a_ok: bool = arg.name_l > 0 && arg.name_s <= src.length && arg.name_l <= src.length - arg.name_s;
+        transition a_ok {
+            true -> step_arg(src, prog, r_end, re, i, ie, arg.name_s, arg.name_s + arg.name_l, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            _ -> false
+        }
+        machine step_arg(src: @[u8], prog: @|pops|::ProgramArena, r_end: u64, re: u64, i: u64, ie: u64, as0: u64, ae0: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, req_did: u64, impl_did: u64) -> bool
+        requires r_end <= re, re <= src.length, i <= ie, ie <= src.length, as0 <= ae0, ae0 <= src.length terminates? {
+            let next_i: u64 = match_norm_prefix(src, as0, ae0, i, ie);
+            transition next_i > i && next_i <= ie {
+                true -> walk_subst(src, prog, r_end, re, next_i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+                _ -> false
+            }
+        }
+    }
+
+    machine match_lit_id(src: @[u8], prog: @|pops|::ProgramArena, r: u64, r_end: u64, re: u64, i: u64, ie: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, req_did: u64, impl_did: u64) -> bool
+    requires r <= r_end, r_end <= re, re <= src.length, i <= ie, ie <= src.length terminates? {
+        let r_len: u64 = r_end - r;
+        let i_end: u64 = match i < ie && is_id_byte(src[i]) { true -> scan_id_end(src, i, ie), _ -> i };
+        let i_len: u64 = match i_end >= i { true -> i_end - i, _ -> 0 };
+        let ok: bool = r_len > 0 && r_len == i_len && |icor|::spans_eq(src, r, r_len, i, i_len);
+        transition ok && i_end <= ie {
+            true -> walk_subst(src, prog, r_end, re, i_end, ie, trait_did, t_args_s, t_args_l, req_did, impl_did),
+            _ -> false
+        }
+    }
+}
+
+// --- Boundary-issued domain ensures discharge (wiki/spec/language/conformances.md) ---
+// A `boundary trait` requirement's `ensures result in D1 [& D2 ...]` conjunct `Di` whose domain
+// policy authorizes `req_did` (`ISSUANCE_ONLY` route contains `req_did`) is minted by boundary
+// admission and does not need to be restated by the provider implementation. Any non-authorized
+// conjunct (for example `Granted` in `result in Granted & Vacant` on `VacantContentTransfer::transfer`)
+// remains mandatory and must appear in the implementation's `ensures`.
+public machine boundary_ensures_discharged(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    rc: |ptab|::ContractSpan,
+    ifc: u64,
+    icc: u64,
+    req_did: u64,
+    trait_did: u64
+) -> bool
+requires req_did < |arena|::MAX_DECLS, trait_did < |arena|::MAX_DECLS terminates? {
+    let is_bnd: bool = prog.decls[trait_did].kind == |arena|::DECL_BOUNDARY;
+    transition is_bnd && rc.len > 0 && rc.start <= src.length && rc.len <= src.length - rc.start {
+        true -> check_res_in(src, prog, rc.start, rc.start + rc.len, ifc, icc, req_did),
+        _ -> false
+    }
+
+    machine is_ws(b: u8) -> bool terminates? {
+        b == 32 || b == 9 || b == 10 || b == 13
+    }
+
+    machine skip_ws(src: @[u8], p: u64, e: u64) -> u64
+    requires p <= e, e <= src.length terminates? {
+        transition p < e && is_ws(src[p]) {
+            true -> skip_ws(src, p + 1, e),
+            _ -> p
+        }
+    }
+
+    // Strip leading `result` + whitespace + `in` + whitespace; return start of domain conjunct list or 0.
+    machine strip_result_in(src: @[u8], s0: u64, e0: u64) -> u64
+    requires s0 <= e0, e0 <= src.length terminates? {
+        let s: u64 = skip_ws(src, s0, e0);
+        let k_res: [u8; 6] = "result";
+        let has_res: bool = s < 1000000000 && e0 >= s && (e0 - s) >= 9 && |icor|::span_eq_lit(src, s, 6, @k_res[..]);
+        let p1: u64 = match has_res && s + 6 <= e0 { true -> s + 6, _ -> e0 };
+        let sp1: bool = has_res && p1 < e0 && is_ws(src[p1]);
+        let p2: u64 = match sp1 { true -> skip_ws(src, p1, e0), _ -> e0 };
+        let k_in: [u8; 2] = "in";
+        let has_in: bool = sp1 && p2 < 1000000000 && e0 >= p2 && (e0 - p2) >= 3 && |icor|::span_eq_lit(src, p2, 2, @k_in[..]);
+        let p3: u64 = match has_in && p2 + 2 <= e0 { true -> p2 + 2, _ -> e0 };
+        let sp2: bool = has_in && p3 < e0 && is_ws(src[p3]);
+        let p4: u64 = match sp2 { true -> skip_ws(src, p3, e0), _ -> e0 };
+        match sp2 && p4 < e0 { true -> p4, _ -> 0 }
+    }
+
+    // Find next top-level `&` (not `&&` and not inside `<...>` / `(...)`). Returns e if none; returns e + 1 if disallowed operator (`||`, `&&`, `==`, `!=`, `(`, `.`).
+    machine find_amp_or_end(src: @[u8], p: u64, e: u64, depth: u64) -> u64
+    requires p <= e, e <= src.length terminates? {
+        transition p < e {
+            true -> step_a(src, p, e, depth),
+            _ -> e
+        }
+        machine step_a(src: @[u8], p: u64, e: u64, depth: u64) -> u64
+        requires p < e, e <= src.length terminates? {
+            let b: u8 = src[p];
+            let next_amp: bool = p < 1000000000 && p + 1 < e && src[p + 1] == 38;
+            let next_pipe: bool = p < 1000000000 && p + 1 < e && src[p + 1] == 124;
+            let bad_top: bool = depth == 0 && (
+                (b == 38 && next_amp)
+                || (b == 124 && next_pipe)
+                || b == 61 || b == 33 || b == 40 || b == 41 || b == 46
+            );
+            transition {
+                bad_top -> 18446744073709551615u64,
+                depth == 0 && b == 38 -> p,
+                b == 60 && depth < 16 -> find_amp_or_end(src, p + 1, e, depth + 1),
+                b == 62 && depth > 0 -> find_amp_or_end(src, p + 1, e, depth - 1),
+                _ -> find_amp_or_end(src, p + 1, e, depth)
+            }
+        }
+    }
+
+    machine strip_mod_prefix(src: @[u8], s: u64, e: u64) -> u64
+    requires s <= e, e <= src.length terminates? {
+        transition s < e && src[s] == 124 {
+            true -> scan_p(src, s + 1, e, s),
+            _ -> s
+        }
+        machine scan_p(src: @[u8], i: u64, e: u64, orig: u64) -> u64
+        requires e <= src.length terminates? {
+            transition i < 1000000000 && e >= 3 && i < e - 2 {
+                true -> step_p(src, i, e, orig),
+                _ -> orig
+            }
+        }
+        machine step_p(src: @[u8], i: u64, e: u64, orig: u64) -> u64
+        requires i < 1000000000, e >= 3, i < e - 2, e <= src.length terminates? {
+            transition src[i] == 124 && src[i + 1] == 58 && src[i + 2] == 58 {
+                true -> (i + 3),
+                _ -> scan_p(src, i + 1, e, orig)
+            }
+        }
+    }
+
+    // Trim generic args `<...>` off a domain term span for name matching.
+    machine strip_gargs_end(src: @[u8], s: u64, e: u64) -> u64
+    requires s <= e, e <= src.length terminates? {
+        let lt: u64 = |icor|::find_byte_in_span(src, s, e, 60);
+        match lt < e { true -> |icor|::trim_span_end(src, s, lt), _ -> e }
+    }
+
+    // Check if `req_did` is an authorized issuer of `bit` in `prog.access_policies`.
+    machine route_has_req(prog: @|pops|::ProgramArena, bit: u64, req_did: u64) -> bool
+    requires bit >= 4, bit < 64 terminates? {
+        let ik: u8 = prog.access_policies.issuance_kind[bit];
+        let rf: u64 = prog.access_policies.issuance_first[bit] as u64;
+        let rc: u64 = prog.access_policies.issuance_count[bit] as u64;
+        transition ik == |arena|::ISSUANCE_ONLY && rf > 0 && rc > 0 && rf < 1024 && rc <= 1024 && rf + rc <= 1024 {
+            true -> walk_rt(prog, rf, rc, 0, req_did),
+            _ -> false
+        }
+        machine walk_rt(prog: @|pops|::ProgramArena, rf: u64, rc: u64, k: u64, req_did: u64) -> bool
+        requires rf < 1024, rc <= 1024, rf + rc <= 1024 terminates? {
+            transition k < rc && rf + k < 1024 {
+                true -> step_rt(prog, rf, rc, k, rf + k, req_did),
+                _ -> false
+            }
+        }
+        machine step_rt(prog: @|pops|::ProgramArena, rf: u64, rc: u64, k: u64, slot: u64, req_did: u64) -> bool
+        requires rf < 1024, rc <= 1024, rf + rc <= 1024, k < rc, slot < 1024 terminates? {
+            transition (prog.access_policies.route_decls[slot] as u64) == req_did {
+                true -> true,
+                _ -> walk_rt(prog, rf, rc, k + 1, req_did)
+            }
+        }
+    }
+
+    // Check if domain conjunct `ts..te` matches domain `bit` and `req_did` is an authorized issuer of `bit`.
+    machine term_issued_by_req(src: @[u8], prog: @|pops|::ProgramArena, ts0: u64, te0: u64, req_did: u64) -> bool
+    requires ts0 <= te0, te0 <= src.length, req_did < |arena|::MAX_DECLS terminates? {
+        let s1: u64 = |icor|::trim_span_start(src, ts0, te0);
+        let e1: u64 = |icor|::trim_span_end(src, s1, te0);
+        let s2: u64 = match s1 <= e1 && e1 <= src.length { true -> strip_mod_prefix(src, s1, e1), _ -> s1 };
+        let e2: u64 = match s2 <= e1 && e1 <= src.length { true -> strip_gargs_end(src, s2, e1), _ -> e1 };
+        transition s2 < e2 && e2 <= src.length {
+            true -> walk_dom(src, prog, s2, e2, req_did, 4),
+            _ -> false
+        }
+        machine walk_dom(src: @[u8], prog: @|pops|::ProgramArena, ts: u64, te: u64, req_did: u64, bit: u64) -> bool
+        requires ts < te, te <= src.length, req_did < |arena|::MAX_DECLS terminates? {
+            transition bit <= prog.domain_count && bit < 64 && bit >= 4 {
+                true -> step_dom(src, prog, ts, te, req_did, bit),
+                _ -> false
+            }
+        }
+        machine step_dom(src: @[u8], prog: @|pops|::ProgramArena, ts: u64, te: u64, req_did: u64, bit: u64) -> bool
+        requires ts < te, te <= src.length, req_did < |arena|::MAX_DECLS, bit >= 4, bit < 64 terminates? {
+            let de: |ptab|::DomainEntry = prog.domains[bit];
+            let did: u64 = de.decl_id;
+            let hit: bool = did > 0 && did < |arena|::MAX_DECLS
+                && route_has_req(prog, bit, req_did)
+                && dom_entry_matches_term(src, prog, de, did, ts, te);
+            transition hit {
+                true -> true,
+                _ -> walk_dom(src, prog, ts, te, req_did, bit + 1)
+            }
+        }
+        machine dom_entry_matches_term(src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, did: u64, ts: u64, te: u64) -> bool
+        requires ts < te, te <= src.length, did < |arena|::MAX_DECLS terminates? {
+            let d: |ptab|::Decl = prog.decls[did];
+            let tl: u64 = te - ts;
+            let direct: bool = |icor|::spans_eq(src, ts, tl, d.name_start, d.name_len);
+            let col: u64 = |icor|::find_byte_in_span(src, ts, te, 58);
+            let has_cc: bool = !direct && col >= ts && col < 1000000000 && col + 2 < te && src[col + 1] == 58;
+            let c_ok: bool = has_cc && carrier_matches(src, ts, col - ts, de.carrier_start, de.carrier_len);
+            let n_ok: bool = has_cc && |icor|::spans_eq(src, col + 2, te - (col + 2), d.name_start, d.name_len);
+            direct || (c_ok && n_ok)
+        }
+        machine carrier_matches(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bool terminates? {
+            let ok_b: bool = b_s <= src.length && b_l <= src.length - b_s;
+            let bs2: u64 = match ok_b { true -> strip_mod_prefix(src, b_s, b_s + b_l), _ -> b_s };
+            let bl2: u64 = match ok_b && b_s + b_l >= bs2 { true -> (b_s + b_l) - bs2, _ -> 0 };
+            |icor|::spans_eq(src, a_s, a_l, bs2, bl2)
+        }
+    }
+
+    // Compare two normalized domain conjunct spans (tolerating `|mod|::` and optional `Carrier::` prefix).
+    machine term_spans_match(src: @[u8], as0: u64, ae0: u64, bs0: u64, be0: u64) -> bool
+    requires as0 <= ae0, ae0 <= src.length, bs0 <= be0, be0 <= src.length terminates? {
+        let a1: u64 = |icor|::trim_span_start(src, as0, ae0);
+        let ae1: u64 = |icor|::trim_span_end(src, a1, ae0);
+        let b1: u64 = |icor|::trim_span_start(src, bs0, be0);
+        let be1: u64 = |icor|::trim_span_end(src, b1, be0);
+        let a2: u64 = match a1 <= ae1 && ae1 <= src.length { true -> strip_mod_prefix(src, a1, ae1), _ -> a1 };
+        let b2: u64 = match b1 <= be1 && be1 <= src.length { true -> strip_mod_prefix(src, b1, be1), _ -> b1 };
+        let a3: u64 = match a2 <= ae1 && ae1 <= src.length { true -> last_seg(src, a2, ae1), _ -> a2 };
+        let b3: u64 = match b2 <= be1 && be1 <= src.length { true -> last_seg(src, b2, be1), _ -> b2 };
+        let exact_full: bool = a2 <= ae1 && b2 <= be1 && |icor|::spans_eq(src, a2, ae1 - a2, b2, be1 - b2);
+        let exact_tail: bool = a3 <= ae1 && b3 <= be1 && |icor|::spans_eq(src, a3, ae1 - a3, b3, be1 - b3);
+        exact_full || exact_tail
+        machine last_seg(src: @[u8], s: u64, e: u64) -> u64
+        requires s <= e, e <= src.length terminates? {
+            let col: u64 = |icor|::find_byte_in_span(src, s, e, 58);
+            transition col >= s && col < 1000000000 && col + 2 < e && src[col + 1] == 58 {
+                true -> last_seg(src, col + 2, e),
+                _ -> s
+            }
+        }
+    }
+
+    // Does `impl`'s ensures list contain a `result in ...` clause containing a conjunct matching `ts..te`?
+    machine impl_ensures_has_term(src: @[u8], prog: @|pops|::ProgramArena, ts: u64, te: u64, ifc: u64, icc: u64, k: u64) -> bool
+    requires ts <= te, te <= src.length terminates? {
+        transition k < icc && ifc <= |arena|::MAX_CONTRACTS && k < |arena|::MAX_CONTRACTS && ifc + k < |arena|::MAX_CONTRACTS {
+            true -> step_ie(src, prog, ts, te, ifc, icc, k, ifc + k),
+            _ -> false
+        }
+        machine step_ie(src: @[u8], prog: @|pops|::ProgramArena, ts: u64, te: u64, ifc: u64, icc: u64, k: u64, slot: u64) -> bool
+        requires ts <= te, te <= src.length, k < |arena|::MAX_CONTRACTS, slot < |arena|::MAX_CONTRACTS terminates? {
+            let ic: |ptab|::ContractSpan = prog.contracts[slot];
+            let ok: bool = ic.kind == |arena|::CONTRACT_ENSURES
+                && ic.len > 0 && ic.start <= src.length && ic.len <= src.length - ic.start
+                && clause_contains_term(src, ic.start, ic.start + ic.len, ts, te);
+            transition ok {
+                true -> true,
+                _ -> impl_ensures_has_term(src, prog, ts, te, ifc, icc, k + 1)
+            }
+        }
+        machine clause_contains_term(src: @[u8], cs: u64, ce: u64, ts: u64, te: u64) -> bool
+        requires cs <= ce, ce <= src.length, ts <= te, te <= src.length terminates? {
+            let body_s: u64 = strip_result_in(src, cs, ce);
+            transition body_s > 0 && body_s < ce {
+                true -> scan_it(src, body_s, ce, ts, te),
+                _ -> false
+            }
+        }
+        machine scan_it(src: @[u8], cur: u64, ce: u64, ts: u64, te: u64) -> bool
+        requires cur <= ce, ce <= src.length, ts <= te, te <= src.length terminates? {
+            let sep: u64 = find_amp_or_end(src, cur, ce, 0);
+            transition {
+                sep == 18446744073709551615u64 || sep > ce || sep < cur -> false,
+                term_spans_match(src, ts, te, cur, sep) -> true,
+                sep < ce && sep + 1 <= ce -> scan_it(src, sep + 1, ce, ts, te),
+                _ -> false
+            }
+        }
+    }
+
+    machine check_res_in(src: @[u8], prog: @|pops|::ProgramArena, s0: u64, e0: u64, ifc: u64, icc: u64, req_did: u64) -> bool
+    requires s0 <= e0, e0 <= src.length, req_did < |arena|::MAX_DECLS terminates? {
+        let body_s: u64 = strip_result_in(src, s0, e0);
+        transition body_s > 0 && body_s < e0 {
+            true -> walk_conj(src, prog, body_s, e0, ifc, icc, req_did, false),
+            _ -> false
+        }
+        // Walk every `&`-separated domain conjunct in `rc`; succeed only if at least one conjunct
+        // was discharged by `req_did` issuance AND every remaining conjunct is present in `impl`'s ensures.
+        machine walk_conj(src: @[u8], prog: @|pops|::ProgramArena, cur: u64, e0: u64, ifc: u64, icc: u64, req_did: u64, any_discharged: bool) -> bool
+        requires cur <= e0, e0 <= src.length, req_did < |arena|::MAX_DECLS terminates? {
+            let sep: u64 = find_amp_or_end(src, cur, e0, 0);
+            transition {
+                sep == 18446744073709551615u64 || sep > e0 || sep < cur -> false,
+                _ -> step_conj(src, prog, cur, sep, e0, ifc, icc, req_did, any_discharged)
+            }
+        }
+        machine step_conj(src: @[u8], prog: @|pops|::ProgramArena, cur: u64, sep: u64, e0: u64, ifc: u64, icc: u64, req_did: u64, any_discharged: bool) -> bool
+        requires cur <= sep, sep <= e0, e0 <= src.length, req_did < |arena|::MAX_DECLS terminates? {
+            let dis: bool = term_issued_by_req(src, prog, cur, sep, req_did);
+            let ok_one: bool = dis || impl_ensures_has_term(src, prog, cur, sep, ifc, icc, 0);
+            let next_any: bool = any_discharged || dis;
+            transition {
+                !ok_one -> false,
+                sep < e0 && sep + 1 <= e0 -> walk_conj(src, prog, sep + 1, e0, ifc, icc, req_did, next_any),
+                _ -> next_any
+            }
+        }
+    }
+}
+
+// --- Contravariant numeric `requires` refinement (`rc => ic`) ---
+// Returns true when requirement precondition `rc` is `<p_r> <op_r> <k_r>` and implementation
+// precondition `ic` is `<p_i> <op_i> <k_i>` on the same parameter slot and `rc` logically implies `ic`
+// (e.g. req `x <= 64` implies impl `x <= 128`; req `x >= 10` implies impl `x >= 5`).
+public machine requires_num_refines(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    rc: |ptab|::ContractSpan,
+    ic: |ptab|::ContractSpan,
+    req_did: u64,
+    impl_did: u64
+) -> bool
+requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS terminates? {
+    transition rc.start <= src.length && rc.len <= src.length - rc.start && ic.start <= src.length && ic.len <= src.length - ic.start {
+        true -> lex_both(src, prog, rc, ic, req_did, impl_did),
+        _ -> false
+    }
+    machine lex_both(src: @[u8], prog: @|pops|::ProgramArena, rc: |ptab|::ContractSpan, ic: |ptab|::ContractSpan, req_did: u64, impl_did: u64) -> bool
+    requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS, rc.start <= src.length, rc.len <= src.length - rc.start, ic.start <= src.length, ic.len <= src.length - ic.start terminates? {
+        mutable r_ts: |lex|::SmallTokenStream;
+        mutable i_ts: |lex|::SmallTokenStream;
+        let ok1: bool = |lex|::lex_slice_small(@src[rc.start .. rc.start + rc.len], @mutable r_ts);
+        let ok2: bool = ok1 && |lex|::lex_slice_small(@src[ic.start .. ic.start + ic.len], @mutable i_ts);
+        transition ok2 && r_ts.count == 3 && i_ts.count == 3
+            && r_ts.tokens[1].kind == |lex|::TOK_IDENT && r_ts.tokens[3].kind == |lex|::TOK_INT
+            && i_ts.tokens[1].kind == |lex|::TOK_IDENT && i_ts.tokens[3].kind == |lex|::TOK_INT
+        {
+            true -> check_rel(src, prog, rc.start, @r_ts, ic.start, @i_ts, req_did, impl_did),
+            _ -> false
+        }
+    }
+    machine find_p_slot(src: @[u8], prog: @|pops|::ProgramArena, did: u64, ns: u64, nl: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        transition d.first_param <= |arena|::MAX_PARAMS && d.param_count <= 255 && d.first_param + d.param_count <= |arena|::MAX_PARAMS {
+            true -> wp(src, prog, d.first_param, d.param_count, ns, nl, 0),
+            _ -> 255
+        }
+        machine wp(src: @[u8], prog: @|pops|::ProgramArena, fp: u64, pc: u64, ns: u64, nl: u64, k: u64) -> u64
+        requires fp <= |arena|::MAX_PARAMS, pc <= 255, fp + pc <= |arena|::MAX_PARAMS terminates? {
+            transition k < pc && fp + k < |arena|::MAX_PARAMS {
+                true -> match |icor|::spans_eq(src, prog.params[fp + k].name_start, prog.params[fp + k].name_len, ns, nl) {
+                    true -> k,
+                    _ -> wp(src, prog, fp, pc, ns, nl, k + 1)
+                },
+                _ -> 255
+            }
+        }
+    }
+    machine check_rel(src: @[u8], prog: @|pops|::ProgramArena, r_base: u64, r_ts: @|lex|::SmallTokenStream, i_base: u64, i_ts: @|lex|::SmallTokenStream, req_did: u64, impl_did: u64) -> bool
+    requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS terminates? {
+        let rt1: |lex|::Token = r_ts.tokens[1];
+        let it1: |lex|::Token = i_ts.tokens[1];
+        let rt3: |lex|::Token = r_ts.tokens[3];
+        let it3: |lex|::Token = i_ts.tokens[3];
+        let r_ok_b: bool = r_base <= 1000000000 && rt1.start <= 1000000000 && rt3.start <= 1000000000;
+        let i_ok_b: bool = i_base <= 1000000000 && it1.start <= 1000000000 && it3.start <= 1000000000;
+        let rp: u64 = match r_ok_b { true -> find_p_slot(src, prog, req_did, r_base + rt1.start, rt1.len), _ -> 255 };
+        let ip: u64 = match i_ok_b { true -> find_p_slot(src, prog, impl_did, i_base + it1.start, it1.len), _ -> 255 };
+        let rv: |lex|::ParsedInt = match r_ok_b { true -> |lex|::parse_int_span(src, r_base + rt3.start, rt3.len), _ -> |lex|::ParsedInt { val: 0, suf_kind: 0, ok: false } };
+        let iv: |lex|::ParsedInt = match i_ok_b { true -> |lex|::parse_int_span(src, i_base + it3.start, it3.len), _ -> |lex|::ParsedInt { val: 0, suf_kind: 0, ok: false } };
+        let rop: u16 = r_ts.tokens[2].kind;
+        let iop: u16 = i_ts.tokens[2].kind;
+        let iv_p1_ok: bool = iv.val < 18446744073709551615u64;
+        let rv_p1_ok: bool = rv.val < 18446744073709551615u64;
+        rp < 255 && rp == ip && rv.ok && iv.ok && (
+            (iop == |lex|::TOK_LE && ((rop == |lex|::TOK_LE && rv.val <= iv.val) || (rop == |lex|::TOK_LT && iv_p1_ok && rv.val <= iv.val + 1) || (rop == |lex|::TOK_EQ2 && rv.val <= iv.val)))
+            || (iop == |lex|::TOK_LT && ((rop == |lex|::TOK_LT && rv.val <= iv.val) || (rop == |lex|::TOK_LE && rv.val < iv.val) || (rop == |lex|::TOK_EQ2 && rv.val < iv.val)))
+            || (iop == |lex|::TOK_GE && ((rop == |lex|::TOK_GE && rv.val >= iv.val) || (rop == |lex|::TOK_GT && rv_p1_ok && rv.val + 1 >= iv.val) || (rop == |lex|::TOK_EQ2 && rv.val >= iv.val)))
+            || (iop == |lex|::TOK_GT && ((rop == |lex|::TOK_GT && rv.val >= iv.val) || (rop == |lex|::TOK_GE && rv.val > iv.val) || (rop == |lex|::TOK_EQ2 && rv.val > iv.val)))
+            || (iop == |lex|::TOK_EQ2 && rop == |lex|::TOK_EQ2 && rv.val == iv.val)
+            || (iop == |lex|::TOK_NEQ && ((rop == |lex|::TOK_NEQ && rv.val == iv.val) || (rop == |lex|::TOK_EQ2 && rv.val != iv.val) || (rop == |lex|::TOK_GT && rv.val >= iv.val) || (rop == |lex|::TOK_GE && rv.val > iv.val) || (rop == |lex|::TOK_LT && rv.val <= iv.val) || (rop == |lex|::TOK_LE && rv.val < iv.val)))
+        )
+    }
+}
