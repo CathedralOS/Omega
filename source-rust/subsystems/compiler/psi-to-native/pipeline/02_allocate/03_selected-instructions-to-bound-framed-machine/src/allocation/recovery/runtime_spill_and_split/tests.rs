@@ -6261,3 +6261,368 @@ fn unreachable_block_uses_admit_spill_while_unreachable_def_to_reachable_use_rej
     .expect("value defined and used inside an unreachable block must admit spill");
     assign(&environment, &spilled).expect("home assignment succeeds after unreachable-block spill");
 }
+
+#[test]
+fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_use() {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let gpr_class = environment
+        .constraint(keys.materialize_i64)
+        .unwrap()
+        .operands[0]
+        .class;
+    let vec256_class = environment
+        .constraint(keys.packed_load_256.unwrap())
+        .unwrap()
+        .operands[1]
+        .class;
+    let op = OperationId::new(1).unwrap();
+    let place = PlaceId::new(1).unwrap();
+    let local_slot = LocalStorageSlotId::Structural {
+        operation: op,
+        place,
+    };
+
+    // Positive twin: Packed256 (32-byte aligned, store clobbers RFLAGS on x86-64)
+    // is defined inside a live condition_flags span, followed by MaterializeBooleanEqual
+    // (which ends the flag span without touching v1), and then used afterwards.
+    // The spill store must be deferred until after MaterializeBooleanEqual.
+    {
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let fa_id = body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(local_slot),
+                byte_offset: 0,
+            },
+            keys.frame_address.unwrap(),
+            &[0],
+        );
+        body.push(
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(0),
+            },
+            keys.compare_i64_immediate,
+            &[0],
+        );
+        let load_id = body.push(
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            keys.packed_load_256.unwrap(),
+            &[0, 1],
+        );
+        let mat_bool_id = body.push(
+            SelectedInstructionKind::MaterializeBooleanEqual,
+            keys.materialize_boolean,
+            &[2],
+        );
+        body.push(
+            SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
+            keys.packed_store_256.unwrap(),
+            &[0, 1],
+        );
+        let registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: fa_id,
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(256),
+                class: vec256_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: load_id,
+                    place,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, gpr_class, unsigned(64)),
+        ];
+        let selected = program(
+            &environment,
+            vec![SelectedLocalStorageSlot {
+                id: local_slot,
+                byte_size: 64,
+                alignment: 32,
+            }],
+            registers,
+            body,
+            Vec::new(),
+        );
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(1),
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("Packed256 definition inside live flags must defer its spill store past flag end");
+        let insts = &spilled.selected_plan().functions[0].blocks[0].instructions;
+        let mat_bool_pos = insts
+            .iter()
+            .position(|inst| inst.id == mat_bool_id)
+            .expect("MaterializeBooleanEqual remains in block");
+        let spill_store_pos = insts
+            .iter()
+            .position(|inst| {
+                inst.kind == SelectedInstructionKind::PackedStore256 { byte_offset: 0 }
+                    && inst
+                        .operands
+                        .iter()
+                        .any(|op| op.virtual_register == VirtualRegisterId(1))
+            })
+            .expect("deferred PackedStore256 spill store must be emitted");
+        assert!(
+            spill_store_pos > mat_bool_pos,
+            "spill store at {spill_store_pos} must be deferred after MaterializeBooleanEqual at {mat_bool_pos}"
+        );
+        assign(&environment, &spilled)
+            .expect("home assignment succeeds after deferred Packed256 spill store");
+    }
+
+    // Negative twin 1: v1 is read before flags die, so deferring past the flag span
+    // would move the store after a use and must refuse.
+    {
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let fa_id = body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(local_slot),
+                byte_offset: 0,
+            },
+            keys.frame_address.unwrap(),
+            &[0],
+        );
+        body.push(
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(0),
+            },
+            keys.compare_i64_immediate,
+            &[0],
+        );
+        let load_id = body.push(
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            keys.packed_load_256.unwrap(),
+            &[0, 1],
+        );
+        body.push(
+            SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
+            keys.packed_store_256.unwrap(),
+            &[0, 1],
+        );
+        body.push(
+            SelectedInstructionKind::MaterializeBooleanEqual,
+            keys.materialize_boolean,
+            &[2],
+        );
+        let registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: fa_id,
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(256),
+                class: vec256_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: load_id,
+                    place,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, gpr_class, unsigned(64)),
+        ];
+        let selected = program(
+            &environment,
+            vec![SelectedLocalStorageSlot {
+                id: local_slot,
+                byte_size: 64,
+                alignment: 32,
+            }],
+            registers,
+            body,
+            Vec::new(),
+        );
+        assert_eq!(
+            spill_selected_runtime_value(
+                &selected,
+                0,
+                VirtualRegisterId(1),
+                &environment,
+                budget(),
+                &dominance(&selected),
+            )
+            .err(),
+            Some(RuntimeSpillError::UnsupportedUse),
+            "cannot defer spill store past an instruction that reads the spilled register"
+        );
+    }
+
+    // Negative twin 2: flags stay live until the block's conditional branch terminator
+    // (no instruction in the block where condition_flags is dead), so deferral must refuse.
+    {
+        let cbr_row = environment.constraint(keys.conditional_branch).unwrap();
+        let ret_row = environment.constraint(keys.return_unit).unwrap();
+        let fa_row = environment.constraint(keys.frame_address.unwrap()).unwrap();
+        let cmp_row = environment.constraint(keys.compare_i64_immediate).unwrap();
+        let pload_row = environment
+            .constraint(keys.packed_load_256.unwrap())
+            .unwrap();
+        let pstore_row = environment
+            .constraint(keys.packed_store_256.unwrap())
+            .unwrap();
+
+        let fa_id = SelectedInstructionId(0);
+        let load_id = SelectedInstructionId(2);
+        let succ = |edge: u64| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(edge).unwrap()),
+            block: SelectedBlockId(1),
+            source_target: BlockId::new(2).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+        let b0 = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                crate::allocation::rewrites::instruction(
+                    fa_id,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(local_slot),
+                        byte_offset: 0,
+                    },
+                    fa_row,
+                    &[VirtualRegisterId(0)],
+                ),
+                crate::allocation::rewrites::instruction(
+                    SelectedInstructionId(1),
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(0),
+                    },
+                    cmp_row,
+                    &[VirtualRegisterId(0)],
+                ),
+                crate::allocation::rewrites::instruction(
+                    load_id,
+                    SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+                    pload_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                ),
+            ],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: crate::allocation::rewrites::instruction(
+                    SelectedInstructionId(3),
+                    SelectedInstructionKind::ConditionalBranchNonZero,
+                    cbr_row,
+                    &[],
+                ),
+                when_nonzero: succ(1),
+                when_zero: succ(2),
+            },
+        };
+        let b1 = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![crate::allocation::rewrites::instruction(
+                SelectedInstructionId(4),
+                SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
+                pstore_row,
+                &[VirtualRegisterId(0), VirtualRegisterId(1)],
+            )],
+            terminator: SelectedTerminator::Return {
+                instruction: crate::allocation::rewrites::instruction(
+                    SelectedInstructionId(5),
+                    SelectedInstructionKind::ReturnUnit,
+                    ret_row,
+                    &[],
+                ),
+                psi_return_edge: EdgeId::new(3).unwrap(),
+            },
+        };
+        let (_, base) = pointer_live_across_pressure(None, None);
+        let mut function = base.plan().functions[0].clone();
+        function.entry_block = SelectedBlockId(0);
+        function.blocks = vec![b0, b1].into();
+        let mut contracts = (*function.contracts).clone();
+        contracts.local_storage_slots = vec![SelectedLocalStorageSlot {
+            id: local_slot,
+            byte_size: 64,
+            alignment: 32,
+        }];
+        contracts.memory_accesses.clear();
+        contracts.boundary_settlements.clear();
+        contracts.calls.clear();
+        contracts.outgoing_arguments.clear();
+        contracts.virtual_registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: fa_id,
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(256),
+                class: vec256_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: load_id,
+                    place,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+        function.contracts = Arc::new(contracts);
+        let mut plan = (*base.plan()).clone();
+        plan.functions = vec![function].into();
+        let selected = SelectedProgram {
+            plan: Arc::new(plan),
+            optimization_unit: base.optimization_unit,
+            work_schedule: base.work_schedule,
+        };
+        assert_eq!(
+            spill_selected_runtime_value(
+                &selected,
+                0,
+                VirtualRegisterId(1),
+                &environment,
+                budget(),
+                &dominance(&selected),
+            )
+            .err(),
+            Some(RuntimeSpillError::UnsupportedUse),
+            "cannot defer spill store when flags remain live until the block terminator"
+        );
+    }
+}

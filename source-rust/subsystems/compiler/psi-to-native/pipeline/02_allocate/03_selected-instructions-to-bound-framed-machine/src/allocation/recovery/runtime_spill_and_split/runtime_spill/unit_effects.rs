@@ -14,6 +14,63 @@ pub(crate) fn preserve_live_units(
     reload_clobbers: &[RegisterUnitId],
     store_clobbers: &[RegisterUnitId],
 ) -> Result<(), RuntimeSpillError> {
+    preserve_live_units_inner(
+        function_index,
+        function,
+        definitions,
+        None,
+        uses,
+        reload_clobbers,
+        store_clobbers,
+    )
+}
+
+/// Like [`preserve_live_units`], but when a definition falls inside a live
+/// condition-flag span (such as a chain of `SelectI64` instructions fed by one
+/// `Compare`), defers the spill store to after the first later instruction in
+/// the same block where `store_clobbers` are no longer live, provided the
+/// spilled register is not read or redefined in the intervening instructions.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn preserve_or_defer_live_units(
+    function_index: usize,
+    function: &SelectedFunction,
+    definitions: &mut [StorageDefinition],
+    definition_anchors: &mut [Option<usize>],
+    uses: &[BlockUsePositions],
+    reload_clobbers: &[RegisterUnitId],
+    store_clobbers: &[RegisterUnitId],
+) -> Result<(), RuntimeSpillError> {
+    let mut deferred_updates: Vec<(usize, selected_instructions::SelectedInstructionId, usize)> =
+        Vec::new();
+    preserve_live_units_inner(
+        function_index,
+        function,
+        definitions,
+        Some(&mut deferred_updates),
+        uses,
+        reload_clobbers,
+        store_clobbers,
+    )?;
+    for (def_ordinal, inst_id, anchor_idx) in deferred_updates {
+        definitions[def_ordinal].position = StoragePosition::AfterInstruction(inst_id);
+        if let Some(anchor_slot) = definition_anchors.get_mut(def_ordinal) {
+            *anchor_slot = Some(anchor_idx);
+        }
+    }
+    Ok(())
+}
+
+fn preserve_live_units_inner(
+    function_index: usize,
+    function: &SelectedFunction,
+    definitions: &[StorageDefinition],
+    mut deferred_updates: Option<
+        &mut Vec<(usize, selected_instructions::SelectedInstructionId, usize)>,
+    >,
+    uses: &[BlockUsePositions],
+    reload_clobbers: &[RegisterUnitId],
+    store_clobbers: &[RegisterUnitId],
+) -> Result<(), RuntimeSpillError> {
     let all_clobbers: Vec<_> = reload_clobbers
         .iter()
         .chain(store_clobbers)
@@ -52,7 +109,7 @@ pub(crate) fn preserve_live_units(
         &needed_blocks,
     )
     .map_err(|_| RuntimeSpillError::SourceMismatch)?;
-    for definition in definitions {
+    for (def_ordinal, definition) in definitions.iter().enumerate() {
         let block = liveness
             .blocks
             .get(definition.block_index)
@@ -95,7 +152,37 @@ pub(crate) fn preserve_live_units(
             }
         };
         if store_clobbers.iter().any(|unit| live.contains(unit)) {
-            return Err(RuntimeSpillError::UnsupportedUse);
+            let mut deferred = false;
+            if let Some(updates) = deferred_updates.as_deref_mut()
+                && let StoragePosition::AfterInstruction(def_inst) = definition.position
+                && let Some(def_idx) = function
+                    .blocks
+                    .instruction_index_in_block(definition.block_index, def_inst)
+            {
+                let func_insts = &function.blocks[definition.block_index].instructions;
+                for (k, inst) in func_insts.iter().enumerate().skip(def_idx + 1) {
+                    if inst
+                        .operands
+                        .iter()
+                        .any(|op| op.virtual_register == definition.register)
+                    {
+                        break;
+                    }
+                    if let Some(row) = block.instructions.get(k)
+                        && row.instruction == inst.id
+                        && !store_clobbers
+                            .iter()
+                            .any(|unit| row.unit_live_out.contains(unit))
+                    {
+                        updates.push((def_ordinal, inst.id, k));
+                        deferred = true;
+                        break;
+                    }
+                }
+            }
+            if !deferred {
+                return Err(RuntimeSpillError::UnsupportedUse);
+            }
         }
     }
     for (block_index, positions) in uses.iter().enumerate() {

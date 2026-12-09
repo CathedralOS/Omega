@@ -4496,3 +4496,257 @@ fn inlining_remaps_all_frame_load_and_store_local_slots() {
         "all 5 direct frame load/store instructions must be remapped into caller"
     );
 }
+
+#[test]
+fn merge_single_predecessor_blocks_refuses_fallthrough_self_loop_and_cycle() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let gp_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let cbr_row = environment.constraint(keys.conditional_branch).unwrap();
+    let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
+    let ret_row = environment.constraint(keys.return_unit).unwrap();
+
+    let jump_term = |inst_id: u32, target: u32, source: u64, edge: u64| SelectedTerminator::Jump {
+        instruction: SelectedInstruction {
+            id: SelectedInstructionId(inst_id),
+            kind: SelectedInstructionKind::Jump,
+            constraint: keys.jump,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        successor: SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(edge).unwrap()),
+            block: SelectedBlockId(target),
+            source_target: BlockId::new(source).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
+    };
+    let cond_term = |inst_id: u32, taken: (u32, u64, u64), fallthrough: (u32, u64, u64)| {
+        SelectedTerminator::ConditionalBranch {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(inst_id),
+                kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                constraint: cbr_row.key,
+                operands: Vec::new(),
+                implicit_uses: cbr_row.implicit_uses.clone(),
+                implicit_defs: cbr_row.implicit_defs.clone(),
+                clobbers: cbr_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            when_nonzero: SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(taken.2).unwrap()),
+                block: SelectedBlockId(taken.0),
+                source_target: BlockId::new(taken.1).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+            when_zero: SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(fallthrough.2).unwrap()),
+                block: SelectedBlockId(fallthrough.0),
+                source_target: BlockId::new(fallthrough.1).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+        }
+    };
+    let cmp_inst = |inst_id: u32, reg: VirtualRegisterId| SelectedInstruction {
+        id: SelectedInstructionId(inst_id),
+        kind: SelectedInstructionKind::CompareI64Zero,
+        constraint: cmp_row.key,
+        operands: vec![SelectedOperand {
+            operand: 0,
+            virtual_register: reg,
+            access: RegisterOperandAccess::Use,
+            class: gp_class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }],
+        implicit_uses: cmp_row.implicit_uses.clone(),
+        implicit_defs: cmp_row.implicit_defs.clone(),
+        clobbers: cmp_row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let ret_term = |inst_id: u32, edge: u64| SelectedTerminator::Return {
+        instruction: SelectedInstruction {
+            id: SelectedInstructionId(inst_id),
+            kind: SelectedInstructionKind::ReturnUnit,
+            constraint: ret_row.key,
+            operands: Vec::new(),
+            implicit_uses: ret_row.implicit_uses.clone(),
+            implicit_defs: ret_row.implicit_defs.clone(),
+            clobbers: ret_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        psi_return_edge: EdgeId::new(edge).unwrap(),
+    };
+    let param = VirtualRegisterId(0);
+    let make_function = |blocks: Vec<SelectedBlock>| SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: TerminalPsiProvenance {
+                operations: Vec::new(),
+                edges: Vec::new(),
+            },
+            structural: None,
+            structural_block_parameters: Vec::new(),
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: vec![VirtualRegister {
+                id: param,
+                scalar_type: i64_type(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            }],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: blocks.into(),
+    };
+
+    // Case 1 (negative): b1 -> Jump b2, b2 -> CondBranch(taken: b3, fallthrough: b1).
+    // Merging b2 into b1 would create a self-fallthrough (b1 -> b1).
+    let mut self_loop = make_function(vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: Vec::new(),
+            terminator: jump_term(0, 1, 2, 1),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: Vec::new(),
+            terminator: jump_term(1, 2, 3, 2),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: vec![cmp_inst(2, param)],
+            terminator: cond_term(3, (3, 4, 3), (1, 2, 4)),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+            instructions: Vec::new(),
+            terminator: ret_term(4, 5),
+        },
+    ]);
+    super::cfg_cleanup::merge_single_predecessor_blocks(&mut self_loop);
+    assert_eq!(
+        self_loop.blocks.len(),
+        4,
+        "merging b2 into b1 must be refused when it would create a self-fallthrough"
+    );
+
+    // Case 2 (negative): b1 -> Jump b2, b2 -> CondBranch(fallthrough: b3),
+    // b3 -> CondBranch(fallthrough: b1). Merging b2 into b1 would create a cycle b1 -> b3 -> b1.
+    let mut cycle = make_function(vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: Vec::new(),
+            terminator: jump_term(0, 1, 2, 1),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: Vec::new(),
+            terminator: jump_term(1, 2, 3, 2),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: vec![cmp_inst(2, param)],
+            terminator: cond_term(3, (4, 5, 3), (3, 4, 4)),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+            instructions: vec![cmp_inst(4, param)],
+            terminator: cond_term(5, (4, 5, 5), (1, 2, 6)),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(4),
+            origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
+            instructions: Vec::new(),
+            terminator: ret_term(6, 7),
+        },
+    ]);
+    super::cfg_cleanup::merge_single_predecessor_blocks(&mut cycle);
+    assert_eq!(
+        cycle.blocks.len(),
+        5,
+        "merging b2 into b1 must be refused when it would create a fallthrough cycle b1 -> b3 -> b1"
+    );
+
+    // Case 3 (positive twin): break the fallthrough edge b3 -> b1 (b3 returns instead).
+    // Now b0 -> Jump b1 -> Jump b2 -> CondBranch(fallthrough: b3) is acyclic and merges cleanly.
+    let mut acyclic = make_function(vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: Vec::new(),
+            terminator: jump_term(0, 1, 2, 1),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: Vec::new(),
+            terminator: jump_term(1, 2, 3, 2),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: vec![cmp_inst(2, param)],
+            terminator: cond_term(3, (4, 5, 3), (3, 4, 4)),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+            instructions: Vec::new(),
+            terminator: ret_term(4, 5),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(4),
+            origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
+            instructions: Vec::new(),
+            terminator: ret_term(5, 6),
+        },
+    ]);
+    super::cfg_cleanup::merge_single_predecessor_blocks(&mut acyclic);
+    assert_eq!(
+        acyclic.blocks.len(),
+        3,
+        "acyclic single-predecessor jump chain b0 -> b1 -> b2 must merge into entry block"
+    );
+    assert!(matches!(
+        acyclic.blocks[0].terminator,
+        SelectedTerminator::ConditionalBranch { ref when_zero, .. }
+            if when_zero.block == SelectedBlockId(3)
+    ));
+}

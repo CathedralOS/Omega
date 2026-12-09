@@ -163,7 +163,7 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         &spans.shared_reload,
         &spans.span_closes,
     )?;
-    let definition_anchors: Vec<Option<usize>> = scanned
+    let mut definition_anchors: Vec<Option<usize>> = scanned
         .definitions
         .iter()
         .map(|definition| match definition.position {
@@ -225,10 +225,11 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
             &mut scanned.retained_uses,
         );
     }
-    unit_effects::preserve_live_units(
+    unit_effects::preserve_or_defer_live_units(
         function_index,
         function,
-        &scanned.definitions,
+        &mut scanned.definitions,
+        &mut definition_anchors,
         &scanned.use_positions,
         &checked.reload_clobbers,
         &checked.store_clobbers,
