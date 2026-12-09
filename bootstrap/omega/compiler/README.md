@@ -210,8 +210,10 @@ canonical path relative to the application. The capture supplies the default
 alias and source bytes. Every registered package runs its own Build, selects
 a `BuildProduct::Package`, and may select providers for its targets. Conflicting
 selections for the same service and target refuse the deployment. A captured
-core package supplies its empty default Build. Transitive dependency registration and per-edge service grants still
-need implementation. To prepare this embedding, pass the snapshot, immutable commit,
+core package supplies its empty default Build. Dependency Packages may register
+their own transitive `Path` and `Bundled` dependencies and per-edge service
+ceilings; cycles and unreachable non-core packages refuse before Product
+compilation. To prepare this embedding, pass the snapshot, immutable commit,
 request, output path and package roots in ordinal order to the origin verifier
 with `--embedding FILE`. The hosted command uses `omega` on `PATH` to build
 its version-two source-row reader. Use `--omega PATH` to choose the compiler

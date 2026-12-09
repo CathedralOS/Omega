@@ -43,6 +43,11 @@ data Main {
     deployment_slot: OmegaRelativeSpan;
     deployment_provider: OmegaRelativeSpan;
     deployment_primitive: OmegaRelativeSpan;
+    // Graph activation tracks package visits (0 unvisited, 1 active, 2 done)
+    // using an explicit stack so transitive dependency replay detects cycles.
+    package_state: [i32; 64];
+    activation_stack: [i32; 64];
+    activation_edge: [i32; 64];
 }
 
 machine Main::word(@mutable self) -> i32 {
@@ -493,85 +498,44 @@ machine Main::checked_application_build(@mutable self, source: @[u8], owner: i32
     }
 }
 
-// Every direct dependency must be issued by the running Build and name a
-// supplier at the independently supplied root. Evaluate each leaf in its own
-// scope. A transitive graph needs separate activation and cycle checking.
-machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots: @[u8]) -> i32 {
-    transition self.compiler.parser.sources.dependency_count {
-        0 -> return self.checked_application_build(source, owner)
-        _ -> graph()
-    }
-    machine graph() {
-        transition (self.build_count == self.compiler.parser.sources.package_count) &&
-            (self.compiler.parser.sources.unit_count < 512) && (self.compiler.parser.sources.packages[owner].role == 0) &&
-            (self.read_package_roots(roots) == 1) { true -> edges(0) _ -> return 0 }
-    }
-    machine edges(index: i32) {
+// Activate one package Build, match every outgoing dependency edge against its
+// Build registrations, append each edge's service ceiling into the deployment
+// table, and merge its provider selections.
+machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], package: i32, application: i32) -> i32 {
+    transition true { true -> count_edges(0, 0) }
+    machine count_edges(index: i32, expected: i32) {
         transition index < self.compiler.parser.sources.dependency_count {
-            true -> edge(index, self.compiler.parser.sources.dependencies[index])
-            _ -> files(0)
+            true -> count_edge(index, expected, self.compiler.parser.sources.dependencies[index].requester)
+            _ -> run(expected)
         }
     }
-    machine edge(index: i32, row: OmegaSourceDependency) {
-        transition (row.requester == owner) && (row.target != owner) &&
-            (self.compiler.parser.sources.packages[row.target].role != 1) &&
-            (self.compiler.parser.sources.equal_name(source, row.alias, self.compiler.parser.sources.packages[row.target].name) == 1) {
-            true -> edges(index + 1)
+    machine count_edge(index: i32, expected: i32, requester: i32) {
+        transition requester == package {
+            true -> count_edges(index + 1, expected + 1)
+            _ -> count_edges(index + 1, expected)
+        }
+    }
+    machine run(expected: i32) {
+        transition (self.run_scoped_build(source, self.build_units[self.build_entries[package]], application) == 1) &&
+            (self.compiler.build.registration_count == expected) {
+            true -> match_edges(0)
             _ -> return 0
         }
     }
-    machine files(index: i32) {
-        transition index < self.compiler.parser.sources.package_count {
-            true -> file(index, self.build_units[self.build_entries[index]])
-            _ -> application()
+    machine match_edges(edge: i32) {
+        transition edge < self.compiler.parser.sources.dependency_count {
+            true -> check_edge(edge, self.compiler.parser.sources.dependencies[edge])
+            _ -> save_entry()
         }
     }
-    machine file(index: i32, row: ConstructionBuildSource) {
-        transition row.supplier == index { true -> role(index, row) _ -> return 0 }
-    }
-    machine role(index: i32, row: ConstructionBuildSource) {
-        transition self.compiler.parser.sources.packages[index].role {
-            1 -> core(index, row)
-            _ -> owned(index, row)
-        }
-    }
-    machine core(index: i32, row: ConstructionBuildSource) {
-        transition (self.compiler.span_equals(source, row.path.start, row.path.end, "defaults/build.omg") == 1) &&
-            (self.compiler.empty_build(source, row.start, row.end) == 1) { true -> files(index + 1) _ -> return 0 }
-    }
-    machine owned(index: i32, row: ConstructionBuildSource) {
-        transition self.compiler.span_equals(source, row.path.start, row.path.end, "build.omg") {
-            1 -> connected(index, 0)
-            _ -> return 0
-        }
-    }
-    machine connected(package: i32, index: i32) {
-        transition package == owner { true -> files(package + 1) _ -> supplier(package, index) }
-    }
-    machine supplier(package: i32, index: i32) {
-        transition index < self.compiler.parser.sources.dependency_count {
-            true -> target(package, index, self.compiler.parser.sources.dependencies[index].target)
-            _ -> return 0
-        }
-    }
-    machine target(package: i32, index: i32, candidate: i32) {
-        transition package == candidate { true -> files(package + 1) _ -> supplier(package, index + 1) }
-    }
-    machine application() {
-        transition (self.run_scoped_build(source, self.build_units[self.build_entries[owner]], 1) == 1) &&
-            (self.compiler.build.registration_count == self.compiler.parser.sources.dependency_count) {
-            true -> registrations(0)
-            _ -> return 0
-        }
-    }
-    machine registrations(index: i32) {
-        transition index < self.compiler.parser.sources.dependency_count {
-            true -> locate(index, self.compiler.parser.sources.dependencies[index].target)
-            _ -> root_choices()
+    machine check_edge(edge: i32, row: OmegaSourceDependency) {
+        transition row.requester == package {
+            true -> locate(edge, row.target)
+            _ -> match_edges(edge + 1)
         }
     }
     machine locate(edge: i32, supplier: i32) {
-        transition self.relative_location(roots, self.package_roots[owner], self.package_roots[supplier]) {
+        transition self.relative_location(roots, self.package_roots[package], self.package_roots[supplier]) {
             1 -> find(edge, supplier, 0)
             _ -> return 0
         }
@@ -593,35 +557,178 @@ machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots:
     }
     machine matched(edge: i32, supplier: i32, index: i32, result: i32) {
         transition result {
-            1 -> keep_edge(edge, index)
+            1 -> reserve_ceiling(edge, self.compiler.build.ceilings[index], self.compiler.dependency_reach.service_count)
             _ -> find(edge, supplier, index + 1)
         }
     }
-    machine keep_edge(edge: i32, index: i32) {
-        self.compiler.dependency_reach.ceilings[edge] = self.compiler.build.ceilings[index];
-        transition true { true -> registrations(edge + 1) }
+    machine reserve_ceiling(edge: i32, range: GroundServiceRange, dst: i32) {
+        transition range.count <= 16384 - dst {
+            true -> copy_ceiling(edge, range.first, range.count, dst, 0)
+            _ -> return 0
+        }
     }
-    machine root_choices() {
-        self.compiler.dependency_reach.sites = self.compiler.build.services;
-        self.compiler.dependency_reach.service_count = self.compiler.build.service_count;
+    machine copy_ceiling(edge: i32, src: i32, count: i32, dst: i32, offset: i32) {
+        transition offset < count {
+            true -> copy_site(edge, src, count, dst, offset)
+            _ -> keep_edge(edge, dst, count)
+        }
+    }
+    machine copy_site(edge: i32, src: i32, count: i32, dst: i32, offset: i32) {
+        self.compiler.dependency_reach.sites[dst + offset] = self.compiler.build.services[src + offset];
+        transition true { true -> copy_ceiling(edge, src, count, dst, offset + 1) }
+    }
+    machine keep_edge(edge: i32, dst: i32, count: i32) {
+        self.compiler.dependency_reach.ceilings[edge].first = dst;
+        self.compiler.dependency_reach.ceilings[edge].count = count;
+        self.compiler.dependency_reach.service_count = dst + count;
+        transition true { true -> match_edges(edge + 1) }
+    }
+    machine save_entry() {
+        transition application {
+            1 -> keep_entry()
+            _ -> return self.collect_choices()
+        }
+    }
+    machine keep_entry() {
         self.deployment_entry = self.compiler.build.entry_definition;
+        return self.collect_choices();
+    }
+}
+
+// Every dependency edge must be issued by its requester's Build and name a
+// supplier at the independently supplied root. Walk the graph from owner so
+// cycles and unreachable non-core packages refuse before product compilation.
+machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots: @[u8]) -> i32 {
+    transition self.compiler.parser.sources.dependency_count {
+        0 -> return self.checked_application_build(source, owner)
+        _ -> graph()
+    }
+    machine graph() {
+        transition (self.build_count == self.compiler.parser.sources.package_count) &&
+            (self.compiler.parser.sources.unit_count < 512) && (self.compiler.parser.sources.packages[owner].role == 0) &&
+            (self.read_package_roots(roots) == 1) { true -> edges(0) _ -> return 0 }
+    }
+    machine edges(index: i32) {
+        transition index < self.compiler.parser.sources.dependency_count {
+            true -> edge(index, self.compiler.parser.sources.dependencies[index])
+            _ -> files(0)
+        }
+    }
+    machine edge(index: i32, row: OmegaSourceDependency) {
+        transition (row.requester != row.target) && (row.target != owner) &&
+            (self.compiler.parser.sources.packages[row.requester].role != 1) &&
+            (self.compiler.parser.sources.packages[row.target].role != 1) &&
+            (self.compiler.parser.sources.equal_name(source, row.alias, self.compiler.parser.sources.packages[row.target].name) == 1) {
+            true -> edges(index + 1)
+            _ -> return 0
+        }
+    }
+    machine files(index: i32) {
+        transition index < self.compiler.parser.sources.package_count {
+            true -> file(index, self.build_units[self.build_entries[index]])
+            _ -> start_replay()
+        }
+    }
+    machine file(index: i32, row: ConstructionBuildSource) {
+        self.package_state[index] = 0;
+        transition row.supplier == index { true -> role(index, row) _ -> return 0 }
+    }
+    machine role(index: i32, row: ConstructionBuildSource) {
+        transition self.compiler.parser.sources.packages[index].role {
+            1 -> core(index, row)
+            _ -> owned(index, row)
+        }
+    }
+    machine core(index: i32, row: ConstructionBuildSource) {
+        transition (self.compiler.span_equals(source, row.path.start, row.path.end, "defaults/build.omg") == 1) &&
+            (self.compiler.empty_build(source, row.start, row.end) == 1) { true -> files(index + 1) _ -> return 0 }
+    }
+    machine owned(index: i32, row: ConstructionBuildSource) {
+        transition self.compiler.span_equals(source, row.path.start, row.path.end, "build.omg") {
+            1 -> files(index + 1)
+            _ -> return 0
+        }
+    }
+    machine start_replay() {
+        self.compiler.dependency_reach.service_count = 0;
         self.deployment_exit_targets = 0;
         self.deployment_console_targets = 0;
-        self.deployment_slot = self.compiler.build.slot_definition;
-        self.deployment_provider = self.compiler.build.provider_definition;
-        self.deployment_primitive = self.compiler.build.primitive_definition;
-        transition self.collect_choices() { 1 -> leaves(0) _ -> return 0 }
+        self.deployment_entry.start = 0;
+        self.deployment_entry.end = 0;
+        self.deployment_slot.start = 0;
+        self.deployment_slot.end = 0;
+        self.deployment_provider.start = 0;
+        self.deployment_provider.end = 0;
+        self.deployment_primitive.start = 0;
+        self.deployment_primitive.end = 0;
+        self.package_state[owner] = 1;
+        transition self.activate_package(source, roots, owner, 1) {
+            1 -> push_root()
+            _ -> return 0
+        }
     }
-    machine leaves(index: i32) {
-        transition index < self.compiler.parser.sources.dependency_count {
-            true -> activate(index, self.compiler.parser.sources.dependencies[index].target)
+    machine push_root() {
+        self.activation_stack[0] = owner;
+        self.activation_edge[0] = 0;
+        transition true { true -> walk(1) }
+    }
+    machine walk(depth: i32) {
+        transition depth > 0 {
+            true -> frame(depth, self.activation_stack[depth - 1], self.activation_edge[depth - 1])
+            _ -> verify_reached(0)
+        }
+    }
+    machine frame(depth: i32, package: i32, edge: i32) {
+        transition edge < self.compiler.parser.sources.dependency_count {
+            true -> step_edge(depth, package, edge, self.compiler.parser.sources.dependencies[edge])
+            _ -> complete(depth, package)
+        }
+    }
+    machine step_edge(depth: i32, package: i32, edge: i32, row: OmegaSourceDependency) {
+        self.activation_edge[depth - 1] = edge + 1;
+        transition row.requester == package {
+            true -> visit_supplier(depth, row.target)
+            _ -> walk(depth)
+        }
+    }
+    machine visit_supplier(depth: i32, supplier: i32) {
+        transition self.package_state[supplier] {
+            0 -> enter_supplier(depth, supplier)
+            2 -> walk(depth)
+            _ -> return 0
+        }
+    }
+    machine enter_supplier(depth: i32, supplier: i32) {
+        transition depth < 64 {
+            true -> activate_supplier(depth, supplier)
+            _ -> return 0
+        }
+    }
+    machine activate_supplier(depth: i32, supplier: i32) {
+        self.package_state[supplier] = 1;
+        transition self.activate_package(source, roots, supplier, 0) {
+            1 -> push_supplier(depth, supplier)
+            _ -> return 0
+        }
+    }
+    machine push_supplier(depth: i32, supplier: i32) {
+        self.activation_stack[depth] = supplier;
+        self.activation_edge[depth] = 0;
+        transition true { true -> walk(depth + 1) }
+    }
+    machine complete(depth: i32, package: i32) {
+        self.package_state[package] = 2;
+        transition true { true -> walk(depth - 1) }
+    }
+    machine verify_reached(package: i32) {
+        transition package < self.compiler.parser.sources.package_count {
+            true -> reached(package)
             _ -> publish()
         }
     }
-    machine activate(index: i32, supplier: i32) {
-        transition (self.run_scoped_build(source, self.build_units[self.build_entries[supplier]], 0) == 1) &&
-            (self.compiler.build.registration_count == 0) && (self.collect_choices() == 1) {
-            true -> leaves(index + 1)
+    machine reached(package: i32) {
+        transition (self.compiler.parser.sources.packages[package].role == 1) || (self.package_state[package] == 2) {
+            true -> verify_reached(package + 1)
             _ -> return 0
         }
     }
