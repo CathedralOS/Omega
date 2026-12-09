@@ -93,6 +93,10 @@ pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
                 | Kind::Load16 { .. }
                 | Kind::Load32 { .. }
                 | Kind::Load64 { .. }
+                | Kind::Load64Pair { .. }
+                | Kind::Store64Pair { .. }
+                | Kind::PackedLoad128Pair { .. }
+                | Kind::PackedStore128Pair { .. }
                 | Kind::AtomicAccess { .. }
                 | Kind::ReturnUnit
                 | Kind::ReturnScalar

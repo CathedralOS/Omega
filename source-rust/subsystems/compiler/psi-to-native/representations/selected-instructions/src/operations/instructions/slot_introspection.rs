@@ -238,6 +238,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedStore32Indexed
         | SelectedInstructionKind::PackedLoad128Indexed { .. }
         | SelectedInstructionKind::PackedStore128Indexed { .. }
+        | SelectedInstructionKind::PackedLoad128Pair { .. }
+        | SelectedInstructionKind::PackedStore128Pair { .. }
         | SelectedInstructionKind::PackedMaterializeZero
         | SelectedInstructionKind::PackedFromGpr64ZeroExtend
         | SelectedInstructionKind::PackedBroadcastGpr { .. }
@@ -430,6 +432,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::CompareMemI64Immediate { .. }
         | SelectedInstructionKind::AddMemI64 { .. }
         | SelectedInstructionKind::Load64 { .. }
+        | SelectedInstructionKind::Load64Pair { .. }
+        | SelectedInstructionKind::Store64Pair { .. }
         | SelectedInstructionKind::Load8 { .. }
         | SelectedInstructionKind::Load16 { .. }
         | SelectedInstructionKind::Load32 { .. }

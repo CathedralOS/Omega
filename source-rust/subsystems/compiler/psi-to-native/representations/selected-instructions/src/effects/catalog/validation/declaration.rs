@@ -304,6 +304,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedLoad32ZeroExtend
         | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
         | MachineSemanticKind::PackedLoad128Indexed
+        | MachineSemanticKind::PackedLoad128Pair
         | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
         | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs => {
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1
@@ -314,6 +315,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedStore32
         | MachineSemanticKind::PackedStore32Indexed
         | MachineSemanticKind::PackedStore128Indexed
+        | MachineSemanticKind::PackedStore128Pair
         | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
         | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
         | MachineSemanticKind::PackedInterleave4U8x8RegsToMem => {
@@ -331,6 +333,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::Load16
         | MachineSemanticKind::Load32
         | MachineSemanticKind::Load64
+        | MachineSemanticKind::Load64Pair
         | MachineSemanticKind::Load8Indexed
         | MachineSemanticKind::Load16Indexed
         | MachineSemanticKind::Load32Indexed
@@ -364,6 +367,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::LoadFloat64Frame
         | MachineSemanticKind::RestoreFloatingControl => ReadFrameStorageV1,
         MachineSemanticKind::Store
+        | MachineSemanticKind::Store64Pair
         | MachineSemanticKind::StoreIndexed
         | MachineSemanticKind::StorePacked => WritePointerV1,
         _ => crate::MachineMemoryEffect::NoneV1,
@@ -551,8 +555,10 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedStore32
         | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
         | MachineSemanticKind::PackedLoad128Indexed
+        | MachineSemanticKind::PackedLoad128Pair
         | MachineSemanticKind::PackedStore32Indexed
         | MachineSemanticKind::PackedStore128Indexed
+        | MachineSemanticKind::PackedStore128Pair
         | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
         | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
         | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
@@ -568,6 +574,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::Load16
         | MachineSemanticKind::Load32
         | MachineSemanticKind::Load64
+        | MachineSemanticKind::Load64Pair
         | MachineSemanticKind::Load8Indexed
         | MachineSemanticKind::Load16Indexed
         | MachineSemanticKind::Load32Indexed
@@ -585,6 +592,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::LoadPacked6
         | MachineSemanticKind::LoadPacked7
         | MachineSemanticKind::Store
+        | MachineSemanticKind::Store64Pair
         | MachineSemanticKind::StoreIndexed
         | MachineSemanticKind::StorePacked
         | MachineSemanticKind::Store64

@@ -530,6 +530,12 @@ pub enum SelectedInstructionKind {
         byte_offset: i32,
         scale: u8,
     },
+    PackedLoad128Pair {
+        byte_offset: u32,
+    },
+    PackedStore128Pair {
+        byte_offset: u32,
+    },
     PackedMaterializeZero,
     PackedFromGpr64ZeroExtend,
     PackedBroadcastGpr {
@@ -826,6 +832,12 @@ pub enum SelectedInstructionKind {
         byte_offset: i32,
     },
     Load64 {
+        byte_offset: u32,
+    },
+    Load64Pair {
+        byte_offset: u32,
+    },
+    Store64Pair {
         byte_offset: u32,
     },
     Load8 {
@@ -1324,6 +1336,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedStore32Indexed
             | $crate::SelectedInstructionKind::PackedLoad128Indexed { .. }
             | $crate::SelectedInstructionKind::PackedStore128Indexed { .. }
+            | $crate::SelectedInstructionKind::PackedLoad128Pair { .. }
+            | $crate::SelectedInstructionKind::PackedStore128Pair { .. }
             | $crate::SelectedInstructionKind::PackedMaterializeZero
             | $crate::SelectedInstructionKind::PackedFromGpr64ZeroExtend
             | $crate::SelectedInstructionKind::PackedBroadcastGpr { .. }
@@ -1522,6 +1536,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::Load16 { .. }
             | $crate::SelectedInstructionKind::Load32 { .. }
             | $crate::SelectedInstructionKind::Load64 { .. }
+            | $crate::SelectedInstructionKind::Load64Pair { .. }
+            | $crate::SelectedInstructionKind::Store64Pair { .. }
             | $crate::SelectedInstructionKind::LoadPacked { .. }
             | $crate::SelectedInstructionKind::StorePacked { .. }
             | $crate::SelectedInstructionKind::Store { .. }

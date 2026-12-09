@@ -834,6 +834,10 @@ fn encoded_effects(
         | Semantic::ExtractBitsU64
         | Semantic::ConditionalCompareI64
         | Semantic::ConditionalCompareI64Immediate
+        | Semantic::Load64Pair
+        | Semantic::Store64Pair
+        | Semantic::PackedLoad128Pair
+        | Semantic::PackedStore128Pair
         | memory::declared_semantics!() => {
             return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
@@ -1170,6 +1174,10 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::ExtractBitsU64
         | Semantic::ConditionalCompareI64
         | Semantic::ConditionalCompareI64Immediate
+        | Semantic::Load64Pair
+        | Semantic::Store64Pair
+        | Semantic::PackedLoad128Pair
+        | Semantic::PackedStore128Pair
         | memory::declared_semantics!() => {
             unreachable!("semantics with a dedicated declaration have no generic size")
         }

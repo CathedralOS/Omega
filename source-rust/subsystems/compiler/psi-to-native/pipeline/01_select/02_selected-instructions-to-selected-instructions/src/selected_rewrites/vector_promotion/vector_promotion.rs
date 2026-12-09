@@ -2462,6 +2462,12 @@ fn promote_function(
         renumber_function(function);
     }
 
+    // Pair adjacent AArch64 64-bit GPR and 128-bit vector loads/stores into `ldp`/`stp`.
+    if pair_memory::pair_aarch64_loads_and_stores(function, environment, keys) {
+        prune_dead_metadata(function);
+        renumber_function(function);
+    }
+
     // Fuse trailing `CompareI64Zero` / `CompareI64Immediate(0)` + `b.eq`/`b.ne`
     // pairs exposed by inlining, immediate folding, and boolean branch folding
     // into single-instruction AArch64 `cbz`/`cbnz`.
@@ -2622,6 +2628,11 @@ pub(crate) fn normalize_baseline_addressing(
                 renumber_function(function);
                 any_changed = true;
             }
+        }
+        if pair_memory::pair_aarch64_loads_and_stores(function, environment, &keys) {
+            prune_dead_metadata(function);
+            renumber_function(function);
+            any_changed = true;
         }
     }
     if !any_changed {
@@ -2955,6 +2966,7 @@ mod flag_reuse;
 mod if_convert;
 mod licm;
 mod packed_inst_promotion;
+mod pair_memory;
 mod scalar_float_promotion;
 mod scalar_immediates;
 mod slot_analysis;

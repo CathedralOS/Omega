@@ -170,6 +170,68 @@ pub(super) fn encode(
                 Trap::MayArchitecturalFaultV1,
             ))
         }
+        Kind::PackedLoad128Pair { byte_offset } | Kind::PackedStore128Pair { byte_offset } => {
+            if byte_offset % 16 != 0 || byte_offset > 1008 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let is_load = matches!(kind, Kind::PackedLoad128Pair { .. });
+            let family = if is_load {
+                Fam::PackedLoad128Pair
+            } else {
+                Fam::PackedStore128Pair
+            };
+            check_alt(physical, alternative, family)?;
+            let &[base_id, vec1_id, vec2_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let base = resolve_gpr(physical, base_id)?;
+            let vec1 = resolve_vec(physical, vec1_id)?;
+            let vec2 = resolve_vec(physical, vec2_id)?;
+            if is_load && vec1 == vec2 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let imm7 = byte_offset / 16;
+            // LDP Qt1, Qt2, [Xn, #imm] = 0xad40_0000 | (imm7 << 15) | (rt2 << 10) | (rn << 5) | rt1
+            // STP Qt1, Qt2, [Xn, #imm] = 0xad00_0000 | (imm7 << 15) | (rt2 << 10) | (rn << 5) | rt1
+            let base_op = if is_load {
+                0xad40_0000_u32
+            } else {
+                0xad00_0000_u32
+            };
+            let word = base_op
+                | (imm7 << 15)
+                | (u32::from(vec2) << 10)
+                | (u32::from(base) << 5)
+                | u32::from(vec1);
+            let (reads, writes, mem) = if is_load {
+                (
+                    vec![0],
+                    vec![1, 2],
+                    MemEff::PackedVectorLoadBytesV1 {
+                        pointer_operand: 0,
+                        byte_count: 32,
+                    },
+                )
+            } else {
+                (
+                    vec![0, 1, 2],
+                    Vec::new(),
+                    MemEff::PackedVectorStoreBytesV1 {
+                        pointer_operand: 0,
+                        byte_count: 32,
+                    },
+                )
+            };
+            Ok(make_encoded(
+                &[word],
+                operands,
+                reads,
+                writes,
+                &[],
+                mem,
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
         Kind::PackedMaterializeZero => {
             check_alt(physical, alternative, Fam::PackedMaterializeZero)?;
             let &[dst_id] = operands else {

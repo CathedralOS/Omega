@@ -10708,3 +10708,331 @@ fn pack_zero_extended_32bit_lanes_skips_redundant_zext_and_stack() {
         );
     }
 }
+
+#[test]
+fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, OperationId, PlaceId, ScalarType};
+
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   constraint: RegisterConstraintKey,
+                   row: &RegisterInstructionConstraint,
+                   vregs: &[VirtualRegisterId]| {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands: super::make_operands(row, vregs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    };
+    let entry_vreg =
+        |id: u32, class: RegisterClassId, scalar_type: ScalarType, idx: usize| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class,
+            scalar_type,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: idx,
+                source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+    let scratch_vreg =
+        |id: u32, class: RegisterClassId, scalar_type: ScalarType, inst: u32, operand: u16| {
+            VirtualRegister {
+                id: VirtualRegisterId(id),
+                class,
+                scalar_type,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(inst),
+                    operand,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            }
+        };
+
+    // Positive AArch64 case:
+    // - Descending Load64(base, 16) + Load64(base, 8) -> Load64Pair(base, 8) with [base, dst_8, dst_16]
+    // - Store64(out, 8, v1) + pure WrappingSubtractI64(v2 = dst_16 - dst_8) + Store64(out, 16, v2)
+    //   -> WrappingSubtractI64 followed by Store64Pair(out, 8) with [out, v1, v2]
+    // - Interleaved 32-byte copy from external `src` into non-escaping `Local` slot `local_slot`:
+    //   PackedLoad128(src, 0); PackedStore128(local_ptr, 0); PackedLoad128(src, 16); PackedStore128(local_ptr, 16)
+    //   -> PackedLoad128Pair(src, 0) + PackedStore128Pair(local_ptr, 0)
+    // Negative cases:
+    // - Intervening aliasing external Store blocks Load64 pairing
+    // - Non-AArch64 target (linux_x64) is a complete no-op
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let vec_class = env
+            .constraint(keys.packed_load_128.unwrap())
+            .unwrap()
+            .operands[1]
+            .class;
+        let load64_key = keys.load64.unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let store_key = keys.store.unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let sub_row = env.constraint(keys.subtract_i64).unwrap();
+        let frame_key = keys.frame_address.unwrap();
+        let frame_row = env.constraint(frame_key).unwrap();
+        let load128_key = keys.packed_load_128.unwrap();
+        let load128_row = env.constraint(load128_key).unwrap();
+        let store128_key = keys.packed_store_128.unwrap();
+        let store128_row = env.constraint(store128_key).unwrap();
+        let ret_row = env.constraint(keys.return_unit).unwrap();
+
+        let local_slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place: PlaceId::new(1).unwrap(),
+        };
+        let local_frame = FrameStorageSlotId::Local(local_slot);
+
+        let mut func = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: vec![SelectedLocalStorageSlot {
+                    id: local_slot,
+                    byte_size: 32,
+                    alignment: 16,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                boundary_settlements: Vec::new(),
+                memory_accesses: Vec::new(),
+                virtual_registers: vec![
+                    entry_vreg(0, gpr_class, u64_ty, 0),        // 0: base_in
+                    entry_vreg(1, gpr_class, u64_ty, 1),        // 1: out_ext
+                    entry_vreg(2, gpr_class, u64_ty, 2),        // 2: src_vec
+                    entry_vreg(3, gpr_class, u64_ty, 3),        // 3: alias_ptr
+                    scratch_vreg(4, gpr_class, u64_ty, 0, 1),   // 4: dst_16
+                    scratch_vreg(5, gpr_class, u64_ty, 1, 1),   // 5: dst_8
+                    scratch_vreg(6, gpr_class, u64_ty, 3, 2),   // 6: diff = dst_16 - dst_8
+                    scratch_vreg(7, gpr_class, u64_ty, 5, 0),   // 7: local_slot_ptr
+                    scratch_vreg(8, vec_class, u128_ty, 6, 1),  // 8: q0
+                    scratch_vreg(9, vec_class, u128_ty, 8, 1),  // 9: q1
+                    scratch_vreg(10, gpr_class, u64_ty, 10, 1), // 10: blocked_a
+                    scratch_vreg(11, gpr_class, u64_ty, 12, 1), // 11: blocked_b
+                ],
+                structural_block_parameters: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    // Descending Load64 pair on base_in
+                    mk_inst(
+                        0,
+                        SelectedInstructionKind::Load64 { byte_offset: 16 },
+                        load64_key,
+                        load64_row,
+                        &[VirtualRegisterId(0), VirtualRegisterId(4)],
+                    ),
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::Load64 { byte_offset: 8 },
+                        load64_key,
+                        load64_row,
+                        &[VirtualRegisterId(0), VirtualRegisterId(5)],
+                    ),
+                    // Pure-ALU-separated Store64 pair on out_ext
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 8,
+                            byte_size: 8,
+                        },
+                        store_key,
+                        store_row,
+                        &[VirtualRegisterId(1), VirtualRegisterId(5)],
+                    ),
+                    mk_inst(
+                        3,
+                        SelectedInstructionKind::WrappingSubtractI64,
+                        keys.subtract_i64,
+                        sub_row,
+                        &[
+                            VirtualRegisterId(4),
+                            VirtualRegisterId(5),
+                            VirtualRegisterId(6),
+                        ],
+                    ),
+                    mk_inst(
+                        4,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 16,
+                            byte_size: 8,
+                        },
+                        store_key,
+                        store_row,
+                        &[VirtualRegisterId(1), VirtualRegisterId(6)],
+                    ),
+                    // Disjoint 32-byte copy: src_vec -> non-escaping Local slot
+                    mk_inst(
+                        5,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: local_frame,
+                            byte_offset: 0,
+                        },
+                        frame_key,
+                        frame_row,
+                        &[VirtualRegisterId(7)],
+                    ),
+                    mk_inst(
+                        6,
+                        SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                        load128_key,
+                        load128_row,
+                        &[VirtualRegisterId(2), VirtualRegisterId(8)],
+                    ),
+                    mk_inst(
+                        7,
+                        SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                        store128_key,
+                        store128_row,
+                        &[VirtualRegisterId(7), VirtualRegisterId(8)],
+                    ),
+                    mk_inst(
+                        8,
+                        SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
+                        load128_key,
+                        load128_row,
+                        &[VirtualRegisterId(2), VirtualRegisterId(9)],
+                    ),
+                    mk_inst(
+                        9,
+                        SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
+                        store128_key,
+                        store128_row,
+                        &[VirtualRegisterId(7), VirtualRegisterId(9)],
+                    ),
+                    // Negative: aliasing external store between two Load64s must block pairing
+                    mk_inst(
+                        10,
+                        SelectedInstructionKind::Load64 { byte_offset: 24 },
+                        load64_key,
+                        load64_row,
+                        &[VirtualRegisterId(0), VirtualRegisterId(10)],
+                    ),
+                    mk_inst(
+                        11,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 0,
+                            byte_size: 8,
+                        },
+                        store_key,
+                        store_row,
+                        &[VirtualRegisterId(3), VirtualRegisterId(10)],
+                    ),
+                    mk_inst(
+                        12,
+                        SelectedInstructionKind::Load64 { byte_offset: 32 },
+                        load64_key,
+                        load64_row,
+                        &[VirtualRegisterId(0), VirtualRegisterId(11)],
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        13,
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                        ret_row,
+                        &[],
+                    ),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]),
+        };
+
+        let changed = super::pair_memory::pair_aarch64_loads_and_stores(&mut func, &env, &keys);
+        if target.architecture == target::Architecture::Aarch64 {
+            assert!(changed);
+            let insts = &func.blocks[0].instructions;
+            // 1. Descending Load64(16) + Load64(8) -> Load64Pair(8) with [base_in, dst_8(5), dst_16(4)]
+            assert_eq!(
+                insts[0].kind,
+                SelectedInstructionKind::Load64Pair { byte_offset: 8 }
+            );
+            assert_eq!(
+                insts[0]
+                    .operands
+                    .iter()
+                    .map(|o| o.virtual_register)
+                    .collect::<Vec<_>>(),
+                vec![
+                    VirtualRegisterId(0),
+                    VirtualRegisterId(5),
+                    VirtualRegisterId(4)
+                ]
+            );
+            // 2. Pure sub stays before Store64Pair(out_ext, 8) with [out_ext, dst_8(5), diff(6)]
+            assert_eq!(insts[1].kind, SelectedInstructionKind::WrappingSubtractI64);
+            assert_eq!(
+                insts[2].kind,
+                SelectedInstructionKind::Store64Pair { byte_offset: 8 }
+            );
+            assert_eq!(
+                insts[2]
+                    .operands
+                    .iter()
+                    .map(|o| o.virtual_register)
+                    .collect::<Vec<_>>(),
+                vec![
+                    VirtualRegisterId(1),
+                    VirtualRegisterId(5),
+                    VirtualRegisterId(6)
+                ]
+            );
+            // 3. Disjoint 32-byte copy collapsed to FrameAddress + PackedLoad128Pair + PackedStore128Pair
+            assert!(matches!(
+                insts[3].kind,
+                SelectedInstructionKind::FrameAddress { .. }
+            ));
+            assert_eq!(
+                insts[4].kind,
+                SelectedInstructionKind::PackedLoad128Pair { byte_offset: 0 }
+            );
+            assert_eq!(
+                insts[5].kind,
+                SelectedInstructionKind::PackedStore128Pair { byte_offset: 0 }
+            );
+            // 4. Aliasing external store prevented pairing of Load64(24) and Load64(32)
+            assert_eq!(
+                insts[6].kind,
+                SelectedInstructionKind::Load64 { byte_offset: 24 }
+            );
+            assert_eq!(
+                insts[7].kind,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8
+                }
+            );
+            assert_eq!(
+                insts[8].kind,
+                SelectedInstructionKind::Load64 { byte_offset: 32 }
+            );
+            // All surviving virtual register origins remain valid after compaction.
+            prune_dead_metadata(&mut func);
+            renumber_function(&mut func);
+            selected_instructions::invariants::verify_selected_function_invariants(&func)
+                .expect("paired function must satisfy all selected-function invariants");
+        } else {
+            assert!(!changed);
+        }
+    }
+}

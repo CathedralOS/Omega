@@ -520,6 +520,8 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedStore128Indexed => {
                 return self.rows.packed_store32_indexed;
             }
+            MachineSemanticKind::PackedLoad128Pair => return self.rows.packed_load128_pair,
+            MachineSemanticKind::PackedStore128Pair => return self.rows.packed_store128_pair,
             MachineSemanticKind::PackedMaterializeZero => {
                 return self.rows.packed_materialize_zero;
             }
@@ -926,6 +928,8 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::AddMemI64 => return self.rows.add_mem_i64,
             MachineSemanticKind::Load64 => return self.rows.load64,
+            MachineSemanticKind::Load64Pair => return self.rows.load64_pair,
+            MachineSemanticKind::Store64Pair => return self.rows.store64_pair,
             MachineSemanticKind::LoadPacked3
             | MachineSemanticKind::LoadPacked5
             | MachineSemanticKind::LoadPacked6

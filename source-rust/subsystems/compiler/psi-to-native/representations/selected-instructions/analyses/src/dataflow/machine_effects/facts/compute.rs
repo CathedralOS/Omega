@@ -603,6 +603,8 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::ReturnUnit => MachineSemanticKind::ReturnUnit,
         SelectedInstructionKind::CallScalar { .. } => MachineSemanticKind::CallScalar,
         SelectedInstructionKind::Load64 { .. } => MachineSemanticKind::Load64,
+        SelectedInstructionKind::Load64Pair { .. } => MachineSemanticKind::Load64Pair,
+        SelectedInstructionKind::Store64Pair { .. } => MachineSemanticKind::Store64Pair,
         SelectedInstructionKind::LoadPacked { width, .. } => match width {
             selected_instructions::PackedByteWidth::Three => MachineSemanticKind::LoadPacked3,
             selected_instructions::PackedByteWidth::Five => MachineSemanticKind::LoadPacked5,
@@ -891,6 +893,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedStore128Indexed { .. } => {
             MachineSemanticKind::PackedStore128Indexed
+        }
+        SelectedInstructionKind::PackedLoad128Pair { .. } => {
+            MachineSemanticKind::PackedLoad128Pair
+        }
+        SelectedInstructionKind::PackedStore128Pair { .. } => {
+            MachineSemanticKind::PackedStore128Pair
         }
         SelectedInstructionKind::PackedMaterializeZero => {
             MachineSemanticKind::PackedMaterializeZero

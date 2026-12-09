@@ -229,6 +229,7 @@ impl SelectedInstructionKind {
             | Self::PackedStore32 { .. }
             | Self::PackedStore32Indexed
             | Self::PackedStore128Indexed { .. }
+            | Self::PackedStore128Pair { .. }
             | Self::PackedStore256 { .. }
             | Self::PackedInterleave3U8x16RegsToMem
             | Self::PackedInterleave4U8x16RegsToMem
@@ -237,6 +238,7 @@ impl SelectedInstructionKind {
             | Self::StorePacked { .. }
             | Self::Store { .. }
             | Self::StoreIndexed { .. }
+            | Self::Store64Pair { .. }
             | Self::Store64 { .. }
             | Self::Store8Frame { .. }
             | Self::Store16Frame { .. }
@@ -448,6 +450,7 @@ impl SelectedInstructionKind {
             | Self::PackedLoad32ZeroExtend { .. }
             | Self::PackedLoad32ZeroExtendIndexed
             | Self::PackedLoad128Indexed { .. }
+            | Self::PackedLoad128Pair { .. }
             | Self::PackedLoad256 { .. }
             | Self::PackedDeinterleave3U8x16MemToRegs
             | Self::PackedDeinterleave4U8x16MemToRegs
@@ -459,6 +462,7 @@ impl SelectedInstructionKind {
             | Self::Load64Indexed
             | Self::LoadIndexed { .. }
             | Self::Load64 { .. }
+            | Self::Load64Pair { .. }
             | Self::Load8 { .. }
             | Self::Load16 { .. }
             | Self::Load32 { .. }
@@ -807,7 +811,9 @@ impl SelectedInstructionKind {
             Self::Load16 { byte_offset } => Some((false, byte_offset, 2)),
             Self::Load32 { byte_offset } => Some((false, byte_offset, 4)),
             Self::Load64 { byte_offset } => Some((false, byte_offset, 8)),
+            Self::Load64Pair { byte_offset } => Some((false, byte_offset, 16)),
             Self::PackedLoad256 { byte_offset } => Some((false, byte_offset, 32)),
+            Self::PackedLoad128Pair { byte_offset } => Some((false, byte_offset, 32)),
             Self::PackedLoad128 { byte_offset } => Some((false, byte_offset, 16)),
             Self::PackedLoad64ZeroExtend { byte_offset } => Some((false, byte_offset, 8)),
             Self::PackedLoad32ZeroExtend { byte_offset } => Some((false, byte_offset, 4)),
@@ -815,7 +821,9 @@ impl SelectedInstructionKind {
                 byte_offset,
                 byte_size,
             } => Some((true, byte_offset, byte_size as usize)),
+            Self::Store64Pair { byte_offset } => Some((true, byte_offset, 16)),
             Self::PackedStore256 { byte_offset } => Some((true, byte_offset, 32)),
+            Self::PackedStore128Pair { byte_offset } => Some((true, byte_offset, 32)),
             Self::PackedStore128 { byte_offset } => Some((true, byte_offset, 16)),
             Self::PackedStore64 { byte_offset } => Some((true, byte_offset, 8)),
             Self::PackedStore32 { byte_offset } => Some((true, byte_offset, 4)),

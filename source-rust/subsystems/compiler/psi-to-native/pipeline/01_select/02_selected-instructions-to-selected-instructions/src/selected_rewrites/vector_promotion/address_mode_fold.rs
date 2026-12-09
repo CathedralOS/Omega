@@ -1,4 +1,5 @@
 use super::*;
+use selected_instructions::scratch::{StampMap, StampSet};
 
 /// Fold addressing arithmetic directly into target Load/Store addressing modes:
 /// 1. `FrameAddress(Local(slot), off1)` + `AddressOffset(off2)` -> `FrameAddress(Local(slot), off1 + off2)`
@@ -410,6 +411,125 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             }
         }
 
+        // On AArch64, track pointer vregs that should stay materialized for `ldp`/`stp`:
+        // - `aarch64_pair_mate_mask`: bitmask per base pointer of same-kind accesses at
+        //   offset `stride` (bit 0 = Load64@8, bit 1 = Store8@8, bit 2 = PackedLoad128@16,
+        //   bit 3 = PackedStore128@16), resolving `AddressOffset` chains so an offset-0
+        //   access is not folded into `[base, idx, lsl #s]` when its pair mate exists.
+        // - `keep_aarch64_outgoing_ptr`: `FrameAddress(Outgoing, _)` pointers that are
+        //   already live for a call; keeping 8/16-byte loads/stores on the base pointer
+        //   lets them pair into `ldp`/`stp` without extra `FrameAddress` instructions.
+        let mut aarch64_pair_mate_mask: StampMap<u8> = StampMap::new();
+        let mut keep_aarch64_outgoing_ptr = StampSet::new();
+        if is_aarch64 {
+            aarch64_pair_mate_mask.prepare_len(function.virtual_registers.len());
+            keep_aarch64_outgoing_ptr.prepare_len(function.virtual_registers.len());
+            for block in &function.blocks {
+                for inst in &block.instructions {
+                    let is_copy = inst.kind == SelectedInstructionKind::CopyI64
+                        && inst.operands.len() == 2
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[1].tied_to.is_none();
+                    if is_copy {
+                        continue;
+                    }
+                    if inst.operands.len() == 2 {
+                        let ptr = inst.operands[0].virtual_register;
+                        let (eff_base, eff_base_off) =
+                            global_addr_off.get(&ptr).copied().unwrap_or((ptr, 0));
+                        let mate_bit = match inst.kind {
+                            SelectedInstructionKind::Load64 { byte_offset }
+                                if eff_base_off.checked_add(byte_offset) == Some(8) =>
+                            {
+                                1u8 << 0
+                            }
+                            SelectedInstructionKind::Store {
+                                byte_offset,
+                                byte_size: 8,
+                            } if eff_base_off.checked_add(byte_offset) == Some(8) => 1u8 << 1,
+                            SelectedInstructionKind::PackedLoad128 { byte_offset }
+                                if eff_base_off.checked_add(byte_offset) == Some(16) =>
+                            {
+                                1u8 << 2
+                            }
+                            SelectedInstructionKind::PackedStore128 { byte_offset }
+                                if eff_base_off.checked_add(byte_offset) == Some(16) =>
+                            {
+                                1u8 << 3
+                            }
+                            _ => 0,
+                        };
+                        if mate_bit != 0 {
+                            *aarch64_pair_mate_mask.get_or_insert_with(eff_base.0, || 0) |=
+                                mate_bit;
+                        }
+                    }
+                    let is_outgoing_mem_or_offset = inst.operands.len() == 2
+                        && (inst.kind.pointer_access().is_some()
+                            || matches!(inst.kind, SelectedInstructionKind::AddressOffset { .. }));
+                    for (pos, op) in inst.operands.iter().enumerate() {
+                        if !op.access.reads() {
+                            continue;
+                        }
+                        if !(is_outgoing_mem_or_offset && pos == 0)
+                            && matches!(
+                                global_frame_addr.get(&op.virtual_register),
+                                Some((FrameStorageSlotId::Outgoing(_), _))
+                            )
+                        {
+                            keep_aarch64_outgoing_ptr.insert(op.virtual_register.0);
+                        }
+                    }
+                }
+                let term = terminator_instruction(&block.terminator);
+                for op in &term.operands {
+                    if matches!(
+                        global_frame_addr.get(&op.virtual_register),
+                        Some((FrameStorageSlotId::Outgoing(_), _))
+                    ) {
+                        keep_aarch64_outgoing_ptr.insert(op.virtual_register.0);
+                    }
+                }
+                for succ in terminator_successors(&block.terminator) {
+                    successor_registers(succ, |role, reg| {
+                        if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
+                            && matches!(
+                                global_frame_addr.get(&reg),
+                                Some((FrameStorageSlotId::Outgoing(_), _))
+                            )
+                        {
+                            keep_aarch64_outgoing_ptr.insert(reg.0);
+                        }
+                    });
+                }
+            }
+            for _ in 0..2 {
+                let mut prop_changed = false;
+                for &(src, dst) in &global_copies {
+                    let src_m = aarch64_pair_mate_mask.get(src.0).copied().unwrap_or(0);
+                    let dst_m = aarch64_pair_mate_mask.get(dst.0).copied().unwrap_or(0);
+                    let merged = src_m | dst_m;
+                    if merged != src_m {
+                        *aarch64_pair_mate_mask.get_or_insert_with(src.0, || 0) = merged;
+                        prop_changed = true;
+                    }
+                    if merged != dst_m {
+                        *aarch64_pair_mate_mask.get_or_insert_with(dst.0, || 0) = merged;
+                        prop_changed = true;
+                    }
+                    if keep_aarch64_outgoing_ptr.contains(dst.0)
+                        && keep_aarch64_outgoing_ptr.insert(src.0)
+                    {
+                        prop_changed = true;
+                    }
+                }
+                if !prop_changed {
+                    break;
+                }
+            }
+        }
+
         let offset_admitted = |combined: u32, scale: u32, allow_unscaled_255: bool| -> bool {
             match arch {
                 target::Architecture::Aarch64 => {
@@ -511,6 +631,9 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         if let Some(&(slot, off1)) = local_frame_addr
                             .get(&ptr)
                             .or_else(|| global_frame_addr.get(&ptr))
+                            && !(is_aarch64
+                                && matches!(slot, FrameStorageSlotId::Outgoing(_))
+                                && keep_aarch64_outgoing_ptr.contains(ptr.0))
                             && let Some(sum) = off1.checked_add(off2)
                             && match slot {
                                 FrameStorageSlotId::Local(local) => local_slot_info
@@ -686,6 +809,9 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                     };
                                     within_size && (!is_x86_64 || sum <= i32::MAX as u32)
                                 };
+                                let preserve_outgoing_for_pair = is_aarch64
+                                    && matches!(slot, FrameStorageSlotId::Outgoing(_))
+                                    && keep_aarch64_outgoing_ptr.contains(ptr.0);
                                 let rewritten_frame = match inst.kind {
                                     SelectedInstructionKind::Load8 { byte_offset } => {
                                         off1.checked_add(byte_offset).and_then(|sum| {
@@ -738,7 +864,9 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                                 .flatten()
                                         })
                                     }
-                                    SelectedInstructionKind::Load64 { byte_offset } => {
+                                    SelectedInstructionKind::Load64 { byte_offset }
+                                        if !preserve_outgoing_for_pair =>
+                                    {
                                         off1.checked_add(byte_offset).and_then(|sum| {
                                             in_frame_range(sum, 8)
                                                 .then(|| {
@@ -796,10 +924,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                                         k,
                                                     )
                                                 }),
-                                                8 if (is_x86_64 && slot_align <= 16)
-                                                    || (is_aarch64
-                                                        && slot_align >= 8
-                                                        && sum.is_multiple_of(8)) =>
+                                                8 if !preserve_outgoing_for_pair
+                                                    && ((is_x86_64 && slot_align <= 16)
+                                                        || (is_aarch64
+                                                            && slot_align >= 8
+                                                            && sum.is_multiple_of(8))) =>
                                                 {
                                                     keys.store64.map(|k| {
                                                         (
@@ -815,7 +944,9 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                             }
                                         })
                                     }
-                                    SelectedInstructionKind::PackedLoad128 { byte_offset } => {
+                                    SelectedInstructionKind::PackedLoad128 { byte_offset }
+                                        if !preserve_outgoing_for_pair =>
+                                    {
                                         off1.checked_add(byte_offset).and_then(|sum| {
                                             in_frame_range(sum, 16)
                                                 .then(|| {
@@ -833,7 +964,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                         })
                                     }
                                     SelectedInstructionKind::PackedStore128 { byte_offset }
-                                        if allow_store =>
+                                        if allow_store && !preserve_outgoing_for_pair =>
                                     {
                                         off1.checked_add(byte_offset).and_then(|sum| {
                                             in_frame_range(sum, 16)
@@ -1025,7 +1156,23 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             }
                             _ => None,
                         };
-                        if let Some((mem_kind, raw_offset)) = mem_spec {
+                        let has_aarch64_pair_mate = is_aarch64
+                            && mem_spec.is_some_and(|(kind, off)| {
+                                off == 0 && {
+                                    let mask =
+                                        aarch64_pair_mate_mask.get(ptr.0).copied().unwrap_or(0);
+                                    match kind {
+                                        IndexedMemKind::ScalarLoad(8) => (mask & (1 << 0)) != 0,
+                                        IndexedMemKind::ScalarStore(8) => (mask & (1 << 1)) != 0,
+                                        IndexedMemKind::PackedLoad128 => (mask & (1 << 2)) != 0,
+                                        IndexedMemKind::PackedStore128 => (mask & (1 << 3)) != 0,
+                                        _ => false,
+                                    }
+                                }
+                            });
+                        if let Some((mem_kind, raw_offset)) = mem_spec
+                            && !has_aarch64_pair_mate
+                        {
                             let shift_admitted = |s: u8| -> bool {
                                 if is_x86_64 {
                                     s <= 3
