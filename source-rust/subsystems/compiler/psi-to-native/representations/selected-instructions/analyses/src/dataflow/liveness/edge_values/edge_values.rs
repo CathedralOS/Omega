@@ -120,6 +120,16 @@ pub(crate) fn has_edge_use(function: &SelectedFunction, register: VirtualRegiste
             } => vec![when_zero, when_nonzero],
             selected_instructions::conditional_branch_less_pair_pattern!(when_less,when_not_less, ..) => vec![when_less, when_not_less],
             selected_instructions::conditional_branch_greater_or_equal_pair_pattern!(when_not_less,when_less, ..) => vec![when_not_less, when_less],
+            SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                when_less_or_equal,
+                when_greater,
+                ..
+            } => vec![when_less_or_equal, when_greater],
+            SelectedTerminator::ConditionalBranchU64GreaterThan {
+                when_greater,
+                when_less_or_equal,
+                ..
+            } => vec![when_greater, when_less_or_equal],
             selected_instructions::terminator_no_successor_pattern!(..) => {
                 Vec::new()
             }

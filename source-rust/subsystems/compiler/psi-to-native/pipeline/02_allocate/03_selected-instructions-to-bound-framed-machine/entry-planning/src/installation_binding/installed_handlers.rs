@@ -238,6 +238,8 @@ fn plan_fault_exclusion(
                             | Kind::ConditionalBranchI64LessThan
                             | Kind::ConditionalBranchU64GreaterOrEqual
                             | Kind::ConditionalBranchI64GreaterOrEqual
+                            | Kind::ConditionalBranchU64LessOrEqual
+                            | Kind::ConditionalBranchU64GreaterThan
                     );
                     if !relative
                         && installation_admission::selected::fault_origins::classify(&source.kind)

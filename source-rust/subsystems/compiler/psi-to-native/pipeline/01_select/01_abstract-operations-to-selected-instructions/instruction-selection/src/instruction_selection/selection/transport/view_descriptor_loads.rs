@@ -1866,6 +1866,8 @@ fn terminator_is_pure_transfer(terminator: &selected_instructions::SelectedTermi
             | selected_instructions::SelectedTerminator::ConditionalBranchI64LessThan { .. }
             | selected_instructions::SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
             | selected_instructions::SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
     )
 }
 
@@ -1885,6 +1887,8 @@ fn terminator_accepts_merged_provenance(
             | selected_instructions::SelectedTerminator::ConditionalBranchI64LessThan { .. }
             | selected_instructions::SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
             | selected_instructions::SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
     ) && !terminator_successors(terminator).iter().any(|edge| {
         matches!(
             edge.role,

@@ -334,6 +334,16 @@ pub enum SelectedTerminator {
         when_not_less: SelectedSuccessor,
         when_less: SelectedSuccessor,
     },
+    ConditionalBranchU64LessOrEqual {
+        instruction: SelectedInstruction,
+        when_less_or_equal: SelectedSuccessor,
+        when_greater: SelectedSuccessor,
+    },
+    ConditionalBranchU64GreaterThan {
+        instruction: SelectedInstruction,
+        when_greater: SelectedSuccessor,
+        when_less_or_equal: SelectedSuccessor,
+    },
     Return {
         instruction: SelectedInstruction,
         psi_return_edge: EdgeId,
@@ -441,6 +451,8 @@ macro_rules! terminator_instruction_match {
             | SelectedTerminator::ConditionalBranchI64LessThan { instruction, .. }
             | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { instruction, .. }
             | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { instruction, .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { instruction, .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { instruction, .. }
             | SelectedTerminator::Jump { instruction, .. }
             | SelectedTerminator::Return { instruction, .. }
             | SelectedTerminator::TailCall { instruction, .. }
@@ -506,6 +518,16 @@ macro_rules! terminator_successors_match {
                 when_less,
                 ..
             } => vec![when_not_less, when_less],
+            SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                when_less_or_equal,
+                when_greater,
+                ..
+            } => vec![when_less_or_equal, when_greater],
+            SelectedTerminator::ConditionalBranchU64GreaterThan {
+                when_greater,
+                when_less_or_equal,
+                ..
+            } => vec![when_greater, when_less_or_equal],
             SelectedTerminator::EliminateEmpty { .. }
             | SelectedTerminator::InvokeNoNormal { .. }
             | SelectedTerminator::OperationInvokeNoNormal { .. }

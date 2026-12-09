@@ -1393,6 +1393,8 @@ fn decompose_cmp_branch(term: &SelectedTerminator) -> Option<CmpBranchView<'_>> 
         | SelectedTerminator::Jump { .. }
         | SelectedTerminator::ConditionalBranch { .. }
         | SelectedTerminator::ConditionalBranchZero { .. }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
         | SelectedTerminator::Return { .. }
         | SelectedTerminator::TailCall { .. } => None,
     }
@@ -1462,6 +1464,12 @@ fn conditional_fallthrough_block(term: &SelectedTerminator) -> Option<SelectedBl
         | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { when_less, .. } => {
             Some(when_less.block)
         }
+        SelectedTerminator::ConditionalBranchU64LessOrEqual { when_greater, .. } => {
+            Some(when_greater.block)
+        }
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            when_less_or_equal, ..
+        } => Some(when_less_or_equal.block),
         SelectedTerminator::EliminateEmpty { .. }
         | SelectedTerminator::InvokeNoNormal { .. }
         | SelectedTerminator::OperationInvokeNoNormal { .. }

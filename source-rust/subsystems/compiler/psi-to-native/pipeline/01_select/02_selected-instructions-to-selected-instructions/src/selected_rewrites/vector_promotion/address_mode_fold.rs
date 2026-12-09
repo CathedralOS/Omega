@@ -2350,6 +2350,8 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                                             | SelectedInstructionKind::ConditionalBranchNonZero
                                             | SelectedInstructionKind::ConditionalBranchU64LessThan
                                             | SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
+                                            | SelectedInstructionKind::ConditionalBranchU64LessOrEqual
+                                            | SelectedInstructionKind::ConditionalBranchU64GreaterThan
                                     );
                                 }
                             }

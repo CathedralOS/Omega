@@ -234,7 +234,9 @@ fn declaration(
         Semantic::ConditionalBranchU64LessThan
         | Semantic::ConditionalBranchI64LessThan
         | Semantic::ConditionalBranchU64GreaterOrEqual
-        | Semantic::ConditionalBranchI64GreaterOrEqual => {
+        | Semantic::ConditionalBranchI64GreaterOrEqual
+        | Semantic::ConditionalBranchU64LessOrEqual
+        | Semantic::ConditionalBranchU64GreaterThan => {
             vec![always(Size::ExactBytes(6))?]
         }
         Semantic::WrappingShiftLeftI64
@@ -284,6 +286,8 @@ fn declaration(
                 | Semantic::ConditionalBranchI64LessThan
                 | Semantic::ConditionalBranchU64GreaterOrEqual
                 | Semantic::ConditionalBranchI64GreaterOrEqual
+                | Semantic::ConditionalBranchU64LessOrEqual
+                | Semantic::ConditionalBranchU64GreaterThan
                 | Semantic::ReturnScalar
                 | Semantic::ReturnAggregate
                 | Semantic::Jump
@@ -814,7 +818,9 @@ fn encoded_effects(
         | Semantic::ConditionalBranchU64LessThan
         | Semantic::ConditionalBranchI64LessThan
         | Semantic::ConditionalBranchU64GreaterOrEqual
-        | Semantic::ConditionalBranchI64GreaterOrEqual => {
+        | Semantic::ConditionalBranchI64GreaterOrEqual
+        | Semantic::ConditionalBranchU64LessOrEqual
+        | Semantic::ConditionalBranchU64GreaterThan => {
             let mut effects = plain(vec![], vec![]);
             effects.implicit_unit_uses = if semantic == Semantic::Jump {
                 units("rip")
@@ -1210,7 +1216,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::ConditionalBranchU64LessThan
         | Semantic::ConditionalBranchI64LessThan
         | Semantic::ConditionalBranchU64GreaterOrEqual
-        | Semantic::ConditionalBranchI64GreaterOrEqual => crate::encoder_resolved(2, Some(6)),
+        | Semantic::ConditionalBranchI64GreaterOrEqual
+        | Semantic::ConditionalBranchU64LessOrEqual
+        | Semantic::ConditionalBranchU64GreaterThan => crate::encoder_resolved(2, Some(6)),
         Semantic::ReturnScalar | Semantic::ReturnAggregate | Semantic::ReturnUnit => {
             Size::ExactBytes(1)
         }

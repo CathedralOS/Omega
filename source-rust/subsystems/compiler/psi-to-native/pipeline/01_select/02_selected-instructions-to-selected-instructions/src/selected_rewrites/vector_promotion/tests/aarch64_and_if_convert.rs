@@ -8851,6 +8851,12 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                 | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { when_less, .. } => {
                     Some(when_less.block)
                 }
+                SelectedTerminator::ConditionalBranchU64LessOrEqual { when_greater, .. } => {
+                    Some(when_greater.block)
+                }
+                SelectedTerminator::ConditionalBranchU64GreaterThan {
+                    when_less_or_equal, ..
+                } => Some(when_less_or_equal.block),
                 SelectedTerminator::EliminateEmpty { .. }
                 | SelectedTerminator::InvokeNoNormal { .. }
                 | SelectedTerminator::OperationInvokeNoNormal { .. }

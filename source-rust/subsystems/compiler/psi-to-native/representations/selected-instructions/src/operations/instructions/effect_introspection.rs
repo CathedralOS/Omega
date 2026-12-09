@@ -850,7 +850,9 @@ impl SelectedInstructionKind {
             | Self::ConditionalBranchU64LessThan
             | Self::ConditionalBranchI64LessThan
             | Self::ConditionalBranchU64GreaterOrEqual
-            | Self::ConditionalBranchI64GreaterOrEqual => InstructionEffect {
+            | Self::ConditionalBranchI64GreaterOrEqual
+            | Self::ConditionalBranchU64LessOrEqual
+            | Self::ConditionalBranchU64GreaterThan => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
                 touches_flags: true,
@@ -1528,6 +1530,8 @@ impl SelectedInstructionKind {
             | Self::ConditionalBranchI64LessThan
             | Self::ConditionalBranchU64GreaterOrEqual
             | Self::ConditionalBranchI64GreaterOrEqual
+            | Self::ConditionalBranchU64LessOrEqual
+            | Self::ConditionalBranchU64GreaterThan
             | Self::Jump
             | Self::ReturnScalar
             | Self::ReturnAggregate { .. }
@@ -1666,6 +1670,8 @@ mod tests {
             SelectedInstructionKind::ConditionalBranchI64LessThan,
             SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
             SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual,
+            SelectedInstructionKind::ConditionalBranchU64LessOrEqual,
+            SelectedInstructionKind::ConditionalBranchU64GreaterThan,
         ];
         for kind in terminators {
             assert!(

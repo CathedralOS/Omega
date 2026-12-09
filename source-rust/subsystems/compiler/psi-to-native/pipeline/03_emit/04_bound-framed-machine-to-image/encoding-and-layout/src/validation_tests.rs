@@ -343,6 +343,16 @@ mod tests {
                             physical, key, 0,
                         )
                     }
+                    MachineAlternativeFamily::ConditionalBranchU64LessOrEqual => {
+                        isa_x86_64::encode_x86_64_selected_u64_less_or_equal_branch_form(
+                            physical, key, 0,
+                        )
+                    }
+                    MachineAlternativeFamily::ConditionalBranchU64GreaterThan => {
+                        isa_x86_64::encode_x86_64_selected_u64_greater_than_branch_form(
+                            physical, key, 0,
+                        )
+                    }
                     _ => panic!("fixture requires a conditional branch"),
                 };
                 let short = MachineAlternativeKey {
@@ -426,6 +436,8 @@ mod tests {
                 | SelectedTerminator::ConditionalBranchZero { .. }
                 | selected_instructions::conditional_branch_less_pair_pattern!(..)
                 | selected_instructions::conditional_branch_greater_or_equal_pair_pattern!(..)
+                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
                 | SelectedTerminator::Jump { .. } => deferred_row(terminator, alternatives),
                 _ => encoded_row(terminator, footprint, encoded),
             });
@@ -521,6 +533,8 @@ mod tests {
             ResolvedConditionalBranchPredicate::I64LessThanV1,
             ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1,
             ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1,
+            ResolvedConditionalBranchPredicate::U64LessOrEqualV1,
+            ResolvedConditionalBranchPredicate::U64GreaterThanV1,
         ] {
             let (kind, family) = match predicate {
                 ResolvedConditionalBranchPredicate::NonZeroV1 => (
@@ -546,6 +560,14 @@ mod tests {
                 ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => (
                     SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual,
                     MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual,
+                ),
+                ResolvedConditionalBranchPredicate::U64LessOrEqualV1 => (
+                    SelectedInstructionKind::ConditionalBranchU64LessOrEqual,
+                    MachineAlternativeFamily::ConditionalBranchU64LessOrEqual,
+                ),
+                ResolvedConditionalBranchPredicate::U64GreaterThanV1 => (
+                    SelectedInstructionKind::ConditionalBranchU64GreaterThan,
+                    MachineAlternativeFamily::ConditionalBranchU64GreaterThan,
                 ),
                 ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
                 | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
@@ -596,6 +618,20 @@ mod tests {
                         when_less: successor(1),
                     }
                 }
+                ResolvedConditionalBranchPredicate::U64LessOrEqualV1 => {
+                    SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                        instruction: instruction.clone(),
+                        when_less_or_equal: successor(2),
+                        when_greater: successor(1),
+                    }
+                }
+                ResolvedConditionalBranchPredicate::U64GreaterThanV1 => {
+                    SelectedTerminator::ConditionalBranchU64GreaterThan {
+                        instruction: instruction.clone(),
+                        when_greater: successor(2),
+                        when_less_or_equal: successor(1),
+                    }
+                }
                 ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
                 | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
                     unreachable!("AArch64-only branch predicate")
@@ -638,6 +674,16 @@ mod tests {
                         physical, near_key, 1,
                     )
                 }
+                ResolvedConditionalBranchPredicate::U64LessOrEqualV1 => {
+                    isa_x86_64::encode_x86_64_selected_u64_less_or_equal_branch_form(
+                        physical, near_key, 1,
+                    )
+                }
+                ResolvedConditionalBranchPredicate::U64GreaterThanV1 => {
+                    isa_x86_64::encode_x86_64_selected_u64_greater_than_branch_form(
+                        physical, near_key, 1,
+                    )
+                }
                 ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
                 | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
                     unreachable!("AArch64-only branch predicate")
@@ -672,6 +718,16 @@ mod tests {
                 }
                 ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => {
                     isa_x86_64::encode_x86_64_selected_i64_greater_or_equal_branch_form(
+                        physical, short_key, 1,
+                    )
+                }
+                ResolvedConditionalBranchPredicate::U64LessOrEqualV1 => {
+                    isa_x86_64::encode_x86_64_selected_u64_less_or_equal_branch_form(
+                        physical, short_key, 1,
+                    )
+                }
+                ResolvedConditionalBranchPredicate::U64GreaterThanV1 => {
+                    isa_x86_64::encode_x86_64_selected_u64_greater_than_branch_form(
                         physical, short_key, 1,
                     )
                 }

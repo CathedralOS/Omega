@@ -836,7 +836,9 @@ pub(super) fn validate_encoded_effects(
         | MachineSemanticKind::ConditionalBranchU64LessThan
         | MachineSemanticKind::ConditionalBranchI64LessThan
         | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
-        | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual => {
+        | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual
+        | MachineSemanticKind::ConditionalBranchU64LessOrEqual
+        | MachineSemanticKind::ConditionalBranchU64GreaterThan => {
             encoded.control == MachineEncodedControlEffect::ConditionalRelativeBranchV1
         }
         MachineSemanticKind::Jump => {

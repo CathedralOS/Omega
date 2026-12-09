@@ -488,6 +488,8 @@ pub(super) fn fuse_compare_zero_branches(
             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
             | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
             | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
             | SelectedTerminator::Return { .. }
             | SelectedTerminator::TailCall { .. } => continue,
         };
@@ -1609,6 +1611,16 @@ pub(crate) fn fold_constant_branches(
                 {
                     last_const_cmp.map(|(idx, l, r)| ((l as i64) >= (r as i64), Some(idx)))
                 }
+                SelectedTerminator::ConditionalBranchU64LessOrEqual { instruction, .. }
+                    if instruction.operands.is_empty() =>
+                {
+                    last_const_cmp.map(|(idx, l, r)| (l <= r, Some(idx)))
+                }
+                SelectedTerminator::ConditionalBranchU64GreaterThan { instruction, .. }
+                    if instruction.operands.is_empty() =>
+                {
+                    last_const_cmp.map(|(idx, l, r)| (l > r, Some(idx)))
+                }
                 SelectedTerminator::EliminateEmpty { .. }
                 | SelectedTerminator::InvokeNoNormal { .. }
                 | SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -1623,6 +1635,8 @@ pub(crate) fn fold_constant_branches(
                 | SelectedTerminator::ConditionalBranchI64LessThan { .. }
                 | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
                 | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
                 | SelectedTerminator::Return { .. }
                 | SelectedTerminator::TailCall { .. } => None,
             };
@@ -1674,6 +1688,40 @@ pub(crate) fn fold_constant_branches(
                         instruction,
                         if take_first { when_not_less } else { when_less },
                         if take_first { when_less } else { when_not_less },
+                    )),
+                    SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                        instruction,
+                        when_less_or_equal,
+                        when_greater,
+                    } => Some((
+                        instruction,
+                        if take_first {
+                            when_less_or_equal
+                        } else {
+                            when_greater
+                        },
+                        if take_first {
+                            when_greater
+                        } else {
+                            when_less_or_equal
+                        },
+                    )),
+                    SelectedTerminator::ConditionalBranchU64GreaterThan {
+                        instruction,
+                        when_greater,
+                        when_less_or_equal,
+                    } => Some((
+                        instruction,
+                        if take_first {
+                            when_greater
+                        } else {
+                            when_less_or_equal
+                        },
+                        if take_first {
+                            when_less_or_equal
+                        } else {
+                            when_greater
+                        },
                     )),
                     SelectedTerminator::EliminateEmpty { .. }
                     | SelectedTerminator::InvokeNoNormal { .. }

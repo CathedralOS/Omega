@@ -168,6 +168,8 @@ impl SelectI64Condition {
             SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual => {
                 Some(Self::I64GreaterOrEqual)
             }
+            SelectedInstructionKind::ConditionalBranchU64LessOrEqual => Some(Self::U64LessOrEqual),
+            SelectedInstructionKind::ConditionalBranchU64GreaterThan => Some(Self::U64GreaterThan),
             _ => None,
         }
     }
@@ -1152,6 +1154,8 @@ pub enum SelectedInstructionKind {
     ConditionalBranchI64LessThan,
     ConditionalBranchU64GreaterOrEqual,
     ConditionalBranchI64GreaterOrEqual,
+    ConditionalBranchU64LessOrEqual,
+    ConditionalBranchU64GreaterThan,
     Jump,
     ReturnScalar,
     ReturnAggregate {
@@ -1264,6 +1268,8 @@ macro_rules! layout_dependent_selected_transfers {
             | $crate::SelectedInstructionKind::ConditionalBranchI64LessThan
             | $crate::SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
             | $crate::SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
+            | $crate::SelectedInstructionKind::ConditionalBranchU64LessOrEqual
+            | $crate::SelectedInstructionKind::ConditionalBranchU64GreaterThan
             | $crate::SelectedInstructionKind::Jump
     };
 }

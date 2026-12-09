@@ -124,6 +124,24 @@ pub fn prepare_block_control(block: &selected_instructions::SelectedBlock) -> En
             when_not_less: successor(when_not_less),
             when_less: successor(when_less),
         },
+        Term::ConditionalBranchU64LessOrEqual {
+            when_less_or_equal,
+            when_greater,
+            ..
+        } => EncodedLayoutTerminator::ConditionalBranchU64LessOrEqual {
+            instruction,
+            when_less_or_equal: successor(when_less_or_equal),
+            when_greater: successor(when_greater),
+        },
+        Term::ConditionalBranchU64GreaterThan {
+            when_greater,
+            when_less_or_equal,
+            ..
+        } => EncodedLayoutTerminator::ConditionalBranchU64GreaterThan {
+            instruction,
+            when_greater: successor(when_greater),
+            when_less_or_equal: successor(when_less_or_equal),
+        },
         _ => EncodedLayoutTerminator::Stop { instruction },
     };
     EncodedLayoutBlock {
@@ -145,6 +163,8 @@ pub fn prepare_row_control(row: &selected_instructions::SelectedInstruction) -> 
         Kind::ConditionalBranchI64LessThan => Op::ConditionalBranchI64LessThan,
         Kind::ConditionalBranchU64GreaterOrEqual => Op::ConditionalBranchU64GreaterOrEqual,
         Kind::ConditionalBranchI64GreaterOrEqual => Op::ConditionalBranchI64GreaterOrEqual,
+        Kind::ConditionalBranchU64LessOrEqual => Op::ConditionalBranchU64LessOrEqual,
+        Kind::ConditionalBranchU64GreaterThan => Op::ConditionalBranchU64GreaterThan,
         selected_instructions::selected_call_pattern!(..) => Op::Call {
             callee: row.kind.machine_callee(),
         },

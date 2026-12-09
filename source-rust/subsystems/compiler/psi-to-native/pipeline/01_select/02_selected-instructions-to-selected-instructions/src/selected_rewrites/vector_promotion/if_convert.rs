@@ -743,6 +743,28 @@ fn extract_conditional_branch(
             when_less,
             None,
         )),
+        SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            instruction,
+            when_less_or_equal,
+            when_greater,
+        } => Some((
+            instruction,
+            SelectI64Condition::U64LessOrEqual,
+            when_less_or_equal,
+            when_greater,
+            None,
+        )),
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            instruction,
+            when_greater,
+            when_less_or_equal,
+        } => Some((
+            instruction,
+            SelectI64Condition::U64GreaterThan,
+            when_greater,
+            when_less_or_equal,
+            None,
+        )),
         SelectedTerminator::ConditionalBranch { .. }
         | SelectedTerminator::ConditionalBranchZero { .. }
         | SelectedTerminator::Jump { .. }
@@ -923,6 +945,16 @@ fn replace_vreg_uses(
                 instruction,
                 when_not_less: s1,
                 when_less: s2,
+            }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                instruction,
+                when_less_or_equal: s1,
+                when_greater: s2,
+            }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan {
+                instruction,
+                when_greater: s1,
+                when_less_or_equal: s2,
             } => {
                 for op in &mut instruction.operands {
                     if !matches!(op.access, RegisterOperandAccess::Def) {

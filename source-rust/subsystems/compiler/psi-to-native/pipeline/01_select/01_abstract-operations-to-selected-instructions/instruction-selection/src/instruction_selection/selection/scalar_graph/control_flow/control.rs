@@ -517,6 +517,13 @@ pub(crate) fn build(
                         .as_ref()
                         .is_some_and(|result| result.value == base)
                 });
+            #[derive(Clone, Copy, PartialEq, Eq)]
+            enum BranchPredicate {
+                Equal,
+                LessThan,
+                LessOrEqual,
+                U64LessOrEqual,
+            }
             let (predicate, operand_type) = if let Some(row) = comparison
                 && let LegalizedScalarInstructionKind::Compare {
                     predicate,
@@ -525,7 +532,12 @@ pub(crate) fn build(
                 } = row.kind
             {
                 inverted ^= std::mem::take(&mut builder.branch_compare_inverted);
-                (predicate, operand_type)
+                let branch_predicate = match predicate {
+                    Comparison::Equal => BranchPredicate::Equal,
+                    Comparison::LessThan => BranchPredicate::LessThan,
+                    Comparison::LessOrEqual => BranchPredicate::LessOrEqual,
+                };
+                (branch_predicate, operand_type)
             } else if let Some(row) = comparison
                 && let Some((_, cmp)) = super::super::ieee_float_arithmetic::fusable_branch_compare(
                     row,
@@ -533,41 +545,66 @@ pub(crate) fn build(
                 )
             {
                 builder.branch_compare_inverted = false;
-                match cmp {
-                    semantic_vocabulary::IeeeFloatComparisonOperation::Equal => (
-                        Comparison::Equal,
+                let u64_type = semantic_vocabulary::ClosedScalarType::Integer(
+                    semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
+                        .map_err(|_| invalid())?,
+                );
+                match (environment.target().architecture, cmp) {
+                    (
+                        target::Architecture::Aarch64,
+                        semantic_vocabulary::IeeeFloatComparisonOperation::Equal,
+                    ) => (
+                        BranchPredicate::Equal,
                         semantic_vocabulary::ClosedScalarType::Boolean,
                     ),
-                    semantic_vocabulary::IeeeFloatComparisonOperation::NotEqual => {
+                    (
+                        target::Architecture::Aarch64,
+                        semantic_vocabulary::IeeeFloatComparisonOperation::NotEqual,
+                    ) => {
                         inverted = !inverted;
                         (
-                            Comparison::Equal,
+                            BranchPredicate::Equal,
                             semantic_vocabulary::ClosedScalarType::Boolean,
                         )
                     }
-                    semantic_vocabulary::IeeeFloatComparisonOperation::Less
-                    | semantic_vocabulary::IeeeFloatComparisonOperation::Greater => (
-                        Comparison::LessThan,
-                        semantic_vocabulary::ClosedScalarType::Boolean,
-                    ),
-                    semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual
-                    | semantic_vocabulary::IeeeFloatComparisonOperation::GreaterOrEqual
-                        if environment.target().architecture == target::Architecture::X86_64 =>
-                    {
+                    (
+                        target::Architecture::Aarch64,
+                        semantic_vocabulary::IeeeFloatComparisonOperation::Less
+                        | semantic_vocabulary::IeeeFloatComparisonOperation::Greater,
+                    ) => (BranchPredicate::LessThan, u64_type),
+                    (
+                        target::Architecture::Aarch64,
+                        semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual
+                        | semantic_vocabulary::IeeeFloatComparisonOperation::GreaterOrEqual,
+                    ) => {
+                        // On AArch64 `fcmp` sets C=0 || Z=1 iff ordered and lhs <= rhs
+                        // (with GreaterOrEqual emitted as swapped `rhs, lhs`). `b.ls`
+                        // (`U64LessOrEqual`) is taken for true and `b.hi` (`U64GreaterThan`)
+                        // for false/NaN.
+                        (BranchPredicate::U64LessOrEqual, u64_type)
+                    }
+                    (
+                        target::Architecture::X86_64,
+                        semantic_vocabulary::IeeeFloatComparisonOperation::Less
+                        | semantic_vocabulary::IeeeFloatComparisonOperation::Greater,
+                    ) => {
+                        // On x86-64 `vucomisd`/`vucomiss` sets CF=0 && ZF=0 iff ordered and
+                        // lhs > rhs (with Less emitted as swapped `rhs, lhs`). Inverted
+                        // `U64LessOrEqual` emits `ja` (`U64GreaterThan`) for true and `jbe`
+                        // (`U64LessOrEqual`) for false/NaN.
+                        inverted = !inverted;
+                        (BranchPredicate::U64LessOrEqual, u64_type)
+                    }
+                    (
+                        target::Architecture::X86_64,
+                        semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual
+                        | semantic_vocabulary::IeeeFloatComparisonOperation::GreaterOrEqual,
+                    ) => {
                         // On x86-64 `vucomisd`/`vucomiss` sets CF=0 iff ordered and lhs >= rhs
                         // (with LessOrEqual emitted as swapped `rhs, lhs`). Inverted `U64 <`
                         // emits `jae` (CF=0) for true and `jb` (CF=1) for false/NaN.
                         inverted = !inverted;
-                        (
-                            Comparison::LessThan,
-                            semantic_vocabulary::ClosedScalarType::Integer(
-                                semantic_vocabulary::ClosedIntegerType::new(
-                                    IntegerSign::Unsigned,
-                                    64,
-                                )
-                                .map_err(|_| invalid())?,
-                            ),
-                        )
+                        (BranchPredicate::LessThan, u64_type)
                     }
                     _ => return Err(invalid()),
                 }
@@ -588,11 +625,11 @@ pub(crate) fn build(
                     }
                     match last.kind {
                         SelectedInstructionKind::MaterializeBooleanEqual => Some((
-                            Comparison::Equal,
+                            BranchPredicate::Equal,
                             semantic_vocabulary::ClosedScalarType::Boolean,
                         )),
                         SelectedInstructionKind::MaterializeBooleanU64LessThan => Some((
-                            Comparison::LessThan,
+                            BranchPredicate::LessThan,
                             semantic_vocabulary::ClosedScalarType::Integer(
                                 semantic_vocabulary::ClosedIntegerType::new(
                                     IntegerSign::Unsigned,
@@ -602,10 +639,20 @@ pub(crate) fn build(
                             ),
                         )),
                         SelectedInstructionKind::MaterializeBooleanI64LessThan => Some((
-                            Comparison::LessThan,
+                            BranchPredicate::LessThan,
                             semantic_vocabulary::ClosedScalarType::Integer(
                                 semantic_vocabulary::ClosedIntegerType::new(
                                     IntegerSign::Signed,
+                                    64,
+                                )
+                                .ok()?,
+                            ),
+                        )),
+                        SelectedInstructionKind::MaterializeBooleanU64LessOrEqual => Some((
+                            BranchPredicate::U64LessOrEqual,
+                            semantic_vocabulary::ClosedScalarType::Integer(
+                                semantic_vocabulary::ClosedIntegerType::new(
+                                    IntegerSign::Unsigned,
                                     64,
                                 )
                                 .ok()?,
@@ -625,7 +672,7 @@ pub(crate) fn build(
                     )?;
                     inverted = !inverted;
                     (
-                        Comparison::Equal,
+                        BranchPredicate::Equal,
                         semantic_vocabulary::ClosedScalarType::Boolean,
                     )
                 }
@@ -672,21 +719,35 @@ pub(crate) fn build(
             let signed = matches!(operand_type, semantic_vocabulary::ClosedScalarType::Integer(integer) if integer.sign() == IntegerSign::Signed);
             // Keep `orig_true` as the taken branch and `orig_false` as the fallthrough
             // so guard clauses and short-circuit `||` chains keep the continuation inline.
-            let prefer_branch_on_zero = predicate == Comparison::Equal && !inverted;
-            let prefer_greater_or_equal = (predicate == Comparison::LessOrEqual) ^ inverted;
+            let prefer_branch_on_zero = predicate == BranchPredicate::Equal && !inverted;
+            let prefer_greater_or_equal = (predicate == BranchPredicate::LessOrEqual) ^ inverted;
             let kind = match predicate {
-                Comparison::Equal if prefer_branch_on_zero => {
+                BranchPredicate::Equal if prefer_branch_on_zero => {
                     SelectedInstructionKind::ConditionalBranchZero
                 }
-                Comparison::Equal => SelectedInstructionKind::ConditionalBranchNonZero,
-                _ if prefer_greater_or_equal && signed => {
+                BranchPredicate::Equal => SelectedInstructionKind::ConditionalBranchNonZero,
+                BranchPredicate::U64LessOrEqual if inverted => {
+                    SelectedInstructionKind::ConditionalBranchU64GreaterThan
+                }
+                BranchPredicate::U64LessOrEqual => {
+                    SelectedInstructionKind::ConditionalBranchU64LessOrEqual
+                }
+                BranchPredicate::LessThan | BranchPredicate::LessOrEqual
+                    if prefer_greater_or_equal && signed =>
+                {
                     SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
                 }
-                _ if prefer_greater_or_equal => {
+                BranchPredicate::LessThan | BranchPredicate::LessOrEqual
+                    if prefer_greater_or_equal =>
+                {
                     SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
                 }
-                _ if signed => SelectedInstructionKind::ConditionalBranchI64LessThan,
-                _ => SelectedInstructionKind::ConditionalBranchU64LessThan,
+                BranchPredicate::LessThan | BranchPredicate::LessOrEqual if signed => {
+                    SelectedInstructionKind::ConditionalBranchI64LessThan
+                }
+                BranchPredicate::LessThan | BranchPredicate::LessOrEqual => {
+                    SelectedInstructionKind::ConditionalBranchU64LessThan
+                }
             };
             let instruction = terminal(
                 builder,
@@ -696,20 +757,34 @@ pub(crate) fn build(
                 branch_provenance,
             )?;
             Ok(match predicate {
-                Comparison::Equal if prefer_branch_on_zero => {
+                BranchPredicate::Equal if prefer_branch_on_zero => {
                     SelectedTerminator::ConditionalBranchZero {
                         instruction,
                         when_zero: when_true,
                         when_nonzero: when_false,
                     }
                 }
-                Comparison::Equal => SelectedTerminator::ConditionalBranch {
+                BranchPredicate::Equal => SelectedTerminator::ConditionalBranch {
                     instruction,
                     when_nonzero: when_false,
                     when_zero: when_true,
                 },
-                _ => {
-                    let (when_less, when_not_less) = if predicate == Comparison::LessOrEqual {
+                BranchPredicate::U64LessOrEqual if inverted => {
+                    SelectedTerminator::ConditionalBranchU64GreaterThan {
+                        instruction,
+                        when_greater: when_false,
+                        when_less_or_equal: when_true,
+                    }
+                }
+                BranchPredicate::U64LessOrEqual => {
+                    SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                        instruction,
+                        when_less_or_equal: when_true,
+                        when_greater: when_false,
+                    }
+                }
+                BranchPredicate::LessThan | BranchPredicate::LessOrEqual => {
+                    let (when_less, when_not_less) = if predicate == BranchPredicate::LessOrEqual {
                         (when_false, when_true)
                     } else {
                         (when_true, when_false)
@@ -2474,11 +2549,18 @@ mod tests {
         let arm = Some(NativeTarget::macos_arm64());
         assert_eq!(run(Rel::Less, arm), 0);
         assert_eq!(run(Rel::Greater, arm), 0);
+        assert_eq!(run(Rel::LessOrEqual, arm), 0);
+        assert_eq!(run(Rel::GreaterOrEqual, arm), 0);
         assert_eq!(run(Rel::Equal, arm), 0);
         assert_eq!(run(Rel::NotEqual, arm), 0);
-        // Negative: <=, >=, and disabled target must not fuse.
-        assert_eq!(run(Rel::LessOrEqual, arm), 1);
-        assert_eq!(run(Rel::GreaterOrEqual, arm), 1);
+        let x64 = Some(NativeTarget::windows_x64());
+        assert_eq!(run(Rel::Less, x64), 0);
+        assert_eq!(run(Rel::Greater, x64), 0);
+        assert_eq!(run(Rel::LessOrEqual, x64), 0);
+        assert_eq!(run(Rel::GreaterOrEqual, x64), 0);
+        // Negative: x86-64 Equal/NotEqual require a parity check for NaN, and disabled target must not fuse.
+        assert_eq!(run(Rel::Equal, x64), 1);
+        assert_eq!(run(Rel::NotEqual, x64), 1);
         assert_eq!(run(Rel::Less, None), 1);
     }
 

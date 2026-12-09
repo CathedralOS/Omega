@@ -41,6 +41,8 @@ pub(super) fn validate_declaration_header(
             | MachineSemanticKind::ConditionalBranchI64LessThan
             | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
             | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual
+            | MachineSemanticKind::ConditionalBranchU64LessOrEqual
+            | MachineSemanticKind::ConditionalBranchU64GreaterThan
             | MachineSemanticKind::ReturnScalar
             | MachineSemanticKind::ReturnAggregate
             | MachineSemanticKind::ReturnUnit

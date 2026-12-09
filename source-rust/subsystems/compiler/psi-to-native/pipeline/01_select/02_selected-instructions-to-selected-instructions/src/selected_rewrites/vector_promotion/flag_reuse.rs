@@ -360,6 +360,8 @@ pub(super) fn fold_select_flag_reuse(
                         | SelectedTerminator::ConditionalBranchI64LessThan { .. }
                         | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
                         | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
                         | SelectedTerminator::Return { .. }
                         | SelectedTerminator::TailCall { .. } => (None, None),
                     };
@@ -389,7 +391,9 @@ pub(super) fn fold_select_flag_reuse(
                             c @ (SelectI64Condition::U64LessThan
                             | SelectI64Condition::I64LessThan
                             | SelectI64Condition::U64GreaterOrEqual
-                            | SelectI64Condition::I64GreaterOrEqual),
+                            | SelectI64Condition::I64GreaterOrEqual
+                            | SelectI64Condition::U64LessOrEqual
+                            | SelectI64Condition::U64GreaterThan),
                         ) if !has_op_cont && !has_case_dispatch_cont => {
                             term_new_cond = Some(c);
                         }
@@ -429,6 +433,8 @@ pub(super) fn fold_select_flag_reuse(
                             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
                             | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
                             | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
                             | SelectedTerminator::Return { .. }
                             | SelectedTerminator::TailCall { .. } => {
                                 unreachable!("checked above")
@@ -495,9 +501,25 @@ pub(super) fn fold_select_flag_reuse(
                                     when_less: fallthrough,
                                 }
                             }
-                            SelectI64Condition::U64LessOrEqual
-                            | SelectI64Condition::I64LessOrEqual
-                            | SelectI64Condition::U64GreaterThan
+                            SelectI64Condition::U64LessOrEqual => {
+                                term_inst.kind =
+                                    SelectedInstructionKind::ConditionalBranchU64LessOrEqual;
+                                SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                                    instruction: term_inst,
+                                    when_less_or_equal: taken,
+                                    when_greater: fallthrough,
+                                }
+                            }
+                            SelectI64Condition::U64GreaterThan => {
+                                term_inst.kind =
+                                    SelectedInstructionKind::ConditionalBranchU64GreaterThan;
+                                SelectedTerminator::ConditionalBranchU64GreaterThan {
+                                    instruction: term_inst,
+                                    when_greater: taken,
+                                    when_less_or_equal: fallthrough,
+                                }
+                            }
+                            SelectI64Condition::I64LessOrEqual
                             | SelectI64Condition::I64GreaterThan => {
                                 unreachable!("filtered above")
                             }

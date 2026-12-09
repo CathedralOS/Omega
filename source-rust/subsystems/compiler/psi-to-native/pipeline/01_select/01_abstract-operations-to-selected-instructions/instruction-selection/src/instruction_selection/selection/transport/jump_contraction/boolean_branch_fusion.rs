@@ -9,6 +9,8 @@ pub(super) fn is_conditional_branch(terminator: &SelectedTerminator) -> bool {
             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
             | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
             | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
     )
 }
 

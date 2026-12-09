@@ -30,6 +30,8 @@ fn selected_branch_rules(
         MachineSemanticKind::ConditionalBranchI64LessThan,
         MachineSemanticKind::ConditionalBranchU64GreaterOrEqual,
         MachineSemanticKind::ConditionalBranchI64GreaterOrEqual,
+        MachineSemanticKind::ConditionalBranchU64LessOrEqual,
+        MachineSemanticKind::ConditionalBranchU64GreaterThan,
     ]
     .into_iter()
     .map(|semantic| (keys.conditional_branch, semantic))
@@ -57,7 +59,9 @@ fn branch_contract(semantic: MachineSemanticKind) -> BranchContract {
         | ConditionalBranchU64LessThan
         | ConditionalBranchI64LessThan
         | ConditionalBranchU64GreaterOrEqual
-        | ConditionalBranchI64GreaterOrEqual => BranchContract {
+        | ConditionalBranchI64GreaterOrEqual
+        | ConditionalBranchU64LessOrEqual
+        | ConditionalBranchU64GreaterThan => BranchContract {
             conditional: true,
             reads_flags: true,
             operand_reads: &[],
@@ -95,7 +99,9 @@ fn expected_size(
             ConditionalBranchU64LessThan
             | ConditionalBranchI64LessThan
             | ConditionalBranchU64GreaterOrEqual
-            | ConditionalBranchI64GreaterOrEqual => MachineSizeKnowledge::ExactBytes(6),
+            | ConditionalBranchI64GreaterOrEqual
+            | ConditionalBranchU64LessOrEqual
+            | ConditionalBranchU64GreaterThan => MachineSizeKnowledge::ExactBytes(6),
             Jump => MachineSizeKnowledge::ExactBytes(5),
             other => panic!("{other:?} is not a selected branch rule"),
         },
@@ -107,7 +113,9 @@ fn expected_size(
             | ConditionalBranchU64LessThan
             | ConditionalBranchI64LessThan
             | ConditionalBranchU64GreaterOrEqual
-            | ConditionalBranchI64GreaterOrEqual => MachineSizeKnowledge::EncoderResolved {
+            | ConditionalBranchI64GreaterOrEqual
+            | ConditionalBranchU64LessOrEqual
+            | ConditionalBranchU64GreaterThan => MachineSizeKnowledge::EncoderResolved {
                 minimum_bytes: 4,
                 maximum_bytes: Some(8),
             },
@@ -124,7 +132,7 @@ fn every_selected_branch_rule_binds_the_declared_abi_control_contract() {
         let environment = baseline_target_register_environment(case.target).unwrap();
         let (model, convention, catalog, keys) = abi_case_context(&environment, case);
         let branch_rules = selected_branch_rules(&environment);
-        let expected_count = if keys.branch_if_zero.is_some() { 9 } else { 7 };
+        let expected_count = if keys.branch_if_zero.is_some() { 11 } else { 9 };
         assert_eq!(
             branch_rules.len(),
             expected_count,
@@ -143,6 +151,8 @@ fn every_selected_branch_rule_binds_the_declared_abi_control_contract() {
                     | MachineSemanticKind::ConditionalBranchI64LessThan
                     | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
                     | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual
+                    | MachineSemanticKind::ConditionalBranchU64LessOrEqual
+                    | MachineSemanticKind::ConditionalBranchU64GreaterThan
                     | MachineSemanticKind::Jump
             )
         });

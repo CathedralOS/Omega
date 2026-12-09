@@ -1095,9 +1095,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::ConditionalBranchU64LessThan
             | MachineSemanticKind::ConditionalBranchI64LessThan
             | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
-            | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual => {
-                self.rows.conditional_branch
-            }
+            | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual
+            | MachineSemanticKind::ConditionalBranchU64LessOrEqual
+            | MachineSemanticKind::ConditionalBranchU64GreaterThan => self.rows.conditional_branch,
             MachineSemanticKind::CallScalar
             | MachineSemanticKind::CallAggregate
             | MachineSemanticKind::ReturnAggregate => return None,

@@ -206,6 +206,8 @@ pub use selected_form_encoding::{
     encode_x86_64_selected_scalar_call_template, encode_x86_64_selected_short_nonzero_branch_form,
     encode_x86_64_selected_short_zero_branch_form,
     encode_x86_64_selected_u64_greater_or_equal_branch_form,
+    encode_x86_64_selected_u64_greater_than_branch_form,
+    encode_x86_64_selected_u64_less_or_equal_branch_form,
     encode_x86_64_selected_u64_less_than_branch_form, encode_x86_64_selected_zero_branch_form,
     validate_x86_64_selected_form_encoding, validate_x86_64_selected_frame_form,
     validate_x86_64_selected_i64_greater_or_equal_branch_form,
@@ -216,6 +218,8 @@ pub use selected_form_encoding::{
     validate_x86_64_selected_short_nonzero_branch_form,
     validate_x86_64_selected_short_zero_branch_form,
     validate_x86_64_selected_u64_greater_or_equal_branch_form,
+    validate_x86_64_selected_u64_greater_than_branch_form,
+    validate_x86_64_selected_u64_less_or_equal_branch_form,
     validate_x86_64_selected_u64_less_than_branch_form, validate_x86_64_selected_zero_branch_form,
 };
 pub use selected_form_encoding::{
