@@ -334,6 +334,17 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             WrappingMulI32x8 => writer.u8(97),
             PackI32x8PairToI16x16Saturating => writer.u8(98),
             NarrowPairI16x16ToU8x32Saturating => writer.u8(99),
+            WrappingAddU8x32 => writer.u8(100),
+            WrappingSubU8x32 => writer.u8(101),
+            BitXorU8x32 => writer.u8(102),
+            BitAndU8x32 => writer.u8(103),
+            BitOrU8x32 => writer.u8(104),
+            MinU8x32 => writer.u8(105),
+            MaxU8x32 => writer.u8(106),
+            EqualU8x32 => writer.u8(107),
+            UnpackLowWordsInLanesI16x16 => writer.u8(108),
+            UnpackHighWordsInLanesI16x16 => writer.u8(109),
+            PackI32x8PairInLanesToI16x16Saturating => writer.u8(110),
         }
         Ok(())
     }
@@ -458,6 +469,17 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             97 => WrappingMulI32x8,
             98 => PackI32x8PairToI16x16Saturating,
             99 => NarrowPairI16x16ToU8x32Saturating,
+            100 => WrappingAddU8x32,
+            101 => WrappingSubU8x32,
+            102 => BitXorU8x32,
+            103 => BitAndU8x32,
+            104 => BitOrU8x32,
+            105 => MinU8x32,
+            106 => MaxU8x32,
+            107 => EqualU8x32,
+            108 => UnpackLowWordsInLanesI16x16,
+            109 => UnpackHighWordsInLanesI16x16,
+            110 => PackI32x8PairInLanesToI16x16Saturating,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }

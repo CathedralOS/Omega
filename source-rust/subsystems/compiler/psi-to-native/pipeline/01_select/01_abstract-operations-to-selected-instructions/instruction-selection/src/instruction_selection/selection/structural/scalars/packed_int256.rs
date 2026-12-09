@@ -18,7 +18,18 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::WrappingSubI32x8
                 | Bin::WrappingMulI32x8
                 | Bin::PackI32x8PairToI16x16Saturating
-                | Bin::NarrowPairI16x16ToU8x32Saturating,
+                | Bin::NarrowPairI16x16ToU8x32Saturating
+                | Bin::WrappingAddU8x32
+                | Bin::WrappingSubU8x32
+                | Bin::BitXorU8x32
+                | Bin::BitAndU8x32
+                | Bin::BitOrU8x32
+                | Bin::MinU8x32
+                | Bin::MaxU8x32
+                | Bin::EqualU8x32
+                | Bin::UnpackLowWordsInLanesI16x16
+                | Bin::UnpackHighWordsInLanesI16x16
+                | Bin::PackI32x8PairInLanesToI16x16Saturating,
             ..
         } | LegalizedScalarInstructionKind::PackedIntegerUnary {
             operation: Un::ShiftRightArithmeticI16x16 { .. }
@@ -215,6 +226,50 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedNarrowI16x16ToU8x32Reg,
                         MachineSemanticKind::PackedNarrowI16x16ToU8x32Reg,
                     ),
+                    Bin::WrappingAddU8x32 => (
+                        SelectedInstructionKind::PackedAddU8x32Reg,
+                        MachineSemanticKind::PackedAddU8x32Reg,
+                    ),
+                    Bin::WrappingSubU8x32 => (
+                        SelectedInstructionKind::PackedSubU8x32Reg,
+                        MachineSemanticKind::PackedSubU8x32Reg,
+                    ),
+                    Bin::BitXorU8x32 => (
+                        SelectedInstructionKind::PackedXorU8x32Reg,
+                        MachineSemanticKind::PackedXorU8x32Reg,
+                    ),
+                    Bin::BitAndU8x32 => (
+                        SelectedInstructionKind::PackedAndU8x32Reg,
+                        MachineSemanticKind::PackedAndU8x32Reg,
+                    ),
+                    Bin::BitOrU8x32 => (
+                        SelectedInstructionKind::PackedOrU8x32Reg,
+                        MachineSemanticKind::PackedOrU8x32Reg,
+                    ),
+                    Bin::MinU8x32 => (
+                        SelectedInstructionKind::PackedMinU8x32Reg,
+                        MachineSemanticKind::PackedMinU8x32Reg,
+                    ),
+                    Bin::MaxU8x32 => (
+                        SelectedInstructionKind::PackedMaxU8x32Reg,
+                        MachineSemanticKind::PackedMaxU8x32Reg,
+                    ),
+                    Bin::EqualU8x32 => (
+                        SelectedInstructionKind::PackedEqualU8x32Reg,
+                        MachineSemanticKind::PackedEqualU8x32Reg,
+                    ),
+                    Bin::UnpackLowWordsInLanesI16x16 => (
+                        SelectedInstructionKind::PackedUnpackLowWordsI16x16Reg,
+                        MachineSemanticKind::PackedUnpackLowWordsI16x16Reg,
+                    ),
+                    Bin::UnpackHighWordsInLanesI16x16 => (
+                        SelectedInstructionKind::PackedUnpackHighWordsI16x16Reg,
+                        MachineSemanticKind::PackedUnpackHighWordsI16x16Reg,
+                    ),
+                    Bin::PackI32x8PairInLanesToI16x16Saturating => (
+                        SelectedInstructionKind::PackedPackInLanesI32x8ToI16x16Reg,
+                        MachineSemanticKind::PackedPackInLanesI32x8ToI16x16Reg,
+                    ),
                     _ => unreachable!(),
                 };
                 let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
@@ -362,7 +417,18 @@ pub(super) fn emit_int256(
             | Bin::MulAddWordsI16x16ToI32x8
             | Bin::WrappingAddI32x8
             | Bin::WrappingSubI32x8
-            | Bin::WrappingMulI32x8 => {
+            | Bin::WrappingMulI32x8
+            | Bin::WrappingAddU8x32
+            | Bin::WrappingSubU8x32
+            | Bin::BitXorU8x32
+            | Bin::BitAndU8x32
+            | Bin::BitOrU8x32
+            | Bin::MinU8x32
+            | Bin::MaxU8x32
+            | Bin::EqualU8x32
+            | Bin::UnpackLowWordsInLanesI16x16
+            | Bin::UnpackHighWordsInLanesI16x16
+            | Bin::PackI32x8PairInLanesToI16x16Saturating => {
                 let (reg_kind, sem) = match operation {
                     Bin::WrappingAddI16x16 => (
                         SelectedInstructionKind::PackedAddI16x8Reg,
@@ -387,6 +453,54 @@ pub(super) fn emit_int256(
                     Bin::WrappingMulI32x8 => (
                         SelectedInstructionKind::PackedMulI32x4Reg,
                         MachineSemanticKind::PackedMulI32x4Reg,
+                    ),
+                    Bin::WrappingAddU8x32 => (
+                        SelectedInstructionKind::PackedAddU8x16Reg,
+                        MachineSemanticKind::PackedAddU8x16Reg,
+                    ),
+                    Bin::WrappingSubU8x32 => (
+                        SelectedInstructionKind::PackedSubU8x16Reg,
+                        MachineSemanticKind::PackedSubU8x16Reg,
+                    ),
+                    Bin::BitXorU8x32 => (
+                        SelectedInstructionKind::PackedBitXorU64x2Reg,
+                        MachineSemanticKind::PackedBitXorU64x2Reg,
+                    ),
+                    Bin::BitAndU8x32 => (
+                        SelectedInstructionKind::PackedBitAndU8x16Reg,
+                        MachineSemanticKind::PackedBitAndU8x16Reg,
+                    ),
+                    Bin::BitOrU8x32 => (
+                        SelectedInstructionKind::PackedBitOrU8x16Reg,
+                        MachineSemanticKind::PackedBitOrU8x16Reg,
+                    ),
+                    Bin::MinU8x32 => (
+                        SelectedInstructionKind::PackedMinU8x16Reg,
+                        MachineSemanticKind::PackedMinU8x16Reg,
+                    ),
+                    Bin::MaxU8x32 => (
+                        SelectedInstructionKind::PackedMaxU8x16Reg,
+                        MachineSemanticKind::PackedMaxU8x16Reg,
+                    ),
+                    Bin::EqualU8x32 => (
+                        SelectedInstructionKind::PackedCmpEqU8x16Reg,
+                        MachineSemanticKind::PackedCmpEqU8x16Reg,
+                    ),
+                    Bin::UnpackLowWordsInLanesI16x16 => (
+                        SelectedInstructionKind::PackedShuffleI16x8Reg {
+                            lanes: [0, 8, 1, 9, 2, 10, 3, 11],
+                        },
+                        MachineSemanticKind::PackedShuffleI16x8Reg,
+                    ),
+                    Bin::UnpackHighWordsInLanesI16x16 => (
+                        SelectedInstructionKind::PackedShuffleI16x8Reg {
+                            lanes: [4, 12, 5, 13, 6, 14, 7, 15],
+                        },
+                        MachineSemanticKind::PackedShuffleI16x8Reg,
+                    ),
+                    Bin::PackI32x8PairInLanesToI16x16Saturating => (
+                        SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
+                        MachineSemanticKind::PackedPackI32x4PairToI16x8SaturatingReg,
                     ),
                     _ => unreachable!(),
                 };

@@ -174,7 +174,8 @@ field!(abstract_operations::AbstractCallTarget, |bytes, value| {
 });
 field!(
     semantic_vocabulary::PackedIntegerUnaryOperation,
-    |bytes, value| match value {
+    |bytes, value| {
+        match value {
         semantic_vocabulary::PackedIntegerUnaryOperation::ShiftRightArithmeticI16x8 { count } => {
             bytes.u8(0);
             bytes.u8(*count);
@@ -274,10 +275,12 @@ field!(
         semantic_vocabulary::PackedIntegerUnaryOperation::WidenU8x16ToI16x16 => bytes.u8(39),
         semantic_vocabulary::PackedIntegerUnaryOperation::WidenI16x8ToI32x8 => bytes.u8(40),
     }
+    }
 );
 field!(
     semantic_vocabulary::PackedIntegerBinaryOperation,
-    |bytes, value| match value {
+    |bytes, value| {
+        match value {
         semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddI16x8 => {
             bytes.u8(0)
         }
@@ -414,6 +417,24 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating => {
             bytes.u8(99)
         }
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddU8x32 => bytes.u8(100),
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingSubU8x32 => bytes.u8(101),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitXorU8x32 => bytes.u8(102),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndU8x32 => bytes.u8(103),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitOrU8x32 => bytes.u8(104),
+        semantic_vocabulary::PackedIntegerBinaryOperation::MinU8x32 => bytes.u8(105),
+        semantic_vocabulary::PackedIntegerBinaryOperation::MaxU8x32 => bytes.u8(106),
+        semantic_vocabulary::PackedIntegerBinaryOperation::EqualU8x32 => bytes.u8(107),
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16 => {
+            bytes.u8(108)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16 => {
+            bytes.u8(109)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating => {
+            bytes.u8(110)
+        }
+    }
     }
 );
 field!(

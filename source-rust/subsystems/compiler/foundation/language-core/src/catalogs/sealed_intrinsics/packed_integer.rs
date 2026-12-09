@@ -186,10 +186,21 @@ pub enum PackedIntegerPrimitive {
     ShiftRightI32x8,
     WidenU8x16ToI16x16,
     WidenI16x8ToI32x8,
+    WrappingAddU8x32,
+    WrappingSubU8x32,
+    BitXorU8x32,
+    BitAndU8x32,
+    BitOrU8x32,
+    MinU8x32,
+    MaxU8x32,
+    EqualU8x32,
+    UnpackLowWordsInLanesI16x16,
+    UnpackHighWordsInLanesI16x16,
+    PackI32x8PairInLanesToI16x16Saturating,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 183] = [
+    pub const ALL: [Self; 194] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -373,6 +384,17 @@ impl PackedIntegerPrimitive {
         Self::ShiftRightI32x8,
         Self::WidenU8x16ToI16x16,
         Self::WidenI16x8ToI32x8,
+        Self::WrappingAddU8x32,
+        Self::WrappingSubU8x32,
+        Self::BitXorU8x32,
+        Self::BitAndU8x32,
+        Self::BitOrU8x32,
+        Self::MinU8x32,
+        Self::MaxU8x32,
+        Self::EqualU8x32,
+        Self::UnpackLowWordsInLanesI16x16,
+        Self::UnpackHighWordsInLanesI16x16,
+        Self::PackI32x8PairInLanesToI16x16Saturating,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -565,6 +587,17 @@ impl PackedIntegerPrimitive {
             Self::ShiftRightI32x8 => "vpsrad_i32x8",
             Self::WidenU8x16ToI16x16 => "vpmovzxbw_u8x16",
             Self::WidenI16x8ToI32x8 => "vpmovsxwd_i16x8",
+            Self::WrappingAddU8x32 => "vpaddb_u8x32",
+            Self::WrappingSubU8x32 => "vpsubb_u8x32",
+            Self::BitXorU8x32 => "vpxor_u8x32",
+            Self::BitAndU8x32 => "vpand_u8x32",
+            Self::BitOrU8x32 => "vpor_u8x32",
+            Self::MinU8x32 => "vpminub_u8x32",
+            Self::MaxU8x32 => "vpmaxub_u8x32",
+            Self::EqualU8x32 => "vpcmpeqb_u8x32",
+            Self::UnpackLowWordsInLanesI16x16 => "vpunpcklwd_i16x16",
+            Self::UnpackHighWordsInLanesI16x16 => "vpunpckhwd_i16x16",
+            Self::PackI32x8PairInLanesToI16x16Saturating => "vpackssdw_in_lanes_i32x8",
         }
     }
 
@@ -701,7 +734,18 @@ impl PackedIntegerPrimitive {
             | Self::WrappingSubI32x8
             | Self::WrappingMulI32x8
             | Self::PackI32x8PairToI16x16Saturating
-            | Self::NarrowPairI16x16ToU8x32Saturating => 2,
+            | Self::NarrowPairI16x16ToU8x32Saturating
+            | Self::WrappingAddU8x32
+            | Self::WrappingSubU8x32
+            | Self::BitXorU8x32
+            | Self::BitAndU8x32
+            | Self::BitOrU8x32
+            | Self::MinU8x32
+            | Self::MaxU8x32
+            | Self::EqualU8x32
+            | Self::UnpackLowWordsInLanesI16x16
+            | Self::UnpackHighWordsInLanesI16x16
+            | Self::PackI32x8PairInLanesToI16x16Saturating => 2,
             Self::FmaF32x4
             | Self::FmaF32x8
             | Self::FmaF64x2

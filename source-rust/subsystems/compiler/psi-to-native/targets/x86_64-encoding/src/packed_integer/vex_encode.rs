@@ -1348,6 +1348,56 @@ impl Instruction {
                 mem_disp: None,
                 imm8: None,
             }),
+            Self::VpaddbYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0xfc, destination_ymm, left_ymm, right_ymm),
+            Self::VpsubbYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0xf8, destination_ymm, left_ymm, right_ymm),
+            Self::VpxorYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0xef, destination_ymm, left_ymm, right_ymm),
+            Self::VpandYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0xdb, destination_ymm, left_ymm, right_ymm),
+            Self::VporYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0xeb, destination_ymm, left_ymm, right_ymm),
+            Self::VpminubYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0xda, destination_ymm, left_ymm, right_ymm),
+            Self::VpmaxubYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0xde, destination_ymm, left_ymm, right_ymm),
+            Self::VpcmpeqbYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0x74, destination_ymm, left_ymm, right_ymm),
+            Self::VpunpcklwdYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0x61, destination_ymm, left_ymm, right_ymm),
+            Self::VpunpckhwdYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0x69, destination_ymm, left_ymm, right_ymm),
             _ => None,
         }
     }
@@ -1378,6 +1428,16 @@ impl Instruction {
                 | Self::VpsradImmYmm { .. }
                 | Self::VpmovzxbwYmm { .. }
                 | Self::VpmovsxwdYmm { .. }
+                | Self::VpaddbYmm { .. }
+                | Self::VpsubbYmm { .. }
+                | Self::VpxorYmm { .. }
+                | Self::VpandYmm { .. }
+                | Self::VporYmm { .. }
+                | Self::VpminubYmm { .. }
+                | Self::VpmaxubYmm { .. }
+                | Self::VpcmpeqbYmm { .. }
+                | Self::VpunpcklwdYmm { .. }
+                | Self::VpunpckhwdYmm { .. }
         )
     }
 

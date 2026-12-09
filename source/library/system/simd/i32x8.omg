@@ -94,3 +94,14 @@ public machine pack_pair_i16x16_saturating(
     asm { vpackssdw_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
+
+// Per-128-bit-lane saturating narrow of two i32x8 vectors:
+// [sat(left[0..4]), sat(right[0..4]), sat(left[4..8]), sat(right[4..8])].
+public machine pack_pair_in_lanes_i16x16_saturating(
+    left: @|simd|::Lanes<i32, 8>,
+    right: @|simd|::Lanes<i32, 8>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpackssdw_in_lanes_i32x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}

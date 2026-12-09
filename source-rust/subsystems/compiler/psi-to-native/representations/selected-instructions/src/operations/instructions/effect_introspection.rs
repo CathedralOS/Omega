@@ -462,6 +462,17 @@ impl SelectedInstructionKind {
             | Self::PackedSraI32x8Reg { .. }
             | Self::PackedWidenU8x16ToI16x16Reg
             | Self::PackedWidenI16x8ToI32x8Reg
+            | Self::PackedAddU8x32Reg
+            | Self::PackedSubU8x32Reg
+            | Self::PackedXorU8x32Reg
+            | Self::PackedAndU8x32Reg
+            | Self::PackedOrU8x32Reg
+            | Self::PackedMinU8x32Reg
+            | Self::PackedMaxU8x32Reg
+            | Self::PackedEqualU8x32Reg
+            | Self::PackedUnpackLowWordsI16x16Reg
+            | Self::PackedUnpackHighWordsI16x16Reg
+            | Self::PackedPackInLanesI32x8ToI16x16Reg
             | Self::PackedConcatU8x8Reg
             | Self::PackedWidenAddU8x8ToI16x8Reg
             | Self::PackedWidenAddHighU8x16ToI16x8Reg
@@ -1322,6 +1333,17 @@ impl SelectedInstructionKind {
             | Self::PackedSraI32x8Reg { .. }
             | Self::PackedWidenU8x16ToI16x16Reg
             | Self::PackedWidenI16x8ToI32x8Reg
+            | Self::PackedAddU8x32Reg
+            | Self::PackedSubU8x32Reg
+            | Self::PackedXorU8x32Reg
+            | Self::PackedAndU8x32Reg
+            | Self::PackedOrU8x32Reg
+            | Self::PackedMinU8x32Reg
+            | Self::PackedMaxU8x32Reg
+            | Self::PackedEqualU8x32Reg
+            | Self::PackedUnpackLowWordsI16x16Reg
+            | Self::PackedUnpackHighWordsI16x16Reg
+            | Self::PackedPackInLanesI32x8ToI16x16Reg
             | Self::PackedConcatU8x8Reg
             | Self::PackedWidenAddU8x8ToI16x8Reg
             | Self::PackedWidenAddHighU8x16ToI16x8Reg

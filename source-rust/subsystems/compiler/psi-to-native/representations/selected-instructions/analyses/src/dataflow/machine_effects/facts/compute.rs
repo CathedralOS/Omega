@@ -1197,6 +1197,23 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg => {
             MachineSemanticKind::PackedWidenI16x8ToI32x8Reg
         }
+        SelectedInstructionKind::PackedAddU8x32Reg => MachineSemanticKind::PackedAddU8x32Reg,
+        SelectedInstructionKind::PackedSubU8x32Reg => MachineSemanticKind::PackedSubU8x32Reg,
+        SelectedInstructionKind::PackedXorU8x32Reg => MachineSemanticKind::PackedXorU8x32Reg,
+        SelectedInstructionKind::PackedAndU8x32Reg => MachineSemanticKind::PackedAndU8x32Reg,
+        SelectedInstructionKind::PackedOrU8x32Reg => MachineSemanticKind::PackedOrU8x32Reg,
+        SelectedInstructionKind::PackedMinU8x32Reg => MachineSemanticKind::PackedMinU8x32Reg,
+        SelectedInstructionKind::PackedMaxU8x32Reg => MachineSemanticKind::PackedMaxU8x32Reg,
+        SelectedInstructionKind::PackedEqualU8x32Reg => MachineSemanticKind::PackedEqualU8x32Reg,
+        SelectedInstructionKind::PackedUnpackLowWordsI16x16Reg => {
+            MachineSemanticKind::PackedUnpackLowWordsI16x16Reg
+        }
+        SelectedInstructionKind::PackedUnpackHighWordsI16x16Reg => {
+            MachineSemanticKind::PackedUnpackHighWordsI16x16Reg
+        }
+        SelectedInstructionKind::PackedPackInLanesI32x8ToI16x16Reg => {
+            MachineSemanticKind::PackedPackInLanesI32x8ToI16x16Reg
+        }
         SelectedInstructionKind::PackedConcatU8x8Reg => MachineSemanticKind::PackedConcatU8x8Reg,
         SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg => {
             MachineSemanticKind::PackedWidenAddU8x8ToI16x8Reg

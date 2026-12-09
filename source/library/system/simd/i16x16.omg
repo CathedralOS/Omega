@@ -107,3 +107,23 @@ public machine narrow_pair_u8x32_saturating(
     asm { vpackuswb_i16x16 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
+
+// Per-128-bit-lane interleave of low four 16-bit words from each half.
+public machine unpack_low_words_in_lanes(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpunpcklwd_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Per-128-bit-lane interleave of high four 16-bit words from each half.
+public machine unpack_high_words_in_lanes(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpunpckhwd_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}

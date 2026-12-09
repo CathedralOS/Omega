@@ -1092,7 +1092,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 522] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 533] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1399,6 +1399,23 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 522] = [
     (MachineAlternativeFamily::PackedSraI32x8Reg, 644),
     (MachineAlternativeFamily::PackedWidenU8x16ToI16x16Reg, 645),
     (MachineAlternativeFamily::PackedWidenI16x8ToI32x8Reg, 646),
+    (MachineAlternativeFamily::PackedAddU8x32Reg, 651),
+    (MachineAlternativeFamily::PackedSubU8x32Reg, 652),
+    (MachineAlternativeFamily::PackedXorU8x32Reg, 653),
+    (MachineAlternativeFamily::PackedAndU8x32Reg, 654),
+    (MachineAlternativeFamily::PackedOrU8x32Reg, 655),
+    (MachineAlternativeFamily::PackedMinU8x32Reg, 656),
+    (MachineAlternativeFamily::PackedMaxU8x32Reg, 657),
+    (MachineAlternativeFamily::PackedEqualU8x32Reg, 658),
+    (MachineAlternativeFamily::PackedUnpackLowWordsI16x16Reg, 659),
+    (
+        MachineAlternativeFamily::PackedUnpackHighWordsI16x16Reg,
+        660,
+    ),
+    (
+        MachineAlternativeFamily::PackedPackInLanesI32x8ToI16x16Reg,
+        661,
+    ),
     (MachineAlternativeFamily::PackedToGpr64, 418),
     (MachineAlternativeFamily::PackedHighToGpr64, 460),
     (MachineAlternativeFamily::PackedMovemaskU8x16Reg, 606),

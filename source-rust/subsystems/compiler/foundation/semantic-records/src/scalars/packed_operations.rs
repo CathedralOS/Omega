@@ -101,6 +101,17 @@ pub enum PackedIntegerBinaryOperation {
     WrappingMulI32x8,
     PackI32x8PairToI16x16Saturating,
     NarrowPairI16x16ToU8x32Saturating,
+    WrappingAddU8x32,
+    WrappingSubU8x32,
+    BitXorU8x32,
+    BitAndU8x32,
+    BitOrU8x32,
+    MinU8x32,
+    MaxU8x32,
+    EqualU8x32,
+    UnpackLowWordsInLanesI16x16,
+    UnpackHighWordsInLanesI16x16,
+    PackI32x8PairInLanesToI16x16Saturating,
 }
 
 /// One read-only packed array produces a fresh fixed array.
