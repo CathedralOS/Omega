@@ -6,6 +6,7 @@ mod reload_spans;
 mod structural_uses;
 mod uses;
 
+pub(crate) use constraints::SpillTransferKind;
 pub(crate) use uses::is_foreign_call_return_transport;
 
 use super::{
@@ -47,6 +48,7 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
     pub direct_frame_load: bool,
     pub direct_frame_store: bool,
     pub direct_float_frame: bool,
+    pub transfer_kind: SpillTransferKind,
     pub carrier_class: RegisterClassId,
     pub bits_conversion: Option<BitsConversion<'env>>,
     pub width: SpillWidth,
@@ -286,6 +288,7 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         direct_frame_load: checked.direct_frame_load,
         direct_frame_store: checked.direct_frame_store,
         direct_float_frame: checked.direct_float_frame,
+        transfer_kind: checked.transfer_kind,
         carrier_class: checked.carrier_class,
         bits_conversion: checked.bits_conversion,
         width: scanned.width,

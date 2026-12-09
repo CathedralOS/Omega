@@ -1650,6 +1650,12 @@ fn promote_function(
         }
     }
 
+    let mut rehomed_origins: Vec<(
+        VirtualRegisterId,
+        SelectedInstructionId,
+        SelectedInstructionId,
+        u16,
+    )> = Vec::new();
     for &block_idx in &cfg.rpo {
         let mut ctx = BlockCtx {
             environment,
@@ -1699,6 +1705,7 @@ fn promote_function(
             folded_ext_load_groups: &mut folded_ext_load_groups,
             mem_remap: &mut mem_remap,
             mem_delete: &mut mem_delete,
+            rehomed_origins: &mut rehomed_origins,
         };
 
         if let Some(saved) = forwarded_state.remove(&block_idx) {
@@ -2059,6 +2066,7 @@ fn promote_function(
     }
 
     function.virtual_registers.extend(new_vregs);
+    block_state::rehome_promoted_origins(&mut function.virtual_registers, rehomed_origins);
 
     scalar_float_promotion::promote_scalar_floats(
         function,

@@ -57,6 +57,54 @@ pub(super) struct BlockCtx<'a> {
     pub(super) mem_remap:
         &'a mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
     pub(super) mem_delete: &'a mut HashSet<SelectedInstructionId>,
+    pub(super) rehomed_origins: &'a mut Vec<(
+        VirtualRegisterId,
+        SelectedInstructionId,
+        SelectedInstructionId,
+        u16,
+    )>,
+}
+
+pub(super) fn rehome_promoted_origins(
+    virtual_registers: &mut [VirtualRegister],
+    rehomed_origins: Vec<(
+        VirtualRegisterId,
+        SelectedInstructionId,
+        SelectedInstructionId,
+        u16,
+    )>,
+) {
+    for (vreg, old_inst, new_inst, new_operand) in rehomed_origins {
+        if let Some(reg) = virtual_registers.iter_mut().find(|r| r.id == vreg) {
+            match &mut reg.origin {
+                VirtualRegisterOrigin::InstructionResult { instruction, .. }
+                | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
+                | VirtualRegisterOrigin::AbiTransport { instruction, .. }
+                    if *instruction == old_inst =>
+                {
+                    *instruction = new_inst;
+                }
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction,
+                    operand,
+                } if *instruction == old_inst => {
+                    *instruction = new_inst;
+                    *operand = new_operand;
+                }
+                VirtualRegisterOrigin::InstructionResult { .. }
+                | VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::AbiTransport { .. }
+                | VirtualRegisterOrigin::InstructionScratch { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. }
+                | VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. } => {}
+            }
+        }
+    }
 }
 
 #[derive(Clone)]

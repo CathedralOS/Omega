@@ -25,6 +25,21 @@ pub enum MemoryEffect {
     CallOrBarrier,
 }
 
+/// Exhaustive rematerialization classification for a `SelectedInstructionKind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RematerializationClass {
+    /// Not rematerializable (depends on mutable registers, memory, or side effects).
+    None,
+    /// Zero-input 64-bit scalar constant (`MaterializeI64`).
+    MaterializeI64,
+    /// Zero-input scalar IEEE float constant (`MaterializeScalarFloatImmediate`).
+    MaterializeScalarFloatImmediate,
+    /// Zero-input 128-bit zero vector (`PackedMaterializeZero`).
+    PackedMaterializeZero,
+    /// Constant local frame-slot address (`FrameAddress` of a non-spill local slot).
+    LocalFrameAddress,
+}
+
 /// Complete static effect summary for a `SelectedInstructionKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstructionEffect {
@@ -53,6 +68,8 @@ pub struct InstructionEffect {
     /// `Return*`, `TailCall`, `InvokeNoNormal`, `Crash`, `PrivilegedCrash`,
     /// `HostedExitProcessI32`).
     pub control_flow: bool,
+    /// Exhaustive rematerialization class for register-pressure recovery.
+    pub rematerialization: RematerializationClass,
 }
 
 impl SelectedInstructionKind {
@@ -73,6 +90,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: true,
                 control_flow: true,
+                rematerialization: RematerializationClass::None,
             },
             Self::AtomicFence
             | Self::AtomicAccess { .. }
@@ -94,6 +112,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: true,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::Crash | Self::PrivilegedCrash | Self::HostedExitProcessI32 => InstructionEffect {
                 memory: MemoryEffect::CallOrBarrier,
@@ -106,6 +125,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: true,
                 control_flow: true,
+                rematerialization: RematerializationClass::None,
             },
             Self::RegisterAccess { .. }
             | Self::InstalledInterruptCpuCheck { .. }
@@ -122,6 +142,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: true,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::AccessorScalarAccess { .. }
             | Self::PackedAddI16x8
@@ -280,6 +301,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::ReturnScalar | Self::ReturnAggregate { .. } | Self::ReturnUnit => {
                 InstructionEffect {
@@ -293,6 +315,7 @@ impl SelectedInstructionKind {
                     pure_flag_setter: false,
                     call_or_barrier: false,
                     control_flow: true,
+                    rematerialization: RematerializationClass::None,
                 }
             }
             Self::ScalarFloatBinaryReg { .. }
@@ -456,6 +479,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::ScalarFloatCompareFlags { .. }
             | Self::CompareI64Zero
@@ -471,6 +495,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: true,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::FloatResultPolicy { .. } => InstructionEffect {
                 memory: MemoryEffect::None,
@@ -483,6 +508,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::PackedLoadI16x4ZeroExtend
             | Self::PackedLoad128 { .. }
@@ -522,9 +548,35 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
-            Self::PackedMaterializeZero
-            | Self::PackedFromGpr64ZeroExtend
+            Self::PackedMaterializeZero => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: false,
+                pure_scalar_dce: false,
+                pure_packed_dce: true,
+                licm_hoistable: true,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: false,
+                rematerialization: RematerializationClass::PackedMaterializeZero,
+            },
+            Self::MaterializeScalarFloatImmediate { .. } => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: false,
+                pure_scalar_dce: false,
+                pure_packed_dce: true,
+                licm_hoistable: true,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: false,
+                rematerialization: RematerializationClass::MaterializeScalarFloatImmediate,
+            },
+            Self::PackedFromGpr64ZeroExtend
             | Self::PackedBroadcastGpr { .. }
             | Self::PackedToGpr64
             | Self::PackedHighToGpr64
@@ -533,7 +585,6 @@ impl SelectedInstructionKind {
             | Self::PackedMovemaskU64x2Reg
             | Self::Float64ToVector128
             | Self::Vector128ToFloat64
-            | Self::MaterializeScalarFloatImmediate { .. }
             | Self::PackedFromGpr64Pair => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
@@ -545,6 +596,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::ImageAddress {
                 reference: crate::SelectedImageAddressReference::ByteLiteral { .. },
@@ -559,6 +611,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::Jump => InstructionEffect {
                 memory: MemoryEffect::None,
@@ -571,6 +624,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: true,
+                rematerialization: RematerializationClass::None,
             },
             Self::NearestIeeeFloatArithmetic { .. }
             | Self::VZeroUpper
@@ -585,6 +639,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::CopyBytes | Self::ZeroBytes => InstructionEffect {
                 memory: MemoryEffect::Write,
@@ -597,6 +652,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::ScanByteSequence { .. }
             | Self::CompareByteSequences
@@ -613,21 +669,34 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
-            Self::AddressOffset { .. } | Self::MaterializeI64 { .. } | Self::CopyI64 => {
-                InstructionEffect {
-                    memory: MemoryEffect::None,
-                    may_trap: false,
-                    touches_flags: false,
-                    pure_scalar_dce: true,
-                    pure_packed_dce: false,
-                    licm_hoistable: true,
-                    if_convert_pure: true,
-                    pure_flag_setter: false,
-                    call_or_barrier: false,
-                    control_flow: false,
-                }
-            }
+            Self::MaterializeI64 { .. } => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: false,
+                pure_scalar_dce: true,
+                pure_packed_dce: false,
+                licm_hoistable: true,
+                if_convert_pure: true,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: false,
+                rematerialization: RematerializationClass::MaterializeI64,
+            },
+            Self::AddressOffset { .. } | Self::CopyI64 => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: false,
+                pure_scalar_dce: true,
+                pure_packed_dce: false,
+                licm_hoistable: true,
+                if_convert_pure: true,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: false,
+                rematerialization: RematerializationClass::None,
+            },
             Self::ByteViewAddress | Self::AddShiftedLeftI64 { .. } | Self::MultiplyAddI64 => {
                 InstructionEffect {
                     memory: MemoryEffect::None,
@@ -640,6 +709,7 @@ impl SelectedInstructionKind {
                     pure_flag_setter: false,
                     call_or_barrier: false,
                     control_flow: false,
+                    rematerialization: RematerializationClass::None,
                 }
             }
             Self::ShiftedAluI64 { .. }
@@ -671,6 +741,23 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
+            },
+            Self::FrameAddress {
+                slot: crate::FrameStorageSlotId::Local(slot),
+                ..
+            } if !matches!(slot, crate::LocalStorageSlotId::Spill { .. }) => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: false,
+                pure_scalar_dce: true,
+                pure_packed_dce: false,
+                licm_hoistable: true,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: false,
+                rematerialization: RematerializationClass::LocalFrameAddress,
             },
             Self::FrameAddress { .. }
             | Self::Float32ToBits
@@ -687,6 +774,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::ExactDivideU64 { .. }
             | Self::ExactRemainderU64 { .. }
@@ -707,6 +795,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::ConditionalBranchNonZero
             | Self::ConditionalBranchZero
@@ -726,6 +815,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: true,
+                rematerialization: RematerializationClass::None,
             },
             Self::SaturatingAdd { .. }
             | Self::SaturatingSubtract { .. }
@@ -748,6 +838,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::BitwiseAndI64
             | Self::BitwiseOrI64
@@ -769,6 +860,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::ExactShiftLeftI64 { .. }
             | Self::ExactShiftRightI64 { .. }
@@ -784,6 +876,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
             Self::BitwiseNotI64
             | Self::SwapBytesU64
@@ -805,6 +898,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
+                rematerialization: RematerializationClass::None,
             },
         }
     }
@@ -842,6 +936,22 @@ impl SelectedInstructionKind {
     /// return, tail call, invoke-no-normal, crash, or process exit).
     pub const fn is_control_flow_terminator(&self) -> bool {
         self.effect().control_flow
+    }
+
+    /// Exhaustive rematerialization class for register-pressure recovery.
+    pub const fn rematerialization_class(&self) -> RematerializationClass {
+        self.effect().rematerialization
+    }
+
+    /// Whether this instruction is a pure zero-input constant materialization
+    /// (`MaterializeI64`, `MaterializeScalarFloatImmediate`, or `PackedMaterializeZero`).
+    pub const fn is_pure_constant_rematerialization(&self) -> bool {
+        matches!(
+            self.effect().rematerialization,
+            RematerializationClass::MaterializeI64
+                | RematerializationClass::MaterializeScalarFloatImmediate
+                | RematerializationClass::PackedMaterializeZero
+        )
     }
 
     /// Register-only DCE eligibility:

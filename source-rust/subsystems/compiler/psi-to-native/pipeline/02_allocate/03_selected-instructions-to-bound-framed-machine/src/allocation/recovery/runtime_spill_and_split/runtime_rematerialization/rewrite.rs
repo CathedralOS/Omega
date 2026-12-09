@@ -123,14 +123,69 @@ pub fn rematerialize_selected_runtime_value(
                 } else if !block.instructions.is_empty() {
                     instructions.extend_from_slice(&block.instructions);
                 }
+                // Share one unpinned rematerialization across terminator operands and
+                // all outgoing successor edges of this block so multi-successor branches
+                // feeding a common `SameHomeComponent` diamond never create two
+                // interfering rematerialization registers live at the terminator.
                 let mut terminator = block.terminator.clone();
-                rematerialize(
-                    &mut control_mut(&mut terminator).operands,
-                    &mut instructions,
-                    virtual_registers,
-                    &mut next_instruction,
-                    &mut next_register,
-                )?;
+                let mut end_of_block_shared: Option<VirtualRegisterId> = None;
+                let mut end_of_block_remat = |instructions: &mut Vec<SelectedInstruction>,
+                                              virtual_registers: &mut Vec<
+                    selected_instructions::VirtualRegister,
+                >,
+                                              next_instruction: &mut u32,
+                                              next_register: &mut u32|
+                 -> Result<
+                    VirtualRegisterId,
+                    RuntimeRematerializationError,
+                > {
+                    if let Some(existing) = end_of_block_shared {
+                        return Ok(existing);
+                    }
+                    let materialization =
+                        admission::materialization(&admitted, next_instruction, next_register)?;
+                    let regenerated = materialization.register.id;
+                    virtual_registers.push(materialization.register);
+                    instructions.push(materialization.instruction);
+                    end_of_block_shared = Some(regenerated);
+                    Ok(regenerated)
+                };
+                {
+                    let mut fixed_view_reuses: Vec<(RegisterViewId, VirtualRegisterId)> =
+                        Vec::new();
+                    for operand in &mut control_mut(&mut terminator).operands {
+                        if operand.virtual_register != register
+                            || operand.access != RegisterOperandAccess::Use
+                        {
+                            continue;
+                        }
+                        if let Some(view) = operand.fixed_view {
+                            if let Some(&(_, existing)) =
+                                fixed_view_reuses.iter().find(|&&(v, _)| v == view)
+                            {
+                                operand.virtual_register = existing;
+                                continue;
+                            }
+                            let materialization = admission::materialization(
+                                &admitted,
+                                &mut next_instruction,
+                                &mut next_register,
+                            )?;
+                            let regenerated = materialization.register.id;
+                            virtual_registers.push(materialization.register);
+                            instructions.push(materialization.instruction);
+                            fixed_view_reuses.push((view, regenerated));
+                            operand.virtual_register = regenerated;
+                        } else {
+                            operand.virtual_register = end_of_block_remat(
+                                &mut instructions,
+                                virtual_registers,
+                                &mut next_instruction,
+                                &mut next_register,
+                            )?;
+                        }
+                    }
+                }
                 for successor in control_successors_mut(&mut terminator)
                     .into_iter()
                     .flatten()
@@ -144,15 +199,12 @@ pub fn rematerialize_selected_runtime_value(
                         if *argument != register {
                             continue;
                         }
-                        let materialization = admission::materialization(
-                            &admitted,
+                        *argument = end_of_block_remat(
+                            &mut instructions,
+                            virtual_registers,
                             &mut next_instruction,
                             &mut next_register,
                         )?;
-                        let regenerated = materialization.register.id;
-                        virtual_registers.push(materialization.register);
-                        instructions.push(materialization.instruction);
-                        *argument = regenerated;
                     }
                     if let Some(case) = &mut successor.structural_case {
                         for payload in &mut case.payloads {
@@ -164,15 +216,12 @@ pub fn rematerialize_selected_runtime_value(
                             if *argument != register {
                                 continue;
                             }
-                            let materialization = admission::materialization(
-                                &admitted,
+                            *argument = end_of_block_remat(
+                                &mut instructions,
+                                virtual_registers,
                                 &mut next_instruction,
                                 &mut next_register,
                             )?;
-                            let regenerated = materialization.register.id;
-                            virtual_registers.push(materialization.register);
-                            instructions.push(materialization.instruction);
-                            *argument = regenerated;
                         }
                     }
                 }

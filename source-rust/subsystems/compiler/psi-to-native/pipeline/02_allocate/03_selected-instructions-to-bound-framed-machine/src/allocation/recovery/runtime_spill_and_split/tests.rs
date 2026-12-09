@@ -1943,11 +1943,11 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
     let build_ranges = |vector_type: ScalarType| {
         let environment = environment();
         let keys = environment.selected_keys();
-        let zero = keys.packed_materialize_zero.unwrap();
+        let load = keys.packed_load_128.unwrap();
         let store = keys.packed_store_128.unwrap();
         let frame_address = keys.frame_address.unwrap();
         let call_unit = keys.call_unit[0];
-        let vector_class = environment.constraint(zero).unwrap().operands[0].class;
+        let vector_class = environment.constraint(load).unwrap().operands[1].class;
         let pointer_class = environment.constraint(frame_address).unwrap().operands[0].class;
         let array = LocalStorageSlotId::Inlined {
             call_site: 0,
@@ -1957,7 +1957,6 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
             environment: &environment,
             instructions: Vec::new(),
         };
-        body.push(SelectedInstructionKind::PackedMaterializeZero, zero, &[0]);
         body.push(
             SelectedInstructionKind::FrameAddress {
                 slot: slot_of(array),
@@ -1965,6 +1964,11 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
             },
             frame_address,
             &[1],
+        );
+        body.push(
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            load,
+            &[1, 0],
         );
         body.push(
             SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
@@ -1992,8 +1996,28 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
             &[2, 0],
         );
         let registers = vec![
-            scratch(0, vector_class, vector_type),
-            scratch(1, pointer_class, unsigned(64)),
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: vector_type,
+                class: vector_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(1),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(64),
+                class: pointer_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
             VirtualRegister {
                 id: VirtualRegisterId(2),
                 scalar_type: unsigned(64),

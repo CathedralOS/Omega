@@ -6,6 +6,8 @@ splitting around fixed-register pins (`runtime_split`).
 */
 
 #[cfg(test)]
+mod matrix_tests;
+#[cfg(test)]
 mod tests;
 
 pub(crate) mod runtime_rematerialization;

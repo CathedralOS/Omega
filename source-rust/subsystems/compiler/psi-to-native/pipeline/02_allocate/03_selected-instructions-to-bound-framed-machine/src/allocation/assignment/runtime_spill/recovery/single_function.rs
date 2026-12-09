@@ -2,17 +2,17 @@
 
 use super::*;
 
-pub(super) struct SingleFunctionNoCandidateRecovered {
+pub(crate) struct SingleFunctionNoCandidateRecovered {
     pub(super) func_idx: usize,
-    pub(super) function: std::sync::Arc<selected_instructions::SelectedFunction>,
+    pub(crate) function: std::sync::Arc<selected_instructions::SelectedFunction>,
     pub(super) liveness: std::sync::Arc<selected_instructions::FunctionLiveness>,
     pub(super) materialized: bool,
-    pub(super) ranges: std::sync::Arc<selected_instructions::FunctionLiveRanges>,
+    pub(crate) ranges: std::sync::Arc<selected_instructions::FunctionLiveRanges>,
     pub(super) legality: std::sync::Arc<register_homes::FunctionAllocationLegality>,
     pub(super) recorded: Vec<PostAllocationSelectedTransformation>,
 }
 
-pub(super) fn recover_single_function_no_candidate_views(
+pub(crate) fn recover_single_function_no_candidate_views(
     func_idx: usize,
     initial_program: selected_instructions::SelectedProgram,
     initial_site: NoCandidateViewsSite,
