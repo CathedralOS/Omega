@@ -215,8 +215,23 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     for child in running {
         failures += usize::from(!succeeded(child));
     }
+    let omega_failures = if let Some(base) = base {
+        changed::check_omega_files(Path::new(&metadata.workspace_root), base, verbose).map_err(
+            |error| {
+                eprintln!("fmt: {error}");
+                1u8
+            },
+        )?
+    } else {
+        0
+    };
     if failures > 0 {
         eprintln!("fmt: {failures} rustfmt invocation(s) failed");
+    }
+    if omega_failures > 0 {
+        eprintln!("fmt: {omega_failures} Omega source file(s) need formatting");
+    }
+    if failures > 0 || omega_failures > 0 {
         return Err(1);
     }
     Ok(())
