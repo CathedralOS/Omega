@@ -212,51 +212,87 @@ impl crate::TerminalModule {
     }
 
     /// Recognize bundled core capability services whose contract only governs
-    /// host I/O, process exit, process arguments, or wait/wake synchronization
-    /// without granting raw memory or foreign execution authority.
+    /// host I/O, networking, process exit, process arguments, or wait/wake
+    /// synchronization without granting raw memory or foreign execution
+    /// authority.
     pub fn is_core_operand_bounded_service(&self, service: semantic_vocabulary::ServiceId) -> bool {
         use language_core::bundled_files::{BundledFile, core_revision};
-        use language_core::core_vocabulary::CoreVocabulary;
+        use language_core::core_vocabulary::{CoreVocabulary, NetworkService};
         let Some(service) = self.service(service) else {
             return false;
         };
-        matches!(
-            self.bundled_marker_service(
-                service,
-                BundledFile::CoreFilesystemAuthority,
-                &core_revision::FILESYSTEM_AUTHORITY,
-                None,
+        let is_core_network = match service.parents.as_slice() {
+            [] => matches!(
+                self.bundled_marker_service(
+                    service,
+                    BundledFile::CoreNetworkAuthority,
+                    &core_revision::NETWORK_AUTHORITY,
+                    None,
+                ),
+                Ok(CoreVocabulary::NetworkService(NetworkService::Network))
             ),
-            Ok(CoreVocabulary::FilesystemService(_))
-        ) || matches!(
-            self.bundled_marker_service(
-                service,
-                BundledFile::CoreProcessAuthority,
-                &core_revision::PROCESS_AUTHORITY,
-                None,
-            ),
-            Ok(CoreVocabulary::StandardInputService
-                | CoreVocabulary::StandardOutputService
-                | CoreVocabulary::StandardErrorService
-                | CoreVocabulary::ProcessArgumentsService)
-        ) || matches!(
-            self.bundled_marker_service(
-                service,
-                BundledFile::CoreProcessExit,
-                &core_revision::PROCESS_EXIT,
-                None,
-            ),
-            Ok(CoreVocabulary::ProcessExitService)
-        ) || matches!(
-            self.bundled_service_role(
-                service,
-                BundledFile::CoreWaitWake,
-                &core_revision::WAIT_WAKE,
-                None,
-                false,
-            ),
-            Ok(CoreVocabulary::WaitWakeService)
-        )
+            [parent_id] => self.service(*parent_id).is_some_and(|parent| {
+                matches!(
+                    self.bundled_marker_service(
+                        parent,
+                        BundledFile::CoreNetworkAuthority,
+                        &core_revision::NETWORK_AUTHORITY,
+                        None,
+                    ),
+                    Ok(CoreVocabulary::NetworkService(NetworkService::Network))
+                ) && matches!(
+                    self.bundled_marker_service(
+                        service,
+                        BundledFile::CoreNetworkAuthority,
+                        &core_revision::NETWORK_AUTHORITY,
+                        Some(parent),
+                    ),
+                    Ok(CoreVocabulary::NetworkService(kind)) if kind != NetworkService::Network
+                )
+            }),
+            _ => false,
+        };
+        is_core_network
+            || matches!(
+                self.bundled_marker_service(
+                    service,
+                    BundledFile::CoreFilesystemAuthority,
+                    &core_revision::FILESYSTEM_AUTHORITY,
+                    None,
+                ),
+                Ok(CoreVocabulary::FilesystemService(_))
+            )
+            || matches!(
+                self.bundled_marker_service(
+                    service,
+                    BundledFile::CoreProcessAuthority,
+                    &core_revision::PROCESS_AUTHORITY,
+                    None,
+                ),
+                Ok(CoreVocabulary::StandardInputService
+                    | CoreVocabulary::StandardOutputService
+                    | CoreVocabulary::StandardErrorService
+                    | CoreVocabulary::ProcessArgumentsService)
+            )
+            || matches!(
+                self.bundled_marker_service(
+                    service,
+                    BundledFile::CoreProcessExit,
+                    &core_revision::PROCESS_EXIT,
+                    None,
+                ),
+                Ok(CoreVocabulary::ProcessExitService)
+            )
+            || matches!(
+                self.bundled_service_role(
+                    service,
+                    BundledFile::CoreWaitWake,
+                    &core_revision::WAIT_WAKE,
+                    None,
+                    false,
+                ),
+                Ok(CoreVocabulary::WaitWakeService)
+            )
     }
 
     /// An unused source declaration has no retained service application. When
@@ -908,5 +944,106 @@ mod tests {
             .argument_identities
             .push(arg);
         assert!(!extra_arg.is_core_operand_bounded_service(id()));
+    }
+
+    #[test]
+    fn core_operand_bounded_services_accept_network_services_and_refuse_tampering() {
+        let source_bytes =
+            include_bytes!("../../../../../../source/library/core/authority/network_authority.omg");
+        let root_module = core_fixture(
+            "authority/network_authority.omg",
+            source_bytes,
+            "Network",
+            &[],
+        );
+        assert!(root_module.is_core_operand_bounded_service(id()));
+
+        let revision = source_provenance::toolchain_owned_identity_digest(
+            "core",
+            vec!["authority".into(), "network_authority.omg".into()],
+            source_bytes,
+        )
+        .unwrap();
+        let parent_id = id();
+        let child_id = ServiceId::new(2).unwrap();
+        let parent_app_text = application("Network", vec![], vec![]);
+
+        for child_name in [
+            "NetworkResolveName",
+            "NetworkInitiateContact",
+            "NetworkServe",
+            "NetworkSend",
+            "NetworkReceive",
+        ] {
+            let mut module = root_module.clone();
+            let declaration = intern(
+                &mut module,
+                &nominal(byte_atom(OwnerForm::ToolchainSource, &revision), child_name),
+            );
+            let child_app_text = application(child_name, vec![], vec![]);
+            let child_app = intern(&mut module, &child_app_text);
+            let mut surface = ServiceSurface::default();
+            surface.trait_name = surface.identities.intern(child_name);
+            let parent_trait_name = surface.identities.intern("Network");
+            surface.receiver_applications = vec![
+                ServiceReceiverApplication {
+                    application: surface.identities.intern(&child_app_text),
+                    trait_name: surface.trait_name,
+                    trait_package_identity: None,
+                    argument_identities: Vec::new(),
+                    lifetime_argument_identities: Vec::new(),
+                    requirement_identities: Vec::new(),
+                },
+                ServiceReceiverApplication {
+                    application: surface.identities.intern(&parent_app_text),
+                    trait_name: parent_trait_name,
+                    trait_package_identity: None,
+                    argument_identities: Vec::new(),
+                    lifetime_argument_identities: Vec::new(),
+                    requirement_identities: Vec::new(),
+                },
+            ];
+            module.interfaces.services.push(ServiceDeclaration {
+                id: child_id,
+                identity: child_app,
+                parents: vec![parent_id],
+            });
+            module
+                .interfaces
+                .service_schemas
+                .push(TerminalServiceSchema {
+                    declaration,
+                    application: child_app,
+                    surface: Arc::new(surface),
+                });
+            assert!(
+                module.is_core_operand_bounded_service(child_id),
+                "expected {child_name} to be accepted"
+            );
+
+            // Detaching the Network parent must fail closed.
+            let mut detached = module.clone();
+            detached.interfaces.services[1].parents.clear();
+            assert!(!detached.is_core_operand_bounded_service(child_id));
+
+            // Tampering the Network parent declaration must refuse both parent and child.
+            let mut tampered_parent = module;
+            let foreign_parent = intern(
+                &mut tampered_parent,
+                &nominal(bare(OwnerForm::Toolchain), "Network"),
+            );
+            tampered_parent.interfaces.service_schemas[0].declaration = foreign_parent;
+            assert!(!tampered_parent.is_core_operand_bounded_service(parent_id));
+            assert!(!tampered_parent.is_core_operand_bounded_service(child_id));
+        }
+
+        // A child declared without a parent entry must be refused even as a standalone root.
+        let orphan_receive = core_fixture(
+            "authority/network_authority.omg",
+            source_bytes,
+            "NetworkReceive",
+            &[],
+        );
+        assert!(!orphan_receive.is_core_operand_bounded_service(id()));
     }
 }

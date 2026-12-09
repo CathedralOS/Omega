@@ -72,7 +72,8 @@ pub enum CoreVocabulary {
     ProcessArgumentsService,
     ProcessExitService,
     WaitWakeService,
-    NetworkService,
+    /// One of core `network_authority.omg`'s capability-only services.
+    NetworkService(NetworkService),
     UnsafeService,
     UnsafeAtom(UnsafeAtom),
     NativeImageLoadService,
@@ -137,6 +138,27 @@ impl UnsafeAtom {
             Self::ForeignCodeExecution => "ForeignCodeExecution",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NetworkService {
+    Network,
+    ResolveName,
+    InitiateContact,
+    Serve,
+    Send,
+    Receive,
+}
+
+impl NetworkService {
+    pub const ALL: [Self; 6] = [
+        Self::Network,
+        Self::ResolveName,
+        Self::InitiateContact,
+        Self::Serve,
+        Self::Send,
+        Self::Receive,
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -470,7 +492,37 @@ const ROWS: &[CoreVocabularyRow] = &[
         "authority/network_authority.omg",
         "Network",
         BundledFile::CoreNetworkAuthority,
-        CoreVocabulary::NetworkService,
+        CoreVocabulary::NetworkService(NetworkService::Network),
+    ),
+    row(
+        "authority/network_authority.omg",
+        "NetworkResolveName",
+        BundledFile::CoreNetworkAuthority,
+        CoreVocabulary::NetworkService(NetworkService::ResolveName),
+    ),
+    row(
+        "authority/network_authority.omg",
+        "NetworkInitiateContact",
+        BundledFile::CoreNetworkAuthority,
+        CoreVocabulary::NetworkService(NetworkService::InitiateContact),
+    ),
+    row(
+        "authority/network_authority.omg",
+        "NetworkServe",
+        BundledFile::CoreNetworkAuthority,
+        CoreVocabulary::NetworkService(NetworkService::Serve),
+    ),
+    row(
+        "authority/network_authority.omg",
+        "NetworkSend",
+        BundledFile::CoreNetworkAuthority,
+        CoreVocabulary::NetworkService(NetworkService::Send),
+    ),
+    row(
+        "authority/network_authority.omg",
+        "NetworkReceive",
+        BundledFile::CoreNetworkAuthority,
+        CoreVocabulary::NetworkService(NetworkService::Receive),
     ),
     row(
         "authority/filesystem_authority.omg",

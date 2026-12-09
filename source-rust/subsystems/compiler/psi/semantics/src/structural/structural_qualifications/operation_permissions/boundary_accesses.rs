@@ -286,8 +286,8 @@ impl Permissions<'_, '_> {
         }
         let header = self.module.boundary_machine(*boundary)?;
         let declaration = header.declaration.as_ref()?;
-        // Fixed core filesystem, process, exit, and wait/wake services may
-        // interact with their host domains, while the typed call-scoped
+        // Fixed core filesystem, network, process, exit, and wait/wake services
+        // may interact with their host domains, while the typed call-scoped
         // operands still bound which caller storage crosses the interface.
         // Keep arbitrary services and installation-dependent reach opaque,
         // including raw memory and foreign execution authority.

@@ -30,6 +30,11 @@ fn saved_program_owners_match_the_producers_canonical_revisions() {
             core_revision::FILESYSTEM_AUTHORITY,
         ),
         (
+            BundledFile::CoreNetworkAuthority,
+            &["authority", "network_authority.omg"],
+            core_revision::NETWORK_AUTHORITY,
+        ),
+        (
             BundledFile::CoreFloatOperations,
             &["float", "float_operations.omg"],
             core_revision::FLOAT_OPERATIONS,

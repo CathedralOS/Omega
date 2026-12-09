@@ -322,3 +322,199 @@ reaches |proc_exit|::ProcessExit + |net_auth|::NetworkInitiateContact {
         "{reason}"
     );
 }
+
+#[test]
+fn linux_native_network_receive_alongside_access_policy_run() {
+    let dir = project::stage(
+        "linux-native-network-run-live",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/network_authority.omg as net_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/virtual_memory.omg as vm;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "linux_net_run_live" };
+    let allowed: [BoundaryServiceReference; 9] = [
+        Build::service::<|proc_auth|::StandardOutput>(builder),
+        Build::service::<|proc_exit|::ProcessExit>(builder),
+        Build::service::<|vm|::OsPageMemory>(builder),
+        Build::service::<|net_auth|::Network>(builder),
+        Build::service::<|net_auth|::NetworkResolveName>(builder),
+        Build::service::<|net_auth|::NetworkServe>(builder),
+        Build::service::<|net_auth|::NetworkInitiateContact>(builder),
+        Build::service::<|net_auth|::NetworkSend>(builder),
+        Build::service::<|net_auth|::NetworkReceive>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/authority/network_authority.omg as net_auth;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/network.omg as net;
+use {system}/virtual_memory.omg as vm;
+
+public domain<T> T::PagePlacement;
+
+public data Scratch {
+    buf: [u8; 32];
+}
+
+public machine main()
+blocks?
+reaches |proc_exit|::ProcessExit
+    + |vm|::OsPageMemory
+    + |net_auth|::NetworkServe
+    + |net_auth|::NetworkInitiateContact
+    + |net_auth|::NetworkSend
+    + |net_auth|::NetworkReceive
+crashes? Trap
+crashes? Abort {
+    let byte_count: u64 = |vm|::page_round_up_4k(size_of::<Scratch>());
+    transition |vm|::VirtualMemoryHost::try_allocate(byte_count) {
+        |vm|::VirtualMemoryResult::Ok { extent } -> blocks? with_storage(move extent),
+        |vm|::VirtualMemoryResult::Failed { .. } -> |proc_exit|::ProcessExit::exit_process(1)
+    }
+
+    machine with_storage(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    blocks?
+    reaches |proc_exit|::ProcessExit
+        + |vm|::OsPageMemory
+        + |net_auth|::NetworkServe
+        + |net_auth|::NetworkInitiateContact
+        + |net_auth|::NetworkSend
+        + |net_auth|::NetworkReceive
+    crashes? Trap
+    crashes? Abort {
+        mutable scratch_run: |run|::Run<Scratch in PagePlacement, Scratch> in |run|::Run::Live<Scratch in PagePlacement, Scratch> =
+            |run|::Run::initialize_zeroed::<Scratch in PagePlacement, Scratch>(move storage);
+        let ok: bool = blocks? run_loopback(@mutable scratch_run);
+        let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+            |run|::Run::retire_plain::<Scratch in PagePlacement, Scratch>(move scratch_run);
+        |vm|::VirtualMemoryHost::deallocate(move retired);
+        transition ok {
+            true -> |proc_exit|::ProcessExit::exit_process(0),
+            false -> |proc_exit|::ProcessExit::exit_process(1)
+        }
+    }
+
+    machine run_loopback(r: @mutable |run|::Run<Scratch in PagePlacement, Scratch> in |run|::Run::Live<Scratch in PagePlacement, Scratch>) -> bool
+    blocks?
+    reaches |net_auth|::NetworkServe
+        + |net_auth|::NetworkInitiateContact
+        + |net_auth|::NetworkSend
+        + |net_auth|::NetworkReceive {
+        let rw: @mutable [Scratch] = |run|::Run::as_mut_slice(r);
+        transition rw.length == 1u64 {
+            true -> blocks? invoke_loopback(rw),
+            false -> false
+        }
+    }
+
+    machine invoke_loopback(rw: @mutable [Scratch]) -> bool
+    requires rw.length == 1u64
+    blocks?
+    reaches |net_auth|::NetworkServe
+        + |net_auth|::NetworkInitiateContact
+        + |net_auth|::NetworkSend
+        + |net_auth|::NetworkReceive {
+        blocks? bind_and_echo(@mutable rw[0])
+    }
+
+    machine bind_and_echo(scratch: @mutable Scratch) -> bool
+    blocks?
+    reaches |net_auth|::NetworkServe
+        + |net_auth|::NetworkInitiateContact
+        + |net_auth|::NetworkSend
+        + |net_auth|::NetworkReceive {
+        let lres: |net|::ListenerOutcome = blocks? |net|::NetworkService::bind_listener(|net|::ipv4_endpoint(127, 0, 0, 1, 0), 4);
+        transition lres {
+            |net|::ListenerOutcome::Ok { listener } -> blocks? connect_and_echo(listener, scratch),
+            |net|::ListenerOutcome::Error { .. } -> false
+        }
+    }
+
+    machine connect_and_echo(lis: |net|::ListenerSocket, scratch: @mutable Scratch) -> bool
+    blocks?
+    reaches |net_auth|::NetworkServe
+        + |net_auth|::NetworkInitiateContact
+        + |net_auth|::NetworkSend
+        + |net_auth|::NetworkReceive {
+        let cres: |net|::FlowOutcome = blocks? |net|::NetworkService::connect_flow(lis.local);
+        transition cres {
+            |net|::FlowOutcome::Ok { flow } -> blocks? accept_and_recv(lis, flow, scratch),
+            |net|::FlowOutcome::Error { .. } -> {
+                _ = blocks? |net|::NetworkService::close_listener(lis);
+                false
+            }
+        }
+    }
+
+    machine accept_and_recv(lis: |net|::ListenerSocket, cli: |net|::ConnectedFlow, scratch: @mutable Scratch) -> bool
+    blocks?
+    reaches |net_auth|::NetworkServe + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+        let ares: |net|::FlowOutcome = blocks? |net|::NetworkService::accept_flow(@lis);
+        transition ares {
+            |net|::FlowOutcome::Ok { flow } -> blocks? recv_into_run(lis, cli, flow, scratch),
+            |net|::FlowOutcome::Error { .. } -> {
+                _ = blocks? |net|::NetworkService::close_flow(cli);
+                _ = blocks? |net|::NetworkService::close_listener(lis);
+                false
+            }
+        }
+    }
+
+    machine recv_into_run(
+        lis: |net|::ListenerSocket,
+        cli: |net|::ConnectedFlow,
+        srv: |net|::ConnectedFlow,
+        scratch: @mutable Scratch
+    ) -> bool
+    blocks?
+    reaches |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+        let s: |net|::TransferOutcome = blocks? |net|::NetworkService::send_flow(@cli, "hi");
+        let r: |net|::TransferOutcome = blocks? |net|::NetworkService::receive_flow(@srv, @mutable scratch.buf[..], 32);
+        let ok_s: bool = match s { |net|::TransferOutcome::Ok { count } -> count == 2, _ -> false };
+        let ok_r: bool = match r {
+            |net|::TransferOutcome::Ok { count } -> count == 2 && scratch.buf[0] == 104 && scratch.buf[1] == 105,
+            _ -> false
+        };
+        _ = blocks? |net|::NetworkService::close_flow(cli);
+        _ = blocks? |net|::NetworkService::close_flow(srv);
+        _ = blocks? |net|::NetworkService::close_listener(lis);
+        ok_s && ok_r
+    }
+}
+"#,
+            ),
+        ],
+    );
+    let dir = dir.path();
+    let built = project::omega(dir, &["--build-dir", "out", "build.omg"]);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.join("out/omega-program"))
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
