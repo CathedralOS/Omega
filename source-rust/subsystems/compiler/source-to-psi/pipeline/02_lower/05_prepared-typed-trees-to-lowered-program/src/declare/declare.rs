@@ -895,8 +895,6 @@ fn remap_machine_declaration(
     }
 }
 
-use crate::source_state::service_declarations::service_declaration_commitment;
-
 mod boundary_contracts;
 mod boundary_sources;
 mod providers;

@@ -184,6 +184,31 @@ impl AppliedTraitScope<'_> {
                 .is_some_and(|start| *start == self.substitutions.len())
     }
 
+    /// Whether projecting this scope as a service surface produces the exact
+    /// same declaration, requirements, and correspondence as
+    /// `AppliedTraitScope::abstract_scope(self.declaration)`.
+    pub fn is_abstract_projection_equivalent(&self, program: &TypedTrees) -> bool {
+        if !program.trait_type_parameters(self.declaration).is_empty()
+            || !self.declaration.lifetime_parameters.is_empty()
+        {
+            return false;
+        }
+        let invocation_frames = self
+            .region_scopes
+            .iter()
+            .take_while(|frame| {
+                frame.declaration.is_valid()
+                    && program.symbols.get(frame.declaration).kind == symbols::SymbolKind::Machine
+            })
+            .count();
+        self.substitution_scope_starts
+            .get(invocation_frames)
+            .is_some_and(|start| *start == self.substitutions.len())
+            && self.region_scopes[invocation_frames..]
+                .iter()
+                .all(|frame| frame.lifetimes.is_empty())
+    }
+
     pub fn portable_application_identity(
         &self,
         program: &TypedTrees,

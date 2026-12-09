@@ -12,6 +12,7 @@ fn boundary_error(kind: LoweringRefusalKind, message: impl Into<String>) -> Diag
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn boundary(
     typed: &TypedTrees,
+    captures: &crate::SharedReading,
     symbol: SymbolHandle,
     header: &BoundaryDeclarationSource,
     execution: terminal_psi::CheckedBoundaryExecution,
@@ -138,6 +139,7 @@ pub(crate) fn boundary(
     ) {
         return primitive_boundary(
             typed,
+            captures,
             symbol,
             header,
             execution,
@@ -177,7 +179,7 @@ pub(crate) fn boundary(
             "a boundary toolchain source has no exact identity",
         )
     })?;
-    let service_declaration = service_declaration_commitment(typed, owner)?;
+    let service_declaration = captures.service_declaration_commitment(typed, owner)?;
     let (owner, source, method_arguments) = trait_requirement(
         typed,
         sources,
@@ -209,6 +211,7 @@ pub(crate) fn boundary(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn primitive_boundary(
     typed: &TypedTrees,
+    captures: &crate::SharedReading,
     symbol: SymbolHandle,
     header: &BoundaryDeclarationSource,
     execution: terminal_psi::CheckedBoundaryExecution,
@@ -281,7 +284,7 @@ pub(super) fn primitive_boundary(
             "primitive operation differs from its declared service requirement",
         ));
     }
-    let service_declaration = service_declaration_commitment(typed, service)?;
+    let service_declaration = captures.service_declaration_commitment(typed, service)?;
     top_level_boundary(
         typed,
         symbol,
@@ -916,9 +919,11 @@ mod tests {
             operational: [false, false],
         };
         let mut identities = TerminalIdentityTableBuilder::default();
+        let shared = crate::shared_reading(&typed);
 
         let intrinsic_err = boundary(
             &typed,
+            &shared,
             SymbolHandle::default(),
             &header,
             terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts,
@@ -937,6 +942,7 @@ mod tests {
 
         let owner_err = boundary(
             &typed,
+            &shared,
             SymbolHandle::default(),
             &header,
             terminal_psi::CheckedBoundaryExecution::Provider,

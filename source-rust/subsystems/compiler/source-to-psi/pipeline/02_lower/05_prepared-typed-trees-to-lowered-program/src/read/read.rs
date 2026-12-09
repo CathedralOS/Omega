@@ -230,7 +230,7 @@ pub(crate) struct Program<'t> {
     pub purpose: source_provenance::DependencyScope,
     /// One slot per source mathematical declaration, indexed by publication.
     pub predicate_definitions: Vec<Option<PredicateDefinition>>,
-    shared: crate::SharedReading,
+    pub(crate) shared: crate::SharedReading,
     calling_policy_boundaries: Vec<SymbolHandle>,
     /// Machines whose body a calling policy publishes; never replaced by a summary.
     calling_policy_bodies: Vec<MachineId>,

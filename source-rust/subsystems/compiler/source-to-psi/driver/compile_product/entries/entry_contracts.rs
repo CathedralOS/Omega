@@ -164,49 +164,44 @@ impl super::super::ProductSourceInputs<'_> {
     }
 }
 
-/// Resolve the selected target schema inside its admitted contract source.
+/// Resolve the selected target entry schema inside its admitted contract
+/// source without projecting unrelated boundary declarations, conformances, or
+/// calling ABIs.
 pub fn selected_program_entry_boundary(
-    catalog: crate::source_state::service_declarations::ServiceCatalog<'_>,
+    typed: &crate::source_state::TypedTrees,
+    exact_sources: &[(source_text::SourceId, [u8; 32])],
     profile: &SourceTarget,
     boundary_schema: Option<&str>,
 ) -> Result<symbols::SymbolHandle, Vec<diagnostics::Diagnostic>> {
-    use crate::source_state::service_declarations::ProviderSchemaDeclaration;
+    use crate::source_state::service_declarations::{
+        exact_identity, projection, provider_declarations::ProviderPlanningContext,
+    };
     let failure = |message| {
         vec![Diagnostic::error(message).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)]
     };
-    let context = catalog.context();
-    if context.scope != source_provenance::DependencyScope::Product {
-        return Err(failure(
-            "selected entry boundary requires the Product service catalog",
-        ));
-    }
-    let typed = context.typed;
-    let exact_sources = catalog.exact_toolchain_sources();
+    let context = ProviderPlanningContext::new(typed, source_provenance::DependencyScope::Product);
     let contract = physical_entry_contract(profile)?;
     let schema = boundary_schema
         .or(profile.boundary_schema)
         .ok_or_else(|| failure("selected target has no calling boundary schema"))?;
     let mut matching = Vec::new();
-    for declaration in catalog.declared_traits() {
-        let ProviderSchemaDeclaration::BoundaryTrait(symbol) = declaration.schema else {
-            continue;
-        };
-        let definition = typed
-            .traits()
-            .iter()
-            .find(|row| row.symbol == symbol)
-            .ok_or_else(|| failure("catalog boundary has no actual typed declaration"))?;
-        // The slot names the package-relative declaration in its authenticated source.
+    for definition in typed
+        .traits()
+        .iter()
+        .filter(|definition| definition.is_boundary && context.contains(definition.symbol))
+    {
         if typed.trait_declaration_path(definition) != schema {
             continue;
         }
+        let symbol = definition.symbol;
+        let package = typed.symbols.symbol_package_identity(symbol);
         let owns = typed
             .symbols
             .symbol_provenance_source_span(symbol)
             .and_then(|span| typed.symbols.source_file(span))
             .is_some_and(|file| {
                 contract.owns(file)
-                    && declaration.package == file.package_identity
+                    && package == file.package_identity
                     && (file.package_identity.is_some()
                         || exact_sources
                             .iter()
@@ -215,14 +210,11 @@ pub fn selected_program_entry_boundary(
         if !owns {
             continue;
         }
-        // PreparedServiceCatalog authenticated this exact package/toolchain
-        // nominal owner with the supplied digest registry. Text is not enough.
-        declaration
-            .nominal_identity
-            .as_ref()
-            .map_err(|error| vec![error.clone()])?;
-        let surface = declaration.surface.map_err(|error| vec![error])?;
-        surface.exact_requirements().map_err(|error| vec![error])?;
+        exact_identity(typed, symbol, exact_sources).map_err(|error| vec![error])?;
+        let projected = projection::from_typed(context, definition).map_err(|error| vec![error])?;
+        projected
+            .validate_correspondence()
+            .map_err(|error| vec![error])?;
         matching.push(symbol);
     }
     match matching.as_slice() {
