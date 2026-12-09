@@ -1225,6 +1225,129 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(3, 0x7c, destination_xmm, left_xmm, right_xmm),
+            Self::VpaddwYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0xfd, destination_ymm, left_ymm, right_ymm),
+            Self::VpsubwYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0xf9, destination_ymm, left_ymm, right_ymm),
+            Self::VpmaddwdYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0xf5, destination_ymm, left_ymm, right_ymm),
+            Self::VpadddYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0xfe, destination_ymm, left_ymm, right_ymm),
+            Self::VpsubdYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0xfa, destination_ymm, left_ymm, right_ymm),
+            Self::VpmulldYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_ymm,
+                opcode: 0x40,
+                reg: destination_ymm,
+                rm: right_ymm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::VpackssdwYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0x6b, destination_ymm, left_ymm, right_ymm),
+            Self::VpackuswbYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0x67, destination_ymm, left_ymm, right_ymm),
+            Self::VpermqYmm {
+                destination_ymm,
+                source_ymm,
+                imm,
+            } => Some(VexSpec {
+                map: 3,
+                pp: 1,
+                w: true,
+                vvvv: 0,
+                opcode: 0x00,
+                reg: destination_ymm,
+                rm: source_ymm,
+                mem_disp: None,
+                imm8: Some(imm),
+            }),
+            Self::VpsrawImmYmm {
+                destination_ymm,
+                source_ymm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_ymm,
+                opcode: 0x71,
+                reg: 4,
+                rm: source_ymm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsradImmYmm {
+                destination_ymm,
+                source_ymm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_ymm,
+                opcode: 0x72,
+                reg: 4,
+                rm: source_ymm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpmovzxbwYmm {
+                destination_ymm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x30,
+                reg: destination_ymm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::VpmovsxwdYmm {
+                destination_ymm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x23,
+                reg: destination_ymm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             _ => None,
         }
     }
@@ -1242,6 +1365,19 @@ impl Instruction {
                 | Self::Vfmadd231psYmm { .. }
                 | Self::Vfmadd132psYmm { .. }
                 | Self::Vextractf128Hi { .. }
+                | Self::VpaddwYmm { .. }
+                | Self::VpsubwYmm { .. }
+                | Self::VpmaddwdYmm { .. }
+                | Self::VpadddYmm { .. }
+                | Self::VpsubdYmm { .. }
+                | Self::VpmulldYmm { .. }
+                | Self::VpackssdwYmm { .. }
+                | Self::VpackuswbYmm { .. }
+                | Self::VpermqYmm { .. }
+                | Self::VpsrawImmYmm { .. }
+                | Self::VpsradImmYmm { .. }
+                | Self::VpmovzxbwYmm { .. }
+                | Self::VpmovsxwdYmm { .. }
         )
     }
 

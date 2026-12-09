@@ -257,6 +257,18 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedMulF32x8Reg
         | PackedFmaF32x8Reg
         | PackedHsumF32x8ToF32Reg
+        | PackedAddI16x16Reg
+        | PackedSubI16x16Reg
+        | PackedMaddI16x16ToI32x8Reg
+        | PackedAddI32x8Reg
+        | PackedSubI32x8Reg
+        | PackedMulI32x8Reg
+        | PackedPackI32x8ToI16x16Reg
+        | PackedNarrowI16x16ToU8x32Reg
+        | PackedSraI16x16Reg { .. }
+        | PackedSraI32x8Reg { .. }
+        | PackedWidenU8x16ToI16x16Reg
+        | PackedWidenI16x8ToI32x8Reg
         | PackedConcatU8x8Reg
         | PackedWidenAddU8x8ToI16x8Reg
         | PackedWidenAddHighU8x16ToI16x8Reg

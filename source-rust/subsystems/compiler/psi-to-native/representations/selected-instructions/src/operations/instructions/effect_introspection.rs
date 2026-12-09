@@ -388,6 +388,18 @@ impl SelectedInstructionKind {
             | Self::PackedMulF32x8Reg
             | Self::PackedFmaF32x8Reg
             | Self::PackedHsumF32x8ToF32Reg
+            | Self::PackedAddI16x16Reg
+            | Self::PackedSubI16x16Reg
+            | Self::PackedMaddI16x16ToI32x8Reg
+            | Self::PackedAddI32x8Reg
+            | Self::PackedSubI32x8Reg
+            | Self::PackedMulI32x8Reg
+            | Self::PackedPackI32x8ToI16x16Reg
+            | Self::PackedNarrowI16x16ToU8x32Reg
+            | Self::PackedSraI16x16Reg { .. }
+            | Self::PackedSraI32x8Reg { .. }
+            | Self::PackedWidenU8x16ToI16x16Reg
+            | Self::PackedWidenI16x8ToI32x8Reg
             | Self::PackedConcatU8x8Reg
             | Self::PackedWidenAddU8x8ToI16x8Reg
             | Self::PackedWidenAddHighU8x16ToI16x8Reg
@@ -1097,6 +1109,18 @@ impl SelectedInstructionKind {
             | Self::PackedMulF32x8Reg
             | Self::PackedFmaF32x8Reg
             | Self::PackedHsumF32x8ToF32Reg
+            | Self::PackedAddI16x16Reg
+            | Self::PackedSubI16x16Reg
+            | Self::PackedMaddI16x16ToI32x8Reg
+            | Self::PackedAddI32x8Reg
+            | Self::PackedSubI32x8Reg
+            | Self::PackedMulI32x8Reg
+            | Self::PackedPackI32x8ToI16x16Reg
+            | Self::PackedNarrowI16x16ToU8x32Reg
+            | Self::PackedSraI16x16Reg { .. }
+            | Self::PackedSraI32x8Reg { .. }
+            | Self::PackedWidenU8x16ToI16x16Reg
+            | Self::PackedWidenI16x8ToI32x8Reg
             | Self::PackedConcatU8x8Reg
             | Self::PackedWidenAddU8x8ToI16x8Reg
             | Self::PackedWidenAddHighU8x16ToI16x8Reg

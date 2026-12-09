@@ -53,6 +53,18 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedMulF32x8Reg
             | Kind::PackedFmaF32x8Reg
             | Kind::PackedHsumF32x8ToF32Reg
+            | Kind::PackedAddI16x16Reg
+            | Kind::PackedSubI16x16Reg
+            | Kind::PackedMaddI16x16ToI32x8Reg
+            | Kind::PackedAddI32x8Reg
+            | Kind::PackedSubI32x8Reg
+            | Kind::PackedMulI32x8Reg
+            | Kind::PackedPackI32x8ToI16x16Reg
+            | Kind::PackedNarrowI16x16ToU8x32Reg
+            | Kind::PackedSraI16x16Reg { .. }
+            | Kind::PackedSraI32x8Reg { .. }
+            | Kind::PackedWidenU8x16ToI16x16Reg
+            | Kind::PackedWidenI16x8ToI32x8Reg
     )
 }
 
@@ -196,11 +208,25 @@ fn spec(
                 vec![1],
             ))
         }
-        Kind::PackedAddF32x8Reg | Kind::PackedSubF32x8Reg | Kind::PackedMulF32x8Reg => {
+        Kind::PackedAddF32x8Reg
+        | Kind::PackedSubF32x8Reg
+        | Kind::PackedMulF32x8Reg
+        | Kind::PackedAddI16x16Reg
+        | Kind::PackedSubI16x16Reg
+        | Kind::PackedMaddI16x16ToI32x8Reg
+        | Kind::PackedAddI32x8Reg
+        | Kind::PackedSubI32x8Reg
+        | Kind::PackedMulI32x8Reg => {
             let family = match kind {
                 Kind::PackedAddF32x8Reg => Family::PackedAddF32x8Reg,
                 Kind::PackedSubF32x8Reg => Family::PackedSubF32x8Reg,
                 Kind::PackedMulF32x8Reg => Family::PackedMulF32x8Reg,
+                Kind::PackedAddI16x16Reg => Family::PackedAddI16x16Reg,
+                Kind::PackedSubI16x16Reg => Family::PackedSubI16x16Reg,
+                Kind::PackedMaddI16x16ToI32x8Reg => Family::PackedMaddI16x16ToI32x8Reg,
+                Kind::PackedAddI32x8Reg => Family::PackedAddI32x8Reg,
+                Kind::PackedSubI32x8Reg => Family::PackedSubI32x8Reg,
+                Kind::PackedMulI32x8Reg => Family::PackedMulI32x8Reg,
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
@@ -226,6 +252,36 @@ fn spec(
                     left_ymm,
                     right_ymm,
                 },
+                Kind::PackedAddI16x16Reg => Insn::VpaddwYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSubI16x16Reg => Insn::VpsubwYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMaddI16x16ToI32x8Reg => Insn::VpmaddwdYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedAddI32x8Reg => Insn::VpadddYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSubI32x8Reg => Insn::VpsubdYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMulI32x8Reg => Insn::VpmulldYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
                 _ => unreachable!(),
             };
             Ok(pure(
@@ -234,6 +290,112 @@ fn spec(
                 vec![dst_id],
                 vec![0, 1],
                 vec![2],
+            ))
+        }
+        Kind::PackedPackI32x8ToI16x16Reg | Kind::PackedNarrowI16x16ToU8x32Reg => {
+            let family = match kind {
+                Kind::PackedPackI32x8ToI16x16Reg => Family::PackedPackI32x8ToI16x16Reg,
+                Kind::PackedNarrowI16x16ToU8x32Reg => Family::PackedNarrowI16x16ToU8x32Reg,
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, family)?;
+            let &[lhs_id, rhs_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let left_ymm = resolve_ymm(physical, lhs_id)?;
+            let right_ymm = resolve_ymm(physical, rhs_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            let pack = match kind {
+                Kind::PackedPackI32x8ToI16x16Reg => Insn::VpackssdwYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedNarrowI16x16ToU8x32Reg => Insn::VpackuswbYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                _ => unreachable!(),
+            };
+            // AVX2 vpackssdw/vpackuswb pack within each 128-bit lane:
+            // [lo_a, lo_b, hi_a, hi_b]. vpermq with 0xD8 (3,1,2,0) restores
+            // linear order [lo_a, hi_a, lo_b, hi_b] in place.
+            let perm = Insn::VpermqYmm {
+                destination_ymm,
+                source_ymm: destination_ymm,
+                imm: 0xd8,
+            };
+            Ok(pure(
+                vec![pack, perm],
+                vec![lhs_id, rhs_id],
+                vec![dst_id],
+                vec![0, 1],
+                vec![2],
+            ))
+        }
+        Kind::PackedSraI16x16Reg { count } | Kind::PackedSraI32x8Reg { count } => {
+            let family = match kind {
+                Kind::PackedSraI16x16Reg { .. } => Family::PackedSraI16x16Reg,
+                Kind::PackedSraI32x8Reg { .. } => Family::PackedSraI32x8Reg,
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, family)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_ymm = resolve_ymm(physical, src_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            let insn = match kind {
+                Kind::PackedSraI16x16Reg { .. } => Insn::VpsrawImmYmm {
+                    destination_ymm,
+                    source_ymm,
+                    count,
+                },
+                Kind::PackedSraI32x8Reg { .. } => Insn::VpsradImmYmm {
+                    destination_ymm,
+                    source_ymm,
+                    count,
+                },
+                _ => unreachable!(),
+            };
+            Ok(pure(
+                vec![insn],
+                vec![src_id],
+                vec![dst_id],
+                vec![0],
+                vec![1],
+            ))
+        }
+        Kind::PackedWidenU8x16ToI16x16Reg | Kind::PackedWidenI16x8ToI32x8Reg => {
+            let family = match kind {
+                Kind::PackedWidenU8x16ToI16x16Reg => Family::PackedWidenU8x16ToI16x16Reg,
+                Kind::PackedWidenI16x8ToI32x8Reg => Family::PackedWidenI16x8ToI32x8Reg,
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, family)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_xmm = resolve_xmm(physical, src_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            let insn = match kind {
+                Kind::PackedWidenU8x16ToI16x16Reg => Insn::VpmovzxbwYmm {
+                    destination_ymm,
+                    source_xmm,
+                },
+                Kind::PackedWidenI16x8ToI32x8Reg => Insn::VpmovsxwdYmm {
+                    destination_ymm,
+                    source_xmm,
+                },
+                _ => unreachable!(),
+            };
+            Ok(pure(
+                vec![insn],
+                vec![src_id],
+                vec![dst_id],
+                vec![0],
+                vec![1],
             ))
         }
         Kind::PackedFmaF32x8Reg => {

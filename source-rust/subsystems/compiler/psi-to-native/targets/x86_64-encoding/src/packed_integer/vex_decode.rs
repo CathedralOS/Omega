@@ -110,6 +110,123 @@ impl Instruction {
                             tail,
                         )
                     }
+                    (1, 1, false, 0xfd) => (
+                        Self::VpaddwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xf9) => (
+                        Self::VpsubwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xf5) => (
+                        Self::VpmaddwdYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xfe) => (
+                        Self::VpadddYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xfa) => (
+                        Self::VpsubdYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x40) => (
+                        Self::VpmulldYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x6b) => (
+                        Self::VpackssdwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x67) => (
+                        Self::VpackuswbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (3, 1, true, 0x00) if vvvv == 0 => {
+                        let (&imm, tail) = after_modrm.split_first()?;
+                        (
+                            Self::VpermqYmm {
+                                destination_ymm: reg,
+                                source_ymm: rm,
+                                imm,
+                            },
+                            tail,
+                        )
+                    }
+                    (1, 1, false, 0x71) if reg == 4 => {
+                        let (&count, tail) = after_modrm.split_first()?;
+                        if count >= 16 {
+                            return None;
+                        }
+                        (
+                            Self::VpsrawImmYmm {
+                                destination_ymm: vvvv,
+                                source_ymm: rm,
+                                count,
+                            },
+                            tail,
+                        )
+                    }
+                    (1, 1, false, 0x72) if reg == 4 => {
+                        let (&count, tail) = after_modrm.split_first()?;
+                        if count >= 32 {
+                            return None;
+                        }
+                        (
+                            Self::VpsradImmYmm {
+                                destination_ymm: vvvv,
+                                source_ymm: rm,
+                                count,
+                            },
+                            tail,
+                        )
+                    }
+                    (2, 1, false, 0x30) if vvvv == 0 => (
+                        Self::VpmovzxbwYmm {
+                            destination_ymm: reg,
+                            source_xmm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x23) if vvvv == 0 => (
+                        Self::VpmovsxwdYmm {
+                            destination_ymm: reg,
+                            source_xmm: rm,
+                        },
+                        after_modrm,
+                    ),
                     _ => return None,
                 };
                 return Some((instruction, tail));

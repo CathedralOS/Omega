@@ -880,3 +880,72 @@ public machine vuqrshrn_u16x8<'input, const Count: u64>(source: @'input [u16; 8]
 reaches none
 requires Count < 9u64
 ;
+
+// 256-bit AVX2 integer packed arithmetic on sixteen signed 16-bit lanes (`i16x16`)
+// and eight signed 32-bit lanes (`i32x8`). Lower to 256-bit `ymm` AVX2 instructions
+// on x86-64 and split into two 128-bit operations on targets without 256-bit SIMD.
+
+// Sixteen signed 16-bit lanes wrap independently under addition.
+public machine vpaddw_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i16; 16]
+reaches none
+;
+
+// Sixteen signed 16-bit lanes wrap independently under subtraction.
+public machine vpsubw_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i16; 16]
+reaches none
+;
+
+// Multiply adjacent signed 16-bit pairs and sum into eight signed 32-bit lanes:
+// out[k] = left[2*k] * right[2*k] + left[2*k + 1] * right[2*k + 1] for k in 0..8.
+public machine vpmaddwd_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i32; 8]
+reaches none
+;
+
+// Eight signed 32-bit lanes wrap independently under addition.
+public machine vpaddd_i32x8<'left, 'right>(left: @'left [i32; 8], right: @'right [i32; 8]) -> [i32; 8]
+reaches none
+;
+
+// Eight signed 32-bit lanes wrap independently under subtraction.
+public machine vpsubd_i32x8<'left, 'right>(left: @'left [i32; 8], right: @'right [i32; 8]) -> [i32; 8]
+reaches none
+;
+
+// Eight signed 32-bit lanes wrap independently under multiplication.
+public machine vpmulld_i32x8<'left, 'right>(left: @'left [i32; 8], right: @'right [i32; 8]) -> [i32; 8]
+reaches none
+;
+
+// Saturating narrow of two 8-lane signed 32-bit vectors into sixteen signed 16-bit lanes
+// in linear lane order: [left[0..8], right[0..8]] clamped to [-32768..=32767].
+public machine vpackssdw_i32x8<'left, 'right>(left: @'left [i32; 8], right: @'right [i32; 8]) -> [i16; 16]
+reaches none
+;
+
+// Saturating narrow of two 16-lane signed 16-bit vectors into thirty-two unsigned 8-bit lanes
+// in linear lane order: [left[0..16], right[0..16]] clamped to [0..=255].
+public machine vpackuswb_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [u8; 32]
+reaches none
+;
+
+// Lane-wise arithmetic right shift on sixteen 16-bit signed lanes by a constant count in 0..16.
+public machine vpsraw_i16x16<'input, const Count: u64>(source: @'input [i16; 16]) -> [i16; 16]
+reaches none
+requires Count < 16u64
+;
+
+// Lane-wise arithmetic right shift on eight 32-bit signed lanes by a constant count in 0..32.
+public machine vpsrad_i32x8<'input, const Count: u64>(source: @'input [i32; 8]) -> [i32; 8]
+reaches none
+requires Count < 32u64
+;
+
+// Zero-extend sixteen unsigned bytes to sixteen signed 16-bit lanes.
+public machine vpmovzxbw_u8x16<'input>(source: @'input [u8; 16]) -> [i16; 16]
+reaches none
+;
+
+// Sign-extend eight signed 16-bit lanes to eight signed 32-bit lanes.
+public machine vpmovsxwd_i16x8<'input>(source: @'input [i16; 8]) -> [i32; 8]
+reaches none
+;

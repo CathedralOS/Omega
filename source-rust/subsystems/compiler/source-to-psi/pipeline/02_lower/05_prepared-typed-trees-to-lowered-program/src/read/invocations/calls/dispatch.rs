@@ -100,6 +100,7 @@ impl<'t> Program<'t> {
                             | PackedIntegerPrimitive::ShiftRightLogicalU32x4
                             | PackedIntegerPrimitive::ShiftLeftI32x4
                             | PackedIntegerPrimitive::ShiftRightLogicalI32x4
+                            | PackedIntegerPrimitive::ShiftRightI32x8
                     ) {
                         32
                     } else if matches!(
@@ -248,6 +249,66 @@ impl<'t> Program<'t> {
                     PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating {
                         count: shift_count("packed rounding narrowing shift")?,
                     },
+                )
+            }
+            PackedIntegerPrimitive::WrappingAddI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingAddI16x16,
+                )
+            }
+            PackedIntegerPrimitive::WrappingSubI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingSubI16x16,
+                )
+            }
+            PackedIntegerPrimitive::MulAddWordsI16x16ToI32x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MulAddWordsI16x16ToI32x8,
+                )
+            }
+            PackedIntegerPrimitive::WrappingAddI32x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingAddI32x8,
+                )
+            }
+            PackedIntegerPrimitive::WrappingSubI32x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingSubI32x8,
+                )
+            }
+            PackedIntegerPrimitive::WrappingMulI32x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingMulI32x8,
+                )
+            }
+            PackedIntegerPrimitive::PackI32x8PairToI16x16Saturating => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::PackI32x8PairToI16x16Saturating,
+                )
+            }
+            PackedIntegerPrimitive::NarrowPairI16x16ToU8x32Saturating => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating,
+                )
+            }
+            PackedIntegerPrimitive::ShiftRightI16x16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ShiftRightArithmeticI16x16 {
+                    count: shift_count("packed shift")?,
+                },
+            ),
+            PackedIntegerPrimitive::ShiftRightI32x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ShiftRightArithmeticI32x8 {
+                    count: shift_count("packed shift")?,
+                },
+            ),
+            PackedIntegerPrimitive::WidenU8x16ToI16x16 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::WidenU8x16ToI16x16,
+                )
+            }
+            PackedIntegerPrimitive::WidenI16x8ToI32x8 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::WidenI16x8ToI32x8,
                 )
             }
             PackedIntegerPrimitive::BitOrU8x16 => crate::body::PackedIntegerOperation::Binary(

@@ -93,6 +93,14 @@ pub enum PackedIntegerBinaryOperation {
     WidenAddLowU8x16ToI16x8,
     WidenAddHighU8x16ToI16x8,
     WidenMulU8x8ToU16x8,
+    WrappingAddI16x16,
+    WrappingSubI16x16,
+    MulAddWordsI16x16ToI32x8,
+    WrappingAddI32x8,
+    WrappingSubI32x8,
+    WrappingMulI32x8,
+    PackI32x8PairToI16x16Saturating,
+    NarrowPairI16x16ToU8x32Saturating,
 }
 
 /// One read-only packed array produces a fresh fixed array.
@@ -135,6 +143,10 @@ pub enum PackedIntegerUnaryOperation {
     ShiftLeftI32x4 { count: u8 },
     ShiftRightLogicalI32x4 { count: u8 },
     RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { count: u8 },
+    ShiftRightArithmeticI16x16 { count: u8 },
+    ShiftRightArithmeticI32x8 { count: u8 },
+    WidenU8x16ToI16x16,
+    WidenI16x8ToI32x8,
 }
 
 /// Ternary packed integer operations taking three fixed-array inputs and returning a fixed array.

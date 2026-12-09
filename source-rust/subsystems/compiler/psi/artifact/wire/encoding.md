@@ -1359,8 +1359,13 @@ or/xor over `i16x8` (76..77), bitwise 128-bit and/and-not/or/xor over `u16x8`
 128-bit and-not over `u8x16` (86), unsigned 8-byte rounding average over `u8x8`
 (87), zero-extending 8-byte addition to `i16x8` (88), zero-extending low 8-byte
 addition from `u8x16` to `i16x8` (89), zero-extending high 8-byte addition
-from `u8x16` to `i16x8` (90), or widening unsigned 8-byte multiply to `u16x8`
-(91).
+from `u8x16` to `i16x8` (90), widening unsigned 8-byte multiply to `u16x8` (91),
+wrapping 16-lane 16-bit addition over `i16x16` (92), wrapping 16-lane 16-bit
+subtraction over `i16x16` (93), pairwise signed 16-bit multiply-add from
+`i16x16` to `i32x8` (94), wrapping 8-lane 32-bit addition over `i32x8` (95),
+wrapping 8-lane 32-bit subtraction over `i32x8` (96), wrapping 8-lane 32-bit
+multiplication over `i32x8` (97), saturating pair pack from `i32x8` to `i16x16`
+(98), or saturating pair narrow from `i16x16` to `u8x32` (99).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte
@@ -1390,9 +1395,12 @@ byte from 0 through 15), 4-lane 32-bit immediate shuffle of `u32x4` (31,
 followed by an 8-bit control mask byte from 0 through 255), logical left shift
 of `i32x4` (32, followed by a count byte from 0 through 31), logical right shift
 of `i32x4` (33, followed by a count byte from 0 through 31), 4-dword sign-bit
-movemask to `[u32; 1]` (34), 2-qword sign-bit movemask to `[u32; 1]` (35), or
+movemask to `[u32; 1]` (34), 2-qword sign-bit movemask to `[u32; 1]` (35),
 unsigned saturating rounding narrowing right shift of `u16x8` to `u8x8` (36,
-followed by a count byte from 0 through 8).
+followed by a count byte from 0 through 8), arithmetic right shift of `i16x16`
+(37, followed by a count byte from 0 through 15), arithmetic right shift of
+`i32x8` (38, followed by a count byte from 0 through 31), 16-byte unsigned
+widening to `i16x16` (39), or 8-word signed widening to `i32x8` (40).
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces

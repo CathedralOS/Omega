@@ -1,0 +1,109 @@
+use simd/simd.omg as simd;
+
+// Portable 16-lane signed 16-bit SIMD operations (256-bit width).
+// Core operations lower directly to hardware 256-bit AVX2 YMM instructions on
+// x86-64 and paired 128-bit NEON instructions on AArch64.
+
+public machine low(input: @|simd|::Lanes<i16, 16>) -> |simd|::Lanes<i16, 8> {
+    |simd|::Lanes {
+        values: [
+            input.values[0], input.values[1], input.values[2], input.values[3],
+            input.values[4], input.values[5], input.values[6], input.values[7]
+        ]
+    }
+}
+
+public machine high(input: @|simd|::Lanes<i16, 16>) -> |simd|::Lanes<i16, 8> {
+    |simd|::Lanes {
+        values: [
+            input.values[8], input.values[9], input.values[10], input.values[11],
+            input.values[12], input.values[13], input.values[14], input.values[15]
+        ]
+    }
+}
+
+public machine from_halves(
+    lo: @|simd|::Lanes<i16, 8>,
+    hi: @|simd|::Lanes<i16, 8>
+) -> |simd|::Lanes<i16, 16> {
+    |simd|::Lanes {
+        values: [
+            lo.values[0], lo.values[1], lo.values[2], lo.values[3],
+            lo.values[4], lo.values[5], lo.values[6], lo.values[7],
+            hi.values[0], hi.values[1], hi.values[2], hi.values[3],
+            hi.values[4], hi.values[5], hi.values[6], hi.values[7]
+        ]
+    }
+}
+
+public machine load(source: @[i16; 16]) -> |simd|::Lanes<i16, 16> {
+    |simd|::Lanes { values: $source }
+}
+
+public machine store(destination: @mutable [i16; 16], value: @|simd|::Lanes<i16, 16>) {
+    $destination = value.values;
+}
+
+public machine splat(value: i16) -> |simd|::Lanes<i16, 16> {
+    |simd|::Lanes {
+        values: [
+            value, value, value, value, value, value, value, value,
+            value, value, value, value, value, value, value, value
+        ]
+    }
+}
+
+public machine wrapping_add(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpaddw_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine wrapping_sub(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpsubw_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Pairwise signed 16-bit multiply-add to 32-bit lanes:
+// result[i] = left[2*i]*right[2*i] + left[2*i+1]*right[2*i+1].
+public machine mul_add_words_to_i32x8(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i32, 8> {
+    mutable values: [i32; 8];
+    asm { vpmaddwd_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine shift_right_arithmetic<const Count: u64>(
+    input: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16>
+requires Count < 16u64 {
+    mutable values: [i16; 16];
+    asm { vpsraw_i16x16 values, input.values, Count }
+    |simd|::Lanes { values: values }
+}
+
+// Zero-extend 16 unsigned bytes into 16 signed 16-bit lanes.
+public machine widen_u8x16(input: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpmovzxbw_u8x16 values, input.values }
+    |simd|::Lanes { values: values }
+}
+
+// Saturate two i16x16 vectors into 32 unsigned bytes in linear order [left, right].
+public machine narrow_pair_u8x32_saturating(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<u8, 32> {
+    mutable values: [u8; 32];
+    asm { vpackuswb_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}

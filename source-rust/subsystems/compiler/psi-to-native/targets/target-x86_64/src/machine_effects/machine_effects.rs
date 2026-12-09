@@ -510,6 +510,10 @@ fn encoded_effects(
         | Semantic::PackedCopy128Reg
         | Semantic::PackedCopy256Reg
         | Semantic::PackedSplatF32x8Reg
+        | Semantic::PackedSraI16x16Reg
+        | Semantic::PackedSraI32x8Reg
+        | Semantic::PackedWidenU8x16ToI16x16Reg
+        | Semantic::PackedWidenI16x8ToI32x8Reg
         | Semantic::PackedFromGpr64ZeroExtend
         | Semantic::PackedBroadcastGpr
         | Semantic::PackedToGpr64
@@ -560,6 +564,14 @@ fn encoded_effects(
         | Semantic::PackedAddF32x8Reg
         | Semantic::PackedSubF32x8Reg
         | Semantic::PackedMulF32x8Reg
+        | Semantic::PackedAddI16x16Reg
+        | Semantic::PackedSubI16x16Reg
+        | Semantic::PackedMaddI16x16ToI32x8Reg
+        | Semantic::PackedAddI32x8Reg
+        | Semantic::PackedSubI32x8Reg
+        | Semantic::PackedMulI32x8Reg
+        | Semantic::PackedPackI32x8ToI16x16Reg
+        | Semantic::PackedNarrowI16x16ToU8x32Reg
         | Semantic::PackedCmpEqU8x16Reg
         | Semantic::PackedCmpGtI8x16Reg
         | Semantic::PackedBitAndU8x16Reg
@@ -918,6 +930,11 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedAddF32x8Reg
         | Semantic::PackedSubF32x8Reg
         | Semantic::PackedMulF32x8Reg
+        | Semantic::PackedAddI16x16Reg
+        | Semantic::PackedSubI16x16Reg
+        | Semantic::PackedMaddI16x16ToI32x8Reg
+        | Semantic::PackedAddI32x8Reg
+        | Semantic::PackedSubI32x8Reg
         | Semantic::PackedCmpEqU8x16Reg
         | Semantic::PackedCmpGtI8x16Reg
         | Semantic::PackedBitAndU8x16Reg
@@ -1050,7 +1067,16 @@ fn size(semantic: Semantic) -> Size {
             crate::encoder_resolved(0, Some(5))
         }
         Semantic::VZeroUpper => Size::ExactBytes(3),
-        Semantic::PackedSplatF32x8Reg => Size::ExactBytes(5),
+        Semantic::PackedSplatF32x8Reg
+        | Semantic::PackedMulI32x8Reg
+        | Semantic::PackedWidenU8x16ToI16x16Reg
+        | Semantic::PackedWidenI16x8ToI32x8Reg => Size::ExactBytes(5),
+        Semantic::PackedSraI16x16Reg | Semantic::PackedSraI32x8Reg => {
+            crate::encoder_resolved(5, Some(6))
+        }
+        Semantic::PackedPackI32x8ToI16x16Reg | Semantic::PackedNarrowI16x16ToU8x32Reg => {
+            crate::encoder_resolved(10, Some(11))
+        }
         Semantic::PackedFmaF32x8Reg => crate::encoder_resolved(5, Some(10)),
         Semantic::PackedHsumF32x8ToF32Reg => crate::encoder_resolved(18, Some(21)),
         Semantic::PackedShuffleI16x8Reg => crate::encoder_resolved(4, Some(10)),

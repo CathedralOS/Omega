@@ -1266,7 +1266,6 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let types = self.structural_types();
         if let OperationKind::PackedIntegerTernary {
             operation: op,
             a,
@@ -1276,25 +1275,10 @@ impl TerminalExecution<'_> {
         {
             return self.execute_packed_integer_ternary(result, *op, a, b, c);
         }
-        if let OperationKind::PackedIntegerBinary {
-            operation:
-                op @ (PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8
-                | PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8
-                | PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8),
-            left,
-            right,
-        } = &operation.kind
-        {
-            return self.execute_packed_widen_add_u8_to_i16x8(result, *op, left, right);
+        if let Some(outcome) = self.try_execute_packed_int256(result, &operation.kind) {
+            return outcome;
         }
-        if let OperationKind::PackedIntegerBinary {
-            operation: PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8,
-            left,
-            right,
-        } = &operation.kind
-        {
-            return self.execute_packed_widen_mul_u8x8_to_u16x8(result, left, right);
-        }
+        let types = self.structural_types();
         if let OperationKind::PackedIntegerBinary {
             operation:
                 op @ (PackedIntegerBinaryOperation::WrappingAddU32x4
@@ -2818,6 +2802,14 @@ fn packed_binary_lanes(
         | WidenAddLowU8x16ToI16x8
         | WidenAddHighU8x16ToI16x8
         | WidenMulU8x8ToU16x8
+        | WrappingAddI16x16
+        | WrappingSubI16x16
+        | MulAddWordsI16x16ToI32x8
+        | WrappingAddI32x8
+        | WrappingSubI32x8
+        | WrappingMulI32x8
+        | PackI32x8PairToI16x16Saturating
+        | NarrowPairI16x16ToU8x32Saturating
         | MulAddWordsToI32x4
         | CmpEqU64x2
         | CmpGtI64x2
@@ -2891,6 +2883,10 @@ fn packed_unary_lanes(
         | MovemaskU8x16
         | MovemaskU32x4
         | MovemaskU64x2
+        | ShiftRightArithmeticI16x16 { .. }
+        | ShiftRightArithmeticI32x8 { .. }
+        | WidenU8x16ToI16x16
+        | WidenI16x8ToI32x8
         | ShiftLeftU32x4 { .. }
         | ShiftRightLogicalU32x4 { .. }
         | ShiftLeftI32x4 { .. }
