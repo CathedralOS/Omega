@@ -1446,6 +1446,73 @@ def wide_u64_sum_and_slice_sum_successor_cases():
     )
 
 
+def scalar_record_field_borrow_cases():
+    pos = (
+        b"data Inner [copy] { count: u64; tag: u8; }\n"
+        b"data Envelope { buf: [u8; 8]; len: u64; inner: Inner; }\n"
+        b"data Bounded [copy] requires numerator <= 10 { numerator: u32; }\n"
+        b"machine fill_buf(dst: @mutable [u8; 8], dst_len: @mutable u64, v: u8) {\n"
+        b"    dst[0] = v;\n"
+        b"    dst[1] = v;\n"
+        b"    $dst_len = 2;\n"
+        b"}\n"
+        b"machine bump(cell: @mutable u64, tag: @mutable u8) {\n"
+        b"    $cell = 30;\n"
+        b"    $tag = 10;\n"
+        b"}\n"
+        b"machine peek(v: @u32) -> u32 { $v }\n"
+        b"machine run(env: @mutable Envelope) -> bool {\n"
+        b"    fill_buf(@mutable env.buf, @mutable env.len, 9);\n"
+        b"    bump(@mutable env.inner.count, @mutable env.inner.tag);\n"
+        b"    env.len == 2 && env.inner.count == 30 && env.inner.tag == 10\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    mutable e: Envelope;\n"
+        b"    let ok: bool = run(@mutable e);\n"
+        b"    let b: Bounded = Bounded { numerator: 5 };\n"
+        b"    let seen: u32 = peek(@b.numerator);\n"
+        b"    transition ok && e.buf[0] == 9 && e.buf[1] == 9 && seen == 5 { true -> 42, _ -> 7 }\n"
+        b"}\n"
+    )
+    neg_overlap_mut = (
+        b"data Rec { a: u64; b: u64; }\n"
+        b"machine two(x: @mutable u64, y: @mutable u64) { $x = 1; $y = 2; }\n"
+        b"machine main() -> u8 { mutable r: Rec; two(@mutable r.a, @mutable r.a); 0 }\n"
+    )
+    neg_overlap_shared = (
+        b"data Rec { a: u64; b: u64; }\n"
+        b"machine rw(x: @mutable u64, y: @u64) { $x = $y; }\n"
+        b"machine main() -> u8 { mutable r: Rec; rw(@mutable r.a, @r.a); 0 }\n"
+    )
+    neg_nested_invariant = (
+        b"data Fraction [copy] requires numerator <= 10 { numerator: u32; }\n"
+        b"data Outer { frac: Fraction; }\n"
+        b"machine overwrite(v: @mutable u32) { $v = 42u32; }\n"
+        b"machine main() -> u8 { mutable o: Outer; overwrite(@mutable o.frac.numerator); 0 }\n"
+    )
+    neg_sibling_invariant = (
+        b"data Bounded [copy] requires lim <= 10 { lim: u32; other: u32; }\n"
+        b"machine overwrite(v: @mutable u32) { $v = 42u32; }\n"
+        b"machine main() -> u8 { mutable b: Bounded; overwrite(@mutable b.other); 0 }\n"
+    )
+    return (
+        [
+            ("scalar-record-field-disjoint-borrow",
+             encode([("app", 0)], [], [(0, pos)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("scalar-record-field-overlap-mut-refused",
+             encode([("app", 0)], [], [(0, neg_overlap_mut)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("scalar-record-field-overlap-shared-refused",
+             encode([("app", 0)], [], [(0, neg_overlap_shared)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("scalar-record-field-nested-invariant-refused",
+             encode([("app", 0)], [], [(0, neg_nested_invariant)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("scalar-record-field-sibling-invariant-refused",
+             encode([("app", 0)], [], [(0, neg_sibling_invariant)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -1488,4 +1555,7 @@ if __name__ == "__main__":
     ws_pos, ws_neg = wide_u64_sum_and_slice_sum_successor_cases()
     programs.extend(ws_pos)
     refusals.extend(ws_neg)
+    sf_pos, sf_neg = scalar_record_field_borrow_cases()
+    programs.extend(sf_pos)
+    refusals.extend(sf_neg)
     run_cases(__doc__, programs, refusals)
