@@ -15,6 +15,9 @@ pub(crate) const INLINE_VECTOR_MAX_STORES: usize = 16;
 pub(crate) fn vector128_zero_keys(
     builder: &Builder<'_>,
 ) -> Option<(RegisterConstraintKey, RegisterConstraintKey)> {
+    if !builder.allow_vector128_copy {
+        return None;
+    }
     Some((
         builder.constraints.keys.packed_materialize_zero?,
         builder.constraints.keys.packed_store_128?,

@@ -520,14 +520,10 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             0,
             &["rdi", "rcx", "rax"],
             &[
-                0xc5, 0xf9, 0xef, 0xc0, 0x40, 0xb8, 0x20, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc8, 0x77,
-                0x19, 0xc4, 0xe1, 0x7a, 0x7f, 0x44, 0x07, 0xe0, 0xc4, 0xe1, 0x7a, 0x7f, 0x44, 0x07,
-                0xf0, 0x48, 0x83, 0xc0, 0x20, 0x72, 0x05, 0x48, 0x39, 0xc8, 0x76, 0xe7, 0x48, 0x83,
-                0xe8, 0x10, 0x48, 0x39, 0xc8, 0x77, 0x0b, 0xc4, 0xe1, 0x7a, 0x7f, 0x44, 0x07, 0xf0,
-                0x48, 0x83, 0xc0, 0x10, 0x48, 0x83, 0xe8, 0x08, 0x48, 0x39, 0xc8, 0x77, 0x0d, 0x48,
-                0xc7, 0x44, 0x07, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x08, 0x48, 0x83,
-                0xe8, 0x08, 0x48, 0x39, 0xc8, 0x73, 0x0e, 0x40, 0xc6, 0x44, 0x07, 0x00, 0x00, 0x48,
-                0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xf2,
+                0x40, 0xb8, 0x08, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc8, 0x77, 0x14, 0x48, 0xc7, 0x44,
+                0x07, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x08, 0x72, 0x05, 0x48, 0x39,
+                0xc8, 0x76, 0xec, 0x48, 0x83, 0xe8, 0x08, 0x48, 0x39, 0xc8, 0x73, 0x0e, 0x40, 0xc6,
+                0x44, 0x07, 0x00, 0x00, 0x48, 0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xf2,
             ],
         ),
         (
@@ -1880,7 +1876,7 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
         .is_err()
     );
 
-    // QWORD-loop CopyBytes (60 B) and SIMD-loop ZeroBytes (105 B) stay at their exact declared sizes
+    // QWORD-loop CopyBytes (60 B) and ZeroBytes (54 B) stay at their exact declared sizes
     // across ordinary and rbp/r13/sil register combinations and round-trip validate.
     let copy_key = Key {
         family: Family::CopyBytes,
@@ -1906,7 +1902,7 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
     for names in [["rdi", "rsi", "rcx"], ["r13", "r8", "r9"]] {
         let ops = views(p, &names);
         let enc = encode_x86_64_selected_form(p, Kind::ZeroBytes, zero_key, &ops).unwrap();
-        assert_eq!(enc.bytes().len(), 105);
+        assert_eq!(enc.bytes().len(), 54);
         assert_eq!(
             validate_x86_64_selected_form_encoding(p, Kind::ZeroBytes, zero_key, &ops, enc.bytes())
                 .unwrap(),
@@ -2793,4 +2789,272 @@ fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn memory_and_accessor_encodings_fit_declared_catalog_size_bounds() {
+    use selected_instructions::MachineSizeKnowledge;
+
+    let p = phys();
+    let constraints = crate::validate_x86_64_register_constraint_catalog(
+        crate::x86_64_register_constraint_catalog(p),
+        p,
+    )
+    .unwrap();
+    let catalog =
+        crate::x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap();
+    let check_size = |key: Key, actual: usize, label: &str| {
+        let alt = catalog
+            .declarations
+            .iter()
+            .flat_map(|decl| decl.alternatives.iter())
+            .find(|alt| alt.key == key)
+            .unwrap_or_else(|| panic!("missing catalog declaration for {label} ({key:?})"));
+        let actual_u16 = u16::try_from(actual).expect("encoded byte count fits u16");
+        match alt.size {
+            MachineSizeKnowledge::ExactBytes(expected) => {
+                assert_eq!(actual_u16, expected, "{label}: exact size mismatch");
+            }
+            MachineSizeKnowledge::EncoderResolved {
+                minimum_bytes,
+                maximum_bytes,
+            } => {
+                assert!(
+                    actual_u16 >= minimum_bytes,
+                    "{label}: actual {actual_u16} < declared min {minimum_bytes}"
+                );
+                if let Some(max) = maximum_bytes {
+                    assert!(
+                        actual_u16 <= max,
+                        "{label}: actual {actual_u16} > declared max {max}"
+                    );
+                }
+            }
+        }
+    };
+
+    // Every AccessorScalarForm across low-GPR disp=0 (shortest REX-elided form)
+    // and SIB/high-GPR disp32 (longest form).
+    for form in AccessorScalarForm::ALL {
+        for (names, disp) in [(&["rax", "rcx"][..], 0i64), (&["r12", "r15"][..], 0x1000)] {
+            let kind = Kind::AccessorScalarAccess {
+                form,
+                byte_offset: disp as u32,
+                contract: [7; 32],
+            };
+            let key = Key {
+                family: Family::AccessorScalarAccess(form),
+                variant: 0,
+            };
+            let ops = views(p, names);
+            let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, disp).unwrap();
+            check_size(
+                key,
+                enc.bytes().len(),
+                &format!("AccessorScalarAccess({form:?}, {names:?}, disp={disp})"),
+            );
+        }
+    }
+
+    // Ordinary loads, stores, indexed accesses, and byte loops across low and high GPRs.
+    for (names, disp) in [(&["rax", "rcx"][..], 0i64), (&["r12", "r15"][..], 0x1000)] {
+        let ops = views(p, names);
+        for (kind, family) in [
+            (
+                Kind::Load8 {
+                    byte_offset: disp as u32,
+                },
+                Family::Load8,
+            ),
+            (
+                Kind::Load16 {
+                    byte_offset: disp as u32,
+                },
+                Family::Load16,
+            ),
+            (
+                Kind::Load32 {
+                    byte_offset: disp as u32,
+                },
+                Family::Load32,
+            ),
+            (
+                Kind::Load64 {
+                    byte_offset: disp as u32,
+                },
+                Family::Load64,
+            ),
+            (
+                Kind::AddressOffset {
+                    byte_offset: disp as u32,
+                },
+                Family::AddressOffset,
+            ),
+            (
+                Kind::Store {
+                    byte_offset: disp as u32,
+                    byte_size: 1,
+                },
+                Family::Store,
+            ),
+            (
+                Kind::Store {
+                    byte_offset: disp as u32,
+                    byte_size: 2,
+                },
+                Family::Store,
+            ),
+            (
+                Kind::Store {
+                    byte_offset: disp as u32,
+                    byte_size: 4,
+                },
+                Family::Store,
+            ),
+            (
+                Kind::Store {
+                    byte_offset: disp as u32,
+                    byte_size: 8,
+                },
+                Family::Store,
+            ),
+        ] {
+            let key = Key { family, variant: 0 };
+            let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, disp).unwrap();
+            check_size(key, enc.bytes().len(), &format!("{kind:?} {names:?}"));
+        }
+    }
+
+    for (names, disp) in [
+        (&["rax", "rcx", "rdx"][..], 0i64),
+        (&["r13", "r14", "r15"][..], 0x1000),
+    ] {
+        let ops = views(p, names);
+        for (kind, family, d) in [
+            (Kind::Load8Indexed, Family::Load8Indexed, 0),
+            (Kind::Load16Indexed, Family::Load16Indexed, 0),
+            (Kind::Load32Indexed, Family::Load32Indexed, 0),
+            (Kind::Load64Indexed, Family::Load64Indexed, 0),
+            (
+                Kind::LoadIndexed {
+                    byte_offset: disp as i32,
+                    byte_size: 1,
+                    scale: 1,
+                    signed: false,
+                },
+                Family::LoadIndexed8,
+                disp,
+            ),
+            (
+                Kind::LoadIndexed {
+                    byte_offset: disp as i32,
+                    byte_size: 2,
+                    scale: 2,
+                    signed: true,
+                },
+                Family::LoadIndexed16,
+                disp,
+            ),
+            (
+                Kind::LoadIndexed {
+                    byte_offset: disp as i32,
+                    byte_size: 4,
+                    scale: 4,
+                    signed: false,
+                },
+                Family::LoadIndexed32,
+                disp,
+            ),
+            (
+                Kind::LoadIndexed {
+                    byte_offset: disp as i32,
+                    byte_size: 8,
+                    scale: 8,
+                    signed: false,
+                },
+                Family::LoadIndexed64,
+                disp,
+            ),
+            (
+                Kind::StoreIndexed {
+                    byte_offset: disp as i32,
+                    byte_size: 1,
+                    scale: 1,
+                },
+                Family::StoreIndexed,
+                disp,
+            ),
+            (
+                Kind::StoreIndexed {
+                    byte_offset: disp as i32,
+                    byte_size: 2,
+                    scale: 2,
+                },
+                Family::StoreIndexed,
+                disp,
+            ),
+            (
+                Kind::StoreIndexed {
+                    byte_offset: disp as i32,
+                    byte_size: 4,
+                    scale: 4,
+                },
+                Family::StoreIndexed,
+                disp,
+            ),
+            (
+                Kind::StoreIndexed {
+                    byte_offset: disp as i32,
+                    byte_size: 8,
+                    scale: 8,
+                },
+                Family::StoreIndexed,
+                disp,
+            ),
+        ] {
+            let key = Key { family, variant: 0 };
+            let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, d).unwrap();
+            check_size(key, enc.bytes().len(), &format!("{kind:?} {names:?} d={d}"));
+        }
+    }
+
+    for names in [
+        &["rax", "rcx", "rdx", "rsi", "rdi", "rbx", "rbp", "r8"][..],
+        &["r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"][..],
+    ] {
+        let ops = views(p, names);
+        let key = Key {
+            family: Family::CompareByteSequences,
+            variant: 0,
+        };
+        let enc = encode_x86_64_selected_form(p, Kind::CompareByteSequences, key, &ops).unwrap();
+        check_size(
+            key,
+            enc.bytes().len(),
+            &format!("CompareByteSequences {names:?}"),
+        );
+    }
+
+    for names in [
+        &["rax", "rcx", "rdx", "rsi", "rdi"][..],
+        &["r8", "r9", "r10", "r11", "r12"][..],
+    ] {
+        let ops = views(p, names);
+        let key = Key {
+            family: Family::CopyBytes,
+            variant: 0,
+        };
+        let enc = encode_x86_64_selected_form(p, Kind::CopyBytes, key, &ops).unwrap();
+        check_size(key, enc.bytes().len(), &format!("CopyBytes {names:?}"));
+    }
+
+    for names in [&["rax", "rcx", "rdx"][..], &["r8", "r9", "r10"][..]] {
+        let ops = views(p, names);
+        let key = Key {
+            family: Family::ZeroBytes,
+            variant: 0,
+        };
+        let enc = encode_x86_64_selected_form(p, Kind::ZeroBytes, key, &ops).unwrap();
+        check_size(key, enc.bytes().len(), &format!("ZeroBytes {names:?}"));
+    }
 }

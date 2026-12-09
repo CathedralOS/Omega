@@ -731,20 +731,14 @@ fn encoded_effects(
                 count_operand: 2,
             },
         )?,
-        S::ZeroBytes => {
-            let mut effects = bulk(
-                vec![0, 1],
-                vec![2],
-                MachineEncodedMemoryEffect::ZeroBytesV1 {
-                    destination_pointer_operand: 0,
-                    count_operand: 1,
-                },
-            )?;
-            effects.implicit_unit_clobbers.extend(units("q31")?);
-            effects.implicit_unit_clobbers.sort_unstable();
-            effects.implicit_unit_clobbers.dedup();
-            effects
-        }
+        S::ZeroBytes => bulk(
+            vec![0, 1],
+            vec![2],
+            MachineEncodedMemoryEffect::ZeroBytesV1 {
+                destination_pointer_operand: 0,
+                count_operand: 1,
+            },
+        )?,
         S::ScanByteSequence => bulk(
             vec![0, 1],
             vec![2, 3, 4],
