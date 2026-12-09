@@ -1,0 +1,620 @@
+﻿use super::*;
+
+pub(super) fn delete_dead_pure_materializations(function: &mut SelectedFunction) {
+    let inst_accesses = InstructionAccessIndex::new(function);
+    let usage = RegisterUsage::new(function);
+    let edge_transported = collect_edge_transported_registers(function);
+    let max_inst_id = function
+        .blocks
+        .iter()
+        .flat_map(|b| b.instructions.iter())
+        .map(|i| i.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut deleted = vec![false; max_inst_id];
+    let mut merged_term_prov: Vec<
+        Option<selected_instructions::SelectedInstructionProvenanceData>,
+    > = vec![None; function.blocks.len()];
+    let mut any_deleted = false;
+
+    for (block_idx, block) in function.blocks.iter().enumerate() {
+        let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+        for inst in &block.instructions {
+            if !matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
+                || !inst.clobbers.is_empty()
+                || !inst.implicit_defs.is_empty()
+                || !inst.implicit_uses.is_empty()
+                || !inst_accesses.of(inst.id).is_empty()
+                || belongs_to_normalized_foreign_call(function, inst)
+                || !inst.provenance.edges.is_empty()
+                || (!term_accepts_prov
+                    && (!inst.provenance.work.is_empty()
+                        || !inst.provenance.obligations.is_empty()))
+            {
+                continue;
+            }
+            let Some(dst) = single_unpinned_def(inst) else {
+                continue;
+            };
+            if usage.uses_of(dst) == 0
+                && usage.is_ssa_value(dst)
+                && !is_entry_fixed(function, dst)
+                && !edge_transported
+                    .get(dst.0 as usize)
+                    .copied()
+                    .unwrap_or(true)
+            {
+                deleted[inst.id.0 as usize] = true;
+                any_deleted = true;
+                if term_accepts_prov {
+                    append_merged_provenance(&mut merged_term_prov[block_idx], inst);
+                }
+            }
+        }
+    }
+
+    if any_deleted {
+        flush_merged_terminator_provenance(function, merged_term_prov);
+        remove_deleted_instructions(function, &deleted);
+    }
+}
+
+/// Hoist loop-invariant scalar-float constant materializations
+/// (`MaterializeScalarFloatImmediate`, or an ephemeral single-use
+/// `MaterializeI64` feeding `BitsToFloat32`/`BitsToFloat64`) out of natural
+/// loops into their unique `Jump` preheader when target FP register headroom
+/// permits (including call-containing loops on targets with callee-saved FP
+/// registers such as Windows x64 and AArch64).
+pub(super) fn hoist_loop_float_constants(
+    function: &mut SelectedFunction,
+    callee_saved_fp_regs: usize,
+) -> bool {
+    let block_count = function.blocks.len();
+    let vreg_count = function.virtual_registers.len();
+    if block_count < 2 || vreg_count == 0 {
+        return false;
+    }
+
+    // Quick exit: only scan loops if the function actually materializes a
+    // scalar float constant.
+    let has_float_const = function.blocks.iter().any(|b| {
+        b.instructions.iter().any(|i| {
+            matches!(
+                i.kind,
+                SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
+                    | SelectedInstructionKind::BitsToFloat32
+                    | SelectedInstructionKind::BitsToFloat64
+            )
+        })
+    });
+    if !has_float_const {
+        return false;
+    }
+
+    let cfg = CfgDominators::compute(function);
+    let Some(entry_idx) = cfg.entry_idx else {
+        return false;
+    };
+
+    // Collect natural loops ordered innermost-first.
+    let mut loops: Vec<(usize, Vec<usize>)> = Vec::new();
+    for h in 0..block_count {
+        if cfg.idom[h] == usize::MAX {
+            continue;
+        }
+        let back_sources: Vec<usize> = cfg.preds[h]
+            .iter()
+            .copied()
+            .filter(|&p| cfg.dominates(h, p))
+            .collect();
+        if back_sources.is_empty() {
+            continue;
+        }
+        let mut in_body = vec![false; block_count];
+        in_body[h] = true;
+        let mut body = vec![h];
+        let mut worklist = back_sources;
+        while let Some(u) = worklist.pop() {
+            if !in_body[u] {
+                in_body[u] = true;
+                body.push(u);
+                for &p in &cfg.preds[u] {
+                    if !in_body[p] && cfg.idom[p] != usize::MAX {
+                        worklist.push(p);
+                    }
+                }
+            }
+        }
+        body.sort_unstable();
+        loops.push((h, body));
+    }
+    if loops.is_empty() {
+        return false;
+    }
+    loops.sort_by_key(|(h, body)| (body.len(), *h));
+
+    let mut inst_accesses = InstructionAccessIndex::new(function);
+    let mut usage = RegisterUsage::new(function);
+    let mut edge_transported = collect_edge_transported_registers(function);
+
+    // Build block-parameter membership per block for liveness analysis.
+    let mut block_param_vregs: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
+    let mut id_to_idx = vec![
+        usize::MAX;
+        function
+            .blocks
+            .iter()
+            .map(|b| b.id.0 as usize + 1)
+            .max()
+            .unwrap_or(0)
+    ];
+    for (idx, b) in function.blocks.iter().enumerate() {
+        id_to_idx[b.id.0 as usize] = idx;
+    }
+    for vr in &function.virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = vr.origin
+            && let Some(&b_idx) = id_to_idx.get(block.0 as usize)
+            && b_idx < block_count
+        {
+            block_param_vregs[b_idx].push(vr.id);
+        }
+    }
+    for params in &mut block_param_vregs {
+        params.sort_unstable();
+    }
+
+    let mut total_changed = false;
+    let mut dirty = false;
+
+    for (header, loop_blocks) in loops {
+        if dirty {
+            inst_accesses = InstructionAccessIndex::new(function);
+            usage = RegisterUsage::new(function);
+            edge_transported = collect_edge_transported_registers(function);
+            dirty = false;
+        }
+        if header == entry_idx {
+            continue;
+        }
+        let mut in_loop = vec![false; block_count];
+        for &b in &loop_blocks {
+            in_loop[b] = true;
+        }
+        let outside_preds: Vec<usize> = cfg.preds[header]
+            .iter()
+            .copied()
+            .filter(|&p| !in_loop[p] && cfg.idom[p] != usize::MAX)
+            .collect();
+        if outside_preds.len() != 1 {
+            continue;
+        }
+        let preheader = outside_preds[0];
+        if cfg.succs[preheader].len() != 1
+            || !matches!(
+                function.blocks[preheader].terminator,
+                selected_instructions::SelectedTerminator::Jump { .. }
+            )
+        {
+            continue;
+        }
+
+        // Skip loops with non-ordinary call barriers (foreign calls, hosted ops,
+        // heavy clobbers) or loops with ordinary calls on targets without
+        // callee-saved FP registers.
+        let mut loop_has_machine_call = false;
+        let mut loop_has_unsafe_barrier = false;
+        for &b in &loop_blocks {
+            for inst in &function.blocks[b].instructions {
+                if is_cse_call_barrier(inst) {
+                    if inst.kind.call_target().is_some() {
+                        loop_has_machine_call = true;
+                    } else {
+                        loop_has_unsafe_barrier = true;
+                    }
+                }
+            }
+        }
+        if loop_has_unsafe_barrier || (loop_has_machine_call && callee_saved_fp_regs == 0) {
+            continue;
+        }
+
+        // Identify candidate scalar-float constants in `loop_blocks`.
+        struct FloatConstCandidate {
+            block_idx: usize,
+            mat_pos: Option<usize>,
+            conv_pos: usize,
+            fp_key: (u8, u64),
+            fp_dst: VirtualRegisterId,
+            fp_class: register_model::RegisterClassId,
+        }
+
+        let is_hoistable_inst = |inst: &SelectedInstruction, term_accepts_prov: bool| -> bool {
+            inst.clobbers.is_empty()
+                && inst.implicit_defs.is_empty()
+                && inst.implicit_uses.is_empty()
+                && inst_accesses.of(inst.id).is_empty()
+                && !belongs_to_normalized_foreign_call(function, inst)
+                && inst.provenance.edges.is_empty()
+                && inst.provenance.obligations.is_empty()
+                && (term_accepts_prov
+                    || (inst.provenance.work.is_empty()
+                        && inst.provenance.operations.is_empty()
+                        && inst.provenance.values.is_empty()))
+                && inst
+                    .operands
+                    .iter()
+                    .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+        };
+
+        let mut candidates: Vec<FloatConstCandidate> = Vec::new();
+        for &b in &loop_blocks {
+            let block = &function.blocks[b];
+            let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+            let mut local_mats: Vec<(VirtualRegisterId, usize, u64)> = Vec::new();
+
+            for (pos, inst) in block.instructions.iter().enumerate() {
+                if !is_hoistable_inst(inst, term_accepts_prov) {
+                    continue;
+                }
+                match inst.kind {
+                    SelectedInstructionKind::MaterializeI64 { value }
+                        if inst.operands.len() == 1 =>
+                    {
+                        if let Some(dst) = single_unpinned_def(inst)
+                            && let Some(bits) = integer_value_u64_bits(value)
+                            && usage.is_ssa_value(dst)
+                            && usage.uses_of(dst) == 1
+                            && !is_entry_fixed(function, dst)
+                            && !edge_transported
+                                .get(dst.0 as usize)
+                                .copied()
+                                .unwrap_or(true)
+                            && !usage.has_tied_use(dst)
+                            && !usage.has_fixed_operand(dst)
+                        {
+                            local_mats.push((dst, pos, bits));
+                        }
+                    }
+                    SelectedInstructionKind::MaterializeScalarFloatImmediate { format, bits }
+                        if inst.operands.len() == 1 =>
+                    {
+                        if let Some(dst) = single_unpinned_def(inst)
+                            && usage.is_ssa_value(dst)
+                            && usage.uses_of(dst) > 0
+                            && !is_entry_fixed(function, dst)
+                            && !edge_transported
+                                .get(dst.0 as usize)
+                                .copied()
+                                .unwrap_or(true)
+                            && !usage.has_tied_use(dst)
+                            && !usage.has_fixed_operand(dst)
+                            && let Some(vr) = function.virtual_registers.get(dst.0 as usize)
+                        {
+                            let fmt_tag = match format {
+                                semantic_vocabulary::IeeeFloatFormat::Binary32 => 0,
+                                semantic_vocabulary::IeeeFloatFormat::Binary64 => 1,
+                            };
+                            candidates.push(FloatConstCandidate {
+                                block_idx: b,
+                                mat_pos: None,
+                                conv_pos: pos,
+                                fp_key: (fmt_tag, bits),
+                                fp_dst: dst,
+                                fp_class: vr.class,
+                            });
+                        }
+                    }
+                    SelectedInstructionKind::BitsToFloat32
+                    | SelectedInstructionKind::BitsToFloat64
+                        if inst.operands.len() == 2
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                            && inst.operands[1].access == RegisterOperandAccess::Def =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if let Some(&(_, mat_pos, bits)) =
+                            local_mats.iter().rev().find(|&&(r, _, _)| r == src)
+                            && usage.is_ssa_value(dst)
+                            && usage.uses_of(dst) > 0
+                            && !is_entry_fixed(function, dst)
+                            && !edge_transported
+                                .get(dst.0 as usize)
+                                .copied()
+                                .unwrap_or(true)
+                            && !usage.has_tied_use(dst)
+                            && !usage.has_fixed_operand(dst)
+                            && let Some(vr) = function.virtual_registers.get(dst.0 as usize)
+                        {
+                            let fmt_tag =
+                                if matches!(inst.kind, SelectedInstructionKind::BitsToFloat32) {
+                                    0u8
+                                } else {
+                                    1u8
+                                };
+                            candidates.push(FloatConstCandidate {
+                                block_idx: b,
+                                mat_pos: Some(mat_pos),
+                                conv_pos: pos,
+                                fp_key: (fmt_tag, bits),
+                                fp_dst: dst,
+                                fp_class: vr.class,
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if candidates.is_empty() {
+            continue;
+        }
+
+        // Compute exact peak live FP/vector registers across `loop_blocks`
+        // (and peak live across any call in `loop_blocks`).
+        let fp_class = candidates[0].fp_class;
+        let is_fp_or_vec = |reg: VirtualRegisterId| -> bool {
+            function
+                .virtual_registers
+                .get(reg.0 as usize)
+                .is_some_and(|vr| {
+                    vr.class == fp_class
+                        || matches!(
+                            vr.scalar_type,
+                            semantic_vocabulary::ScalarType::IeeeFloat(_)
+                        )
+                        || vr
+                            .scalar_type
+                            .as_integer()
+                            .is_some_and(|int_ty| int_ty.bits().is_some_and(|b| b > 64))
+                })
+        };
+
+        let mut live_in: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
+        let mut live_out: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
+        let mut block_use: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
+        let mut block_def: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
+        let mut edge_args_by_block: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
+
+        let insert_sorted = |vec: &mut Vec<VirtualRegisterId>, reg: VirtualRegisterId| {
+            if let Err(pos) = vec.binary_search(&reg) {
+                vec.insert(pos, reg);
+            }
+        };
+
+        for &b in &loop_blocks {
+            let block = &function.blocks[b];
+            for &p in &block_param_vregs[b] {
+                if is_fp_or_vec(p) {
+                    insert_sorted(&mut block_def[b], p);
+                }
+            }
+            for inst in &block.instructions {
+                for op in &inst.operands {
+                    if !matches!(op.access, RegisterOperandAccess::Def)
+                        && is_fp_or_vec(op.virtual_register)
+                        && block_def[b].binary_search(&op.virtual_register).is_err()
+                    {
+                        insert_sorted(&mut block_use[b], op.virtual_register);
+                    }
+                }
+                for op in &inst.operands {
+                    if !matches!(op.access, RegisterOperandAccess::Use)
+                        && is_fp_or_vec(op.virtual_register)
+                    {
+                        insert_sorted(&mut block_def[b], op.virtual_register);
+                    }
+                }
+            }
+            for op in &terminator_instruction(&block.terminator).operands {
+                if !matches!(op.access, RegisterOperandAccess::Def)
+                    && is_fp_or_vec(op.virtual_register)
+                    && block_def[b].binary_search(&op.virtual_register).is_err()
+                {
+                    insert_sorted(&mut block_use[b], op.virtual_register);
+                }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                for binding in &succ.bindings {
+                    if let SelectedValueTransport::Registers { argument, .. } = binding.transport
+                        && is_fp_or_vec(argument)
+                    {
+                        insert_sorted(&mut edge_args_by_block[b], argument);
+                        if block_def[b].binary_search(&argument).is_err() {
+                            insert_sorted(&mut block_use[b], argument);
+                        }
+                    }
+                }
+            }
+            live_in[b] = block_use[b].clone();
+        }
+
+        let mut lv_changed = true;
+        while lv_changed {
+            lv_changed = false;
+            for &b in loop_blocks.iter().rev() {
+                let mut new_out: Vec<VirtualRegisterId> = Vec::new();
+                for &s in &cfg.succs[b] {
+                    if in_loop[s] {
+                        for &r in &live_in[s] {
+                            if block_param_vregs[s].binary_search(&r).is_err() {
+                                insert_sorted(&mut new_out, r);
+                            }
+                        }
+                    }
+                }
+                let mut new_in = block_use[b].clone();
+                for &r in &new_out {
+                    if block_def[b].binary_search(&r).is_err() {
+                        insert_sorted(&mut new_in, r);
+                    }
+                }
+                if new_out != live_out[b] || new_in != live_in[b] {
+                    live_out[b] = new_out;
+                    live_in[b] = new_in;
+                    lv_changed = true;
+                }
+            }
+        }
+
+        let mut peak_live_fp = 0usize;
+        let mut peak_live_across_call = 0usize;
+        for &b in &loop_blocks {
+            let block = &function.blocks[b];
+            let mut live = live_out[b].clone();
+            for &arg in &edge_args_by_block[b] {
+                insert_sorted(&mut live, arg);
+            }
+            for op in &terminator_instruction(&block.terminator).operands {
+                if !matches!(op.access, RegisterOperandAccess::Def)
+                    && is_fp_or_vec(op.virtual_register)
+                {
+                    insert_sorted(&mut live, op.virtual_register);
+                }
+            }
+            peak_live_fp = peak_live_fp.max(live.len());
+            for inst in block.instructions.iter().rev() {
+                for op in &inst.operands {
+                    if matches!(op.access, RegisterOperandAccess::Def)
+                        && let Ok(pos) = live.binary_search(&op.virtual_register)
+                    {
+                        live.remove(pos);
+                    }
+                }
+                if inst.kind.call_target().is_some() {
+                    peak_live_across_call = peak_live_across_call.max(live.len());
+                }
+                for op in &inst.operands {
+                    if !matches!(op.access, RegisterOperandAccess::Def)
+                        && is_fp_or_vec(op.virtual_register)
+                    {
+                        insert_sorted(&mut live, op.virtual_register);
+                    }
+                }
+                peak_live_fp = peak_live_fp.max(live.len());
+            }
+        }
+
+        let budget = if loop_has_machine_call {
+            callee_saved_fp_regs
+                .saturating_sub(1)
+                .saturating_sub(peak_live_across_call)
+                .min(4)
+        } else {
+            let alloc_fp: usize = if callee_saved_fp_regs == 8 { 24 } else { 12 };
+            alloc_fp
+                .saturating_sub(4)
+                .saturating_sub(peak_live_fp)
+                .min(4)
+        };
+        if budget == 0 {
+            continue;
+        }
+
+        // Prioritize two-instruction GPR->FP constant pairs (`MaterializeI64` +
+        // `BitsToFloat*`) and heavily-reused constants over single-instruction
+        // float immediates when target FP budget is tighter than candidate count.
+        candidates.sort_by_key(|cand| {
+            (
+                cand.mat_pos.is_none(),
+                std::cmp::Reverse(usage.uses_of(cand.fp_dst)),
+                cand.block_idx,
+                cand.conv_pos,
+            )
+        });
+
+        // Select up to `budget` distinct float constants to hoist (and deduplicate
+        // any additional occurrences of those same constants inside the loop).
+        let mut hoisted_keys: Vec<(
+            (u8, u64),
+            register_model::RegisterClassId,
+            VirtualRegisterId,
+        )> = Vec::new();
+        let mut remove_positions: Vec<(usize, usize)> = Vec::new();
+        let mut hoist_actions: Vec<(usize, Option<usize>, usize, Option<VirtualRegisterId>)> =
+            Vec::new();
+
+        for cand in &candidates {
+            if let Some(&(_, _, existing_reg)) = hoisted_keys.iter().find(|&&(k, cls, r)| {
+                k == cand.fp_key
+                    && cls == cand.fp_class
+                    && same_register_class_and_type(function, r, cand.fp_dst)
+            }) {
+                hoist_actions.push((
+                    cand.block_idx,
+                    cand.mat_pos,
+                    cand.conv_pos,
+                    Some(existing_reg),
+                ));
+                if let Some(mp) = cand.mat_pos {
+                    remove_positions.push((cand.block_idx, mp));
+                }
+                remove_positions.push((cand.block_idx, cand.conv_pos));
+            } else if hoisted_keys.len() < budget {
+                hoisted_keys.push((cand.fp_key, cand.fp_class, cand.fp_dst));
+                hoist_actions.push((cand.block_idx, cand.mat_pos, cand.conv_pos, None));
+                if let Some(mp) = cand.mat_pos {
+                    remove_positions.push((cand.block_idx, mp));
+                }
+                remove_positions.push((cand.block_idx, cand.conv_pos));
+            }
+        }
+
+        if hoist_actions.is_empty() {
+            continue;
+        }
+
+        let mut merged_term_prov: Vec<
+            Option<selected_instructions::SelectedInstructionProvenanceData>,
+        > = vec![None; block_count];
+        let mut substitutions: Vec<Option<VirtualRegisterId>> = vec![None; vreg_count];
+        let mut any_sub = false;
+        let mut to_preheader: Vec<SelectedInstruction> = Vec::new();
+
+        for &(b_idx, mat_pos, conv_pos, reuse_reg) in &hoist_actions {
+            let block = &function.blocks[b_idx];
+            if let Some(mp) = mat_pos {
+                append_merged_provenance(&mut merged_term_prov[b_idx], &block.instructions[mp]);
+            }
+            append_merged_provenance(&mut merged_term_prov[b_idx], &block.instructions[conv_pos]);
+
+            if let Some(existing_reg) = reuse_reg {
+                let dst = block.instructions[conv_pos]
+                    .operands
+                    .iter()
+                    .find(|o| o.access == RegisterOperandAccess::Def)
+                    .map(|o| o.virtual_register);
+                if let Some(dst) = dst {
+                    substitutions[dst.0 as usize] = Some(existing_reg);
+                    any_sub = true;
+                }
+            } else {
+                if let Some(mp) = mat_pos {
+                    let mut mat_inst = block.instructions[mp].clone();
+                    mat_inst.provenance = SelectedInstructionProvenance::default();
+                    to_preheader.push(mat_inst);
+                }
+                let mut conv_inst = block.instructions[conv_pos].clone();
+                conv_inst.provenance = SelectedInstructionProvenance::default();
+                to_preheader.push(conv_inst);
+            }
+        }
+
+        // Remove hoisted/deduplicated instructions from loop blocks in reverse index order.
+        remove_positions.sort_unstable();
+        remove_positions.dedup();
+        for &(b_idx, pos) in remove_positions.iter().rev() {
+            function.blocks[b_idx].instructions.remove(pos);
+        }
+
+        // Append hoisted instructions to the end of `preheader`.
+        function.blocks[preheader].instructions.extend(to_preheader);
+        flush_merged_terminator_provenance(function, merged_term_prov);
+        if any_sub {
+            apply_substitutions(function, &substitutions);
+        }
+        total_changed = true;
+        dirty = true;
+    }
+
+    total_changed
+}
