@@ -157,7 +157,17 @@ requires idx < 4096 terminates? {
     }
     machine write_bind(ts: @|lex|::TokenStream, t_idx: u64, tgt: u8, pos: u64, bc: u64, st: @mutable |sa_cor|::BuildScanState) -> u64
     requires t_idx < 4092, bc < 32 terminates? {
-        let etok: |lex|::Token = ts.tokens[t_idx + 3];
+        let has_comma: bool = ts.tokens[t_idx + 3].kind == |lex|::TOK_COMMA;
+        let e0: u64 = match has_comma && t_idx < 4088 { true -> t_idx + 4, _ -> t_idx + 3 };
+        let is_pipe: bool = e0 < 4091 && ts.tokens[e0].kind == |lex|::TOK_PIPE
+            && ts.tokens[e0 + 2].kind == |lex|::TOK_PIPE
+            && ts.tokens[e0 + 3].kind == |lex|::TOK_COLON2;
+        let is_q: bool = !is_pipe && e0 < 4093 && ts.tokens[e0 + 1].kind == |lex|::TOK_COLON2;
+        let ei: u64 = match is_pipe && e0 < 4091 {
+            true -> e0 + 4,
+            _ -> match is_q && e0 < 4093 { true -> e0 + 2, _ -> e0 }
+        };
+        let etok: |lex|::Token = match ei < 4096 { true -> ts.tokens[ei], _ -> ts.tokens[t_idx + 3] };
         st.bind_owner_m[bc] = st.cur_m;
         st.bind_tgt[bc] = tgt;
         st.bind_entry_s[bc] = etok.start;
@@ -368,11 +378,15 @@ requires idx < 4096 terminates? {
             true -> |sa_cor|::parse_type_ref(ts, i + 2),
             _ -> |sa_cor|::TypeRefRes { ok: false, alias_start: 0, alias_len: 0, name_start: 0, name_len: 0, next_tok: 0, closed_outer_gt: false, has_type_args: false }
         };
-        let has_op: bool = r_slot.ok && r_slot.next_tok < 4093 && r_slot.next_tok + 1 <= ts.count
+        let op_k: u16 = match r_slot.ok && r_slot.next_tok < 4093 && r_slot.next_tok + 1 <= ts.count
             && ts.tokens[r_slot.next_tok].kind == |lex|::TOK_COLON2
-            && ts.tokens[r_slot.next_tok + 1].kind == |lex|::TOK_IDENT;
-        let op_s: u64 = match has_op { true -> ts.tokens[r_slot.next_tok + 1].start, _ -> 0 };
-        let op_l: u64 = match has_op { true -> ts.tokens[r_slot.next_tok + 1].len, _ -> 0 };
+        {
+            true -> ts.tokens[r_slot.next_tok + 1].kind,
+            _ -> 0
+        };
+        let has_op: bool = op_k == |lex|::TOK_IDENT || (op_k >= 10 && op_k <= 39);
+        let op_s: u64 = match has_op && r_slot.next_tok < 4093 { true -> ts.tokens[r_slot.next_tok + 1].start, _ -> 0 };
+        let op_l: u64 = match has_op && r_slot.next_tok < 4093 { true -> ts.tokens[r_slot.next_tok + 1].len, _ -> 0 };
         let next_i: u64 = find_lparen(ts, i);
         match next_i > 0 && next_i < 4093 && next_i + 3 <= ts.count {
             true -> check_nat(src, ts, next_i, @r_slot, op_s, op_l, cfg, st),

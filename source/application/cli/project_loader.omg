@@ -16,6 +16,218 @@ use cli/project_loader_pool.omg as pl_pool;
 use cli/project_loader_deps.omg as pl_deps;
 use cli/project_loader_stream.omg as pl_stm;
 
+// Pure top-level helper: scan `<pkg_dir>/build.omg` tokens for `copy("<src>", "<dst>")` matching `rel`.
+machine pl_find_copy_src_for_rel(bsrc: @[u8], rel: @[u8], ts: @mutable |lex|::TokenStream, out_src: @mutable [u8], out_len: @mutable u64) -> bool terminates? {
+    let lx: bool = |lex|::lex_slice(bsrc, ts);
+    let hit: bool = lx && walk_cp(bsrc, rel, ts, 1, out_src, out_len);
+    |lex|::reset_tokens(ts);
+    hit
+    machine walk_cp(bsrc: @[u8], rel: @[u8], ts: @|lex|::TokenStream, i: u64, out_src: @mutable [u8], out_len: @mutable u64) -> bool terminates? {
+        transition i < 4088 && i + 5 <= ts.count {
+            true -> step_cp(bsrc, rel, ts, i, out_src, out_len),
+            _ -> false
+        }
+    }
+    machine step_cp(bsrc: @[u8], rel: @[u8], ts: @|lex|::TokenStream, i: u64, out_src: @mutable [u8], out_len: @mutable u64) -> bool
+    requires i < 4088 terminates? {
+        let t0: |lex|::Token = ts.tokens[i];
+        let t2: |lex|::Token = ts.tokens[i + 2];
+        let t4: |lex|::Token = ts.tokens[i + 4];
+        let is_cp: bool = t0.kind == |lex|::TOK_IDENT
+            && |pl_pool|::buf_span_eq_lit(bsrc, t0.start, t0.len, "copy")
+            && ts.tokens[i + 1].kind == |lex|::TOK_LPAREN
+            && t2.kind == |lex|::TOK_STRING && t2.len >= 3
+            && ts.tokens[i + 3].kind == |lex|::TOK_COMMA
+            && t4.kind == |lex|::TOK_STRING && t4.len >= 3;
+        transition is_cp && t4.len >= 3 && t4.start <= 1000000000 && t4.len <= 1000000000 && t2.len >= 3 && t2.start <= 1000000000 && t2.len <= 258 {
+            true -> chk_bounds(bsrc, rel, ts, i, t2.start, t2.len, t4.start, t4.len, out_src, out_len),
+            _ -> walk_cp(bsrc, rel, ts, i + 1, out_src, out_len)
+        }
+    }
+    machine chk_bounds(bsrc: @[u8], rel: @[u8], ts: @|lex|::TokenStream, i: u64, s2: u64, l2: u64, s4: u64, l4: u64, out_src: @mutable [u8], out_len: @mutable u64) -> bool
+    requires i < 4088, s2 <= 1000000000, l2 >= 3, l2 <= 258, s4 <= 1000000000, l4 >= 3, l4 <= 1000000000 terminates? {
+        let a4: u64 = s4 + 1;
+        let b4: u64 = s4 + l4 - 1;
+        let a2: u64 = s2 + 1;
+        let b2: u64 = s2 + l2 - 1;
+        transition a4 <= b4 && b4 <= bsrc.length && a2 <= b2 && b2 <= bsrc.length {
+            true -> chk_dst(bsrc, rel, ts, i, a2, b2, a4, b4, out_src, out_len),
+            _ -> walk_cp(bsrc, rel, ts, i + 1, out_src, out_len)
+        }
+    }
+    machine chk_dst(bsrc: @[u8], rel: @[u8], ts: @|lex|::TokenStream, i: u64, a2: u64, b2: u64, a4: u64, b4: u64, out_src: @mutable [u8], out_len: @mutable u64) -> bool
+    requires i < 4088, a4 <= b4, b4 <= bsrc.length, a2 <= b2, b2 <= bsrc.length terminates? {
+        transition dst_matches_rel(@bsrc[a4 .. b4], rel) {
+            true -> copy_out(@bsrc[a2 .. b2], out_src, out_len),
+            _ -> walk_cp(bsrc, rel, ts, i + 1, out_src, out_len)
+        }
+    }
+    machine dst_matches_rel(dst: @[u8], rel: @[u8]) -> bool terminates? {
+        transition |pl_pool|::slice_eq_lit(dst, rel) {
+            true -> true,
+            _ -> check_suf(dst, rel)
+        }
+        machine check_suf(dst: @[u8], rel: @[u8]) -> bool terminates? {
+            transition dst.length > rel.length {
+                true -> check_suf2(dst, rel, dst.length - rel.length),
+                _ -> false
+            }
+        }
+        machine check_suf2(dst: @[u8], rel: @[u8], off: u64) -> bool
+        requires off > 0, off <= dst.length terminates? {
+            dst[off - 1] == 47 && |pl_pool|::slice_eq_lit(@dst[off .. dst.length], rel)
+        }
+    }
+    machine copy_out(s: @[u8], out_src: @mutable [u8], out_len: @mutable u64) -> bool terminates? {
+        transition s.length > 0 && s.length <= 256 && s.length <= out_src.length {
+            true -> { cp(s, out_src, 0, s.length); $out_len = s.length; true },
+            _ -> false
+        }
+        machine cp(s: @[u8], out_src: @mutable [u8], k: u64, n: u64)
+        requires n <= s.length, n <= out_src.length terminates? {
+            transition k < n {
+                true -> { out_src[k] = s[k]; cp(s, out_src, k + 1, n) },
+                _ -> {}
+            }
+        }
+    }
+}
+
+// Standalone helper for staged package builds (e.g. `dependency/build.omg` running
+// `copy("template.txt", "generated.omg")`).
+machine read_staged_dep_file(
+    pool: @mutable |pl_pool|::ProjectPool,
+    pkg_id: u16,
+    rel_s: u64,
+    rel_l: u64,
+    ts: @mutable |lex|::TokenStream,
+    out_src_s: @mutable u64,
+    out_avail_l: @mutable u64,
+    out_total_l: @mutable u64
+) -> bool
+blocks?
+reaches |fsauth|::FilesystemContentRead
+      + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataMutation
+      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    let pid_u: u64 = pkg_id as u64;
+    transition pid_u < pool.pkg_count && pid_u < |pl_pool|::MAX_PKG_ROOTS
+        && pool.pkg_is_bundled[pid_u] == 0
+        && rel_l > 0 && rel_s <= |pl_pool|::POOL_CAP && rel_l <= |pl_pool|::POOL_CAP - rel_s {
+        true -> blocks? probe_pkg_build(pool, pid_u, rel_s, rel_l, ts, out_src_s, out_avail_l, out_total_l),
+        _ -> false
+    }
+    machine probe_pkg_build(
+        pool: @mutable |pl_pool|::ProjectPool,
+        pid_u: u64,
+        rel_s: u64,
+        rel_l: u64,
+        ts: @mutable |lex|::TokenStream,
+        out_src_s: @mutable u64,
+        out_avail_l: @mutable u64,
+        out_total_l: @mutable u64
+    ) -> bool
+    requires pid_u < |pl_pool|::MAX_PKG_ROOTS, rel_s <= |pl_pool|::POOL_CAP, rel_l <= |pl_pool|::POOL_CAP - rel_s
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let pds: u64 = pool.pkg_dir_start[pid_u];
+        let pdl: u64 = pool.pkg_dir_len[pid_u];
+        transition pds <= |pl_pool|::POOL_CAP && pdl <= |pl_pool|::POOL_CAP - pds {
+            true -> blocks? read_pkg_build(pool, pds, pdl, rel_s, rel_l, ts, out_src_s, out_avail_l, out_total_l),
+            _ -> false
+        }
+    }
+    machine read_pkg_build(
+        pool: @mutable |pl_pool|::ProjectPool,
+        pds: u64,
+        pdl: u64,
+        rel_s: u64,
+        rel_l: u64,
+        ts: @mutable |lex|::TokenStream,
+        out_src_s: @mutable u64,
+        out_avail_l: @mutable u64,
+        out_total_l: @mutable u64
+    ) -> bool
+    requires pds <= |pl_pool|::POOL_CAP, pdl <= |pl_pool|::POOL_CAP - pds, rel_s <= |pl_pool|::POOL_CAP, rel_l <= |pl_pool|::POOL_CAP - rel_s
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        mutable bpath: [u8; 512];
+        let blen: u64 = |pl_stm|::join_paths(@pool.buf[pds .. pds + pdl], "build.omg", @mutable bpath[..]);
+        transition blen > 0 && blen <= |pl_pool|::PATH_BUF_CAP {
+            true -> blocks? load_and_map(pool, @bpath[0..blen], pds, pdl, rel_s, rel_l, ts, out_src_s, out_avail_l, out_total_l),
+            _ -> false
+        }
+    }
+    machine load_and_map(
+        pool: @mutable |pl_pool|::ProjectPool,
+        bpath: @[u8],
+        pds: u64,
+        pdl: u64,
+        rel_s: u64,
+        rel_l: u64,
+        ts: @mutable |lex|::TokenStream,
+        out_src_s: @mutable u64,
+        out_avail_l: @mutable u64,
+        out_total_l: @mutable u64
+    ) -> bool
+    requires pds <= |pl_pool|::POOL_CAP, pdl <= |pl_pool|::POOL_CAP - pds, rel_s <= |pl_pool|::POOL_CAP, rel_l <= |pl_pool|::POOL_CAP - rel_s
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        mutable bsrc_s: u64 = 0;
+        mutable bsrc_l: u64 = 0;
+        mutable btotal: u64 = 0;
+        let saved_len: u64 = pool.len;
+        let saved_total: u64 = pool.total_source_bytes;
+        let saved_streaming: bool = pool.streaming_mode;
+        let ok_b: bool = blocks? |pl_pool|::pool_read_file_streaming(pool, bpath, @mutable bsrc_s, @mutable bsrc_l, @mutable btotal);
+        pool.len = saved_len;
+        pool.total_source_bytes = saved_total;
+        pool.streaming_mode = saved_streaming;
+        let bs: u64 = bsrc_s;
+        let bl: u64 = bsrc_l;
+        mutable mapped: [u8; 256];
+        mutable mlen: u64 = 0;
+        let found: bool = ok_b && bl > 0 && bs <= |pl_pool|::POOL_CAP && bl <= |pl_pool|::POOL_CAP - bs
+            && pl_find_copy_src_for_rel(@pool.buf[bs .. bs + bl], @pool.buf[rel_s .. rel_s + rel_l], ts, @mutable mapped[..], @mutable mlen);
+        let ml: u64 = mlen;
+        transition found && ml > 0 && ml <= 256 {
+            true -> blocks? read_mapped(pool, pds, pdl, @mapped[0..ml], out_src_s, out_avail_l, out_total_l),
+            _ -> false
+        }
+    }
+    machine read_mapped(
+        pool: @mutable |pl_pool|::ProjectPool,
+        pds: u64,
+        pdl: u64,
+        mapped: @[u8],
+        out_src_s: @mutable u64,
+        out_avail_l: @mutable u64,
+        out_total_l: @mutable u64
+    ) -> bool
+    requires pds <= |pl_pool|::POOL_CAP, pdl <= |pl_pool|::POOL_CAP - pds
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        mutable spath: [u8; 512];
+        let slen: u64 = |pl_stm|::join_paths(@pool.buf[pds .. pds + pdl], mapped, @mutable spath[..]);
+        transition slen > 0 && slen <= |pl_pool|::PATH_BUF_CAP {
+            true -> blocks? |pl_pool|::pool_read_file_streaming(pool, @spath[0..slen], out_src_s, out_avail_l, out_total_l),
+            _ -> false
+        }
+    }
+}
+
 // Phase 1: Read all queued files off disk (streaming cleanly past 256 KiB) and enqueue
 //          every transitive `use` dependency (up to 256 files, unlimited total bytes).
 // Phase 2: Index all read files into `ProgramArena` in topological dependency order
@@ -125,6 +337,31 @@ reaches |fsauth|::FilesystemContentRead
         mutable total_l: u64 = 0;
         let ok_r: bool = blocks? |pl_pool|::pool_read_file_streaming(pool, dpath, @mutable src_s, @mutable avail_l, @mutable total_l);
         transition ok_r {
+            true -> blocks? after_read_one(pool, cur, pkg_id, rel_s, rel_l, src_s, avail_l, total_l, ts, prog),
+            _ -> blocks? try_staged(pool, cur, pkg_id, rel_s, rel_l, ts, prog)
+        }
+    }
+
+    machine try_staged(
+        pool: @mutable |pl_pool|::ProjectPool,
+        cur: u64,
+        pkg_id: u16,
+        rel_s: u64,
+        rel_l: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+    requires cur < |pl_pool|::MAX_LOADED_FILES
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        mutable src_s: u64 = 0;
+        mutable avail_l: u64 = 0;
+        mutable total_l: u64 = 0;
+        let ok_s: bool = blocks? read_staged_dep_file(pool, pkg_id, rel_s, rel_l, ts, @mutable src_s, @mutable avail_l, @mutable total_l);
+        transition ok_s {
             true -> blocks? after_read_one(pool, cur, pkg_id, rel_s, rel_l, src_s, avail_l, total_l, ts, prog),
             _ -> { pool.err_file_idx = cur; |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_IO_READ) }
         }
