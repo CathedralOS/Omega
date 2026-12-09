@@ -16,7 +16,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 
 public const EVAL_MAX_FNS: u64    = 16;
-public const EVAL_MEM_BYTES: u64  = 131072;
+public const EVAL_MEM_BYTES: u64  = 196608;
 public const EVAL_MAX_STEPS: u64  = 20000;
 public const EVAL_MAX_FRAMES: u64 = 16;
 
@@ -205,7 +205,7 @@ data EvalFrame [copy] {
 }
 
 data PlanVm {
-    mem: [u8; 131072];
+    mem: [u8; 196608];
     mem_top: u64;
     reg: [u64; 2048];
     reg_top: u64;
@@ -227,11 +227,38 @@ data PlanVm {
     ap_caller_cnt: u64;
 }
 
+machine vm_type_align(prog: @|pops|::ProgramArena, ty0: u16) -> u64 terminates? {
+    let bty: u16 = |fir|::strip_domains(prog, ty0);
+    transition {
+        |fir|::is_layout_storage_type(bty) -> {
+            let tid: u64 = |fir|::layout_storage_tid(bty);
+            match tid > 0 && tid < |arena|::MAX_TYPES && prog.types[tid].align > 0 { true -> prog.types[tid].align, _ -> 1 }
+        },
+        |fir|::is_data_type(bty) -> {
+            let did: u64 = |fir|::data_decl_id(bty);
+            match did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].align > 0 { true -> prog.decls[did].align, _ -> 1 }
+        },
+        bty == |fir|::TY_SLICE -> 8,
+        _ -> {
+            let sz: u64 = |fir|::scalar_byte_size(bty);
+            match sz > 0 { true -> sz, _ -> 1 }
+        }
+    }
+}
+
+machine vm_elem_stride(prog: @|pops|::ProgramArena, ty0: u16) -> u64 terminates? {
+    let sz: u64 = vm_type_size(prog, ty0, 0, 1);
+    let al: u64 = vm_type_align(prog, ty0);
+    match sz <= 1048576 && al > 0 && al <= 64 { true -> |arena|::align_up(sz, al), _ -> sz }
+}
+
 machine vm_type_size(prog: @|pops|::ProgramArena, ty: u16, ety: u16, cnt: u64) -> u64 terminates? {
     let bty: u16 = |fir|::strip_domains(prog, ty);
     transition {
         bty == |fir|::TY_ARRAY -> {
-            let esz: u64 = non_arr_sz(prog, ety);
+            let esz0: u64 = non_arr_sz(prog, ety);
+            let eal: u64 = vm_type_align(prog, ety);
+            let esz: u64 = match esz0 <= 4096 && eal > 0 && eal <= 64 { true -> |arena|::align_up(esz0, eal), _ -> esz0 };
             match esz <= 4096 && cnt <= 256 { true -> esz * cnt, _ -> 8 }
         },
         _ -> non_arr_sz(prog, ty)
@@ -462,6 +489,54 @@ machine mem_copy(vm: @mutable PlanVm, dst: u64, src_a: u64, len: u64) terminates
         requires dst <= EVAL_MEM_BYTES, src_a <= EVAL_MEM_BYTES, len <= EVAL_MEM_BYTES - dst, len <= EVAL_MEM_BYTES - src_a, k < len, dst + k < EVAL_MEM_BYTES, src_a + k < EVAL_MEM_BYTES terminates? {
             vm.mem[dst + k] = vm.mem[src_a + k];
             transition { _ -> walk_cp(vm, dst, src_a, len, k + 1) }
+        }
+    }
+}
+
+// Look up array member element stride in Decl `owner_did` by name literal `pat`, falling back to aligned `elem_did` size.
+machine find_member_arr_stride(src: @[u8], prog: @|pops|::ProgramArena, owner_did: u64, pat: @[u8], elem_did: u64, fallback: u64) -> u64 terminates? {
+    let fb: u64 = match elem_did > 0 && elem_did < |arena|::MAX_DECLS && prog.decls[elem_did].byte_size > 0 {
+        true -> {
+            let esz: u64 = prog.decls[elem_did].byte_size;
+            let eal: u64 = match prog.decls[elem_did].align > 0 && prog.decls[elem_did].align <= 64 { true -> prog.decls[elem_did].align, _ -> 1 };
+            match esz <= 1048576 { true -> |arena|::align_up(esz, eal), _ -> fallback }
+        },
+        _ -> fallback
+    };
+    transition owner_did > 0 && owner_did < |arena|::MAX_DECLS {
+        true -> start_s(src, prog, owner_did, pat, fb),
+        _ -> fb
+    }
+    machine start_s(src: @[u8], prog: @|pops|::ProgramArena, did: u64, pat: @[u8], fb: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        transition d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS && d.first_member + d.member_count <= |arena|::MAX_MEMBERS {
+            true -> walk_s(src, prog, d.first_member, d.member_count, pat, fb, 0),
+            _ -> fb
+        }
+    }
+    machine walk_s(src: @[u8], prog: @|pops|::ProgramArena, fm: u64, mc: u64, pat: @[u8], fb: u64, k: u64) -> u64
+    requires fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS terminates? {
+        transition k < mc && k < |arena|::MAX_MEMBERS && fm + k < |arena|::MAX_MEMBERS {
+            true -> step_s(src, prog, fm, mc, pat, fb, k, fm + k),
+            _ -> fb
+        }
+    }
+    machine step_s(src: @[u8], prog: @|pops|::ProgramArena, fm: u64, mc: u64, pat: @[u8], fb: u64, k: u64, slot: u64) -> u64
+    requires fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS terminates? {
+        let m: |ptab|::Member = prog.members[slot];
+        transition m.name_len == pat.length && span_matches(src, m.name_start, m.name_len, pat) {
+            true -> read_st(prog, m.type_id as u64, fb),
+            _ -> walk_s(src, prog, fm, mc, pat, fb, k + 1)
+        }
+    }
+    machine read_st(prog: @|pops|::ProgramArena, tid: u64, fb: u64) -> u64 terminates? {
+        transition tid > 0 && tid <= prog.type_count && tid < |arena|::MAX_TYPES && prog.types[tid].kind == |arena|::TYK_ARRAY && prog.types[tid].array_len > 0 {
+            true -> {
+                let st: u64 = prog.types[tid].byte_size / prog.types[tid].array_len;
+                match st > 0 { true -> st, _ -> fb }
+            },
+            _ -> fb
         }
     }
 }
@@ -712,13 +787,17 @@ machine vm_push_frame(
     requires pbase <= 510, pc < 512 - pbase, f_pl <= 512, k < 512 - f_pl, k <= 510, pbase + k < 511 terminates? {
         let pl: |fir|::Place = pool.places[f_pl + k];
         let sz: u64 = vm_type_size(prog, pl.type_id, pl.elem_type, pl.field_count);
-        let addr: u64 = mem_alloc(vm, sz, 8);
+        let is_param: bool = pl.kind == |fir|::PLACE_PARAM;
+        let has_arg: bool = is_param && param_k < argc && param_k < arg_vals.length;
+        let av: u64 = match has_arg { true -> arg_vals[param_k], _ -> 0 };
+        let alias_agg: bool = has_arg && pl.mutable_flag == 0 && av > 0
+            && vm_is_agg_ty(prog, pl.type_id, pl.elem_type, pl.field_count);
+        let addr: u64 = match alias_agg { true -> av, _ -> mem_alloc(vm, sz, 8) };
         let pslot: u64 = (pbase + k) + 1;
         match pslot < 512 { true -> wr_pa(vm, pslot, addr), _ -> {} };
-        let is_param: bool = pl.kind == |fir|::PLACE_PARAM;
         let next_pk: u64 = match is_param && param_k < argc { true -> param_k + 1, _ -> param_k };
-        match is_param && param_k < argc && param_k < arg_vals.length {
-            true -> init_param(prog, vm, pl, addr, sz, arg_vals[param_k]),
+        match has_arg && !alias_agg {
+            true -> init_param(prog, vm, pl, addr, sz, av),
             _ -> {}
         };
         transition addr > 0 || sz == 0 {
@@ -1050,7 +1129,7 @@ machine vm_try_core_call(src: @[u8], prog: @|pops|::ProgramArena, vm: @mutable P
         let fl_off: u64 = find_member_off(src, prog, ap_did, "fields");
         let f_off: u64 = find_member_off(src, prog, afe_did, "field");
         let a_off: u64 = find_member_off(src, prog, afe_did, "access");
-        let afe_sz: u64 = match afe_did > 0 && afe_did < |arena|::MAX_DECLS { true -> prog.decls[afe_did].byte_size, _ -> 32 };
+        let afe_sz: u64 = find_member_arr_stride(src, prog, ap_did, "fields", afe_did, 32);
         let fa_sz: u64 = match fa_did > 0 && fa_did < |arena|::MAX_DECLS { true -> prog.decls[fa_did].byte_size, _ -> 24 };
         let idx: u64 = mem_read_u64(vm, vm_add_off(plan_ptr, fc_off), 8, false);
         transition idx < 32 && afe_sz <= 1024 {
@@ -1363,11 +1442,12 @@ machine run_vm(src: @[u8], prog: @|pops|::ProgramArena, pool: @EvalIrPool, vm: @
         let alen: u64 = match has_imm { true -> (ins.imm >> 40), _ -> pl.field_count };
         let foff: u64 = match has_imm { true -> (ins.imm & 16777215), _ -> 0 };
         let raw_st: u64 = match has_imm { true -> ((ins.imm >> 24) & 65535), _ -> 0 };
-        let esz: u64 = match raw_st > 0 { true -> raw_st, _ -> vm_type_size(prog, ety, 0, 1) };
+        let esz: u64 = match raw_st > 0 { true -> raw_st, _ -> vm_elem_stride(prog, ety) };
         let base_a: u64 = vm_add_off(pa, foff);
         let eaddr: u64 = match idx < alen && alen <= 256 && esz <= 4096 { true -> vm_add_off(base_a, idx * esz), _ -> base_a };
         let is_agg: bool = vm_is_agg_ty(prog, ety, 0, 1);
-        let v: u64 = match is_agg { true -> eaddr, _ -> mem_read_u64(vm, eaddr, esz, false) };
+        let rsz: u64 = vm_type_size(prog, ety, 0, 1);
+        let v: u64 = match is_agg { true -> eaddr, _ -> mem_read_u64(vm, eaddr, rsz, false) };
         set_reg(vm, rb, ins.dst, v);
     }
     machine exec_iwrite(prog: @|pops|::ProgramArena, pool: @EvalIrPool, vm: @mutable PlanVm, f_pl: u64, pb: u64, rb: u64, ins: |fir|::Inst, idx: u64, val: u64) terminates? {
@@ -1378,11 +1458,12 @@ machine run_vm(src: @[u8], prog: @|pops|::ProgramArena, pool: @EvalIrPool, vm: @
         let alen: u64 = match has_imm { true -> (ins.imm >> 40), _ -> pl.field_count };
         let foff: u64 = match has_imm { true -> (ins.imm & 16777215), _ -> 0 };
         let raw_st: u64 = match has_imm { true -> ((ins.imm >> 24) & 65535), _ -> 0 };
-        let esz: u64 = match raw_st > 0 { true -> raw_st, _ -> vm_type_size(prog, ety, 0, 1) };
+        let esz: u64 = match raw_st > 0 { true -> raw_st, _ -> vm_elem_stride(prog, ety) };
         let base_a: u64 = vm_add_off(pa, foff);
         let eaddr: u64 = match idx < alen && alen <= 256 && esz <= 4096 { true -> vm_add_off(base_a, idx * esz), _ -> base_a };
         let is_agg: bool = vm_is_agg_ty(prog, ety, 0, 1);
-        match is_agg { true -> mem_copy(vm, eaddr, val, esz), _ -> mem_write_u64(vm, eaddr, val, esz) };
+        let wsz: u64 = vm_type_size(prog, ety, 0, 1);
+        match is_agg { true -> mem_copy(vm, eaddr, val, wsz), _ -> mem_write_u64(vm, eaddr, val, wsz) };
     }
     machine jump_blk(pool: @EvalIrPool, vm: @mutable PlanVm, top: u64, f_bk: u64, target_b: u64)
     requires top < EVAL_MAX_FRAMES terminates? {
@@ -1404,8 +1485,20 @@ machine run_vm(src: @[u8], prog: @|pops|::ProgramArena, pool: @EvalIrPool, vm: @
         let argc: u64 = match ins.imm <= 16 { true -> ins.imm, _ -> 16 };
         gather_args(pool, vm, rb, f_ca, ins.arg1, argc, @mutable args, 0);
         let fn_slot: u64 = find_fn_in_pool(pool, ins.arg0);
+        let cur_fr: EvalFrame = vm.frames[top];
+        let is_tail: bool = fn_slot < 16 && next_is_tail_ret(pool, cur_fr, ins.dst);
         transition {
             vm_try_core_call(src, prog, vm, ins.arg0, @args[..], argc, ins.dst, rb) -> {},
+            fn_slot < 16 && is_tail -> {
+                vm.sp = top;
+                vm.place_top = cur_fr.place_base;
+                vm.reg_top = cur_fr.reg_base;
+                let pushed_t: bool = vm_push_frame(prog, pool, vm, fn_slot, @args[..], argc, cur_fr.ret_dst_vid, cur_fr.ret_ty);
+                match pushed_t {
+                    true -> { vm.frames[top].saved_mem_top = cur_fr.saved_mem_top; },
+                    _ -> { vm.ok = false; vm.err_kind = 203; }
+                }
+            },
             fn_slot < 16 -> {
                 let rty: u16 = pool.fn_ret_type[fn_slot];
                 match vm_push_frame(prog, pool, vm, fn_slot, @args[..], argc, ins.dst, rty) {
@@ -1414,6 +1507,25 @@ machine run_vm(src: @[u8], prog: @|pops|::ProgramArena, pool: @EvalIrPool, vm: @
                 }
             },
             _ -> { vm.ok = false; vm.err_kind = 204; }
+        }
+        machine next_is_tail_ret(pool: @EvalIrPool, fr: EvalFrame, call_dst: u64) -> bool terminates? {
+            let fn_ok: bool = fr.fn_slot < 16;
+            let f_in: u64 = match fn_ok { true -> (pool.fn_first_inst[fr.fn_slot] as u64), _ -> 0 };
+            let icnt: u64 = match fn_ok { true -> (pool.fn_inst_cnt[fr.fn_slot] as u64), _ -> 0 };
+            let off_i: u64 = match fr.inst_idx > 0 { true -> fr.inst_idx - 1, _ -> 0 };
+            let islot: u64 = match fn_ok && f_in <= 1024 && fr.inst_idx > 0 && fr.inst_idx <= icnt && icnt <= 1024 && off_i < 1024 - f_in {
+                true -> f_in + off_i,
+                _ -> 1024
+            };
+            transition islot < 1024 {
+                true -> chk_ret(pool, islot, call_dst),
+                _ -> false
+            }
+            machine chk_ret(pool: @EvalIrPool, islot: u64, call_dst: u64) -> bool
+            requires islot < 1024 terminates? {
+                let ni: |fir|::Inst = pool.insts[islot];
+                ni.op == |fir|::OP_RETURN && ni.arg0 == call_dst
+            }
         }
         machine gather_args(pool: @EvalIrPool, vm: @PlanVm, rb: u64, f_ca: u64, first_a: u64, argc: u64, args: @mutable [u64; 16], k: u64)
         requires argc <= 16 terminates? {
@@ -1525,7 +1637,7 @@ machine build_schema_in_vm(src: @[u8], prog: @|pops|::ProgramArena, vm: @mutable
     let ts_did: u64 = find_data_decl_pat(src, prog, "Schema");
     let sf_did: u64 = find_data_decl_pat(src, prog, "SchemaField");
     let ts_sz: u64 = match ts_did > 0 && ts_did < |arena|::MAX_DECLS { true -> prog.decls[ts_did].byte_size, _ -> 2048 };
-    let sf_sz: u64 = match sf_did > 0 && sf_did < |arena|::MAX_DECLS { true -> prog.decls[sf_did].byte_size, _ -> 64 };
+    let sf_sz: u64 = find_member_arr_stride(src, prog, ts_did, "fields", sf_did, 64);
     transition target_did > 0 && target_did < |arena|::MAX_DECLS && ts_did > 0 && sf_did > 0 {
         true -> {
             let schema_addr: u64 = mem_alloc(vm, ts_sz, 8);
@@ -1544,33 +1656,97 @@ machine build_schema_in_vm(src: @[u8], prog: @|pops|::ProgramArena, vm: @mutable
         let fk_off: u64 = find_member_off(src, prog, sf_did, "key");
         let fsz_off: u64 = find_member_off(src, prog, sf_did, "size");
         let fal_off: u64 = find_member_off(src, prog, sf_did, "align");
-        let fcnt: u64 = match td.member_count <= 32 { true -> td.member_count, _ -> 32 };
+        let fid_off: u64 = find_member_off(src, prog, sf_did, "identity");
+        let fnum_off: u64 = find_member_off(src, prog, sf_did, "number");
+        let fknd_off: u64 = find_member_off(src, prog, sf_did, "kind");
+        let fls_off: u64 = find_member_off(src, prog, sf_did, "layout_source");
+        let fcnt: u64 = match td.member_count <= 64 { true -> td.member_count, _ -> 64 };
         mem_write_u64(vm, vm_add_off(saddr, fc_off), fcnt, 8);
-        fill_fields(prog, vm, td.first_member, fcnt, vm_add_off(saddr, fl_off), sf_sz, fk_off, fsz_off, fal_off, 0);
+        fill_fields(prog, vm, td.first_member, fcnt, vm_add_off(saddr, fl_off), sf_sz, fk_off, fsz_off, fal_off, fid_off, fnum_off, fknd_off, fls_off, 0);
         saddr
     }
-    machine fill_fields(prog: @|pops|::ProgramArena, vm: @mutable PlanVm, fm: u64, fcnt: u64, fbase: u64, sf_sz: u64, fk_off: u64, fsz_off: u64, fal_off: u64, k: u64)
-    requires fcnt <= 32 terminates? {
+    machine field_kind_and_src(prog: @|pops|::ProgramArena, m_tid: u16) -> u64 terminates? {
+        let tid: u64 = m_tid as u64;
+        transition tid > 0 && tid <= prog.type_count && tid < |arena|::MAX_TYPES && prog.types[tid].kind != 0 {
+            true -> from_te(prog, tid),
+            _ -> 256u64
+        }
+        machine from_te(prog: @|pops|::ProgramArena, tid: u64) -> u64
+        requires tid < |arena|::MAX_TYPES terminates? {
+            let te: |ptab|::TypeEntry = prog.types[tid];
+            transition {
+                te.kind == |arena|::TYK_PRIM -> 256u64,
+                te.kind == |arena|::TYK_LAYOUT_STORAGE -> 514u64,
+                te.kind == |arena|::TYK_ARRAY -> {
+                    let et: u64 = te.elem_ty as u64;
+                    let esrc: u64 = match et > 0 && et <= prog.type_count && et < |arena|::MAX_TYPES && prog.types[et].kind != 0 {
+                        true -> elem_src(prog, et),
+                        _ -> 1u64
+                    };
+                    match esrc { 1u64 -> 259u64, 2u64 -> 515u64, _ -> 3u64 }
+                },
+                te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM -> 2u64,
+                _ -> 256u64
+            }
+        }
+        machine elem_src(prog: @|pops|::ProgramArena, et: u64) -> u64
+        requires et < |arena|::MAX_TYPES terminates? {
+            let k: u8 = prog.types[et].kind;
+            match {
+                k == |arena|::TYK_PRIM -> 1u64,
+                k == |arena|::TYK_LAYOUT_STORAGE -> 2u64,
+                _ -> 0u64
+            }
+        }
+    }
+    machine fill_fields(prog: @|pops|::ProgramArena, vm: @mutable PlanVm, fm: u64, fcnt: u64, fbase: u64, sf_sz: u64, fk_off: u64, fsz_off: u64, fal_off: u64, fid_off: u64, fnum_off: u64, fknd_off: u64, fls_off: u64, k: u64)
+    requires fcnt <= 64 terminates? {
         transition k < fcnt && fm <= |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS - fm {
-            true -> step_ff(prog, vm, fm, fcnt, fbase, sf_sz, fk_off, fsz_off, fal_off, k, fm + k),
+            true -> step_ff(prog, vm, fm, fcnt, fbase, sf_sz, fk_off, fsz_off, fal_off, fid_off, fnum_off, fknd_off, fls_off, k, fm + k),
             _ -> {}
         }
-        machine step_ff(prog: @|pops|::ProgramArena, vm: @mutable PlanVm, fm: u64, fcnt: u64, fbase: u64, sf_sz: u64, fk_off: u64, fsz_off: u64, fal_off: u64, k: u64, mslot: u64)
-        requires fcnt <= 32, k < 32, mslot < |arena|::MAX_MEMBERS terminates? {
+        machine step_ff(prog: @|pops|::ProgramArena, vm: @mutable PlanVm, fm: u64, fcnt: u64, fbase: u64, sf_sz: u64, fk_off: u64, fsz_off: u64, fal_off: u64, fid_off: u64, fnum_off: u64, fknd_off: u64, fls_off: u64, k: u64, mslot: u64)
+        requires fcnt <= 64, k < 64, mslot < |arena|::MAX_MEMBERS terminates? {
             let m: |ptab|::Member = prog.members[mslot];
             let m_tid: u16 = m.type_id;
             let fsz: u64 = vm_member_size(prog, m_tid);
             let fal: u64 = vm_member_align(prog, m_tid);
-            let fkey: u64 = match prog.layout_plans.member_has_stable_id[mslot] != 0 {
+            let has_id: bool = prog.layout_plans.member_has_stable_id[mslot] != 0;
+            let fkey: u64 = match has_id {
                 true -> prog.layout_plans.member_stable_id[mslot],
                 _ -> k
             };
+            let ks_pack: u64 = field_kind_and_src(prog, m_tid);
+            let fknd: u64 = ks_pack & 255;
+            let fls: u64 = (ks_pack >> 8) & 255;
             let e_off: u64 = match sf_sz <= 1024 { true -> k * sf_sz, _ -> EVAL_MEM_BYTES };
             let entry: u64 = vm_add_off(fbase, e_off);
             mem_write_u64(vm, vm_add_off(entry, fk_off), fkey, 8);
             mem_write_u64(vm, vm_add_off(entry, fsz_off), fsz, 8);
             mem_write_u64(vm, vm_add_off(entry, fal_off), fal, 8);
-            transition { _ -> fill_fields(prog, vm, fm, fcnt, fbase, sf_sz, fk_off, fsz_off, fal_off, k + 1) }
+            match fid_off > 0 {
+                true -> match has_id {
+                    true -> {
+                        mem_write_u64(vm, vm_add_off(entry, fid_off), 1, 1);
+                        mem_write_u64(vm, vm_add_off(vm_add_off(entry, fid_off), 8), fkey, 8);
+                    },
+                    _ -> mem_write_u64(vm, vm_add_off(entry, fid_off), 0, 1)
+                },
+                _ -> {}
+            };
+            match fnum_off > 0 {
+                true -> mem_write_u64(vm, vm_add_off(entry, fnum_off), match has_id { true -> fkey, _ -> 18446744073709551615u64 }, 8),
+                _ -> {}
+            };
+            match fknd_off > 0 {
+                true -> mem_write_u64(vm, vm_add_off(entry, fknd_off), fknd, 1),
+                _ -> {}
+            };
+            match fls_off > 0 {
+                true -> mem_write_u64(vm, vm_add_off(entry, fls_off), fls, 1),
+                _ -> {}
+            };
+            transition { _ -> fill_fields(prog, vm, fm, fcnt, fbase, sf_sz, fk_off, fsz_off, fal_off, fid_off, fnum_off, fknd_off, fls_off, k + 1) }
         }
     }
 }
@@ -1589,11 +1765,21 @@ public machine eval_and_commit_layout_plan(
     entry_fn_did: u64,
     plan_id: u64
 ) -> bool terminates? {
+    eval_and_commit_layout_plan_code(src, prog, pool, entry_fn_did, plan_id) == 0
+}
+
+public machine eval_and_commit_layout_plan_code(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    pool: @EvalIrPool,
+    entry_fn_did: u64,
+    plan_id: u64
+) -> u64 terminates? {
     transition plan_id > 0 && plan_id < 64 {
         true -> run_p(src, prog, pool, entry_fn_did, plan_id),
-        _ -> false
+        _ -> 701
     }
-    machine run_p(src: @[u8], prog: @mutable |pops|::ProgramArena, pool: @EvalIrPool, entry_fn_did: u64, plan_id: u64) -> bool
+    machine run_p(src: @[u8], prog: @mutable |pops|::ProgramArena, pool: @EvalIrPool, entry_fn_did: u64, plan_id: u64) -> u64
     requires plan_id < 64 terminates? {
         let tdid: u64 = prog.layout_plans.plan_target_decl[plan_id] as u64;
         let fn_slot: u64 = find_fn_in_pool(pool, entry_fn_did);
@@ -1605,12 +1791,17 @@ public machine eval_and_commit_layout_plan(
         let pushed: bool = fn_slot < 16 && saddr > 0 && taddr > 0
             && vm_push_frame(prog, pool, @mutable vm, fn_slot, @args[..], 2, 0, pool.fn_ret_type[fn_slot]);
         let ran: bool = pushed && run_vm(src, prog, pool, @mutable vm);
-        transition ran && vm.ret_val > 0 {
-            true -> commit_plan(src, prog, @vm, plan_id, tdid, vm.ret_val),
-            _ -> false
+        transition {
+            fn_slot >= 16 -> 702,
+            saddr == 0 -> 703,
+            taddr == 0 -> 704,
+            !pushed -> 705,
+            !ran -> (750 + (vm.err_kind as u64)),
+            vm.ret_val == 0 -> 706,
+            _ -> commit_plan(src, prog, @vm, plan_id, tdid, vm.ret_val)
         }
     }
-    machine commit_plan(src: @[u8], prog: @mutable |pops|::ProgramArena, vm: @PlanVm, plan_id: u64, tdid: u64, laddr: u64) -> bool
+    machine commit_plan(src: @[u8], prog: @mutable |pops|::ProgramArena, vm: @PlanVm, plan_id: u64, tdid: u64, laddr: u64) -> u64
     requires plan_id < 64 terminates? {
         let lp_did: u64 = find_data_decl_pat(src, prog, "LayoutPlan");
         let fp_did: u64 = find_data_decl_pat(src, prog, "FieldEntry");
@@ -1623,17 +1814,17 @@ public machine eval_and_commit_layout_plan(
         let ok_hdr: bool = is_dyn == 0 && pow2 && sz_fix % align == 0 && ecnt <= 64 && tdid > 0 && tdid < |arena|::MAX_DECLS;
         transition ok_hdr && lp_did > 0 && fp_did > 0 && fpl_did > 0 {
             true -> record_entries(src, prog, vm, plan_id, tdid, lp_did, fp_did, fpl_did, laddr, ecnt, sz_fix, align),
-            _ -> false
+            _ -> 707
         }
     }
     machine record_entries(
         src: @[u8], prog: @mutable |pops|::ProgramArena, vm: @PlanVm,
         plan_id: u64, tdid: u64, lp_did: u64, fp_did: u64, fpl_did: u64,
         laddr: u64, ecnt: u64, sz_fix: u64, align: u64
-    ) -> bool
+    ) -> u64
     requires plan_id < 64, tdid < |arena|::MAX_DECLS, ecnt <= 64 terminates? {
         let ents_off: u64 = find_member_off(src, prog, lp_did, "entries");
-        let fp_sz: u64 = match fp_did < |arena|::MAX_DECLS { true -> prog.decls[fp_did].byte_size, _ -> 56 };
+        let fp_sz: u64 = find_member_arr_stride(src, prog, lp_did, "entries", fp_did, 56);
         let key_off: u64 = find_member_off(src, prog, fp_did, "key");
         let plc_off: u64 = find_member_off(src, prog, fp_did, "representation");
         let tag_at: u64 = find_variant_tag(src, prog, fpl_did, "At");
@@ -1650,17 +1841,21 @@ public machine eval_and_commit_layout_plan(
         mutable f_seen: [u8; 64];
         mutable f_src_mask: [u64; 64];
         mutable cov_bits: [u8; 512];
-        let ok_e: bool = prog.decls[tdid].member_count <= 64
-            && walk_e(prog, vm, tdid, vm_add_off(laddr, ents_off), fp_sz, key_off, plc_off, tag_at, tag_bits, at_off_off, b_coff, b_cw, b_dl, b_sl, b_w, ecnt, sz_fix, align, @mutable bit_lo, @mutable bit_hi, @mutable f_seen, @mutable f_src_mask, @mutable cov_bits, 0, 0)
-            && check_all_fields_complete(prog, tdid, @f_seen, @f_src_mask);
+        let w_rc: u64 = match prog.decls[tdid].member_count <= 64 {
+            true -> walk_e(prog, vm, tdid, vm_add_off(laddr, ents_off), fp_sz, key_off, plc_off, tag_at, tag_bits, at_off_off, b_coff, b_cw, b_dl, b_sl, b_w, ecnt, sz_fix, align, @mutable bit_lo, @mutable bit_hi, @mutable f_seen, @mutable f_src_mask, @mutable cov_bits, 0, 0),
+            _ -> 710
+        };
+        let ok_c: bool = w_rc == 0 && check_all_fields_complete(prog, tdid, @f_seen, @f_src_mask);
         let no_pad: bool = sz_fix <= 512 && all_bits_cov(@cov_bits, 0, sz_fix) && all_at_fields_no_pad(prog, tdid, @f_seen);
         let has_inv: bool = prog.decls[tdid].contract_count > 0 || prog.decls[tdid].req_count > 0;
         let all_bv: bool = all_fields_bits_valid(prog, tdid);
         let flags: u8 = |arena|::LPF_VALIDATED
             | (match no_pad { true -> |arena|::LPF_NO_PADDING, _ -> 0 })
             | (match !has_inv && all_bv { true -> |arena|::LPF_ALL_BITS_VALID, _ -> 0 });
-        transition ok_e {
-            true -> {
+        transition {
+            w_rc != 0 -> w_rc,
+            !ok_c -> 709,
+            _ -> {
                 prog.layout_plans.dirty = 1;
                 prog.layout_plans.plan_flags[plan_id] = flags;
                 prog.layout_plans.plan_size_fixed[plan_id] = sz_fix;
@@ -1668,9 +1863,8 @@ public machine eval_and_commit_layout_plan(
                 prog.layout_plans.plan_first_entry[plan_id] = first_e;
                 prog.layout_plans.plan_entry_count[plan_id] = ecnt as u8;
                 sync_layout_types(prog, plan_id, sz_fix, align, flags);
-                true
-            },
-            _ -> false
+                0
+            }
         }
     }
     machine find_field_idx_by_key(prog: @|pops|::ProgramArena, tdid: u64, key: u64) -> u64
@@ -1734,11 +1928,11 @@ public machine eval_and_commit_layout_plan(
         ecnt: u64, sz_fix: u64, align: u64,
         blo: @mutable [u64; 64], bhi: @mutable [u64; 64], fseen: @mutable [u8; 64], fsmask: @mutable [u64; 64],
         cov: @mutable [u8; 512], k: u64, span_cnt: u64
-    ) -> bool
+    ) -> u64
     requires tdid < |arena|::MAX_DECLS, ecnt <= 64 terminates? {
         transition k < ecnt && k < 64 {
             true -> step_e(prog, vm, tdid, ebase, fp_sz, key_off, plc_off, tag_at, tag_bits, at_off_off, b_coff, b_cw, b_dl, b_sl, b_w, ecnt, sz_fix, align, blo, bhi, fseen, fsmask, cov, k, span_cnt),
-            _ -> true
+            _ -> 0
         }
     }
     machine step_e(
@@ -1748,7 +1942,7 @@ public machine eval_and_commit_layout_plan(
         ecnt: u64, sz_fix: u64, align: u64,
         blo: @mutable [u64; 64], bhi: @mutable [u64; 64], fseen: @mutable [u8; 64], fsmask: @mutable [u64; 64],
         cov: @mutable [u8; 512], k: u64, span_cnt: u64
-    ) -> bool
+    ) -> u64
     requires tdid < |arena|::MAX_DECLS, ecnt <= 64, k < 64 terminates? {
         let e_off: u64 = match fp_sz <= 1024 { true -> k * fp_sz, _ -> EVAL_MEM_BYTES };
         let eaddr: u64 = vm_add_off(ebase, e_off);
@@ -1758,7 +1952,7 @@ public machine eval_and_commit_layout_plan(
         let fm: u64 = prog.decls[tdid].first_member;
         transition fidx < prog.decls[tdid].member_count && fidx < 64 && fm <= |arena|::MAX_MEMBERS && fidx < |arena|::MAX_MEMBERS - fm && span_cnt < 64 {
             true -> check_kind(prog, vm, tdid, ebase, fp_sz, key_off, plc_off, eaddr, tag_at, tag_bits, at_off_off, b_coff, b_cw, b_dl, b_sl, b_w, ecnt, sz_fix, align, blo, bhi, fseen, fsmask, cov, k, span_cnt, fidx, fm + fidx, ptag),
-            _ -> false
+            _ -> (710 + k)
         }
     }
     machine check_kind(
@@ -1767,7 +1961,7 @@ public machine eval_and_commit_layout_plan(
         ecnt: u64, sz_fix: u64, align: u64,
         blo: @mutable [u64; 64], bhi: @mutable [u64; 64], fseen: @mutable [u8; 64], fsmask: @mutable [u64; 64],
         cov: @mutable [u8; 512], k: u64, span_cnt: u64, fidx: u64, mslot: u64, ptag: u64
-    ) -> bool
+    ) -> u64
     requires tdid < |arena|::MAX_DECLS, ecnt <= 64, k < 64, span_cnt < 64, fidx < 64, mslot < |arena|::MAX_MEMBERS terminates? {
         let m_tid: u16 = prog.members[mslot].type_id;
         let is_er: bool = vm_member_is_erased(prog, mslot);
@@ -1779,7 +1973,7 @@ public machine eval_and_commit_layout_plan(
         transition {
             ptag == tag_at -> check_kind_at(prog, vm, tdid, ebase, fp_sz, key_off, plc_off, paddr, tag_at, tag_bits, at_off_off, b_coff, b_cw, b_dl, b_sl, b_w, ecnt, sz_fix, align, blo, bhi, fseen, fsmask, cov, k, span_cnt, fidx, is_er, fsz, fal),
             ptag == tag_bits -> check_kind_bits(prog, vm, tdid, ebase, fp_sz, key_off, plc_off, paddr, tag_at, tag_bits, at_off_off, b_coff, b_cw, b_dl, b_sl, b_w, ecnt, sz_fix, align, blo, bhi, fseen, fsmask, cov, k, span_cnt, fidx, is_er, fbits, is_int),
-            _ -> false
+            _ -> (720 + k)
         }
     }
     machine check_kind_at(
@@ -1788,25 +1982,28 @@ public machine eval_and_commit_layout_plan(
         ecnt: u64, sz_fix: u64, align: u64,
         blo: @mutable [u64; 64], bhi: @mutable [u64; 64], fseen: @mutable [u8; 64], fsmask: @mutable [u64; 64],
         cov: @mutable [u8; 512], k: u64, span_cnt: u64, fidx: u64, is_er: bool, fsz: u64, fal: u64
-    ) -> bool
+    ) -> u64
     requires tdid < |arena|::MAX_DECLS, ecnt <= 64, k < 64, span_cnt < 64, fidx < 64 terminates? {
         let off: u64 = mem_read_u64(vm, vm_add_off(paddr, at_off_off), 8, false);
-        let ok_a: bool = !is_er && fseen[fidx] == 0
+        let dup: bool = fseen[fidx] != 0;
+        let ok_a: bool = !is_er && !dup
             && fal > 0 && fal <= align && (off % fal == 0) && sz_fix <= 65536 && off <= sz_fix && fsz <= sz_fix - off;
         let lo_b: u64 = match ok_a && off <= 65536 { true -> off * 8, _ -> 0 };
         let hi_b: u64 = match ok_a && off <= 65536 && fsz <= 65536 { true -> (off + fsz) * 8, _ -> 0 };
         let ok_ov: bool = ok_a && !overlaps_prev(blo, bhi, span_cnt, lo_b, hi_b, 0);
         let fidx16: u16 = fidx as u16;
         let eid: u16 = match ok_ov { true -> |arena|::push_layout_entry(@mutable prog.layout_plans, fidx16, |arena|::FPLAN_AT, off, 0, 0), _ -> 0 };
-        transition ok_ov && eid > 0 {
-            true -> {
+        transition {
+            ok_ov && eid > 0 -> {
                 blo[span_cnt] = lo_b;
                 bhi[span_cnt] = hi_b;
                 fseen[fidx] = 1;
                 mark_cov_at(cov, off, fsz);
                 walk_e(prog, vm, tdid, ebase, fp_sz, key_off, plc_off, tag_at, tag_bits, at_off_off, b_coff, b_cw, b_dl, b_sl, b_w, ecnt, sz_fix, align, blo, bhi, fseen, fsmask, cov, k + 1, span_cnt + 1)
             },
-            _ -> false
+            dup -> (730 + k),
+            !ok_a -> (740 + k),
+            _ -> (745 + k)
         }
     }
     machine check_kind_bits(
@@ -1815,7 +2012,7 @@ public machine eval_and_commit_layout_plan(
         ecnt: u64, sz_fix: u64, align: u64,
         blo: @mutable [u64; 64], bhi: @mutable [u64; 64], fseen: @mutable [u8; 64], fsmask: @mutable [u64; 64],
         cov: @mutable [u8; 512], k: u64, span_cnt: u64, fidx: u64, is_er: bool, fbits: u64, is_int: bool
-    ) -> bool
+    ) -> u64
     requires tdid < |arena|::MAX_DECLS, ecnt <= 64, k < 64, span_cnt < 64, fidx < 64 terminates? {
         let coff: u64 = mem_read_u64(vm, vm_add_off(paddr, b_coff), 8, false);
         let cw: u64 = mem_read_u64(vm, vm_add_off(paddr, b_cw), 8, false);
@@ -1848,7 +2045,7 @@ public machine eval_and_commit_layout_plan(
                 mark_cov_bits(cov, lo_b, w);
                 walk_e(prog, vm, tdid, ebase, fp_sz, key_off, plc_off, tag_at, tag_bits, at_off_off, b_coff, b_cw, b_dl, b_sl, b_w, ecnt, sz_fix, align, blo, bhi, fseen, fsmask, cov, k + 1, span_cnt + 1)
             },
-            _ -> false
+            _ -> (760 + k)
         }
     }
     machine overlaps_prev(blo: @[u64; 64], bhi: @[u64; 64], cnt: u64, lo: u64, hi: u64, i: u64) -> bool
@@ -1949,6 +2146,7 @@ public machine eval_and_commit_layout_plan(
             | (match (flags & |arena|::LPF_ALL_BITS_VALID) != 0 { true -> |arena|::TYF_ALL_BITS_VALID, _ -> 0 });
         walk_t(prog, plan_id, sz_fix, align, lfl, 1);
         walk_arr(prog, sz_fix, align, 1);
+        resync_builtin_plans(prog, 1);
         machine walk_t(prog: @mutable |pops|::ProgramArena, plan_id: u64, sz: u64, al: u64, lfl: u8, i: u64) terminates? {
             transition i <= prog.type_count && i < |arena|::MAX_TYPES {
                 true -> {
@@ -1989,6 +2187,74 @@ public machine eval_and_commit_layout_plan(
                 },
                 _ -> {}
             }
+        }
+        machine resync_builtin_plans(prog: @mutable |pops|::ProgramArena, bp: u64) terminates? {
+            transition bp <= (prog.layout_plans.plan_count as u64) && bp < 64 {
+                true -> {
+                    let pk: u16 = prog.layout_plans.plan_policy_decl[bp];
+                    let btd: u64 = prog.layout_plans.plan_target_decl[bp] as u64;
+                    match (pk == 1 || pk == 2) && btd > 0 && btd < |arena|::MAX_DECLS {
+                        true -> recompute_bp(prog, bp, pk, btd),
+                        _ -> {}
+                    };
+                    resync_builtin_plans(prog, bp + 1)
+                },
+                _ -> {}
+            }
+        }
+        machine recompute_bp(prog: @mutable |pops|::ProgramArena, bp: u64, pk: u16, btd: u64)
+        requires bp < 64, btd < |arena|::MAX_DECLS terminates? {
+            let d: |ptab|::Decl = prog.decls[btd];
+            let fe: u64 = prog.layout_plans.plan_first_entry[bp] as u64;
+            let ec: u64 = prog.layout_plans.plan_entry_count[bp] as u64;
+            match fe > 0 && fe < 256 && ec < 256 && fe + ec < 256 && d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= 64 && d.first_member + d.member_count <= |arena|::MAX_MEMBERS {
+                true -> walk_bp(prog, bp, pk, btd, d.first_member, d.member_count, fe, ec, 0, 0, 0, 1, 0, |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID),
+                _ -> {}
+            }
+        }
+        machine walk_bp(prog: @mutable |pops|::ProgramArena, bp: u64, pk: u16, btd: u64, fm: u64, mc: u64, fe: u64, ec: u64, k: u64, ei: u64, cur_off: u64, max_al: u64, leaf_sum: u64, acc_lfl: u8)
+        requires bp < 64, btd < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256, ec < 256, fe + ec < 256 terminates? {
+            transition k < mc && fm + k < |arena|::MAX_MEMBERS {
+                true -> step_bp(prog, bp, pk, btd, fm, mc, fe, ec, k, fm + k, ei, cur_off, max_al, leaf_sum, acc_lfl),
+                _ -> finish_bp(prog, bp, pk, btd, cur_off, max_al, leaf_sum, acc_lfl)
+            }
+        }
+        machine step_bp(prog: @mutable |pops|::ProgramArena, bp: u64, pk: u16, btd: u64, fm: u64, mc: u64, fe: u64, ec: u64, k: u64, mslot: u64, ei: u64, cur_off: u64, max_al: u64, leaf_sum: u64, acc_lfl: u8)
+        requires bp < 64, btd < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256, ec < 256, fe + ec < 256, k < 64, mslot < |arena|::MAX_MEMBERS terminates? {
+            let is_er: bool = vm_member_is_erased(prog, mslot);
+            let fty: u64 = prog.members[mslot].type_id as u64;
+            let fsz: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES { true -> prog.types[fty].byte_size, _ -> 0 };
+            let fal: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES && prog.types[fty].align > 0 { true -> prog.types[fty].align, _ -> 1 };
+            let flfl: u8 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES { true -> prog.types[fty].layout_flags, _ -> (|arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID) };
+            let off: u64 = match pk == 2 { true -> cur_off, _ -> match cur_off <= 1000000 && fal <= 64 { true -> |arena|::align_up(cur_off, fal), _ -> cur_off } };
+            let next_al: u64 = match pk == 2 { true -> 1, _ -> match fal > max_al { true -> fal, _ -> max_al } };
+            match !is_er && ei < ec && fe + ei < 256 {
+                true -> { prog.layout_plans.entry_offset[fe + ei] = off; },
+                _ -> {}
+            };
+            let n_ei: u64 = match !is_er && ei < ec { true -> ei + 1, _ -> ei };
+            let n_off: u64 = match !is_er && off <= 1000000 && fsz <= 1000000 { true -> off + fsz, _ -> cur_off };
+            let n_ls: u64 = match !is_er && leaf_sum <= 1000000 && fsz <= 1000000 { true -> leaf_sum + fsz, _ -> leaf_sum };
+            walk_bp(prog, bp, pk, btd, fm, mc, fe, ec, k + 1, n_ei, n_off, next_al, n_ls, acc_lfl & flfl)
+        }
+        machine finish_bp(prog: @mutable |pops|::ProgramArena, bp: u64, pk: u16, btd: u64, cur_off: u64, max_al: u64, leaf_sum: u64, acc_lfl: u8)
+        requires bp < 64, btd < |arena|::MAX_DECLS terminates? {
+            let eff_al: u64 = match pk == 2 { true -> 1, _ -> max_al };
+            let total: u64 = match pk == 2 { true -> cur_off, _ -> match cur_off <= 1000000 && eff_al > 0 && eff_al <= 64 { true -> |arena|::align_up(cur_off, eff_al), _ -> cur_off } };
+            let has_inv: bool = prog.decls[btd].contract_count > 0 || prog.decls[btd].req_count > 0;
+            let no_pad: bool = leaf_sum == total && (acc_lfl & |arena|::TYF_NO_PADDING) != 0;
+            let all_bv: bool = !has_inv && (acc_lfl & |arena|::TYF_ALL_BITS_VALID) != 0;
+            let bfl: u8 = |arena|::LPF_VALIDATED
+                | (match pk == 2 { true -> |arena|::LPF_PACKED, _ -> 0 })
+                | (match no_pad { true -> |arena|::LPF_NO_PADDING, _ -> 0 })
+                | (match all_bv { true -> |arena|::LPF_ALL_BITS_VALID, _ -> 0 });
+            let blfl: u8 = (match no_pad { true -> |arena|::TYF_NO_PADDING, _ -> 0 })
+                | (match all_bv { true -> |arena|::TYF_ALL_BITS_VALID, _ -> 0 });
+            prog.layout_plans.plan_size_fixed[bp] = total;
+            prog.layout_plans.plan_align[bp] = eff_al;
+            prog.layout_plans.plan_flags[bp] = bfl;
+            walk_t(prog, bp, total, eff_al, blfl, 1);
+            walk_arr(prog, total, eff_al, 1);
         }
     }
 }
@@ -2045,7 +2311,7 @@ public machine eval_and_commit_access_plan(
         let fc_off: u64 = find_member_off(src, prog, ap_did, "field_count");
         let fl_off: u64 = find_member_off(src, prog, ap_did, "fields");
         let fcnt: u64 = mem_read_u64(vm, vm_add_off(aaddr, fc_off), 8, false);
-        let fr_sz: u64 = match fr_did > 0 && fr_did < |arena|::MAX_DECLS { true -> prog.decls[fr_did].byte_size, _ -> 32 };
+        let fr_sz: u64 = find_member_arr_stride(src, prog, ap_did, "fields", fr_did, 32);
         let fk_off: u64 = find_member_off(src, prog, fr_did, "field");
         let ac_off: u64 = find_member_off(src, prog, fr_did, "access");
         let t_inac: u64 = find_variant_tag(src, prog, fa_did, "Inaccessible");

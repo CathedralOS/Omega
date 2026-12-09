@@ -1508,6 +1508,7 @@ public machine resolve_fast_builtin(src: @[u8], s: u64, l: u64) -> u16 terminate
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
         transition b0 {
+            40  -> match b1 == 41 { true -> |fir|::TY_UNIT, _ -> 0 },
             117 -> match b1 == 56 { true -> |fir|::TY_U8, _ -> 0 },
             105 -> match b1 == 56 { true -> |fir|::TY_I8, _ -> 0 },
             _   -> 0
@@ -1686,15 +1687,34 @@ requires cur <= end, end <= src.length terminates? {
 
 // Standalone acyclic helper: resolve one domain atom & check carrier match -> ancestor_mask (0 on fail).
 machine resolve_one_qual_atom(src: @[u8], prog: @mutable |pops|::ProgramArena, base_ty: u16, s: u64, l: u64, subst: @TypeSubst) -> u64 terminates? {
-    let raw_bit: u8 = |fir|::lookup_domain_bit(src, prog, base_ty, s, l);
+    let eff_carrier: u16 = unwrap_ls_carrier(prog, base_ty);
+    let raw_bit: u8 = |fir|::lookup_domain_bit(src, prog, eff_carrier, s, l);
     let bit: u8 = match raw_bit >= 4 && |fir|::dom_decl_has_const_gparam(prog, raw_bit) {
         true -> inst_const_dom(src, prog, raw_bit, s, l, subst),
         _ -> raw_bit
     };
     transition {
-        bit == |arena|::DOM_BIT_FINITE -> match |fir|::is_float_type(base_ty) { true -> |arena|::DOM_MASK_FINITE, _ -> 0 },
-        bit > 0 && (bit as u64) < 64 -> check_b(prog, base_ty, bit as u64),
+        bit == |arena|::DOM_BIT_FINITE -> match |fir|::is_float_type(eff_carrier) { true -> |arena|::DOM_MASK_FINITE, _ -> 0 },
+        bit > 0 && (bit as u64) < 64 -> check_b(prog, eff_carrier, bit as u64),
         _ -> 0
+    }
+    machine unwrap_ls_carrier(prog: @|pops|::ProgramArena, ty: u16) -> u16 terminates? {
+        let ltid: u64 = match |fir|::is_layout_storage_type(ty) { true -> |fir|::layout_storage_tid(ty), _ -> 0 };
+        transition ltid > 0 && ltid < |arena|::MAX_TYPES {
+            true -> chk_ls(prog, ltid, ty),
+            _ -> ty
+        }
+        machine chk_ls(prog: @|pops|::ProgramArena, ltid: u64, orig: u16) -> u16
+        requires ltid < |arena|::MAX_TYPES terminates? {
+            let te: |ptab|::TypeEntry = prog.types[ltid];
+            let pid: u64 = te.decl_id;
+            let td: u64 = match pid > 0 && pid < 64 { true -> (prog.layout_plans.plan_target_decl[pid] as u64), _ -> 0 };
+            transition {
+                td > 0 && td < |arena|::MAX_DECLS -> |fir|::TY_DATA_BASE + (td as u16),
+                te.elem_ty > 0 -> te.elem_ty,
+                _ -> orig
+            }
+        }
     }
     machine inst_const_dom(src: @[u8], prog: @mutable |pops|::ProgramArena, raw_bit: u8, s: u64, l: u64, subst: @TypeSubst) -> u8 terminates? {
         let in_b: bool = s <= src.length && l <= src.length - s;

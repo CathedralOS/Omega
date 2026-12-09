@@ -168,13 +168,41 @@ public machine resolve_base_type_in_file(src: @[u8], prog: @|pops|::ProgramArena
             true -> raw_cdid,
             _ -> 0
         };
+        let omega_desc_ty: u16 = match did > 0 && did < |arena|::MAX_DECLS {
+            true -> omega_m16_desc_decl(src, prog, did),
+            _ -> match !qn.is_qual && cdid == 0 { true -> m16_desc_name_ty(src, qn.name_s, qn.name_l), _ -> 0 }
+        };
         transition {
+            omega_desc_ty != 0 -> omega_desc_ty,
             did > 0 && did < |arena|::MAX_DECLS -> match |mono|::is_omega_never_decl(src, prog, did) {
                 true -> |fir|::TY_NEVER,
                 _ -> (|fir|::TY_DATA_BASE + (did as u16))
             },
             cdid > 0 && cdid < |arena|::MAX_DECLS -> (|fir|::TY_CALLABLE_BASE + (cdid as u16)),
             _ -> |fir|::TY_NONE
+        }
+        machine m16_desc_name_ty(src: @[u8], s: u64, l: u64) -> u16 terminates? {
+            let k_fi: [u8; 9] = "FieldInfo";
+            let k_ci: [u8; 12] = "CallableInfo";
+            let k_pi: [u8; 13] = "ParameterInfo";
+            let k_tk: [u8; 7] = "TypeKey";
+            let k_cl: [u8; 10] = "CodeLayout";
+            transition {
+                span_eq(src, s, l, @k_fi[..]) -> |fir|::TY_FIELD_INFO,
+                span_eq(src, s, l, @k_ci[..]) -> |fir|::TY_CALLABLE_INFO,
+                span_eq(src, s, l, @k_pi[..]) -> |fir|::TY_PARAM_INFO,
+                span_eq(src, s, l, @k_tk[..]) -> |fir|::TY_TYPE_KEY,
+                span_eq(src, s, l, @k_cl[..]) -> |fir|::TY_CODE_LAYOUT,
+                _ -> 0
+            }
+        }
+        machine omega_m16_desc_decl(src: @[u8], prog: @|pops|::ProgramArena, did: u64) -> u16
+        requires did < |arena|::MAX_DECLS terminates? {
+            let d: |ptab|::Decl = prog.decls[did];
+            transition d.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[d.file_id] == |arena|::PKG_OMEGA {
+                true -> m16_desc_name_ty(src, d.name_start, d.name_len),
+                _ -> 0
+            }
         }
         machine find_lt_span(src: @[u8], s: u64, e: u64) -> u64 terminates? {
             walk(src, s, e)
@@ -2778,6 +2806,26 @@ public machine emit_flat_2d_idx(i_v: u64, j_v: u64, mul_k: u64, scale_j: u64, po
     match row_off > 0 && scaled_j > 0 {
         true -> emit_val_inst_local(|fir|::OP_ADD_TRAP, |fir|::TY_U64, row_off, scaled_j, 0, pos, ir),
         _ -> 0
+    }
+}
+
+public machine data_or_ls_decl_id(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
+    let ltid: u64 = match |fir|::is_layout_storage_type(ty) { true -> |fir|::layout_storage_tid(ty), _ -> 0 };
+    transition {
+        |fir|::is_data_type(ty) -> |fir|::data_decl_id(ty),
+        ltid > 0 && ltid < |arena|::MAX_TYPES -> from_ls(prog, ltid),
+        _ -> 0
+    }
+    machine from_ls(prog: @|pops|::ProgramArena, ltid: u64) -> u64
+    requires ltid < |arena|::MAX_TYPES terminates? {
+        let te: |ptab|::TypeEntry = prog.types[ltid];
+        let pid: u64 = te.decl_id;
+        let td: u64 = match pid > 0 && pid < 64 { true -> (prog.layout_plans.plan_target_decl[pid] as u64), _ -> 0 };
+        transition {
+            td > 0 && td < |arena|::MAX_DECLS -> td,
+            |fir|::is_data_type(te.elem_ty) -> |fir|::data_decl_id(te.elem_ty),
+            _ -> 0
+        }
     }
 }
 

@@ -753,9 +753,6 @@ requires i < 4089 terminates? {
                 _ -> 0
             };
             match rt.ok && vid > 0 && vid < 1024 { true -> { ir.val_elem_types[vid] = rt.type_id; }, _ -> {} };
-            let siid: u64 = ir.inst_count;
-            |lcor|::stamp_val_accessor(ir, vid, dom_bit, 0, 0);
-            |lcor|::stamp_inst_field(ir, siid, 0, |fir|::ACC_OP_VIEW_BORROW);
             transition vid > 0 && a.next_tok < 4095 {
                 true -> |lcor|::ExprResult { val_id: vid, type_id: bty, next_tok: a.next_tok + 1 },
                 _ -> |lcor|::err_expr_d(ir, 165, pos)
@@ -820,7 +817,7 @@ requires i < 4089 terminates? {
             |lcal|::is_reflect_alias(src, a_s, a_l) -> lower_reflect_tf(src, prog, mono, ts, arg_i, args_s, args_e, n_s, n_l, pos, ir),
             is_access_alias(src, a_s, a_l) -> lower_access_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, n_s, n_l, pos, base, expected_ty, ir),
             is_layout_alias(src, a_s, a_l) && (|lcor|::span_eq(src, n_s, n_l, "read") || |lcor|::span_eq(src, n_s, n_l, "write") || |lcor|::span_eq(src, n_s, n_l, "take") || |lcor|::span_eq(src, n_s, n_l, "swap"))
-                -> |lcst|::lower_layout_acc_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, n_s, n_l, pos, base, expected_ty, ir),
+                -> |lcal|::lower_layout_acc_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, n_s, n_l, pos, base, expected_ty, ir),
             |lcor|::span_eq(src, a_s, a_l, "activation") -> |lact|::lower_act_free_tf_call(src, prog, mono, prov, ts, n_s, n_l, args_s, args_e, arg_i, pos, base, expected_ty, ir),
             nb_op > 0 -> lower_native_borrow(src, prog, mono, ts, nb_op, arg_i, args_s, args_e, pos, base, ir),
             _ -> do_q_tf_user(src, prog, mono, prov, ts, arg_i, args_s, args_e, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir)

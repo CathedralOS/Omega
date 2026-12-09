@@ -132,9 +132,21 @@ public machine check_soundness_case(
             |drv|::check_source("machine f() -> u8 { let a: [u8; 2] = [1, 2]; let b: [u8; 2] = [3, 4]; mutable cursor: @[u8] = @a[..]; cursor = @b[..]; cursor[0] }", ts, prog, ir, cs),
             |drv|::check_source("machine f() -> u8 { let a: [u8; 2] = [1, 2]; mutable cursor: @[u8] = @a[..]; cursor[0] = 99; cursor[0] }", ts, prog, ir, cs)
         ),
+        14u64 -> pair_status(
+            |drv|::check_source("data Value<T> [copy] requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) { case Integer(value: i32); case Boolean(value: bool); } machine extract_int<T>(v: Value<T>) -> T requires T == i32 { match v { Value::Integer { value } -> value } } machine main() -> i32 { let n: Value<i32> = Value::Integer { value: 7 }; extract_int(n) }", ts, prog, ir, cs),
+            |drv|::check_source("data Value<T> [copy] requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) { case Integer(value: i32); case Boolean(value: bool); } machine extract_int<T>(v: Value<T>) -> T { match v { Value::Integer { value } -> value } } machine main() -> i32 { let n: Value<i32> = Value::Integer { value: 7 }; extract_int(n) }", ts, prog, ir, cs)
+        ),
         15u64 -> pair_status(
             |drv|::check_source("data DoubleNonneg = machine(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0; machine lem(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0 {} machine run<L: DoubleNonneg>(v: i32) -> i32 requires v >= 0 && v <= 100 { L(v); v + v } machine main() -> i32 { run::<lem>(21) }", ts, prog, ir, cs),
             |drv|::check_source("data DoubleNonneg = machine(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0; machine lem(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0 {} machine run<L: DoubleNonneg>(v: i32) -> i32 requires v >= 0 && v <= 100 { L(-1); v + v } machine main() -> i32 { run::<lem>(21) }", ts, prog, ir, cs)
+        ),
+        16u64 -> pair_status(
+            |drv|::check_source("machine admit_lt(v: f64) -> f64 requires v < 10.0 { v } machine main() -> f64 { admit_lt(5.0) }", ts, prog, ir, cs),
+            |drv|::check_source("machine admit_lt(v: f64) -> f64 requires v < 10.0 { v } machine main() -> f64 { admit_lt(15.0) }", ts, prog, ir, cs)
+        ),
+        17u64 -> pair_status(
+            |drv|::check_source("machine copy_arr(src: @[u8; 4], dst: @mutable [u8; 4]) { $dst = $src; } machine main() -> u8 { let a: [u8; 4] = [1, 2, 3, 4]; mutable b: [u8; 4] = [0, 0, 0, 0]; copy_arr(@a, @mutable b); b[0] }", ts, prog, ir, cs),
+            |drv|::check_source("machine copy_arr(src: @[u8; 4], dst: @[u8; 4]) { $dst = $src; } machine main() -> u8 { let a: [u8; 4] = [1, 2, 3, 4]; let b: [u8; 4] = [0, 0, 0, 0]; copy_arr(@a, @b); b[0] }", ts, prog, ir, cs)
         ),
         _ -> 0u8
     }
@@ -159,7 +171,10 @@ public machine run_all_soundness_diag(
         check_soundness_case(11u64, ts, prog, ir, cs) != 0u8 -> 911u64,
         check_soundness_case(12u64, ts, prog, ir, cs) != 0u8 -> 912u64,
         check_soundness_case(13u64, ts, prog, ir, cs) != 0u8 -> 913u64,
+        check_soundness_case(14u64, ts, prog, ir, cs) != 0u8 -> 914u64,
         check_soundness_case(15u64, ts, prog, ir, cs) != 0u8 -> 915u64,
+        check_soundness_case(16u64, ts, prog, ir, cs) != 0u8 -> 916u64,
+        check_soundness_case(17u64, ts, prog, ir, cs) != 0u8 -> 917u64,
         _ -> 0u64
     }
 }

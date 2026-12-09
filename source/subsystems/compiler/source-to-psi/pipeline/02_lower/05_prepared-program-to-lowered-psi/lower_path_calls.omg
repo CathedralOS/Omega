@@ -546,7 +546,7 @@ public machine lower_path_call(
             _ -> |llfp|::resolve_path_call(src, prog, mono, prov, ir.decl_id, base_s, base_l, op_s, op_l, slot_arg_hash, pos)
         };
         transition {
-            is_acc_tr -> |lcst|::lower_layout_acc_tf(src, prog, mono, prov, ts, arg_i, 0, 0, op_s, op_l, pos, base, expected_ty, ir),
+            is_acc_tr -> |lcal|::lower_layout_acc_tf(src, prog, mono, prov, ts, arg_i, 0, 0, op_s, op_l, pos, base, expected_ty, ir),
             tgt.kind == 1 -> do_call1(src, prog, mono, prov, ts, arg_i, tgt, pos, base, expected_ty, ir),
             tgt.kind == 2 && arg_i < |lex|::TOK_CAP -> |llfp|::lower_io_call(src, ts, arg_i, tgt.callee_id, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, match mono.err_code != 0 { true -> mono.err_code, _ -> 156 }, pos)

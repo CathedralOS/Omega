@@ -506,7 +506,33 @@ machine resolve_layouts_ex(src: @[u8], prog: @mutable |pops|::ProgramArena, cont
     machine walk(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, continue_on_err: bool) -> bool terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, prog, did, continue_on_err),
+            _ -> relayout_data_pass(src, prog, 1, continue_on_err)
+        }
+    }
+    machine relayout_data_pass(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, continue_on_err: bool) -> bool terminates? {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> step_re(src, prog, did, continue_on_err),
             _ -> finish_rl(prog)
+        }
+    }
+    machine step_re(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, continue_on_err: bool) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        prog.mods.active_fid = d.file_id;
+        let is_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
+        let ok: bool = match !is_tpl && d.kind == |arena|::DECL_DATA {
+            true -> |idcl|::layout_one_data(src, prog, did),
+            _ -> true
+        };
+        transition {
+            ok -> relayout_data_pass(src, prog, did + 1, continue_on_err),
+            continue_on_err -> {
+                prog.ok = true;
+                prog.err_kind = 0;
+                prog.err_pos = 0;
+                relayout_data_pass(src, prog, did + 1, continue_on_err)
+            },
+            _ -> fail_rl(prog)
         }
     }
     machine finish_rl(prog: @mutable |pops|::ProgramArena) -> bool terminates? {

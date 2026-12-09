@@ -1653,8 +1653,8 @@ requires at_i < 4088 terminates? {
         let br_fc: u64 = match is_br_arr {
             true -> rt.array_len,
             _ -> {
-                let eb: u16 = |fir|::strip_domains(prog, elem_ty);
-                match |fir|::is_data_type(eb) { true -> |llfp|::count_data_leaves(src, prog, |fir|::data_decl_id(eb)), _ -> 1 }
+                let eb_did: u64 = |lcor|::data_or_ls_decl_id(prog, |fir|::strip_domains(prog, elem_ty));
+                match eb_did > 0 { true -> |llfp|::count_data_leaves(src, prog, eb_did), _ -> 1 }
             }
         };
         transition eq_i > ty_i && eq_i < 4094 && elem_ty != |fir|::TY_NONE {
@@ -1708,7 +1708,7 @@ requires at_i < 4088 terminates? {
             _ -> {}
         };
         let eb_rc: u16 = |fir|::strip_domains(prog, elem_ty);
-        let rc_did: u64 = match |fir|::is_data_type(eb_rc) { true -> |fir|::data_decl_id(eb_rc), _ -> 0 };
+        let rc_did: u64 = |lcor|::data_or_ls_decl_id(prog, eb_rc);
         let rdi_did: u16 = |lcor|::val_deferred_recast_did(ir, res.val_id, rc_did);
         match pid > 0 && pid < |fir|::MAX_PLACES && rdi_did != 0 {
             true -> { ir.place_recast_data_did[pid] = rdi_did; },
@@ -2305,7 +2305,8 @@ requires let_idx < 4084 terminates? {
 
     machine assume_inv(src: @[u8], prog: @|pops|::ProgramArena, next_i: u64, pid: u64, did: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
-        let ok: bool = match prog.decls[did].contract_count > 0 {
+        let is_gen_sum: bool = (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 && prog.decls[did].mono_origin_decl > 0;
+        let ok: bool = match !is_gen_sum && prog.decls[did].contract_count > 0 {
             true -> |lcst|::emit_decl_contracts(src, prog, did, |arena|::CONTRACT_REQUIRES, |fir|::OP_ASSUME, did, pid, 0, pos, ir),
             _ -> true
         };
@@ -2334,7 +2335,7 @@ requires let_idx < 4084 terminates? {
         let eff_ty: u16 = match atid > 0 { true -> match mut_flag != 0 { true -> |fir|::TY_BORROW_MUT, _ -> |fir|::TY_BORROW }, _ -> ty };
         let eff_el: u16 = match atid > 0 && atid < |arena|::MAX_TYPES { true -> prog.types[atid].elem_ty, _ -> elem_ty };
         let eb_rc: u16 = |fir|::strip_domains(prog, eff_el);
-        let rc_did: u64 = match |fir|::is_data_type(eb_rc) { true -> |fir|::data_decl_id(eb_rc), _ -> 0 };
+        let rc_did: u64 = |lcor|::data_or_ls_decl_id(prog, eb_rc);
         let fc: u64 = match |fir|::is_borrow_type(|fir|::strip_domains(prog, eff_ty)) && rc_did > 0 {
             true -> |llfp|::count_data_leaves(src, prog, rc_did),
             _ -> 1

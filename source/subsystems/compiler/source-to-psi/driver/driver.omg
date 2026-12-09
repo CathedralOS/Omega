@@ -278,8 +278,10 @@ machine check_program_with_stats(
         stats: @mutable |pir|::PipelineStats
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
-        let ok: bool = !selects_body(prog, did, project)
-            || check_body_with_stats_prov(src, prog, prov, mt, did, ts, ir, cs, disable_opt, stats);
+        let ok: bool = match selects_body(prog, did, project) {
+            true -> check_body_with_stats_prov(src, prog, prov, mt, did, ts, ir, cs, disable_opt, stats),
+            _ -> |lower|::queue_open_sum_template(src, prog, mt, did, project)
+        };
         transition ok {
             true -> walk(src, project, ts, prog, prov, mt, did + 1, ir, cs, disable_opt, stats),
             _ -> false
@@ -333,8 +335,10 @@ machine check_program(
         cs: @mutable |cst|::CheckState
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
-        let ok: bool = !selects_body(prog, did, project)
-            || check_body_prov(src, prog, prov, mt, did, ts, ir, cs);
+        let ok: bool = match selects_body(prog, did, project) {
+            true -> check_body_prov(src, prog, prov, mt, did, ts, ir, cs),
+            _ -> |lower|::queue_open_sum_template(src, prog, mt, did, project)
+        };
         transition ok {
             true -> walk(src, project, ts, prog, prov, mt, did + 1, ir, cs),
             _ -> false
