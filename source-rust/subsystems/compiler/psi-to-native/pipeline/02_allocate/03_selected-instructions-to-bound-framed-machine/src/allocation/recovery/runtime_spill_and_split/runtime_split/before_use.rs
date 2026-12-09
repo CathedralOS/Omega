@@ -41,7 +41,12 @@ impl ValidatedRuntimeSplit {
             | VirtualRegisterOrigin::EntryParameter { source_value, .. } => source_value,
             _ => return Err(RuntimeSplitError::UnsupportedValue),
         };
-        if victim.definition_site.is_none() {
+        if victim.definition_site.is_none()
+            && !matches!(
+                victim.origin,
+                VirtualRegisterOrigin::InstructionResult { .. }
+            )
+        {
             return Err(RuntimeSplitError::UnsupportedValue);
         }
         let (block_index, instruction_index, operand_index) = function

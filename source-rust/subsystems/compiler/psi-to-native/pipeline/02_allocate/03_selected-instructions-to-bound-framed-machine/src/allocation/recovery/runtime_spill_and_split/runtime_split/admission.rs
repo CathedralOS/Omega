@@ -54,7 +54,7 @@ pub(crate) fn admit(
         || victim.entry_fixed_view.is_some()
         || !matches!(
             victim.definition_site,
-            Some(ValueDefinitionSite::FunctionParameter(_))
+            None | Some(ValueDefinitionSite::FunctionParameter(_))
                 | Some(ValueDefinitionSite::BlockParameter { .. })
                 | Some(ValueDefinitionSite::Node { .. })
         )

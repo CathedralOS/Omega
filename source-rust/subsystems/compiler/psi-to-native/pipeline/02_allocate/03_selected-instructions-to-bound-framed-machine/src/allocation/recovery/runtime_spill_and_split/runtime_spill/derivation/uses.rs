@@ -252,7 +252,8 @@ pub(super) fn collect_victim_uses<'source>(
         ) || (victim.definition_site.is_none()
             && matches!(
                 victim.origin,
-                VirtualRegisterOrigin::StructuralParameter { .. }
+                VirtualRegisterOrigin::InstructionResult { .. }
+                    | VirtualRegisterOrigin::StructuralParameter { .. }
                     | VirtualRegisterOrigin::AbiTransport { .. }
                     | VirtualRegisterOrigin::StructuralObservation { .. }
                     | VirtualRegisterOrigin::InstructionScratch { .. }

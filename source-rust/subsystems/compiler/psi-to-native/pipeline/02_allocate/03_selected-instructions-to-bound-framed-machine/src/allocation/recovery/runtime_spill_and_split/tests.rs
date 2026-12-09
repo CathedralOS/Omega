@@ -5712,3 +5712,552 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
         );
     }
 }
+
+#[test]
+fn x86_word_and_packed128_spill_across_live_flags_while_packed256_rejects() {
+    use operation_evidence::provenance::ValueDefinitionSite;
+    use semantic_vocabulary::ValueId;
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let gpr_class = environment
+        .constraint(keys.materialize_i64)
+        .unwrap()
+        .operands[0]
+        .class;
+    let vec128_class = environment
+        .constraint(keys.packed_load_128.unwrap())
+        .unwrap()
+        .operands[1]
+        .class;
+    let vec256_class = environment
+        .constraint(keys.packed_load_256.unwrap())
+        .unwrap()
+        .operands[1]
+        .class;
+    let op = OperationId::new(1).unwrap();
+    let place = PlaceId::new(1).unwrap();
+    let local_slot = LocalStorageSlotId::Structural {
+        operation: op,
+        place,
+    };
+
+    // Positive twin 1: 64-bit Word spill (alignment 8 <= 16) across live condition_flags.
+    {
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let fa_id = body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(local_slot),
+                byte_offset: 0,
+            },
+            keys.frame_address.unwrap(),
+            &[0],
+        );
+        let def_id = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(99),
+            },
+            keys.materialize_i64,
+            &[1],
+        );
+        body.push(
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(0),
+            },
+            keys.compare_i64_immediate,
+            &[0],
+        );
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            keys.store.unwrap(),
+            &[0, 1],
+        );
+        body.push(
+            SelectedInstructionKind::MaterializeBooleanEqual,
+            keys.materialize_boolean,
+            &[2],
+        );
+        let registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: fa_id,
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: def_id,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+                definition_site: Some(ValueDefinitionSite::Node {
+                    block: BlockId::new(1).unwrap(),
+                    node: 0,
+                }),
+                entry_fixed_view: None,
+            },
+            scratch(2, gpr_class, unsigned(64)),
+        ];
+        let selected = program(
+            &environment,
+            vec![SelectedLocalStorageSlot {
+                id: local_slot,
+                byte_size: 32,
+                alignment: 16,
+            }],
+            registers,
+            body,
+            Vec::new(),
+        );
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(1),
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("x86-64 8-byte spill slot (alignment <= 16) preserves RFLAGS");
+        assign(&environment, &spilled).expect("home assignment succeeds after Word spill");
+    }
+
+    // Positive twin 2: 128-bit Packed128 spill (alignment 16 <= 16) across live condition_flags.
+    {
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let fa_id = body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(local_slot),
+                byte_offset: 0,
+            },
+            keys.frame_address.unwrap(),
+            &[0],
+        );
+        let load_id = body.push(
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            keys.packed_load_128.unwrap(),
+            &[0, 1],
+        );
+        body.push(
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(0),
+            },
+            keys.compare_i64_immediate,
+            &[0],
+        );
+        body.push(
+            SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
+            keys.packed_store_128.unwrap(),
+            &[0, 1],
+        );
+        body.push(
+            SelectedInstructionKind::MaterializeBooleanEqual,
+            keys.materialize_boolean,
+            &[2],
+        );
+        let registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: fa_id,
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(128),
+                class: vec128_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: load_id,
+                    place,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, gpr_class, unsigned(64)),
+        ];
+        let selected = program(
+            &environment,
+            vec![SelectedLocalStorageSlot {
+                id: local_slot,
+                byte_size: 32,
+                alignment: 16,
+            }],
+            registers,
+            body,
+            Vec::new(),
+        );
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(1),
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("x86-64 16-byte packed spill slot (alignment <= 16) preserves RFLAGS");
+        assign(&environment, &spilled).expect("home assignment succeeds after Packed128 spill");
+    }
+
+    // Negative twin: 256-bit Packed256 spill (alignment 32 > 16) emits dynamic
+    // alignment arithmetic that clobbers RFLAGS, so spilling across live flags must refuse.
+    {
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let fa_id = body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(local_slot),
+                byte_offset: 0,
+            },
+            keys.frame_address.unwrap(),
+            &[0],
+        );
+        let load_id = body.push(
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            keys.packed_load_256.unwrap(),
+            &[0, 1],
+        );
+        body.push(
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(0),
+            },
+            keys.compare_i64_immediate,
+            &[0],
+        );
+        body.push(
+            SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
+            keys.packed_store_256.unwrap(),
+            &[0, 1],
+        );
+        body.push(
+            SelectedInstructionKind::MaterializeBooleanEqual,
+            keys.materialize_boolean,
+            &[2],
+        );
+        let registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: fa_id,
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(256),
+                class: vec256_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: load_id,
+                    place,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, gpr_class, unsigned(64)),
+        ];
+        let selected = program(
+            &environment,
+            vec![SelectedLocalStorageSlot {
+                id: local_slot,
+                byte_size: 64,
+                alignment: 32,
+            }],
+            registers,
+            body,
+            Vec::new(),
+        );
+        assert_eq!(
+            spill_selected_runtime_value(
+                &selected,
+                0,
+                VirtualRegisterId(1),
+                &environment,
+                budget(),
+                &dominance(&selected),
+            )
+            .err(),
+            Some(RuntimeSpillError::UnsupportedUse),
+            "x86-64 32-byte aligned Packed256 spill clobbers RFLAGS and must refuse across live flags"
+        );
+    }
+}
+
+#[test]
+fn synthetic_instruction_result_without_definition_site_admits_spill_and_rematerialization() {
+    use semantic_vocabulary::ValueId;
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let gpr_class = environment
+        .constraint(keys.materialize_i64)
+        .unwrap()
+        .operands[0]
+        .class;
+
+    // Positive twin: synthetic InstructionResult with definition_site: None
+    // (as emitted by if_convert / cfg_cleanup) admits both spill and rematerialization.
+    let mut body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    let def_id = body.push(
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Unsigned(123),
+        },
+        keys.materialize_i64,
+        &[0],
+    );
+    body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
+    let registers = vec![
+        VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: unsigned(64),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: def_id,
+                source_value: ValueId::new(1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        scratch(1, gpr_class, unsigned(64)),
+    ];
+    let selected = program(&environment, Vec::new(), registers, body, Vec::new());
+
+    let spilled = spill_selected_runtime_value(
+        &selected,
+        0,
+        VirtualRegisterId(0),
+        &environment,
+        budget(),
+        &dominance(&selected),
+    )
+    .expect("synthetic InstructionResult with definition_site: None must admit spill");
+    assign(&environment, &spilled).expect("home assignment succeeds after synthetic spill");
+
+    let remat = rematerialize_selected_runtime_value(
+        &selected,
+        0,
+        VirtualRegisterId(0),
+        &environment,
+        budget(),
+        &dominance(&selected),
+    )
+    .expect("synthetic InstructionResult with definition_site: None must admit rematerialization");
+    assign(&environment, &remat).expect("home assignment succeeds after synthetic remat");
+
+    // Negative twin: BlockParameter without definition_site still refuses.
+    let mut bad_body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    bad_body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
+    let bad_registers = vec![
+        VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: unsigned(64),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::BlockParameter {
+                source_value: ValueId::new(1).unwrap(),
+                block: SelectedBlockId(0),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        scratch(1, gpr_class, unsigned(64)),
+    ];
+    let bad_selected = program(
+        &environment,
+        Vec::new(),
+        bad_registers,
+        bad_body,
+        Vec::new(),
+    );
+    assert_eq!(
+        spill_selected_runtime_value(
+            &bad_selected,
+            0,
+            VirtualRegisterId(0),
+            &environment,
+            budget(),
+            &dominance(&bad_selected),
+        )
+        .err(),
+        Some(RuntimeSpillError::UnsupportedValue),
+        "BlockParameter with missing definition_site must still refuse"
+    );
+}
+
+#[test]
+fn unreachable_block_uses_admit_spill_while_unreachable_def_to_reachable_use_rejects() {
+    use operation_evidence::provenance::ValueDefinitionSite;
+    use semantic_vocabulary::ValueId;
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let gpr_class = environment
+        .constraint(keys.materialize_i64)
+        .unwrap()
+        .operands[0]
+        .class;
+    let return_row = environment.constraint(keys.return_unit).unwrap();
+    let mat_row = environment.constraint(keys.materialize_i64).unwrap();
+    let copy_row = environment.constraint(keys.copy_i64).unwrap();
+
+    // Block 0 (entry) returns immediately; Block 1 is unreachable and holds a
+    // self-contained def -> use pair (r0 -> r1).
+    let entry_block = SelectedBlock {
+        id: SelectedBlockId(0),
+        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+        instructions: Vec::new(),
+        terminator: SelectedTerminator::Return {
+            instruction: crate::allocation::rewrites::instruction(
+                SelectedInstructionId(0),
+                SelectedInstructionKind::ReturnUnit,
+                return_row,
+                &[],
+            ),
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        },
+    };
+    let dead_def_id = SelectedInstructionId(1);
+    let dead_use_id = SelectedInstructionId(2);
+    let dead_block = SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+        instructions: vec![
+            crate::allocation::rewrites::instruction(
+                dead_def_id,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(77),
+                },
+                mat_row,
+                &[VirtualRegisterId(0)],
+            ),
+            crate::allocation::rewrites::instruction(
+                dead_use_id,
+                SelectedInstructionKind::CopyI64,
+                copy_row,
+                &[VirtualRegisterId(0), VirtualRegisterId(1)],
+            ),
+        ],
+        terminator: SelectedTerminator::Return {
+            instruction: crate::allocation::rewrites::instruction(
+                SelectedInstructionId(3),
+                SelectedInstructionKind::ReturnUnit,
+                return_row,
+                &[],
+            ),
+            psi_return_edge: EdgeId::new(2).unwrap(),
+        },
+    };
+    let (_, base) = pointer_live_across_pressure(None, None);
+    let mut function = base.plan().functions[0].clone();
+    function.entry_block = SelectedBlockId(0);
+    function.blocks = vec![entry_block, dead_block].into();
+    let mut contracts = (*function.contracts).clone();
+    contracts.local_storage_slots.clear();
+    contracts.memory_accesses.clear();
+    contracts.boundary_settlements.clear();
+    contracts.calls.clear();
+    contracts.outgoing_arguments.clear();
+    contracts.virtual_registers = vec![
+        VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: unsigned(64),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: dead_def_id,
+                source_value: ValueId::new(1).unwrap(),
+            },
+            definition_site: Some(ValueDefinitionSite::Node {
+                block: BlockId::new(2).unwrap(),
+                node: 0,
+            }),
+            entry_fixed_view: None,
+        },
+        scratch(1, gpr_class, unsigned(64)),
+    ];
+    function.contracts = Arc::new(contracts);
+    let mut plan = (*base.plan()).clone();
+    plan.functions = vec![function].into();
+    let selected = SelectedProgram {
+        plan: Arc::new(plan),
+        optimization_unit: base.optimization_unit,
+        work_schedule: base.work_schedule,
+    };
+
+    let dom = dominance(&selected);
+    assert!(dom.is_reachable(0));
+    assert!(!dom.is_reachable(1));
+    assert!(!dom.dominates(1, 1));
+    // Positive dominance twins: unreachable-to-unreachable and reachable-to-unreachable.
+    assert!(
+        super::runtime_spill::require_dominated_uses(
+            &dom,
+            0,
+            &selected.plan().functions[0],
+            1,
+            &[1]
+        )
+        .is_ok()
+    );
+    assert!(
+        super::runtime_spill::require_dominated_uses(
+            &dom,
+            0,
+            &selected.plan().functions[0],
+            0,
+            &[0, 1]
+        )
+        .is_ok()
+    );
+    // Negative dominance twin: unreachable definition cannot dominate a reachable use.
+    assert_eq!(
+        super::runtime_spill::require_dominated_uses(
+            &dom,
+            0,
+            &selected.plan().functions[0],
+            1,
+            &[0]
+        ),
+        Err(RuntimeSpillError::UnsupportedUse)
+    );
+
+    // Spilling the register inside the unreachable block must succeed cleanly.
+    let spilled = spill_selected_runtime_value(
+        &selected,
+        0,
+        VirtualRegisterId(0),
+        &environment,
+        budget(),
+        &dom,
+    )
+    .expect("value defined and used inside an unreachable block must admit spill");
+    assign(&environment, &spilled).expect("home assignment succeeds after unreachable-block spill");
+}
