@@ -72,6 +72,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     machine item(index: i32, stable: i32, row: OmegaStatementSyntax) {
         transition row.kind {
             OmegaStatementKind::Call -> call(index, stable)
+            OmegaStatementKind::Discard -> discard(index, stable, row.item_index)
             OmegaStatementKind::LocalData -> local(index, stable, row.item_index, self.parser.local_data_statements[row.item_index])
             OmegaStatementKind::Assignment -> store(index, stable, self.parser.assignment_statements[row.item_index])
             OmegaStatementKind::MatchTest -> test(index, stable, row.item_index)
@@ -80,6 +81,28 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
             OmegaStatementKind::ArmJoin -> statement(index + 1, stable)
             OmegaStatementKind::ArmResult -> result(index, stable, row.item_index)
             _ -> unsupported()
+        }
+    }
+    machine discard(index: i32, stable: i32, expression: i32) {
+        transition self.parser.expressions[expression].kind {
+            OmegaExpressionKind::Call -> discard_kind(index, stable, expression,
+                self.expression_type(source, owner, state, index - base, expression))
+            OmegaExpressionKind::CaseMatch -> discard_kind(index, stable, expression,
+                self.expression_type(source, owner, state, index - base, expression))
+            OmegaExpressionKind::Match -> discard_kind(index, stable, expression,
+                self.expression_type(source, owner, state, index - base, expression))
+            _ -> unsupported()
+        }
+    }
+    machine discard_kind(index: i32, stable: i32, expression: i32, kind: i32) {
+        transition (kind > 0) && (self.type_copy(source, kind) == 1) {
+            true -> discard_check(index, self.retain_statement_fact(state, stable, expression), expression, kind)
+            _ -> unsupported()
+        }
+    }
+    machine discard_check(index: i32, next_stable: i32, expression: i32, kind: i32) {
+        transition true {
+            true -> advance(index, next_stable, self.check_value(source, owner, state, index - base, expression, kind))
         }
     }
     machine call(index: i32, stable: i32) {
