@@ -7696,6 +7696,20 @@ machine OmegaScalarCompiler::check_borrow(
         transition (owner_type == omega_scalar_referent(expected)) ||
             (omega_scalar_referent(owner_type) == omega_scalar_referent(expected)) {
             true -> available(row)
+            _ -> scalar_field_kind(row, owner_type)
+        }
+    }
+    machine scalar_field_kind(row: OmegaExpressionSyntax, owner_type: i32) {
+        transition self.parser.expressions[row.payload0].kind {
+            OmegaExpressionKind::Path -> scalar_field(row, owner_type)
+            _ -> unsupported(row)
+        }
+    }
+    machine scalar_field(row: OmegaExpressionSyntax, owner_type: i32) {
+        transition (self.place_fields[row.payload0] >= 0) &&
+            (self.place_extent[row.payload0] == 8) &&
+            ((row.payload1 == 0) || (self.record_path_unconstrained(source, row.payload0, owner_type) == 1)) {
+            true -> available(row)
             _ -> unsupported(row)
         }
     }
@@ -7724,6 +7738,62 @@ machine OmegaScalarCompiler::check_borrow(
     }
     machine rejected(row: OmegaExpressionSyntax) { self.record_reject(-1, 4, row.payload2); return 0; }
     machine unsupported(row: OmegaExpressionSyntax) { self.record_incomplete(4, row.payload2); return 0; }
+}
+
+// Mutable scalar borrows of record fields are permitted only when no
+// enclosing record along the projection path carries a declared invariant.
+machine OmegaScalarCompiler::record_path_unconstrained(
+    @mutable self, source: @[u8], expression: i32, owner_type: i32
+) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Path -> root(row, owner_type)
+        _ -> return 0
+    }
+    machine root(row: OmegaExpressionSyntax, kind: i32) {
+        transition (kind >= 500000) && (kind < 504096) {
+            true -> step(row, 1, kind - 500000)
+            _ -> owned(row, kind)
+        }
+    }
+    machine owned(row: OmegaExpressionSyntax, kind: i32) {
+        transition (kind >= 100000) && (kind < 104096) {
+            true -> step(row, 1, kind - 100000)
+            _ -> return 0
+        }
+    }
+    machine step(row: OmegaExpressionSyntax, offset: i32, declaration: i32) {
+        transition (declaration < self.parser.data_count) &&
+            (self.parser.data_items[declaration].requirement_count == 0) {
+            true -> next(row, offset, declaration)
+            _ -> return 0
+        }
+    }
+    machine next(row: OmegaExpressionSyntax, offset: i32, declaration: i32) {
+        transition offset < row.payload1 {
+            true -> field(row, offset, declaration, self.parser.members[row.payload0 + offset])
+            _ -> return 1
+        }
+    }
+    machine field(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan) {
+        let slot: i32 = self.resolve_field(source, declaration, name.start, name.end);
+        transition (slot >= 0) && (self.field_upper_bounds[slot] < 0) {
+            true -> descend(row, offset + 1, self.field_types[slot])
+            _ -> return 0
+        }
+    }
+    machine descend(row: OmegaExpressionSyntax, offset: i32, kind: i32) {
+        transition offset < row.payload1 {
+            true -> nested(row, offset, kind)
+            _ -> return 1
+        }
+    }
+    machine nested(row: OmegaExpressionSyntax, offset: i32, kind: i32) {
+        transition (kind >= 100000) && (kind < 104096) {
+            true -> step(row, offset, kind - 100000)
+            _ -> return 0
+        }
+    }
 }
 
 // The first predicate solver discharges only a literal upper bound or a read
