@@ -140,6 +140,28 @@ impl RuntimeProgramGrant {
     pub fn pin(
         logical_path: String,
         executable: &Path,
+        read_paths: Vec<Vec<u8>>,
+        write_paths: Vec<Vec<u8>>,
+        timeout: Option<Duration>,
+    ) -> Result<Self, String> {
+        let canonical_path = fs::canonicalize(executable)
+            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+        let file = File::open(&canonical_path)
+            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+        Self::pin_open_file(
+            logical_path,
+            file,
+            canonical_path,
+            read_paths,
+            write_paths,
+            timeout,
+        )
+    }
+
+    fn pin_open_file(
+        logical_path: String,
+        mut file: File,
+        canonical_path: PathBuf,
         mut read_paths: Vec<Vec<u8>>,
         mut write_paths: Vec<Vec<u8>>,
         timeout: Option<Duration>,
@@ -159,10 +181,6 @@ impl RuntimeProgramGrant {
         }
         let timeout_ms = validate_timeout(&logical_path, timeout)?;
 
-        let canonical_path = fs::canonicalize(executable)
-            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
-        let mut file = File::open(&canonical_path)
-            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
         let metadata = file
             .metadata()
             .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
@@ -743,6 +761,34 @@ fn write_back_outputs(
     Ok(())
 }
 
+fn resolve_mapped_executable_grant(
+    logical_path: &str,
+    mapped_directories: Option<&DirectoryMappings>,
+) -> Result<RuntimeProgramGrant, String> {
+    validate_logical_program_path(logical_path).map_err(|why| {
+        format!("Product has no ProgramLaunch grant for logical path `{logical_path}`: {why}")
+    })?;
+    let mappings = mapped_directories.ok_or_else(|| {
+        format!("Product has no ProgramLaunch grant for logical path `{logical_path}`")
+    })?;
+    let (mapping, relative) = mappings
+        .resolve_file(logical_path.as_bytes())
+        .map_err(|_| {
+            format!("Product has no ProgramLaunch grant for logical path `{logical_path}`")
+        })?;
+    let (file, canonical_path) = mapping.resolve_regular_file_path(relative).map_err(|e| {
+        format!("Product has no ProgramLaunch grant for logical path `{logical_path}`: {e}")
+    })?;
+    RuntimeProgramGrant::pin_open_file(
+        logical_path.to_owned(),
+        file,
+        canonical_path,
+        Vec::new(),
+        Vec::new(),
+        None,
+    )
+}
+
 fn execute_grant(
     grant: &RuntimeProgramGrant,
     arguments: &[Vec<u8>],
@@ -1185,11 +1231,16 @@ impl TerminalEffectHandler for ProgramLauncherImport {
                 "Product has no ProgramLaunch grant for non-UTF-8 logical path",
             )
         })?;
-        let grant = self.table.get(logical_path).ok_or_else(|| {
-            TerminalEffectRejection::new(format!(
-                "Product has no ProgramLaunch grant for logical path `{logical_path}`"
-            ))
-        })?;
+        let dynamic_grant;
+        let grant = match self.table.get(logical_path) {
+            Some(pinned) => pinned,
+            None => {
+                dynamic_grant =
+                    resolve_mapped_executable_grant(logical_path, self.mapped_directories.as_ref())
+                        .map_err(TerminalEffectRejection::new)?;
+                &dynamic_grant
+            }
+        };
         let arguments = read_borrowed_byte_views(storage_buffers, 1)?;
 
         match self.shape {
@@ -1293,6 +1344,49 @@ mod tests {
         assert!(
             err.contains("changed content after grant creation"),
             "{err}"
+        );
+    }
+
+    #[test]
+    fn mapped_directory_launch_resolution_accepts_executables_and_refuses_scripts_and_escapes() {
+        let dir = TemporaryDirectory::create("mapped-launch", false).unwrap();
+        let mount_root = dir.path().join("mount");
+        let outside = dir.path().join("outside");
+        fs::create_dir(&mount_root).unwrap();
+        fs::create_dir(&outside).unwrap();
+
+        let self_exe = std::env::current_exe().unwrap();
+        let bin_name = if cfg!(windows) { "tool.exe" } else { "tool" };
+        let inside_bin = mount_root.join(bin_name);
+        let outside_bin = outside.join(bin_name);
+        fs::copy(&self_exe, &inside_bin).unwrap();
+        fs::copy(&self_exe, &outside_bin).unwrap();
+        fs::write(mount_root.join("script.sh"), b"#!/bin/sh\necho nope\n").unwrap();
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside_bin, mount_root.join("escaped")).unwrap();
+
+        let mut mappings = DirectoryMappings::default();
+        mappings
+            .grant(&mount_root, "/bin", DirectoryAccess::ReadOnly)
+            .unwrap();
+
+        let ok = resolve_mapped_executable_grant(&format!("/bin/{bin_name}"), Some(&mappings))
+            .expect("regular native executable inside mapped directory must resolve");
+        ok.verify_pinned_before_launch().unwrap();
+
+        assert!(
+            resolve_mapped_executable_grant("/bin/script.sh", Some(&mappings)).is_err(),
+            "non-native script inside mapped directory must be refused"
+        );
+        assert!(
+            resolve_mapped_executable_grant("/unmounted/tool", Some(&mappings)).is_err(),
+            "path outside mapped directories must be refused"
+        );
+        #[cfg(unix)]
+        assert!(
+            resolve_mapped_executable_grant("/bin/escaped", Some(&mappings)).is_err(),
+            "symlink escaping mapped directory must be refused"
         );
     }
 }
