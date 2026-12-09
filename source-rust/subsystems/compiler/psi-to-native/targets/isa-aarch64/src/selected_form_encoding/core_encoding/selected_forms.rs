@@ -363,6 +363,7 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::ExactSubtractI64 { .. } => (Fam::ExactSubtractI64, S::Rrr(0xcb00_0000)),
         Kind::WrappingMultiplyI64 => (Fam::WrappingMultiplyI64, S::Rrr(0x9b00_7c00)),
         Kind::ExactMultiplyI64 { .. } => (Fam::ExactMultiplyI64, S::Rrr(0x9b00_7c00)),
+        Kind::MultiplyHighU64 => (Fam::MultiplyHighU64, S::Rrr(0x9bc0_7c00)),
         Kind::MultiplyAddI64 => (Fam::MultiplyAddI64, S::Rrrr(0x9b00_0000)),
         Kind::BitwiseAndI64 => (Fam::BitwiseAndI64, S::Rrr(0x8a00_0000)),
         Kind::BitwiseOrI64 => (Fam::BitwiseOrI64, S::Rrr(0xaa00_0000)),

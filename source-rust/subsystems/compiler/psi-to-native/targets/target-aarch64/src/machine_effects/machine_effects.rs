@@ -1017,6 +1017,7 @@ fn encoded_effects(
         }
         S::ExactDivideU64
         | S::ExactRemainderU64
+        | S::MultiplyHighU64
         | S::WrappingRemainderI64
         | S::WrappingDivideI64
         | S::ExactDivideI64
@@ -2193,6 +2194,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
             panic!("scalar calls use their dedicated declaration")
         }
         MachineSemanticKind::ExactDivideU64
+        | MachineSemanticKind::MultiplyHighU64
         | MachineSemanticKind::WrappingDivideI64
         | MachineSemanticKind::ExactDivideI64 => MachineSizeKnowledge::ExactBytes(4),
         MachineSemanticKind::ExactRemainderU64

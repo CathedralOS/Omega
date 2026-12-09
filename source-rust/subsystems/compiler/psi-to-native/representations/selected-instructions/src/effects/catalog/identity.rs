@@ -790,6 +790,7 @@ macro_rules! effect_tag_arms {
             $enum::BitwiseAndI64 => 51,
             $enum::BitwiseXorI64 => 52,
             $enum::ExactDivideU64 => 56,
+            $enum::MultiplyHighU64 => 684,
             $enum::WrappingRemainderI64 => 57,
             $enum::WrappingAddI64 => 58,
             $enum::SaturatingAdd(carrier) => {

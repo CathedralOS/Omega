@@ -49,6 +49,46 @@ enum MulDecomp {
     AddShifted { a: u8, b: u8 },
 }
 
+fn magic_unsigned_u64(d: u64) -> (u64, u8, bool) {
+    debug_assert!(d >= 3 && !d.is_power_of_two());
+    let two63: u64 = 1u64 << 63;
+    let nc: u64 = u64::MAX - (0u64.wrapping_sub(d) % d);
+    let mut p: u8 = 63;
+    let mut q1: u64 = two63 / nc;
+    let mut r1: u64 = two63 - q1 * nc;
+    let mut q2: u64 = (two63 - 1) / d;
+    let mut r2: u64 = (two63 - 1) - q2 * d;
+    let mut add = false;
+    loop {
+        p += 1;
+        if r1 >= nc - r1 {
+            q1 = q1.wrapping_mul(2).wrapping_add(1);
+            r1 = r1.wrapping_mul(2).wrapping_sub(nc);
+        } else {
+            q1 = q1.wrapping_mul(2);
+            r1 = r1.wrapping_mul(2);
+        }
+        if r2 + 1 >= d - r2 {
+            if q2 >= two63 - 1 {
+                add = true;
+            }
+            q2 = q2.wrapping_mul(2).wrapping_add(1);
+            r2 = r2.wrapping_mul(2).wrapping_add(1).wrapping_sub(d);
+        } else {
+            if q2 >= two63 {
+                add = true;
+            }
+            q2 = q2.wrapping_mul(2);
+            r2 = r2.wrapping_mul(2).wrapping_add(1);
+        }
+        let delta = d - 1 - r2;
+        if !(p < 128 && (q1 < delta || (q1 == delta && r1 == 0))) {
+            break;
+        }
+    }
+    (q2.wrapping_add(1), p - 64, add)
+}
+
 fn decompose_mul_constant(c: u64, max_add_shift: u8, max_final_shift: u8) -> Option<MulDecomp> {
     if c == 0 {
         return Some(MulDecomp::Zero);
@@ -303,6 +343,15 @@ pub(crate) fn strength_reduce_constant_multiplies(
     let mat_row = environment
         .constraint(keys.materialize_i64)
         .filter(|row| is_untied_row(row, 1));
+    let mulhi_row = environment
+        .constraint(keys.remainder_u64)
+        .filter(|row| matches!(row.operands.len(), 3 | 4));
+    let sub_row = environment
+        .constraint(keys.subtract_i64)
+        .filter(|row| row.operands.len() == 3);
+    let mul_row = environment
+        .constraint(keys.multiply_i64)
+        .filter(|row| row.operands.len() == 3);
 
     let global_consts = collect_single_def_constants(function);
     let (is_gpr64, _, vreg_uses, _) = collect_vreg_gpr_and_uses(function, gpr64_class);
@@ -685,6 +734,224 @@ pub(crate) fn strength_reduce_constant_multiplies(
                         }
                         _ => {}
                     }
+                } else if lhs_gpr
+                    && dst_gpr
+                    && let Some(c) = lookup_const(rhs, &local_consts)
+                    && c >= 3
+                    && !c.is_power_of_two()
+                    && let (Some(mrow), Some(mhrow), Some(srow), Some(subrow), Some(mulrow)) =
+                        (mat_row, mulhi_row, shift_row, sub_row, mul_row)
+                    && !row_clobbers_beyond(mrow, &inst.clobbers)
+                    && !row_clobbers_beyond(mhrow, &inst.clobbers)
+                    && !row_clobbers_beyond(srow, &inst.clobbers)
+                    && !row_clobbers_beyond(subrow, &inst.clobbers)
+                    && !row_clobbers_beyond(mulrow, &inst.clobbers)
+                    && !row_clobbers_beyond(add_row, &inst.clobbers)
+                {
+                    let is_rem =
+                        matches!(inst.kind, SelectedInstructionKind::ExactRemainderU64 { .. });
+                    let (magic, shift, add) = magic_unsigned_u64(c);
+                    let prov = inst.provenance.clone();
+
+                    // 1. Materialize magic multiplier constant.
+                    let mat_id = next_instruction_id(&mut next_inst);
+                    let magic_vreg =
+                        alloc_scratch_vreg(function, &mut next_vreg, mat_id, 0, gpr64_class);
+                    new_insts.push(SelectedInstruction {
+                        id: mat_id,
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(u128::from(magic)),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: make_operands(mrow, &[magic_vreg]),
+                        implicit_uses: mrow.implicit_uses.clone(),
+                        implicit_defs: mrow.implicit_defs.clone(),
+                        clobbers: mrow.clobbers.clone(),
+                        provenance: prov.clone(),
+                    });
+
+                    // 2. High 64 bits of unsigned product: hi = mulhi_u64(lhs, magic).
+                    let hi_is_final = !is_rem && !add && shift == 0;
+                    let hi_id = if hi_is_final {
+                        inst.id
+                    } else {
+                        next_instruction_id(&mut next_inst)
+                    };
+                    let hi_vreg = if hi_is_final {
+                        dst
+                    } else {
+                        alloc_scratch_vreg(function, &mut next_vreg, hi_id, 2, gpr64_class)
+                    };
+                    let hi_ops = if mhrow.operands.len() == 4 {
+                        let rdx_scratch =
+                            alloc_scratch_vreg(function, &mut next_vreg, hi_id, 3, gpr64_class);
+                        make_operands(mhrow, &[lhs, magic_vreg, hi_vreg, rdx_scratch])
+                    } else {
+                        make_operands(mhrow, &[lhs, magic_vreg, hi_vreg])
+                    };
+                    new_insts.push(SelectedInstruction {
+                        id: hi_id,
+                        kind: SelectedInstructionKind::MultiplyHighU64,
+                        constraint: keys.remainder_u64,
+                        operands: hi_ops,
+                        implicit_uses: mhrow.implicit_uses.clone(),
+                        implicit_defs: mhrow.implicit_defs.clone(),
+                        clobbers: mhrow.clobbers.clone(),
+                        provenance: if hi_is_final {
+                            std::mem::take(&mut inst.provenance)
+                        } else {
+                            prov.clone()
+                        },
+                    });
+
+                    // 3. Finish quotient q.
+                    let q_vreg = if !add {
+                        if shift == 0 {
+                            hi_vreg
+                        } else {
+                            let q_is_final = !is_rem;
+                            let sh_id = if q_is_final {
+                                inst.id
+                            } else {
+                                next_instruction_id(&mut next_inst)
+                            };
+                            let q = if q_is_final {
+                                dst
+                            } else {
+                                alloc_scratch_vreg(function, &mut next_vreg, sh_id, 1, gpr64_class)
+                            };
+                            new_insts.push(SelectedInstruction {
+                                id: sh_id,
+                                kind: SelectedInstructionKind::ShiftRightU64Immediate { shift },
+                                constraint: keys.extend_integer_word,
+                                operands: make_operands(srow, &[hi_vreg, q]),
+                                implicit_uses: srow.implicit_uses.clone(),
+                                implicit_defs: srow.implicit_defs.clone(),
+                                clobbers: srow.clobbers.clone(),
+                                provenance: if q_is_final {
+                                    std::mem::take(&mut inst.provenance)
+                                } else {
+                                    prov.clone()
+                                },
+                            });
+                            q
+                        }
+                    } else {
+                        // t1 = lhs - hi
+                        let sub1_id = next_instruction_id(&mut next_inst);
+                        let t1 =
+                            alloc_scratch_vreg(function, &mut next_vreg, sub1_id, 2, gpr64_class);
+                        new_insts.push(SelectedInstruction {
+                            id: sub1_id,
+                            kind: SelectedInstructionKind::WrappingSubtractI64,
+                            constraint: keys.subtract_i64,
+                            operands: make_operands(subrow, &[lhs, hi_vreg, t1]),
+                            implicit_uses: subrow.implicit_uses.clone(),
+                            implicit_defs: subrow.implicit_defs.clone(),
+                            clobbers: subrow.clobbers.clone(),
+                            provenance: prov.clone(),
+                        });
+                        // t2 = t1 >> 1
+                        let sh1_id = next_instruction_id(&mut next_inst);
+                        let t2 =
+                            alloc_scratch_vreg(function, &mut next_vreg, sh1_id, 1, gpr64_class);
+                        new_insts.push(SelectedInstruction {
+                            id: sh1_id,
+                            kind: SelectedInstructionKind::ShiftRightU64Immediate { shift: 1 },
+                            constraint: keys.extend_integer_word,
+                            operands: make_operands(srow, &[t1, t2]),
+                            implicit_uses: srow.implicit_uses.clone(),
+                            implicit_defs: srow.implicit_defs.clone(),
+                            clobbers: srow.clobbers.clone(),
+                            provenance: prov.clone(),
+                        });
+                        // t3 = t2 + hi
+                        let t3_is_final = !is_rem && shift == 1;
+                        let add1_id = if t3_is_final {
+                            inst.id
+                        } else {
+                            next_instruction_id(&mut next_inst)
+                        };
+                        let t3 = if t3_is_final {
+                            dst
+                        } else {
+                            alloc_scratch_vreg(function, &mut next_vreg, add1_id, 2, gpr64_class)
+                        };
+                        new_insts.push(SelectedInstruction {
+                            id: add1_id,
+                            kind: SelectedInstructionKind::WrappingAddI64,
+                            constraint: keys.add_i64,
+                            operands: make_operands(add_row, &[t2, hi_vreg, t3]),
+                            implicit_uses: add_row.implicit_uses.clone(),
+                            implicit_defs: add_row.implicit_defs.clone(),
+                            clobbers: add_row.clobbers.clone(),
+                            provenance: if t3_is_final {
+                                std::mem::take(&mut inst.provenance)
+                            } else {
+                                prov.clone()
+                            },
+                        });
+                        if shift == 1 {
+                            t3
+                        } else {
+                            let q_is_final = !is_rem;
+                            let sh2_id = if q_is_final {
+                                inst.id
+                            } else {
+                                next_instruction_id(&mut next_inst)
+                            };
+                            let q = if q_is_final {
+                                dst
+                            } else {
+                                alloc_scratch_vreg(function, &mut next_vreg, sh2_id, 1, gpr64_class)
+                            };
+                            new_insts.push(SelectedInstruction {
+                                id: sh2_id,
+                                kind: SelectedInstructionKind::ShiftRightU64Immediate {
+                                    shift: shift - 1,
+                                },
+                                constraint: keys.extend_integer_word,
+                                operands: make_operands(srow, &[t3, q]),
+                                implicit_uses: srow.implicit_uses.clone(),
+                                implicit_defs: srow.implicit_defs.clone(),
+                                clobbers: srow.clobbers.clone(),
+                                provenance: if q_is_final {
+                                    std::mem::take(&mut inst.provenance)
+                                } else {
+                                    prov.clone()
+                                },
+                            });
+                            q
+                        }
+                    };
+
+                    // 4. For remainder: dst = lhs - q * rhs.
+                    if is_rem {
+                        let prod_id = next_instruction_id(&mut next_inst);
+                        let prod =
+                            alloc_scratch_vreg(function, &mut next_vreg, prod_id, 2, gpr64_class);
+                        new_insts.push(SelectedInstruction {
+                            id: prod_id,
+                            kind: SelectedInstructionKind::WrappingMultiplyI64,
+                            constraint: keys.multiply_i64,
+                            operands: make_operands(mulrow, &[q_vreg, rhs, prod]),
+                            implicit_uses: mulrow.implicit_uses.clone(),
+                            implicit_defs: mulrow.implicit_defs.clone(),
+                            clobbers: mulrow.clobbers.clone(),
+                            provenance: prov,
+                        });
+                        new_insts.push(SelectedInstruction {
+                            id: inst.id,
+                            kind: SelectedInstructionKind::WrappingSubtractI64,
+                            constraint: keys.subtract_i64,
+                            operands: make_operands(subrow, &[lhs, prod, dst]),
+                            implicit_uses: subrow.implicit_uses.clone(),
+                            implicit_defs: subrow.implicit_defs.clone(),
+                            clobbers: subrow.clobbers.clone(),
+                            provenance: std::mem::take(&mut inst.provenance),
+                        });
+                    }
+                    handled = true;
                 }
             }
 

@@ -118,6 +118,7 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         Kind::SwapBytesU32 => (Family::SwapBytesU32, 2, 0),
         Kind::ExactDivideU64 { .. } => (Family::ExactDivideU64, 4, 0),
         Kind::ExactRemainderU64 { .. } => (Family::ExactRemainderU64, 4, 0),
+        Kind::MultiplyHighU64 => (Family::MultiplyHighU64, 4, 0),
         Kind::WrappingRemainderI64 { .. } => (Family::WrappingRemainderI64, 4, 0),
         Kind::WrappingDivideI64 { .. } => (Family::WrappingDivideI64, 4, 0),
         Kind::ExactDivideI64 { .. } => (Family::ExactDivideI64, 4, 0),

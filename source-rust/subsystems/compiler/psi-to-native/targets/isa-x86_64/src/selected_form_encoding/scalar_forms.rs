@@ -594,6 +594,11 @@ pub(crate) fn encode_unchecked(
             bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 6, regs[1])]);
             rr64(&mut bytes, 0x89, regs[3], regs[2]);
         }
+        Kind::MultiplyHighU64 => {
+            require_div_layout(regs)?;
+            bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 4, regs[1])]);
+            rr64(&mut bytes, 0x89, regs[3], regs[2]);
+        }
         Kind::WrappingDivideI64 { .. } => {
             require_div_layout(regs)?;
             bytes.extend([
@@ -966,7 +971,9 @@ pub(crate) fn footprint(
         Kind::CompareI64Zero | Kind::CompareI64Immediate { .. } => (vec![0], vec![], true),
         Kind::CompareI64 => (vec![0, 1], vec![], true),
         Kind::ExactDivideU64 { .. } => (vec![0, 1, 3], vec![2], true),
-        exact_wrapping_divrem_set_pattern!(..) => (vec![0, 1], vec![2, 3], true),
+        Kind::MultiplyHighU64 | exact_wrapping_divrem_set_pattern!(..) => {
+            (vec![0, 1], vec![2, 3], true)
+        }
         Kind::ByteViewAddress
         | Kind::AddShiftedLeftI64 { .. }
         | Kind::WrappingAddI64
