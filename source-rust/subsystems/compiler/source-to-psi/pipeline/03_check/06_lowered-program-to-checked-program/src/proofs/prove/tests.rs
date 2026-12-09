@@ -1720,6 +1720,74 @@ fn scalar_counterexamples_check_every_premise_and_semantic_axiom() {
 }
 
 #[test]
+fn relaxed_variable_order_and_mixed_corner_counterexamples_stop_falsehood_splits() {
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let mut param = |pos: u32| {
+        ScalarTerm::value(
+            values.push(ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position: pos },
+                rigid: None,
+            }),
+            scalar_type,
+        )
+    };
+    let start = param(0);
+    let len = param(1);
+    let src_len = param(2);
+    let literal = |n: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let excluded = |v: &ScalarTerm, k: u128| {
+        Proposition::Disjunction(vec![
+            Proposition::LessThan(v.clone(), literal(k)),
+            Proposition::LessThan(literal(k), v.clone()),
+        ])
+    };
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+
+    // Positive: `len != 0, 1, 2, 3`, `start <= src_len`, `len <= src_len - start`
+    // (as in compiler_snapshot match wildcards). Neither all-min (`0, 4, 0`) nor
+    // all-max (`MAX, MAX, MAX`) satisfies `len <= src_len - start`, yet variable
+    // relaxation / mixed interior flip finds a concrete witness without splitting.
+    let diff = ScalarTerm::exact_integer_subtract(integer, src_len.clone(), start.clone()).unwrap();
+    let assumptions = [
+        excluded(&len, 0),
+        excluded(&len, 1),
+        excluded(&len, 2),
+        excluded(&len, 3),
+        Proposition::LessOrEqual(start.clone(), src_len.clone()),
+        Proposition::LessOrEqual(len.clone(), diff),
+    ];
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    assert!(prover.has_scalar_counterexample(&Proposition::Falsehood));
+    assert!(prover.prove(&Proposition::Falsehood).is_err());
+    assert_eq!(
+        prover.remaining_case_combinations,
+        CASE_COMBINATION_BUDGET - 1
+    );
+
+    // Negative twin: adding `src_len <= 3` makes `len >= 4 && len <= src_len - start`
+    // contradictory; counterexample search must return false and prove Falsehood.
+    let mut contradictory = assumptions.to_vec();
+    contradictory.push(Proposition::LessOrEqual(src_len, literal(3)));
+    let mut prover = Prover::new(&context, &contradictory, &[], &values, &mut activity);
+    assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
+    let proof = prover.prove(&Proposition::Falsehood).unwrap();
+    proof_admission::accept_certificate(
+        &context,
+        &Proposition::Falsehood,
+        &contradictory,
+        &[],
+        &proof,
+    )
+    .unwrap();
+}
+
+#[test]
 fn a_taken_equality_can_supply_a_counterexample_between_both_extrema() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let scalar = ScalarType::Integer(integer);

@@ -134,7 +134,54 @@ impl Interval {
 
 pub(super) struct Seed {
     pub(super) value: ValueId,
-    pub(super) endpoints: [Option<ScalarTerm>; 2],
+    /// `[lower, upper, interior]` concrete candidate literals inside the value's
+    /// tightened interval (with `interior` avoiding carrier extremes that
+    /// overflow checked arithmetic such as `len + 1` or `len * 8`).
+    pub(super) endpoints: [Option<ScalarTerm>; 3],
+}
+
+fn scalar_value_in_math(term: &IntegerMathTerm) -> Option<&ScalarTerm> {
+    match term {
+        IntegerMathTerm::Embed(scalar) if matches!(scalar.as_ref(), ScalarTerm::Value { .. }) => {
+            Some(scalar.as_ref())
+        }
+        _ => None,
+    }
+}
+
+fn interior_point(
+    integer: IntegerType,
+    lower: &BoundLiteral,
+    upper: &BoundLiteral,
+) -> Option<BoundLiteral> {
+    match (lower.compact(), upper.compact()) {
+        (Some(IntegerValue::Unsigned(lo)), Some(IntegerValue::Unsigned(hi))) => {
+            let span = hi.checked_sub(lo)?;
+            if span < 2 {
+                return None;
+            }
+            let offset = (span / 2).min(1024);
+            let candidate = IntegerValue::Unsigned(lo + offset);
+            integer
+                .admits(candidate)
+                .then_some(BoundLiteral::from(candidate))
+        }
+        (Some(IntegerValue::Signed(lo)), Some(IntegerValue::Signed(hi))) => {
+            let span = hi.checked_sub(lo)?;
+            if span < 2 {
+                return None;
+            }
+            let offset = (span / 2).min(1024);
+            let candidate = IntegerValue::Signed(lo + offset);
+            integer
+                .admits(candidate)
+                .then_some(BoundLiteral::from(candidate))
+        }
+        _ => {
+            let next = lower.stepped(integer, Direction::Lower)?;
+            (next.compare(integer, upper)? == Ordering::Less).then_some(next)
+        }
+    }
 }
 
 impl Prover<'_> {
@@ -148,15 +195,37 @@ impl Prover<'_> {
             .fold(carrier.clone(), |range, other| range.intersect(other))
     }
 
-    /// Collect scalar restrictions once. Both assignments use the same facts,
-    /// including literals excluded by a fact such as x < 3 or 3 < x.
+    /// Collect scalar restrictions once. Includes literal bounds, excluded
+    /// literals (`x < k || k < x`), and variable-to-variable orders (`x < y`,
+    /// `x <= y`) tightened by bounded interval relaxation so multi-variable
+    /// guards like `0 <= pos < len` propose a valid concrete point immediately.
     pub(super) fn integer_seeds(&self) -> Vec<Seed> {
         let mut intervals = self.definitions.like(None::<Interval>);
         let mut touched = Vec::new();
         let mut excluded = Vec::new();
+        let mut var_orders: Vec<(ValueId, ValueId, IntegerType, bool)> = Vec::new();
+
+        let ensure_touched = |intervals: &mut ValueRows<Option<Interval>>,
+                              touched: &mut Vec<ValueId>,
+                              id: ValueId,
+                              integer: IntegerType|
+         -> bool {
+            let Some(carrier) = Interval::carrier(integer) else {
+                return false;
+            };
+            let Some(slot) = intervals.get_mut(id) else {
+                return false;
+            };
+            if slot.is_none() {
+                touched.push(id);
+                *slot = Some(carrier);
+            }
+            true
+        };
+
         for fact in &self.facts {
             let proposition = fact.proposition();
-            let (left, right, exclusion) = match proposition {
+            let (left, right, exclusion, strict) = match proposition {
                 Proposition::Disjunction(arms) => {
                     let [
                         Proposition::LessThan(left, right),
@@ -168,13 +237,66 @@ impl Prover<'_> {
                     if left != other_right || right != other_left {
                         continue;
                     }
-                    (left, right, true)
+                    (left, right, true, true)
                 }
-                Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right) => {
-                    (left, right, false)
+                Proposition::LessOrEqual(left, right) => (left, right, false, false),
+                Proposition::LessThan(left, right) => (left, right, false, true),
+                Proposition::IntegerMathLessOrEqual(left, right) => {
+                    match (scalar_value_in_math(left), scalar_value_in_math(right)) {
+                        (Some(l), Some(r)) => (l, r, false, false),
+                        _ => continue,
+                    }
+                }
+                Proposition::IntegerMathLessThan(left, right) => {
+                    match (scalar_value_in_math(left), scalar_value_in_math(right)) {
+                        (Some(l), Some(r)) => (l, r, false, true),
+                        _ => continue,
+                    }
                 }
                 _ => continue,
             };
+            // Record variable-to-variable orders and make sure both free integer
+            // endpoints enter `touched` so relaxation and mixed-corner probing
+            // can assign distinct values (e.g. `pos < len`).
+            if !exclusion {
+                match (left, right) {
+                    (
+                        ScalarTerm::Value {
+                            id: left_id,
+                            scalar_type: ScalarType::Integer(left_ty),
+                        },
+                        ScalarTerm::Value {
+                            id: right_id,
+                            scalar_type: ScalarType::Integer(right_ty),
+                        },
+                    ) if left_ty == right_ty && left_id != right_id => {
+                        if ensure_touched(&mut intervals, &mut touched, *left_id, *left_ty)
+                            && ensure_touched(&mut intervals, &mut touched, *right_id, *right_ty)
+                        {
+                            var_orders.push((*left_id, *right_id, *left_ty, strict));
+                        }
+                        continue;
+                    }
+                    (
+                        ScalarTerm::Value {
+                            id,
+                            scalar_type: ScalarType::Integer(ty),
+                        },
+                        other,
+                    )
+                    | (
+                        other,
+                        ScalarTerm::Value {
+                            id,
+                            scalar_type: ScalarType::Integer(ty),
+                        },
+                    ) if BoundLiteral::from_scalar(other).is_none() => {
+                        ensure_touched(&mut intervals, &mut touched, *id, *ty);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             for (subject, literal) in [(left, right), (right, left)] {
                 let ScalarTerm::Value { id, .. } = subject else {
                     continue;
@@ -205,6 +327,79 @@ impl Prover<'_> {
                 }
             }
         }
+        // Step lower/upper endpoints past exclusions before relaxing variable
+        // orders so e.g. `k != 0, k != 1, k < limit` lifts `limit.lower` past 2.
+        if !excluded.is_empty() {
+            for &value in &touched {
+                let Some(Some(range)) = intervals.get_mut(value) else {
+                    continue;
+                };
+                while excluded
+                    .iter()
+                    .any(|(id, ty, ex)| *id == value && *ty == range.integer && *ex == range.lower)
+                {
+                    let Some(next) = range.lower.stepped(range.integer, Direction::Lower) else {
+                        break;
+                    };
+                    range.lower = next;
+                }
+                while excluded
+                    .iter()
+                    .any(|(id, ty, ex)| *id == value && *ty == range.integer && *ex == range.upper)
+                {
+                    let Some(next) = range.upper.stepped(range.integer, Direction::Upper) else {
+                        break;
+                    };
+                    range.upper = next;
+                }
+            }
+        }
+        if !var_orders.is_empty() {
+            for _ in 0..4 {
+                let mut changed = false;
+                for &(left_id, right_id, integer, strict) in &var_orders {
+                    let Some(left_range) = intervals.get(left_id).and_then(Option::as_ref).cloned()
+                    else {
+                        continue;
+                    };
+                    let Some(right_range) =
+                        intervals.get(right_id).and_then(Option::as_ref).cloned()
+                    else {
+                        continue;
+                    };
+                    if left_range.integer != integer || right_range.integer != integer {
+                        continue;
+                    }
+                    let req_right_lower = if strict {
+                        left_range.lower.stepped(integer, Direction::Lower)
+                    } else {
+                        Some(left_range.lower.clone())
+                    };
+                    if let Some(req) = req_right_lower
+                        && req.compare(integer, &right_range.lower) == Some(Ordering::Greater)
+                        && let Some(Some(slot)) = intervals.get_mut(right_id)
+                    {
+                        slot.lower = req;
+                        changed = true;
+                    }
+                    let req_left_upper = if strict {
+                        right_range.upper.stepped(integer, Direction::Upper)
+                    } else {
+                        Some(right_range.upper.clone())
+                    };
+                    if let Some(req) = req_left_upper
+                        && req.compare(integer, &left_range.upper) == Some(Ordering::Less)
+                        && let Some(Some(slot)) = intervals.get_mut(left_id)
+                    {
+                        slot.upper = req;
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+        }
         let mut seeds = Vec::with_capacity(touched.len());
         for value in touched {
             if self.definitions.get(value).is_some_and(Option::is_some) {
@@ -218,11 +413,14 @@ impl Prover<'_> {
             else {
                 continue;
             };
-            let endpoints = [false, true].map(|upper| {
+            let is_excluded = |candidate: &BoundLiteral| {
+                excluded
+                    .iter()
+                    .any(|(id, ty, ex)| *id == value && *ty == range.integer && ex == candidate)
+            };
+            let [lower, upper] = [false, true].map(|upper| {
                 let mut endpoint = range.endpoint(upper).clone();
-                while excluded.iter().any(|(id, ty, excluded)| {
-                    *id == value && *ty == range.integer && *excluded == endpoint
-                }) {
+                while is_excluded(&endpoint) {
                     endpoint = endpoint.stepped(
                         range.integer,
                         if upper {
@@ -236,7 +434,19 @@ impl Prover<'_> {
                     && endpoint.compare(range.integer, &range.upper)? != Ordering::Greater;
                 inside.then(|| endpoint.scalar(range.integer)).flatten()
             });
-            seeds.push(Seed { value, endpoints });
+            let interior =
+                interior_point(range.integer, &range.lower, &range.upper).and_then(|mut mid| {
+                    while is_excluded(&mid) {
+                        mid = mid.stepped(range.integer, Direction::Lower)?;
+                    }
+                    let inside = mid.compare(range.integer, &range.lower)? != Ordering::Less
+                        && mid.compare(range.integer, &range.upper)? != Ordering::Greater;
+                    inside.then(|| mid.scalar(range.integer)).flatten()
+                });
+            seeds.push(Seed {
+                value,
+                endpoints: [lower, upper, interior],
+            });
         }
         seeds
     }

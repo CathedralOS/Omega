@@ -58,7 +58,88 @@ fn goal_violating_endpoint(goal: &Proposition) -> Option<(ValueId, ScalarTerm)> 
     Some((*id, endpoint.scalar(*integer)?))
 }
 
+fn is_uninterpretable_top_level_premise(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. } => false,
+        Proposition::Conjunction(parts) => parts.iter().any(is_uninterpretable_top_level_premise),
+        _ => true,
+    }
+}
+
+struct AssignmentPrep {
+    is_defined: ValueRows<bool>,
+    base_values: ValueRows<Option<ScalarTerm>>,
+}
+
 impl Prover<'_> {
+    fn prepare_assignment(&self) -> AssignmentPrep {
+        // Extremal free scalars often survive a chain of exclusions. A
+        // checked SSA definition, including a known literal or a join/storage
+        // alias defined by a prepared equation, takes priority and must not
+        // fall back to an arbitrary extremal value before its equation runs.
+        let mut is_defined = self.definitions.like(false);
+        for position in 0..self.values.count() {
+            if let Some(id) = self.values.identity(position)
+                && self.definitions.get(id).is_some_and(Option::is_some)
+                && let Some(slot) = is_defined.get_mut(id)
+            {
+                *slot = true;
+            }
+        }
+        for &index in self.counterexample_equations() {
+            if let Some((left, right)) = self.facts[index].proposition().as_equal() {
+                for subject in [left, right] {
+                    // What a borrowed record holds at invocation entry is
+                    // an input: the load that reads it is defined from it,
+                    // not the other way round.
+                    if let ScalarTerm::Value { id, .. } = subject
+                        && (self.values.is_storage_content(*id)
+                            || self.values.is_block_parameter(*id))
+                        && !self.values.is_entry_storage_content(*id)
+                        && let Some(slot) = is_defined.get_mut(*id)
+                    {
+                        *slot = true;
+                    }
+                }
+            }
+        }
+        // A taken comparison can establish an input's exact value even
+        // when that input has no defining SSA operation. Use the prepared
+        // equality to propose that value, then replay the original path.
+        let mut base_values = self.definitions.like(None);
+        for fact in &self.facts {
+            let Some((left, right)) = fact.proposition().as_equal() else {
+                continue;
+            };
+            for (subject, literal) in [(left, right), (right, left)] {
+                let ScalarTerm::Value { id, .. } = subject else {
+                    continue;
+                };
+                if matches!(
+                    literal,
+                    semantic_vocabulary::scalar_integer_literal!() | ScalarTerm::Boolean(_)
+                ) && subject.scalar_type() == literal.scalar_type()
+                    && let Some(slot) = base_values.get_mut(*id)
+                {
+                    *slot = Some(literal.clone());
+                }
+            }
+        }
+        AssignmentPrep {
+            is_defined,
+            base_values,
+        }
+    }
+
     /// A counterexample replays every checked equality a value has, including
     /// the compound ones an arrival supplies (`arrival_equations`), so a
     /// nested machine's guard over `b * 20 + a` computes the same index as
@@ -73,29 +154,97 @@ impl Prover<'_> {
     }
 
     pub(super) fn has_scalar_counterexample(&self, goal: &Proposition) -> bool {
+        if self
+            .assumptions
+            .iter()
+            .chain(self.axioms)
+            .any(is_uninterpretable_top_level_premise)
+        {
+            return false;
+        }
+        let prep = self.prepare_assignment();
         let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
             (known_predicate_with_literals(goal, assigned) == Some(false)).then_some(())
         };
         if [false, true].into_iter().any(|upper| {
-            self.observe_scalar_assignment(upper, &[], &[], falsifies)
-                .is_some()
+            self.observe_scalar_assignment_with_prep(
+                &prep,
+                upper,
+                &[],
+                |_| usize::from(upper),
+                &[],
+                falsifies,
+            )
+            .is_some()
         }) {
             return true;
         }
         let seeds = self.integer_seeds();
-        if !seeds.is_empty()
-            && [false, true].into_iter().any(|upper| {
-                self.observe_scalar_assignment(upper, &seeds, &[], falsifies)
+        if !seeds.is_empty() {
+            if [false, true].into_iter().any(|upper| {
+                self.observe_scalar_assignment_with_prep(
+                    &prep,
+                    upper,
+                    &seeds,
+                    |_| usize::from(upper),
+                    &[],
+                    falsifies,
+                )
+                .is_some()
+            }) {
+                return true;
+            }
+            let has_interior = seeds.iter().any(|seed| seed.endpoints[2].is_some());
+            if has_interior
+                && self
+                    .observe_scalar_assignment_with_prep(
+                        &prep,
+                        false,
+                        &seeds,
+                        |_| 2,
+                        &[],
+                        falsifies,
+                    )
                     .is_some()
-            })
-        {
-            return true;
+            {
+                return true;
+            }
+            // For `Falsehood` probes (such as branch-warning reachability),
+            // multi-variable guards like `start <= len && count <= len - start`
+            // fail both all-lower (`0 <= 0 && 5 <= 0`) and all-upper (`MAX <= 0`).
+            // Flipping one seed at a time to its interior or upper endpoint catches
+            // these mixed corners without slowing down provable obligations.
+            if matches!(goal, Proposition::Falsehood) && seeds.len() >= 2 {
+                let limit = seeds.len().min(8);
+                for flip in 0..limit {
+                    let flip_choice = if seeds[flip].endpoints[2].is_some() {
+                        2
+                    } else {
+                        1
+                    };
+                    if self
+                        .observe_scalar_assignment_with_prep(
+                            &prep,
+                            false,
+                            &seeds,
+                            |idx| if idx == flip { flip_choice } else { 0 },
+                            &[],
+                            falsifies,
+                        )
+                        .is_some()
+                    {
+                        return true;
+                    }
+                }
+            }
         }
         if let Some(endpoint) = goal_violating_endpoint(goal)
             && [false, true].into_iter().any(|upper| {
-                self.observe_scalar_assignment(
+                self.observe_scalar_assignment_with_prep(
+                    &prep,
                     upper,
                     &seeds,
+                    |_| usize::from(upper),
                     std::slice::from_ref(&endpoint),
                     falsifies,
                 )
@@ -471,38 +620,38 @@ impl Prover<'_> {
         forced: &[(ValueId, ScalarTerm)],
         observe: impl FnOnce(&dyn Fn(ValueId) -> Option<ScalarTerm>) -> Option<T>,
     ) -> Option<T> {
-        // Extremal free scalars often survive a chain of exclusions. A
-        // checked SSA definition, including a known literal or a join/storage
-        // alias defined by a prepared equation, takes priority and must not
-        // fall back to an arbitrary extremal value before its equation runs.
-        let mut is_defined = self.definitions.like(false);
-        for position in 0..self.values.count() {
-            if let Some(id) = self.values.identity(position)
-                && self.definitions.get(id).is_some_and(Option::is_some)
-                && let Some(slot) = is_defined.get_mut(id)
-            {
-                *slot = true;
-            }
-        }
-        for &index in self.counterexample_equations() {
-            if let Some((left, right)) = self.facts[index].proposition().as_equal() {
-                for subject in [left, right] {
-                    // What a borrowed record holds at invocation entry is
-                    // an input: the load that reads it is defined from it,
-                    // not the other way round.
-                    if let ScalarTerm::Value { id, .. } = subject
-                        && (self.values.is_storage_content(*id)
-                            || self.values.is_block_parameter(*id))
-                        && !self.values.is_entry_storage_content(*id)
-                        && let Some(slot) = is_defined.get_mut(*id)
-                    {
-                        *slot = true;
-                    }
-                }
-            }
-        }
+        self.observe_scalar_assignment_choice(
+            upper,
+            seeds,
+            |idx| usize::from(seed_upper(idx)),
+            forced,
+            observe,
+        )
+    }
+
+    fn observe_scalar_assignment_choice<T>(
+        &self,
+        upper: bool,
+        seeds: &[Seed],
+        seed_choice: impl Fn(usize) -> usize,
+        forced: &[(ValueId, ScalarTerm)],
+        observe: impl FnOnce(&dyn Fn(ValueId) -> Option<ScalarTerm>) -> Option<T>,
+    ) -> Option<T> {
+        let prep = self.prepare_assignment();
+        self.observe_scalar_assignment_with_prep(&prep, upper, seeds, seed_choice, forced, observe)
+    }
+
+    fn observe_scalar_assignment_with_prep<T>(
+        &self,
+        prep: &AssignmentPrep,
+        upper: bool,
+        seeds: &[Seed],
+        seed_choice: impl Fn(usize) -> usize,
+        forced: &[(ValueId, ScalarTerm)],
+        observe: impl FnOnce(&dyn Fn(ValueId) -> Option<ScalarTerm>) -> Option<T>,
+    ) -> Option<T> {
         let extremal = |id: ValueId| {
-            if is_defined.get(id) == Some(&true) {
+            if prep.is_defined.get(id) == Some(&true) {
                 return None;
             }
             let ty = self.values.scalar_type(id)?;
@@ -530,33 +679,16 @@ impl Prover<'_> {
                 _ => None,
             }
         };
-        let mut values = self.definitions.like(None);
+        let mut values = prep.base_values.clone();
         let assigned = |values: &ValueRows<Option<ScalarTerm>>, id: ValueId| {
             values.get(id)?.clone().or_else(|| extremal(id))
         };
-        // A taken comparison can establish an input's exact value even
-        // when that input has no defining SSA operation. Use the prepared
-        // equality to propose that value, then replay the original path.
-        for fact in &self.facts {
-            let Some((left, right)) = fact.proposition().as_equal() else {
-                continue;
-            };
-            for (subject, literal) in [(left, right), (right, left)] {
-                let ScalarTerm::Value { id, .. } = subject else {
-                    continue;
-                };
-                if matches!(
-                    literal,
-                    semantic_vocabulary::scalar_integer_literal!() | ScalarTerm::Boolean(_)
-                ) && subject.scalar_type() == literal.scalar_type()
-                    && let Some(slot) = values.get_mut(*id)
-                {
-                    *slot = Some(literal.clone());
-                }
-            }
-        }
         for (index, seed) in seeds.iter().enumerate() {
-            if let Some(endpoint) = &seed.endpoints[usize::from(seed_upper(index))]
+            let choice = seed_choice(index);
+            let chosen = seed.endpoints[choice]
+                .as_ref()
+                .or_else(|| seed.endpoints[usize::from(upper)].as_ref());
+            if let Some(endpoint) = chosen
                 && let Some(slot) = values.get_mut(seed.value)
                 && slot.is_none()
             {

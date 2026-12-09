@@ -1727,10 +1727,11 @@ impl<'a> Prover<'a> {
                     direct.err().unwrap_or("no proof")
                 });
         }
-        if self
+        if (self
             .facts
             .iter()
             .any(|fact| matches!(fact.proposition(), Proposition::Disjunction(_)))
+            || (matches!(goal, Proposition::Falsehood) && self.facts.len() >= 6))
             && self.has_scalar_counterexample(goal)
         {
             return direct;
