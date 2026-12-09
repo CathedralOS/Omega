@@ -219,9 +219,12 @@ public machine scan_one_gparam(src: @[u8], ts: @|lex|::TokenStream, cur: u64, se
         let k_lin: [u8; 6] = "linear";
         let as_s: u64 = |icor|::tok_start(ts, a_i);
         let as_l: u64 = ts.tokens[a_i].len;
+        let next_k: u16 = |icor|::tok_kind(ts, a_i + 1);
         let is_pipe_ty: bool = |icor|::tok_kind(ts, a_i) == |lex|::TOK_PIPE;
-        let is_subj_sat: bool = |icor|::tok_kind(ts, a_i) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, a_i + 1) == |lex|::TOK_SATISFIES;
-        let sc: u16 = match |icor|::tok_kind(ts, a_i) == |lex|::TOK_IDENT { true -> |icor|::resolve_scalar_tid(src, as_s, as_l), _ -> 0 };
+        let is_subj_sat: bool = |icor|::tok_kind(ts, a_i) == |lex|::TOK_IDENT && next_k == |lex|::TOK_SATISFIES;
+        let is_compound_ty: bool = |icor|::tok_kind(ts, a_i) == |lex|::TOK_IDENT
+            && next_k != |lex|::TOK_COMMA && next_k != |lex|::TOK_GT && next_k != |lex|::TOK_SATISFIES;
+        let sc: u16 = match |icor|::tok_kind(ts, a_i) == |lex|::TOK_IDENT && !is_compound_ty { true -> |icor|::resolve_scalar_tid(src, as_s, as_l), _ -> 0 };
         let is_bad: bool = (!is_pipe_ty && |icor|::tok_kind(ts, a_i) != |lex|::TOK_IDENT)
             || |icor|::span_eq_lit(src, as_s, as_l, @k_copy[..])
             || |icor|::span_eq_lit(src, as_s, as_l, @k_lin[..]);
@@ -229,6 +232,7 @@ public machine scan_one_gparam(src: @[u8], ts: @|lex|::TokenStream, cur: u64, se
             is_pipe_ty -> scan_const_ty(src, ts, i, a_i, a_i, 0, 0, prog),
             is_subj_sat -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, |icor|::tok_start(ts, i + 1)),
             is_bad -> fail_gp(prog, |icor|::tok_start(ts, i + 1)),
+            is_compound_ty -> scan_const_ty(src, ts, i, a_i, a_i, 0, 0, prog),
             sc != 0 -> push_scalar_gp(a_i + 1, s, l, sc, prog),
             _ -> push_call_gp(a_i + 1, s, l, as_s, as_l, prog)
         }
@@ -1326,7 +1330,7 @@ public machine resolve_base_tid(src: @[u8], prog: @mutable |pops|::ProgramArena,
         transition {
             did > 0 && did < |arena|::MAX_DECLS -> intern_rec(prog, did),
             cdid > 0 && cdid < |arena|::MAX_DECLS -> intern_call_ty(prog, cdid),
-            adid > 0 && adid < |arena|::MAX_DECLS -> intern_rec(prog, adid),
+            adid > 0 && adid < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, adid, na.args_s, na.args_l, 0),
             is_atom_q -> 0,
             is_ext_imp -> intern_inline_data(prog),
             _ -> 0
@@ -1363,7 +1367,7 @@ public machine resolve_base_tid(src: @[u8], prog: @mutable |pops|::ProgramArena,
         transition {
             did > 0 && did < |arena|::MAX_DECLS -> intern_rec(prog, did),
             cdid > 0 && cdid < |arena|::MAX_DECLS -> intern_call_ty(prog, cdid),
-            adid > 0 && adid < |arena|::MAX_DECLS -> intern_rec(prog, adid),
+            adid > 0 && adid < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, adid, na.args_s, na.args_l, 0),
             is_atom_q && na.args_l > 0 && qn.name_s < 1000000000 && qn.name_s < src.length && qn.name_l <= src.length - qn.name_s && qn.name_l >= 8 -> try_atomic(src, prog, qn.name_s, qn.name_l, 0),
             is_atom_q -> 0,
             is_ext_imp -> intern_inline_data(prog),
@@ -1392,9 +1396,19 @@ public machine resolve_base_tid(src: @[u8], prog: @mutable |pops|::ProgramArena,
         transition {
             did > 0 && did < |arena|::MAX_DECLS -> intern_rec(prog, did),
             cdid > 0 && cdid < |arena|::MAX_DECLS -> intern_call_ty(prog, cdid),
-            adid > 0 && adid < |arena|::MAX_DECLS -> intern_rec(prog, adid),
+            adid > 0 && adid < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, adid, na.args_s, na.args_l, 0),
             max_did > 0 && max_did < |arena|::MAX_DECLS && is_self_sum_ref(src, prog, start, len, max_did) -> intern_self_sum(prog, max_did),
             _ -> 0
+        }
+    }
+    machine resolve_alias_tid(src: @[u8], prog: @mutable |pops|::ProgramArena, adid: u64, args_s: u64, args_l: u64, dep: u64) -> u16
+    requires adid < |arena|::MAX_DECLS terminates? {
+        let r: AliasTargetRes = resolve_alias_target(src, prog, adid, args_s, args_l, dep);
+        transition {
+            r.kind == 1 -> r.tid,
+            r.kind == 2 && r.did < |arena|::MAX_DECLS -> intern_call_ty(prog, r.did),
+            r.did < |arena|::MAX_DECLS -> intern_rec(prog, r.did),
+            _ -> intern_rec(prog, adid)
         }
     }
     machine intern_call_ty(prog: @mutable |pops|::ProgramArena, cdid: u64) -> u16
@@ -1430,6 +1444,95 @@ public machine resolve_base_tid(src: @[u8], prog: @mutable |pops|::ProgramArena,
             kind: kind, flags: 0, layout_flags: lfl, copy_kind: eff_ck, lifetime_id: 0, elem_ty: 0, decl_id: did,
             array_len: 0, bit_width: 0, byte_size: sz, align: al
         })
+    }
+}
+
+data AliasTargetRes [copy] {
+    kind: u8;
+    tid: u16;
+    did: u64;
+}
+
+// Follow transparent alias chains (`data A<T> = B<T>;`) using an immutable arena borrow so
+// `resolve_base_tid` does not merge this loop into its mutable-arena CFG.
+machine resolve_alias_target(src: @[u8], prog: @|pops|::ProgramArena, adid: u64, args_s: u64, args_l: u64, dep: u64) -> AliasTargetRes
+requires adid < |arena|::MAX_DECLS terminates? {
+    let ad: |ptab|::Decl = prog.decls[adid];
+    let rs: u64 = ad.alias_type_start;
+    let rl: u64 = ad.alias_type_len;
+    transition {
+        rl == 0 || dep >= 8 -> AliasTargetRes { kind: 0, tid: 0, did: adid },
+        _ -> check_rhs(src, prog, adid, ad.file_id, rs, rl, args_s, args_l, dep)
+    }
+    machine check_rhs(src: @[u8], prog: @|pops|::ProgramArena, adid: u64, afid: u64, rs: u64, rl: u64, args_s: u64, args_l: u64, dep: u64) -> AliasTargetRes
+    requires adid < |arena|::MAX_DECLS, dep < 8 terminates? {
+        let sc: u16 = |icor|::resolve_scalar_tid(src, rs, rl);
+        transition sc != 0 {
+            true -> AliasTargetRes { kind: 1, tid: sc, did: adid },
+            _ -> check_gp(src, prog, adid, afid, rs, rl, args_s, args_l, dep)
+        }
+    }
+    machine check_gp(src: @[u8], prog: @|pops|::ProgramArena, adid: u64, afid: u64, rs: u64, rl: u64, args_s: u64, args_l: u64, dep: u64) -> AliasTargetRes
+    requires adid < |arena|::MAX_DECLS, dep < 8 terminates? {
+        let slot: u64 = match args_l > 0 { true -> |icor|::find_trait_gparam_slot(src, prog, adid, rs, rl), _ -> 255 };
+        transition slot < 8 {
+            true -> apply_gp(src, prog, adid, afid, rs, rl, args_s, args_l, slot, dep),
+            _ -> lookup_rhs(src, prog, adid, afid, rs, rl, dep)
+        }
+    }
+    machine apply_gp(src: @[u8], prog: @|pops|::ProgramArena, adid: u64, afid: u64, rs: u64, rl: u64, args_s: u64, args_l: u64, slot: u64, dep: u64) -> AliasTargetRes
+    requires adid < |arena|::MAX_DECLS, dep < 8 terminates? {
+        let arg: |icor|::NameArgsSpan = nth_non_lt_arg(src, args_s, args_l, slot);
+        transition arg.name_l > 0 {
+            true -> check_arg_scalar(src, prog, adid, prog.mods.active_fid, arg.name_s, arg.name_l, dep),
+            _ -> lookup_rhs(src, prog, adid, afid, rs, rl, dep)
+        }
+    }
+    machine check_arg_scalar(src: @[u8], prog: @|pops|::ProgramArena, adid: u64, afid: u64, rs: u64, rl: u64, dep: u64) -> AliasTargetRes
+    requires adid < |arena|::MAX_DECLS, dep < 8 terminates? {
+        let sc: u16 = |icor|::resolve_scalar_tid(src, rs, rl);
+        transition sc != 0 {
+            true -> AliasTargetRes { kind: 1, tid: sc, did: adid },
+            _ -> lookup_rhs(src, prog, adid, afid, rs, rl, dep)
+        }
+    }
+    machine lookup_rhs(src: @[u8], prog: @|pops|::ProgramArena, adid: u64, afid: u64, rs: u64, rl: u64, dep: u64) -> AliasTargetRes
+    requires adid < |arena|::MAX_DECLS, dep < 8 terminates? {
+        let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, rs, rl);
+        transition qn.is_qual {
+            true -> lookup_qual(src, prog, adid, afid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, dep),
+            _ -> lookup_unqual(src, prog, adid, afid, rs, rl, dep)
+        }
+    }
+    machine lookup_qual(src: @[u8], prog: @|pops|::ProgramArena, adid: u64, afid: u64, as0: u64, al0: u64, qns: u64, qnl: u64, dep: u64) -> AliasTargetRes
+    requires adid < |arena|::MAX_DECLS, dep < 8 terminates? {
+        let na: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, qns, qnl);
+        let ns: u64 = match na.name_l > 0 { true -> na.name_s, _ -> qns };
+        let nl: u64 = match na.name_l > 0 { true -> na.name_l, _ -> qnl };
+        let d: u64 = |arena|::lookup_qualified_decl_in_file(src, prog, afid, as0, al0, ns, nl, |arena|::DECL_DATA);
+        let c: u64 = match d == 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, as0, al0, ns, nl, |arena|::DECL_CALLABLE_ALIAS), _ -> 0 };
+        let a: u64 = match d == 0 && c == 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, as0, al0, ns, nl, |arena|::DECL_ALIAS), _ -> 0 };
+        transition {
+            d > 0 && d < |arena|::MAX_DECLS -> AliasTargetRes { kind: 0, tid: 0, did: d },
+            c > 0 && c < |arena|::MAX_DECLS -> AliasTargetRes { kind: 2, tid: 0, did: c },
+            a > 0 && a < |arena|::MAX_DECLS && a != adid -> resolve_alias_target(src, prog, a, na.args_s, na.args_l, dep + 1),
+            _ -> AliasTargetRes { kind: 0, tid: 0, did: adid }
+        }
+    }
+    machine lookup_unqual(src: @[u8], prog: @|pops|::ProgramArena, adid: u64, afid: u64, rs: u64, rl: u64, dep: u64) -> AliasTargetRes
+    requires adid < |arena|::MAX_DECLS, dep < 8 terminates? {
+        let na: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, rs, rl);
+        let ns: u64 = match na.name_l > 0 { true -> na.name_s, _ -> rs };
+        let nl: u64 = match na.name_l > 0 { true -> na.name_l, _ -> rl };
+        let d: u64 = |arena|::lookup_decl_scoped(src, prog, 0, afid, |arena|::DECL_DATA, false, ns, nl);
+        let c: u64 = match d == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, afid, |arena|::DECL_CALLABLE_ALIAS, false, ns, nl), _ -> 0 };
+        let a: u64 = match d == 0 && c == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, afid, |arena|::DECL_ALIAS, false, ns, nl), _ -> 0 };
+        transition {
+            d > 0 && d < |arena|::MAX_DECLS -> AliasTargetRes { kind: 0, tid: 0, did: d },
+            c > 0 && c < |arena|::MAX_DECLS -> AliasTargetRes { kind: 2, tid: 0, did: c },
+            a > 0 && a < |arena|::MAX_DECLS && a != adid -> resolve_alias_target(src, prog, a, na.args_s, na.args_l, dep + 1),
+            _ -> AliasTargetRes { kind: 0, tid: 0, did: adid }
+        }
     }
 }
 
@@ -1738,10 +1841,18 @@ requires did < |arena|::MAX_DECLS terminates? {
         let next_p: u64 = skip_opt_gargs(src, id_e, end);
         let id_l: u64 = match id_e >= ns { true -> id_e - ns, _ -> 0 };
         let k_none: [u8; 4] = "none";
-        let is_bnd_none: bool = mode == 0 && prog.effects.decl_reach_is_bound[did] != 0 && id_l == 4 && |icor|::span_eq_lit(src, ns, id_l, @k_none[..]);
-        let r: |icor|::EffNameRes = |icor|::resolve_one_eff_name(src, prog, ns, id_l, mode);
-        transition !is_bnd_none && r.ok && next_p > p {
-            true -> walk(src, prog, did, next_p, end, mask | r.add_mask, true, mode),
+        let k_inv: [u8; 7] = "invokes";
+        let k_rch: [u8; 7] = "reaches";
+        let is_sep_kw: bool = ns == p && ((mode == 1 && id_l == 7 && |icor|::span_eq_lit(src, ns, id_l, @k_inv[..]))
+            || (mode == 0 && id_l == 7 && |icor|::span_eq_lit(src, ns, id_l, @k_rch[..])));
+        let is_bnd_none: bool = !is_sep_kw && mode == 0 && prog.effects.decl_reach_is_bound[did] != 0 && id_l == 4 && |icor|::span_eq_lit(src, ns, id_l, @k_none[..]);
+        let r: |icor|::EffNameRes = match is_sep_kw {
+            true -> |icor|::EffNameRes { ok: true, add_mask: 0 },
+            _ -> |icor|::resolve_one_eff_name(src, prog, ns, id_l, mode)
+        };
+        transition {
+            is_sep_kw && next_p > p -> walk(src, prog, did, next_p, end, mask, true, mode),
+            !is_bnd_none && r.ok && next_p > p -> walk(src, prog, did, next_p, end, mask | r.add_mask, true, mode),
             _ -> match is_bnd_none { true -> |arena|::fail_program_kind(prog, |arena|::CHK_BOUNDARY_OPEN_CONTRACT, ns), _ -> false }
         }
     }

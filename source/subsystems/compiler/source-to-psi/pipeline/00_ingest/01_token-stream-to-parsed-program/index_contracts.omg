@@ -657,3 +657,794 @@ requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS terminates?
         )
     }
 }
+
+// --- 2-level trait gparam substitution (`Child<A> : Parent<Wrap<A>>`) ---
+public machine type_spans_match_subst_chain(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    req_s0: u64,
+    req_l0: u64,
+    impl_s0: u64,
+    impl_l0: u64,
+    trait_did: u64,
+    t_args_s: u64,
+    t_args_l: u64,
+    child_did: u64,
+    c_args_s: u64,
+    c_args_l: u64,
+    req_did: u64,
+    impl_did: u64
+) -> bool terminates? {
+    transition type_spans_match_subst_ex(src, prog, req_s0, req_l0, impl_s0, impl_l0, trait_did, t_args_s, t_args_l, req_did, impl_did) {
+        true -> true,
+        _ -> check_chain(src, prog, req_s0, req_l0, impl_s0, impl_l0, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, req_did, impl_did)
+    }
+    machine check_chain(src: @[u8], prog: @|pops|::ProgramArena, rs: u64, rl: u64, is0: u64, il: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64, req_did: u64, impl_did: u64) -> bool terminates? {
+        transition child_did > 0 && c_args_l > 0 {
+            true -> check_chain2(src, prog, rs, rl, is0, il, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, req_did, impl_did),
+            _ -> false
+        }
+    }
+    machine check_chain2(src: @[u8], prog: @|pops|::ProgramArena, rs: u64, rl: u64, is0: u64, il: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64, req_did: u64, impl_did: u64) -> bool terminates? {
+        transition trait_did > 0 && t_args_l > 0 && rl > 0 && il > 0 {
+            true -> try_2level(src, prog, rs, rl, is0, il, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, req_did, impl_did),
+            _ -> false
+        }
+    }
+    machine try_2level(src: @[u8], prog: @|pops|::ProgramArena, rs: u64, rl: u64, is0: u64, il: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64, req_did: u64, impl_did: u64) -> bool terminates? {
+        let gp: u64 = |icor|::find_trait_gparam_slot(src, prog, trait_did, rs, rl);
+        transition gp < 8 {
+            true -> sub_whole(src, prog, gp, t_args_s, t_args_l, is0, il, child_did, c_args_s, c_args_l, req_did, impl_did),
+            _ -> try_app(src, prog, rs, rl, is0, il, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, req_did, impl_did)
+        }
+    }
+    machine sub_whole(src: @[u8], prog: @|pops|::ProgramArena, gp: u64, t_args_s: u64, t_args_l: u64, is0: u64, il: u64, child_did: u64, c_args_s: u64, c_args_l: u64, req_did: u64, impl_did: u64) -> bool terminates? {
+        let arg: |icor|::NameArgsSpan = |ityp|::nth_non_lt_arg(src, t_args_s, t_args_l, gp);
+        transition arg.name_l > 0 {
+            true -> type_spans_match_subst_ex(src, prog, arg.name_s, arg.name_l, is0, il, child_did, c_args_s, c_args_l, req_did, impl_did),
+            _ -> false
+        }
+    }
+    machine try_app(src: @[u8], prog: @|pops|::ProgramArena, rs: u64, rl: u64, is0: u64, il: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64, req_did: u64, impl_did: u64) -> bool terminates? {
+        let rna: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, rs, rl);
+        let ina: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, is0, il);
+        transition rna.args_l > 0 && ina.args_l > 0 {
+            true -> try_app_head(src, prog, rna, ina, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, req_did, impl_did),
+            _ -> false
+        }
+    }
+    machine try_app_head(src: @[u8], prog: @|pops|::ProgramArena, rna: |icor|::NameArgsSpan, ina: |icor|::NameArgsSpan, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64, req_did: u64, impl_did: u64) -> bool terminates? {
+        transition type_spans_match_subst_ex(src, prog, rna.name_s, rna.name_l, ina.name_s, ina.name_l, 0, 0, 0, req_did, impl_did) {
+            true -> walk_args(src, prog, rna.args_s, rna.args_l, ina.args_s, ina.args_l, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, req_did, impl_did, 0),
+            _ -> false
+        }
+    }
+    machine walk_args(src: @[u8], prog: @|pops|::ProgramArena, ras: u64, ral: u64, ias: u64, ial: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64, req_did: u64, impl_did: u64, k: u64) -> bool terminates? {
+        transition k < 8 {
+            true -> step_arg(src, prog, ras, ral, ias, ial, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, req_did, impl_did, k),
+            _ -> true
+        }
+    }
+    machine step_arg(src: @[u8], prog: @|pops|::ProgramArena, ras: u64, ral: u64, ias: u64, ial: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64, req_did: u64, impl_did: u64, k: u64) -> bool
+    requires k < 8 terminates? {
+        let ra: |icor|::NameArgsSpan = |ityp|::nth_non_lt_arg(src, ras, ral, k);
+        let ia: |icor|::NameArgsSpan = |ityp|::nth_non_lt_arg(src, ias, ial, k);
+        transition ra.name_l == 0 {
+            true -> { ia.name_l == 0 },
+            _ -> step_arg_nonempty(src, prog, ras, ral, ias, ial, ra, ia, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, req_did, impl_did, k)
+        }
+    }
+    machine step_arg_nonempty(src: @[u8], prog: @|pops|::ProgramArena, ras: u64, ral: u64, ias: u64, ial: u64, ra: |icor|::NameArgsSpan, ia: |icor|::NameArgsSpan, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64, req_did: u64, impl_did: u64, k: u64) -> bool
+    requires k < 8 terminates? {
+        transition ia.name_l == 0 {
+            true -> false,
+            _ -> match one_arg_ok(src, prog, ra.name_s, ra.name_l, ia.name_s, ia.name_l, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, req_did, impl_did) {
+                true -> walk_args(src, prog, ras, ral, ias, ial, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, req_did, impl_did, k + 1),
+                _ -> false
+            }
+        }
+    }
+    machine one_arg_ok(src: @[u8], prog: @|pops|::ProgramArena, rs: u64, rl: u64, is0: u64, il: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64, req_did: u64, impl_did: u64) -> bool terminates? {
+        let gp: u64 = |icor|::find_trait_gparam_slot(src, prog, trait_did, rs, rl);
+        transition gp < 8 {
+            true -> sub_whole(src, prog, gp, t_args_s, t_args_l, is0, il, child_did, c_args_s, c_args_l, req_did, impl_did),
+            _ -> type_spans_match_subst_ex(src, prog, rs, rl, is0, il, child_did, c_args_s, c_args_l, req_did, impl_did)
+        }
+    }
+}
+
+machine is_c_ws(b: u8) -> bool terminates? { b == 32 || b == 9 || b == 10 || b == 13 }
+machine is_c_id(b: u8) -> bool terminates? { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 }
+machine skip_c_ws(src: @[u8], i: u64, e: u64) -> u64 requires i <= e, e <= src.length ensures result <= e terminates? {
+    transition i < e {
+        true -> step(src, i, e),
+        _ -> i
+    }
+    machine step(src: @[u8], i: u64, e: u64) -> u64 requires i < e, e <= src.length ensures result <= e terminates? {
+        transition is_c_ws(src[i]) { true -> skip_c_ws(src, i + 1, e), _ -> i }
+    }
+}
+machine scan_c_id(src: @[u8], i: u64, e: u64) -> u64 requires i <= e, e <= src.length ensures result <= e terminates? {
+    transition i < e {
+        true -> step(src, i, e),
+        _ -> i
+    }
+    machine step(src: @[u8], i: u64, e: u64) -> u64 requires i < e, e <= src.length ensures result <= e terminates? {
+        transition is_c_id(src[i]) { true -> scan_c_id(src, i + 1, e), _ -> i }
+    }
+}
+
+// Parse comparison operator at `p`: returns (op, len) packed as `op * 4 + len`.
+// op: 1(>=), 2(>), 3(<=), 4(<), 5(==), 6(!=), 0=none.
+machine parse_cmp_op_at(src: @[u8], p: u64, e: u64) -> u8 requires p < e, e <= src.length terminates? {
+    let b0: u8 = src[p];
+    let has2: bool = e >= 2 && p < e - 1;
+    let eq2: bool = match has2 { true -> src[p + 1] == 61, _ -> false };
+    match b0 {
+        62 -> match eq2 { true -> 6, _ -> 9 },
+        60 -> match eq2 { true -> 14, _ -> 17 },
+        61 -> match eq2 { true -> 22, _ -> 0 },
+        33 -> match eq2 { true -> 26, _ -> 0 },
+        _ -> 0
+    }
+}
+
+// --- Conjunction + exact decimal/float `ensures` refinement (`ic => rc`) ---
+data ParsedDec [copy] {
+    ok: bool;
+    neg: bool;
+    int_part: u64;
+    frac_part: u64;
+}
+
+public machine ensures_conj_or_float_refines(src: @[u8], rc_s: u64, rc_l: u64, ic_s: u64, ic_l: u64) -> bool terminates? {
+    transition rc_l > 0 && ic_l > 0 {
+        true -> check_bounds(src, rc_s, rc_l, ic_s, ic_l),
+        _ -> false
+    }
+    machine check_bounds(src: @[u8], rc_s: u64, rc_l: u64, ic_s: u64, ic_l: u64) -> bool terminates? {
+        transition rc_s <= src.length && rc_l <= src.length - rc_s {
+            true -> check_bounds2(src, rc_s, rc_s + rc_l, ic_s, ic_l),
+            _ -> false
+        }
+    }
+    machine check_bounds2(src: @[u8], rs: u64, re: u64, ic_s: u64, ic_l: u64) -> bool
+    requires rs <= re, re <= src.length terminates? {
+        transition ic_s <= src.length && ic_l <= src.length - ic_s {
+            true -> walk_r(src, rs, re, ic_s, ic_s + ic_l),
+            _ -> false
+        }
+    }
+    machine find_and2(src: @[u8], cur: u64, end: u64, dep: u64) -> u64
+    requires cur <= end, end <= src.length terminates? {
+        transition cur < end {
+            true -> step_a(src, cur, end, dep),
+            _ -> end
+        }
+        machine step_a(src: @[u8], cur: u64, end: u64, dep: u64) -> u64
+        requires cur < end, end <= src.length terminates? {
+            let b: u8 = src[cur];
+            match b {
+                38 -> check_amp(src, cur, end, dep),
+                40 -> open_d(src, cur, end, dep),
+                91 -> open_d(src, cur, end, dep),
+                60 -> open_d(src, cur, end, dep),
+                41 -> close_d(src, cur, end, dep),
+                93 -> close_d(src, cur, end, dep),
+                62 -> close_d(src, cur, end, dep),
+                _ -> find_and2(src, cur + 1, end, dep)
+            }
+        }
+        machine check_amp(src: @[u8], cur: u64, end: u64, dep: u64) -> u64
+        requires cur < end, end <= src.length terminates? {
+            transition dep == 0 && end >= 2 && cur < end - 1 {
+                true -> match src[cur + 1] == 38 { true -> cur, _ -> find_and2(src, cur + 1, end, dep) },
+                _ -> find_and2(src, cur + 1, end, dep)
+            }
+        }
+        machine open_d(src: @[u8], cur: u64, end: u64, dep: u64) -> u64
+        requires cur < end, end <= src.length terminates? {
+            transition dep < 16 {
+                true -> find_and2(src, cur + 1, end, dep + 1),
+                _ -> find_and2(src, cur + 1, end, dep)
+            }
+        }
+        machine close_d(src: @[u8], cur: u64, end: u64, dep: u64) -> u64
+        requires cur < end, end <= src.length terminates? {
+            transition dep > 0 {
+                true -> find_and2(src, cur + 1, end, dep - 1),
+                _ -> find_and2(src, cur + 1, end, dep)
+            }
+        }
+    }
+    machine walk_r(src: @[u8], cur: u64, re: u64, is0: u64, ie: u64) -> bool
+    requires cur <= re, re <= src.length, is0 <= ie, ie <= src.length terminates? {
+        let sep: u64 = find_and2(src, cur, re, 0);
+        transition sep >= cur && sep <= re {
+            true -> check_r(src, cur, sep, re, is0, ie),
+            _ -> false
+        }
+    }
+    machine check_r(src: @[u8], cur: u64, sep: u64, re: u64, is0: u64, ie: u64) -> bool
+    requires cur <= sep, sep <= re, re <= src.length, is0 <= ie, ie <= src.length terminates? {
+        transition ic_implies_r(src, cur, sep, is0, ie) {
+            true -> next_r(src, sep, re, is0, ie),
+            _ -> false
+        }
+    }
+    machine next_r(src: @[u8], sep: u64, re: u64, is0: u64, ie: u64) -> bool
+    requires sep <= re, re <= src.length, is0 <= ie, ie <= src.length terminates? {
+        transition re >= 2 && sep <= re - 2 {
+            true -> walk_r(src, sep + 2, re, is0, ie),
+            _ -> true
+        }
+    }
+    machine ic_implies_r(src: @[u8], rs: u64, re: u64, cur: u64, ie: u64) -> bool
+    requires rs <= re, re <= src.length, cur <= ie, ie <= src.length terminates? {
+        let sep: u64 = find_and2(src, cur, ie, 0);
+        transition sep >= cur && sep <= ie {
+            true -> check_i(src, rs, re, cur, sep, ie),
+            _ -> false
+        }
+    }
+    machine check_i(src: @[u8], rs: u64, re: u64, cur: u64, sep: u64, ie: u64) -> bool
+    requires rs <= re, re <= src.length, cur <= sep, sep <= ie, ie <= src.length terminates? {
+        transition atom_refines(src, rs, re, cur, sep) {
+            true -> true,
+            _ -> next_i(src, rs, re, sep, ie)
+        }
+    }
+    machine next_i(src: @[u8], rs: u64, re: u64, sep: u64, ie: u64) -> bool
+    requires rs <= re, re <= src.length, sep <= ie, ie <= src.length terminates? {
+        transition ie >= 2 && sep <= ie - 2 {
+            true -> ic_implies_r(src, rs, re, sep + 2, ie),
+            _ -> false
+        }
+    }
+    machine spans_eq_nw(src: @[u8], s1: u64, e1: u64, s2: u64, e2: u64) -> bool
+    requires s1 <= e1, e1 <= src.length, s2 <= e2, e2 <= src.length terminates? {
+        let a: u64 = skip_c_ws(src, s1, e1);
+        let b: u64 = skip_c_ws(src, s2, e2);
+        transition a >= e1 {
+            true -> { b >= e2 },
+            _ -> cmp_nw(src, a, e1, b, e2)
+        }
+    }
+    machine cmp_nw(src: @[u8], a: u64, e1: u64, b: u64, e2: u64) -> bool
+    requires a < e1, e1 <= src.length, b <= e2, e2 <= src.length terminates? {
+        transition b < e2 {
+            true -> match src[a] == src[b] { true -> spans_eq_nw(src, a + 1, e1, b + 1, e2), _ -> false },
+            _ -> false
+        }
+    }
+    machine parse_res_op(src: @[u8], s: u64, e: u64, out_pos: @mutable u64) -> u8
+    requires s <= e, e <= src.length terminates? {
+        let p0: u64 = skip_c_ws(src, s, e);
+        let k_res: [u8; 6] = "result";
+        transition e >= p0 && (e - p0) > 6 {
+            true -> match |icor|::span_eq_lit(src, p0, 6, @k_res[..]) {
+                true -> parse_op_at(src, skip_c_ws(src, p0 + 6, e), e, out_pos),
+                _ -> 0
+            },
+            _ -> 0
+        }
+        machine parse_op_at(src: @[u8], p1: u64, e: u64, out_pos: @mutable u64) -> u8
+        requires p1 <= e, e <= src.length terminates? {
+            transition p1 < e {
+                true -> read_op(src, p1, e, out_pos),
+                _ -> 0
+            }
+        }
+        machine read_op(src: @[u8], p1: u64, e: u64, out_pos: @mutable u64) -> u8
+        requires p1 < e, e <= src.length terminates? {
+            let code: u8 = parse_cmp_op_at(src, p1, e);
+            let op: u8 = code / 4;
+            let opl: u64 = (code % 4) as u64;
+            transition op > 0 && opl <= e - p1 {
+                true -> { $out_pos = skip_c_ws(src, p1 + opl, e); op },
+                _ -> 0
+            }
+        }
+    }
+    machine parse_dec(src: @[u8], s: u64, e: u64) -> ParsedDec
+    requires s <= e, e <= src.length terminates? {
+        let p0: u64 = skip_c_ws(src, s, e);
+        transition p0 < e {
+            true -> start_sign(src, p0, e),
+            _ -> ParsedDec { ok: false, neg: false, int_part: 0, frac_part: 0 }
+        }
+        machine start_sign(src: @[u8], p0: u64, e: u64) -> ParsedDec
+        requires p0 < e, e <= src.length terminates? {
+            transition src[p0] == 45 {
+                true -> start_num(src, skip_c_ws(src, p0 + 1, e), e, true),
+                _ -> start_num(src, p0, e, false)
+            }
+        }
+        machine start_num(src: @[u8], p1: u64, e: u64, neg: bool) -> ParsedDec
+        requires p1 <= e, e <= src.length terminates? {
+            transition p1 < e {
+                true -> chk_d(src, p1, e, neg),
+                _ -> ParsedDec { ok: false, neg: false, int_part: 0, frac_part: 0 }
+            }
+        }
+        machine chk_d(src: @[u8], p1: u64, e: u64, neg: bool) -> ParsedDec
+        requires p1 < e, e <= src.length terminates? {
+            transition src[p1] >= 48 && src[p1] <= 57 {
+                true -> scan_int(src, p1, e, neg, 0),
+                _ -> ParsedDec { ok: false, neg: false, int_part: 0, frac_part: 0 }
+            }
+        }
+        machine scan_int(src: @[u8], i: u64, e: u64, neg: bool, acc: u64) -> ParsedDec
+        requires i <= e, e <= src.length terminates? {
+            transition i < e {
+                true -> step_i(src, i, e, neg, acc),
+                _ -> finish_dec(src, i, e, neg, acc, 0, 0)
+            }
+        }
+        machine step_i(src: @[u8], i: u64, e: u64, neg: bool, acc: u64) -> ParsedDec
+        requires i < e, e <= src.length terminates? {
+            let b: u8 = src[i];
+            transition b >= 48 && b <= 57 {
+                true -> add_int_d(src, i, e, neg, acc, (b - 48) as u64),
+                _ -> match b {
+                    95 -> scan_int(src, i + 1, e, neg, acc),
+                    46 -> scan_frac(src, i + 1, e, neg, acc, 0, 0),
+                    _ -> finish_dec(src, i, e, neg, acc, 0, 0)
+                }
+            }
+        }
+        machine add_int_d(src: @[u8], i: u64, e: u64, neg: bool, acc: u64, d: u64) -> ParsedDec
+        requires i < e, e <= src.length, d <= 9 terminates? {
+            transition acc <= 1000000000000000u64 {
+                true -> scan_int(src, i + 1, e, neg, acc * 10 + d),
+                _ -> finish_dec(src, i, e, neg, acc, 0, 0)
+            }
+        }
+        machine scan_frac(src: @[u8], i: u64, e: u64, neg: bool, ip: u64, fp: u64, digs: u64) -> ParsedDec
+        requires i <= e, e <= src.length terminates? {
+            transition i < e {
+                true -> step_f(src, i, e, neg, ip, fp, digs),
+                _ -> finish_dec(src, i, e, neg, ip, fp, digs)
+            }
+        }
+        machine step_f(src: @[u8], i: u64, e: u64, neg: bool, ip: u64, fp: u64, digs: u64) -> ParsedDec
+        requires i < e, e <= src.length terminates? {
+            let b: u8 = src[i];
+            transition b >= 48 && b <= 57 {
+                true -> add_frac_d(src, i, e, neg, ip, fp, digs, (b - 48) as u64),
+                _ -> match b == 95 {
+                    true -> scan_frac(src, i + 1, e, neg, ip, fp, digs),
+                    _ -> finish_dec(src, i, e, neg, ip, fp, digs)
+                }
+            }
+        }
+        machine add_frac_d(src: @[u8], i: u64, e: u64, neg: bool, ip: u64, fp: u64, digs: u64, d: u64) -> ParsedDec
+        requires i < e, e <= src.length, d <= 9 terminates? {
+            transition digs < 9 && fp <= 100000000u64 {
+                true -> scan_frac(src, i + 1, e, neg, ip, fp * 10 + d, digs + 1),
+                _ -> scan_frac(src, i + 1, e, neg, ip, fp, digs)
+            }
+        }
+        machine pad_frac(fp: u64, digs: u64) -> u64 terminates? {
+            transition digs < 9 && fp <= 100000000u64 {
+                true -> pad_frac(fp * 10, digs + 1),
+                _ -> fp
+            }
+        }
+        machine finish_dec(src: @[u8], i: u64, e: u64, neg: bool, ip: u64, fp: u64, digs: u64) -> ParsedDec
+        requires i <= e, e <= src.length terminates? {
+            let ns: u64 = scan_c_id(src, i, e);
+            let tail: u64 = skip_c_ws(src, ns, e);
+            let scaled: u64 = pad_frac(fp, digs);
+            ParsedDec { ok: tail >= e, neg: neg && (ip > 0 || scaled > 0), int_part: ip, frac_part: scaled }
+        }
+    }
+    machine dec_cmp(a: ParsedDec, b: ParsedDec) -> u8 terminates? {
+        let mag: u8 = match a.int_part < b.int_part {
+            true -> 0,
+            _ -> match a.int_part > b.int_part {
+                true -> 2,
+                _ -> match a.frac_part < b.frac_part {
+                    true -> 0,
+                    _ -> match a.frac_part > b.frac_part { true -> 2, _ -> 1 }
+                }
+            }
+        };
+        match a.neg == b.neg {
+            false -> match a.neg { true -> 0, _ -> 2 },
+            _ -> match a.neg { true -> match mag { 0 -> 2, 2 -> 0, _ -> 1 }, _ -> mag }
+        }
+    }
+    machine dec_op_implies(rop: u8, iop: u8, c: u8) -> bool terminates? {
+        match rop {
+            1 -> match iop { 1 -> c >= 1, 2 -> c >= 1, 5 -> c >= 1, _ -> false },
+            2 -> match iop { 2 -> c >= 1, 1 -> c == 2, 5 -> c == 2, _ -> false },
+            3 -> match iop { 3 -> c <= 1, 4 -> c <= 1, 5 -> c <= 1, _ -> false },
+            4 -> match iop { 4 -> c <= 1, 3 -> c == 0, 5 -> c == 0, _ -> false },
+            5 -> iop == 5 && c == 1,
+            6 -> match iop { 6 -> c == 1, 5 -> c != 1, 2 -> c >= 1, 1 -> c == 2, 4 -> c <= 1, 3 -> c == 0, _ -> false },
+            _ -> false
+        }
+    }
+    machine atom_refines(src: @[u8], rs: u64, re: u64, is: u64, ie: u64) -> bool
+    requires rs <= re, re <= src.length, is <= ie, ie <= src.length terminates? {
+        transition spans_eq_nw(src, rs, re, is, ie) {
+            true -> true,
+            _ -> check_dec_atom(src, rs, re, is, ie)
+        }
+    }
+    machine check_dec_atom(src: @[u8], rs: u64, re: u64, is: u64, ie: u64) -> bool
+    requires rs <= re, re <= src.length, is <= ie, ie <= src.length terminates? {
+        mutable r_pos: u64 = re;
+        mutable i_pos: u64 = ie;
+        let rop: u8 = parse_res_op(src, rs, re, @mutable r_pos);
+        let iop: u8 = match rop > 0 { true -> parse_res_op(src, is, ie, @mutable i_pos), _ -> 0 };
+        transition rop > 0 && iop > 0 {
+            true -> cmp_decs_chk(src, rop, iop, r_pos, re, i_pos, ie),
+            _ -> false
+        }
+    }
+    machine cmp_decs_chk(src: @[u8], rop: u8, iop: u8, r_pos: u64, re: u64, i_pos: u64, ie: u64) -> bool
+    requires re <= src.length, ie <= src.length terminates? {
+        transition r_pos <= re && i_pos <= ie {
+            true -> cmp_decs(src, rop, iop, r_pos, re, i_pos, ie),
+            _ -> false
+        }
+    }
+    machine cmp_decs(src: @[u8], rop: u8, iop: u8, r_pos: u64, re: u64, i_pos: u64, ie: u64) -> bool
+    requires r_pos <= re, re <= src.length, i_pos <= ie, ie <= src.length terminates? {
+        let rd: ParsedDec = parse_dec(src, r_pos, re);
+        let id: ParsedDec = parse_dec(src, i_pos, ie);
+        rd.ok && id.ok && dec_op_implies(rop, iop, dec_cmp(id, rd))
+    }
+}
+
+// --- Trait refinement detection (`trait R<...> = Base { ... }` vs `trait T<...> : Base { ... }`) ---
+public machine is_trait_refinement_decl(src: @[u8], prog: @|pops|::ProgramArena, tdid: u64) -> bool terminates? {
+    transition tdid > 0 && tdid < |arena|::MAX_DECLS {
+        true -> check_kind(src, prog, tdid),
+        _ -> false
+    }
+    machine check_kind(src: @[u8], prog: @|pops|::ProgramArena, tdid: u64) -> bool
+    requires tdid < |arena|::MAX_DECLS terminates? {
+        transition prog.decls[tdid].kind == |arena|::DECL_TRAIT {
+            true -> check_eq(src, prog.decls[tdid].name_start, prog.decls[tdid].name_len),
+            _ -> false
+        }
+    }
+    machine check_eq(src: @[u8], ns: u64, nl: u64) -> bool terminates? {
+        transition ns <= src.length && nl <= src.length - ns {
+            true -> scan_after_name(src, ns + nl, 0),
+            _ -> false
+        }
+    }
+    machine scan_after_name(src: @[u8], i: u64, dep: u64) -> bool
+    requires i <= src.length terminates? {
+        transition i < src.length {
+            true -> step(src, i, dep),
+            _ -> false
+        }
+        machine step(src: @[u8], i: u64, dep: u64) -> bool
+        requires i < src.length terminates? {
+            let b: u8 = src[i];
+            transition dep == 0 {
+                true -> step_top(src, i, b),
+                _ -> step_in(src, i, dep, b)
+            }
+        }
+        machine step_top(src: @[u8], i: u64, b: u8) -> bool
+        requires i < src.length terminates? {
+            match b {
+                32 -> scan_after_name(src, i + 1, 0),
+                9 -> scan_after_name(src, i + 1, 0),
+                10 -> scan_after_name(src, i + 1, 0),
+                13 -> scan_after_name(src, i + 1, 0),
+                60 -> scan_after_name(src, i + 1, 1),
+                61 -> true,
+                _ -> false
+            }
+        }
+        machine step_in(src: @[u8], i: u64, dep: u64, b: u8) -> bool
+        requires i < src.length, dep > 0 terminates? {
+            match b {
+                60 -> match dep < 16 { true -> scan_after_name(src, i + 1, dep + 1), _ -> scan_after_name(src, i + 1, dep) },
+                62 -> scan_after_name(src, i + 1, dep - 1),
+                _ -> scan_after_name(src, i + 1, dep)
+            }
+        }
+    }
+}
+
+// --- Static width-positivity check for generic `u<N>` / `i<N>` declarations ---
+// Spec (`wiki/spec/language/types.md`): integer bit-widths must be strictly positive (`N > 0`).
+public machine validate_const_int_widths(src: @[u8], prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+    let bad: u64 = find_unproved_width_pos(src, prog);
+    transition bad > 0 {
+        true -> |arena|::fail_program_kind(prog, |arena|::CHK_INVALID_WIDTH, bad - 1),
+        _ -> true
+    }
+}
+
+machine find_unproved_width_pos(src: @[u8], prog: @|pops|::ProgramArena) -> u64 terminates? {
+    walk_d(src, prog, 1)
+
+    machine walk_d(src: @[u8], prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> step_d(src, prog, did),
+            _ -> 0
+        }
+    }
+    machine step_d(src: @[u8], prog: @|pops|::ProgramArena, did: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        let is_target: bool = d.kind == |arena|::DECL_MACHINE || d.kind == |arena|::DECL_DATA;
+        transition is_target && d.gparam_count > 0 {
+            true -> run_gps(src, prog, did, d.first_gparam, d.gparam_count),
+            _ -> walk_d(src, prog, did + 1)
+        }
+    }
+    machine run_gps(src: @[u8], prog: @|pops|::ProgramArena, did: u64, fg: u64, gc: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        let bad: u64 = check_decl_gps(src, prog, did, fg, gc, 0);
+        transition bad > 0 {
+            true -> bad,
+            _ -> walk_d(src, prog, did + 1)
+        }
+    }
+    machine check_decl_gps(src: @[u8], prog: @|pops|::ProgramArena, did: u64, fg: u64, gc: u64, k: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        transition k < gc && fg <= |arena|::MAX_GPARAMS && k < |arena|::MAX_GPARAMS && fg + k < |arena|::MAX_GPARAMS {
+            true -> step_gp(src, prog, did, fg, gc, k, fg + k),
+            _ -> 0
+        }
+    }
+    machine step_gp(src: @[u8], prog: @|pops|::ProgramArena, did: u64, fg: u64, gc: u64, k: u64, slot: u64) -> u64
+    requires did < |arena|::MAX_DECLS, k < |arena|::MAX_GPARAMS, slot < |arena|::MAX_GPARAMS terminates? {
+        let gp: |ptab|::GenericParam = prog.gparams[slot];
+        transition gp.kind == |arena|::GPARAM_CONST && gp.name_len > 0 {
+            true -> check_gp_pos(src, prog, did, fg, gc, k, gp.name_start, gp.name_len),
+            _ -> check_decl_gps(src, prog, did, fg, gc, k + 1)
+        }
+    }
+    machine check_gp_pos(src: @[u8], prog: @|pops|::ProgramArena, did: u64, fg: u64, gc: u64, k: u64, ns: u64, nl: u64) -> u64
+    requires did < |arena|::MAX_DECLS, k < |arena|::MAX_GPARAMS terminates? {
+        transition decl_uses_width_gp(src, prog, did, ns, nl) {
+            true -> match decl_proves_gp_pos(src, prog, did, ns, nl) {
+                true -> check_decl_gps(src, prog, did, fg, gc, k + 1),
+                _ -> match prog.decls[did].name_start < 18446744073709551615u64 { true -> prog.decls[did].name_start + 1, _ -> 1 }
+            },
+            _ -> check_decl_gps(src, prog, did, fg, gc, k + 1)
+        }
+    }
+    machine span_has_width_gp(src: @[u8], s: u64, l: u64, ns: u64, nl: u64) -> bool terminates? {
+        transition l >= 4 && nl > 0 {
+            true -> check_s(src, s, l, ns, nl),
+            _ -> false
+        }
+        machine check_s(src: @[u8], s: u64, l: u64, ns: u64, nl: u64) -> bool terminates? {
+            transition s <= src.length && l <= src.length - s {
+                true -> scan_w(src, s, s, s + l, ns, nl),
+                _ -> false
+            }
+        }
+        machine scan_w(src: @[u8], s0: u64, i: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires s0 <= i, i <= e, e <= src.length terminates? {
+            transition i < e {
+                true -> step_w(src, s0, i, e, ns, nl),
+                _ -> false
+            }
+        }
+        machine step_w(src: @[u8], s0: u64, i: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires s0 <= i, i < e, e <= src.length terminates? {
+            let b: u8 = src[i];
+            match b {
+                117 -> try_hit(src, s0, i, e, ns, nl),
+                105 -> try_hit(src, s0, i, e, ns, nl),
+                _ -> scan_w(src, s0, i + 1, e, ns, nl)
+            }
+        }
+        machine try_hit(src: @[u8], s0: u64, i: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires s0 <= i, i < e, e <= src.length terminates? {
+            let prev_ok: bool = match i == s0 { true -> true, _ -> !is_c_id(src[i - 1]) };
+            transition prev_ok && check_hit_at(src, i, e, ns, nl) {
+                true -> true,
+                _ -> scan_w(src, s0, i + 1, e, ns, nl)
+            }
+        }
+        machine check_hit_at(src: @[u8], i: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires i < e, e <= src.length terminates? {
+            transition i <= 1000000000 && e >= 3 && i + 2 <= e {
+                true -> check_hit_lt(src, i, e, ns, nl),
+                _ -> false
+            }
+        }
+        machine check_hit_lt(src: @[u8], i: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires i <= 1000000000, e >= 3, i + 2 <= e, e <= src.length terminates? {
+            transition src[i + 1] == 60 && nl <= 1000000000 {
+                true -> check_hit_gt(src, i + 2, i + 2 + nl, e, ns, nl),
+                _ -> false
+            }
+        }
+        machine check_hit_gt(src: @[u8], p: u64, k: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires e <= src.length terminates? {
+            transition k < e {
+                true -> { src[k] == 62 && |icor|::spans_eq(src, p, nl, ns, nl) },
+                _ -> false
+            }
+        }
+    }
+    machine decl_uses_width_gp(src: @[u8], prog: @|pops|::ProgramArena, did: u64, ns: u64, nl: u64) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        transition d.ret_type_len > 0 && span_has_width_gp(src, d.ret_type_start, d.ret_type_len, ns, nl) {
+            true -> true,
+            _ -> check_params(src, prog, d, ns, nl)
+        }
+        machine check_params(src: @[u8], prog: @|pops|::ProgramArena, d: |ptab|::Decl, ns: u64, nl: u64) -> bool terminates? {
+            transition d.param_count > 0 && params_use(src, prog, d.first_param, d.param_count, 0, ns, nl) {
+                true -> true,
+                _ -> check_members(src, prog, d, ns, nl)
+            }
+        }
+        machine check_members(src: @[u8], prog: @|pops|::ProgramArena, d: |ptab|::Decl, ns: u64, nl: u64) -> bool terminates? {
+            transition d.kind == |arena|::DECL_DATA && d.member_count > 0 {
+                true -> { (d.flags & |arena|::FLAG_IS_SUM) == 0 && members_use(src, prog, d.first_member, d.member_count, 0, ns, nl) },
+                _ -> false
+            }
+        }
+        machine params_use(src: @[u8], prog: @|pops|::ProgramArena, fp: u64, pc: u64, k: u64, ns: u64, nl: u64) -> bool terminates? {
+            transition k < pc && fp <= |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS {
+                true -> match span_has_width_gp(src, prog.params[fp + k].type_start, prog.params[fp + k].type_len, ns, nl) {
+                    true -> true,
+                    _ -> params_use(src, prog, fp, pc, k + 1, ns, nl)
+                },
+                _ -> false
+            }
+        }
+        machine members_use(src: @[u8], prog: @|pops|::ProgramArena, fm: u64, mc: u64, k: u64, ns: u64, nl: u64) -> bool terminates? {
+            transition k < mc && fm <= |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && fm + k < |arena|::MAX_MEMBERS {
+                true -> match span_has_width_gp(src, prog.members[fm + k].type_start, prog.members[fm + k].type_len, ns, nl) {
+                    true -> true,
+                    _ -> members_use(src, prog, fm, mc, k + 1, ns, nl)
+                },
+                _ -> false
+            }
+        }
+    }
+    machine decl_proves_gp_pos(src: @[u8], prog: @|pops|::ProgramArena, did: u64, ns: u64, nl: u64) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        walk_c(src, prog, d.first_contract, d.contract_count, 0, ns, nl)
+        machine walk_c(src: @[u8], prog: @|pops|::ProgramArena, fc: u64, cc: u64, k: u64, ns: u64, nl: u64) -> bool terminates? {
+            transition k < cc && fc <= |arena|::MAX_CONTRACTS && k < |arena|::MAX_CONTRACTS && fc + k < |arena|::MAX_CONTRACTS {
+                true -> step_c(src, prog, fc, cc, k, fc + k, ns, nl),
+                _ -> false
+            }
+        }
+        machine step_c(src: @[u8], prog: @|pops|::ProgramArena, fc: u64, cc: u64, k: u64, slot: u64, ns: u64, nl: u64) -> bool
+        requires k < |arena|::MAX_CONTRACTS, slot < |arena|::MAX_CONTRACTS terminates? {
+            let cs: |ptab|::ContractSpan = prog.contracts[slot];
+            transition cs.kind == |arena|::CONTRACT_REQUIRES && cs.len > 0 {
+                true -> check_c_span(src, prog, fc, cc, k, cs.start, cs.len, ns, nl),
+                _ -> walk_c(src, prog, fc, cc, k + 1, ns, nl)
+            }
+        }
+        machine check_c_span(src: @[u8], prog: @|pops|::ProgramArena, fc: u64, cc: u64, k: u64, s: u64, l: u64, ns: u64, nl: u64) -> bool
+        requires k < |arena|::MAX_CONTRACTS terminates? {
+            transition s <= src.length && l <= src.length - s {
+                true -> match clause_proves_pos(src, s, s + l, ns, nl) {
+                    true -> true,
+                    _ -> walk_c(src, prog, fc, cc, k + 1, ns, nl)
+                },
+                _ -> walk_c(src, prog, fc, cc, k + 1, ns, nl)
+            }
+        }
+        machine clause_proves_pos(src: @[u8], s: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires s <= e, e <= src.length terminates? {
+            transition has_or2(src, s, e) {
+                true -> false,
+                _ -> scan_conj(src, s, e, ns, nl)
+            }
+        }
+        machine has_or2(src: @[u8], i: u64, e: u64) -> bool
+        requires i <= e, e <= src.length terminates? {
+            transition e >= 2 && i < e - 1 {
+                true -> match src[i] == 124 && src[i + 1] == 124 { true -> true, _ -> has_or2(src, i + 1, e) },
+                _ -> false
+            }
+        }
+        machine find_and2_c(src: @[u8], i: u64, e: u64) -> u64
+        requires i <= e, e <= src.length terminates? {
+            transition e >= 2 && i < e - 1 {
+                true -> match src[i] == 38 && src[i + 1] == 38 { true -> i, _ -> find_and2_c(src, i + 1, e) },
+                _ -> e
+            }
+        }
+        machine scan_conj(src: @[u8], cur: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires cur <= e, e <= src.length terminates? {
+            let sep: u64 = find_and2_c(src, cur, e);
+            transition sep >= cur && sep <= e {
+                true -> step_conj(src, cur, sep, e, ns, nl),
+                _ -> false
+            }
+        }
+        machine step_conj(src: @[u8], cur: u64, sep: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires cur <= sep, sep <= e, e <= src.length terminates? {
+            transition atom_proves_pos(src, cur, sep, ns, nl) {
+                true -> true,
+                _ -> next_conj(src, sep, e, ns, nl)
+            }
+        }
+        machine next_conj(src: @[u8], sep: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires sep <= e, e <= src.length terminates? {
+            transition e >= 2 && sep <= e - 2 {
+                true -> scan_conj(src, sep + 2, e, ns, nl),
+                _ -> false
+            }
+        }
+        machine atom_proves_pos(src: @[u8], s0: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires s0 <= e, e <= src.length terminates? {
+            let p0: u64 = skip_c_ws(src, s0, e);
+            transition p0 < e {
+                true -> parse_lhs(src, p0, e, ns, nl),
+                _ -> false
+            }
+        }
+        machine parse_lhs(src: @[u8], p0: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires p0 < e, e <= src.length terminates? {
+            let p1: u64 = scan_c_id(src, p0, e);
+            transition p1 > p0 && p1 <= e {
+                true -> after_lhs(src, p0, p1 - p0, skip_c_ws(src, p1, e), e, ns, nl),
+                _ -> false
+            }
+        }
+        machine after_lhs(src: @[u8], ls: u64, ll: u64, po: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires po <= e, e <= src.length terminates? {
+            transition po < e {
+                true -> parse_op(src, ls, ll, po, e, ns, nl),
+                _ -> false
+            }
+        }
+        machine parse_op(src: @[u8], ls: u64, ll: u64, po: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires po < e, e <= src.length terminates? {
+            let code: u8 = parse_cmp_op_at(src, po, e);
+            let op: u8 = code / 4;
+            let opl: u64 = (code % 4) as u64;
+            transition op > 0 && opl <= e - po {
+                true -> parse_rhs(src, ls, ll, op, skip_c_ws(src, po + opl, e), e, ns, nl),
+                _ -> false
+            }
+        }
+        machine parse_rhs(src: @[u8], ls: u64, ll: u64, op: u8, pr: u64, e: u64, ns: u64, nl: u64) -> bool
+        requires pr <= e, e <= src.length terminates? {
+            let pr1: u64 = scan_c_id(src, pr, e);
+            transition pr1 > pr && pr1 <= e {
+                true -> check_rhs_tail(src, ls, ll, op, pr, pr1 - pr, skip_c_ws(src, pr1, e), e, ns, nl),
+                _ -> false
+            }
+        }
+        machine check_rhs_tail(src: @[u8], ls: u64, ll: u64, op: u8, rs: u64, rl: u64, tail: u64, e: u64, ns: u64, nl: u64) -> bool terminates? {
+            transition tail >= e {
+                true -> eval_pos(src, ls, ll, op, rs, rl, ns, nl),
+                _ -> false
+            }
+        }
+        machine eval_pos(src: @[u8], ls: u64, ll: u64, op: u8, rs: u64, rl: u64, ns: u64, nl: u64) -> bool terminates? {
+            transition |icor|::spans_eq(src, ls, ll, ns, nl) {
+                true -> check_lhs_n(src, op, rs, rl),
+                _ -> match |icor|::spans_eq(src, rs, rl, ns, nl) {
+                    true -> check_rhs_n(src, op, ls, ll),
+                    _ -> false
+                }
+            }
+        }
+        machine check_lhs_n(src: @[u8], op: u8, rs: u64, rl: u64) -> bool terminates? {
+            let rv: |lex|::ParsedInt = |lex|::parse_int_span(src, rs, rl);
+            rv.ok && match op { 2 -> true, 1 -> rv.val >= 1, 5 -> rv.val >= 1, 6 -> rv.val == 0, _ -> false }
+        }
+        machine check_rhs_n(src: @[u8], op: u8, ls: u64, ll: u64) -> bool terminates? {
+            let lv: |lex|::ParsedInt = |lex|::parse_int_span(src, ls, ll);
+            lv.ok && match op { 4 -> true, 3 -> lv.val >= 1, 5 -> lv.val >= 1, 6 -> lv.val == 0, _ -> false }
+        }
+    }
+}

@@ -816,8 +816,28 @@ reaches |fsauth|::FilesystemContentRead
                 },
                 _ -> {}
             };
-            transition rc != 0 {
-                true -> record_rc_err(rc, pol),
+            mutable chk_pos: u64 = 0;
+            let cyc_bad: bool = !is_non_terminal && rc == 0 && !|bchk|::pol_check_provider_cycles(prog_src, prog, @pol.prov, @mutable chk_pos);
+            let cp_err: u8 = match !is_non_terminal && rc == 0 && !cyc_bad {
+                true -> |bchk|::pol_check_calling_policies(prog_src, prog, @pol.prov, @mutable chk_pos),
+                _ -> 0
+            };
+            transition {
+                rc != 0 -> record_rc_err(rc, pol),
+                cyc_bad -> {
+                    pol.ok = false;
+                    pol.err_code = 141;
+                    pol.err_msg_kind = 13;
+                    pol.err_pos = chk_pos;
+                    false
+                },
+                cp_err != 0 -> {
+                    pol.ok = false;
+                    pol.err_code = 39;
+                    pol.err_msg_kind = cp_err;
+                    pol.err_pos = chk_pos;
+                    false
+                },
                 _ -> record_next_entry(cur_path, bsrc, cfg, next_buf, next_len)
             }
         }

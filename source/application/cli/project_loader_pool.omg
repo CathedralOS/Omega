@@ -1207,6 +1207,9 @@ public machine is_emittable_bundled_rel(buf: @[u8], rel_s: u64, rel_l: u64) -> b
         || buf_span_eq_lit(buf, rel_s, rel_l, "program_launch.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "worker_pool.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "cpu_topology.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "calling.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "families/posix/byte_view_calling.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "families/darwin/calling.omg")
 }
 
 // --- Build Disk Path for `(pkg_id, rel_path)` ---

@@ -616,6 +616,10 @@ reaches |process_authority|::StandardError terminates? {
         pol.err_msg_kind == 10 -> report_err_bad_opt(path, pol),
         pol.err_msg_kind == 11 -> report_err_policy_chk(path, 162, pol.err_pos, "Build uses ProgramLaunch without permission (pass --allow ProgramLaunch)"),
         pol.err_msg_kind == 12 -> report_err_policy_chk(path, 2, pol.err_pos, "caller lends only immutable access"),
+        pol.err_msg_kind == 13 -> report_err_policy_chk(path, 141, pol.err_pos, "cyclic synchronous invokes graph across selected boundary providers"),
+        pol.err_msg_kind == 14 -> report_err_policy_chk(path, 39, pol.err_pos, "calling policy calls boundary requirement without a selected provider"),
+        pol.err_msg_kind == 15 -> report_err_policy_chk(path, 39, pol.err_pos, "calling policy rejected the boundary"),
+        pol.err_msg_kind == 16 -> report_err_policy_chk(path, 39, pol.err_pos, "calling policy accepted an invalid plan: value 0 placement does not cover every source byte"),
         pol.err_code != 0 -> report_err_policy_chk(path, pol.err_code, pol.err_pos, |diag|::chk_message(pol.err_code)),
         _ -> report_err_simple("build", path, "cannot parse build.omg")
     };

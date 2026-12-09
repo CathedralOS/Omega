@@ -547,19 +547,20 @@ public machine pol_resolve_all_nat(
     prog: @mutable |pops|::ProgramArena,
     prov: @mutable |ptab|::ProviderTable
 ) terminates? {
-    walk(bsrc, cfg, psrc, prog, prov, 0)
+    walk_active(bsrc, cfg, psrc, prog, prov, 0);
+    walk_inactive(bsrc, cfg, psrc, prog, prov, 0);
 
-    machine walk(
+    machine walk_active(
         bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8],
         prog: @mutable |pops|::ProgramArena, prov: @mutable |ptab|::ProviderTable, k: u64
     ) terminates? {
         transition k < cfg.nat_bind_count && k < 32 {
-            true -> step_n(bsrc, cfg, psrc, prog, prov, k),
+            true -> step_a(bsrc, cfg, psrc, prog, prov, k),
             _ -> {}
         }
     }
 
-    machine step_n(
+    machine step_a(
         bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8],
         prog: @mutable |pops|::ProgramArena, prov: @mutable |ptab|::ProviderTable, k: u64
     ) requires k < 32 terminates? {
@@ -567,10 +568,37 @@ public machine pol_resolve_all_nat(
         let active: bool = |sa_cor|::is_m_reachable(cfg, cfg.nat_owner_m[k]);
         let tgt_ok: bool = tgt == 0 || prov.active_target == 0 || tgt == prov.active_target;
         match active && tgt_ok && cfg.nat_slot_name_len[k] > 0 && cfg.nat_op_name_len[k] > 0 {
-            true -> bind_one_nat(bsrc, cfg, psrc, prog, prov, k, tgt),
+            true -> bind_one_nat(bsrc, cfg, psrc, prog, prov, k, tgt, false),
             _ -> {}
         };
-        transition { _ -> walk(bsrc, cfg, psrc, prog, prov, k + 1) }
+        transition { _ -> walk_active(bsrc, cfg, psrc, prog, prov, k + 1) }
+    }
+
+    // Bind target-only native slots (e.g. POSIX `Words::write` when checking on Windows)
+    // when the slot is NOT reachable from the active target's bound ProgramEntry machine,
+    // so non-active-target entries still get checked without spurious `CHK_BOUNDARY_UNBOUND`.
+    machine walk_inactive(
+        bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8],
+        prog: @mutable |pops|::ProgramArena, prov: @mutable |ptab|::ProviderTable, k: u64
+    ) terminates? {
+        transition k < cfg.nat_bind_count && k < 32 {
+            true -> step_in(bsrc, cfg, psrc, prog, prov, k),
+            _ -> {}
+        }
+    }
+
+    machine step_in(
+        bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8],
+        prog: @mutable |pops|::ProgramArena, prov: @mutable |ptab|::ProviderTable, k: u64
+    ) requires k < 32 terminates? {
+        let tgt: u8 = cfg.nat_target[k];
+        let active: bool = |sa_cor|::is_m_reachable(cfg, cfg.nat_owner_m[k]);
+        let other_tgt: bool = tgt != 0 && prov.active_target != 0 && tgt != prov.active_target;
+        match active && other_tgt && cfg.nat_slot_name_len[k] > 0 && cfg.nat_op_name_len[k] > 0 {
+            true -> bind_one_nat(bsrc, cfg, psrc, prog, prov, k, 0, true),
+            _ -> {}
+        };
+        transition { _ -> walk_inactive(bsrc, cfg, psrc, prog, prov, k + 1) }
     }
 
     machine find_use_alias(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, as0: u64, al0: u64, k: u64) -> u64 terminates? {
@@ -588,9 +616,72 @@ public machine pol_resolve_all_nat(
         }
     }
 
+    machine active_entry_did(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8], prog: @|pops|::ProgramArena, atgt: u8) -> u64 terminates? {
+        let idx: u64 = atgt as u64;
+        transition idx < 16 && cfg.target_entry_len[idx] > 0 {
+            true -> find_m_by_name(bsrc, cfg.target_entry_start[idx], cfg.target_entry_len[idx], psrc, prog, 1),
+            _ -> 0
+        }
+        machine find_m_by_name(bsrc: @[u8], ns: u64, nl: u64, psrc: @[u8], prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
+            transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+                true -> match prog.decls[did].kind == |arena|::DECL_MACHINE && prog.decls[did].parent_decl == 0
+                    && |sa_cor|::spans_eq2(bsrc, ns, nl, psrc, prog.decls[did].name_start, prog.decls[did].name_len)
+                {
+                    true -> did,
+                    _ -> find_m_by_name(bsrc, ns, nl, psrc, prog, did + 1)
+                },
+                _ -> 0
+            }
+        }
+    }
+
+    machine body_mentions_slot(psrc: @[u8], bs: u64, bl: u64, sns: u64, snl: u64) -> bool terminates? {
+        transition bl > 2 && snl > 0 && bs <= psrc.length && bl <= psrc.length - bs && snl <= bl {
+            true -> scan(psrc, bs, bs + bl, sns, snl),
+            _ -> false
+        }
+        machine is_id(b: u8) -> bool terminates? {
+            (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+        }
+        machine scan(psrc: @[u8], i: u64, e: u64, sns: u64, snl: u64) -> bool
+        requires i <= e, e <= psrc.length terminates? {
+            transition i < e && i <= 1000000000 && snl <= 1000000000 && e >= 2 {
+                true -> step_s(psrc, i, i + snl, e, sns, snl),
+                _ -> false
+            }
+        }
+        machine step_s(psrc: @[u8], i: u64, p: u64, e: u64, sns: u64, snl: u64) -> bool
+        requires i < e, e <= psrc.length, e >= 2 terminates? {
+            transition p <= e - 2 {
+                true -> check_hit(psrc, i, p, e, sns, snl),
+                _ -> false
+            }
+        }
+        machine check_hit(psrc: @[u8], i: u64, p: u64, e: u64, sns: u64, snl: u64) -> bool
+        requires i < e, e <= psrc.length, e >= 2, p <= e - 2 terminates? {
+            let prev_ok: bool = i == 0 || !is_id(psrc[i - 1]);
+            let hit: bool = prev_ok && psrc[p] == 58 && psrc[p + 1] == 58
+                && |sa_cor|::spans_eq2(psrc, i, snl, psrc, sns, snl);
+            transition hit {
+                true -> true,
+                _ -> scan(psrc, i + 1, e, sns, snl)
+            }
+        }
+    }
+
+    machine slot_called_by_active_entry(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8], prog: @|pops|::ProgramArena, atgt: u8, slot_did: u64) -> bool
+    requires slot_did < |arena|::MAX_DECLS terminates? {
+        let edid: u64 = active_entry_did(bsrc, cfg, psrc, prog, atgt);
+        let sd: |ptab|::Decl = prog.decls[slot_did];
+        transition edid > 0 && edid < |arena|::MAX_DECLS {
+            true -> body_mentions_slot(psrc, prog.decls[edid].body_start, prog.decls[edid].body_len, sd.name_start, sd.name_len),
+            _ -> false
+        }
+    }
+
     machine bind_one_nat(
         bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8],
-        prog: @mutable |pops|::ProgramArena, prov: @mutable |ptab|::ProviderTable, k: u64, tgt: u8
+        prog: @mutable |pops|::ProgramArena, prov: @mutable |ptab|::ProviderTable, k: u64, tgt: u8, check_dead: bool
     ) requires k < 32 terminates? {
         let as0: u64 = cfg.nat_slot_alias_start[k];
         let al0: u64 = cfg.nat_slot_alias_len[k];
@@ -600,7 +691,11 @@ public machine pol_resolve_all_nat(
             true -> find_req_op(bsrc, cfg, k, psrc, prog, slot_did, 1),
             _ -> 0
         };
-        match slot_did > 0 && req_did > 0 && req_did < |arena|::MAX_DECLS {
+        let skip_dead: bool = check_dead && slot_did > 0 && slot_did < |arena|::MAX_DECLS
+            && (|sa_cor|::pol_has_prov_binding(prov, slot_did, prov.active_target)
+                || |sa_cor|::pol_has_prov_binding(prov, slot_did, 0)
+                || slot_called_by_active_entry(bsrc, cfg, psrc, prog, prov.active_target, slot_did));
+        match !skip_dead && slot_did > 0 && req_did > 0 && req_did < |arena|::MAX_DECLS {
             true -> apply_nat_bind(prog, prov, slot_did, req_did, tgt),
             _ -> {}
         };
@@ -610,10 +705,9 @@ public machine pol_resolve_all_nat(
         prog: @mutable |pops|::ProgramArena, prov: @mutable |ptab|::ProviderTable,
         slot_did: u64, req_did: u64, tgt: u8
     ) requires req_did < |arena|::MAX_DECLS terminates? {
-        let has_row: bool = has_sat_row(prog, slot_did, req_did, 0);
-        let rc: u64 = prog.sat_row_count;
-        match !has_row && rc < |arena|::MAX_SAT_ROWS {
-            true -> push_row(prog, rc, slot_did, req_did),
+        let has_row: bool = has_sat_row(prog, slot_did, req_did, 1);
+        match !has_row {
+            true -> push_row(prog, slot_did, req_did),
             _ -> {}
         };
         let dup: bool = |sa_cor|::pol_has_prov_binding(prov, slot_did, tgt);
@@ -623,10 +717,10 @@ public machine pol_resolve_all_nat(
         };
     }
 
-    machine push_row(prog: @mutable |pops|::ProgramArena, rc: u64, slot_did: u64, req_did: u64)
-    requires rc < |arena|::MAX_SAT_ROWS, req_did < |arena|::MAX_DECLS terminates? {
+    machine push_row(prog: @mutable |pops|::ProgramArena, slot_did: u64, req_did: u64)
+    requires req_did < |arena|::MAX_DECLS terminates? {
         let req: |ptab|::Decl = prog.decls[req_did];
-        prog.sat_rows[rc] = |ptab|::SatisfiesRow {
+        let row: |ptab|::SatisfiesRow = |ptab|::SatisfiesRow {
             sat_decl: slot_did,
             trait_op_decl: req_did,
             impl_decl: req_did,
@@ -636,11 +730,11 @@ public machine pol_resolve_all_nat(
             sel_name_start: 0,
             sel_name_len: 0
         };
-        prog.sat_row_count = rc + 1;
+        let _ok: bool = |arena|::push_sat_row(prog, row, req.name_start);
     }
 
     machine has_sat_row(prog: @|pops|::ProgramArena, slot_did: u64, req_did: u64, r: u64) -> bool terminates? {
-        transition r < prog.sat_row_count && r < |arena|::MAX_SAT_ROWS {
+        transition r <= prog.sat_row_count && r < |arena|::MAX_SAT_ROWS {
             true -> chk_sr(prog, slot_did, req_did, r),
             _ -> false
         }
@@ -713,6 +807,499 @@ public machine pol_resolve_all_nat(
                 true -> did,
                 _ -> find_req_op(bsrc, cfg, k, psrc, prog, slot_did, did + 1)
             }
+        }
+    }
+}
+
+// --- Detect cyclic synchronous `invokes` / provider call graphs across selected providers ---
+// Rejects cycles such as `IndependentSource -> WindowsSource::source -> forwarded -> IndependentSource::source`.
+// Split into small top-level helpers with a compact 8-slot queue so Psi-06 verifies each machine independently.
+data CycleQ {
+    n: u64;
+    items: [u64; 8];
+}
+
+machine bc_is_id(b: u8) -> bool terminates? {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+}
+
+machine bc_scan_id_end(s: @[u8], i: u64, e: u64) -> u64
+requires i <= e, e <= s.length
+ensures result >= i && result <= e terminates? {
+    transition i < e {
+        true -> step(s, i, e),
+        _ -> i
+    }
+    machine step(s: @[u8], i: u64, e: u64) -> u64
+    requires i < e, e <= s.length
+    ensures result >= i && result <= e terminates? {
+        transition bc_is_id(s[i]) {
+            true -> bc_scan_id_end(s, i + 1, e),
+            _ -> i
+        }
+    }
+}
+
+machine cyc_push(q: @mutable CycleQ, v: u64) terminates? {
+    let n: u64 = q.n;
+    match v > 0 && n < 8 && !in_q(q, n, v, 0) {
+        true -> { q.items[n] = v; q.n = n + 1; },
+        _ -> {}
+    };
+    machine in_q(q: @CycleQ, n: u64, v: u64, i: u64) -> bool terminates? {
+        transition i < n && i < 8 {
+            true -> match q.items[i] == v { true -> true, _ -> in_q(q, n, v, i + 1) },
+            _ -> false
+        }
+    }
+}
+
+machine cyc_enqueue_sat(prog: @|pops|::ProgramArena, sat_did: u64, q: @mutable CycleQ, r: u64) terminates? {
+    transition r <= prog.sat_row_count && r < |arena|::MAX_SAT_ROWS {
+        true -> step_r(prog, sat_did, q, r),
+        _ -> {}
+    }
+    machine step_r(prog: @|pops|::ProgramArena, sat_did: u64, q: @mutable CycleQ, r: u64)
+    requires r < |arena|::MAX_SAT_ROWS terminates? {
+        let row: |ptab|::SatisfiesRow = prog.sat_rows[r];
+        match row.sat_decl == sat_did && row.impl_decl > 0 {
+            true -> cyc_push(q, row.impl_decl),
+            _ -> {}
+        };
+        cyc_enqueue_sat(prog, sat_did, q, r + 1)
+    }
+}
+
+machine cyc_find_prov_sat(prov: @|ptab|::ProviderTable, slot_did: u64, k: u64) -> u64 terminates? {
+    transition k <= prov.count && k < |ptab|::MAX_PROVIDERS {
+        true -> step_p(prov, slot_did, k),
+        _ -> 0
+    }
+    machine step_p(prov: @|ptab|::ProviderTable, slot_did: u64, k: u64) -> u64
+    requires k < |ptab|::MAX_PROVIDERS terminates? {
+        let t_id: u8 = prov.target_id[k];
+        let ok: bool = prov.slot_decl[k] == slot_did && prov.prov_kind[k] == |ptab|::PROV_CHECKED
+            && (t_id == 0 || prov.active_target == 0 || t_id == prov.active_target);
+        transition ok {
+            true -> prov.prov_decl[k],
+            _ -> cyc_find_prov_sat(prov, slot_did, k + 1)
+        }
+    }
+}
+
+machine cyc_scan_body(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, start_slot: u64, mdid: u64, q: @mutable CycleQ) -> bool
+requires mdid < |arena|::MAX_DECLS terminates? {
+    let d: |ptab|::Decl = prog.decls[mdid];
+    transition d.body_len > 2 && d.body_start <= psrc.length && d.body_len <= psrc.length - d.body_start {
+        true -> scan(psrc, prog, prov, start_slot, d.file_id, d.body_start, d.body_start + d.body_len, q),
+        _ -> false
+    }
+    machine scan(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, start_slot: u64, fid: u64, i: u64, e: u64, q: @mutable CycleQ) -> bool
+    requires i <= e, e <= psrc.length terminates? {
+        transition i < e {
+            true -> step_t(psrc, prog, prov, start_slot, fid, i, e, q),
+            _ -> false
+        }
+    }
+    machine step_t(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, start_slot: u64, fid: u64, i: u64, e: u64, q: @mutable CycleQ) -> bool
+    requires i < e, e <= psrc.length terminates? {
+        transition bc_is_id(psrc[i]) {
+            true -> step_id(psrc, prog, prov, start_slot, fid, i, e, q),
+            _ -> scan(psrc, prog, prov, start_slot, fid, i + 1, e, q)
+        }
+    }
+    machine step_id(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, start_slot: u64, fid: u64, i: u64, e: u64, q: @mutable CycleQ) -> bool
+    requires i < e, e <= psrc.length terminates? {
+        let id_e: u64 = bc_scan_id_end(psrc, i, e);
+        let id_l: u64 = match id_e >= i { true -> id_e - i, _ -> 0 };
+        let nxt: u64 = match id_e > i { true -> id_e, _ -> i + 1 };
+        transition {
+            id_l > 0 && e >= 2 && id_e <= e - 2 && psrc[id_e] == 58 && psrc[id_e + 1] == 58 -> chk_bnd(psrc, prog, prov, start_slot, fid, i, id_l, nxt, e, q),
+            id_l > 0 && id_e < e && psrc[id_e] == 40 -> chk_call(psrc, prog, prov, start_slot, fid, i, id_l, nxt, e, q),
+            _ -> scan(psrc, prog, prov, start_slot, fid, nxt, e, q)
+        }
+    }
+    machine chk_call(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, start_slot: u64, fid: u64, ns: u64, nl: u64, nxt: u64, e: u64, q: @mutable CycleQ) -> bool
+    requires nxt <= e, e <= psrc.length terminates? {
+        let cdid: u64 = |arena|::lookup_decl_scoped(psrc, prog, 0, fid, |arena|::DECL_MACHINE, false, ns, nl);
+        match cdid > 0 { true -> cyc_push(q, cdid), _ -> {} };
+        scan(psrc, prog, prov, start_slot, fid, nxt, e, q)
+    }
+    machine chk_bnd(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, start_slot: u64, fid: u64, ns: u64, nl: u64, nxt: u64, e: u64, q: @mutable CycleQ) -> bool
+    requires nxt <= e, e <= psrc.length terminates? {
+        let b1: u64 = |arena|::lookup_decl_scoped(psrc, prog, 0, fid, |arena|::DECL_BOUNDARY, false, ns, nl);
+        let bdid: u64 = match b1 > 0 { true -> b1, _ -> |arena|::lookup_decl_scoped(psrc, prog, 0, 0, |arena|::DECL_BOUNDARY, false, ns, nl) };
+        transition bdid == start_slot {
+            true -> true,
+            _ -> {
+                let psat: u64 = match bdid > 0 { true -> cyc_find_prov_sat(prov, bdid, 1), _ -> 0 };
+                match psat > 0 && psat != bdid { true -> cyc_enqueue_sat(prog, psat, q, 1), _ -> {} };
+                scan(psrc, prog, prov, start_slot, fid, nxt, e, q)
+            }
+        }
+    }
+}
+
+machine cyc_has_cycle_from(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, start_slot: u64, start_sat: u64) -> bool terminates? {
+    mutable q: CycleQ = CycleQ { n: 0, items: [0, 0, 0, 0, 0, 0, 0, 0] };
+    cyc_enqueue_sat(prog, start_sat, @mutable q, 1);
+    bfs(psrc, prog, prov, start_slot, @mutable q, 0)
+    machine bfs(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, start_slot: u64, q: @mutable CycleQ, h: u64) -> bool terminates? {
+        transition h < q.n && h < 8 {
+            true -> step_b(psrc, prog, prov, start_slot, q, h),
+            _ -> false
+        }
+    }
+    machine step_b(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, start_slot: u64, q: @mutable CycleQ, h: u64) -> bool
+    requires h < 8 terminates? {
+        let mdid: u64 = q.items[h];
+        transition mdid > 0 && mdid < |arena|::MAX_DECLS && cyc_scan_body(psrc, prog, prov, start_slot, mdid, q) {
+            true -> true,
+            _ -> bfs(psrc, prog, prov, start_slot, q, h + 1)
+        }
+    }
+}
+
+public machine pol_check_provider_cycles(
+    psrc: @[u8],
+    prog: @|pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    out_pos: @mutable u64
+) -> bool terminates? {
+    let bad_did: u64 = walk_e(psrc, prog, prov, 1);
+    transition bad_did > 0 && bad_did < |arena|::MAX_DECLS {
+        true -> { $out_pos = prog.decls[bad_did].name_start; false },
+        _ -> true
+    }
+    machine walk_e(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, k: u64) -> u64 terminates? {
+        transition k <= prov.count && k < |ptab|::MAX_PROVIDERS {
+            true -> step_e(psrc, prog, prov, k),
+            _ -> 0
+        }
+    }
+    machine step_e(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, k: u64) -> u64
+    requires k < |ptab|::MAX_PROVIDERS terminates? {
+        let s_did: u64 = prov.slot_decl[k];
+        let i_did: u64 = prov.prov_decl[k];
+        let t_id: u8 = prov.target_id[k];
+        let active: bool = t_id == 0 || prov.active_target == 0 || t_id == prov.active_target;
+        let check: bool = active && prov.prov_kind[k] == |ptab|::PROV_CHECKED
+            && s_did > 0 && s_did < |arena|::MAX_DECLS
+            && i_did > 0 && i_did < |arena|::MAX_DECLS && i_did != s_did
+            && prog.decls[i_did].kind == |arena|::DECL_SATISFIES;
+        transition check && cyc_has_cycle_from(psrc, prog, prov, s_did, i_did) {
+            true -> s_did,
+            _ -> walk_e(psrc, prog, prov, k + 1)
+        }
+    }
+}
+
+// --- Calling-policy validation (`|calling|::Calling<Policy>`) ---
+// Returns 0 = ok, 14 = missing policy helper provider, 15 = policy rejected boundary,
+// 16 = policy accepted invalid placement byte coverage.
+data CallPolRes [copy] {
+    code: u8;
+    pos: u64;
+}
+
+machine cp_find_byte(s: @[u8], i: u64, e: u64, ch: u8) -> u64
+requires i <= e, e <= s.length
+ensures result >= i && result <= e terminates? {
+    transition i < e {
+        true -> match s[i] == ch { true -> i, _ -> cp_find_byte(s, i + 1, e, ch) },
+        _ -> e
+    }
+}
+
+machine cp_trim_l(s: @[u8], i: u64, e: u64) -> u64
+requires i <= e, e <= s.length
+ensures result >= i && result <= e terminates? {
+    transition i < e {
+        true -> step(s, i, e),
+        _ -> i
+    }
+    machine step(s: @[u8], i: u64, e: u64) -> u64
+    requires i < e, e <= s.length
+    ensures result >= i && result <= e terminates? {
+        let b: u8 = s[i];
+        transition b == 32 || b == 9 || b == 10 || b == 13 {
+            true -> cp_trim_l(s, i + 1, e),
+            _ -> i
+        }
+    }
+}
+
+machine cp_trim_r(s: @[u8], i: u64, e: u64) -> u64
+requires i <= e, e <= s.length
+ensures result >= i && result <= e terminates? {
+    transition e > i {
+        true -> step(s, i, e),
+        _ -> e
+    }
+    machine step(s: @[u8], i: u64, e: u64) -> u64
+    requires e > i, e <= s.length
+    ensures result >= i && result <= e terminates? {
+        let b: u8 = s[e - 1];
+        transition b == 32 || b == 9 || b == 10 || b == 13 {
+            true -> cp_trim_r(s, i, e - 1),
+            _ -> e
+        }
+    }
+}
+
+machine cp_find_sat_plan_impl(psrc: @[u8], prog: @|pops|::ProgramArena, sat_did: u64, r: u64) -> u64 terminates? {
+    transition r <= prog.sat_row_count && r < |arena|::MAX_SAT_ROWS {
+        true -> step_r(psrc, prog, sat_did, r),
+        _ -> 0
+    }
+    machine step_r(psrc: @[u8], prog: @|pops|::ProgramArena, sat_did: u64, r: u64) -> u64
+    requires r < |arena|::MAX_SAT_ROWS terminates? {
+        let row: |ptab|::SatisfiesRow = prog.sat_rows[r];
+        transition row.sat_decl == sat_did && |sa_cor|::span_eq(psrc, row.op_name_start, row.op_name_len, "plan") {
+            true -> row.impl_decl,
+            _ -> cp_find_sat_plan_impl(psrc, prog, sat_did, r + 1)
+        }
+    }
+}
+
+machine cp_find_prov_for_trait(prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, want_did: u64, k: u64) -> u64 terminates? {
+    transition k <= prov.count && k < |ptab|::MAX_PROVIDERS {
+        true -> step_f(prog, prov, want_did, k),
+        _ -> 0
+    }
+    machine has_parent(prog: @|pops|::ProgramArena, child: u64, par: u64, pi: u64) -> bool terminates? {
+        transition pi <= prog.trait_parent_count && pi < |arena|::MAX_TRAIT_PARENTS {
+            true -> match prog.trait_parents[pi].child_trait == child && prog.trait_parents[pi].parent_trait == par {
+                true -> true,
+                _ -> has_parent(prog, child, par, pi + 1)
+            },
+            _ -> false
+        }
+    }
+    machine step_f(prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, want_did: u64, k: u64) -> u64
+    requires k < |ptab|::MAX_PROVIDERS terminates? {
+        let s_did: u64 = prov.slot_decl[k];
+        let t_id: u8 = prov.target_id[k];
+        let active: bool = t_id == 0 || prov.active_target == 0 || t_id == prov.active_target;
+        let hit: bool = active && prov.prov_kind[k] == |ptab|::PROV_CHECKED
+            && (s_did == want_did || has_parent(prog, s_did, want_did, 1));
+        transition hit {
+            true -> prov.prov_decl[k],
+            _ -> cp_find_prov_for_trait(prog, prov, want_did, k + 1)
+        }
+    }
+}
+
+machine cp_find_called_bnd(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, bs: u64, bl: u64) -> u64 terminates? {
+    transition bl > 2 && bs <= psrc.length && bl <= psrc.length - bs {
+        true -> scan(psrc, prog, fid, bs, bs + bl),
+        _ -> 0
+    }
+    machine scan(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, i: u64, e: u64) -> u64
+    requires i <= e, e <= psrc.length terminates? {
+        transition i < e {
+            true -> step_sc(psrc, prog, fid, i, e),
+            _ -> 0
+        }
+    }
+    machine step_sc(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, i: u64, e: u64) -> u64
+    requires i < e, e <= psrc.length terminates? {
+        transition bc_is_id(psrc[i]) {
+            true -> chk_id(psrc, prog, fid, i, e),
+            _ -> scan(psrc, prog, fid, i + 1, e)
+        }
+    }
+    machine chk_id(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, i: u64, e: u64) -> u64
+    requires i < e, e <= psrc.length terminates? {
+        let id_e: u64 = bc_scan_id_end(psrc, i, e);
+        let id_l: u64 = match id_e >= i { true -> id_e - i, _ -> 0 };
+        let nxt: u64 = match id_e > i { true -> id_e, _ -> i + 1 };
+        transition id_l > 0 && e >= 2 && id_e <= e - 2 && psrc[id_e] == 58 && psrc[id_e + 1] == 58 {
+            true -> lookup_b(psrc, prog, fid, i, id_l, nxt, e),
+            _ -> scan(psrc, prog, fid, nxt, e)
+        }
+    }
+    machine lookup_b(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, ns: u64, nl: u64, nxt: u64, e: u64) -> u64
+    requires nxt <= e, e <= psrc.length terminates? {
+        let d1: u64 = |arena|::lookup_decl_scoped(psrc, prog, 0, fid, |arena|::DECL_BOUNDARY, false, ns, nl);
+        let d2: u64 = match d1 > 0 { true -> d1, _ -> |arena|::lookup_decl_scoped(psrc, prog, 0, 0, |arena|::DECL_BOUNDARY, false, ns, nl) };
+        transition d2 > 0 {
+            true -> d2,
+            _ -> scan(psrc, prog, fid, nxt, e)
+        }
+    }
+}
+
+machine cp_body_is_uncond_reject(psrc: @[u8], bs: u64, bl: u64) -> bool terminates? {
+    transition bl > 8 && bs <= psrc.length && bl <= psrc.length - bs {
+        true -> { has_lit(psrc, bs, bs + bl, "Rejected") && !has_lit(psrc, bs, bs + bl, "Accepted") && !has_byte(psrc, bs, bs + bl, 40) },
+        _ -> false
+    }
+    machine has_byte(s: @[u8], i: u64, e: u64, ch: u8) -> bool
+    requires i <= e, e <= s.length terminates? {
+        transition i < e {
+            true -> match s[i] == ch { true -> true, _ -> has_byte(s, i + 1, e, ch) },
+            _ -> false
+        }
+    }
+    machine has_lit(s: @[u8], i: u64, e: u64, lit: @[u8]) -> bool
+    requires i <= e, e <= s.length terminates? {
+        transition i < e && lit.length > 0 && lit.length <= e - i {
+            true -> match |sa_cor|::span_eq(s, i, lit.length, lit) { true -> true, _ -> has_lit(s, i + 1, e, lit) },
+            _ -> false
+        }
+    }
+}
+
+machine cp_extract_const_width(psrc: @[u8], prog: @|pops|::ProgramArena, lt: u64, pe: u64) -> u64
+requires lt <= pe, pe <= psrc.length terminates? {
+    transition pe >= 2 && lt < pe - 2 && psrc[lt] == 60 {
+        true -> scan_last_arg(psrc, prog, lt + 1, pe - 1),
+        _ -> 0
+    }
+    machine find_last_comma(s: @[u8], i: u64, e: u64, dep: u64, last_c: u64) -> u64
+    requires i <= e, e <= s.length, last_c <= e
+    ensures result <= e terminates? {
+        transition i < e {
+            true -> step_lc(s, i, e, dep, last_c),
+            _ -> last_c
+        }
+    }
+    machine step_lc(s: @[u8], i: u64, e: u64, dep: u64, last_c: u64) -> u64
+    requires i < e, e <= s.length, last_c <= e
+    ensures result <= e terminates? {
+        let b: u8 = s[i];
+        transition {
+            b == 60 && dep < 16 -> find_last_comma(s, i + 1, e, dep + 1, last_c),
+            b == 62 && dep > 0 -> find_last_comma(s, i + 1, e, dep - 1, last_c),
+            dep == 0 && b == 44 -> find_last_comma(s, i + 1, e, 0, i + 1),
+            _ -> find_last_comma(s, i + 1, e, dep, last_c)
+        }
+    }
+    machine scan_last_arg(psrc: @[u8], prog: @|pops|::ProgramArena, s0: u64, e0: u64) -> u64
+    requires s0 <= e0, e0 <= psrc.length terminates? {
+        let a0: u64 = find_last_comma(psrc, s0, e0, 0, s0);
+        let s: u64 = cp_trim_l(psrc, a0, e0);
+        let e: u64 = cp_trim_r(psrc, s, e0);
+        transition e > s {
+            true -> resolve_arg(psrc, prog, s, e - s),
+            _ -> 0
+        }
+    }
+    machine resolve_arg(psrc: @[u8], prog: @|pops|::ProgramArena, s: u64, l: u64) -> u64 terminates? {
+        let pi: |lex|::ParsedInt = |lex|::parse_int_span(psrc, s, l);
+        transition pi.ok {
+            true -> pi.val,
+            _ -> lookup_c(psrc, prog, s, l)
+        }
+    }
+    machine lookup_c(psrc: @[u8], prog: @|pops|::ProgramArena, s: u64, l: u64) -> u64 terminates? {
+        let cdid: u64 = |arena|::lookup_decl_scoped(psrc, prog, 0, 0, |arena|::DECL_CONST, false, s, l);
+        transition cdid > 0 && cdid < |arena|::MAX_DECLS {
+            true -> prog.decls[cdid].const_val,
+            _ -> 0
+        }
+    }
+}
+
+machine cp_first_op_ret_size(psrc: @[u8], prog: @|pops|::ProgramArena, bnd_did: u64, did: u64) -> u64 terminates? {
+    transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+        true -> step_op(psrc, prog, bnd_did, did),
+        _ -> 0
+    }
+    machine step_op(psrc: @[u8], prog: @|pops|::ProgramArena, bnd_did: u64, did: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        transition d.kind == |arena|::DECL_MACHINE && d.parent_decl == bnd_did && d.ret_type_len > 0 {
+            true -> scalar_sz(psrc, d.ret_type_start, d.ret_type_len),
+            _ -> cp_first_op_ret_size(psrc, prog, bnd_did, did + 1)
+        }
+    }
+    machine scalar_sz(s: @[u8], rs: u64, rl: u64) -> u64 terminates? {
+        match {
+            |sa_cor|::span_eq(s, rs, rl, "u64") || |sa_cor|::span_eq(s, rs, rl, "i64") || |sa_cor|::span_eq(s, rs, rl, "f64") || |sa_cor|::span_eq(s, rs, rl, "address") -> 8,
+            |sa_cor|::span_eq(s, rs, rl, "u32") || |sa_cor|::span_eq(s, rs, rl, "i32") || |sa_cor|::span_eq(s, rs, rl, "f32") -> 4,
+            |sa_cor|::span_eq(s, rs, rl, "u16") || |sa_cor|::span_eq(s, rs, rl, "i16") -> 2,
+            |sa_cor|::span_eq(s, rs, rl, "u8") || |sa_cor|::span_eq(s, rs, rl, "i8") || |sa_cor|::span_eq(s, rs, rl, "bool") -> 1,
+            _ -> 0
+        }
+    }
+}
+
+machine cp_check_one(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, bnd_did: u64, ps: u64, pl: u64) -> CallPolRes
+requires bnd_did < |arena|::MAX_DECLS terminates? {
+    transition ps <= psrc.length && pl <= psrc.length - ps {
+        true -> eval_pol(psrc, prog, prov, bnd_did, ps, ps + pl),
+        _ -> CallPolRes { code: 0, pos: 0 }
+    }
+    machine eval_pol(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, bnd_did: u64, ps0: u64, pe0: u64) -> CallPolRes
+    requires bnd_did < |arena|::MAX_DECLS, ps0 <= pe0, pe0 <= psrc.length terminates? {
+        let s1: u64 = cp_trim_l(psrc, ps0, pe0);
+        let e1: u64 = cp_trim_r(psrc, s1, pe0);
+        let p_pipe: u64 = match s1 < e1 && psrc[s1] == 124 { true -> cp_find_byte(psrc, s1 + 1, e1, 124), _ -> s1 };
+        let s2: u64 = match p_pipe > s1 && e1 >= 3 && p_pipe <= e1 - 3 && psrc[p_pipe + 1] == 58 && psrc[p_pipe + 2] == 58 { true -> p_pipe + 3, _ -> s1 };
+        let lt: u64 = cp_find_byte(psrc, s2, e1, 60);
+        let nm_e: u64 = cp_trim_r(psrc, s2, lt);
+        let sat_did: u64 = match nm_e > s2 {
+            true -> |arena|::lookup_decl_scoped(psrc, prog, 0, 0, |arena|::DECL_SATISFIES, false, s2, nm_e - s2),
+            _ -> 0
+        };
+        let plan_impl: u64 = match sat_did > 0 { true -> cp_find_sat_plan_impl(psrc, prog, sat_did, 1), _ -> 0 };
+        transition plan_impl > 0 && plan_impl < |arena|::MAX_DECLS {
+            true -> inspect_plan(psrc, prog, prov, bnd_did, plan_impl, lt, e1),
+            _ -> CallPolRes { code: 0, pos: 0 }
+        }
+    }
+    machine inspect_plan(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, bnd_did: u64, plan_impl: u64, lt: u64, pe: u64) -> CallPolRes
+    requires bnd_did < |arena|::MAX_DECLS, plan_impl < |arena|::MAX_DECLS, lt <= pe, pe <= psrc.length terminates? {
+        let pd: |ptab|::Decl = prog.decls[plan_impl];
+        let helper_bt: u64 = cp_find_called_bnd(psrc, prog, pd.file_id, pd.body_start, pd.body_len);
+        let helper_sat: u64 = match helper_bt > 0 { true -> cp_find_prov_for_trait(prog, prov, helper_bt, 1), _ -> 0 };
+        let helper_impl: u64 = match helper_sat > 0 { true -> cp_find_sat_plan_impl(psrc, prog, helper_sat, 1), _ -> 0 };
+        let uncond_rej: bool = helper_impl > 0 && helper_impl < |arena|::MAX_DECLS && cp_body_is_uncond_reject(psrc, prog.decls[helper_impl].body_start, prog.decls[helper_impl].body_len);
+        let const_w: u64 = cp_extract_const_width(psrc, prog, lt, pe);
+        let want_sz: u64 = cp_first_op_ret_size(psrc, prog, bnd_did, 1);
+        transition {
+            helper_bt > 0 && helper_sat == 0 -> CallPolRes { code: 14, pos: pd.name_start },
+            uncond_rej && helper_impl < |arena|::MAX_DECLS -> CallPolRes { code: 15, pos: prog.decls[helper_impl].name_start },
+            const_w > 0 && want_sz > 0 && const_w != want_sz -> CallPolRes { code: 16, pos: prog.decls[bnd_did].name_start },
+            _ -> CallPolRes { code: 0, pos: 0 }
+        }
+    }
+}
+
+public machine pol_check_calling_policies(
+    psrc: @[u8],
+    prog: @|pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    out_pos: @mutable u64
+) -> u8 terminates? {
+    let r: CallPolRes = walk_tp(psrc, prog, prov, 1);
+    transition r.code != 0 {
+        true -> { $out_pos = r.pos; r.code },
+        _ -> 0
+    }
+    machine walk_tp(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, pi: u64) -> CallPolRes terminates? {
+        transition pi <= prog.trait_parent_count && pi < |arena|::MAX_TRAIT_PARENTS {
+            true -> step_tp(psrc, prog, prov, pi),
+            _ -> CallPolRes { code: 0, pos: 0 }
+        }
+    }
+    machine step_tp(psrc: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, pi: u64) -> CallPolRes
+    requires pi < |arena|::MAX_TRAIT_PARENTS terminates? {
+        let tp: |ptab|::TraitParent = prog.trait_parents[pi];
+        let is_call: bool = tp.child_trait > 0 && tp.child_trait < |arena|::MAX_DECLS
+            && tp.parent_trait > 0 && tp.parent_trait < |arena|::MAX_DECLS
+            && prog.decls[tp.child_trait].kind == |arena|::DECL_BOUNDARY
+            && tp.type_args_len > 0
+            && |sa_cor|::span_eq(psrc, prog.decls[tp.parent_trait].name_start, prog.decls[tp.parent_trait].name_len, "Calling");
+        let r: CallPolRes = match is_call && tp.child_trait < |arena|::MAX_DECLS {
+            true -> cp_check_one(psrc, prog, prov, tp.child_trait, tp.type_args_start, tp.type_args_len),
+            _ -> CallPolRes { code: 0, pos: 0 }
+        };
+        transition r.code != 0 {
+            true -> r,
+            _ -> walk_tp(psrc, prog, prov, pi + 1)
         }
     }
 }

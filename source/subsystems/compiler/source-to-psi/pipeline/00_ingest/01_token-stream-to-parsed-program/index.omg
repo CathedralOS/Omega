@@ -6,6 +6,7 @@ use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_types.omg as ityp;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_layouts.omg as ilay;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_decls.omg as idcl;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index_contracts.omg as icon;
 
 public machine lifecycle_example(
     ts: @mutable |lex|::TokenStream,
@@ -1131,26 +1132,41 @@ requires item_s < item_e, item_e <= src.length terminates? {
 machine mark_ok_range(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, fid: u64, old_imp: u64, old_decl: u64, has_whole_ts: bool, defer_cross: bool) -> bool
 requires old_imp < |arena|::MAX_IMPORTS, old_decl < |arena|::MAX_DECLS terminates? {
     |icor|::tag_file_entries(prog, fid, old_imp, old_decl);
-    transition |ityp|::check_dup_file_imports(src, prog, old_imp)
-        && index_new_decls(src, prog, old_decl + 1)
-        && (match defer_cross {
-            true -> resolve_layouts_ex(src, prog, true),
-            _ -> resolve_layouts(src, prog)
-        })
-        && (match defer_cross {
-            true -> |idcl|::resolve_trait_refs_stream(src, prog),
-            _ -> |idcl|::resolve_trait_refs(src, prog)
-        })
-        && |ilay|::resolve_effects(src, prog)
-        && |ilay|::resolve_proof_decls(src, prog)
-        && |idcl|::resolve_domains(src, prog)
-        && (defer_cross || |idcl|::validate_conformances(src, prog))
-        && |ityp|::resolve_named_ranks(src, prog, 1)
-        && |idcl|::resolve_termination(src, ts, prog, has_whole_ts)
-        && |ilay|::resolve_m16_decls(src, prog)
-    {
-        true -> { prog.ok = true; true },
-        _ -> false
+    let ok0: bool = |ityp|::check_dup_file_imports(src, prog, old_imp) && index_new_decls(src, prog, old_decl + 1);
+    transition {
+        !ok0 -> false,
+        defer_cross -> finish_deferred(src, ts, prog, has_whole_ts),
+        _ -> finish_full(src, ts, prog, has_whole_ts)
+    }
+
+    machine finish_deferred(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, has_whole_ts: bool) -> bool terminates? {
+        transition resolve_layouts_ex(src, prog, true)
+            && |idcl|::resolve_trait_refs_stream(src, prog)
+            && |ilay|::resolve_proof_decls(src, prog)
+            && |ityp|::resolve_named_ranks(src, prog, 1)
+            && |idcl|::resolve_termination(src, ts, prog, has_whole_ts)
+            && |ilay|::resolve_m16_decls(src, prog)
+        {
+            true -> { prog.ok = true; true },
+            _ -> false
+        }
+    }
+
+    machine finish_full(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, has_whole_ts: bool) -> bool terminates? {
+        transition resolve_layouts(src, prog)
+            && |idcl|::resolve_trait_refs(src, prog)
+            && |ilay|::resolve_effects(src, prog)
+            && |ilay|::resolve_proof_decls(src, prog)
+            && |idcl|::resolve_domains(src, prog)
+            && |idcl|::validate_conformances(src, prog)
+            && |icon|::validate_const_int_widths(src, prog)
+            && |ityp|::resolve_named_ranks(src, prog, 1)
+            && |idcl|::resolve_termination(src, ts, prog, has_whole_ts)
+            && |ilay|::resolve_m16_decls(src, prog)
+        {
+            true -> { prog.ok = true; true },
+            _ -> false
+        }
     }
 
     machine index_new_decls(src: @[u8], prog: @mutable |pops|::ProgramArena, i: u64) -> bool terminates? {
@@ -1197,6 +1213,7 @@ public machine finish_stream_file_batch_ex(
         && |ilay|::resolve_effects(src, prog)
         && |ilay|::resolve_proof_decls(src, prog)
         && |idcl|::validate_conformances(src, prog)
+        && |icon|::validate_const_int_widths(src, prog)
         && |ityp|::resolve_named_ranks(src, prog, 1)
         && (!do_term || |idcl|::resolve_termination(src, ts, prog, false))
         && |ilay|::resolve_m16_decls(src, prog)
@@ -1236,6 +1253,7 @@ public machine finalize_project_refs(src: @[u8], prog: @mutable |pops|::ProgramA
         && |ilay|::resolve_proof_decls(src, prog)
         && |idcl|::resolve_domains(src, prog)
         && |idcl|::validate_conformances(src, prog)
+        && |icon|::validate_const_int_widths(src, prog)
         && |ityp|::resolve_named_ranks(src, prog, 1)
         && |ilay|::resolve_m16_decls(src, prog)
     {

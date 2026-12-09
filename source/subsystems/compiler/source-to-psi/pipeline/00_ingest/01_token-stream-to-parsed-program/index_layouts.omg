@@ -506,49 +506,84 @@ public machine check_op_conformance(
     t_args_s: u64,
     t_args_l: u64
 ) -> bool terminates? {
+    check_op_conformance_chain(src, prog, req_did, impl_did, trait_did, t_args_s, t_args_l, 0, 0, 0)
+}
+
+public machine check_op_conformance_chain(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    req_did: u64,
+    impl_did: u64,
+    trait_did: u64,
+    t_args_s: u64,
+    t_args_l: u64,
+    child_did: u64,
+    c_args_s: u64,
+    c_args_l: u64
+) -> bool terminates? {
     transition req_did > 0 && req_did < |arena|::MAX_DECLS && impl_did > 0 && impl_did < |arena|::MAX_DECLS {
-        true -> check_sig(src, prog, req_did, impl_did, trait_did, t_args_s, t_args_l),
+        true -> check_sig(src, prog, req_did, impl_did, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l),
         _ -> false
     }
 
-    machine check_sig(src: @[u8], prog: @mutable |pops|::ProgramArena, req_did: u64, impl_did: u64, trait_did: u64, t_args_s: u64, t_args_l: u64) -> bool
+    machine is_no_sig_refine_op(src: @[u8], rd: |ptab|::Decl) -> bool terminates? {
+        let end_n: u64 = match rd.name_start <= src.length && rd.name_len <= src.length - rd.name_start { true -> rd.name_start + rd.name_len, _ -> src.length };
+        rd.param_count == 0 && rd.ret_type_len == 0 && !next_non_ws_is_lparen(src, end_n)
+        machine next_non_ws_is_lparen(src: @[u8], i: u64) -> bool terminates? {
+            transition i < src.length {
+                true -> step_l(src, i),
+                _ -> false
+            }
+            machine step_l(src: @[u8], i: u64) -> bool
+            requires i < src.length terminates? {
+                let b: u8 = src[i];
+                transition {
+                    b == 32 || b == 9 || b == 10 || b == 13 -> next_non_ws_is_lparen(src, i + 1),
+                    b == 40 || b == 60 -> true,
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine check_sig(src: @[u8], prog: @mutable |pops|::ProgramArena, req_did: u64, impl_did: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64) -> bool
     requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS terminates? {
         let rd: |ptab|::Decl = prog.decls[req_did];
         let id: |ptab|::Decl = prog.decls[impl_did];
-        let is_wc: bool = rd.name_len == 1 && rd.name_start < src.length && src[rd.name_start] == 42;
+        let is_wc: bool = (rd.name_len == 1 && rd.name_start < src.length && src[rd.name_start] == 42) || is_no_sig_refine_op(src, rd);
         let gp_ok: bool = |icor|::check_op_gparams_conform(prog, req_did, impl_did);
         let ret_ok: bool = gp_ok && rd.param_count == id.param_count
-            && |icon|::type_spans_match_subst_ex(src, prog, rd.ret_type_start, rd.ret_type_len, id.ret_type_start, id.ret_type_len, trait_did, t_args_s, t_args_l, req_did, impl_did);
+            && |icon|::type_spans_match_subst_chain(src, prog, rd.ret_type_start, rd.ret_type_len, id.ret_type_start, id.ret_type_len, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, req_did, impl_did);
         transition {
             is_wc -> check_contracts(src, prog, req_did, impl_did, trait_did, t_args_s, t_args_l),
             ret_ok && rd.first_param <= |arena|::MAX_PARAMS && id.first_param <= |arena|::MAX_PARAMS && rd.param_count <= 255
-                -> do_params_and_contracts(src, prog, req_did, impl_did, rd.first_param, id.first_param, rd.param_count, trait_did, t_args_s, t_args_l),
+                -> do_params_and_contracts(src, prog, req_did, impl_did, rd.first_param, id.first_param, rd.param_count, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l),
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_SIG_MISMATCH, id.name_start)
         }
     }
 
-    machine do_params_and_contracts(src: @[u8], prog: @mutable |pops|::ProgramArena, req_did: u64, impl_did: u64, rfp: u64, ifp: u64, pc: u64, trait_did: u64, t_args_s: u64, t_args_l: u64) -> bool
+    machine do_params_and_contracts(src: @[u8], prog: @mutable |pops|::ProgramArena, req_did: u64, impl_did: u64, rfp: u64, ifp: u64, pc: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64) -> bool
     requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS terminates? {
-        transition check_params(src, prog, req_did, impl_did, rfp, ifp, pc, trait_did, t_args_s, t_args_l, 0) {
+        transition check_params(src, prog, req_did, impl_did, rfp, ifp, pc, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, 0) {
             true -> check_contracts(src, prog, req_did, impl_did, trait_did, t_args_s, t_args_l),
             _ -> false
         }
     }
 
-    machine check_params(src: @[u8], prog: @mutable |pops|::ProgramArena, req_did: u64, impl_did: u64, rfp: u64, ifp: u64, pc: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, k: u64) -> bool terminates? {
+    machine check_params(src: @[u8], prog: @mutable |pops|::ProgramArena, req_did: u64, impl_did: u64, rfp: u64, ifp: u64, pc: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64, k: u64) -> bool terminates? {
         transition k < pc && rfp <= |arena|::MAX_PARAMS && ifp <= |arena|::MAX_PARAMS && k < 255 && rfp + k < |arena|::MAX_PARAMS && ifp + k < |arena|::MAX_PARAMS {
-            true -> step_p(src, prog, req_did, impl_did, rfp, ifp, pc, trait_did, t_args_s, t_args_l, k, rfp + k, ifp + k),
+            true -> step_p(src, prog, req_did, impl_did, rfp, ifp, pc, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, k, rfp + k, ifp + k),
             _ -> true
         }
     }
 
-    machine step_p(src: @[u8], prog: @mutable |pops|::ProgramArena, req_did: u64, impl_did: u64, rfp: u64, ifp: u64, pc: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, k: u64, r_slot: u64, i_slot: u64) -> bool
+    machine step_p(src: @[u8], prog: @mutable |pops|::ProgramArena, req_did: u64, impl_did: u64, rfp: u64, ifp: u64, pc: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, child_did: u64, c_args_s: u64, c_args_l: u64, k: u64, r_slot: u64, i_slot: u64) -> bool
     requires k < 255, r_slot < |arena|::MAX_PARAMS, i_slot < |arena|::MAX_PARAMS terminates? {
         let rp: |ptab|::Param = prog.params[r_slot];
         let ip: |ptab|::Param = prog.params[i_slot];
-        let matched: bool = |icon|::type_spans_match_subst_ex(src, prog, rp.type_start, rp.type_len, ip.type_start, ip.type_len, trait_did, t_args_s, t_args_l, req_did, impl_did);
+        let matched: bool = |icon|::type_spans_match_subst_chain(src, prog, rp.type_start, rp.type_len, ip.type_start, ip.type_len, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, req_did, impl_did);
         transition matched {
-            true -> check_params(src, prog, req_did, impl_did, rfp, ifp, pc, trait_did, t_args_s, t_args_l, k + 1),
+            true -> check_params(src, prog, req_did, impl_did, rfp, ifp, pc, trait_did, t_args_s, t_args_l, child_did, c_args_s, c_args_l, k + 1),
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_SIG_MISMATCH, ip.name_start)
         }
     }
@@ -626,7 +661,7 @@ public machine check_op_conformance(
                 || (r_eq && i_eq && iv.val == rv.val)
                 || (r_ne && ((i_ne && iv.val == rv.val) || (i_eq && iv.val != rv.val) || (i_gt && iv.val >= rv.val) || (i_ge && iv.val > rv.val) || (i_lt && iv.val <= rv.val) || (i_le && iv.val < rv.val)))
             );
-            eq || num_ref || ensures_tokens_refine(src, prog, rc, ic, req_did, impl_did, trait_did, t_args_s, t_args_l)
+            eq || num_ref || |icon|::ensures_conj_or_float_refines(src, rc.start, rc.len, ic.start, ic.len) || ensures_tokens_refine(src, prog, rc, ic, req_did, impl_did, trait_did, t_args_s, t_args_l)
             machine ensures_tokens_refine(src: @[u8], prog: @|pops|::ProgramArena, rc: |ptab|::ContractSpan, ic: |ptab|::ContractSpan, req_did: u64, impl_did: u64, trait_did: u64, t_args_s: u64, t_args_l: u64) -> bool
             requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS terminates? {
                 transition rc.start <= src.length && rc.len <= src.length - rc.start && ic.start <= src.length && ic.len <= src.length - ic.start {
@@ -1019,8 +1054,11 @@ requires i < |arena|::MAX_GPARAMS terminates? {
         let qn: |icor|::NameArgsSpan = |icor|::strip_qual_span(src, sp.name_s, sp.name_l);
         let k_lvl: [u8; 5] = "Level";
         let k_ty: [u8; 4] = "Type";
-        let is_proof_ty: bool = tdid == 0 && qn.args_l > 0 && |icor|::imp_alias_is_omega(src, prog, afid, qn.args_s, qn.args_l)
-            && (|icor|::span_eq_lit(src, qn.name_s, qn.name_l, @k_lvl[..]) || |icor|::span_eq_lit(src, qn.name_s, qn.name_l, @k_ty[..]));
+        let is_proof_ty: bool = tdid == 0 && (
+            (qn.args_l > 0 && |icor|::imp_alias_is_omega(src, prog, afid, qn.args_s, qn.args_l)
+                && (|icor|::span_eq_lit(src, qn.name_s, qn.name_l, @k_lvl[..]) || |icor|::span_eq_lit(src, qn.name_s, qn.name_l, @k_ty[..])))
+            || span_has_arrow_gp(src, s, l)
+        );
         let ddid: u64 = match tdid == 0 && !is_proof_ty {
             true -> |icor|::lookup_decl_qual_or_scoped(src, prog, afid, |arena|::DECL_DATA, sp.name_s, sp.name_l),
             _ -> 0
@@ -1143,6 +1181,19 @@ requires i < |arena|::MAX_GPARAMS terminates? {
                 qo > 0 && cc_q >= rs && rend >= 2 && cc_q <= rend - 2 -> bind_owner_member_gp(src, prog, i, qo, cc_q + 2, rend, stream_mode, err_pos),
                 stream_mode -> true,
                 _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, err_pos)
+            }
+        }
+    }
+    machine span_has_arrow_gp(src: @[u8], s: u64, l: u64) -> bool terminates? {
+        transition l >= 2 && s <= src.length && l <= src.length - s {
+            true -> walk_ar(src, s, s + (l - 1)),
+            _ -> false
+        }
+        machine walk_ar(src: @[u8], i: u64, lim: u64) -> bool
+        requires lim < src.length terminates? {
+            transition i < lim {
+                true -> match src[i] == 45 && src[i + 1] == 62 { true -> true, _ -> walk_ar(src, i + 1, lim) },
+                _ -> false
             }
         }
     }
@@ -1401,7 +1452,8 @@ requires sat_did < |arena|::MAX_DECLS terminates? {
         let sd: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_SATISFIES, false, sp.name_s, sp.name_l);
         let bd: u64 = match sd == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, sp.name_s, sp.name_l), _ -> 0 };
         let ok: bool = match sd > 0 && sd < |arena|::MAX_DECLS {
-            true -> impl_trait_has_ancestor(prog, prog.decls[sd].const_val, prog.decls[sd].alias_type_start, prog.decls[sd].alias_type_len, want_trait),
+            true -> impl_trait_has_ancestor(prog, prog.decls[sd].const_val, prog.decls[sd].alias_type_start, prog.decls[sd].alias_type_len, want_trait)
+                || sat_matches_refinement_top(src, prog, sd, want_trait),
             _ -> match bd > 0 && bd < |arena|::MAX_DECLS {
                 true -> impl_trait_has_ancestor(prog, bd, 0, 0, want_trait),
                 _ -> false
@@ -1422,6 +1474,95 @@ requires sat_did < |arena|::MAX_DECLS terminates? {
                 h >= anc.count || h >= 8 -> false,
                 anc.did[h] == want_trait -> true,
                 _ -> scan_anc(anc, want_trait, h + 1)
+            }
+        }
+    }
+}
+
+// A trait refinement `trait R<...> = Base<...> { ... }` constrains existing implementations of `Base`.
+// Top-level immutable-arena helper so `validate_sat_trait_args` stays compact for Psi-06.
+machine sat_matches_refinement_top(src: @[u8], prog: @|pops|::ProgramArena, sd: u64, want_trait: u64) -> bool
+requires sd < |arena|::MAX_DECLS terminates? {
+    walk_ref(src, prog, sd, want_trait, want_trait, 0)
+    machine has_anc(prog: @|pops|::ProgramArena, start_trait: u64, s_as: u64, s_al: u64, want_trait: u64) -> bool terminates? {
+        mutable anc: |ptab|::TraitAncestorList;
+        |arena|::collect_trait_ancestors(prog, start_trait, s_as, s_al, @mutable anc);
+        scan(@anc, want_trait, 0)
+        machine scan(anc: @|ptab|::TraitAncestorList, want_trait: u64, h: u64) -> bool terminates? {
+            transition {
+                h >= anc.count || h >= 8 -> false,
+                anc.did[h] == want_trait -> true,
+                _ -> scan(anc, want_trait, h + 1)
+            }
+        }
+    }
+    machine walk_ref(src: @[u8], prog: @|pops|::ProgramArena, sd: u64, orig_wt: u64, cur_wt: u64, dep: u64) -> bool
+    requires sd < |arena|::MAX_DECLS terminates? {
+        transition dep < 4 && cur_wt > 0 && cur_wt < |arena|::MAX_DECLS && |icon|::is_trait_refinement_decl(src, prog, cur_wt) {
+            true -> step_ref(src, prog, sd, orig_wt, cur_wt, dep),
+            _ -> false
+        }
+    }
+    machine first_parent_of(prog: @|pops|::ProgramArena, child: u64, pi: u64) -> u64 terminates? {
+        transition pi <= prog.trait_parent_count && pi < |arena|::MAX_TRAIT_PARENTS {
+            true -> match prog.trait_parents[pi].child_trait == child && prog.trait_parents[pi].parent_trait > 0 {
+                true -> prog.trait_parents[pi].parent_trait,
+                _ -> first_parent_of(prog, child, pi + 1)
+            },
+            _ -> 0
+        }
+    }
+    machine step_ref(src: @[u8], prog: @|pops|::ProgramArena, sd: u64, orig_wt: u64, cur_wt: u64, dep: u64) -> bool
+    requires sd < |arena|::MAX_DECLS, cur_wt < |arena|::MAX_DECLS, dep < 4 terminates? {
+        let par: u64 = first_parent_of(prog, cur_wt, 1);
+        let hit: bool = par > 0 && has_anc(prog, prog.decls[sd].const_val, prog.decls[sd].alias_type_start, prog.decls[sd].alias_type_len, par);
+        transition {
+            hit && orig_wt < |arena|::MAX_DECLS -> check_ref_wildcards(src, prog, sd, orig_wt),
+            par > 0 -> walk_ref(src, prog, sd, orig_wt, par, dep + 1),
+            _ -> false
+        }
+    }
+    machine check_ref_wildcards(src: @[u8], prog: @|pops|::ProgramArena, sd: u64, wt: u64) -> bool
+    requires sd < |arena|::MAX_DECLS, wt < |arena|::MAX_DECLS terminates? {
+        let td: |ptab|::Decl = prog.decls[wt];
+        walk_wc_ops(src, prog, sd, td.first_member, td.member_count, 0)
+        machine walk_wc_ops(src: @[u8], prog: @|pops|::ProgramArena, sd: u64, fo: u64, oc: u64, k: u64) -> bool
+        requires sd < |arena|::MAX_DECLS terminates? {
+            transition k < oc && fo <= |arena|::MAX_TRAIT_OPS && k < |arena|::MAX_TRAIT_OPS && fo + k < |arena|::MAX_TRAIT_OPS {
+                true -> step_wco(src, prog, sd, fo, oc, k, fo + k),
+                _ -> true
+            }
+        }
+        machine step_wco(src: @[u8], prog: @|pops|::ProgramArena, sd: u64, fo: u64, oc: u64, k: u64, slot: u64) -> bool
+        requires sd < |arena|::MAX_DECLS, k < |arena|::MAX_TRAIT_OPS, slot < |arena|::MAX_TRAIT_OPS terminates? {
+            let sig_did: u64 = prog.trait_ops[slot].sig_decl;
+            let is_wc: bool = sig_did > 0 && sig_did < |arena|::MAX_DECLS
+                && prog.decls[sig_did].name_len == 1 && prog.decls[sig_did].name_start < src.length
+                && src[prog.decls[sig_did].name_start] == 42;
+            let ok: bool = !is_wc || check_sd_rows(prog, sd, sig_did, 1);
+            transition ok {
+                true -> walk_wc_ops(src, prog, sd, fo, oc, k + 1),
+                _ -> false
+            }
+        }
+        machine check_sd_rows(prog: @|pops|::ProgramArena, sd: u64, sig_did: u64, r_i: u64) -> bool
+        requires sig_did < |arena|::MAX_DECLS terminates? {
+            transition r_i <= prog.sat_row_count && r_i < |arena|::MAX_SAT_ROWS {
+                true -> step_sr(prog, sd, sig_did, r_i),
+                _ -> true
+            }
+        }
+        machine step_sr(prog: @|pops|::ProgramArena, sd: u64, sig_did: u64, r_i: u64) -> bool
+        requires sig_did < |arena|::MAX_DECLS, r_i < |arena|::MAX_SAT_ROWS terminates? {
+            let r: |ptab|::SatisfiesRow = prog.sat_rows[r_i];
+            let ok: bool = match r.sat_decl == sd && r.impl_decl > 0 && r.impl_decl < |arena|::MAX_DECLS {
+                true -> ((prog.effects.decl_op_flags[sig_did] & |arena|::EFF_HAS_REACHES) == 0)
+                    || ((prog.effects.decl_reaches[r.impl_decl] & (~prog.effects.decl_reaches[sig_did])) == 0),
+                _ -> true
+            };
+            transition ok {
+                true -> check_sd_rows(prog, sd, sig_did, r_i + 1),
+                _ -> false
             }
         }
     }
