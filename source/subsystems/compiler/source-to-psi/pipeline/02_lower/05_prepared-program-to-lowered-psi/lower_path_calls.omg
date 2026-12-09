@@ -110,6 +110,97 @@ machine lower_console_write_call(
     }
 }
 
+machine lower_console_write_byte_call(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    arg_i: u64,
+    pos: u64,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult terminates? {
+    let ok_ty: bool = expected_ty == |fir|::TY_NONE || expected_ty == |fir|::TY_UNIT;
+    let b: |lcor|::ExprResult = |lcal|::lower_acyclic_val_expr(src, prog, ts, arg_i, base, |fir|::TY_I32, ir);
+    let vid: u64 = match ok_ty && b.val_id > 0 && b.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, b.next_tok) == |lex|::TOK_RPAREN {
+        true -> |lcor|::emit_val_inst_local(|fir|::OP_IO_CALL, |fir|::TY_UNIT, b.val_id, 0, |fir|::IO_CONSOLE_WRITE, pos, ir),
+        _ -> 0
+    };
+    transition vid > 0 {
+        true -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_UNIT, next_tok: b.next_tok + 1 },
+        _ -> |lcor|::err_expr_d(ir, 151, pos)
+    }
+}
+
+machine classify_path_call_kind(src: @[u8], base_s: u64, base_l: u64, op_s: u64, op_l: u64) -> u8 terminates? {
+    // 1=ProcessExit, 2=Con::write, 3=Con::write_line, 4=Err::write, 5=Err::write_line,
+    // 6=Con::write_byte, 7=Con::read_line, 8=Squash::new, 9=Squash::elim,
+    // 10=Simd, 11=F32, 12=F64, 13=sys_bnd, 14=ActivationClaim, 0=normal.
+    transition {
+        |lcor|::span_eq(src, base_s, base_l, "Console") -> cls_con(src, op_s, op_l),
+        |lcor|::span_eq(src, base_s, base_l, "ErrorConsole") -> cls_err(src, op_s, op_l),
+        |lcor|::span_eq(src, base_s, base_l, "ProcessExit") && |lcor|::span_eq(src, op_s, op_l, "exit_process") -> 1,
+        |lcor|::span_eq(src, base_s, base_l, "Squash") -> cls_sq(src, op_s, op_l),
+        |lcor|::span_eq(src, base_s, base_l, "Simd") -> 10,
+        |lcor|::span_eq(src, base_s, base_l, "F32") -> 11,
+        |lcor|::span_eq(src, base_s, base_l, "F64") -> 12,
+        |lcor|::span_eq(src, base_s, base_l, "ActivationClaim") -> 14,
+        is_sys_bnd_name(src, base_s, base_l) -> 13,
+        _ -> 0
+    }
+    machine cls_con(src: @[u8], op_s: u64, op_l: u64) -> u8 terminates? {
+        transition {
+            |lcor|::span_eq(src, op_s, op_l, "write") -> 2,
+            |lcor|::span_eq(src, op_s, op_l, "write_line") -> 3,
+            |lcor|::span_eq(src, op_s, op_l, "write_byte") -> 6,
+            |lcor|::span_eq(src, op_s, op_l, "read_line") -> 7,
+            _ -> 0
+        }
+    }
+    machine cls_err(src: @[u8], op_s: u64, op_l: u64) -> u8 terminates? {
+        transition {
+            |lcor|::span_eq(src, op_s, op_l, "write") -> 4,
+            |lcor|::span_eq(src, op_s, op_l, "write_line") -> 5,
+            _ -> 0
+        }
+    }
+    machine cls_sq(src: @[u8], op_s: u64, op_l: u64) -> u8 terminates? {
+        transition {
+            |lcor|::span_eq(src, op_s, op_l, "new") -> 8,
+            |lcor|::span_eq(src, op_s, op_l, "elim") -> 9,
+            _ -> 0
+        }
+    }
+    machine is_sys_bnd_name(src: @[u8], base_s: u64, base_l: u64) -> bool terminates? {
+        transition {
+            |lcor|::span_eq(src, base_s, base_l, "Filesystem") -> true,
+            |lcor|::span_eq(src, base_s, base_l, "CommandLine") -> true,
+            |lcor|::span_eq(src, base_s, base_l, "Clock") -> true,
+            |lcor|::span_eq(src, base_s, base_l, "TimeHost") -> true,
+            |lcor|::span_eq(src, base_s, base_l, "ThreadHost") -> true,
+            |lcor|::span_eq(src, base_s, base_l, "TaskThreadHost") -> true,
+            |lcor|::span_eq(src, base_s, base_l, "AtomicWaitWake") -> true,
+            |lcor|::span_eq(src, base_s, base_l, "CpuTopologyHost") -> true,
+            _ -> false
+        }
+    }
+}
+
+machine sys_bnd_has_impl(src: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, base_s: u64, base_l: u64, slot_arg_hash: u64) -> bool terminates? {
+    let bnd_did: u64 = match prov.count > 0 {
+        true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, base_s, base_l),
+        _ -> 0
+    };
+    transition bnd_did > 0 && bnd_did < |arena|::MAX_DECLS {
+        true -> chk_pl(prov, bnd_did, slot_arg_hash),
+        _ -> false
+    }
+    machine chk_pl(prov: @|ptab|::ProviderTable, bnd_did: u64, slot_arg_hash: u64) -> bool terminates? {
+        let pl: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, bnd_did, slot_arg_hash);
+        pl.found && !pl.ambiguous && (pl.prov_kind == |arena|::PROV_CHECKED || (pl.prov_kind == |arena|::PROV_NATIVE && pl.prov_decl > 5))
+    }
+}
+
 public machine lower_path_call(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -127,72 +218,36 @@ public machine lower_path_call(
     expected_ty: u16,
     ir: @mutable |fir|::FlatIR
 ) -> |lcor|::ExprResult terminates? {
-    let s_pe: [u8; 11] = "ProcessExit";
-    let s_ep: [u8; 12] = "exit_process";
-    let s_con: [u8; 7] = "Console";
-    let s_econ: [u8; 12] = "ErrorConsole";
-    let s_wr: [u8; 5] = "write";
-    let s_wrl: [u8; 10] = "write_line";
-    let s_rdl: [u8; 9] = "read_line";
-    let s_sq: [u8; 6] = "Squash";
-    let s_new: [u8; 3] = "new";
-    let s_elim: [u8; 4] = "elim";
-    let s_simd: [u8; 4] = "Simd";
-    let s_f32: [u8; 3] = "F32";
-    let s_f64: [u8; 3] = "F64";
-    let is_pe: bool = |lcor|::span_eq(src, base_s, base_l, @s_pe[..]) && |lcor|::span_eq(src, op_s, op_l, @s_ep[..]);
-    let is_error: bool = |lcor|::span_eq(src, base_s, base_l, @s_econ[..]);
-    let is_con_w: bool = (|lcor|::span_eq(src, base_s, base_l, @s_con[..]) || is_error) && (|lcor|::span_eq(src, op_s, op_l, @s_wr[..]) || |lcor|::span_eq(src, op_s, op_l, @s_wrl[..]));
-    let is_con_r: bool = |lcor|::span_eq(src, base_s, base_l, @s_con[..]) && |lcor|::span_eq(src, op_s, op_l, @s_rdl[..]);
-    let is_sq_new: bool = |lcor|::span_eq(src, base_s, base_l, @s_sq[..]) && |lcor|::span_eq(src, op_s, op_l, @s_new[..]);
-    let is_sq_elim: bool = |lcor|::span_eq(src, base_s, base_l, @s_sq[..]) && |lcor|::span_eq(src, op_s, op_l, @s_elim[..]);
-    let is_simd: bool = |lcor|::span_eq(src, base_s, base_l, @s_simd[..]);
-    let is_f32: bool = |lcor|::span_eq(src, base_s, base_l, @s_f32[..]);
-    let is_f64: bool = |lcor|::span_eq(src, base_s, base_l, @s_f64[..]);
-    let is_sys_bnd: bool = |lcor|::span_eq(src, base_s, base_l, "Filesystem")
-        || |lcor|::span_eq(src, base_s, base_l, "CommandLine")
-        || |lcor|::span_eq(src, base_s, base_l, "Clock")
-        || |lcor|::span_eq(src, base_s, base_l, "TimeHost")
-        || |lcor|::span_eq(src, base_s, base_l, "ThreadHost")
-        || |lcor|::span_eq(src, base_s, base_l, "TaskThreadHost")
-        || |lcor|::span_eq(src, base_s, base_l, "AtomicWaitWake")
-        || |lcor|::span_eq(src, base_s, base_l, "CpuTopologyHost");
-    let has_bound_impl: bool = match is_sys_bnd && prov.count > 0 {
-        true -> {
-            let bnd_did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, base_s, base_l);
-            match bnd_did > 0 && bnd_did < |arena|::MAX_DECLS {
-                true -> {
-                    let pl: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, bnd_did, slot_arg_hash);
-                    pl.found && !pl.ambiguous && (
-                        pl.prov_kind == |arena|::PROV_CHECKED
-                        || (pl.prov_kind == |arena|::PROV_NATIVE && pl.prov_decl > 5)
-                    )
-                },
-                _ -> false
-            }
-        },
-        _ -> false
-    };
-    let con_bnd_did: u64 = match is_con_w || is_con_r {
+    let pk: u8 = classify_path_call_kind(src, base_s, base_l, op_s, op_l);
+    let is_con: bool = pk >= 2 && pk <= 7;
+    let con_bnd_did: u64 = match is_con {
         true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, base_s, base_l),
         _ -> 0
     };
-    let use_user_con: bool = (is_con_w || is_con_r) && is_user_console_call(src, prog, prov, ts, con_bnd_did, op_s, op_l, arg_i, slot_arg_hash);
-    let is_act_claim: bool = |lcor|::span_eq(src, base_s, base_l, "ActivationClaim");
-    let akind: u8 = |lcor|::match_atomic_kind(src, base_s, base_l);
-    transition {
-        is_pe -> lower_process_exit_call(src, prog, mono, prov, ts, arg_i, pos, base, ir),
-        is_con_w && !use_user_con -> lower_console_write_call(src, prog, mono, prov, ts, arg_i, |lcor|::span_eq(src, op_s, op_l, @s_wrl[..]), is_error, pos, base, expected_ty, ir),
-        is_con_r && !use_user_con -> lower_console_read_call(prog, ts, arg_i, pos, expected_ty, ir),
-        is_sys_bnd && !has_bound_impl -> lower_sys_bnd_call(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, pos, base, expected_ty, ir),
-        is_sq_new -> lower_squash_op(src, ts, arg_i, |fir|::OP_SQUASH_INTRO, |fir|::TY_SQUASH, pos, base, ir),
-        is_sq_elim -> lower_squash_op(src, ts, arg_i, |fir|::OP_SQUASH_ELIM, match expected_ty != |fir|::TY_NONE { true -> expected_ty, _ -> |fir|::TY_U64 }, pos, base, ir),
-        is_simd -> |llfp|::lower_simd_path_call(src, prog, ts, op_s, op_l, arg_i, pos, base, expected_ty, ir),
-        is_f32 -> lower_float_op_call(src, prog, ts, |fir|::TY_F32, op_s, op_l, arg_i, pos, base, expected_ty, ir),
-        is_f64 -> lower_float_op_call(src, prog, ts, |fir|::TY_F64, op_s, op_l, arg_i, pos, base, expected_ty, ir),
-        is_act_claim -> lower_act_claim_call(src, prog, mono, prov, ts, op_s, op_l, arg_i, pos, base, expected_ty, ir),
-        akind > 0 -> |llfp|::lower_atomic_path_call(src, ts, akind, arg_i, pos, base, expected_ty, ir),
-        _ -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir)
+    let use_user_con: bool = is_con && is_user_console_call(src, prog, prov, ts, con_bnd_did, op_s, op_l, arg_i, slot_arg_hash);
+    let akind: u8 = match pk == 0 { true -> |lcor|::match_atomic_kind(src, base_s, base_l), _ -> 0 };
+    transition pk {
+        1 -> lower_process_exit_call(src, prog, mono, prov, ts, arg_i, pos, base, ir),
+        2 -> match use_user_con { true -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir), _ -> lower_console_write_call(src, prog, mono, prov, ts, arg_i, false, false, pos, base, expected_ty, ir) },
+        3 -> match use_user_con { true -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir), _ -> lower_console_write_call(src, prog, mono, prov, ts, arg_i, true, false, pos, base, expected_ty, ir) },
+        4 -> match use_user_con { true -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir), _ -> lower_console_write_call(src, prog, mono, prov, ts, arg_i, false, true, pos, base, expected_ty, ir) },
+        5 -> match use_user_con { true -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir), _ -> lower_console_write_call(src, prog, mono, prov, ts, arg_i, true, true, pos, base, expected_ty, ir) },
+        6 -> match use_user_con { true -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir), _ -> lower_console_write_byte_call(src, prog, ts, arg_i, pos, base, expected_ty, ir) },
+        7 -> match use_user_con { true -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir), _ -> lower_console_read_call(prog, ts, arg_i, pos, expected_ty, ir) },
+        8 -> lower_squash_op(src, ts, arg_i, |fir|::OP_SQUASH_INTRO, |fir|::TY_SQUASH, pos, base, ir),
+        9 -> lower_squash_op(src, ts, arg_i, |fir|::OP_SQUASH_ELIM, match expected_ty != |fir|::TY_NONE { true -> expected_ty, _ -> |fir|::TY_U64 }, pos, base, ir),
+        10 -> |llfp|::lower_simd_path_call(src, prog, ts, op_s, op_l, arg_i, pos, base, expected_ty, ir),
+        11 -> lower_float_op_call(src, prog, ts, |fir|::TY_F32, op_s, op_l, arg_i, pos, base, expected_ty, ir),
+        12 -> lower_float_op_call(src, prog, ts, |fir|::TY_F64, op_s, op_l, arg_i, pos, base, expected_ty, ir),
+        13 -> match sys_bnd_has_impl(src, prog, prov, base_s, base_l, slot_arg_hash) {
+            true -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir),
+            _ -> lower_sys_bnd_call(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, pos, base, expected_ty, ir)
+        },
+        14 -> lower_act_claim_call(src, prog, mono, prov, ts, op_s, op_l, arg_i, pos, base, expected_ty, ir),
+        _ -> match akind > 0 {
+            true -> |llfp|::lower_atomic_path_call(src, ts, akind, arg_i, pos, base, expected_ty, ir),
+            _ -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir)
+        }
     }
     machine is_user_console_call(
         src: @[u8], prog: @|pops|::ProgramArena, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream,

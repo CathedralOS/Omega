@@ -2328,6 +2328,63 @@ public machine scan_domain_cast_ops(
 }
 
 // Standalone `const NAME` or `GPARAM_CONST` lookup -> OP_CONST_INT.
+machine span_has_late_native_meta(src: @[u8], s: u64, l: u64) -> bool terminates? {
+    transition s < 1000000000 && l < 1000000000 && s + l <= src.length && l >= 11 {
+        true -> walk_ln(src, s, s + l),
+        _ -> false
+    }
+    machine walk_ln(src: @[u8], cur: u64, e: u64) -> bool
+    requires e <= src.length, e <= 2000000000 terminates? {
+        transition cur < 2000000000 && cur + 11 <= e {
+            true -> chk_ln(src, cur, e),
+            _ -> false
+        }
+    }
+    machine chk_ln(src: @[u8], cur: u64, e: u64) -> bool
+    requires cur < 2000000000, cur + 11 <= e, e <= src.length, e <= 2000000000 terminates? {
+        let hit_cl: bool = src[cur] == 99 && |lcor|::span_eq(src, cur, 11, "code_layout");
+        let hit_ma: bool = !hit_cl && cur + 15 <= e && src[cur] == 109 && |lcor|::span_eq(src, cur, 15, "machine_address");
+        transition hit_cl || hit_ma {
+            true -> true,
+            _ -> walk_ln(src, cur + 1, e)
+        }
+    }
+}
+
+machine const_uses_late_native_meta(src: @[u8], prog: @|pops|::ProgramArena, cid: u64) -> bool
+requires cid < |arena|::MAX_DECLS terminates? {
+    let d: |ptab|::Decl = prog.decls[cid];
+    transition d.alias_type_len > 0 && d.alias_type_start < 1000000000 && d.alias_type_len < 1000000000 && d.alias_type_start + d.alias_type_len <= src.length {
+        true -> chk_init(src, prog, d.file_id, d.alias_type_start, d.alias_type_len),
+        _ -> false
+    }
+    machine chk_init(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, s: u64, l: u64) -> bool
+    requires s < 1000000000, l < 1000000000, s + l <= src.length terminates? {
+        transition span_has_late_native_meta(src, s, l) {
+            true -> true,
+            _ -> chk_callee(src, prog, fid, s, s + l)
+        }
+    }
+    machine chk_callee(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, s: u64, e: u64) -> bool
+    requires s < 1000000000, e <= src.length, e <= 2000000000 terminates? {
+        let lp: u64 = find_lp_ln(src, s, e);
+        let nl: u64 = match lp > s && lp <= e { true -> lp - s, _ -> 0 };
+        let md1: u64 = match nl > 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_MACHINE, false, s, nl), _ -> 0 };
+        let mdid: u64 = match md1 > 0 { true -> md1, _ -> match nl > 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, s, nl), _ -> 0 } };
+        transition mdid > 0 && mdid < |arena|::MAX_DECLS {
+            true -> span_has_late_native_meta(src, prog.decls[mdid].body_start, prog.decls[mdid].body_len),
+            _ -> false
+        }
+    }
+    machine find_lp_ln(src: @[u8], cur: u64, e: u64) -> u64
+    requires e <= src.length, e <= 2000000000 terminates? {
+        transition cur < e && cur < 2000000000 {
+            true -> match src[cur] == 40 { true -> cur, _ -> find_lp_ln(src, cur + 1, e) },
+            _ -> e
+        }
+    }
+}
+
 public machine lower_const_ref(src: @[u8], prog: @|pops|::ProgramArena, mono: @|mcor|::MonoTable, i: u64, pos: u64, len: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
     let cur_s: |mcor|::TypeSubst = mono.cur_subst;
     let gidx: u64 = |mono|::find_non_lt_gparam(src, prog, cur_s.template_decl, |arena|::GPARAM_CONST, pos, len);
@@ -2378,9 +2435,15 @@ public machine lower_const_ref(src: @[u8], prog: @|pops|::ProgramArena, mono: @|
             _ -> |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len)
         };
         let cur_ic: u64 = ir.inst_count;
-        transition cty != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || cty == expected_ty) && cur_ic < 1023 {
-            true -> write_c(next_i, pos, cur_ic + 1, d.const_val, cty, ir),
+        transition {
+            const_uses_late_native_meta(src, prog, cid) -> fail_non_herm(ir, pos),
+            cty != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || cty == expected_ty) && cur_ic < 1023
+                -> write_c(next_i, pos, cur_ic + 1, d.const_val, cty, ir),
             _ -> |lcor|::err_expr_d(ir, 164, pos)
+        }
+        machine fail_non_herm(ir: @mutable |fir|::FlatIR, pos: u64) -> |lcor|::ExprResult terminates? {
+            _ = |fir|::fail_ir_kind(ir, |arena|::CHK_CONST_NON_HERMETIC, pos);
+            |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
         }
     }
     machine write_c(next_i: u64, pos: u64, next_inst_id: u64, cv: u64, ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
