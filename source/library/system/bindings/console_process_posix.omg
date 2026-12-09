@@ -1,0 +1,84 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use console_process.omg as cp;
+use families/posix/console_process_adapter.omg as posix_cp_adapter;
+use families/posix/console_process_host.omg as posix_cp_host;
+use targets/linux_arm64/posix_console_process.omg as linux_arm64_posix_cp;
+use targets/linux_arm64/posix_console_process_native.omg as linux_arm64_posix_cp_impl;
+use targets/linux_x86_64/posix_console_process.omg as linux_x86_64_posix_cp;
+use targets/linux_x86_64/posix_console_process_native.omg as linux_x86_64_posix_cp_impl;
+
+// Select Linux console-process providers and bind kernel syscalls + libc `memmove`.
+machine configure_posix_console_process(builder: @mutable BuildPlan) {
+    Build::select_provider::<|cp|::ConsoleProcessService, |posix_cp_adapter|::ConsoleProcessPosixProvider>(builder, linux_x86_64);
+    Build::select_provider::<|cp|::ConsoleProcessService, |posix_cp_adapter|::ConsoleProcessPosixProvider>(builder, linux_arm64);
+    Build::select_provider::<|posix_cp_host|::PosixConsoleProcessHost, |linux_x86_64_posix_cp|::LinuxX8664PosixConsoleProcess>(builder, linux_x86_64);
+    Build::select_provider::<|posix_cp_host|::PosixConsoleProcessHost, |linux_arm64_posix_cp|::LinuxArm64PosixConsoleProcess>(builder, linux_arm64);
+
+    // Linux x86-64 child-process syscalls.
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::read>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 0 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::write>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 1 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::close>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 3 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::clone_fork>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 56 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::execve>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 59 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::wait4>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 61 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::kill>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 62 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::fcntl>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 72 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::chdir>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 80 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::setpgid>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 109 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::exit_group>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 231 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::openat>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 257 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::dup3>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 292 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86::pipe2>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 293 });
+    Build::bind_native::<|linux_x86_64_posix_cp_impl|::PosixConsoleProcessLinuxX86Libc::slab_addr>(builder, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "memmove", version: "GLIBC_2.2.5"
+        } });
+
+    // Linux arm64 child-process syscalls.
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::dup3>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 24 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::fcntl>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 25 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::chdir>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 49 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::openat>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 56 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::close>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 57 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::pipe2>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 59 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::read>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 63 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::write>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 64 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::exit_group>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 94 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::kill>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 129 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::setpgid>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 154 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::clone_fork>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 220 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::execve>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 221 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64::wait4>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 260 });
+    Build::bind_native::<|linux_arm64_posix_cp_impl|::PosixConsoleProcessLinuxArm64Libc::slab_addr>(builder, linux_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "memmove", version: "GLIBC_2.17"
+        } });
+}

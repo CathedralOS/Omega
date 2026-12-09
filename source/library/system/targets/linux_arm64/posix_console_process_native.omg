@@ -1,0 +1,47 @@
+use calling.omg as abi;
+use targets/linux_arm64/calling.omg as arm64_abi;
+use families/linux/posix_console_process_native.omg as linux_cp;
+use families/posix/byte_view_calling.omg as byte_views;
+use {omega}/language/core/process/program_launch.omg as authority;
+
+// Linux arm64 child-process raw syscall boundary traits plus libc `memmove`
+// (called with length 0 to obtain the stack-local argv/envp slab address).
+
+boundary trait PosixConsoleProcessLinuxArm64: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine pipe2(fds: @mutable [i32; 2], flags: i32) -> i32 reaches none;
+    machine clone_fork(flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> i32 reaches |authority|::ProgramLaunch;
+    machine setpgid(pid: i32, pgid: i32) -> i32 reaches none;
+    machine chdir(path: @[u8; 4096]) -> i32 reaches |authority|::ProgramLaunch;
+    machine openat(dirfd: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32 reaches |authority|::ProgramLaunch;
+    machine dup3(oldfd: i32, newfd: i32, flags: i32) -> i32 reaches none;
+    machine fcntl(fd: i32, cmd: i32, arg: i32) -> i32 reaches none;
+    machine execve(path: @[u8; 4096], argv: @[u64; 129], envp: @[u64; 65]) -> i32 reaches |authority|::ProgramLaunch;
+    machine wait4(pid: i32, wstatus: @mutable i32, options: i32, rusage: u64) -> i32 reaches none;
+    machine kill(pid: i32, sig: i32) -> i32 reaches none;
+    machine read(fd: i32, buffer: @mutable [u8]) -> i64 reaches none;
+    machine write(fd: i32, bytes: @[u8]) -> i64 reaches none;
+    machine close(fd: i32) -> i32 reaches none;
+    machine exit_group(status: i32) -> i32 reaches none;
+}
+
+boundary trait PosixConsoleProcessLinuxArm64Libc: |abi|::Calling<|arm64_abi|::LinuxArm64CCalling> {
+    machine slab_addr(dst: @mutable [u8; 32768], src: @[u8; 1], zero_len: u64) -> u64 reaches none;
+}
+
+public LinuxArm64PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsoleProcessIo {
+    machine pipe2(fds: @mutable [i32; 2], flags: i32) -> i32 reaches none { PosixConsoleProcessLinuxArm64::pipe2(fds, flags) }
+    machine clone_fork(flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> i32 reaches |authority|::ProgramLaunch { PosixConsoleProcessLinuxArm64::clone_fork(flags, stack, ptid, ctid, tls) }
+    machine setpgid(pid: i32, pgid: i32) -> i32 reaches none { PosixConsoleProcessLinuxArm64::setpgid(pid, pgid) }
+    machine chdir(path: @[u8; 4096]) -> i32 reaches |authority|::ProgramLaunch { PosixConsoleProcessLinuxArm64::chdir(path) }
+    machine openat(dirfd: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32 reaches |authority|::ProgramLaunch { PosixConsoleProcessLinuxArm64::openat(dirfd, path, flags, mode) }
+    machine dup3(oldfd: i32, newfd: i32, flags: i32) -> i32 reaches none { PosixConsoleProcessLinuxArm64::dup3(oldfd, newfd, flags) }
+    machine fcntl(fd: i32, cmd: i32, arg: i32) -> i32 reaches none { PosixConsoleProcessLinuxArm64::fcntl(fd, cmd, arg) }
+    machine execve(path: @[u8; 4096], argv: @[u64; 129], envp: @[u64; 65]) -> i32 reaches |authority|::ProgramLaunch { PosixConsoleProcessLinuxArm64::execve(path, argv, envp) }
+    machine wait4(pid: i32, wstatus: @mutable i32, options: i32, rusage: u64) -> i32 reaches none { PosixConsoleProcessLinuxArm64::wait4(pid, wstatus, options, rusage) }
+    machine kill(pid: i32, sig: i32) -> i32 reaches none { PosixConsoleProcessLinuxArm64::kill(pid, sig) }
+    machine read(fd: i32, buffer: @mutable [u8]) -> i64 reaches none { PosixConsoleProcessLinuxArm64::read(fd, buffer) }
+    machine write(fd: i32, bytes: @[u8]) -> i64 reaches none { PosixConsoleProcessLinuxArm64::write(fd, bytes) }
+    machine close(fd: i32) -> i32 reaches none { PosixConsoleProcessLinuxArm64::close(fd) }
+    machine exit_group(status: i32) -> i32 reaches none { PosixConsoleProcessLinuxArm64::exit_group(status) }
+    machine slab_addr(dst: @mutable [u8; 32768], src: @[u8; 1], zero_len: u64) -> u64 reaches none { PosixConsoleProcessLinuxArm64Libc::slab_addr(dst, src, zero_len) }
+}

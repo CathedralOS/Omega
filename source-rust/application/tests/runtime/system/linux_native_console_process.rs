@@ -1,0 +1,404 @@
+//! Exercise native Linux `ConsoleProcessService` (linear `ChildProcess` + opt-in
+//! `stdin`/`stdout`/`stderr` pipes, `try_wait`, `wait`, `terminate`, cwd/env, and
+//! reach-ceiling enforcement).
+#![cfg(target_os = "linux")]
+
+#[path = "../../support/project.rs"]
+mod project;
+
+use std::process::Command;
+
+const CP_BUILD: &str = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "linux_cp_test" };
+    let allowed: [BoundaryServiceReference; 3] = [
+        Build::service::<|proc_auth|::StandardOutput>(builder),
+        Build::service::<|proc_exit|::ProcessExit>(builder),
+        Build::service::<|launch_auth|::ProgramLaunch>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+}
+"#;
+
+const CP_MAIN: &str = r#"use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console.omg as console;
+use {system}/console_process.omg as cp;
+
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool
+reaches none {
+    transition a.length == b.length {
+        true -> walk(a, b, a.length),
+        false -> false
+    }
+    machine walk(a: @[u8], b: @[u8], rem: u64) -> bool
+    requires a.length == b.length && rem <= a.length
+    terminates by rem {
+        transition rem > 0 {
+            true -> match a[rem - 1] == b[rem - 1] {
+                true -> walk(a, b, rem - 1),
+                false -> false
+            },
+            false -> true
+        }
+    }
+}
+
+machine read_all_pipe(pipe: @|cp|::PipeReader, dst: @mutable [u8]) -> u64
+blocks?
+reaches none
+terminates? {
+    blocks? walk(pipe, dst, 0)
+    machine walk(pipe: @|cp|::PipeReader, dst: @mutable [u8], pos: u64) -> u64
+    requires pos <= dst.length
+    blocks?
+    reaches none
+    terminates? {
+        transition pos < dst.length {
+            true -> blocks? step(pipe, dst, pos),
+            false -> pos
+        }
+    }
+    machine step(pipe: @|cp|::PipeReader, dst: @mutable [u8], pos: u64) -> u64
+    requires pos < dst.length
+    blocks?
+    reaches none
+    terminates? {
+        let cap: u64 = dst.length;
+        let rr: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::read_pipe(
+            pipe,
+            @mutable dst[pos..cap],
+            cap - pos
+        );
+        transition rr {
+            |cp|::PipeTransferOutcome::Ok { count } -> blocks? adv(pipe, dst, pos, count),
+            |cp|::PipeTransferOutcome::Error { .. } -> pos
+        }
+    }
+    machine adv(pipe: @|cp|::PipeReader, dst: @mutable [u8], pos: u64, count: u64) -> u64
+    requires pos < dst.length
+    blocks?
+    reaches none
+    terminates? {
+        transition count > 0 && count <= dst.length - pos {
+            true -> blocks? walk(pipe, dst, pos + count),
+            false -> pos
+        }
+    }
+}
+
+// 1. Piped stdin + stdout interactive echo through /bin/cat.
+machine test_cat_pipe() -> bool
+blocks?
+reaches |launch_auth|::ProgramLaunch
+terminates? {
+    let args: [@[u8]; 0] = [];
+    let env: [@[u8]; 0] = [];
+    let cfg: |cp|::StdioConfig = |cp|::StdioConfig {
+        stdin: |cp|::StreamMode::Pipe,
+        stdout: |cp|::StreamMode::Pipe,
+        stderr: |cp|::StreamMode::Null,
+    };
+    let s: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn("/bin/cat", @args[..], "", @env[..], cfg);
+    transition s {
+        |cp|::SpawnOutcome::Ok { child } -> blocks? run_cat(child),
+        |cp|::SpawnOutcome::Error { .. } -> false
+    }
+
+    machine run_cat(child: |cp|::SpawnedChild) -> bool
+    blocks?
+    reaches none
+    terminates? {
+        let wr: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::write_pipe(@child.stdin, "hello-pipe\n");
+        let ok_w: bool = match wr { |cp|::PipeTransferOutcome::Ok { count } -> count == 11, _ -> false };
+        _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+        mutable buf: [u8; 64];
+        let n: u64 = blocks? read_all_pipe(@child.stdout, @mutable buf[..]);
+        _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
+        _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
+        let w: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(child.process);
+        let ok_exit: bool = match w {
+            |cp|::WaitOutcome::Ok { status } -> match status {
+                |cp|::ExitStatus::Exited { code } -> code == 0,
+                _ -> false
+            },
+            _ -> false
+        };
+        let ok_bytes: bool = match n <= 64 {
+            true -> bytes_eq(@buf[0..n], "hello-pipe\n"),
+            false -> false
+        };
+        ok_w && ok_exit && ok_bytes
+    }
+}
+
+// 2. Explicit environment + working directory.
+machine test_env_and_cwd() -> bool
+blocks?
+reaches |launch_auth|::ProgramLaunch
+terminates? {
+    let args_env: [@[u8]; 1] = ["CATHEDRAL_TEST_VAR"];
+    let env_list: [@[u8]; 1] = ["CATHEDRAL_TEST_VAR=omega-42"];
+    let cfg: |cp|::StdioConfig = |cp|::StdioConfig {
+        stdin: |cp|::StreamMode::Null,
+        stdout: |cp|::StreamMode::Pipe,
+        stderr: |cp|::StreamMode::Null,
+    };
+    let s1: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn("/usr/bin/printenv", @args_env[..], "", @env_list[..], cfg);
+    let ok1: bool = match s1 {
+        |cp|::SpawnOutcome::Ok { child } -> blocks? check_stdout(child, "omega-42\n"),
+        |cp|::SpawnOutcome::Error { .. } -> false
+    };
+    let args_pwd: [@[u8]; 0] = [];
+    let empty_env: [@[u8]; 0] = [];
+    let s2: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn("/bin/pwd", @args_pwd[..], "/tmp", @empty_env[..], cfg);
+    let ok2: bool = match s2 {
+        |cp|::SpawnOutcome::Ok { child } -> blocks? check_stdout(child, "/tmp\n"),
+        |cp|::SpawnOutcome::Error { .. } -> false
+    };
+    ok1 && ok2
+
+    machine check_stdout(child: |cp|::SpawnedChild, expect: @[u8]) -> bool
+    blocks?
+    reaches none
+    terminates? {
+        _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+        mutable buf: [u8; 64];
+        let n: u64 = blocks? read_all_pipe(@child.stdout, @mutable buf[..]);
+        _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
+        _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
+        let w: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(child.process);
+        let ok_exit: bool = match w {
+            |cp|::WaitOutcome::Ok { status } -> match status {
+                |cp|::ExitStatus::Exited { code } -> code == 0,
+                _ -> false
+            },
+            _ -> false
+        };
+        let ok_out: bool = match n <= 64 {
+            true -> bytes_eq(@buf[0..n], expect),
+            false -> false
+        };
+        ok_exit && ok_out
+    }
+}
+
+// 3. Live `try_wait` returns Running (linear handle returned), then `terminate` kills process group.
+machine test_try_wait_and_terminate() -> bool
+blocks?
+reaches |launch_auth|::ProgramLaunch {
+    let args: [@[u8]; 1] = ["60"];
+    let env: [@[u8]; 0] = [];
+    let cfg: |cp|::StdioConfig = |cp|::StdioConfig {
+        stdin: |cp|::StreamMode::Null,
+        stdout: |cp|::StreamMode::Null,
+        stderr: |cp|::StreamMode::Null,
+    };
+    let s: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn("/bin/sleep", @args[..], "", @env[..], cfg);
+    transition s {
+        |cp|::SpawnOutcome::Ok { child } -> blocks? poll_and_kill(child),
+        |cp|::SpawnOutcome::Error { .. } -> false
+    }
+
+    machine poll_and_kill(spawned: |cp|::SpawnedChild) -> bool
+    blocks?
+    reaches none {
+        _ = |cp|::ConsoleProcessService::close_writer(spawned.stdin);
+        _ = |cp|::ConsoleProcessService::close_reader(spawned.stdout);
+        _ = |cp|::ConsoleProcessService::close_reader(spawned.stderr);
+        let polled: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(spawned.process);
+        transition polled {
+            |cp|::WaitPollOutcome::Running { child } -> blocks? do_kill(child),
+            |cp|::WaitPollOutcome::Exited { .. } -> false,
+            |cp|::WaitPollOutcome::Error { .. } -> false
+        }
+    }
+
+    machine do_kill(proc_h: |cp|::ChildProcess) -> bool
+    blocks?
+    reaches none {
+        let res: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::terminate(proc_h);
+        match res {
+            |cp|::WaitOutcome::Ok { status } -> match status {
+                |cp|::ExitStatus::Signaled { signal } -> signal == 9,
+                _ -> false
+            },
+            _ -> false
+        }
+    }
+}
+
+// 4. Negative twins: nonexistent executable -> NotFound; NUL in arg -> InvalidInput.
+machine test_negatives() -> bool
+blocks?
+reaches |launch_auth|::ProgramLaunch {
+    let args: [@[u8]; 0] = [];
+    let env: [@[u8]; 0] = [];
+    let cfg: |cp|::StdioConfig = |cp|::stdio_inherit();
+    let s1: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn("/no/such/binary/cathedral", @args[..], "", @env[..], cfg);
+    let ok1: bool = match s1 {
+        |cp|::SpawnOutcome::Error { kind } -> kind in |cp|::ProcessErrorKind::NotFound,
+        |cp|::SpawnOutcome::Ok { child } -> {
+            _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+            _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
+            _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
+            _ = blocks? |cp|::ConsoleProcessService::terminate(child.process);
+            false
+        }
+    };
+    let bad_arg: [u8; 3] = [97, 0, 98];
+    let bad_args: [@[u8]; 1] = [@bad_arg[..]];
+    let s2: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn("/bin/cat", @bad_args[..], "", @env[..], cfg);
+    let ok2: bool = match s2 {
+        |cp|::SpawnOutcome::Error { kind } -> kind in |cp|::ProcessErrorKind::InvalidInput,
+        |cp|::SpawnOutcome::Ok { child } -> {
+            _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+            _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
+            _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
+            _ = blocks? |cp|::ConsoleProcessService::terminate(child.process);
+            false
+        }
+    };
+    ok1 && ok2
+}
+
+public machine main()
+blocks?
+reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch
+terminates? {
+    let ok1: bool = blocks? test_cat_pipe();
+    let ok2: bool = blocks? test_env_and_cwd();
+    let ok3: bool = blocks? test_try_wait_and_terminate();
+    let ok4: bool = blocks? test_negatives();
+    transition ok1 && ok2 && ok3 && ok4 {
+        true -> {
+            |console|::Console::write_line("linux-console-process ok");
+            |proc_exit|::ProcessExit::exit_process(0);
+        },
+        false -> {
+            |console|::Console::write_line("linux-console-process FAIL");
+            |proc_exit|::ProcessExit::exit_process(1);
+        }
+    }
+}
+"#;
+
+#[test]
+fn linux_native_console_process_pipes_env_cwd_terminate_and_negatives() {
+    let dir = project::stage(
+        "linux-native-console-process",
+        &[("build.omg", CP_BUILD), ("main.omg", CP_MAIN)],
+    );
+    let dir = dir.path();
+    let built = project::omega(dir, &["--build-dir", "out", "build.omg"]);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.join("out/omega-program"))
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).trim(),
+        "linux-console-process ok"
+    );
+
+    // Cross-compile check for linux_arm64 as well.
+    let arm = project::omega(
+        dir,
+        &[
+            "--target",
+            "linux_arm64",
+            "--build-dir",
+            "out-arm64",
+            "build.omg",
+        ],
+    );
+    assert!(
+        arm.status.success(),
+        "linux_arm64 build failed: {}",
+        String::from_utf8_lossy(&arm.stderr)
+    );
+}
+
+#[test]
+fn linux_native_console_process_requires_program_launch_ceiling() {
+    let dir = project::stage(
+        "linux-native-console-process-reach",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "linux_cp_reach" };
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|proc_exit|::ProcessExit>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console_process.omg as cp;
+
+public machine main()
+blocks?
+reaches |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch {
+    let args: [@[u8]; 0] = [];
+    let env: [@[u8]; 0] = [];
+    let s: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn("/bin/true", @args[..], "", @env[..], |cp|::stdio_inherit());
+    match s {
+        |cp|::SpawnOutcome::Ok { child } -> {
+            _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+            _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
+            _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
+            _ = blocks? |cp|::ConsoleProcessService::wait(child.process);
+        },
+        |cp|::SpawnOutcome::Error { .. } -> {}
+    };
+    |proc_exit|::ProcessExit::exit_process(0);
+}
+"#,
+            ),
+        ],
+    );
+    let output = project::omega(
+        dir.path(),
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+    );
+    let reason = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "console_process spawn should fail when ProgramLaunch is absent from system ceiling"
+    );
+    assert!(
+        reason.contains("dependency `system` exceeds its reach ceiling")
+            && reason.contains("ProgramLaunch"),
+        "{reason}"
+    );
+}
