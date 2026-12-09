@@ -6327,3 +6327,1752 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
         );
     }
 }
+
+#[test]
+fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across_targets() {
+    use selected_instructions::{
+        SelectI64Condition, SelectedBlocks, SelectedInstructionProvenanceData,
+        SelectedLocalStorageSlot, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
+        SelectedMemoryAccessRole, SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{ObligationId, OperationId, PlaceId};
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let cmp_row = env.constraint(keys.compare_i64).unwrap();
+        let cmp_imm_row = env.constraint(keys.compare_i64_immediate).unwrap();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let br_row = env.constraint(keys.conditional_branch).unwrap();
+        let jmp_row = env.constraint(keys.jump).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let store64_key = keys.store64.unwrap();
+        let store64_row = env.constraint(store64_key).unwrap();
+        let load64_frame_key = keys.load64_frame.unwrap();
+        let load64_frame_row = env.constraint(load64_frame_key).unwrap();
+        let store32_frame_key = keys.store32_frame.unwrap();
+        let store32_frame_row = env.constraint(store32_frame_key).unwrap();
+        let load32_frame_key = keys.load32_frame.unwrap();
+        let load32_frame_row = env.constraint(load32_frame_key).unwrap();
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let slot_a = LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place: PlaceId::new(1).unwrap(),
+        };
+        let slot_b = LocalStorageSlotId::Structural {
+            operation: OperationId::new(2).unwrap(),
+            place: PlaceId::new(2).unwrap(),
+        };
+        let edge_t = EdgeId::new(1).unwrap();
+        let edge_e = EdgeId::new(2).unwrap();
+        let edge_j1 = EdgeId::new(3).unwrap();
+        let edge_j2 = EdgeId::new(4).unwrap();
+        let ret_edge = EdgeId::new(5).unwrap();
+
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: u64_ty,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &RegisterInstructionConstraint,
+                       ops: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: ops
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| op_from(row, i, v))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let mk_store = |id: u32,
+                        kind: SelectedInstructionKind,
+                        key: register_model::RegisterConstraintKey,
+                        row: &RegisterInstructionConstraint,
+                        val: VirtualRegisterId,
+                        scratch: VirtualRegisterId| {
+            let ops: Vec<VirtualRegisterId> = if row.operands.len() == 2 {
+                vec![val, scratch]
+            } else {
+                vec![val]
+            };
+            mk_inst(id, kind, key, row, &ops)
+        };
+        let mk_succ = |edge: EdgeId, block: u32, src: u64| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(edge),
+            block: SelectedBlockId(block),
+            source_target: BlockId::new(src).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+        let mk_mem = |inst_id: u32, slot: LocalStorageSlotId, write: bool, byte_count: u32| {
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(inst_id),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+                place: PlaceId::new(1).unwrap(),
+                byte_offset: 0,
+                byte_count,
+                role: if write {
+                    SelectedMemoryAccessRole::WriteLocal { slot }
+                } else {
+                    SelectedMemoryAccessRole::ReadLocal { slot }
+                },
+            }
+        };
+
+        let run_if_convert_and_cleanup = |func: &mut SelectedFunction| -> bool {
+            let changed = super::if_convert::if_convert_diamonds(func, &env, &keys, gpr_class);
+            if changed {
+                super::prune_dead_metadata(func);
+                crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(func);
+                crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(func);
+                let slot_sizes: HashMap<LocalStorageSlotId, usize> = func
+                    .local_storage_slots
+                    .iter()
+                    .map(|s| (s.id, s.byte_size as usize))
+                    .collect();
+                let multi_def = super::collect_multi_def_vregs(func);
+                let sa = super::analyze_non_escaping_slots(func, &slot_sizes, &multi_def);
+                super::dce_and_copy_prop(
+                    func,
+                    &slot_sizes,
+                    &sa.non_escaping_slots,
+                    &sa.structural_edge_read_slots,
+                    &multi_def,
+                    &HashSet::new(),
+                );
+                super::reconcile_memory_accesses(func, &HashMap::new(), &HashSet::new());
+                super::prune_dead_metadata(func);
+            }
+            changed
+        };
+
+        // 1. Positive (cset): `0`/`1` local-slot Store64 diamond collapses to
+        //    `MaterializeBooleanI64LessThan` with 0 branches, 0 Store64, 0 Load64Frame.
+        let mut cset_vregs = vec![
+            mk_vreg(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            mk_vreg(
+                1,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 1,
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+            mk_vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+            mk_vreg(
+                3,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(4),
+                    source_value: ValueId::new(4).unwrap(),
+                },
+            ),
+            mk_vreg(
+                4,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(6),
+                    source_value: ValueId::new(5).unwrap(),
+                },
+            ),
+        ];
+        if store64_row.operands.len() == 2 {
+            cset_vregs.push(mk_vreg(
+                5,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(3),
+                    operand: 1,
+                },
+            ));
+            cset_vregs.push(mk_vreg(
+                6,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(5),
+                    operand: 1,
+                },
+            ));
+        }
+        let mut cset_fn = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: vec![SelectedLocalStorageSlot {
+                    id: slot_a,
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                boundary_settlements: Vec::new(),
+                memory_accesses: vec![
+                    mk_mem(3, slot_a, true, 8),
+                    mk_mem(5, slot_a, true, 8),
+                    mk_mem(6, slot_a, false, 8),
+                ],
+                virtual_registers: cset_vregs,
+                structural_block_parameters: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![mk_inst(
+                        0,
+                        SelectedInstructionKind::CompareI64,
+                        keys.compare_i64,
+                        cmp_row,
+                        &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchI64LessThan {
+                        instruction: mk_inst(
+                            1,
+                            SelectedInstructionKind::ConditionalBranchI64LessThan,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_less: mk_succ(edge_t, 1, 2),
+                        when_not_less: mk_succ(edge_e, 2, 3),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: vec![
+                        mk_inst(
+                            2,
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(1),
+                            },
+                            keys.materialize_i64,
+                            mat_row,
+                            &[VirtualRegisterId(2)],
+                        ),
+                        mk_store(
+                            3,
+                            SelectedInstructionKind::Store64 {
+                                slot: FrameStorageSlotId::Local(slot_a),
+                                byte_offset: 0,
+                            },
+                            store64_key,
+                            store64_row,
+                            VirtualRegisterId(2),
+                            VirtualRegisterId(5),
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            10,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            jmp_row,
+                            &[],
+                        ),
+                        successor: mk_succ(edge_j1, 3, 4),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![
+                        mk_inst(
+                            4,
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(0),
+                            },
+                            keys.materialize_i64,
+                            mat_row,
+                            &[VirtualRegisterId(3)],
+                        ),
+                        mk_store(
+                            5,
+                            SelectedInstructionKind::Store64 {
+                                slot: FrameStorageSlotId::Local(slot_a),
+                                byte_offset: 0,
+                            },
+                            store64_key,
+                            store64_row,
+                            VirtualRegisterId(3),
+                            VirtualRegisterId(6),
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            11,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            jmp_row,
+                            &[],
+                        ),
+                        successor: mk_succ(edge_j2, 3, 4),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: vec![mk_inst(
+                        6,
+                        SelectedInstructionKind::Load64Frame {
+                            slot: FrameStorageSlotId::Local(slot_a),
+                            byte_offset: 0,
+                        },
+                        load64_frame_key,
+                        load64_frame_row,
+                        &[VirtualRegisterId(4)],
+                    )],
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            12,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(4)],
+                        ),
+                        psi_return_edge: ret_edge,
+                    },
+                },
+            ]),
+        };
+
+        assert!(
+            run_if_convert_and_cleanup(&mut cset_fn),
+            "{target:?}: 0/1 local-slot diamond must if-convert"
+        );
+        assert_eq!(
+            cset_fn.blocks.len(),
+            1,
+            "{target:?}: 0/1 local-slot diamond must collapse to a single block"
+        );
+        let cset_kinds: Vec<_> = cset_fn.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| i.kind)
+            .collect();
+        assert!(
+            cset_kinds.contains(&SelectedInstructionKind::MaterializeBooleanI64LessThan),
+            "{target:?}: 0/1 local-slot diamond must emit MaterializeBooleanI64LessThan (cset), got {cset_kinds:?}"
+        );
+        assert!(
+            !cset_kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::Store64 { .. }
+                    | SelectedInstructionKind::Load64Frame { .. }
+                    | SelectedInstructionKind::MaterializeI64 { .. }
+            )),
+            "{target:?}: 0/1 local-slot diamond must eliminate stack store, load, and 0/1 constants, got {cset_kinds:?}"
+        );
+
+        // 2. Positive (csel): general `a`/`b` local-slot Store64 diamond collapses
+        //    to `SelectI64(I64GreaterOrEqual)` with 0 branches, 0 Store64, 0 Load64Frame.
+        let mut csel_vregs = vec![
+            mk_vreg(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            mk_vreg(
+                1,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 1,
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+            mk_vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(4),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+        ];
+        if store64_row.operands.len() == 2 {
+            csel_vregs.push(mk_vreg(
+                3,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(2),
+                    operand: 1,
+                },
+            ));
+            csel_vregs.push(mk_vreg(
+                4,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(3),
+                    operand: 1,
+                },
+            ));
+        }
+        let mut csel_fn = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: vec![SelectedLocalStorageSlot {
+                    id: slot_a,
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                boundary_settlements: Vec::new(),
+                memory_accesses: vec![
+                    mk_mem(2, slot_a, true, 8),
+                    mk_mem(3, slot_a, true, 8),
+                    mk_mem(4, slot_a, false, 8),
+                ],
+                virtual_registers: csel_vregs,
+                structural_block_parameters: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![mk_inst(
+                        0,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Signed(0x800),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_imm_row,
+                        &[VirtualRegisterId(0)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                        instruction: mk_inst(
+                            1,
+                            SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_not_less: mk_succ(edge_t, 1, 2),
+                        when_less: mk_succ(edge_e, 2, 3),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: vec![mk_store(
+                        2,
+                        SelectedInstructionKind::Store64 {
+                            slot: FrameStorageSlotId::Local(slot_a),
+                            byte_offset: 0,
+                        },
+                        store64_key,
+                        store64_row,
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(3),
+                    )],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            10,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            jmp_row,
+                            &[],
+                        ),
+                        successor: mk_succ(edge_j1, 3, 4),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![mk_store(
+                        3,
+                        SelectedInstructionKind::Store64 {
+                            slot: FrameStorageSlotId::Local(slot_a),
+                            byte_offset: 0,
+                        },
+                        store64_key,
+                        store64_row,
+                        VirtualRegisterId(0),
+                        VirtualRegisterId(4),
+                    )],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            11,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            jmp_row,
+                            &[],
+                        ),
+                        successor: mk_succ(edge_j2, 3, 4),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: vec![mk_inst(
+                        4,
+                        SelectedInstructionKind::Load64Frame {
+                            slot: FrameStorageSlotId::Local(slot_a),
+                            byte_offset: 0,
+                        },
+                        load64_frame_key,
+                        load64_frame_row,
+                        &[VirtualRegisterId(2)],
+                    )],
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            12,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(2)],
+                        ),
+                        psi_return_edge: ret_edge,
+                    },
+                },
+            ]),
+        };
+
+        assert!(
+            run_if_convert_and_cleanup(&mut csel_fn),
+            "{target:?}: general a/b local-slot diamond must if-convert"
+        );
+        assert_eq!(
+            csel_fn.blocks.len(),
+            1,
+            "{target:?}: general a/b local-slot diamond must collapse to a single block"
+        );
+        let csel_kinds: Vec<_> = csel_fn.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| i.kind)
+            .collect();
+        assert!(
+            csel_kinds.contains(&SelectedInstructionKind::SelectI64 {
+                condition: SelectI64Condition::I64GreaterOrEqual
+            }),
+            "{target:?}: general a/b local-slot diamond must emit SelectI64(I64GreaterOrEqual), got {csel_kinds:?}"
+        );
+        assert!(
+            !csel_kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::Store64 { .. }
+                    | SelectedInstructionKind::Load64Frame { .. }
+            )),
+            "{target:?}: general a/b local-slot diamond must eliminate stack store and load, got {csel_kinds:?}"
+        );
+
+        // 3. Positive (Store32Frame): matching narrow local-slot store sinks past
+        //    the join with SelectI64 and 0 branches, preserving Load32Frame zero-extension.
+        let mut s32_vregs = vec![
+            mk_vreg(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            mk_vreg(
+                1,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 1,
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+            mk_vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(4),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+        ];
+        if store32_frame_row.operands.len() == 2 {
+            s32_vregs.push(mk_vreg(
+                3,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(2),
+                    operand: 1,
+                },
+            ));
+            s32_vregs.push(mk_vreg(
+                4,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(3),
+                    operand: 1,
+                },
+            ));
+        }
+        let mut s32_fn = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: vec![SelectedLocalStorageSlot {
+                    id: slot_a,
+                    byte_size: 4,
+                    alignment: 4,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                boundary_settlements: Vec::new(),
+                memory_accesses: vec![
+                    mk_mem(2, slot_a, true, 4),
+                    mk_mem(3, slot_a, true, 4),
+                    mk_mem(4, slot_a, false, 4),
+                ],
+                virtual_registers: s32_vregs,
+                structural_block_parameters: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![mk_inst(
+                        0,
+                        SelectedInstructionKind::CompareI64,
+                        keys.compare_i64,
+                        cmp_row,
+                        &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchI64LessThan {
+                        instruction: mk_inst(
+                            1,
+                            SelectedInstructionKind::ConditionalBranchI64LessThan,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_less: mk_succ(edge_t, 1, 2),
+                        when_not_less: mk_succ(edge_e, 2, 3),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: vec![mk_store(
+                        2,
+                        SelectedInstructionKind::Store32Frame {
+                            slot: FrameStorageSlotId::Local(slot_a),
+                            byte_offset: 0,
+                        },
+                        store32_frame_key,
+                        store32_frame_row,
+                        VirtualRegisterId(0),
+                        VirtualRegisterId(3),
+                    )],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            10,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            jmp_row,
+                            &[],
+                        ),
+                        successor: mk_succ(edge_j1, 3, 4),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![mk_store(
+                        3,
+                        SelectedInstructionKind::Store32Frame {
+                            slot: FrameStorageSlotId::Local(slot_a),
+                            byte_offset: 0,
+                        },
+                        store32_frame_key,
+                        store32_frame_row,
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(4),
+                    )],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            11,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            jmp_row,
+                            &[],
+                        ),
+                        successor: mk_succ(edge_j2, 3, 4),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: vec![mk_inst(
+                        4,
+                        SelectedInstructionKind::Load32Frame {
+                            slot: FrameStorageSlotId::Local(slot_a),
+                            byte_offset: 0,
+                        },
+                        load32_frame_key,
+                        load32_frame_row,
+                        &[VirtualRegisterId(2)],
+                    )],
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            12,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(2)],
+                        ),
+                        psi_return_edge: ret_edge,
+                    },
+                },
+            ]),
+        };
+
+        assert!(
+            run_if_convert_and_cleanup(&mut s32_fn),
+            "{target:?}: Store32Frame local-slot diamond must if-convert"
+        );
+        assert_eq!(s32_fn.blocks.len(), 1);
+        let s32_kinds: Vec<_> = s32_fn.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| i.kind)
+            .collect();
+        assert!(
+            s32_kinds.contains(&SelectedInstructionKind::SelectI64 {
+                condition: SelectI64Condition::I64LessThan
+            }),
+            "{target:?}: Store32Frame diamond must emit SelectI64, got {s32_kinds:?}"
+        );
+        assert_eq!(
+            s32_kinds
+                .iter()
+                .filter(|k| matches!(k, SelectedInstructionKind::Store32Frame { .. }))
+                .count(),
+            1,
+            "{target:?}: Store32Frame diamond must sink to a single Store32Frame, got {s32_kinds:?}"
+        );
+
+        // 4. Negative twin 1: arms storing to DIFFERENT local slots must NOT if-convert.
+        let mut diff_slot_fn = {
+            let mut vregs = vec![
+                mk_vreg(
+                    0,
+                    VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: 0,
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                ),
+                mk_vreg(
+                    1,
+                    VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: 1,
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                ),
+            ];
+            if store64_row.operands.len() == 2 {
+                vregs.push(mk_vreg(
+                    3,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(2),
+                        operand: 1,
+                    },
+                ));
+                vregs.push(mk_vreg(
+                    4,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(3),
+                        operand: 1,
+                    },
+                ));
+            }
+            SelectedFunction {
+                contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: vec![
+                        SelectedLocalStorageSlot {
+                            id: slot_a,
+                            byte_size: 8,
+                            alignment: 8,
+                        },
+                        SelectedLocalStorageSlot {
+                            id: slot_b,
+                            byte_size: 8,
+                            alignment: 8,
+                        },
+                    ],
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    memory_accesses: vec![mk_mem(2, slot_a, true, 8), mk_mem(3, slot_b, true, 8)],
+                    virtual_registers: vregs,
+                    structural_block_parameters: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![
+                    SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: vec![mk_inst(
+                            0,
+                            SelectedInstructionKind::CompareI64,
+                            keys.compare_i64,
+                            cmp_row,
+                            &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                        )],
+                        terminator: SelectedTerminator::ConditionalBranchI64LessThan {
+                            instruction: mk_inst(
+                                1,
+                                SelectedInstructionKind::ConditionalBranchI64LessThan,
+                                keys.conditional_branch,
+                                br_row,
+                                &[],
+                            ),
+                            when_less: mk_succ(edge_t, 1, 2),
+                            when_not_less: mk_succ(edge_e, 2, 3),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                        instructions: vec![mk_store(
+                            2,
+                            SelectedInstructionKind::Store64 {
+                                slot: FrameStorageSlotId::Local(slot_a),
+                                byte_offset: 0,
+                            },
+                            store64_key,
+                            store64_row,
+                            VirtualRegisterId(0),
+                            VirtualRegisterId(3),
+                        )],
+                        terminator: SelectedTerminator::Jump {
+                            instruction: mk_inst(
+                                10,
+                                SelectedInstructionKind::Jump,
+                                keys.jump,
+                                jmp_row,
+                                &[],
+                            ),
+                            successor: mk_succ(edge_j1, 3, 4),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(2),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                        instructions: vec![mk_store(
+                            3,
+                            SelectedInstructionKind::Store64 {
+                                slot: FrameStorageSlotId::Local(slot_b),
+                                byte_offset: 0,
+                            },
+                            store64_key,
+                            store64_row,
+                            VirtualRegisterId(1),
+                            VirtualRegisterId(4),
+                        )],
+                        terminator: SelectedTerminator::Jump {
+                            instruction: mk_inst(
+                                11,
+                                SelectedInstructionKind::Jump,
+                                keys.jump,
+                                jmp_row,
+                                &[],
+                            ),
+                            successor: mk_succ(edge_j2, 3, 4),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(3),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                        instructions: Vec::new(),
+                        terminator: SelectedTerminator::Return {
+                            instruction: mk_inst(
+                                12,
+                                SelectedInstructionKind::ReturnScalar,
+                                keys.return_i64,
+                                ret_row,
+                                &[VirtualRegisterId(0)],
+                            ),
+                            psi_return_edge: ret_edge,
+                        },
+                    },
+                ]),
+            }
+        };
+        assert!(
+            !super::if_convert::if_convert_diamonds(&mut diff_slot_fn, &env, &keys, gpr_class),
+            "{target:?}: arms storing to different local slots must NOT if-convert"
+        );
+
+        // 5. Negative twin 2: arm containing an obligated/trapping op before Store64
+        //    must NOT if-convert.
+        let obligation = ObligationId::new(1).unwrap();
+        let mut trap_add = mk_inst(
+            2,
+            SelectedInstructionKind::ExactAddI64 {
+                obligation,
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [1; 32],
+                ),
+            },
+            keys.add_i64,
+            add_row,
+            &[
+                VirtualRegisterId(0),
+                VirtualRegisterId(1),
+                VirtualRegisterId(2),
+            ],
+        );
+        trap_add.provenance =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                obligations: vec![obligation],
+                ..Default::default()
+            });
+        let mut trap_vregs = vec![
+            mk_vreg(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            mk_vreg(
+                1,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 1,
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+            mk_vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+        ];
+        if store64_row.operands.len() == 2 {
+            trap_vregs.push(mk_vreg(
+                3,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(3),
+                    operand: 1,
+                },
+            ));
+            trap_vregs.push(mk_vreg(
+                4,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(4),
+                    operand: 1,
+                },
+            ));
+        }
+        let mut trap_fn = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: vec![SelectedLocalStorageSlot {
+                    id: slot_a,
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                boundary_settlements: Vec::new(),
+                memory_accesses: vec![mk_mem(3, slot_a, true, 8), mk_mem(4, slot_a, true, 8)],
+                virtual_registers: trap_vregs,
+                structural_block_parameters: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![mk_inst(
+                        0,
+                        SelectedInstructionKind::CompareI64,
+                        keys.compare_i64,
+                        cmp_row,
+                        &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchI64LessThan {
+                        instruction: mk_inst(
+                            1,
+                            SelectedInstructionKind::ConditionalBranchI64LessThan,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_less: mk_succ(edge_t, 1, 2),
+                        when_not_less: mk_succ(edge_e, 2, 3),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: vec![
+                        trap_add,
+                        mk_store(
+                            3,
+                            SelectedInstructionKind::Store64 {
+                                slot: FrameStorageSlotId::Local(slot_a),
+                                byte_offset: 0,
+                            },
+                            store64_key,
+                            store64_row,
+                            VirtualRegisterId(2),
+                            VirtualRegisterId(3),
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            10,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            jmp_row,
+                            &[],
+                        ),
+                        successor: mk_succ(edge_j1, 3, 4),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![mk_store(
+                        4,
+                        SelectedInstructionKind::Store64 {
+                            slot: FrameStorageSlotId::Local(slot_a),
+                            byte_offset: 0,
+                        },
+                        store64_key,
+                        store64_row,
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(4),
+                    )],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            11,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            jmp_row,
+                            &[],
+                        ),
+                        successor: mk_succ(edge_j2, 3, 4),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            12,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(0)],
+                        ),
+                        psi_return_edge: ret_edge,
+                    },
+                },
+            ]),
+        };
+        assert!(
+            !super::if_convert::if_convert_diamonds(&mut trap_fn, &env, &keys, gpr_class),
+            "{target:?}: arm with obligated/trapping ExactAddI64 before Store64 must NOT if-convert"
+        );
+    }
+}
+
+#[test]
+fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets() {
+    use selected_instructions::{
+        SelectedBlocks, SelectedLocalStorageSlot, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
+        SelectedMemoryAccessRole, SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let cmp_row = env.constraint(keys.compare_i64).unwrap();
+        let cmp_imm_row = env.constraint(keys.compare_i64_immediate).unwrap();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
+        let br_row = env.constraint(keys.conditional_branch).unwrap();
+        let jmp_row = env.constraint(keys.jump).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let store64_key = keys.store64.unwrap();
+        let store64_row = env.constraint(store64_key).unwrap();
+        let load64_frame_key = keys.load64_frame.unwrap();
+        let load64_frame_row = env.constraint(load64_frame_key).unwrap();
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let slot_a = LocalStorageSlotId::Structural {
+            operation: OperationId::new(10).unwrap(),
+            place: PlaceId::new(10).unwrap(),
+        };
+        let slot_b = LocalStorageSlotId::Structural {
+            operation: OperationId::new(11).unwrap(),
+            place: PlaceId::new(11).unwrap(),
+        };
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: u64_ty,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &RegisterInstructionConstraint,
+                       ops: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: ops
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| op_from(row, i, v))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let mk_store = |id: u32,
+                        slot: LocalStorageSlotId,
+                        val: VirtualRegisterId,
+                        scratch: VirtualRegisterId| {
+            let ops: Vec<VirtualRegisterId> = if store64_row.operands.len() == 2 {
+                vec![val, scratch]
+            } else {
+                vec![val]
+            };
+            mk_inst(
+                id,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                store64_key,
+                store64_row,
+                &ops,
+            )
+        };
+        let mk_succ = |edge_id: u64, block: u32, src: u64| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(edge_id).unwrap()),
+            block: SelectedBlockId(block),
+            source_target: BlockId::new(src).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+        let mk_mem = |inst_id: u32, slot: LocalStorageSlotId, write: bool| SelectedMemoryAccess {
+            instruction: SelectedInstructionId(inst_id),
+            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(10).unwrap()),
+            place: PlaceId::new(10).unwrap(),
+            byte_offset: 0,
+            byte_count: 8,
+            role: if write {
+                SelectedMemoryAccessRole::WriteLocal { slot }
+            } else {
+                SelectedMemoryAccessRole::ReadLocal { slot }
+            },
+        };
+
+        // 1. Positive: 4-condition short-circuit OR chain (`x == 32 || x == 9 || x == 13 || x == 10`)
+        //    storing `1`/`0` to `slot_a`, where `Join` first reads an unrelated `slot_b` and then
+        //    reloads `slot_a`. Iterated `if_convert_diamonds` + `ccmp::fold_select_chains_to_ccmp`
+        //    + `dce_and_copy_prop` collapses all 10 blocks into 1 block, forwards `slot_a`'s reload
+        //    past `slot_b`'s load, deletes `Store64(slot_a)`, and on AArch64 emits
+        //    `cmp #32; ccmp #9; ccmp #13; ccmp #10; cset eq` (after hoisting 32 > 31).
+        let build_chain_fn = |clobber_in_join: bool| {
+            let mut vregs = vec![
+                mk_vreg(
+                    0,
+                    VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: 0,
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                ),
+                mk_vreg(
+                    1,
+                    VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: 1,
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                ),
+                mk_vreg(
+                    2,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(10),
+                        source_value: ValueId::new(3).unwrap(),
+                    },
+                ),
+                mk_vreg(
+                    3,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(12),
+                        source_value: ValueId::new(4).unwrap(),
+                    },
+                ),
+                mk_vreg(
+                    4,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(14),
+                        source_value: ValueId::new(5).unwrap(),
+                    },
+                ),
+                mk_vreg(
+                    5,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(16),
+                        source_value: ValueId::new(6).unwrap(),
+                    },
+                ),
+                mk_vreg(
+                    6,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(18),
+                        source_value: ValueId::new(7).unwrap(),
+                    },
+                ),
+                mk_vreg(
+                    7,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(20),
+                        source_value: ValueId::new(8).unwrap(),
+                    },
+                ),
+                mk_vreg(
+                    8,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(21),
+                        source_value: ValueId::new(9).unwrap(),
+                    },
+                ),
+                mk_vreg(
+                    9,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(22),
+                        source_value: ValueId::new(10).unwrap(),
+                    },
+                ),
+            ];
+            let mut mems = vec![
+                mk_mem(11, slot_a, true),
+                mk_mem(13, slot_a, true),
+                mk_mem(15, slot_a, true),
+                mk_mem(17, slot_a, true),
+                mk_mem(19, slot_a, true),
+                mk_mem(20, slot_b, !clobber_in_join),
+                mk_mem(21, slot_a, false),
+            ];
+            if store64_row.operands.len() == 2 {
+                for (id, st_inst) in [(100, 11), (101, 13), (102, 15), (103, 17), (104, 19)] {
+                    vregs.push(mk_vreg(
+                        id,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(st_inst),
+                            operand: 1,
+                        },
+                    ));
+                }
+                if clobber_in_join {
+                    vregs.push(mk_vreg(
+                        105,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(20),
+                            operand: 1,
+                        },
+                    ));
+                }
+            }
+            if clobber_in_join {
+                mems[5] = mk_mem(20, slot_a, true);
+            }
+            let join_insts = if clobber_in_join {
+                vec![
+                    mk_store(20, slot_a, VirtualRegisterId(1), VirtualRegisterId(105)),
+                    mk_inst(
+                        21,
+                        SelectedInstructionKind::Load64Frame {
+                            slot: FrameStorageSlotId::Local(slot_a),
+                            byte_offset: 0,
+                        },
+                        load64_frame_key,
+                        load64_frame_row,
+                        &[VirtualRegisterId(8)],
+                    ),
+                    mk_inst(
+                        22,
+                        SelectedInstructionKind::WrappingAddI64,
+                        keys.add_i64,
+                        add_row,
+                        &[
+                            VirtualRegisterId(8),
+                            VirtualRegisterId(1),
+                            VirtualRegisterId(9),
+                        ],
+                    ),
+                ]
+            } else {
+                vec![
+                    mk_inst(
+                        20,
+                        SelectedInstructionKind::Load64Frame {
+                            slot: FrameStorageSlotId::Local(slot_b),
+                            byte_offset: 0,
+                        },
+                        load64_frame_key,
+                        load64_frame_row,
+                        &[VirtualRegisterId(7)],
+                    ),
+                    mk_inst(
+                        21,
+                        SelectedInstructionKind::Load64Frame {
+                            slot: FrameStorageSlotId::Local(slot_a),
+                            byte_offset: 0,
+                        },
+                        load64_frame_key,
+                        load64_frame_row,
+                        &[VirtualRegisterId(8)],
+                    ),
+                    mk_inst(
+                        22,
+                        SelectedInstructionKind::WrappingAddI64,
+                        keys.add_i64,
+                        add_row,
+                        &[
+                            VirtualRegisterId(8),
+                            VirtualRegisterId(7),
+                            VirtualRegisterId(9),
+                        ],
+                    ),
+                ]
+            };
+
+            let mk_cmp_imm_block = |blk_id: u32,
+                                    src_blk: u64,
+                                    cmp_id: u32,
+                                    br_id: u32,
+                                    imm: u128,
+                                    t_blk: u32,
+                                    f_blk: u32,
+                                    e_t: u64,
+                                    e_f: u64| {
+                SelectedBlock {
+                    id: SelectedBlockId(blk_id),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(src_blk).unwrap()),
+                    instructions: vec![mk_inst(
+                        cmp_id,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(imm),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_imm_row,
+                        &[VirtualRegisterId(0)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchZero {
+                        instruction: mk_inst(
+                            br_id,
+                            SelectedInstructionKind::ConditionalBranchZero,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_zero: mk_succ(e_t, t_blk, (t_blk + 1) as u64),
+                        when_nonzero: mk_succ(e_f, f_blk, (f_blk + 1) as u64),
+                    },
+                }
+            };
+            let mk_store_const_block = |blk_id: u32,
+                                        mat_id: u32,
+                                        st_id: u32,
+                                        jmp_id: u32,
+                                        val: u128,
+                                        dst_v: u32,
+                                        scratch_v: u32,
+                                        edge_id: u64| {
+                SelectedBlock {
+                    id: SelectedBlockId(blk_id),
+                    origin: SelectedBlockOrigin::Source(BlockId::new((blk_id + 1) as u64).unwrap()),
+                    instructions: vec![
+                        mk_inst(
+                            mat_id,
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(val),
+                            },
+                            keys.materialize_i64,
+                            mat_row,
+                            &[VirtualRegisterId(dst_v)],
+                        ),
+                        mk_store(
+                            st_id,
+                            slot_a,
+                            VirtualRegisterId(dst_v),
+                            VirtualRegisterId(scratch_v),
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            jmp_id,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            jmp_row,
+                            &[],
+                        ),
+                        successor: mk_succ(edge_id, 9, 10),
+                    },
+                }
+            };
+
+            SelectedFunction {
+                contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: vec![
+                        SelectedLocalStorageSlot {
+                            id: slot_a,
+                            byte_size: 8,
+                            alignment: 8,
+                        },
+                        SelectedLocalStorageSlot {
+                            id: slot_b,
+                            byte_size: 8,
+                            alignment: 8,
+                        },
+                    ],
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    memory_accesses: mems,
+                    virtual_registers: vregs,
+                    structural_block_parameters: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![
+                    mk_cmp_imm_block(0, 1, 0, 1, 32, 4, 1, 1, 2),
+                    mk_cmp_imm_block(1, 2, 2, 3, 9, 5, 2, 3, 4),
+                    mk_cmp_imm_block(2, 3, 4, 5, 13, 6, 3, 5, 6),
+                    mk_cmp_imm_block(3, 4, 6, 7, 10, 7, 8, 7, 8),
+                    mk_store_const_block(4, 10, 11, 30, 1, 2, 100, 9),
+                    mk_store_const_block(5, 12, 13, 31, 1, 3, 101, 10),
+                    mk_store_const_block(6, 14, 15, 32, 1, 4, 102, 11),
+                    mk_store_const_block(7, 16, 17, 33, 1, 5, 103, 12),
+                    mk_store_const_block(8, 18, 19, 34, 0, 6, 104, 13),
+                    SelectedBlock {
+                        id: SelectedBlockId(9),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(10).unwrap()),
+                        instructions: join_insts,
+                        terminator: SelectedTerminator::Return {
+                            instruction: mk_inst(
+                                23,
+                                SelectedInstructionKind::ReturnScalar,
+                                keys.return_i64,
+                                ret_row,
+                                &[VirtualRegisterId(9)],
+                            ),
+                            psi_return_edge: EdgeId::new(14).unwrap(),
+                        },
+                    },
+                ]),
+            }
+        };
+
+        let run_full_chain = |func: &mut SelectedFunction| {
+            for _ in 0..6 {
+                if !super::if_convert::if_convert_diamonds(func, &env, &keys, gpr_class) {
+                    break;
+                }
+                super::prune_dead_metadata(func);
+                crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(func);
+                crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(func);
+            }
+            super::if_convert::fold_select_flag_reuse(func, &env, &keys);
+            if super::ccmp::fold_select_chains_to_ccmp(func, &env, &keys) {
+                super::if_convert::fold_select_flag_reuse(func, &env, &keys);
+            }
+            let slot_sizes: HashMap<LocalStorageSlotId, usize> = func
+                .local_storage_slots
+                .iter()
+                .map(|s| (s.id, s.byte_size as usize))
+                .collect();
+            let multi_def = super::collect_multi_def_vregs(func);
+            let sa = super::analyze_non_escaping_slots(func, &slot_sizes, &multi_def);
+            super::dce_and_copy_prop(
+                func,
+                &slot_sizes,
+                &sa.non_escaping_slots,
+                &sa.structural_edge_read_slots,
+                &multi_def,
+                &HashSet::new(),
+            );
+            super::reconcile_memory_accesses(func, &HashMap::new(), &HashSet::new());
+            super::prune_dead_metadata(func);
+            super::renumber_function(func);
+        };
+
+        let mut chain_fn = build_chain_fn(false);
+        run_full_chain(&mut chain_fn);
+        assert_eq!(
+            selected_instructions::verify_selected_function_invariants(&chain_fn),
+            Ok(())
+        );
+        assert_eq!(
+            chain_fn.blocks.len(),
+            1,
+            "{target:?}: 4-condition local-slot OR chain must collapse to 1 branchless block"
+        );
+        let chain_kinds: Vec<_> = chain_fn.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| i.kind)
+            .collect();
+        assert!(
+            !chain_kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::Store64 { .. })),
+            "{target:?}: dead local Store64(slot_a) must be eliminated after forwarding past Load64Frame(slot_b), got {chain_kinds:?}"
+        );
+        assert_eq!(
+            chain_kinds
+                .iter()
+                .filter(|k| matches!(k, SelectedInstructionKind::Load64Frame { .. }))
+                .count(),
+            1,
+            "{target:?}: only unrelated Load64Frame(slot_b) should remain, got {chain_kinds:?}"
+        );
+        if target == NativeTarget::macos_arm64() {
+            assert_eq!(
+                chain_kinds
+                    .iter()
+                    .filter(|k| matches!(
+                        k,
+                        SelectedInstructionKind::ConditionalCompareI64Immediate { .. }
+                    ))
+                    .count(),
+                3,
+                "macos_arm64: 4-condition OR slot chain must collapse to cmp + 3 ccmp + cset, got {chain_kinds:?}"
+            );
+            assert!(
+                chain_kinds.contains(&SelectedInstructionKind::MaterializeBooleanEqual),
+                "macos_arm64: collapsed ccmp slot chain must end with cset eq, got {chain_kinds:?}"
+            );
+        }
+
+        // 2. Negative twin: if Join writes Store64(slot_a, v1) BEFORE Load64Frame(slot_a),
+        //    if_convert must NOT forward Load64Frame(slot_a) to the cset/SelectI64 value;
+        //    instead `dce_and_copy_prop` forwards it to `v1` and eliminates the dead store.
+        let mut clobber_fn = build_chain_fn(true);
+        run_full_chain(&mut clobber_fn);
+        assert_eq!(
+            selected_instructions::verify_selected_function_invariants(&clobber_fn),
+            Ok(())
+        );
+        let add_inst = clobber_fn.blocks[0]
+            .instructions
+            .iter()
+            .find(|i| matches!(i.kind, SelectedInstructionKind::WrappingAddI64))
+            .expect("WrappingAddI64 must remain");
+        assert_eq!(
+            add_inst.operands[0].virtual_register,
+            VirtualRegisterId(1),
+            "{target:?}: Load64Frame(slot_a) after Store64(slot_a, v1) must forward to v1, never the diamond cset/csel value"
+        );
+
+        // 3. `fold_select_flag_reuse` with `CompareI64Immediate(1)` on a materialized boolean:
+        //    `cmp x0, x1; cset b, lo; cmp b, #1; b.eq L1` -> folds to `cmp x0, x1; b.lo L1`,
+        //    removing `cmp b, #1` and dead `cset b, lo`.
+        //    Negative twin: `cmp x0, #1; b.eq L1` on untracked `EntryParameter` stays unchanged.
+        let build_cmp1_fn = |use_bool: bool| {
+            let cond_vreg = if use_bool {
+                VirtualRegisterId(2)
+            } else {
+                VirtualRegisterId(0)
+            };
+            SelectedFunction {
+                contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine: MachineId::new(2).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    virtual_registers: vec![
+                        mk_vreg(
+                            0,
+                            VirtualRegisterOrigin::EntryParameter {
+                                parameter_index: 0,
+                                source_value: ValueId::new(1).unwrap(),
+                            },
+                        ),
+                        mk_vreg(
+                            1,
+                            VirtualRegisterOrigin::EntryParameter {
+                                parameter_index: 1,
+                                source_value: ValueId::new(2).unwrap(),
+                            },
+                        ),
+                        mk_vreg(
+                            2,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 0,
+                            },
+                        ),
+                    ],
+                    structural_block_parameters: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![
+                    SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: vec![
+                            mk_inst(
+                                0,
+                                SelectedInstructionKind::CompareI64,
+                                keys.compare_i64,
+                                cmp_row,
+                                &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                            ),
+                            mk_inst(
+                                1,
+                                SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                                keys.materialize_boolean,
+                                mat_bool_row,
+                                &[VirtualRegisterId(2)],
+                            ),
+                            mk_inst(
+                                2,
+                                SelectedInstructionKind::CompareI64Immediate {
+                                    immediate: IntegerValue::Unsigned(1),
+                                },
+                                keys.compare_i64_immediate,
+                                cmp_imm_row,
+                                &[cond_vreg],
+                            ),
+                        ],
+                        terminator: SelectedTerminator::ConditionalBranchZero {
+                            instruction: mk_inst(
+                                3,
+                                SelectedInstructionKind::ConditionalBranchZero,
+                                keys.conditional_branch,
+                                br_row,
+                                &[],
+                            ),
+                            when_zero: mk_succ(1, 1, 2),
+                            when_nonzero: mk_succ(2, 2, 3),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                        instructions: Vec::new(),
+                        terminator: SelectedTerminator::Return {
+                            instruction: mk_inst(
+                                4,
+                                SelectedInstructionKind::ReturnScalar,
+                                keys.return_i64,
+                                ret_row,
+                                &[VirtualRegisterId(0)],
+                            ),
+                            psi_return_edge: EdgeId::new(3).unwrap(),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(2),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                        instructions: Vec::new(),
+                        terminator: SelectedTerminator::Return {
+                            instruction: mk_inst(
+                                5,
+                                SelectedInstructionKind::ReturnScalar,
+                                keys.return_i64,
+                                ret_row,
+                                &[VirtualRegisterId(1)],
+                            ),
+                            psi_return_edge: EdgeId::new(4).unwrap(),
+                        },
+                    },
+                ]),
+            }
+        };
+
+        let mut cmp1_pos = build_cmp1_fn(true);
+        assert!(
+            super::if_convert::fold_select_flag_reuse(&mut cmp1_pos, &env, &keys),
+            "{target:?}: CompareI64Immediate(1) on live MaterializeBoolean must fold"
+        );
+        super::prune_dead_metadata(&mut cmp1_pos);
+        super::renumber_function(&mut cmp1_pos);
+        assert_eq!(
+            selected_instructions::verify_selected_function_invariants(&cmp1_pos),
+            Ok(())
+        );
+        assert_eq!(cmp1_pos.blocks[0].instructions.len(), 1);
+        assert_eq!(
+            cmp1_pos.blocks[0].instructions[0].kind,
+            SelectedInstructionKind::CompareI64
+        );
+        assert!(matches!(
+            cmp1_pos.blocks[0].terminator,
+            SelectedTerminator::ConditionalBranchU64LessThan { .. }
+        ));
+
+        let mut cmp1_neg = build_cmp1_fn(false);
+        assert!(
+            !super::if_convert::fold_select_flag_reuse(&mut cmp1_neg, &env, &keys),
+            "{target:?}: CompareI64Immediate(1) on non-boolean EntryParameter must NOT fold"
+        );
+    }
+}

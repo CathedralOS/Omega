@@ -47,6 +47,124 @@ const MAX_RETURN_PER_ARM_NON_COPY: usize = 12;
 const MAX_RETURN_TOTAL_NON_COPY: usize = 14;
 const MAX_SELECTS_PER_DIAMOND: usize = 4;
 
+fn local_frame_store_target(
+    kind: SelectedInstructionKind,
+) -> Option<(LocalStorageSlotId, u32, u8)> {
+    match kind {
+        SelectedInstructionKind::Store64 {
+            slot: FrameStorageSlotId::Local(slot),
+            byte_offset,
+        } => Some((slot, byte_offset, 8)),
+        SelectedInstructionKind::Store32Frame {
+            slot: FrameStorageSlotId::Local(slot),
+            byte_offset,
+        } => Some((slot, byte_offset, 4)),
+        SelectedInstructionKind::Store16Frame {
+            slot: FrameStorageSlotId::Local(slot),
+            byte_offset,
+        } => Some((slot, byte_offset, 2)),
+        SelectedInstructionKind::Store8Frame {
+            slot: FrameStorageSlotId::Local(slot),
+            byte_offset,
+        } => Some((slot, byte_offset, 1)),
+        _ => None,
+    }
+}
+
+fn local_frame_load_matches(
+    kind: SelectedInstructionKind,
+    slot: LocalStorageSlotId,
+    byte_offset: u32,
+    width: u8,
+    stored_is_bool_01: bool,
+) -> bool {
+    match (width, kind) {
+        (
+            8,
+            SelectedInstructionKind::Load64Frame {
+                slot: FrameStorageSlotId::Local(load_slot),
+                byte_offset: load_off,
+            },
+        ) => load_slot == slot && load_off == byte_offset,
+        (
+            4,
+            SelectedInstructionKind::Load32Frame {
+                slot: FrameStorageSlotId::Local(load_slot),
+                byte_offset: load_off,
+            },
+        ) if stored_is_bool_01 => load_slot == slot && load_off == byte_offset,
+        (
+            2,
+            SelectedInstructionKind::Load16Frame {
+                slot: FrameStorageSlotId::Local(load_slot),
+                byte_offset: load_off,
+            },
+        ) if stored_is_bool_01 => load_slot == slot && load_off == byte_offset,
+        (
+            1,
+            SelectedInstructionKind::Load8Frame {
+                slot: FrameStorageSlotId::Local(load_slot),
+                byte_offset: load_off,
+            },
+        ) if stored_is_bool_01 => load_slot == slot && load_off == byte_offset,
+        _ => false,
+    }
+}
+
+fn lookup_const_01(vreg: VirtualRegisterId, inst_slices: &[&[SelectedInstruction]]) -> Option<u8> {
+    for slice in inst_slices {
+        for inst in *slice {
+            if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
+                && inst.operands.len() == 1
+                && inst.operands[0].access == RegisterOperandAccess::Def
+                && inst.operands[0].virtual_register == vreg
+                && inst.operands[0].fixed_view.is_none()
+                && inst.operands[0].tied_to.is_none()
+                && inst.provenance.obligations.is_empty()
+            {
+                return match value {
+                    IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => Some(0),
+                    IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => Some(1),
+                    _ => None,
+                };
+            }
+        }
+    }
+    None
+}
+
+fn materialize_boolean_for_select(
+    cond: SelectI64Condition,
+    true_const: Option<u8>,
+    false_const: Option<u8>,
+) -> Option<SelectedInstructionKind> {
+    let eff = match (true_const, false_const) {
+        (Some(1), Some(0)) => cond,
+        (Some(0), Some(1)) => cond.invert(),
+        _ => return None,
+    };
+    match eff {
+        SelectI64Condition::Equal => Some(SelectedInstructionKind::MaterializeBooleanEqual),
+        SelectI64Condition::U64LessThan => {
+            Some(SelectedInstructionKind::MaterializeBooleanU64LessThan)
+        }
+        SelectI64Condition::I64LessThan => {
+            Some(SelectedInstructionKind::MaterializeBooleanI64LessThan)
+        }
+        SelectI64Condition::U64LessOrEqual => {
+            Some(SelectedInstructionKind::MaterializeBooleanU64LessOrEqual)
+        }
+        SelectI64Condition::I64LessOrEqual => {
+            Some(SelectedInstructionKind::MaterializeBooleanI64LessOrEqual)
+        }
+        SelectI64Condition::NotEqual
+        | SelectI64Condition::U64GreaterOrEqual
+        | SelectI64Condition::I64GreaterOrEqual
+        | SelectI64Condition::U64GreaterThan
+        | SelectI64Condition::I64GreaterThan => None,
+    }
+}
+
 fn is_if_convert_pure_kind(kind: &SelectedInstructionKind) -> bool {
     kind.is_if_convert_pure()
 }
@@ -68,6 +186,14 @@ fn is_pure_flag_consumer(kind: &SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::MaterializeBooleanI64LessThan
             | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
             | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+    )
+}
+
+fn is_pure_flag_updater(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::ConditionalCompareI64 { .. }
+            | SelectedInstructionKind::ConditionalCompareI64Immediate { .. }
     )
 }
 
@@ -111,7 +237,34 @@ fn count_non_copy(insts: &[SelectedInstruction]) -> usize {
         .count()
 }
 
-#[allow(clippy::too_many_arguments)]
+fn count_effective_non_copy(insts: &[SelectedInstruction]) -> (usize, usize) {
+    let mut non_copy = 0usize;
+    let mut ccmp_discount = 0usize;
+    for inst in insts {
+        if matches!(inst.kind, SelectedInstructionKind::CopyI64) {
+            continue;
+        }
+        non_copy += 1;
+        if is_pure_flag_updater(&inst.kind) && ccmp_discount < 4 {
+            ccmp_discount += 1;
+        }
+    }
+    (non_copy - ccmp_discount, ccmp_discount)
+}
+
+fn is_pure_bool_chain_inst(inst: &SelectedInstruction) -> bool {
+    matches!(inst.kind, SelectedInstructionKind::CopyI64)
+        || is_pure_flag_setter(inst)
+        || is_pure_flag_consumer(&inst.kind)
+        || is_pure_flag_updater(&inst.kind)
+        || matches!(
+            inst.kind,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(0 | 1) | IntegerValue::Signed(0 | 1)
+            }
+        )
+}
+
 fn arm_instructions_are_safe_with_limits(
     insts: &[SelectedInstruction],
     mem_access_insts: &HashSet<SelectedInstructionId>,
@@ -122,7 +275,8 @@ fn arm_instructions_are_safe_with_limits(
     max_non_copy: usize,
     local_flags_defined: &mut bool,
 ) -> bool {
-    if insts.len() > max_insts || count_non_copy(insts) > max_non_copy {
+    let (eff_non_copy, ccmp_discount) = count_effective_non_copy(insts);
+    if insts.len() > max_insts + ccmp_discount || eff_non_copy > max_non_copy {
         return false;
     }
     for inst in insts {
@@ -137,6 +291,33 @@ fn arm_instructions_are_safe_with_limits(
                 return false;
             };
             if !inst.implicit_uses.is_empty()
+                || inst.implicit_defs.is_empty()
+                || !inst.implicit_defs.iter().all(|u| flags.contains(u))
+                || !inst.clobbers.iter().all(|u| flags.contains(u))
+            {
+                return false;
+            }
+            for op in &inst.operands {
+                if op.fixed_view.is_some()
+                    || op.tied_to.is_some()
+                    || op.access != RegisterOperandAccess::Use
+                    || vreg_info
+                        .get(&op.virtual_register)
+                        .is_none_or(|&(class, _)| class != gpr64_class)
+                {
+                    return false;
+                }
+            }
+            *local_flags_defined = true;
+            continue;
+        }
+        if is_pure_flag_updater(&inst.kind) {
+            let Some(flags) = clobberable_flag_units else {
+                return false;
+            };
+            if !*local_flags_defined
+                || inst.implicit_uses.is_empty()
+                || !inst.implicit_uses.iter().all(|u| flags.contains(u))
                 || inst.implicit_defs.is_empty()
                 || !inst.implicit_defs.iter().all(|u| flags.contains(u))
                 || !inst.clobbers.iter().all(|u| flags.contains(u))
@@ -247,6 +428,8 @@ fn arm_instructions_are_safe(
     vreg_info: &HashMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
     gpr64_class: RegisterClassId,
     clobberable_flag_units: Option<&[register_model::RegisterUnitId]>,
+    max_insts: usize,
+    max_non_copy: usize,
 ) -> bool {
     let mut local_flags_defined = false;
     arm_instructions_are_safe_with_limits(
@@ -255,8 +438,8 @@ fn arm_instructions_are_safe(
         vreg_info,
         gpr64_class,
         clobberable_flag_units,
-        MAX_PER_ARM_INSTS,
-        MAX_PER_ARM_NON_COPY,
+        max_insts,
+        max_non_copy,
         &mut local_flags_defined,
     )
 }
@@ -278,7 +461,7 @@ fn collect_arm_mdefs(
     out
 }
 
-fn origin_instruction(origin: VirtualRegisterOrigin) -> Option<SelectedInstructionId> {
+pub(super) fn origin_instruction(origin: VirtualRegisterOrigin) -> Option<SelectedInstructionId> {
     match origin {
         VirtualRegisterOrigin::InstructionScratch { instruction, .. }
         | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
@@ -333,13 +516,13 @@ fn lower_arm_shared_defs(
     gpr64_class: RegisterClassId,
     next_vreg_id: &mut u32,
     new_vregs: &mut Vec<VirtualRegister>,
-    elided_inst_ids: &mut HashSet<SelectedInstructionId>,
+    elided_inst_ids: &mut Vec<SelectedInstructionId>,
     merged_prov: &mut SelectedInstructionProvenance,
 ) -> (
     Vec<SelectedInstruction>,
     HashMap<VirtualRegisterId, VirtualRegisterId>,
 ) {
-    let mut remap: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+    let mut remap = HashMap::new();
     let mut out = Vec::with_capacity(insts.len());
 
     for mut inst in insts {
@@ -372,7 +555,7 @@ fn lower_arm_shared_defs(
                     && !other_origin_depends
                 {
                     let src = inst.operands[0].virtual_register;
-                    elided_inst_ids.insert(inst.id);
+                    elided_inst_ids.push(inst.id);
                     merge_provenance_data(merged_prov, inst.provenance);
                     remap.insert(def_vreg, src);
                     continue;
@@ -397,7 +580,7 @@ fn lower_arm_shared_defs(
                 inst.operands[dp].virtual_register = fresh;
                 // `inst` no longer defines `def_vreg`, so if `def_vreg`'s origin
                 // pointed here, rehome it to the replacement `SelectI64`/`CopyI64`.
-                elided_inst_ids.insert(inst.id);
+                elided_inst_ids.push(inst.id);
                 remap.insert(def_vreg, fresh);
             }
         }
@@ -407,7 +590,7 @@ fn lower_arm_shared_defs(
     (out, remap)
 }
 
-fn merge_provenance_data(
+pub(super) fn merge_provenance_data(
     dst: &mut SelectedInstructionProvenance,
     src: SelectedInstructionProvenance,
 ) {
@@ -810,6 +993,18 @@ pub(super) fn if_convert_diamonds(
         return false;
     }
     let nzcv_units = select_row.implicit_uses.clone();
+    let mat_bool_supported = environment
+        .constraint(keys.materialize_boolean)
+        .is_some_and(|row| {
+            row.operands.len() == 1
+                && row.operands[0].access == RegisterOperandAccess::Def
+                && row.operands[0].class == gpr64_class
+                && row.operands[0].fixed_view.is_none()
+                && row.operands[0].tied_to.is_none()
+                && row.implicit_uses == nzcv_units
+                && row.implicit_defs.is_empty()
+                && row.clobbers.is_empty()
+        });
     let cmp0_row = environment.constraint(keys.compare_i64_zero).filter(|row| {
         row.operands.len() == 1
             && row.operands[0].class == gpr64_class
@@ -888,6 +1083,8 @@ pub(super) fn if_convert_diamonds(
     let mut removed = vec![false; function.blocks.len()];
     let mut touched = vec![false; function.blocks.len()];
     let mut param_subst: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+    let mut removed_mem_insts: Vec<SelectedInstructionId> = Vec::new();
+    let mut removed_scratch_vregs: Vec<VirtualRegisterId> = Vec::new();
     let mut changed = false;
 
     for header_idx in 0..function.blocks.len() {
@@ -1373,26 +1570,16 @@ pub(super) fn if_convert_diamonds(
                 });
         let clobberable_flag_units = can_clobber_flags.then_some(nzcv_units.as_slice());
 
-        // Check if both arms end with an identical-slot `Store64(Local(slot), off, val)`
-        // that can be sunk past the join via `SelectI64(cond, t_val, e_val)`.
-        let sunk_store64_ty: Option<ScalarType> = (|| {
+        // Check if both arms end with an identical-slot local frame store
+        // (`Store64` / `Store32Frame` / `Store16Frame` / `Store8Frame`) that
+        // can be sunk past the join via `SelectI64` / `MaterializeBoolean*`.
+        let sunk_store_info: Option<(LocalStorageSlotId, u32, u8, ScalarType)> = (|| {
             let &then_last = then_blocks.last()?;
             let &else_last = else_blocks.last()?;
             let st_t = function.blocks[then_last].instructions.last()?;
             let st_e = function.blocks[else_last].instructions.last()?;
-            let (
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot_t),
-                    byte_offset: off_t,
-                },
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot_e),
-                    byte_offset: off_e,
-                },
-            ) = (st_t.kind, st_e.kind)
-            else {
-                return None;
-            };
+            let (slot_t, off_t, width_t) = local_frame_store_target(st_t.kind)?;
+            let (slot_e, off_e, width_e) = local_frame_store_target(st_e.kind)?;
             let scratch_ok = match (st_t.operands.len(), st_e.operands.len()) {
                 (1, 1) => !origin_vregs_by_inst.contains_key(&st_e.id),
                 (2, 2) => {
@@ -1414,6 +1601,7 @@ pub(super) fn if_convert_diamonds(
             };
             if slot_t != slot_e
                 || off_t != off_e
+                || width_t != width_e
                 || st_t.constraint != st_e.constraint
                 || !scratch_ok
                 || st_t.operands[0].access != RegisterOperandAccess::Use
@@ -1424,8 +1612,8 @@ pub(super) fn if_convert_diamonds(
                 || st_e.operands[0].tied_to.is_some()
                 || st_t.clobbers != st_e.clobbers
                 || st_t.clobbers.iter().any(|u| !nzcv_units.contains(u))
-                || !st_t.implicit_uses.is_empty()
-                || !st_e.implicit_uses.is_empty()
+                || st_t.implicit_uses != st_e.implicit_uses
+                || st_t.implicit_uses.iter().any(|u| nzcv_units.contains(u))
                 || !st_t.implicit_defs.is_empty()
                 || !st_e.implicit_defs.is_empty()
                 || !st_t.provenance.obligations.is_empty()
@@ -1438,26 +1626,53 @@ pub(super) fn if_convert_diamonds(
             if c_t != gpr64_class || c_e != gpr64_class || ty_t != ty_e {
                 return None;
             }
-            Some(ty_t)
+            Some((slot_t, off_t, width_t, ty_t))
         })();
-        let has_sunk_store64 = sunk_store64_ty.is_some();
+        let has_sunk_store = sunk_store_info.is_some();
         let then_last_blk = then_blocks.last().copied();
         let else_last_blk = else_blocks.last().copied();
         let arm_slice = |idx: usize| -> &[SelectedInstruction] {
             let insts = &function.blocks[idx].instructions;
-            if has_sunk_store64 && (Some(idx) == then_last_blk || Some(idx) == else_last_blk) {
+            if has_sunk_store && (Some(idx) == then_last_blk || Some(idx) == else_last_blk) {
                 &insts[..insts.len() - 1]
             } else {
                 insts.as_slice()
             }
         };
 
-        let total_non_copy: usize = then_blocks
+        let then_nc: usize = then_blocks
             .iter()
-            .chain(else_blocks.iter())
-            .map(|&idx| count_non_copy(arm_slice(idx)))
+            .map(|&idx| count_effective_non_copy(arm_slice(idx)).0)
             .sum();
-        if total_non_copy > MAX_TOTAL_NON_COPY
+        let else_nc: usize = else_blocks
+            .iter()
+            .map(|&idx| count_effective_non_copy(arm_slice(idx)).0)
+            .sum();
+        let total_non_copy = then_nc + else_nc;
+        let is_bool_chain_diamond = then_nc.min(else_nc) <= 2
+            && total_non_copy <= MAX_RETURN_TOTAL_NON_COPY
+            && then_blocks
+                .iter()
+                .chain(else_blocks.iter())
+                .all(|&idx| arm_slice(idx).iter().all(is_pure_bool_chain_inst));
+        let (arm_max_insts, arm_max_nc, total_max_nc) = if is_bool_chain_diamond {
+            (
+                MAX_RETURN_PER_ARM_INSTS,
+                MAX_RETURN_PER_ARM_NON_COPY,
+                MAX_RETURN_TOTAL_NON_COPY,
+            )
+        } else {
+            (MAX_PER_ARM_INSTS, MAX_PER_ARM_NON_COPY, MAX_TOTAL_NON_COPY)
+        };
+        let has_settlement_in_arms = !function.boundary_settlements.is_empty()
+            && function.boundary_settlements.iter().any(|s| {
+                then_blocks
+                    .iter()
+                    .chain(else_blocks.iter())
+                    .any(|&idx| function.blocks[idx].id == s.block)
+            });
+        if has_settlement_in_arms
+            || total_non_copy > total_max_nc
             || !then_blocks.iter().chain(else_blocks.iter()).all(|&idx| {
                 arm_instructions_are_safe(
                     arm_slice(idx),
@@ -1465,6 +1680,8 @@ pub(super) fn if_convert_diamonds(
                     &vreg_info,
                     gpr64_class,
                     clobberable_flag_units,
+                    arm_max_insts,
+                    arm_max_nc,
                 )
             })
         {
@@ -1577,7 +1794,7 @@ pub(super) fn if_convert_diamonds(
             }
         }
         if !bindings_ok
-            || binding_selects.len() + shared_mdefs.len() + usize::from(has_sunk_store64)
+            || binding_selects.len() + shared_mdefs.len() + usize::from(has_sunk_store)
                 > MAX_SELECTS_PER_DIAMOND
         {
             continue;
@@ -1635,18 +1852,18 @@ pub(super) fn if_convert_diamonds(
         for &idx in &else_blocks {
             raw_else.extend(std::mem::take(&mut function.blocks[idx].instructions));
         }
-        let sunk_stores = if has_sunk_store64 {
+        let sunk_stores = if has_sunk_store {
             Some((
-                raw_then.pop().expect("checked non-empty then Store64"),
-                raw_else.pop().expect("checked non-empty else Store64"),
+                raw_then.pop().expect("checked non-empty then local store"),
+                raw_else.pop().expect("checked non-empty else local store"),
             ))
         } else {
             None
         };
 
         let mut new_vregs = Vec::new();
-        let mut elided_inst_ids: HashSet<SelectedInstructionId> = HashSet::new();
-        let (moved_then, then_remap) = lower_arm_shared_defs(
+        let mut elided_inst_ids: Vec<SelectedInstructionId> = Vec::new();
+        let (mut moved_then, then_remap) = lower_arm_shared_defs(
             raw_then,
             &shared_mdefs,
             &vreg_info,
@@ -1657,7 +1874,7 @@ pub(super) fn if_convert_diamonds(
             &mut elided_inst_ids,
             &mut merged_prov,
         );
-        let (moved_else, else_remap) = lower_arm_shared_defs(
+        let (mut moved_else, else_remap) = lower_arm_shared_defs(
             raw_else,
             &shared_mdefs,
             &vreg_info,
@@ -1670,8 +1887,7 @@ pub(super) fn if_convert_diamonds(
         );
 
         let mut select_insts = Vec::with_capacity(binding_selects.len() + shared_mdefs.len());
-        let mut rehomed_origins: HashMap<VirtualRegisterId, (SelectedInstructionId, u16)> =
-            HashMap::new();
+        let mut rehomed_origins: Vec<(VirtualRegisterId, SelectedInstructionId, u16)> = Vec::new();
 
         // 1. Emit `SelectI64` for shared multi-def destinations (writing directly to `dst`).
         for &dst in &shared_mdefs {
@@ -1682,7 +1898,7 @@ pub(super) fn if_convert_diamonds(
                 if true_arg != dst {
                     let sel_inst_id = SelectedInstructionId(next_inst_id);
                     next_inst_id += 1;
-                    rehomed_origins.insert(dst, (sel_inst_id, 1));
+                    rehomed_origins.push((dst, sel_inst_id, 1));
                     select_insts.push(SelectedInstruction {
                         id: sel_inst_id,
                         kind: SelectedInstructionKind::CopyI64,
@@ -1717,7 +1933,7 @@ pub(super) fn if_convert_diamonds(
             }
             let sel_inst_id = SelectedInstructionId(next_inst_id);
             next_inst_id += 1;
-            rehomed_origins.insert(dst, (sel_inst_id, 2));
+            rehomed_origins.push((dst, sel_inst_id, 2));
             select_insts.push(SelectedInstruction {
                 id: sel_inst_id,
                 kind: SelectedInstructionKind::SelectI64 { condition: cond },
@@ -1903,80 +2119,190 @@ pub(super) fn if_convert_diamonds(
             };
         }
 
-        // 3. Emit `SelectI64` + single sunk `Store64` for identical-slot local stores.
-        if let (Some((mut then_store, else_store)), Some(scalar_type)) =
-            (sunk_stores, sunk_store64_ty)
+        // 3. Emit `MaterializeBoolean*` / `SelectI64` + single sunk local frame store.
+        let mut sunk_store_forward: Option<(
+            LocalStorageSlotId,
+            u32,
+            u8,
+            ScalarType,
+            VirtualRegisterId,
+            bool,
+        )> = None;
+        if let (
+            Some((mut then_store, else_store)),
+            Some((sunk_slot, sunk_off, sunk_width, scalar_type)),
+        ) = (sunk_stores, sunk_store_info)
         {
             let raw_t = then_store.operands[0].virtual_register;
             let raw_e = else_store.operands[0].virtual_register;
             let true_arg = then_remap.get(&raw_t).copied().unwrap_or(raw_t);
             let false_arg = else_remap.get(&raw_e).copied().unwrap_or(raw_e);
-            let stored_vreg = if true_arg == false_arg {
-                true_arg
+            let const_slices = [
+                moved_then.as_slice(),
+                moved_else.as_slice(),
+                function.blocks[header_idx].instructions.as_slice(),
+            ];
+            let t_const = (!multi_def_vregs.contains(&true_arg))
+                .then(|| lookup_const_01(true_arg, &const_slices))
+                .flatten();
+            let f_const = (!multi_def_vregs.contains(&false_arg))
+                .then(|| lookup_const_01(false_arg, &const_slices))
+                .flatten();
+            let (stored_vreg, stored_is_bool_01) = if true_arg == false_arg {
+                (true_arg, matches!(t_const, Some(0 | 1)))
             } else {
+                let is_bool_01 =
+                    matches!((t_const, f_const), (Some(1), Some(0)) | (Some(0), Some(1)));
                 let sel_inst_id = SelectedInstructionId(next_inst_id);
                 next_inst_id += 1;
                 let sel_vreg = VirtualRegisterId(next_vreg_id);
                 next_vreg_id += 1;
-                new_vregs.push(VirtualRegister {
-                    id: sel_vreg,
-                    scalar_type,
-                    class: gpr64_class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: sel_inst_id,
-                        operand: 2,
-                    },
-                    entry_fixed_view: None,
-                    definition_site: None,
-                });
-                select_insts.push(SelectedInstruction {
-                    id: sel_inst_id,
-                    kind: SelectedInstructionKind::SelectI64 { condition: cond },
-                    constraint: select_key,
-                    operands: vec![
-                        SelectedOperand {
+                if mat_bool_supported
+                    && let Some(mat_kind) = materialize_boolean_for_select(cond, t_const, f_const)
+                {
+                    let mut prune_dead_const =
+                        |arm_insts: &mut Vec<SelectedInstruction>,
+                         raw_vreg: VirtualRegisterId,
+                         remapped_vreg: VirtualRegisterId| {
+                            if raw_vreg != remapped_vreg
+                                || multi_def_vregs.contains(&remapped_vreg)
+                                || shared_mdefs.contains(&remapped_vreg)
+                                || use_counts.get(remapped_vreg.0).copied().unwrap_or(0) != 1
+                                || new_bindings.iter().any(|b| {
+                                    matches!(
+                                        b.transport,
+                                        SelectedValueTransport::Registers { argument, .. }
+                                            if argument == remapped_vreg
+                                    )
+                                })
+                            {
+                                return;
+                            }
+                            if let Some(pos) = arm_insts.iter().position(|inst| {
+                                matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
+                                    && inst.operands.len() == 1
+                                    && inst.operands[0].access == RegisterOperandAccess::Def
+                                    && inst.operands[0].virtual_register == remapped_vreg
+                                    && inst.operands[0].fixed_view.is_none()
+                                    && inst.operands[0].tied_to.is_none()
+                                    && inst.implicit_defs.is_empty()
+                                    && inst.clobbers.is_empty()
+                                    && inst.provenance.obligations.is_empty()
+                                    && !origin_vregs_by_inst.get(&inst.id).is_some_and(|regs| {
+                                        regs.iter().any(|&r| r != remapped_vreg)
+                                    })
+                            }) {
+                                let dead = arm_insts.remove(pos);
+                                merge_provenance_data(&mut merged_prov, dead.provenance);
+                                removed_scratch_vregs.push(remapped_vreg);
+                            }
+                        };
+                    prune_dead_const(&mut moved_then, raw_t, true_arg);
+                    prune_dead_const(&mut moved_else, raw_e, false_arg);
+                    new_vregs.push(VirtualRegister {
+                        id: sel_vreg,
+                        scalar_type,
+                        class: gpr64_class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: sel_inst_id,
                             operand: 0,
-                            virtual_register: true_arg,
-                            access: RegisterOperandAccess::Use,
-                            class: gpr64_class,
-                            fixed_view: None,
-                            tied_to: None,
-                            early_clobber: false,
                         },
-                        SelectedOperand {
-                            operand: 1,
-                            virtual_register: false_arg,
-                            access: RegisterOperandAccess::Use,
-                            class: gpr64_class,
-                            fixed_view: None,
-                            tied_to: None,
-                            early_clobber: false,
-                        },
-                        SelectedOperand {
-                            operand: 2,
+                        entry_fixed_view: None,
+                        definition_site: None,
+                    });
+                    select_insts.push(SelectedInstruction {
+                        id: sel_inst_id,
+                        kind: mat_kind,
+                        constraint: keys.materialize_boolean,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
                             virtual_register: sel_vreg,
                             access: RegisterOperandAccess::Def,
                             class: gpr64_class,
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: false,
+                        }],
+                        implicit_uses: nzcv_units.clone(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    });
+                } else {
+                    new_vregs.push(VirtualRegister {
+                        id: sel_vreg,
+                        scalar_type,
+                        class: gpr64_class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: sel_inst_id,
+                            operand: 2,
                         },
-                    ],
-                    implicit_uses: nzcv_units.clone(),
-                    implicit_defs: Vec::new(),
-                    clobbers: Vec::new(),
-                    provenance: SelectedInstructionProvenance::default(),
-                });
-                sel_vreg
+                        entry_fixed_view: None,
+                        definition_site: None,
+                    });
+                    select_insts.push(SelectedInstruction {
+                        id: sel_inst_id,
+                        kind: SelectedInstructionKind::SelectI64 { condition: cond },
+                        constraint: select_key,
+                        operands: vec![
+                            SelectedOperand {
+                                operand: 0,
+                                virtual_register: true_arg,
+                                access: RegisterOperandAccess::Use,
+                                class: gpr64_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 1,
+                                virtual_register: false_arg,
+                                access: RegisterOperandAccess::Use,
+                                class: gpr64_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 2,
+                                virtual_register: sel_vreg,
+                                access: RegisterOperandAccess::Def,
+                                class: gpr64_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                        ],
+                        implicit_uses: nzcv_units.clone(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    });
+                }
+                (sel_vreg, is_bool_01)
             };
             then_store.operands[0].virtual_register = stored_vreg;
+            removed_mem_insts.push(else_store.id);
+            if else_store.operands.len() == 2 {
+                removed_scratch_vregs.push(else_store.operands[1].virtual_register);
+            }
             merge_provenance_data(&mut then_store.provenance, else_store.provenance);
             select_insts.push(then_store);
+            sunk_store_forward = Some((
+                sunk_slot,
+                sunk_off,
+                sunk_width,
+                scalar_type,
+                stored_vreg,
+                stored_is_bool_01,
+            ));
         }
 
         // If `join_idx` had only the two diamond edges entering it (pred_counts == 2),
         // it now has a single predecessor (`header_idx`): eliminate its BlockParameters
-        // so `merge_single_predecessor_blocks` immediately fuses `join_idx` into `header_idx`.
+        // so `merge_single_predecessor_blocks` immediately fuses `join_idx` into `header_idx`,
+        // and forward any immediately-following matching local-slot load directly to
+        // `stored_vreg` so downstream DCE / dead-store elimination removes the stack slot.
         let join_now_single_pred = pred_counts[join_idx] == 2;
         if join_now_single_pred && join_idx != entry_idx {
             let can_supply_edge_sv = |arg: VirtualRegisterId| -> bool {
@@ -2014,12 +2340,91 @@ pub(super) fn if_convert_diamonds(
                     }
                 }
             }
+            if let Some((
+                sunk_slot,
+                sunk_off,
+                sunk_width,
+                scalar_type,
+                stored_vreg,
+                stored_is_bool_01,
+            )) = sunk_store_forward
+                && !multi_def_vregs.contains(&stored_vreg)
+                && can_supply_edge_sv(stored_vreg)
+            {
+                let join_insts = &mut function.blocks[join_idx].instructions;
+                let mut drop_indices: Vec<usize> = Vec::new();
+                for (ji, inst) in join_insts.iter().enumerate() {
+                    if local_frame_load_matches(
+                        inst.kind,
+                        sunk_slot,
+                        sunk_off,
+                        sunk_width,
+                        stored_is_bool_01,
+                    ) {
+                        if inst.operands.len() == 1
+                            && inst.operands[0].access == RegisterOperandAccess::Def
+                            && inst.operands[0].fixed_view.is_none()
+                            && inst.operands[0].tied_to.is_none()
+                            && inst.implicit_defs.is_empty()
+                            && inst.provenance.obligations.is_empty()
+                            && inst.provenance.work.is_empty()
+                            && inst.provenance.edges.is_empty()
+                        {
+                            let dst = inst.operands[0].virtual_register;
+                            let other_origin = origin_vregs_by_inst
+                                .get(&inst.id)
+                                .is_some_and(|regs| regs.iter().any(|&r| r != dst));
+                            if dst != stored_vreg
+                                && !multi_def_vregs.contains(&dst)
+                                && !other_origin
+                                && vreg_info.get(&dst) == Some(&(gpr64_class, scalar_type))
+                            {
+                                param_subst.insert(dst, stored_vreg);
+                                removed_mem_insts.push(inst.id);
+                                drop_indices.push(ji);
+                            }
+                        }
+                        continue;
+                    }
+                    if let Some((slot, writes, byte_offset, width)) =
+                        inst.kind.direct_frame_access()
+                    {
+                        if !writes {
+                            continue;
+                        }
+                        let w_width = u32::try_from(width).unwrap_or(u32::MAX);
+                        let disjoint_local = matches!(
+                            slot,
+                            FrameStorageSlotId::Local(w_slot)
+                                if w_slot != sunk_slot
+                                    || byte_offset.saturating_add(w_width) <= sunk_off
+                                    || sunk_off.saturating_add(u32::from(sunk_width)) <= byte_offset
+                        );
+                        if disjoint_local {
+                            continue;
+                        }
+                        break;
+                    }
+                    if is_if_convert_pure_kind(&inst.kind)
+                        || is_pure_flag_setter(inst)
+                        || is_pure_flag_consumer(&inst.kind)
+                        || is_pure_flag_updater(&inst.kind)
+                    {
+                        continue;
+                    }
+                    break;
+                }
+                for ji in drop_indices.into_iter().rev() {
+                    join_insts.remove(ji);
+                }
+            }
         }
 
         if !elided_inst_ids.is_empty() {
             for reg in &mut function.virtual_registers {
                 if origin_instruction(reg.origin).is_some_and(|id| elided_inst_ids.contains(&id))
-                    && let Some(&(new_inst_id, new_operand)) = rehomed_origins.get(&reg.id)
+                    && let Some(&(_, new_inst_id, new_operand)) =
+                        rehomed_origins.iter().find(|&&(r, _, _)| r == reg.id)
                 {
                     rehome_origin_instruction(&mut reg.origin, new_inst_id, new_operand);
                 }
@@ -2033,7 +2438,7 @@ pub(super) fn if_convert_diamonds(
             header.instructions.extend(moved_else);
             if select_insts
                 .iter()
-                .any(|inst| matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }))
+                .any(|inst| is_pure_flag_consumer(&inst.kind))
             {
                 let cmp0 = cmp0_row.expect("checked above");
                 let cmp_inst_id = SelectedInstructionId(next_inst_id);
@@ -2115,6 +2520,16 @@ pub(super) fn if_convert_diamonds(
             .virtual_registers
             .retain(|r| !param_subst.contains_key(&r.id));
     }
+    if !removed_scratch_vregs.is_empty() {
+        function
+            .virtual_registers
+            .retain(|r| !removed_scratch_vregs.contains(&r.id));
+    }
+    if !removed_mem_insts.is_empty() {
+        function
+            .memory_accesses
+            .retain(|a| !removed_mem_insts.contains(&a.instruction));
+    }
 
     if removed.iter().any(|&r| r) {
         let kept: Vec<SelectedBlock> = function
@@ -2130,579 +2545,4 @@ pub(super) fn if_convert_diamonds(
     true
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LiveCompare {
-    Pair(VirtualRegisterId, VirtualRegisterId),
-    Immediate(VirtualRegisterId, IntegerValue),
-    Zero(VirtualRegisterId),
-}
-
-impl LiveCompare {
-    fn uses_vreg(self, vreg: VirtualRegisterId) -> bool {
-        match self {
-            Self::Pair(lhs, rhs) => lhs == vreg || rhs == vreg,
-            Self::Immediate(lhs, _) | Self::Zero(lhs) => lhs == vreg,
-        }
-    }
-}
-
-fn extract_live_compare(inst: &SelectedInstruction) -> Option<LiveCompare> {
-    if !inst.provenance.obligations.is_empty()
-        || inst.operands.iter().any(|op| {
-            op.access != RegisterOperandAccess::Use
-                || op.fixed_view.is_some()
-                || op.tied_to.is_some()
-        })
-    {
-        return None;
-    }
-    match inst.kind {
-        SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => Some(LiveCompare::Pair(
-            inst.operands[0].virtual_register,
-            inst.operands[1].virtual_register,
-        )),
-        SelectedInstructionKind::CompareI64Immediate { immediate } if inst.operands.len() == 1 => {
-            Some(LiveCompare::Immediate(
-                inst.operands[0].virtual_register,
-                immediate,
-            ))
-        }
-        SelectedInstructionKind::CompareI64Zero if inst.operands.len() == 1 => {
-            Some(LiveCompare::Zero(inst.operands[0].virtual_register))
-        }
-        _ => None,
-    }
-}
-
-fn extract_zero_compare_operand(inst: &SelectedInstruction) -> Option<VirtualRegisterId> {
-    match extract_live_compare(inst)? {
-        LiveCompare::Zero(v) => Some(v),
-        LiveCompare::Immediate(v, IntegerValue::Unsigned(0) | IntegerValue::Signed(0)) => Some(v),
-        _ => None,
-    }
-}
-
-fn inst_writes_nzcv(
-    inst: &SelectedInstruction,
-    nzcv_units: &[register_model::RegisterUnitId],
-) -> bool {
-    inst.implicit_defs.iter().any(|u| nzcv_units.contains(u))
-        || inst.clobbers.iter().any(|u| nzcv_units.contains(u))
-}
-
-fn inst_reads_nzcv(
-    inst: &SelectedInstruction,
-    nzcv_units: &[register_model::RegisterUnitId],
-) -> bool {
-    inst.implicit_uses.iter().any(|u| nzcv_units.contains(u))
-}
-
-fn count_function_vreg_uses(function: &SelectedFunction) -> HashMap<VirtualRegisterId, usize> {
-    let mut uses: HashMap<VirtualRegisterId, usize> = HashMap::new();
-    let count_succ = |uses: &mut HashMap<VirtualRegisterId, usize>,
-                      succ: &selected_instructions::SelectedSuccessor| {
-        for b in &succ.bindings {
-            if let SelectedValueTransport::Registers { argument, .. } = b.transport {
-                *uses.entry(argument).or_insert(0) += 1;
-            }
-        }
-        for sb in &succ.structural_bindings {
-            match sb.transport {
-                SelectedStructuralTransport::WholeValue { argument, .. } => {
-                    *uses.entry(argument).or_insert(0) += 1;
-                }
-                SelectedStructuralTransport::ScalarReference {
-                    base: selected_instructions::SelectedAddressBase::Register(argument),
-                    ..
-                }
-                | SelectedStructuralTransport::Address {
-                    base: selected_instructions::SelectedAddressBase::Register(argument),
-                    ..
-                } => {
-                    *uses.entry(argument).or_insert(0) += 1;
-                }
-                _ => {}
-            }
-        }
-        if let Some(case) = &succ.structural_case {
-            if let selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. } =
-                case.source
-            {
-                *uses.entry(pointer).or_insert(0) += 1;
-            }
-            for p in &case.payloads {
-                if let SelectedCasePayloadTransport::Registers { argument, .. } = p.transport {
-                    *uses.entry(argument).or_insert(0) += 1;
-                }
-            }
-        }
-    };
-    for block in function.blocks.iter() {
-        for inst in &block.instructions {
-            for op in &inst.operands {
-                if !matches!(op.access, RegisterOperandAccess::Def) {
-                    *uses.entry(op.virtual_register).or_insert(0) += 1;
-                }
-            }
-        }
-        for op in &terminator_instruction(&block.terminator).operands {
-            if !matches!(op.access, RegisterOperandAccess::Def) {
-                *uses.entry(op.virtual_register).or_insert(0) += 1;
-            }
-        }
-        for succ in terminator_successors(&block.terminator) {
-            count_succ(&mut uses, succ);
-        }
-    }
-    uses
-}
-
-/// Folds `MaterializeBoolean*` / boolean `SelectI64` + `CompareI64Zero` /
-/// `CompareI64Immediate(0)` + `SelectI64` sharing live NZCV flags, and elides
-/// duplicate consecutive compares with identical live operands.
-///
-/// For example, two selects on `off_s >= rng1` collapse from
-/// `cmp; cset b, hs; sub; cmp b, #0; csel; cmp b, #0; csel`
-/// into `cmp; sub; csel hs; csel hs`.
-pub(super) fn fold_select_flag_reuse(
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
-) -> bool {
-    let Some(select_key) = keys.select_i64 else {
-        return false;
-    };
-    let Some(select_row) = environment.constraint(select_key) else {
-        return false;
-    };
-    let nzcv_units = &select_row.implicit_uses;
-    if nzcv_units.is_empty() {
-        return false;
-    }
-
-    let mem_access_insts: HashSet<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .map(|a| a.instruction)
-        .collect();
-    let mut origin_vregs_by_inst: HashMap<SelectedInstructionId, Vec<VirtualRegisterId>> =
-        HashMap::new();
-    for r in &function.virtual_registers {
-        if let Some(inst_id) = origin_instruction(r.origin) {
-            origin_vregs_by_inst.entry(inst_id).or_default().push(r.id);
-        }
-    }
-    let multi_def_vregs = collect_multi_def_vregs(function);
-    let mut use_counts = count_function_vreg_uses(function);
-    let mut changed = false;
-
-    for block in function.blocks.iter_mut() {
-        let len = block.instructions.len();
-        if len < 2 {
-            continue;
-        }
-        let term_reads_nzcv =
-            inst_reads_nzcv(terminator_instruction(&block.terminator), nzcv_units);
-        let mut const_01: HashMap<VirtualRegisterId, u8> = HashMap::new();
-        let mut bool_producers: HashMap<VirtualRegisterId, SelectI64Condition> = HashMap::new();
-        let mut live_cmp: Option<(usize, LiveCompare)> = None;
-        let mut delete = vec![false; len];
-        let mut block_changed = false;
-
-        for i in 0..len {
-            if delete[i] {
-                continue;
-            }
-            // 1. Fold `CompareI64Zero(b)` / `CompareI64Immediate(0)(b)` when `b`
-            //    was materialized from the currently live NZCV flags and every
-            //    flag consumer before the next flag write is `SelectI64(NE|EQ)`.
-            if !mem_access_insts.contains(&block.instructions[i].id)
-                && let Some(cond_vreg) = extract_zero_compare_operand(&block.instructions[i])
-                && let Some(&orig_cond) = bool_producers.get(&cond_vreg)
-            {
-                let mut select_targets: Vec<(usize, SelectI64Condition)> = Vec::new();
-                let mut can_fold = true;
-                let mut hit_flag_write = false;
-                for (j, cand) in block.instructions.iter().enumerate().skip(i + 1) {
-                    if inst_reads_nzcv(cand, nzcv_units) {
-                        match cand.kind {
-                            SelectedInstructionKind::SelectI64 {
-                                condition: SelectI64Condition::NotEqual,
-                            } => select_targets.push((j, orig_cond)),
-                            SelectedInstructionKind::SelectI64 {
-                                condition: SelectI64Condition::Equal,
-                            } => select_targets.push((j, orig_cond.invert())),
-                            _ => {
-                                can_fold = false;
-                                break;
-                            }
-                        }
-                    }
-                    if inst_writes_nzcv(cand, nzcv_units) {
-                        hit_flag_write = true;
-                        break;
-                    }
-                }
-                let mut term_new_cond: Option<SelectI64Condition> = None;
-                if !hit_flag_write && term_reads_nzcv {
-                    let (candidate_cond, edges_pair) = match &block.terminator {
-                        SelectedTerminator::ConditionalBranch {
-                            instruction,
-                            when_nonzero,
-                            when_zero,
-                        } if instruction.kind
-                            == SelectedInstructionKind::ConditionalBranchNonZero
-                            && instruction.operands.is_empty() =>
-                        {
-                            (Some(orig_cond), Some((when_nonzero, when_zero)))
-                        }
-                        SelectedTerminator::ConditionalBranchZero {
-                            instruction,
-                            when_zero,
-                            when_nonzero,
-                        } if instruction.kind == SelectedInstructionKind::ConditionalBranchZero
-                            && instruction.operands.is_empty() =>
-                        {
-                            (Some(orig_cond.invert()), Some((when_zero, when_nonzero)))
-                        }
-                        _ => (None, None),
-                    };
-                    let (has_op_cont, has_case_dispatch_cont) = match edges_pair {
-                        Some((a, b)) => (
-                            matches!(
-                                a.role,
-                                selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
-                            ) || matches!(
-                                b.role,
-                                selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
-                            ),
-                            a.role
-                                == selected_instructions::SelectedSuccessorRole::CaseDispatchContinuation
-                                || b.role
-                                    == selected_instructions::SelectedSuccessorRole::CaseDispatchContinuation,
-                        ),
-                        None => (false, false),
-                    };
-                    match candidate_cond {
-                        Some(c @ (SelectI64Condition::NotEqual | SelectI64Condition::Equal))
-                            if !has_op_cont =>
-                        {
-                            term_new_cond = Some(c);
-                        }
-                        Some(
-                            c @ (SelectI64Condition::U64LessThan
-                            | SelectI64Condition::I64LessThan
-                            | SelectI64Condition::U64GreaterOrEqual
-                            | SelectI64Condition::I64GreaterOrEqual),
-                        ) if !has_op_cont && !has_case_dispatch_cont => {
-                            term_new_cond = Some(c);
-                        }
-                        _ => {
-                            can_fold = false;
-                        }
-                    }
-                }
-                if can_fold && (!select_targets.is_empty() || term_new_cond.is_some()) {
-                    for &(j, new_cond) in &select_targets {
-                        block.instructions[j].kind = SelectedInstructionKind::SelectI64 {
-                            condition: new_cond,
-                        };
-                    }
-                    let folded_prov = std::mem::take(&mut block.instructions[i].provenance);
-                    if let Some(new_cond) = term_new_cond {
-                        let (mut term_inst, taken, fallthrough) = match block.terminator.clone() {
-                            SelectedTerminator::ConditionalBranch {
-                                instruction,
-                                when_nonzero,
-                                when_zero,
-                            } => (instruction, when_nonzero, when_zero),
-                            SelectedTerminator::ConditionalBranchZero {
-                                instruction,
-                                when_zero,
-                                when_nonzero,
-                            } => (instruction, when_zero, when_nonzero),
-                            _ => unreachable!("checked above"),
-                        };
-                        if select_targets.is_empty() {
-                            merge_provenance_data(&mut term_inst.provenance, folded_prov);
-                        } else {
-                            merge_provenance_data(
-                                &mut block.instructions[select_targets[0].0].provenance,
-                                folded_prov,
-                            );
-                        }
-                        block.terminator = match new_cond {
-                            SelectI64Condition::NotEqual => {
-                                term_inst.kind = SelectedInstructionKind::ConditionalBranchNonZero;
-                                SelectedTerminator::ConditionalBranch {
-                                    instruction: term_inst,
-                                    when_nonzero: taken,
-                                    when_zero: fallthrough,
-                                }
-                            }
-                            SelectI64Condition::Equal => {
-                                term_inst.kind = SelectedInstructionKind::ConditionalBranchZero;
-                                SelectedTerminator::ConditionalBranchZero {
-                                    instruction: term_inst,
-                                    when_zero: taken,
-                                    when_nonzero: fallthrough,
-                                }
-                            }
-                            SelectI64Condition::U64LessThan => {
-                                term_inst.kind =
-                                    SelectedInstructionKind::ConditionalBranchU64LessThan;
-                                SelectedTerminator::ConditionalBranchU64LessThan {
-                                    instruction: term_inst,
-                                    when_less: taken,
-                                    when_not_less: fallthrough,
-                                }
-                            }
-                            SelectI64Condition::I64LessThan => {
-                                term_inst.kind =
-                                    SelectedInstructionKind::ConditionalBranchI64LessThan;
-                                SelectedTerminator::ConditionalBranchI64LessThan {
-                                    instruction: term_inst,
-                                    when_less: taken,
-                                    when_not_less: fallthrough,
-                                }
-                            }
-                            SelectI64Condition::U64GreaterOrEqual => {
-                                term_inst.kind =
-                                    SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual;
-                                SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
-                                    instruction: term_inst,
-                                    when_not_less: taken,
-                                    when_less: fallthrough,
-                                }
-                            }
-                            SelectI64Condition::I64GreaterOrEqual => {
-                                term_inst.kind =
-                                    SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual;
-                                SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
-                                    instruction: term_inst,
-                                    when_not_less: taken,
-                                    when_less: fallthrough,
-                                }
-                            }
-                            _ => unreachable!("filtered above"),
-                        };
-                    } else {
-                        merge_provenance_data(
-                            &mut block.instructions[select_targets[0].0].provenance,
-                            folded_prov,
-                        );
-                    }
-                    delete[i] = true;
-                    if let Some(c) = use_counts.get_mut(&cond_vreg) {
-                        *c = c.saturating_sub(1);
-                    }
-                    block_changed = true;
-                    continue;
-                }
-            }
-
-            // 2. Elide duplicate consecutive compare with identical live operands.
-            if !mem_access_insts.contains(&block.instructions[i].id)
-                && let Some(cur_cmp) = extract_live_compare(&block.instructions[i])
-                && let Some((prev_idx, prev_cmp)) = live_cmp
-                && prev_cmp == cur_cmp
-            {
-                let dup_prov = std::mem::take(&mut block.instructions[i].provenance);
-                merge_provenance_data(&mut block.instructions[prev_idx].provenance, dup_prov);
-                delete[i] = true;
-                for op in &block.instructions[i].operands {
-                    if let Some(c) = use_counts.get_mut(&op.virtual_register) {
-                        *c = c.saturating_sub(1);
-                    }
-                }
-                block_changed = true;
-                continue;
-            }
-
-            // 3. Advance flag / boolean / constant state across `block.instructions[i]`.
-            let inst = &block.instructions[i];
-            if inst_writes_nzcv(inst, nzcv_units) {
-                bool_producers.clear();
-                live_cmp = extract_live_compare(inst).map(|c| (i, c));
-            }
-            for op in &inst.operands {
-                if !matches!(op.access, RegisterOperandAccess::Use) {
-                    const_01.remove(&op.virtual_register);
-                    bool_producers.remove(&op.virtual_register);
-                    if live_cmp.is_some_and(|(_, c)| c.uses_vreg(op.virtual_register)) {
-                        live_cmp = None;
-                    }
-                }
-            }
-            let no_fixed = inst
-                .operands
-                .iter()
-                .all(|op| op.fixed_view.is_none() && op.tied_to.is_none());
-            if no_fixed && !mem_access_insts.contains(&inst.id) {
-                match inst.kind {
-                    SelectedInstructionKind::MaterializeI64 { value }
-                        if inst.operands.len() == 1
-                            && inst.operands[0].access == RegisterOperandAccess::Def =>
-                    {
-                        match value {
-                            IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
-                                const_01.insert(inst.operands[0].virtual_register, 0);
-                            }
-                            IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => {
-                                const_01.insert(inst.operands[0].virtual_register, 1);
-                            }
-                            _ => {}
-                        }
-                    }
-                    kind if SelectI64Condition::from_materialize_boolean(kind).is_some()
-                        && inst.operands.len() == 1
-                        && inst.operands[0].access == RegisterOperandAccess::Def
-                        && inst_reads_nzcv(inst, nzcv_units) =>
-                    {
-                        if let Some(cond) = SelectI64Condition::from_materialize_boolean(kind) {
-                            bool_producers.insert(inst.operands[0].virtual_register, cond);
-                        }
-                    }
-                    SelectedInstructionKind::SelectI64 { condition }
-                        if inst.operands.len() == 3
-                            && inst.operands[0].access == RegisterOperandAccess::Use
-                            && inst.operands[1].access == RegisterOperandAccess::Use
-                            && inst.operands[2].access == RegisterOperandAccess::Def
-                            && inst_reads_nzcv(inst, nzcv_units) =>
-                    {
-                        let t = const_01.get(&inst.operands[0].virtual_register).copied();
-                        let f = const_01.get(&inst.operands[1].virtual_register).copied();
-                        match (t, f) {
-                            (Some(1), Some(0)) => {
-                                bool_producers.insert(inst.operands[2].virtual_register, condition);
-                            }
-                            (Some(0), Some(1)) => {
-                                bool_producers
-                                    .insert(inst.operands[2].virtual_register, condition.invert());
-                            }
-                            _ => {}
-                        }
-                    }
-                    SelectedInstructionKind::CopyI64 | SelectedInstructionKind::ZeroExtendU8
-                        if inst.operands.len() == 2
-                            && inst.operands[0].access == RegisterOperandAccess::Use
-                            && inst.operands[1].access == RegisterOperandAccess::Def =>
-                    {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if let Some(&cond) = bool_producers.get(&src) {
-                            bool_producers.insert(dst, cond);
-                        }
-                        if let Some(&c) = const_01.get(&src) {
-                            const_01.insert(dst, c);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        if block_changed {
-            // Remove now-dead `MaterializeBoolean*`, boolean `SelectI64`, `CopyI64`,
-            // `ZeroExtendU8`, and `MaterializeI64` instructions left unused after folding.
-            for i in (0..len).rev() {
-                if delete[i] {
-                    continue;
-                }
-                let inst = &block.instructions[i];
-                let dce_eligible = SelectI64Condition::from_materialize_boolean(inst.kind)
-                    .is_some()
-                    || matches!(
-                        inst.kind,
-                        SelectedInstructionKind::SelectI64 { .. }
-                            | SelectedInstructionKind::CopyI64
-                            | SelectedInstructionKind::ZeroExtendU8
-                            | SelectedInstructionKind::MaterializeI64 { .. }
-                    );
-                if !dce_eligible
-                    || mem_access_insts.contains(&inst.id)
-                    || !inst.implicit_defs.is_empty()
-                    || !inst.clobbers.is_empty()
-                    || !inst.provenance.obligations.is_empty()
-                    || inst
-                        .operands
-                        .iter()
-                        .any(|op| op.fixed_view.is_some() || op.tied_to.is_some())
-                {
-                    continue;
-                }
-                let mut defs = inst
-                    .operands
-                    .iter()
-                    .filter(|op| op.access == RegisterOperandAccess::Def);
-                let Some(def_op) = defs.next() else {
-                    continue;
-                };
-                let other_origin_depends = origin_vregs_by_inst.get(&inst.id).is_some_and(|regs| {
-                    regs.iter().any(|&r| {
-                        r != def_op.virtual_register && use_counts.get(&r).copied().unwrap_or(0) > 0
-                    })
-                });
-                if defs.next().is_some()
-                    || other_origin_depends
-                    || multi_def_vregs.contains(&def_op.virtual_register)
-                    || use_counts
-                        .get(&def_op.virtual_register)
-                        .copied()
-                        .unwrap_or(0)
-                        != 0
-                {
-                    continue;
-                }
-                let later_host = (i + 1..len).find(|&k| !delete[k]);
-                if later_host.is_none() {
-                    let can_transfer_to_term = !matches!(
-                        block.terminator,
-                        SelectedTerminator::OperationInvokeNoNormal { .. }
-                            | SelectedTerminator::OperationTrap { .. }
-                    ) && !selected_instructions::terminator_successors(&block.terminator)
-                        .iter()
-                        .any(|s| {
-                            matches!(
-                                s.role,
-                                selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
-                            )
-                        });
-                    if (!can_transfer_to_term && !inst.provenance.work.is_empty())
-                        || !inst.provenance.edges.is_empty()
-                    {
-                        continue;
-                    }
-                }
-                for op in &inst.operands {
-                    if op.access == RegisterOperandAccess::Use
-                        && let Some(c) = use_counts.get_mut(&op.virtual_register)
-                    {
-                        *c = c.saturating_sub(1);
-                    }
-                }
-                let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
-                if let Some(host_idx) = later_host {
-                    merge_provenance_data(&mut block.instructions[host_idx].provenance, dead_prov);
-                } else {
-                    let term_prov = &mut selected_instructions::terminator_instruction_mut(
-                        &mut block.terminator,
-                    )
-                    .provenance;
-                    merge_provenance_data(term_prov, dead_prov);
-                }
-                delete[i] = true;
-            }
-
-            let mut idx = 0usize;
-            block.instructions.retain(|_| {
-                let keep = !delete[idx];
-                idx += 1;
-                keep
-            });
-            changed = true;
-        }
-    }
-
-    changed
-}
+pub(super) use super::flag_reuse::fold_select_flag_reuse;
