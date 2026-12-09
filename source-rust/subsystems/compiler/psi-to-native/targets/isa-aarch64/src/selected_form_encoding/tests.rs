@@ -4259,3 +4259,144 @@ fn packed_u8x8_umull_umlal_and_uqrshrn_encode_exact_neon_words() {
         .is_err()
     );
 }
+
+#[test]
+fn load_and_store_pair_forms_encode_and_reject_invalid_operands() {
+    let p = &phys();
+
+    // ldp x1, x2, [x0, #16] -> 0xa941_0801
+    let gpr_ops = vs(p, &["x0", "x1", "x2"]);
+    let enc_ldp = encode_aarch64_selected_form(
+        p,
+        Kind::Load64Pair { byte_offset: 16 },
+        key(Fam::Load64Pair),
+        &gpr_ops,
+    )
+    .unwrap();
+    assert_eq!(enc_ldp.bytes(), &0xa941_0801_u32.to_le_bytes());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::Load64Pair { byte_offset: 16 },
+            key(Fam::Load64Pair),
+            &gpr_ops,
+            enc_ldp.bytes(),
+        )
+        .unwrap(),
+        enc_ldp
+    );
+
+    // stp x1, x2, [x0, #504] -> 0xa91f_8801
+    let enc_stp = encode_aarch64_selected_form(
+        p,
+        Kind::Store64Pair { byte_offset: 504 },
+        key(Fam::Store64Pair),
+        &gpr_ops,
+    )
+    .unwrap();
+    assert_eq!(enc_stp.bytes(), &0xa91f_8801_u32.to_le_bytes());
+
+    // stp x3, x3, [x4, #0] -> 0xa900_0c83 (duplicate source is valid on STP)
+    let dup_gpr = vs(p, &["x4", "x3", "x3"]);
+    let enc_stp_dup = encode_aarch64_selected_form(
+        p,
+        Kind::Store64Pair { byte_offset: 0 },
+        key(Fam::Store64Pair),
+        &dup_gpr,
+    )
+    .unwrap();
+    assert_eq!(enc_stp_dup.bytes(), &0xa900_0c83_u32.to_le_bytes());
+
+    // ldp x3, x3, [x4, #0] must be rejected (ARMv8-A UNPREDICTABLE when rt1 == rt2)
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::Load64Pair { byte_offset: 0 },
+            key(Fam::Load64Pair),
+            &dup_gpr,
+        )
+        .is_err()
+    );
+    // Misaligned or out-of-range offsets must be rejected
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::Load64Pair { byte_offset: 4 },
+            key(Fam::Load64Pair),
+            &gpr_ops,
+        )
+        .is_err()
+    );
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::Store64Pair { byte_offset: 512 },
+            key(Fam::Store64Pair),
+            &gpr_ops,
+        )
+        .is_err()
+    );
+
+    // ldp q1, q2, [x3, #32] -> 0xad41_0861
+    let vec_load_ops = vs(p, &["x3", "q1", "q2"]);
+    let enc_vldp = encode_aarch64_selected_form(
+        p,
+        Kind::PackedLoad128Pair { byte_offset: 32 },
+        key(Fam::PackedLoad128Pair),
+        &vec_load_ops,
+    )
+    .unwrap();
+    assert_eq!(enc_vldp.bytes(), &0xad41_0861_u32.to_le_bytes());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::PackedLoad128Pair { byte_offset: 32 },
+            key(Fam::PackedLoad128Pair),
+            &vec_load_ops,
+            enc_vldp.bytes(),
+        )
+        .unwrap(),
+        enc_vldp
+    );
+
+    // stp q4, q5, [x6, #1008] -> 0xad1f_94c4
+    let vec_store_ops = vs(p, &["x6", "q4", "q5"]);
+    let enc_vstp = encode_aarch64_selected_form(
+        p,
+        Kind::PackedStore128Pair { byte_offset: 1008 },
+        key(Fam::PackedStore128Pair),
+        &vec_store_ops,
+    )
+    .unwrap();
+    assert_eq!(enc_vstp.bytes(), &0xad1f_94c4_u32.to_le_bytes());
+
+    // ldp q1, q1, [x3, #0], misaligned offset, and >1008 must be rejected
+    let dup_vec = vs(p, &["x3", "q1", "q1"]);
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedLoad128Pair { byte_offset: 0 },
+            key(Fam::PackedLoad128Pair),
+            &dup_vec,
+        )
+        .is_err()
+    );
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedLoad128Pair { byte_offset: 8 },
+            key(Fam::PackedLoad128Pair),
+            &vec_load_ops,
+        )
+        .is_err()
+    );
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedStore128Pair { byte_offset: 1024 },
+            key(Fam::PackedStore128Pair),
+            &vec_store_ops,
+        )
+        .is_err()
+    );
+}

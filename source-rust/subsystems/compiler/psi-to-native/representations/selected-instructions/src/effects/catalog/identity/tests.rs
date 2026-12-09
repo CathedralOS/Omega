@@ -141,6 +141,10 @@ fn keys() -> SelectedConstraintKeys {
             store_float64_frame: Some(instruction(1260)),
             packed_load32_indexed: Some(instruction(1235)),
             packed_store32_indexed: Some(instruction(1236)),
+            load64_pair: Some(instruction(1261)),
+            store64_pair: Some(instruction(1262)),
+            packed_load128_pair: Some(instruction(1263)),
+            packed_store128_pair: Some(instruction(1264)),
             multiply_add_i64: Some(instruction(1229)),
             packed_from_gpr64_pair: Some(instruction(938)),
             packed_add_i16x8_reg: Some(instruction(939)),
@@ -1088,7 +1092,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 518] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 522] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1569,6 +1573,10 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 518] = [
     (MachineAlternativeFamily::PackedStore32Indexed, 603),
     (MachineAlternativeFamily::PackedLoad128Indexed, 633),
     (MachineAlternativeFamily::PackedStore128Indexed, 634),
+    (MachineAlternativeFamily::Load64Pair, 647),
+    (MachineAlternativeFamily::Store64Pair, 648),
+    (MachineAlternativeFamily::PackedLoad128Pair, 649),
+    (MachineAlternativeFamily::PackedStore128Pair, 650),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

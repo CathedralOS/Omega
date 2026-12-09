@@ -432,6 +432,39 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
         (
             MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
                 pointer_operand: 0,
+                byte_count: 32,
+            },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if declaration.semantic == MachineSemanticKind::PackedLoad128Pair
+            && declaration.memory == crate::MachineMemoryEffect::PackedVectorLoadBytesV1
+            && declaration.trap == MayArchitecturalFaultV1
+            && encoded.control == MachineEncodedControlEffect::FallThroughV1
+            && encoded.external_operand_reads == [0]
+            && encoded.external_operand_writes == [1, 2]
+            && constraint.operands.len() == 3
+            && constraint.operands[0].operand == 0
+            && constraint.operands[0].access == register_model::RegisterOperandAccess::Use
+            && constraint.operands[0].fixed_view.is_none()
+            && constraint.operands[0].tied_to.is_none()
+            && !constraint.operands[0].early_clobber
+            && constraint.operands[1].operand == 1
+            && constraint.operands[1].access == register_model::RegisterOperandAccess::Def
+            && constraint.operands[1].fixed_view.is_none()
+            && constraint.operands[1].tied_to.is_none()
+            && !constraint.operands[1].early_clobber
+            && constraint.operands[2].operand == 2
+            && constraint.operands[2].access == register_model::RegisterOperandAccess::Def
+            && constraint.operands[2].fixed_view.is_none()
+            && constraint.operands[2].tied_to.is_none()
+            && !constraint.operands[2].early_clobber
+            && implicit_roster_matches(encoded, constraint) =>
+        {
+            true
+        }
+        (
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
                 byte_count,
             },
             MachineEncodedStackEffect::UnchangedV1,
@@ -504,6 +537,7 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             (declaration.semantic, byte_count),
             (MachineSemanticKind::PackedStore32Indexed, 4)
                 | (MachineSemanticKind::PackedStore128Indexed, 16)
+                | (MachineSemanticKind::PackedStore128Pair, 32)
         ) && declaration.memory == crate::MachineMemoryEffect::PackedVectorStoreBytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1

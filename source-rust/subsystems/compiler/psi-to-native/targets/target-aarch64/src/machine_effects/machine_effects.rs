@@ -218,6 +218,7 @@ fn declaration(
                 | MachineSemanticKind::Load16
                 | MachineSemanticKind::Load32
                 | MachineSemanticKind::Load64
+                | MachineSemanticKind::Load64Pair
                 | MachineSemanticKind::Load8Indexed
                 | MachineSemanticKind::Load16Indexed
                 | MachineSemanticKind::Load32Indexed
@@ -352,6 +353,7 @@ fn declaration(
                 | MachineSemanticKind::PackedLoad32ZeroExtend
                 | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
                 | MachineSemanticKind::PackedLoad128Indexed
+                | MachineSemanticKind::PackedLoad128Pair
                 | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
                 | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
         ) {
@@ -363,6 +365,7 @@ fn declaration(
                 | MachineSemanticKind::PackedStore32
                 | MachineSemanticKind::PackedStore32Indexed
                 | MachineSemanticKind::PackedStore128Indexed
+                | MachineSemanticKind::PackedStore128Pair
                 | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
                 | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
                 | MachineSemanticKind::PackedInterleave4U8x8RegsToMem
@@ -429,6 +432,7 @@ fn declaration(
         } else if matches!(
             semantic,
             MachineSemanticKind::Store
+                | MachineSemanticKind::Store64Pair
                 | MachineSemanticKind::StorePacked
                 | MachineSemanticKind::StoreIndexed
         ) {
@@ -445,6 +449,7 @@ fn declaration(
                 | MachineSemanticKind::Load16
                 | MachineSemanticKind::Load32
                 | MachineSemanticKind::Load64
+                | MachineSemanticKind::Load64Pair
                 | MachineSemanticKind::Load8Indexed
                 | MachineSemanticKind::Load16Indexed
                 | MachineSemanticKind::Load32Indexed
@@ -467,6 +472,7 @@ fn declaration(
                 | MachineSemanticKind::PackedLoad128Frame
                 | MachineSemanticKind::PackedStore128Frame
                 | MachineSemanticKind::Store
+                | MachineSemanticKind::Store64Pair
                 | MachineSemanticKind::LoadPacked3
                 | MachineSemanticKind::LoadPacked5
                 | MachineSemanticKind::LoadPacked6
@@ -610,8 +616,10 @@ fn declaration(
                 | MachineSemanticKind::PackedStore32
                 | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
                 | MachineSemanticKind::PackedLoad128Indexed
+                | MachineSemanticKind::PackedLoad128Pair
                 | MachineSemanticKind::PackedStore32Indexed
                 | MachineSemanticKind::PackedStore128Indexed
+                | MachineSemanticKind::PackedStore128Pair
                 | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
                 | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
                 | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
@@ -775,6 +783,7 @@ fn encoded_effects(
         S::Load16 => load(2, vec![1]),
         S::Load32 => load(4, vec![1]),
         S::Load64 => load(8, vec![1]),
+        S::Load64Pair => load(16, vec![1, 2]),
         S::LoadPacked3 => load(3, vec![1, 2]),
         S::LoadPacked5 => load(5, vec![1, 2]),
         S::LoadPacked6 => load(6, vec![1, 2]),
@@ -833,6 +842,11 @@ fn encoded_effects(
         ),
         S::Store => memory(
             vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
+        ),
+        S::Store64Pair => memory(
+            vec![0, 1, 2],
             vec![],
             MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
         ),
@@ -1292,6 +1306,22 @@ fn encoded_effects(
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
                 byte_count: 16,
+            },
+        ),
+        S::PackedLoad128Pair => memory(
+            vec![0],
+            vec![1, 2],
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 32,
+            },
+        ),
+        S::PackedStore128Pair => memory(
+            vec![0, 1, 2],
+            vec![],
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 32,
             },
         ),
         S::PackedMaterializeZero | S::MaterializeScalarFloatImmediate => plain(vec![], vec![0]),

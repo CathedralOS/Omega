@@ -441,6 +441,8 @@ fn family_and_operand_count(kind: Kind) -> Result<(Fam, usize), Error> {
                 .operand_count();
             (family, count)
         }
+        Kind::Load64Pair { .. } => (Fam::Load64Pair, 3),
+        Kind::Store64Pair { .. } => (Fam::Store64Pair, 3),
         Kind::ReturnScalar => (Fam::ReturnScalar, 1),
         Kind::ReturnAggregate { fragment_count } => {
             if !(1..=2).contains(&fragment_count) {
@@ -598,6 +600,34 @@ fn encode_words(kind: Kind, r: &[u8]) -> Result<Vec<u8>, Error> {
         | Kind::SaturatingDivide { .. }
         | Kind::SaturatingRemainder { .. }
         | Kind::SaturatingMultiply { .. } => append_saturating(&mut w, kind, r)?,
+        Kind::Load64Pair { byte_offset } => {
+            if byte_offset % 8 != 0 || byte_offset > 504 || r[1] == r[2] {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let imm7 = byte_offset / 8;
+            // LDP Xt1, Xt2, [Xn, #imm]
+            w.push(
+                0xa940_0000
+                    | (imm7 << 15)
+                    | (u32::from(r[2]) << 10)
+                    | (u32::from(r[0]) << 5)
+                    | u32::from(r[1]),
+            );
+        }
+        Kind::Store64Pair { byte_offset } => {
+            if byte_offset % 8 != 0 || byte_offset > 504 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let imm7 = byte_offset / 8;
+            // STP Xt1, Xt2, [Xn, #imm]
+            w.push(
+                0xa900_0000
+                    | (imm7 << 15)
+                    | (u32::from(r[2]) << 10)
+                    | (u32::from(r[0]) << 5)
+                    | u32::from(r[1]),
+            );
+        }
         Kind::ReturnScalar | Kind::ReturnAggregate { .. } | Kind::ReturnUnit => {
             w.push(u32::from_le_bytes(crate::ORDINARY_RETURN_BYTES));
         }
@@ -769,6 +799,8 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
                     .collect(),
                 true,
             ),
+            Kind::Load64Pair { .. } => (vec![0], vec![1, 2], false),
+            Kind::Store64Pair { .. } => (vec![0, 1, 2], vec![], false),
             Kind::MaterializeI64 { .. } | Kind::ImageAddress { .. } => (vec![], vec![0], false),
             selected_instructions::saturating_add_or_subtract_pattern!()
             | Kind::SaturatingDivide { .. }
@@ -838,6 +870,21 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
                 trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
                 control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
             }
+        }
+        Kind::Load64Pair { .. } => {
+            let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);
+            eff.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 0,
+                byte_count: 16,
+            };
+            eff.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+            eff
+        }
+        Kind::Store64Pair { .. } => {
+            let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);
+            eff.memory = MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 };
+            eff.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+            eff
         }
         _ => {
             let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);

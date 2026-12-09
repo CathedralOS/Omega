@@ -494,7 +494,7 @@ pub(super) fn validate_encoded_effects(
         }
     }
     let expected_vec_mem = match declaration.semantic {
-        MachineSemanticKind::PackedLoad256 => Some((
+        MachineSemanticKind::PackedLoad256 | MachineSemanticKind::PackedLoad128Pair => Some((
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
             true,
             32_u16,
@@ -519,7 +519,7 @@ pub(super) fn validate_encoded_effects(
             4,
             true,
         )),
-        MachineSemanticKind::PackedStore256 => Some((
+        MachineSemanticKind::PackedStore256 | MachineSemanticKind::PackedStore128Pair => Some((
             crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
             false,
             32,

@@ -374,6 +374,7 @@ pub(super) fn validate_encoded_memory_and_stack(
                     | (MachineSemanticKind::Load16, 2)
                     | (MachineSemanticKind::Load32, 4)
                     | (MachineSemanticKind::Load64, 8)
+                    | (MachineSemanticKind::Load64Pair, 16)
                     | (MachineSemanticKind::CompareMemI64, 8)
                     | (MachineSemanticKind::CompareMemByteImmediate, 1)
                     | (MachineSemanticKind::CompareMemI64Immediate, 8)
@@ -406,6 +407,14 @@ pub(super) fn validate_encoded_memory_and_stack(
                 | (MachineSemanticKind::LoadFloat64Frame, 8)
                 | (MachineSemanticKind::PackedLoad128Frame, 16)
         ) && declaration.memory == ReadFrameStorageV1 => {}
+        (
+            MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if declaration.semantic == crate::MachineSemanticKind::Store64Pair
+            && declaration.memory == WritePointerV1
+            && encoded.external_operand_reads == [0, 1, 2]
+            && encoded.external_operand_writes.is_empty() => {}
         (
             MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
             MachineEncodedStackEffect::UnchangedV1,

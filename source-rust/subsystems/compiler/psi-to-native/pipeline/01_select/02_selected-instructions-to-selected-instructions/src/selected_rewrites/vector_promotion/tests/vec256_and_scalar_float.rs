@@ -3260,17 +3260,43 @@ fn coalesces_16byte_vector_edge_copy_eliminating_scalar_half_copies_and_keeps_no
             "target {target:?}: expected vector temp slots pruned: {:?}",
             func.local_storage_slots
         );
-        let scalar_stores_to_out_scalar = out_insts
-            .iter()
-            .filter(|i| {
-                matches!(i.kind, SelectedInstructionKind::Store { byte_size: 8, .. })
-                    && i.operands[0].virtual_register == out_scalar_ptr
-            })
-            .count();
-        assert_eq!(
-            scalar_stores_to_out_scalar, 2,
-            "target {target:?}: expected non-vector 16B struct copy to stay scalar: {out_insts:?}"
+        assert!(
+            !out_insts.iter().any(|i| {
+                matches!(
+                    i.kind,
+                    SelectedInstructionKind::PackedStore128 { .. }
+                        | SelectedInstructionKind::PackedStore128Pair { .. }
+                ) && i.operands[0].virtual_register == out_scalar_ptr
+            }),
+            "target {target:?}: expected non-vector 16B struct copy not to use vector stores: {out_insts:?}"
         );
+        if target.architecture == target::Architecture::Aarch64 {
+            let pair_stores_to_out_scalar = out_insts
+                .iter()
+                .filter(|i| {
+                    matches!(
+                        i.kind,
+                        SelectedInstructionKind::Store64Pair { byte_offset: 0 }
+                    ) && i.operands[0].virtual_register == out_scalar_ptr
+                })
+                .count();
+            assert_eq!(
+                pair_stores_to_out_scalar, 1,
+                "target {target:?}: expected non-vector 16B struct copy to pair into Store64Pair: {out_insts:?}"
+            );
+        } else {
+            let scalar_stores_to_out_scalar = out_insts
+                .iter()
+                .filter(|i| {
+                    matches!(i.kind, SelectedInstructionKind::Store { byte_size: 8, .. })
+                        && i.operands[0].virtual_register == out_scalar_ptr
+                })
+                .count();
+            assert_eq!(
+                scalar_stores_to_out_scalar, 2,
+                "target {target:?}: expected non-vector 16B struct copy to stay scalar: {out_insts:?}"
+            );
+        }
     }
 }
 

@@ -1182,6 +1182,26 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes == [2]
         }
         (
+            SelectedInstructionKind::PackedLoad128Pair { .. },
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 32,
+            },
+            None,
+        )
+        | (
+            SelectedInstructionKind::Load64Pair { .. },
+            MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 0,
+                byte_count: 16,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0]
+                && effects.external_operand_writes == [1, 2]
+        }
+        (
             SelectedInstructionKind::PackedStore256 { .. },
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
@@ -1231,6 +1251,19 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 16,
             },
+            None,
+        )
+        | (
+            SelectedInstructionKind::PackedStore128Pair { .. },
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 32,
+            },
+            None,
+        )
+        | (
+            SelectedInstructionKind::Store64Pair { .. },
+            MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
             None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
