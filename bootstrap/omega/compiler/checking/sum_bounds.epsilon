@@ -272,8 +272,8 @@ machine OmegaScalarCompiler::preserved_sum_ceiling(@mutable self, source: @[u8],
 
 machine OmegaScalarCompiler::sum_operands_fit(@mutable self, source: @[u8], state: i32, before: i32,
     a: i32, b: i32, first: i32, second: i32, guard: i32, truth: i32) -> i32 {
-    return (self.parameter_order(source, state, before, a, first, 0, guard, truth, 0) == 1) &&
-        (self.parameter_order(source, state, before, b, second, 0, guard, truth, 0) == 1);
+    return (self.parameter_order(source, state, before, a, 0, first, 0, guard, truth, 0) == 1) &&
+        (self.parameter_order(source, state, before, b, 0, second, 0, guard, truth, 0) == 1);
 }
 
 machine OmegaScalarCompiler::prove_sum_ceiling(@mutable self, source: @[u8], state: i32, before: i32,

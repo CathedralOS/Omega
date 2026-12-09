@@ -319,6 +319,110 @@ def mixed_boolean_local_guard_cases():
     )
 
 
+def slice_length_order_cases():
+    # 6. Slice-length entry orders (`a.length <= b.length`, `<`, `==`) check
+    #    both forwarded and known-length slice arguments and compose
+    #    transitively with index and strict positivity proofs.
+    pos_starts_with = (
+        b"machine starts_with(s: @[u8], pref: @[u8]) -> bool terminates? {\n"
+        b"    transition pref.length <= s.length { true -> walk(s, pref, 0), _ -> false }\n"
+        b"    machine walk(s: @[u8], pref: @[u8], i: u64) -> bool requires pref.length <= s.length terminates? {\n"
+        b"        transition i < pref.length { true -> step(s, pref, i), _ -> true }\n"
+        b"    }\n"
+        b"    machine step(s: @[u8], pref: @[u8], i: u64) -> bool requires pref.length <= s.length, i < pref.length terminates? {\n"
+        b"        transition s[i] == pref[i] { true -> walk(s, pref, i + 1), _ -> false }\n"
+        b"    }\n"
+        b"}\n"
+        b'machine main() -> u8 terminates? {\n'
+        b'    let a: bool = starts_with("https://cathedral", "https://");\n'
+        b'    let b: bool = starts_with("http://x", "https://");\n'
+        b'    let c: bool = starts_with("hi", "hello");\n'
+        b"    match a && !b && !c { true -> 42, _ -> 7 }\n"
+        b"}\n"
+    )
+    pos_strict = (
+        b"machine first_and_at(a: @[u8], b: @[u8], i: u64) -> u8 requires a.length < b.length, i < a.length {\n"
+        b"    let head: u8 = b[0];\n"
+        b"    let elem: u8 = b[i];\n"
+        b"    match head == 10 && elem == 20 { true -> 42, _ -> 7 }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let short: [u8; 2] = [1, 2];\n"
+        b"    let long: [u8; 4] = [10, 20, 30, 40];\n"
+        b"    first_and_at(@short[..], @long[..], 1)\n"
+        b"}\n"
+    )
+    pos_equal = (
+        b"machine check_pair(a: @[u8], b: @[u8], i: u64) -> u8 requires a.length == b.length, i < b.length {\n"
+        b"    match a[i] == b[i] { true -> 42, _ -> 7 }\n"
+        b"}\n"
+        b"machine forward_eq(x: @[u8], y: @[u8], i: u64) -> u8 {\n"
+        b"    transition x.length == y.length && i < y.length { true -> check_pair(x, y, i), _ -> 7 }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let p: [u8; 3] = [5, 9, 11];\n"
+        b"    let q: [u8; 3] = [1, 9, 2];\n"
+        b"    forward_eq(@p[..], @q[..], 1)\n"
+        b"}\n"
+    )
+    pos_known_forwarded = (
+        b"machine need_le(a: @[u8], b: @[u8]) -> u8 requires a.length <= b.length { 42 }\n"
+        b"machine check_both(s: @[u8]) -> u8 {\n"
+        b'    transition s.length >= 3 && s.length <= 4 {\n'
+        b'        true -> match need_le("abc", s) == 42 && need_le(s, "abcd") == 42 { true -> 42, _ -> 7 },\n'
+        b"        _ -> 7\n"
+        b"    }\n"
+        b"}\n"
+        b'machine main() -> u8 { check_both("xyz") }\n'
+    )
+    neg_unguarded = (
+        b"machine need_le(a: @[u8], b: @[u8]) -> u8 requires a.length <= b.length { 42 }\n"
+        b"machine bad(s: @[u8], pref: @[u8]) -> u8 { need_le(pref, s) }\n"
+        b'machine main() -> u8 { bad("abcd", "ab") }\n'
+    )
+    neg_strict_from_incl = (
+        b"machine need_lt(a: @[u8], b: @[u8]) -> u8 requires a.length < b.length { b[0] }\n"
+        b"machine bad(a: @[u8], b: @[u8]) -> u8 {\n"
+        b"    transition a.length <= b.length { true -> need_lt(a, b), _ -> 7 }\n"
+        b"}\n"
+        b'machine main() -> u8 { bad("a", "ab") }\n'
+    )
+    neg_reversed = (
+        b"machine bad(s: @[u8], pref: @[u8], i: u64) -> u8 requires s.length <= pref.length, i < pref.length {\n"
+        b"    s[i]\n"
+        b"}\n"
+        b'machine main() -> u8 { bad("abcd", "abcd", 0) }\n'
+    )
+    neg_incl_index = (
+        b"machine bad(s: @[u8], pref: @[u8], i: u64) -> u8 requires pref.length <= s.length, i <= pref.length {\n"
+        b"    s[i]\n"
+        b"}\n"
+        b'machine main() -> u8 { bad("abcd", "ab", 0) }\n'
+    )
+    neg_eq_from_le = (
+        b"machine need_eq(a: @[u8], b: @[u8]) -> u8 requires a.length == b.length { 42 }\n"
+        b"machine bad(a: @[u8], b: @[u8]) -> u8 {\n"
+        b"    transition a.length <= b.length { true -> need_eq(a, b), _ -> 7 }\n"
+        b"}\n"
+        b'machine main() -> u8 { bad("ab", "ab") }\n'
+    )
+    return (
+        [
+            ("slice-length-starts-with-transitive", encode([("app", 1)], [], [(0, pos_starts_with)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("slice-length-strict-positive", encode([("app", 1)], [], [(0, pos_strict)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("slice-length-equal-symmetric", encode([("app", 1)], [], [(0, pos_equal)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("slice-length-known-vs-forwarded", encode([("app", 1)], [], [(0, pos_known_forwarded)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("slice-length-order-unguarded-refused", encode([("app", 1)], [], [(0, neg_unguarded)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-length-inclusive-cannot-prove-strict", encode([("app", 1)], [], [(0, neg_strict_from_incl)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-length-reversed-order-refused", encode([("app", 1)], [], [(0, neg_reversed)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-length-inclusive-index-refused", encode([("app", 1)], [], [(0, neg_incl_index)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-length-equal-from-inclusive-refused", encode([("app", 1)], [], [(0, neg_eq_from_le)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -331,4 +435,7 @@ if __name__ == "__main__":
     mixed_pos, mixed_neg = mixed_boolean_local_guard_cases()
     programs.extend(mixed_pos)
     refusals.extend(mixed_neg)
+    slice_pos, slice_neg = slice_length_order_cases()
+    programs.extend(slice_pos)
+    refusals.extend(slice_neg)
     run_cases(__doc__, programs, refusals)

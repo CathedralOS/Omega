@@ -8964,7 +8964,7 @@ machine OmegaScalarCompiler::prove_place_bound(
         transition index < self.bound_count[state_index] {
             true -> bound(index, self.entry_bounds[self.bound_first[state_index] + index])
             _ -> return (minimum == 1) && (maximum < 0) && (omega_unsigned_width(kind) > 0) &&
-                (self.entry_order_path(state_index, -1, root, offset, field, 1) == 1)
+                (self.entry_order_path(state_index, -1, 0, root, offset, field, 1) == 1)
         }
     }
     machine bound(index: i32, bound: OmegaEntryBound) {
@@ -8980,14 +8980,14 @@ machine OmegaScalarCompiler::prove_place_bound(
     machine strict_upper_operand(index: i32, bound: OmegaEntryBound) {
         transition (minimum <= 1) && (maximum < 0) && (omega_unsigned_width(kind) > 0) &&
             (bound.right == root) && (bound.right_offset == offset) && (bound.right_field == field) &&
-            (omega_unsigned_width(self.parameter_types[bound.root]) > 0) {
+            ((omega_unsigned_width(self.parameter_types[bound.root]) > 0) || (bound.offset == 8)) {
             true -> return 1
             _ -> ordered_ceiling(index, bound, 1)
         }
     }
     machine ordered_ceiling(index: i32, bound: OmegaEntryBound, strict: i32) {
         transition (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(kind) > 0) &&
-            (root == bound.root) && (field < 0) && (offset == 0) &&
+            (root == bound.root) && (field < 0) && (offset == bound.offset) &&
             (self.entry_order_ceiling(state_index, bound, maximum, strict) == 1) {
             true -> return 1
             _ -> contract(index + 1)

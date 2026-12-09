@@ -186,7 +186,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine destination(left: i32, right: i32, kind: OmegaEntryBoundKind, slice: i32) {
         transition slice >= 0 {
-            true -> slice_pair(self.u64_index_parameter(source, state_index, 0, left), slice, kind)
+            true -> slice_pair(left, slice, kind, self.u64_index_parameter(source, state_index, 0, left))
             _ -> endpoint_kind(self.unsigned_formal(source, state_index, 0, left, 1), right, kind, self.parser.expressions[right])
         }
     }
@@ -213,23 +213,31 @@ machine OmegaScalarCompiler::decode_entry_predicate(
             (base >= self.state_first_parameter(state_index)) && (base < self.state_first_parameter(state_index) + self.state_parameter_count(state_index)) &&
             (self.parameter_types[base] >= 400000) && (self.parameter_types[base] < 404096) &&
             (self.parameter_types[left] == self.place_types[right]) && (omega_unsigned_width(self.place_types[right]) > 0) {
-            true -> retain_order(left, base, self.place_offsets[right], self.place_fields[right], kind)
+            true -> retain_order(left, 0, base, self.place_offsets[right], self.place_fields[right], kind)
             _ -> unsupported()
         }
     }
-    machine slice_pair(index: i32, slice: i32, kind: OmegaEntryBoundKind) {
-        transition index >= 0 { true -> retain_order(index, slice, 8, -1, kind) _ -> unsupported() }
+    machine slice_pair(left: i32, slice: i32, kind: OmegaEntryBoundKind, index: i32) {
+        transition index >= 0 {
+            true -> retain_order(index, 0, slice, 8, -1, kind)
+            _ -> slice_length_pair(self.slice_length_cell(source, state_index, 0, left), slice, kind)
+        }
+    }
+    machine slice_length_pair(left_slice: i32, slice: i32, kind: OmegaEntryBoundKind) {
+        transition left_slice >= 0 { true -> retain_order(left_slice, 8, slice, 8, -1, kind) _ -> unsupported() }
     }
     machine scalar_pair(left: i32, right: i32, kind: OmegaEntryBoundKind) {
         transition (left >= 0) && (right >= 0) && (self.parameter_types[left] == self.parameter_types[right]) &&
             (omega_unsigned_width(self.parameter_types[left]) > 0) {
-            true -> retain_order(left, right, 0, -1, kind)
+            true -> retain_order(left, 0, right, 0, -1, kind)
             _ -> unsupported()
         }
     }
-    machine retain_order(left: i32, right: i32, offset: i32, field: i32, kind: OmegaEntryBoundKind) {
+    machine retain_order(left: i32, left_offset: i32, right: i32, offset: i32, field: i32, kind: OmegaEntryBoundKind) {
         self.entry_bounds[self.bound_total].kind = kind;
         self.entry_bounds[self.bound_total].root = left;
+        self.entry_bounds[self.bound_total].offset = left_offset;
+        self.entry_bounds[self.bound_total].field = -1;
         self.entry_bounds[self.bound_total].right = right;
         self.entry_bounds[self.bound_total].right_offset = offset;
         self.entry_bounds[self.bound_total].right_field = field;
@@ -404,13 +412,22 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::TermCeiling{term} -> unsupported()
             OmegaEntryBoundKind::StrictOrder -> pair(index, bound, argument, 1)
             OmegaEntryBoundKind::InclusiveOrder -> pair(index, bound, argument, 0)
-            OmegaEntryBoundKind::EqualOrder -> exact_length(index, argument,
+            OmegaEntryBoundKind::EqualOrder -> exact_length(index, bound, argument,
                 self.equation_argument(bound.right, first_argument, count, target))
         }
     }
-    machine exact_length(index: i32, value: i32, slice: i32) {
+    machine exact_length(index: i32, bound: OmegaEntryBound, value: i32, slice: i32) {
         transition (slice >= 0) && (stable_only == 0) {
-            true -> proved_order(index, self.prove_slice_length_equality(source, state_index, before, value, slice, guard, truth))
+            true -> exact_length_kind(index, bound, value, slice)
+            _ -> unsupported()
+        }
+    }
+    machine exact_length_kind(index: i32, bound: OmegaEntryBound, value: i32, slice: i32) {
+        transition bound.offset {
+            0 -> proved_order(index, self.prove_slice_length_equality(source, state_index, before, value, slice, guard, truth))
+            8 -> proved_order(index,
+                (self.prove_actual_slice_length_order(source, state_index, before, value, slice, guard, truth, 0) == 1) &&
+                (self.prove_actual_slice_length_order(source, state_index, before, slice, value, guard, truth, 0) == 1))
             _ -> unsupported()
         }
     }
@@ -473,13 +490,26 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine endpoint_order(index: i32, bound: OmegaEntryBound, argument: i32, other: i32, strict: i32) {
         transition bound.right_field >= 0 {
             true -> proved_order(index, self.prove_field_order(source, state_index, before, argument, other, bound, guard, truth, strict))
-            _ -> order(index, argument, other, bound.right_offset, strict)
+            _ -> order(index, argument, other, bound.offset, bound.right_offset, strict)
         }
     }
-    machine order(index: i32, left: i32, right: i32, offset: i32, strict: i32) {
+    machine order(index: i32, left: i32, right: i32, left_offset: i32, offset: i32, strict: i32) {
+        transition left_offset {
+            0 -> scalar_order(index, left, right, offset, strict)
+            8 -> slice_length_order(index, left, right, offset, strict)
+            _ -> unsupported()
+        }
+    }
+    machine scalar_order(index: i32, left: i32, right: i32, offset: i32, strict: i32) {
         transition offset {
             0 -> proved_order(index, self.prove_actual_scalar_order(source, state_index, before, left, right, guard, truth, strict))
             8 -> proved_order(index, self.prove_actual_slice_index(source, state_index, before, left, right, guard, truth, strict))
+            _ -> unsupported()
+        }
+    }
+    machine slice_length_order(index: i32, left: i32, right: i32, offset: i32, strict: i32) {
+        transition offset {
+            8 -> proved_order(index, self.prove_actual_slice_length_order(source, state_index, before, left, right, guard, truth, strict))
             _ -> unsupported()
         }
     }
