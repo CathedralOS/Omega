@@ -227,7 +227,16 @@ pub(super) fn fold_boolean_branches(
                 when_less: when_zero,
                 ..
             } => Some(when_zero.block),
-            _ => None,
+            SelectedTerminator::Jump { .. }
+            | SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => None,
         };
         if let Some(target) = fallthrough {
             *fallthrough_pred_counts.entry(target).or_insert(0) += 1;
@@ -307,6 +316,8 @@ pub(super) fn fold_boolean_branches(
                             && n >= 3 =>
                     {
                         let cmp_final = &block.instructions[n - 1];
+                        #[allow(clippy::wildcard_enum_match_arm)]
+                        // Targeted boolean-compare peephole; non-compare instructions abort the fold.
                         let tiwz = match cmp_final.kind {
                             SelectedInstructionKind::CompareI64Zero
                                 if cmp_final.operands.len() == 1 =>
@@ -331,7 +342,22 @@ pub(super) fn fold_boolean_branches(
                         }
                         (tiwz, cmp_final.operands[0].virtual_register, n - 1, false)
                     }
-                    _ => break,
+                    SelectedTerminator::ConditionalBranch { .. }
+                    | SelectedTerminator::ConditionalBranchZero { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                    | SelectedTerminator::Jump { .. }
+                    | SelectedTerminator::EliminateEmpty { .. }
+                    | SelectedTerminator::InvokeNoNormal { .. }
+                    | SelectedTerminator::OperationInvokeNoNormal { .. }
+                    | SelectedTerminator::OperationTrap { .. }
+                    | SelectedTerminator::Crash { .. }
+                    | SelectedTerminator::PrivilegeExit { .. }
+                    | SelectedTerminator::HostedExitProcess { .. }
+                    | SelectedTerminator::Return { .. }
+                    | SelectedTerminator::TailCall { .. } => break,
                 };
 
             // Absorb any trailing `BooleanNot` pairs `[CompareI64Zero(prev), MaterializeBooleanEqual(cur)]`
@@ -409,6 +435,8 @@ pub(super) fn fold_boolean_branches(
                 &fallthrough_next,
             );
 
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Outer check ensures `is_materialize_boolean(&cset_base.kind)`; unmatched kinds return None.
             let plan = match cset_base.kind {
                 SelectedInstructionKind::MaterializeBooleanEqual => {
                     if true_is_when_zero {
@@ -1463,6 +1491,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
             let prev_len = frame_slot_ptr.len();
             for block in &function.blocks {
                 for inst in &block.instructions {
+                    #[allow(clippy::wildcard_enum_match_arm)]
+                    // Frame-pointer propagation tracks only FrameAddress, CopyI64, and AddressOffset.
                     match &inst.kind {
                         SelectedInstructionKind::FrameAddress { slot, byte_offset }
                             if !inst.operands.is_empty() =>
@@ -1775,6 +1805,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
             let mut ext_source: HashMap<VirtualRegisterId, (VirtualRegisterId, u8)> =
                 HashMap::new();
             for inst in &block.instructions {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted integer-extend peephole; other instructions are ignored.
                 if let Some(ext_bytes) = match inst.kind {
                     SelectedInstructionKind::SignExtendI32
                     | SelectedInstructionKind::ZeroExtendU32 => Some(4u8),
@@ -1989,12 +2021,11 @@ pub(super) fn dce_and_copy_prop_with_policy(
                 | SelectedInstructionKind::PackedLoad128 { byte_offset }
                 | SelectedInstructionKind::PackedLoad256 { byte_offset } = inst.kind
                 {
-                    let width: u8 = match inst.kind {
-                        SelectedInstructionKind::Load64 { .. } => 8,
-                        SelectedInstructionKind::PackedLoad128 { .. } => 16,
-                        SelectedInstructionKind::PackedLoad256 { .. } => 32,
-                        _ => unreachable!(),
-                    };
+                    let width = inst
+                        .kind
+                        .pointer_access()
+                        .expect("branch matches Load64/PackedLoad128/PackedLoad256")
+                        .2 as u8;
                     if inst.operands.len() == 2
                         && inst.operands[0].fixed_view.is_none()
                         && inst.operands[1].fixed_view.is_none()
@@ -2074,12 +2105,11 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     byte_size: 8,
                 } = inst.kind
                 {
-                    let width: u8 = match inst.kind {
-                        SelectedInstructionKind::PackedStore256 { .. } => 32,
-                        SelectedInstructionKind::PackedStore128 { .. } => 16,
-                        SelectedInstructionKind::Store { .. } => 8,
-                        _ => unreachable!(),
-                    };
+                    let width = inst
+                        .kind
+                        .pointer_access()
+                        .expect("branch matches PackedStore256/PackedStore128/Store(8)")
+                        .2 as u8;
                     if let Some(&(slot, base_off)) = inst
                         .operands
                         .first()
@@ -2142,17 +2172,28 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             cached_loads.insert((slot, byte_offset, 8), root);
                         }
                     }
+                    if let Some(places) = write_place_insts.get(&inst.id) {
+                        cached_view_loads.retain(|&((p, _), _)| !places.contains(&p));
+                    }
                 } else if let Some((slot, true, ..)) = direct_frame_access(&inst.kind) {
                     cached_loads.retain(|&(s, _, _), _| s != slot);
+                    if escaped_slots.contains(&slot) {
+                        cached_ptr_loads.clear();
+                    }
+                    if let Some(places) = write_place_insts.get(&inst.id) {
+                        cached_view_loads.retain(|&((p, _), _)| !places.contains(&p));
+                    }
                 } else if pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
                     || matches!(
                         inst.kind,
                         SelectedInstructionKind::CopyBytes | SelectedInstructionKind::ZeroBytes
                     )
                 {
+                    let dst_idx =
+                        usize::from(matches!(inst.kind, SelectedInstructionKind::CopyBytes));
                     if let Some(&(slot, base_off)) = inst
                         .operands
-                        .first()
+                        .get(dst_idx)
                         .and_then(|o| frame_slot_ptr.get(&o.virtual_register))
                     {
                         if let Some((true, byte_offset, width)) = pointer_access(&inst.kind)
@@ -2175,16 +2216,13 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         cached_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
                         cached_ptr_loads.clear();
                     }
-                    if let Some(info) = ptr_info.as_ref() {
-                        let dst_idx =
-                            usize::from(matches!(inst.kind, SelectedInstructionKind::CopyBytes));
-                        if let Some(&(licm::LicmPtrRoot::StructuralParam { place, .. }, _)) = inst
+                    if let Some(info) = ptr_info.as_ref()
+                        && let Some(&(licm::LicmPtrRoot::StructuralParam { place, .. }, _)) = inst
                             .operands
                             .get(dst_idx)
                             .and_then(|o| info.origins.get(&o.virtual_register))
-                        {
-                            cached_view_loads.retain(|&((p, _), _)| p != place);
-                        }
+                    {
+                        cached_view_loads.retain(|&((p, _), _)| p != place);
                     }
                     if let Some(places) = write_place_insts.get(&inst.id) {
                         cached_view_loads.retain(|&((p, _), _)| !places.contains(&p));
@@ -2214,30 +2252,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     if let Some(places) = write_place_insts.get(&inst.id) {
                         cached_view_loads.retain(|&((p, _), _)| !places.contains(&p));
                     }
-                } else if register_op_purity(&inst.kind).is_none()
-                    && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
-                    && !direct_frame_access(&inst.kind).is_some_and(|(_, writes, ..)| !writes)
-                    && !matches!(
-                        inst.kind,
-                        SelectedInstructionKind::CompareI64
-                            | SelectedInstructionKind::CompareI64Zero
-                            | SelectedInstructionKind::CompareI64Immediate { .. }
-                            | SelectedInstructionKind::ScalarFloatCompareFlags { .. }
-                            | SelectedInstructionKind::MaterializeBooleanEqual
-                            | SelectedInstructionKind::MaterializeBooleanU64LessThan
-                            | SelectedInstructionKind::MaterializeBooleanI64LessThan
-                            | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
-                            | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
-                            | SelectedInstructionKind::SelectI64 { .. }
-                            | SelectedInstructionKind::Load8Indexed
-                            | SelectedInstructionKind::Load16Indexed
-                            | SelectedInstructionKind::Load32Indexed
-                            | SelectedInstructionKind::Load64Indexed
-                            | SelectedInstructionKind::LoadIndexed { .. }
-                            | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
-                            | SelectedInstructionKind::PackedLoad128Indexed { .. }
-                    )
-                {
+                } else if !inst.kind.preserves_external_loads() {
                     cached_loads.clear();
                     cached_ptr_loads.clear();
                     cached_view_loads.clear();
@@ -2264,6 +2279,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         }
                     }
                     if !ext_source.is_empty() {
+                        #[allow(clippy::wildcard_enum_match_arm)]
+                        // Targeted narrow-store extension bypass; unmatched instructions keep their original operands.
                         let narrow_store: Option<(usize, u8)> = match inst.kind {
                             SelectedInstructionKind::Store { byte_size, .. }
                                 if byte_size < 8 && inst.operands.len() == 2 =>
@@ -2329,7 +2346,10 @@ pub(super) fn dce_and_copy_prop_with_policy(
                 | VirtualRegisterOrigin::SpillAddress { instruction, .. }
                 | VirtualRegisterOrigin::AbiTransport { instruction, .. }
                 | VirtualRegisterOrigin::InstructionResult { instruction, .. } => Some(instruction),
-                _ => None,
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. } => None,
             })
             .collect();
 

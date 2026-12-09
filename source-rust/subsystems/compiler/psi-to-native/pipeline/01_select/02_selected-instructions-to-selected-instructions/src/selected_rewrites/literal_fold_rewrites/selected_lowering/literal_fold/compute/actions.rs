@@ -84,7 +84,15 @@ fn build_reg_use_summaries(function: &SelectedFunction) -> Vec<RegUseSummary> {
                         base: selected_instructions::SelectedAddressBase::Register(argument),
                         ..
                     } => mark_disqualified(&mut summaries, argument),
-                    _ => {}
+                    selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base: selected_instructions::SelectedAddressBase::Local(_),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Local(_),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::Unused => {}
                 }
             }
             if let Some(case) = &successor.structural_case {

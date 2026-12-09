@@ -88,7 +88,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             .filter(|ma| matches!(ma.role, SelectedMemoryAccessRole::AddressLocal { .. }))
             .filter_map(|ma| match ma.origin {
                 selected_instructions::SelectedMemoryAccessOrigin::Operation(op) => Some(op),
-                _ => None,
+                selected_instructions::SelectedMemoryAccessOrigin::Edge(_)
+                | selected_instructions::SelectedMemoryAccessOrigin::Block(_) => None,
             })
             .collect()
     } else {
@@ -106,7 +107,15 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         .iter()
         .filter_map(|r| match r.origin {
             VirtualRegisterOrigin::StructuralObservation { instruction, .. } => Some(instruction),
-            _ => None,
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::EntryParameter { .. }
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::BlockParameter { .. }
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. }
+            | VirtualRegisterOrigin::InstructionResult { .. } => None,
         })
         .collect();
 
@@ -133,7 +142,16 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     {
                         Some(r.id)
                     }
-                    _ => None,
+                    VirtualRegisterOrigin::ActivationOwner
+                    | VirtualRegisterOrigin::EntryParameter { .. }
+                    | VirtualRegisterOrigin::StructuralParameter { .. }
+                    | VirtualRegisterOrigin::BlockParameter { .. }
+                    | VirtualRegisterOrigin::InstructionScratch { .. }
+                    | VirtualRegisterOrigin::StructuralObservation { .. }
+                    | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                    | VirtualRegisterOrigin::SpillAddress { .. }
+                    | VirtualRegisterOrigin::AbiTransport { .. }
+                    | VirtualRegisterOrigin::InstructionResult { .. } => None,
                 })
                 .collect()
         };
@@ -196,6 +214,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
 
         for block in &function.blocks {
             for inst in &block.instructions {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Pre-scan collects only address/copy/shift producers; other instructions do not seed address-mode folding.
                 match inst.kind {
                     SelectedInstructionKind::FrameAddress { slot, byte_offset }
                         if inst.operands.len() == 1
@@ -438,6 +458,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         let ptr = inst.operands[0].virtual_register;
                         let (eff_base, eff_base_off) =
                             global_addr_off.get(&ptr).copied().unwrap_or((ptr, 0));
+                        #[allow(clippy::wildcard_enum_match_arm)]
+                        // Pair-mate scanner only recognizes 8-byte scalar and 16-byte packed loads/stores at +16.
                         let mate_bit = match inst.kind {
                             SelectedInstructionKind::Load64 { byte_offset }
                                 if eff_base_off.checked_add(byte_offset) == Some(8) =>
@@ -642,7 +664,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 FrameStorageSlotId::Outgoing(out) => outgoing_slot_info
                                     .get(&out)
                                     .is_some_and(|&(sz, _)| sum < sz),
-                                _ => false,
+                                FrameStorageSlotId::ActivationBase
+                                | FrameStorageSlotId::Incoming { .. } => false,
                             }
                         {
                             inst.kind = SelectedInstructionKind::FrameAddress {
@@ -666,6 +689,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             .get(&ptr)
                             .or_else(|| global_addr_off.get(&ptr))
                         {
+                            #[allow(clippy::wildcard_enum_match_arm)]
+                            // Targeted offset-folding consumer recognizer; other instructions are left unchanged.
                             let fold_spec = match inst.kind {
                                 SelectedInstructionKind::Load8 { byte_offset } => {
                                     Some((byte_offset, 1_u32, false))
@@ -706,6 +731,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 && let Some(combined) = off1.checked_add(off2)
                                 && offset_admitted(combined, scale, allow_unscaled)
                             {
+                                #[allow(clippy::wildcard_enum_match_arm)]
+                                // Guarded by fold_spec above which enumerates the exact foldable kinds.
                                 let new_kind = match inst.kind {
                                     SelectedInstructionKind::Load8 { .. } => {
                                         SelectedInstructionKind::Load8 {
@@ -812,6 +839,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 let preserve_outgoing_for_pair = is_aarch64
                                     && matches!(slot, FrameStorageSlotId::Outgoing(_))
                                     && keep_aarch64_outgoing_ptr.contains(ptr.0);
+                                #[allow(clippy::wildcard_enum_match_arm)] // Targeted frame-pointer load/store folding match; unmatched instructions are left unchanged.
                                 let rewritten_frame = match inst.kind {
                                     SelectedInstructionKind::Load8 { byte_offset } => {
                                         off1.checked_add(byte_offset).and_then(|sum| {
@@ -1010,6 +1038,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 .get(&ptr)
                                 .or_else(|| global_incoming_addr.get(&ptr))
                         {
+                            #[allow(clippy::wildcard_enum_match_arm)]
+                            // Targeted incoming-slot load folding match; unmatched instructions are left unchanged.
                             let rewritten_incoming = match inst.kind {
                                 SelectedInstructionKind::Load8 { byte_offset } => {
                                     off1.checked_add(byte_offset).and_then(|sum| {
@@ -1111,6 +1141,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             PackedLoad128,
                             PackedStore128,
                         }
+                        #[allow(clippy::wildcard_enum_match_arm)]
+                        // Targeted indexed-memory folding recognizer; other instructions are left unchanged.
                         let mem_spec = match inst.kind {
                             SelectedInstructionKind::Load8 { byte_offset } => {
                                 Some((IndexedMemKind::ScalarLoad(1), byte_offset))
@@ -1166,7 +1198,10 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                         IndexedMemKind::ScalarStore(8) => (mask & (1 << 1)) != 0,
                                         IndexedMemKind::PackedLoad128 => (mask & (1 << 2)) != 0,
                                         IndexedMemKind::PackedStore128 => (mask & (1 << 3)) != 0,
-                                        _ => false,
+                                        IndexedMemKind::ScalarLoad(_)
+                                        | IndexedMemKind::ScalarStore(_)
+                                        | IndexedMemKind::PackedLoad32ZeroExtend
+                                        | IndexedMemKind::PackedStore32 => false,
                                     }
                                 }
                             });
@@ -1313,7 +1348,15 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                                 )
                                             })
                                         }
-                                        _ => None,
+                                        (
+                                            IndexedMemKind::ScalarLoad(_)
+                                            | IndexedMemKind::ScalarStore(_)
+                                            | IndexedMemKind::PackedLoad32ZeroExtend
+                                            | IndexedMemKind::PackedStore32
+                                            | IndexedMemKind::PackedLoad128
+                                            | IndexedMemKind::PackedStore128,
+                                            _,
+                                        ) => None,
                                     }
                                 } else if is_x86_64
                                     && scale <= 8
@@ -1405,7 +1448,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                                 )
                                             })
                                         }
-                                        _ => None,
+                                        IndexedMemKind::PackedLoad32ZeroExtend
+                                        | IndexedMemKind::PackedStore32 => None,
                                     }
                                 } else {
                                     None
@@ -1447,9 +1491,16 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         if base_fold.is_some() || idx_fold.is_some() {
                             let (orig_base, base_off) = base_fold.unwrap_or((raw_base, 0));
                             let (orig_idx, idx_delta) = idx_fold.unwrap_or((raw_idx, 0));
-                            let indexed_spec: Option<(bool, bool, i32, u8, u8, bool)> = match inst
-                                .kind
-                            {
+                            #[allow(clippy::wildcard_enum_match_arm)]
+                            // Targeted indexed load/store offset-accumulation recognizer; other instructions are skipped.
+                            let indexed_spec: Option<(
+                                bool,
+                                bool,
+                                i32,
+                                u8,
+                                u8,
+                                bool,
+                            )> = match inst.kind {
                                 SelectedInstructionKind::Load8Indexed => {
                                     Some((false, false, 0, 1, 1, false))
                                 }
@@ -1636,6 +1687,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                 }
 
                 // Record new local definitions.
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Local address-tracking only records address/copy/shift producers; other instructions are already invalidated above.
                 match inst.kind {
                     SelectedInstructionKind::FrameAddress { slot, byte_offset }
                         if inst.operands.len() == 1
@@ -1848,6 +1901,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         let mut sext_width: HashMap<VirtualRegisterId, u8> = HashMap::new();
         for block in &function.blocks {
             for inst in &block.instructions {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted sign-extension consumer recognizer; other instructions return None.
                 let sext_bytes = match inst.kind {
                     SelectedInstructionKind::SignExtendI8 => Some(1u8),
                     SelectedInstructionKind::SignExtendI16 => Some(2u8),
@@ -1917,6 +1972,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                 let Some(&want_bytes) = sext_width.get(&dst) else {
                     continue;
                 };
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted load-to-signed-load upgrade match; non-load instructions are left unchanged.
                 match inst.kind {
                     SelectedInstructionKind::LoadIndexed {
                         byte_offset,
@@ -1935,10 +1992,12 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     SelectedInstructionKind::Load8Indexed
                     | SelectedInstructionKind::Load16Indexed
                     | SelectedInstructionKind::Load32Indexed => {
-                        let bs = match inst.kind {
-                            SelectedInstructionKind::Load8Indexed => 1u8,
-                            SelectedInstructionKind::Load16Indexed => 2u8,
-                            _ => 4u8,
+                        let bs = if inst.kind == SelectedInstructionKind::Load8Indexed {
+                            1u8
+                        } else if inst.kind == SelectedInstructionKind::Load16Indexed {
+                            2u8
+                        } else {
+                            4u8
                         };
                         if bs == want_bytes
                             && let Some((load_idx_key, load_idx_row)) = load_idx_pair
@@ -2130,6 +2189,8 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                     .operations
                     .iter()
                     .any(|op| protected_foreign_ops.binary_search(op).is_ok());
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted post-index load folding recognizes only Load8 and Load64; other kinds are skipped.
                 let (w, off) = match load.kind {
                     SelectedInstructionKind::Load64 { byte_offset } => (8u8, byte_offset),
                     SelectedInstructionKind::Load8 { byte_offset } => (1u8, byte_offset),
@@ -2209,6 +2270,8 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                 continue;
             };
 
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Targeted constant-index folding recognizer; other instructions are skipped.
             let replacement = match block.instructions[use_idx].kind {
                 SelectedInstructionKind::CompareI64 if width == 8 => {
                     if let (Some((key, row)), [op0, op1]) =

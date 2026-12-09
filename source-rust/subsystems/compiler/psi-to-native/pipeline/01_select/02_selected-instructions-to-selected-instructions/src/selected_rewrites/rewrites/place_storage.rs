@@ -85,13 +85,47 @@ fn resolved_sequence_position<'a>(
                     | SelectedMemoryAccessRole::WriteIndexedStructural { index, stride, .. } => {
                         Some((index, stride))
                     }
-                    _ => None,
+                    SelectedMemoryAccessRole::ReadReturnedView { .. }
+                    | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                    | SelectedMemoryAccessRole::WriteByteSpan { .. }
+                    | SelectedMemoryAccessRole::WriteByteSequence { .. }
+                    | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                    | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                    | SelectedMemoryAccessRole::ReadElementView { .. }
+                    | SelectedMemoryAccessRole::WriteElementView { .. }
+                    | SelectedMemoryAccessRole::ReadPlace
+                    | SelectedMemoryAccessRole::WritePlace
+                    | SelectedMemoryAccessRole::ReadBacking
+                    | SelectedMemoryAccessRole::WriteBacking
+                    | SelectedMemoryAccessRole::ReadBackingSpan
+                    | SelectedMemoryAccessRole::WriteBackingSpan
+                    | SelectedMemoryAccessRole::ReadLocal { .. }
+                    | SelectedMemoryAccessRole::WriteLocal { .. }
+                    | SelectedMemoryAccessRole::AddressLocal { .. }
+                    | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                    | SelectedMemoryAccessRole::AddressOutgoing { .. } => None,
                 })
                 .try_fold(u64::from(access.byte_offset), |landed, (index, stride)| {
                     landed.checked_add(constant(index)?.checked_mul(u64::from(stride))?)
                 });
         }
-        _ => {}
+        SelectedMemoryAccessRole::ReadReturnedView { .. }
+        | SelectedMemoryAccessRole::ReadByteSpan { .. }
+        | SelectedMemoryAccessRole::WriteByteSpan { .. }
+        | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+        | SelectedMemoryAccessRole::ReadElementView { .. }
+        | SelectedMemoryAccessRole::WriteElementView { .. }
+        | SelectedMemoryAccessRole::ReadPlace
+        | SelectedMemoryAccessRole::WritePlace
+        | SelectedMemoryAccessRole::ReadBacking
+        | SelectedMemoryAccessRole::WriteBacking
+        | SelectedMemoryAccessRole::ReadBackingSpan
+        | SelectedMemoryAccessRole::WriteBackingSpan
+        | SelectedMemoryAccessRole::ReadLocal { .. }
+        | SelectedMemoryAccessRole::WriteLocal { .. }
+        | SelectedMemoryAccessRole::AddressLocal { .. }
+        | SelectedMemoryAccessRole::WriteOutgoing { .. }
+        | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
     }
     None
 }

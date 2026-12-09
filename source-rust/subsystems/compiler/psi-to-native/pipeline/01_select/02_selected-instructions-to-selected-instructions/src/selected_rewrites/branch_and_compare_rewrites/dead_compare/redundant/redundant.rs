@@ -15,7 +15,12 @@ pub(crate) fn remove_redundant_compare(
         admission::admit,
         |error| match error {
             DeadCompareError::IdentityOverflow => RedundantCompareError::IdentityOverflow,
-            _ => RedundantCompareError::SourceMismatch,
+            DeadCompareError::SourceMismatch
+            | DeadCompareError::UnsupportedInstruction
+            | DeadCompareError::UnsupportedUse
+            | DeadCompareError::ConstraintMismatch
+            | DeadCompareError::WorkBudgetExceeded
+            | DeadCompareError::ReplayMismatch => RedundantCompareError::SourceMismatch,
         },
         |source, function_index, compare, proposed| {
             Ok(

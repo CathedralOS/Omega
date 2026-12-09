@@ -49,6 +49,10 @@ pub struct InstructionEffect {
     /// Call, foreign call, atomic, hosted I/O, floating-control, privileged, or
     /// crash barrier.
     pub call_or_barrier: bool,
+    /// Control-flow terminator (`Jump`, `ConditionalBranch*`, `BranchIf*`,
+    /// `Return*`, `TailCall`, `InvokeNoNormal`, `Crash`, `PrivilegedCrash`,
+    /// `HostedExitProcessI32`).
+    pub control_flow: bool,
 }
 
 impl SelectedInstructionKind {
@@ -58,9 +62,19 @@ impl SelectedInstructionKind {
     /// requires classifying its effects at compile time.
     pub const fn effect(&self) -> InstructionEffect {
         match *self {
-            Self::InvokeNoNormal { .. }
-            | Self::TailCall { .. }
-            | Self::AtomicFence
+            Self::InvokeNoNormal { .. } | Self::TailCall { .. } => InstructionEffect {
+                memory: MemoryEffect::CallOrBarrier,
+                may_trap: false,
+                touches_flags: true,
+                pure_scalar_dce: false,
+                pure_packed_dce: false,
+                licm_hoistable: false,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: true,
+                control_flow: true,
+            },
+            Self::AtomicFence
             | Self::AtomicAccess { .. }
             | Self::HostedReadByte { .. }
             | Self::HostedWriteByteI32 { .. }
@@ -79,15 +93,9 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: true,
+                control_flow: false,
             },
-            Self::RegisterAccess { .. }
-            | Self::InstalledInterruptCpuCheck { .. }
-            | Self::InstalledInterruptTaskCommit { .. }
-            | Self::InstalledInterruptTablePublication { .. }
-            | Self::PortWrite { .. }
-            | Self::Crash
-            | Self::PrivilegedCrash
-            | Self::HostedExitProcessI32 => InstructionEffect {
+            Self::Crash | Self::PrivilegedCrash | Self::HostedExitProcessI32 => InstructionEffect {
                 memory: MemoryEffect::CallOrBarrier,
                 may_trap: true,
                 touches_flags: true,
@@ -97,6 +105,23 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: true,
+                control_flow: true,
+            },
+            Self::RegisterAccess { .. }
+            | Self::InstalledInterruptCpuCheck { .. }
+            | Self::InstalledInterruptTaskCommit { .. }
+            | Self::InstalledInterruptTablePublication { .. }
+            | Self::PortWrite { .. } => InstructionEffect {
+                memory: MemoryEffect::CallOrBarrier,
+                may_trap: true,
+                touches_flags: true,
+                pure_scalar_dce: false,
+                pure_packed_dce: false,
+                licm_hoistable: false,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: true,
+                control_flow: false,
             },
             Self::AccessorScalarAccess { .. }
             | Self::PackedAddI16x8
@@ -244,10 +269,7 @@ impl SelectedInstructionKind {
             | Self::Store16Frame { .. }
             | Self::Store32Frame { .. }
             | Self::PackedStore128Frame { .. }
-            | Self::StoreFloat64Frame { .. }
-            | Self::ReturnScalar
-            | Self::ReturnAggregate { .. }
-            | Self::ReturnUnit => InstructionEffect {
+            | Self::StoreFloat64Frame { .. } => InstructionEffect {
                 memory: MemoryEffect::Write,
                 may_trap: false,
                 touches_flags: false,
@@ -257,7 +279,22 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
+            Self::ReturnScalar | Self::ReturnAggregate { .. } | Self::ReturnUnit => {
+                InstructionEffect {
+                    memory: MemoryEffect::Write,
+                    may_trap: false,
+                    touches_flags: false,
+                    pure_scalar_dce: false,
+                    pure_packed_dce: false,
+                    licm_hoistable: false,
+                    if_convert_pure: false,
+                    pure_flag_setter: false,
+                    call_or_barrier: false,
+                    control_flow: true,
+                }
+            }
             Self::ScalarFloatBinaryReg { .. }
             | Self::ScalarFloatUnaryReg { .. }
             | Self::ScalarFloatCompareReg { .. }
@@ -418,6 +455,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
             Self::ScalarFloatCompareFlags { .. }
             | Self::CompareI64Zero
@@ -432,6 +470,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: true,
                 call_or_barrier: false,
+                control_flow: false,
             },
             Self::FloatResultPolicy { .. } => InstructionEffect {
                 memory: MemoryEffect::None,
@@ -443,6 +482,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
             Self::PackedLoadI16x4ZeroExtend
             | Self::PackedLoad128 { .. }
@@ -481,6 +521,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
             Self::PackedMaterializeZero
             | Self::PackedFromGpr64ZeroExtend
@@ -503,6 +544,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
             Self::ImageAddress {
                 reference: crate::SelectedImageAddressReference::ByteLiteral { .. },
@@ -516,11 +558,9 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
-            Self::NearestIeeeFloatArithmetic { .. }
-            | Self::VZeroUpper
-            | Self::ImageAddress { .. }
-            | Self::Jump => InstructionEffect {
+            Self::Jump => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
                 touches_flags: false,
@@ -530,6 +570,21 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: true,
+            },
+            Self::NearestIeeeFloatArithmetic { .. }
+            | Self::VZeroUpper
+            | Self::ImageAddress { .. } => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: false,
+                pure_scalar_dce: false,
+                pure_packed_dce: false,
+                licm_hoistable: false,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: false,
             },
             Self::CopyBytes | Self::ZeroBytes => InstructionEffect {
                 memory: MemoryEffect::Write,
@@ -541,6 +596,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
             Self::ScanByteSequence { .. }
             | Self::CompareByteSequences
@@ -556,6 +612,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
             Self::AddressOffset { .. } | Self::MaterializeI64 { .. } | Self::CopyI64 => {
                 InstructionEffect {
@@ -568,6 +625,7 @@ impl SelectedInstructionKind {
                     if_convert_pure: true,
                     pure_flag_setter: false,
                     call_or_barrier: false,
+                    control_flow: false,
                 }
             }
             Self::ByteViewAddress | Self::AddShiftedLeftI64 { .. } | Self::MultiplyAddI64 => {
@@ -581,6 +639,7 @@ impl SelectedInstructionKind {
                     if_convert_pure: false,
                     pure_flag_setter: false,
                     call_or_barrier: false,
+                    control_flow: false,
                 }
             }
             Self::ShiftedAluI64 { .. }
@@ -611,6 +670,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: true,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
             Self::FrameAddress { .. }
             | Self::Float32ToBits
@@ -626,6 +686,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
             Self::ExactDivideU64 { .. }
             | Self::ExactRemainderU64 { .. }
@@ -645,18 +706,30 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
-            Self::SaturatingAdd { .. }
-            | Self::SaturatingSubtract { .. }
-            | Self::SaturatingMultiply { .. }
-            | Self::ConditionalBranchNonZero
+            Self::ConditionalBranchNonZero
             | Self::ConditionalBranchZero
             | Self::BranchIfNonZeroI64
             | Self::BranchIfZeroI64
             | Self::ConditionalBranchU64LessThan
             | Self::ConditionalBranchI64LessThan
             | Self::ConditionalBranchU64GreaterOrEqual
-            | Self::ConditionalBranchI64GreaterOrEqual
+            | Self::ConditionalBranchI64GreaterOrEqual => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: true,
+                pure_scalar_dce: false,
+                pure_packed_dce: false,
+                licm_hoistable: false,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: true,
+            },
+            Self::SaturatingAdd { .. }
+            | Self::SaturatingSubtract { .. }
+            | Self::SaturatingMultiply { .. }
             | Self::MaterializeBooleanEqual
             | Self::MaterializeBooleanU64LessThan
             | Self::MaterializeBooleanI64LessThan
@@ -674,6 +747,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: false,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
             Self::BitwiseAndI64
             | Self::BitwiseOrI64
@@ -694,6 +768,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: true,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
             Self::ExactShiftLeftI64 { .. }
             | Self::ExactShiftRightI64 { .. }
@@ -708,6 +783,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: true,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
             Self::BitwiseNotI64
             | Self::SwapBytesU64
@@ -728,6 +804,7 @@ impl SelectedInstructionKind {
                 if_convert_pure: true,
                 pure_flag_setter: false,
                 call_or_barrier: false,
+                control_flow: false,
             },
         }
     }
@@ -759,6 +836,12 @@ impl SelectedInstructionKind {
     /// floating-control, privileged, or crash barrier.
     pub const fn is_call_or_barrier(&self) -> bool {
         self.effect().call_or_barrier
+    }
+
+    /// Whether this instruction is a control-flow terminator (branch, jump,
+    /// return, tail call, invoke-no-normal, crash, or process exit).
+    pub const fn is_control_flow_terminator(&self) -> bool {
+        self.effect().control_flow
     }
 
     /// Register-only DCE eligibility:
@@ -1364,5 +1447,62 @@ mod tests {
         assert!(SelectedInstructionKind::CompareI64.is_pure_flag_setter());
         assert!(SelectedInstructionKind::CompareI64.clobbers_flags());
         assert!(SelectedInstructionKind::CompareI64.preserves_external_loads());
+    }
+
+    #[test]
+    fn control_flow_terminators_are_classified_exhaustively() {
+        let machine = MachineId::new(1).expect("nonzero machine");
+        let boundary = BoundaryMachineId::new(1).expect("nonzero boundary");
+        let terminators = [
+            SelectedInstructionKind::InvokeNoNormal {
+                target: SelectedCallTarget::Machine(machine),
+            },
+            SelectedInstructionKind::TailCall {
+                target: SelectedCallTarget::Machine(machine),
+            },
+            SelectedInstructionKind::Crash,
+            SelectedInstructionKind::PrivilegedCrash,
+            SelectedInstructionKind::HostedExitProcessI32,
+            SelectedInstructionKind::ReturnScalar,
+            SelectedInstructionKind::ReturnAggregate { fragment_count: 2 },
+            SelectedInstructionKind::ReturnUnit,
+            SelectedInstructionKind::Jump,
+            SelectedInstructionKind::ConditionalBranchNonZero,
+            SelectedInstructionKind::ConditionalBranchZero,
+            SelectedInstructionKind::BranchIfNonZeroI64,
+            SelectedInstructionKind::BranchIfZeroI64,
+            SelectedInstructionKind::ConditionalBranchU64LessThan,
+            SelectedInstructionKind::ConditionalBranchI64LessThan,
+            SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+            SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual,
+        ];
+        for kind in terminators {
+            assert!(
+                kind.is_control_flow_terminator(),
+                "{kind:?} must be classified as a control-flow terminator"
+            );
+        }
+
+        let non_terminators = [
+            SelectedInstructionKind::CallUnit {
+                target: SelectedCallTarget::Machine(machine),
+            },
+            SelectedInstructionKind::CallScalar {
+                target: SelectedCallTarget::Machine(machine),
+            },
+            SelectedInstructionKind::NormalizedForeignCall {
+                boundary,
+                ordinal: 0,
+            },
+            SelectedInstructionKind::AtomicFence,
+            SelectedInstructionKind::CopyI64,
+            SelectedInstructionKind::CompareI64,
+        ];
+        for kind in non_terminators {
+            assert!(
+                !kind.is_control_flow_terminator(),
+                "{kind:?} must not be classified as a control-flow terminator"
+            );
+        }
     }
 }

@@ -191,16 +191,7 @@ pub(crate) fn fold_edge_transfer_chains(
         };
         if let Action::BypassEdgeTransfer(a_idx, e_idx) = action {
             let e_id = function.blocks[e_idx].id;
-            let e_provenance = match &function.blocks[e_idx].terminator {
-                SelectedTerminator::Jump { instruction, .. } => {
-                    instruction.provenance.clone().into_data()
-                }
-                _ => unreachable!("checked above"),
-            };
-            let mut new_succ = match &function.blocks[e_idx].terminator {
-                SelectedTerminator::Jump { successor, .. } => successor.clone(),
-                _ => unreachable!("checked above"),
-            };
+            let (e_provenance, mut new_succ) = let_else_jump(&function.blocks[e_idx].terminator);
             new_succ.role = SelectedSuccessorRole::Semantic;
             if let SelectedTerminator::Jump {
                 instruction,
@@ -240,24 +231,15 @@ pub(crate) fn fold_edge_transfer_chains(
         let a_id = function.blocks[a_idx].id;
         let b_id = function.blocks[b_idx].id;
         let e_id = function.blocks[e_idx].id;
-        let (a_edge, a_work) = match &function.blocks[a_idx].terminator {
-            SelectedTerminator::Jump { successor, .. } => {
-                (successor.psi_edge, successor.work.clone())
-            }
-            _ => unreachable!("checked above"),
+        let (a_edge, a_work) = {
+            let SelectedTerminator::Jump { successor, .. } = &function.blocks[a_idx].terminator
+            else {
+                unreachable!("checked above")
+            };
+            (successor.psi_edge, successor.work.clone())
         };
-        let (e_edge, bindings) = match &function.blocks[e_idx].terminator {
-            SelectedTerminator::Jump { successor, .. } => {
-                (successor.psi_edge, successor.bindings.clone())
-            }
-            _ => unreachable!("checked above"),
-        };
-        let e_provenance = match &function.blocks[e_idx].terminator {
-            SelectedTerminator::Jump { instruction, .. } => {
-                instruction.provenance.clone().into_data()
-            }
-            _ => unreachable!("checked above"),
-        };
+        let (e_provenance, e_succ) = let_else_jump(&function.blocks[e_idx].terminator);
+        let (e_edge, bindings) = (e_succ.psi_edge, e_succ.bindings);
         let e_instructions = std::mem::take(&mut function.blocks[e_idx].instructions);
         let mut copies = Vec::with_capacity(bindings.len());
         let mut pending_work = Some(a_work);
@@ -368,6 +350,26 @@ fn remove_blocks(blocks: &mut SelectedBlocks, removed: &[bool]) {
     blocks.truncate(kept);
 }
 
+/// Extracts `(provenance, successor)` from a `Jump` terminator already verified above.
+fn let_else_jump(
+    terminator: &SelectedTerminator,
+) -> (
+    selected_instructions::SelectedInstructionProvenanceData,
+    SelectedSuccessor,
+) {
+    let SelectedTerminator::Jump {
+        instruction,
+        successor,
+    } = terminator
+    else {
+        unreachable!("checked above");
+    };
+    (
+        instruction.provenance.clone().into_data(),
+        successor.clone(),
+    )
+}
+
 fn conditional_fallthrough(terminator: &SelectedTerminator) -> Option<SelectedBlockId> {
     match terminator {
         SelectedTerminator::ConditionalBranch { when_zero, .. }
@@ -391,7 +393,16 @@ fn conditional_fallthrough(terminator: &SelectedTerminator) -> Option<SelectedBl
             when_less: when_zero,
             ..
         } => Some(when_zero.block),
-        _ => None,
+        SelectedTerminator::Jump { .. }
+        | SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => None,
     }
 }
 
@@ -845,7 +856,15 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                             instruction,
                             ..
                         } => &mut instruction.provenance,
-                        _ => unreachable!("checked b2_term_is_semantic"),
+                        SelectedTerminator::EliminateEmpty { .. }
+                        | SelectedTerminator::InvokeNoNormal { .. }
+                        | SelectedTerminator::OperationInvokeNoNormal { .. }
+                        | SelectedTerminator::OperationTrap { .. }
+                        | SelectedTerminator::Crash { .. }
+                        | SelectedTerminator::PrivilegeExit { .. }
+                        | SelectedTerminator::HostedExitProcess { .. } => {
+                            unreachable!("checked b2_term_is_semantic")
+                        }
                     };
                     merge_provenance_and_work(tp, b1_jump_prov, b1_edge_work);
                 }
@@ -916,10 +935,16 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
         .filter_map(|r| match r.origin {
             VirtualRegisterOrigin::EntryParameter { source_value, .. }
             | VirtualRegisterOrigin::BlockParameter { source_value, .. }
-            | VirtualRegisterOrigin::InstructionResult { source_value, .. } => {
+            | VirtualRegisterOrigin::InstructionResult { source_value, .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { source_value, .. } => {
                 Some(source_value.get())
             }
-            _ => None,
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. } => None,
         })
         .max()
         .map_or(1, |m| m.saturating_add(1));
@@ -1091,6 +1116,8 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
                 continue;
             }
             let cmpz_inst = &c_block.instructions[n - 1];
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Targeted float-minmax compare peephole; other instructions skip folding.
             let (cmp_idx, pop_count, true_is_when_zero) = match cmpz_inst.kind {
                 SelectedInstructionKind::CompareI64Zero if cmpz_inst.operands.len() == 1 => {
                     (n - 2, 2usize, false)
@@ -1486,6 +1513,8 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                 {
                     continue;
                 }
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted float-bit roundtrip cancellation; other instructions are skipped unchanged.
                 match inst.kind {
                     SelectedInstructionKind::CopyI64 => {
                         if let Some(&f) = f32_to_bits.get(src.0) {

@@ -129,6 +129,8 @@ fn ccmp_form_for(
     cond: SelectI64Condition,
     allow_swap: bool,
 ) -> Option<(CcmpForm, SelectI64Condition)> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted scalar-compare to ccmp recognizer; non-compare kinds return None.
     match inst.kind {
         SelectedInstructionKind::CompareI64Zero if inst.operands.len() == 1 => {
             Some((CcmpForm::Imm(0), cond))
@@ -137,7 +139,7 @@ fn ccmp_form_for(
             let imm5 = match immediate {
                 IntegerValue::Unsigned(v) if v <= 31 => Some(v as u8),
                 IntegerValue::Signed(v) if (0..=31).contains(&v) => Some(v as u8),
-                _ => None,
+                IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => None,
             }?;
             Some((CcmpForm::Imm(imm5), cond))
         }
@@ -650,6 +652,8 @@ fn fold_one_select_in_block(
         }
 
         if is_simple_inst(inst, mem_access_insts) {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Only MaterializeI64 and MaterializeBoolean* seed ccmp boolean chains; other ops are ignored.
             match inst.kind {
                 SelectedInstructionKind::MaterializeI64 { value }
                     if inst.operands.len() == 1
@@ -662,7 +666,7 @@ fn fold_one_select_in_block(
                         IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => {
                             set_const(&mut const_01, inst.operands[0].virtual_register, 1);
                         }
-                        _ => {}
+                        IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => {}
                     }
                 }
                 kind if SelectI64Condition::from_materialize_boolean(kind).is_some()

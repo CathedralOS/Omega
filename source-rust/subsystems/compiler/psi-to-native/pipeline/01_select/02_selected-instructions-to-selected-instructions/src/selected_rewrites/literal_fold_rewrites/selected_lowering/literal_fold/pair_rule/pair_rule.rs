@@ -215,6 +215,8 @@ impl PairMachineEffects {
         if self.fault != PairFaultDischarge::DischargedByObligation {
             return true;
         }
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Only the 3 obligation-bearing consumer kinds discharge a fault obligation; others fail closed (`false`).
         let obligation = match consumer.kind {
             SelectedInstructionKind::WrappingRemainderI64 { obligation, .. }
             | SelectedInstructionKind::ExactDivideU64 { obligation, .. }
@@ -523,24 +525,32 @@ impl SelectedInstructionPairRule {
     pub(crate) fn fold_immediate(self, literal: u64) -> Option<u64> {
         Some(match self.operand_shape.result_kind {
             PairOperandResult::SurvivingOperand | PairOperandResult::SwappedOperand => literal,
-            PairOperandResult::ConstantOfLiteral => match self.consumer {
-                MachineSemanticKind::SaturatingAdd(carrier) => carrier.maximum_bits(),
-                _ => 0,
-            },
-            PairOperandResult::LiteralRecompute => match self.consumer {
-                MachineSemanticKind::CopyI64 => literal,
-                MachineSemanticKind::ZeroExtendU8 => literal & 0xFF,
-                MachineSemanticKind::ZeroExtendU16 => literal & 0xFFFF,
-                MachineSemanticKind::ZeroExtendU32 => literal & 0xFFFF_FFFF,
-                MachineSemanticKind::SignExtendI8 => (literal & 0xFF) as u8 as i8 as i64 as u64,
-                MachineSemanticKind::SignExtendI16 => {
-                    (literal & 0xFFFF) as u16 as i16 as i64 as u64
+            PairOperandResult::ConstantOfLiteral => {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Only SaturatingAdd folds to maximum_bits; other ConstantOfLiteral rules fold to 0.
+                match self.consumer {
+                    MachineSemanticKind::SaturatingAdd(carrier) => carrier.maximum_bits(),
+                    _ => 0,
                 }
-                MachineSemanticKind::SignExtendI32 => {
-                    (literal & 0xFFFF_FFFF) as u32 as i32 as i64 as u64
+            }
+            PairOperandResult::LiteralRecompute => {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted pure literal-recompute table; unmatched kinds return None.
+                match self.consumer {
+                    MachineSemanticKind::CopyI64 => literal,
+                    MachineSemanticKind::ZeroExtendU8 => literal & 0xFF,
+                    MachineSemanticKind::ZeroExtendU16 => literal & 0xFFFF,
+                    MachineSemanticKind::ZeroExtendU32 => literal & 0xFFFF_FFFF,
+                    MachineSemanticKind::SignExtendI8 => (literal & 0xFF) as u8 as i8 as i64 as u64,
+                    MachineSemanticKind::SignExtendI16 => {
+                        (literal & 0xFFFF) as u16 as i16 as i64 as u64
+                    }
+                    MachineSemanticKind::SignExtendI32 => {
+                        (literal & 0xFFFF_FFFF) as u32 as i32 as i64 as u64
+                    }
+                    _ => return None,
                 }
-                _ => return None,
-            },
+            }
         })
     }
 
@@ -556,6 +566,8 @@ impl SelectedInstructionPairRule {
         self,
         keys: &TargetRegisterEnvironmentConstraintKeys,
     ) -> Option<RegisterConstraintKey> {
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Targeted immediate-rewrite key lookup; non-immediate semantic kinds return None.
         match self.rewritten {
             MachineSemanticKind::ExactAddI64Immediate => Some(keys.add_i64_immediate),
             MachineSemanticKind::ExactSubtractI64Immediate

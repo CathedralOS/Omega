@@ -22,6 +22,8 @@ enum CompareRight {
 
 fn compare_sides(instruction: &SelectedInstruction) -> Option<(VirtualRegisterId, CompareRight)> {
     let operands = canonical_compare_operands(instruction)?;
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted scalar-compare recognizer; non-compare kinds return None.
     match instruction.kind {
         SelectedInstructionKind::CompareI64 => {
             Some((operands[0], CompareRight::Register(operands[1])))

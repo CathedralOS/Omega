@@ -94,18 +94,16 @@ public machine if_convert_diamonds(
         transition { _ -> count_all_preds(ir, bi + 1, preds) }
     }
     machine rec_term_preds(ins: |fir|::Inst, preds: @mutable [u16; 512]) -> bool terminates? {
-        transition ins.op {
-            11 -> { // OP_BRANCH
-                inc_pred(preds, ins.arg1);
-                inc_pred(preds, ins.imm);
-                true
-            },
-            12 -> { // OP_JUMP
-                inc_pred(preds, ins.arg0);
-                true
-            },
+        let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
+        let _b0: bool = match ops.block_count >= 1 {
+            true -> { inc_pred(preds, ops.blocks[0] as u64); true },
             _ -> true
-        }
+        };
+        let _b1: bool = match ops.block_count >= 2 {
+            true -> { inc_pred(preds, ops.blocks[1] as u64); true },
+            _ -> true
+        };
+        true
     }
 
     // Speculation safety gate: ONLY `EFF_PURE` ops (via exhaustive `ir_introspect::op_effect`)

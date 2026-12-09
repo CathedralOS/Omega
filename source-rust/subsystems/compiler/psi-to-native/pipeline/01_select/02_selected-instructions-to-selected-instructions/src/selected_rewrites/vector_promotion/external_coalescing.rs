@@ -485,7 +485,7 @@ pub(super) fn coalesce_external_stores(
                             .map(|group| (low_off, vec_src, group))
                     })
             }
-            _ => None,
+            ExtStoreSource::GprSplat(..) | ExtStoreSource::VecSlice(..) => None,
         };
 
         if let Some((low_off, vec_src, mut group)) = found {
@@ -581,6 +581,8 @@ pub(super) fn coalesce_packed_dest_copies(
     let mut local_addr0: HashMap<VirtualRegisterId, LocalStorageSlotId> = HashMap::new();
     let mut const_u64: HashMap<VirtualRegisterId, u64> = HashMap::new();
     for inst in insts.iter() {
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Seed frame-address and constant-u64 maps from FrameAddress/MaterializeI64 only.
         match inst.kind {
             SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(s),
@@ -617,6 +619,8 @@ pub(super) fn coalesce_packed_dest_copies(
             i += 1;
             continue;
         }
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Targeted packed-interleave/deinterleave copy elision; unmatched instructions are skipped unchanged.
         let (dest_op, n_bytes) = match insts[i].kind {
             SelectedInstructionKind::PackedDeinterleave3U8x16
             | SelectedInstructionKind::PackedInterleave3U8x16 => (1usize, 48usize),
@@ -675,36 +679,13 @@ pub(super) fn coalesce_packed_dest_copies(
                     .map(|op| op.virtual_register)
                     .collect();
                 let slot_in_other_block = all_blocks.iter().enumerate().any(|(b_idx, blk)| {
-                    if b_idx == block_idx {
-                        return false;
-                    }
-                    blk.instructions.iter().any(|inst| match inst.kind {
-                        SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(s),
-                            ..
-                        } => s == slot,
-                        SelectedInstructionKind::HostedReadByte { slot: s }
-                        | SelectedInstructionKind::HostedWriteByteI32 { slot: s } => s == slot,
-                        _ => matches!(
-                            direct_frame_access(&inst.kind),
-                            Some((FrameStorageSlotId::Local(s), ..)) if s == slot
-                        ),
-                    })
+                    b_idx != block_idx
+                        && block_instructions(blk).any(|inst| inst.kind.local_slot() == Some(slot))
                 });
                 let tail = &insts[copy_idx + 1..];
                 let used_later = slot_in_other_block
                     || tail.iter().any(|inst| {
-                        let mentions_slot = matches!(
-                            inst.kind,
-                            SelectedInstructionKind::FrameAddress {
-                                slot: FrameStorageSlotId::Local(s),
-                                ..
-                            } if s == slot
-                        ) || matches!(
-                            direct_frame_access(&inst.kind),
-                            Some((FrameStorageSlotId::Local(s), ..)) if s == slot
-                        );
-                        mentions_slot
+                        inst.kind.local_slot() == Some(slot)
                             || inst.operands.iter().any(|op| {
                                 !matches!(op.access, RegisterOperandAccess::Def)
                                     && (op.virtual_register == tmp_reg
@@ -845,21 +826,8 @@ pub(super) fn coalesce_packed_dest_copies(
         // Ensure `slot` is never referenced in any other block, nor in this block's terminator,
         // nor after the copy sequence, and no loaded temporary chunk is used later.
         let slot_in_other_block = all_blocks.iter().enumerate().any(|(b_idx, blk)| {
-            if b_idx == block_idx {
-                return false;
-            }
-            blk.instructions.iter().any(|inst| match inst.kind {
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                } => s == slot,
-                SelectedInstructionKind::HostedReadByte { slot: s }
-                | SelectedInstructionKind::HostedWriteByteI32 { slot: s } => s == slot,
-                _ => matches!(
-                    direct_frame_access(&inst.kind),
-                    Some((FrameStorageSlotId::Local(s), ..)) if s == slot
-                ),
-            })
+            b_idx != block_idx
+                && block_instructions(blk).any(|inst| inst.kind.local_slot() == Some(slot))
         });
         if slot_in_other_block {
             i += 1;
@@ -867,17 +835,7 @@ pub(super) fn coalesce_packed_dest_copies(
         }
         let tail = &insts[i + 1 + 2 * n_pairs..];
         let used_later = tail.iter().any(|inst| {
-            let mentions_slot = matches!(
-                inst.kind,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                } if s == slot
-            ) || matches!(
-                direct_frame_access(&inst.kind),
-                Some((FrameStorageSlotId::Local(s), ..)) if s == slot
-            );
-            mentions_slot
+            inst.kind.local_slot() == Some(slot)
                 || inst.operands.iter().any(|op| {
                     !matches!(op.access, RegisterOperandAccess::Def)
                         && (op.virtual_register == tmp_reg
@@ -950,6 +908,8 @@ pub(super) fn collect_block_local_ptrs(
 ) -> HashMap<VirtualRegisterId, PtrOrigin> {
     let mut ptrs = HashMap::new();
     for inst in insts {
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Local-pointer tracking recognizes only FrameAddress/CopyI64/AddressOffset.
         match &inst.kind {
             SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(slot),
@@ -996,17 +956,15 @@ pub(super) fn is_memory_barrier_free_for_coalesce(
     local_slots: &HashSet<LocalStorageSlotId>,
     block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
 ) -> bool {
-    match &inst.kind {
-        _ if register_op_purity(&inst.kind).is_some() => true,
-        _ if direct_frame_access(&inst.kind).is_some() => matches!(
-            direct_frame_access(&inst.kind),
-            Some((FrameStorageSlotId::Local(s), ..)) if local_slots.contains(&s)
-        ),
-        _ if pointer_access(&inst.kind).is_some() => {
-            !inst.operands.is_empty()
-                && block_local_ptrs.contains_key(&inst.operands[0].virtual_register)
-        }
-        _ => false,
+    if register_op_purity(&inst.kind).is_some() {
+        true
+    } else if let Some((slot, ..)) = direct_frame_access(&inst.kind) {
+        matches!(slot, FrameStorageSlotId::Local(s) if local_slots.contains(&s))
+    } else if pointer_access(&inst.kind).is_some() {
+        !inst.operands.is_empty()
+            && block_local_ptrs.contains_key(&inst.operands[0].virtual_register)
+    } else {
+        false
     }
 }
 
@@ -1090,6 +1048,8 @@ pub(super) fn coalesce_16byte_vector_copies(
         let prev_base = base_ptr_map.len();
         for block in &function.blocks {
             for inst in &block.instructions {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Frame/base pointer propagation tracks only CopyI64 and AddressOffset.
                 match inst.kind {
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
@@ -1148,6 +1108,8 @@ pub(super) fn coalesce_16byte_vector_copies(
     };
     for block in &function.blocks {
         for inst in &block.instructions {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Vector-slot seeding matches packed load/store ops and delegates remaining ops to packed_op_spec/is_vec256_instruction.
             match inst.kind {
                 SelectedInstructionKind::PackedLoad128 { byte_offset }
                 | SelectedInstructionKind::PackedStore128 { byte_offset } => {
@@ -1661,7 +1623,8 @@ pub(super) fn coalesce_16byte_vector_copies(
                     offset: o2,
                 },
             ) => b1 == b2 && o1.checked_add(16) == Some(o2),
-            _ => false,
+            (CopyAddr::Frame { .. }, CopyAddr::External { .. })
+            | (CopyAddr::External { .. }, CopyAddr::Frame { .. }) => false,
         }
     };
     let mut vec256_quads_by_block: std::collections::BTreeMap<usize, Vec<CopyQuad>> =

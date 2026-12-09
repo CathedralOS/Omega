@@ -88,6 +88,8 @@ pub(crate) fn admit<'source>(
         .ok_or(StoredLoadForwardingError::SourceMismatch)?;
     let load = forwarded_load.id;
     let indexed = matches!(forwarded_load.kind, SelectedInstructionKind::Load8Indexed);
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted load-kind admission; unmatched instructions return UnsupportedInstruction.
     let (encoded_offset, width): (u32, u32) = match forwarded_load.kind {
         SelectedInstructionKind::Load8 { byte_offset } => (byte_offset, 1),
         SelectedInstructionKind::Load16 { byte_offset } => (byte_offset, 2),
@@ -120,7 +122,30 @@ pub(crate) fn admit<'source>(
         {
             Some(index)
         }
-        _ => return Err(StoredLoadForwardingError::UnsupportedPair),
+        SelectedMemoryAccessRole::ReadPlace
+        | SelectedMemoryAccessRole::ReadByteSequence { .. }
+        | SelectedMemoryAccessRole::ReadReturnedView { .. }
+        | SelectedMemoryAccessRole::ReadByteSpan { .. }
+        | SelectedMemoryAccessRole::WriteByteSpan { .. }
+        | SelectedMemoryAccessRole::WriteByteSequence { .. }
+        | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+        | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+        | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+        | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+        | SelectedMemoryAccessRole::ReadElementView { .. }
+        | SelectedMemoryAccessRole::WriteElementView { .. }
+        | SelectedMemoryAccessRole::WritePlace
+        | SelectedMemoryAccessRole::ReadBacking
+        | SelectedMemoryAccessRole::WriteBacking
+        | SelectedMemoryAccessRole::ReadBackingSpan
+        | SelectedMemoryAccessRole::WriteBackingSpan
+        | SelectedMemoryAccessRole::ReadLocal { .. }
+        | SelectedMemoryAccessRole::WriteLocal { .. }
+        | SelectedMemoryAccessRole::AddressLocal { .. }
+        | SelectedMemoryAccessRole::WriteOutgoing { .. }
+        | SelectedMemoryAccessRole::AddressOutgoing { .. } => {
+            return Err(StoredLoadForwardingError::UnsupportedPair);
+        }
     };
     let mut forwarded = Forwarded {
         place: read.place,
@@ -708,6 +733,8 @@ fn forwarding_source(
     if row.byte_offset != forwarded.byte_offset || row.byte_count != forwarded.byte_count {
         return Err(reject());
     }
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted forwarding-store matcher; all other kinds fail closed with AliasingWrite.
     match instruction.kind {
         SelectedInstructionKind::Store {
             byte_offset,
@@ -944,7 +971,8 @@ fn merged_parameter(
                                 argument,
                                 parameter,
                             } if parameter == register.id => Some(argument),
-                            _ => None,
+                            SelectedValueTransport::Registers { .. }
+                            | SelectedValueTransport::Unused => None,
                         });
                 let Some(argument) = arguments.next() else {
                     binds = false;
@@ -1021,7 +1049,26 @@ fn candidate_accesses<'function>(
                         .ok_or(StoredLoadForwardingError::IdentityOverflow)?,
                 )?;
             }
-            _ => {}
+            SelectedMemoryAccessRole::ReadReturnedView { .. }
+            | SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::ReadElementView { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. }
+            | SelectedMemoryAccessRole::ReadPlace
+            | SelectedMemoryAccessRole::WritePlace
+            | SelectedMemoryAccessRole::ReadBacking
+            | SelectedMemoryAccessRole::WriteBacking
+            | SelectedMemoryAccessRole::ReadBackingSpan
+            | SelectedMemoryAccessRole::WriteBackingSpan
+            | SelectedMemoryAccessRole::ReadLocal { .. }
+            | SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
         }
         result.interfered |= interferes(
             forwarded,
@@ -1035,28 +1082,10 @@ fn candidate_accesses<'function>(
 }
 
 fn reject_barrier(instruction: &SelectedInstruction) -> Result<(), StoredLoadForwardingError> {
-    use SelectedInstructionKind::*;
-    match instruction.kind {
-        CallUnit { .. }
-        | CallScalar { .. }
-        | CallAggregate { .. }
-        | HostedReadByte { .. }
-        | HostedWriteByteI32 { .. }
-        | HostedExitProcessI32
-        | ReturnScalar
-        | ReturnAggregate { .. }
-        | ReturnUnit
-        | Jump
-        | ConditionalBranchNonZero
-        | ConditionalBranchZero
-        | ConditionalBranchU64LessThan
-        | ConditionalBranchI64LessThan
-        | ConditionalBranchU64GreaterOrEqual
-        | ConditionalBranchI64GreaterOrEqual => {
-            Err(StoredLoadForwardingError::UnsupportedInstruction)
-        }
-        _ => Ok(()),
+    if instruction.kind.is_call_or_barrier() || instruction.kind.is_control_flow_terminator() {
+        return Err(StoredLoadForwardingError::UnsupportedInstruction);
     }
+    Ok(())
 }
 
 fn reject_unaccounted(instruction: &SelectedInstruction) -> Result<(), StoredLoadForwardingError> {
@@ -1080,3 +1109,82 @@ pub(crate) fn forwarded(admitted: &Admission<'_>) -> SelectedInstruction {
 
 #[cfg(test)]
 mod backing_tests;
+
+#[cfg(test)]
+mod barrier_tests {
+    use super::*;
+    use register_model::RegisterConstraintKey;
+    use selected_instructions::{LocalStorageSlotId, SelectedCallTarget};
+    use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, PlaceId};
+
+    fn dummy_inst(kind: SelectedInstructionKind) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    #[test]
+    fn reject_barrier_refuses_all_calls_barriers_and_control_flow() {
+        let machine = MachineId::new(1).unwrap();
+        let boundary = BoundaryMachineId::new(1).unwrap();
+        let slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place: PlaceId::new(1).unwrap(),
+        };
+        let refused = [
+            SelectedInstructionKind::NormalizedForeignCall {
+                boundary,
+                ordinal: 0,
+            },
+            SelectedInstructionKind::TailCall {
+                target: SelectedCallTarget::Machine(machine),
+            },
+            SelectedInstructionKind::InvokeNoNormal {
+                target: SelectedCallTarget::Machine(machine),
+            },
+            SelectedInstructionKind::CallScalar {
+                target: SelectedCallTarget::Machine(machine),
+            },
+            SelectedInstructionKind::AtomicFence,
+            SelectedInstructionKind::SaveFloatingControl { slot },
+            SelectedInstructionKind::RestoreFloatingControl { slot },
+            SelectedInstructionKind::Crash,
+            SelectedInstructionKind::PrivilegedCrash,
+            SelectedInstructionKind::BranchIfZeroI64,
+            SelectedInstructionKind::BranchIfNonZeroI64,
+            SelectedInstructionKind::Jump,
+            SelectedInstructionKind::ReturnUnit,
+        ];
+        for kind in refused {
+            assert_eq!(
+                reject_barrier(&dummy_inst(kind)),
+                Err(StoredLoadForwardingError::UnsupportedInstruction),
+                "{kind:?} must be rejected by load-forwarding barrier check"
+            );
+        }
+
+        let permitted = [
+            SelectedInstructionKind::CopyI64,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            SelectedInstructionKind::CompareI64,
+        ];
+        for kind in permitted {
+            assert_eq!(
+                reject_barrier(&dummy_inst(kind)),
+                Ok(()),
+                "{kind:?} should not be rejected as a barrier"
+            );
+        }
+    }
+}

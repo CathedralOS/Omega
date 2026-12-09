@@ -606,6 +606,8 @@ struct PackedOpSpec {
 }
 
 fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted packed-SIMD opcode specification table; non-packed instructions return None.
     match kind {
         SelectedInstructionKind::PackedAddI16x8
         | SelectedInstructionKind::PackedSubI16x8
@@ -873,43 +875,7 @@ fn collect_slot_raw_read_blocks(
     raw_read_blocks
 }
 
-fn max_used_value_id(function: &SelectedFunction) -> u64 {
-    let mut max_id = 0u64;
-    for r in &function.virtual_registers {
-        match r.origin {
-            VirtualRegisterOrigin::EntryParameter { source_value, .. }
-            | VirtualRegisterOrigin::BlockParameter { source_value, .. }
-            | VirtualRegisterOrigin::InstructionResult { source_value, .. }
-            | VirtualRegisterOrigin::ScalarAbiAddress { source_value, .. } => {
-                max_id = max_id.max(source_value.get());
-            }
-            _ => {}
-        }
-    }
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            for v in &inst.provenance.values {
-                max_id = max_id.max(v.get());
-            }
-        }
-        for v in &terminator_instruction(&block.terminator).provenance.values {
-            max_id = max_id.max(v.get());
-        }
-        for succ in terminator_successors(&block.terminator) {
-            for b in &succ.bindings {
-                max_id = max_id
-                    .max(b.semantic.argument.get())
-                    .max(b.semantic.parameter.get());
-            }
-            if let Some(case) = &succ.structural_case {
-                for p in &case.payloads {
-                    max_id = max_id.max(p.semantic.parameter.value.get());
-                }
-            }
-        }
-    }
-    max_id
-}
+use slot_analysis::max_used_value_id;
 
 fn alloc_value_id(next_value_id: &mut u64) -> ValueId {
     let id = ValueId::new(*next_value_id).expect("non-zero ValueId");
@@ -1094,13 +1060,9 @@ fn compute_chunk_liveness(
             | SelectedInstructionKind::PackedStore64 { byte_offset }
             | SelectedInstructionKind::PackedStore32 { byte_offset } = inst.kind
             {
-                let w = match inst.kind {
-                    SelectedInstructionKind::PackedLoad128 { .. }
-                    | SelectedInstructionKind::PackedStore128 { .. } => 16u32,
-                    SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
-                    | SelectedInstructionKind::PackedStore64 { .. } => 8u32,
-                    _ => 4u32,
-                };
+                let w = pointer_access(&inst.kind)
+                    .expect("packed load/store has pointer_access")
+                    .2 as u32;
                 if let Some(op) = inst.operands.first()
                     && let Some(&(_, slot, base_off)) =
                         slot_analysis.ptr_to_slot_global.get(&op.virtual_register)
@@ -1330,7 +1292,12 @@ fn ensure_edge_arg_source_value(
                 };
                 Some(sv)
             }
-            _ => None,
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. } => None,
         };
     }
     None
@@ -1669,7 +1636,15 @@ fn promote_function(
                     } => {
                         vreg_use_blocks.entry(r).or_default().insert(b_idx);
                     }
-                    _ => {}
+                    selected_instructions::SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Local(_),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base: selected_instructions::SelectedAddressBase::Local(_),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::Unused => {}
                 }
             }
         }
@@ -2814,6 +2789,8 @@ fn fuse_movemask_bitwise_ops(
                 {
                     continue;
                 }
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted movemask-fusion peephole match; unmatched instructions are left unchanged.
                 match inst.kind {
                     SelectedInstructionKind::PackedMovemaskU8x16Reg
                         if inst.operands.len() == 2
@@ -2848,13 +2825,12 @@ fn fuse_movemask_bitwise_ops(
                     | SelectedInstructionKind::BitwiseAndI64
                         if inst.operands.len() == 3 =>
                     {
-                        let vec_op = match inst.kind {
-                            SelectedInstructionKind::BitwiseOrI64 => or_pair
-                                .map(|(k, r)| (SelectedInstructionKind::PackedBitOrU8x16Reg, k, r)),
-                            SelectedInstructionKind::BitwiseAndI64 => and_pair.map(|(k, r)| {
-                                (SelectedInstructionKind::PackedBitAndU8x16Reg, k, r)
-                            }),
-                            _ => None,
+                        let vec_op = if inst.kind == SelectedInstructionKind::BitwiseOrI64 {
+                            or_pair
+                                .map(|(k, r)| (SelectedInstructionKind::PackedBitOrU8x16Reg, k, r))
+                        } else {
+                            and_pair
+                                .map(|(k, r)| (SelectedInstructionKind::PackedBitAndU8x16Reg, k, r))
                         };
                         let Some((vec_kind, vec_key, vec_row)) = vec_op else {
                             continue;

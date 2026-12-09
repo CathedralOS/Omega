@@ -191,7 +191,14 @@ impl SelectedInstructionOptimizationError {
             | Self::StructuralRewrite(StructuralRewriteError::UnsupportedTarget { optimization }) => {
                 Some(*optimization)
             }
-            _ => None,
+            Self::Liveness(_)
+            | Self::LiveRanges(_)
+            | Self::Legality(_)
+            | Self::Rewrite(_)
+            | Self::PreAllocation(_)
+            | Self::StructuralRewrite(_)
+            | Self::InvariantViolation(_)
+            | Self::UnsupportedComposition => None,
         }
     }
 }

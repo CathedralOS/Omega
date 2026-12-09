@@ -301,10 +301,12 @@ public machine op_shape(op: u8) -> OpShape terminates? {
     }
 }
 
-// Refined per-instruction effect: exact/wrapping/saturating integer arithmetic
-// and quiet floating-point ops are statically proved trap-free (`EFF_PURE`),
-// while trapping policies remain `EFF_MAY_TRAP` and unknown opcodes fail closed
-// to `EFF_BARRIER`.
+// Refined per-instruction effect: exact/wrapping/saturating non-dividing integer
+// arithmetic and quiet floating-point ops are statically proved trap-free
+// (`EFF_PURE`), while integer divide/remainder (`OP_DIV_TRAP`, `OP_MOD_TRAP`)
+// always remain `EFF_MAY_TRAP` (hardware divide-by-zero / signed overflow cannot
+// be speculated past guards), trapping policies remain `EFF_MAY_TRAP`, and
+// unknown opcodes fail closed to `EFF_BARRIER`.
 public machine op_effect(ins: |fir|::Inst) -> u8 terminates? {
     let sh: OpShape = op_shape(ins.op);
     transition !sh.known {
@@ -313,7 +315,10 @@ public machine op_effect(ins: |fir|::Inst) -> u8 terminates? {
     }
     machine refine(ins: |fir|::Inst, base_eff: u8) -> u8 terminates? {
         let op: u8 = ins.op;
-        let is_int_pol: bool = op == 4 || op == 5 || op == 19 || op == 20 || op == 21
+        // Integer divide (`20`) and remainder (`21`) are intentionally excluded:
+        // even under `ARITH_EXACT`/`ARITH_WRAP`, dividing by zero traps in hardware
+        // and must not be speculated by if-conversion or eliminated as pure.
+        let is_int_pol: bool = op == 4 || op == 5 || op == 19
             || op == 26 || op == 27 || op == 39;
         let is_fp_pol: bool = (op >= 89 && op <= 92) || op == 96;
         transition {

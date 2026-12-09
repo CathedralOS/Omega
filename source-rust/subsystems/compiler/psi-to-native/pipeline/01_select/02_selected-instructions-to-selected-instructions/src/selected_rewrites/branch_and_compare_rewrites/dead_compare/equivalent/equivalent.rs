@@ -15,7 +15,12 @@ pub(crate) fn remove_equivalent_compare(
         admission::admit,
         |error| match error {
             DeadCompareError::IdentityOverflow => EquivalentCompareError::IdentityOverflow,
-            _ => EquivalentCompareError::SourceMismatch,
+            DeadCompareError::SourceMismatch
+            | DeadCompareError::UnsupportedInstruction
+            | DeadCompareError::UnsupportedUse
+            | DeadCompareError::ConstraintMismatch
+            | DeadCompareError::WorkBudgetExceeded
+            | DeadCompareError::ReplayMismatch => EquivalentCompareError::SourceMismatch,
         },
         |source, function_index, compare, proposed| {
             Ok(

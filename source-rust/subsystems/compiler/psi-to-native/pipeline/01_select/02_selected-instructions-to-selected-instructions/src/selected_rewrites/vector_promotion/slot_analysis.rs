@@ -89,51 +89,48 @@ pub(super) fn analyze_non_escaping_slots(
     // reads/writes, and disallow terminator/hosted slot uses.
     for (block_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
-            match &inst.kind {
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset,
-                } => {
-                    touched_slots.insert(*s);
-                    let size = slot_sizes.get(s).copied().unwrap_or(0);
-                    if (*byte_offset as usize) > size
+            match inst.kind.slot_ref() {
+                Some(selected_instructions::InstructionSlotRef::Frame(
+                    selected_instructions::FrameSlotAccess {
+                        slot: FrameStorageSlotId::Local(s),
+                        byte_offset,
+                        access: selected_instructions::FrameSlotAccessKind::Address,
+                    },
+                )) => {
+                    touched_slots.insert(s);
+                    let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                    if (byte_offset as usize) > size
                         || inst.operands.len() != 1
                         || multi_def_vregs.contains(&inst.operands[0].virtual_register)
                     {
-                        escaped.insert(*s);
+                        escaped.insert(s);
                     }
                 }
-                SelectedInstructionKind::HostedReadByte { slot }
-                | SelectedInstructionKind::HostedWriteByteI32 { slot }
-                | SelectedInstructionKind::SaveFloatingControl { slot }
-                | SelectedInstructionKind::RestoreFloatingControl { slot } => {
-                    escaped.insert(*slot);
-                }
-                _ => {
-                    if let Some((FrameStorageSlotId::Local(s), _, byte_offset, width)) =
-                        direct_frame_access(&inst.kind)
-                    {
-                        touched_slots.insert(s);
-                        let size = slot_sizes.get(&s).copied().unwrap_or(0);
-                        if (byte_offset as usize).saturating_add(width) > size {
-                            escaped.insert(s);
-                        }
+                Some(selected_instructions::InstructionSlotRef::Frame(
+                    selected_instructions::FrameSlotAccess {
+                        slot: FrameStorageSlotId::Local(s),
+                        byte_offset,
+                        access:
+                            selected_instructions::FrameSlotAccessKind::Load { byte_width }
+                            | selected_instructions::FrameSlotAccessKind::Store { byte_width },
+                    },
+                )) => {
+                    touched_slots.insert(s);
+                    let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                    if (byte_offset as usize).saturating_add(usize::from(byte_width)) > size {
+                        escaped.insert(s);
                     }
                 }
+                Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
+                    slot, ..
+                }) => {
+                    escaped.insert(slot);
+                }
+                Some(selected_instructions::InstructionSlotRef::Frame(_)) | None => {}
             }
         }
         let term = terminator_instruction(&block.terminator);
-        if let SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(s),
-            ..
-        }
-        | SelectedInstructionKind::HostedReadByte { slot: s }
-        | SelectedInstructionKind::HostedWriteByteI32 { slot: s }
-        | SelectedInstructionKind::SaveFloatingControl { slot: s }
-        | SelectedInstructionKind::RestoreFloatingControl { slot: s } = &term.kind
-        {
-            escaped.insert(*s);
-        } else if let Some((FrameStorageSlotId::Local(s), ..)) = direct_frame_access(&term.kind) {
+        if let Some(s) = term.kind.local_slot() {
             escaped.insert(s);
         }
         for succ in terminator_successors(&block.terminator) {
@@ -220,6 +217,8 @@ pub(super) fn analyze_non_escaping_slots(
         let prev = ptr_to_slot_global.len();
         for (block_idx, block) in function.blocks.iter().enumerate() {
             for inst in &block.instructions {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Pointer-propagation recognizes only CopyI64 and AddressOffset; other ops do not propagate pointers.
                 match &inst.kind {
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
@@ -290,30 +289,11 @@ pub(super) fn analyze_non_escaping_slots(
                     continue;
                 };
                 let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Escape verifier checks known non-escaping pointer uses and delegates to exhaustive pointer_access/packed_op_spec; unknown uses fail closed (`false`).
                 let ok = match &inst.kind {
                     SelectedInstructionKind::CopyI64
                     | SelectedInstructionKind::AddressOffset { .. } => op_pos == 0,
-                    SelectedInstructionKind::Load8 { byte_offset } => {
-                        op_pos == 0 && (off as usize) + (*byte_offset as usize) < size
-                    }
-                    SelectedInstructionKind::Load16 { byte_offset } => {
-                        op_pos == 0 && (off as usize) + (*byte_offset as usize) + 2 <= size
-                    }
-                    SelectedInstructionKind::Load32 { byte_offset } => {
-                        op_pos == 0 && (off as usize) + (*byte_offset as usize) + 4 <= size
-                    }
-                    SelectedInstructionKind::Load64 { byte_offset } => {
-                        op_pos == 0 && (off as usize) + (*byte_offset as usize) + 8 <= size
-                    }
-                    SelectedInstructionKind::Store {
-                        byte_offset,
-                        byte_size,
-                    } => {
-                        op_pos == 0
-                            && *byte_size > 0
-                            && (off as usize) + (*byte_offset as usize) + (*byte_size as usize)
-                                <= size
-                    }
                     SelectedInstructionKind::ZeroBytes
                         if op_pos == 0 && inst.operands.len() == 3 =>
                     {
@@ -348,7 +328,9 @@ pub(super) fn analyze_non_escaping_slots(
                     }
                     _ => {
                         if let Some((_, byte_offset, width)) = pointer_access(&inst.kind) {
-                            op_pos == 0 && (off as usize) + (byte_offset as usize) + width <= size
+                            op_pos == 0
+                                && width > 0
+                                && (off as usize) + (byte_offset as usize) + width <= size
                         } else if let Some(spec) = packed_op_spec(&inst.kind) {
                             if op_pos < spec.in_count {
                                 (off as usize) + (spec.in_widths[op_pos] as usize) <= size
@@ -380,7 +362,9 @@ pub(super) fn analyze_non_escaping_slots(
                 let escapes = match role {
                     EdgeRegister::Argument => true,
                     EdgeRegister::Structural => !is_et_cont,
-                    _ => false,
+                    EdgeRegister::Parameter | EdgeRegister::Case | EdgeRegister::CaseParameter => {
+                        false
+                    }
                 };
                 if escapes && let Some(&(_, s, _)) = ptr_to_slot_global.get(&register) {
                     escaped.insert(s);
@@ -431,63 +415,68 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
     }
     for block in &function.blocks {
         for inst in &block.instructions {
-            match &inst.kind {
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                } => {
+            match inst.kind.slot_ref() {
+                Some(selected_instructions::InstructionSlotRef::Frame(
+                    selected_instructions::FrameSlotAccess {
+                        slot: FrameStorageSlotId::Local(s),
+                        access: selected_instructions::FrameSlotAccessKind::Address,
+                        ..
+                    },
+                )) => {
                     if inst.operands.len() != 1
                         || !frame_slot_ptr.contains_key(&inst.operands[0].virtual_register)
                     {
-                        accessed_slots.insert(*s);
-                    }
-                }
-                SelectedInstructionKind::FrameAddress { .. } => {}
-                SelectedInstructionKind::CopyI64
-                | SelectedInstructionKind::AddressOffset { .. } => {
-                    if inst.operands.len() == 2
-                        && let Some(&(FrameStorageSlotId::Local(s), _)) =
-                            frame_slot_ptr.get(&inst.operands[0].virtual_register)
-                        && !frame_slot_ptr.contains_key(&inst.operands[1].virtual_register)
-                    {
                         accessed_slots.insert(s);
                     }
                 }
-                SelectedInstructionKind::HostedReadByte { slot }
-                | SelectedInstructionKind::HostedWriteByteI32 { slot }
-                | SelectedInstructionKind::SaveFloatingControl { slot }
-                | SelectedInstructionKind::RestoreFloatingControl { slot } => {
-                    accessed_slots.insert(*slot);
+                Some(selected_instructions::InstructionSlotRef::Frame(
+                    selected_instructions::FrameSlotAccess {
+                        access: selected_instructions::FrameSlotAccessKind::Address,
+                        ..
+                    },
+                )) => {}
+                Some(selected_instructions::InstructionSlotRef::Frame(
+                    selected_instructions::FrameSlotAccess {
+                        slot: FrameStorageSlotId::Local(s),
+                        access:
+                            selected_instructions::FrameSlotAccessKind::Load { .. }
+                            | selected_instructions::FrameSlotAccessKind::Store { .. },
+                        ..
+                    },
+                ))
+                | Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
+                    slot: s, ..
+                }) => {
+                    accessed_slots.insert(s);
                 }
-                _ => {
-                    if let Some((FrameStorageSlotId::Local(s), ..)) =
-                        direct_frame_access(&inst.kind)
-                    {
-                        accessed_slots.insert(s);
-                    }
-                    for op in &inst.operands {
-                        if !matches!(op.access, RegisterOperandAccess::Def)
+                Some(selected_instructions::InstructionSlotRef::Frame(_)) | None => {
+                    if matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::AddressOffset { .. }
+                    ) {
+                        if inst.operands.len() == 2
                             && let Some(&(FrameStorageSlotId::Local(s), _)) =
-                                frame_slot_ptr.get(&op.virtual_register)
+                                frame_slot_ptr.get(&inst.operands[0].virtual_register)
+                            && !frame_slot_ptr.contains_key(&inst.operands[1].virtual_register)
                         {
                             accessed_slots.insert(s);
+                        }
+                    } else {
+                        for op in &inst.operands {
+                            if !matches!(op.access, RegisterOperandAccess::Def)
+                                && let Some(&(FrameStorageSlotId::Local(s), _)) =
+                                    frame_slot_ptr.get(&op.virtual_register)
+                            {
+                                accessed_slots.insert(s);
+                            }
                         }
                     }
                 }
             }
         }
         let term = terminator_instruction(&block.terminator);
-        if let SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(s),
-            ..
-        }
-        | SelectedInstructionKind::HostedReadByte { slot: s }
-        | SelectedInstructionKind::HostedWriteByteI32 { slot: s }
-        | SelectedInstructionKind::SaveFloatingControl { slot: s }
-        | SelectedInstructionKind::RestoreFloatingControl { slot: s } = &term.kind
-        {
-            accessed_slots.insert(*s);
-        } else if let Some((FrameStorageSlotId::Local(s), ..)) = direct_frame_access(&term.kind) {
+        if let Some(s) = term.kind.local_slot() {
             accessed_slots.insert(s);
         }
         for op in &term.operands {
@@ -582,4 +571,47 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
         }
     }
     changed
+}
+
+pub(super) fn max_used_value_id(function: &SelectedFunction) -> u64 {
+    let mut max_id = 0u64;
+    for r in &function.virtual_registers {
+        match r.origin {
+            VirtualRegisterOrigin::EntryParameter { source_value, .. }
+            | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+            | VirtualRegisterOrigin::InstructionResult { source_value, .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { source_value, .. } => {
+                max_id = max_id.max(source_value.get());
+            }
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. } => {}
+        }
+    }
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            for v in &inst.provenance.values {
+                max_id = max_id.max(v.get());
+            }
+        }
+        for v in &terminator_instruction(&block.terminator).provenance.values {
+            max_id = max_id.max(v.get());
+        }
+        for succ in terminator_successors(&block.terminator) {
+            for b in &succ.bindings {
+                max_id = max_id
+                    .max(b.semantic.argument.get())
+                    .max(b.semantic.parameter.get());
+            }
+            if let Some(case) = &succ.structural_case {
+                for p in &case.payloads {
+                    max_id = max_id.max(p.semantic.parameter.value.get());
+                }
+            }
+        }
+    }
+    max_id
 }

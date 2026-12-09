@@ -46,7 +46,9 @@ fn block_instruction_mut(
 fn frame_slot_mentions(slot: FrameStorageSlotId, register: VirtualRegisterId) -> bool {
     match slot {
         FrameStorageSlotId::Local(slot) => local_slot_mentions(slot, register),
-        _ => false,
+        FrameStorageSlotId::ActivationBase
+        | FrameStorageSlotId::Incoming { .. }
+        | FrameStorageSlotId::Outgoing(_) => false,
     }
 }
 
@@ -144,7 +146,14 @@ pub(crate) fn admit<'source>(
             instruction,
             operand,
         } => instruction == copy && operand == 1,
-        _ => false,
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::EntryParameter { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::BlockParameter { .. }
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::AbiTransport { .. } => false,
     };
     if !copy_defined
         || output_register.entry_fixed_view.is_some()
@@ -181,7 +190,25 @@ pub(crate) fn admit<'source>(
                 | SelectedMemoryAccessRole::AddressLocal { slot } => {
                     local_slot_mentions(slot, output)
                 }
-                _ => false,
+                SelectedMemoryAccessRole::ReadReturnedView { .. }
+                | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                | SelectedMemoryAccessRole::WriteByteSpan { .. }
+                | SelectedMemoryAccessRole::WriteByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::ReadElementView { .. }
+                | SelectedMemoryAccessRole::WriteElementView { .. }
+                | SelectedMemoryAccessRole::ReadPlace
+                | SelectedMemoryAccessRole::WritePlace
+                | SelectedMemoryAccessRole::ReadBacking
+                | SelectedMemoryAccessRole::WriteBacking
+                | SelectedMemoryAccessRole::ReadBackingSpan
+                | SelectedMemoryAccessRole::WriteBackingSpan
+                | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                | SelectedMemoryAccessRole::AddressOutgoing { .. } => false,
             })
         || function
             .virtual_registers
@@ -310,7 +337,25 @@ fn redensify(
             | SelectedMemoryAccessRole::AddressLocal { slot } => {
                 lower_local_slot(slot, removed_register)?;
             }
-            _ => {}
+            SelectedMemoryAccessRole::ReadReturnedView { .. }
+            | SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::ReadElementView { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. }
+            | SelectedMemoryAccessRole::ReadPlace
+            | SelectedMemoryAccessRole::WritePlace
+            | SelectedMemoryAccessRole::ReadBacking
+            | SelectedMemoryAccessRole::WriteBacking
+            | SelectedMemoryAccessRole::ReadBackingSpan
+            | SelectedMemoryAccessRole::WriteBackingSpan
+            | SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
         }
     }
     for slot in &mut function.local_storage_slots {

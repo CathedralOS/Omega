@@ -33,12 +33,7 @@ impl<'a> BlockCtx<'a> {
             return true;
         }
         later.iter().any(|inst| {
-            if is_call_like_inst(&inst.kind)
-                || matches!(
-                    inst.kind,
-                    SelectedInstructionKind::NormalizedForeignCall { .. }
-                )
-            {
+            if is_call_like_inst(&inst.kind) {
                 return true;
             }
             if let Some((FrameStorageSlotId::Local(s), false, ..)) = direct_frame_access(&inst.kind)
@@ -99,6 +94,8 @@ impl<'a> BlockCtx<'a> {
 
         for idx in 0..orig_insts.len() {
             let inst = &orig_insts[idx];
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Block promotion handles recognized ops explicitly and routes unmatched ops to the conservative flush+invalidate fallback arm.
             match &inst.kind {
                 SelectedInstructionKind::MaterializeI64 { value } => {
                     if let Some(dst) = inst.operands.first().map(|o| o.virtual_register)
@@ -253,6 +250,8 @@ impl<'a> BlockCtx<'a> {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         if !self.multi_def_vregs.contains(&dst) {
+                            #[allow(clippy::wildcard_enum_match_arm)]
+                            // Outer arm restricts `inst.kind` to the 6 integer extend variants.
                             let (keep_bytes, is_signed) = match inst.kind {
                                 SelectedInstructionKind::ZeroExtendU8 => (1usize, false),
                                 SelectedInstructionKind::ZeroExtendU16 => (2, false),
@@ -267,7 +266,9 @@ impl<'a> BlockCtx<'a> {
                                 match src_bytes[keep_bytes - 1] {
                                     SymByte::Const(b) if (b & 0x80) != 0 => SymByte::Const(0xff),
                                     SymByte::Const(_) => SymByte::Const(0),
-                                    _ => SymByte::Unknown,
+                                    SymByte::VecLaneByte { .. }
+                                    | SymByte::GprByte { .. }
+                                    | SymByte::Unknown => SymByte::Unknown,
                                 }
                             } else {
                                 SymByte::Const(0)
@@ -587,13 +588,11 @@ impl<'a> BlockCtx<'a> {
                 | SelectedInstructionKind::Load16 { byte_offset }
                 | SelectedInstructionKind::Load32 { byte_offset }
                 | SelectedInstructionKind::Load64 { byte_offset } => {
-                    let width: u32 = match inst.kind {
-                        SelectedInstructionKind::Load8 { .. } => 1,
-                        SelectedInstructionKind::Load16 { .. } => 2,
-                        SelectedInstructionKind::Load32 { .. } => 4,
-                        SelectedInstructionKind::Load64 { .. } => 8,
-                        _ => unreachable!(),
-                    };
+                    let width = inst
+                        .kind
+                        .pointer_access()
+                        .expect("outer arm matches Load8/16/32/64")
+                        .2 as u32;
                     if inst.operands.len() == 2
                         && let Some(PtrOrigin::Local { slot, offset }) =
                             self.resolve_ptr(inst.operands[0].virtual_register)
@@ -828,12 +827,11 @@ impl<'a> BlockCtx<'a> {
                 SelectedInstructionKind::PackedLoad128 { byte_offset }
                 | SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset }
                 | SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset } => {
-                    let width: u32 = match inst.kind {
-                        SelectedInstructionKind::PackedLoad128 { .. } => 16,
-                        SelectedInstructionKind::PackedLoad64ZeroExtend { .. } => 8,
-                        SelectedInstructionKind::PackedLoad32ZeroExtend { .. } => 4,
-                        _ => unreachable!(),
-                    };
+                    let width = inst
+                        .kind
+                        .pointer_access()
+                        .expect("outer arm matches PackedLoad128/64/32")
+                        .2 as u32;
                     if inst.operands.len() == 2
                         && let Some(PtrOrigin::Local { slot, offset }) =
                             self.resolve_ptr(inst.operands[0].virtual_register)
@@ -880,12 +878,11 @@ impl<'a> BlockCtx<'a> {
                 SelectedInstructionKind::PackedStore128 { byte_offset }
                 | SelectedInstructionKind::PackedStore64 { byte_offset }
                 | SelectedInstructionKind::PackedStore32 { byte_offset } => {
-                    let width: u32 = match inst.kind {
-                        SelectedInstructionKind::PackedStore128 { .. } => 16,
-                        SelectedInstructionKind::PackedStore64 { .. } => 8,
-                        SelectedInstructionKind::PackedStore32 { .. } => 4,
-                        _ => unreachable!(),
-                    };
+                    let width = inst
+                        .kind
+                        .pointer_access()
+                        .expect("outer arm matches PackedStore128/64/32")
+                        .2 as u32;
                     if inst.operands.len() == 2
                         && let Some(PtrOrigin::Local { slot, offset }) =
                             self.resolve_ptr(inst.operands[0].virtual_register)
@@ -954,6 +951,19 @@ impl<'a> BlockCtx<'a> {
                                 }
                             }
                         }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::StoreFloat64Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } if self.local_slots.contains(slot) => {
+                    self.flush_pending_overlap(&mut out, *slot, *byte_offset, 8, true)?;
+                    if let Some(target) = self.slot_bytes.get_mut(slot)
+                        && (*byte_offset as usize) + 8 <= target.len()
+                    {
+                        target[(*byte_offset as usize)..(*byte_offset as usize + 8)]
+                            .fill(SymByte::Unknown);
                     }
                     out.push(inst.clone());
                 }
@@ -1082,12 +1092,7 @@ impl<'a> BlockCtx<'a> {
                             target[(offset as usize)..(end as usize)].fill(SymByte::Const(0));
                         }
                         out.push(inst.clone());
-                    } else if is_call_like_inst(&inst.kind)
-                        || matches!(
-                            inst.kind,
-                            SelectedInstructionKind::NormalizedForeignCall { .. }
-                        )
-                    {
+                    } else if is_call_like_inst(&inst.kind) {
                         self.flush_all_pending(&mut out)?;
                         self.clear_call_clobbered_state();
                         out.push(inst.clone());
@@ -1251,7 +1256,9 @@ impl<'a> BlockCtx<'a> {
                                 match slice[usize::from(byte_size) - 1] {
                                     SymByte::Const(b) if (b & 0x80) != 0 => SymByte::Const(0xff),
                                     SymByte::Const(_) => SymByte::Const(0),
-                                    _ => SymByte::Unknown,
+                                    SymByte::VecLaneByte { .. }
+                                    | SymByte::GprByte { .. }
+                                    | SymByte::Unknown => SymByte::Unknown,
                                 }
                             } else {
                                 SymByte::Const(0)
@@ -1418,7 +1425,15 @@ impl<'a> BlockCtx<'a> {
                         argument: r,
                         ..
                     } => r == vreg,
-                    _ => false,
+                    selected_instructions::SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Local(_),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base: selected_instructions::SelectedAddressBase::Local(_),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::Unused => false,
                 };
                 if uses_vreg {
                     return true;
@@ -1453,12 +1468,7 @@ impl<'a> BlockCtx<'a> {
             && match_vec_lanes(loaded_slice, 0).is_some();
 
         for (at, inst) in rest.iter().enumerate() {
-            if is_call_like_inst(&inst.kind)
-                || matches!(
-                    inst.kind,
-                    SelectedInstructionKind::NormalizedForeignCall { .. }
-                )
-            {
+            if is_call_like_inst(&inst.kind) {
                 // A call consumes any tracked operand passed into it and clobbers
                 // vector-lane `gpr_bytes` for every later instruction in the block.
                 return !rest[at..].iter().any(|later| {
@@ -1468,6 +1478,8 @@ impl<'a> BlockCtx<'a> {
                         .any(|op| tracked.contains(&op.virtual_register))
                 });
             }
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Only CopyI64 and specific local/external stores may consume a symbolically tracked register; all other ops fail closed (`false`).
             match &inst.kind {
                 SelectedInstructionKind::CopyI64
                     if inst.operands.len() == 2
@@ -1605,10 +1617,12 @@ impl<'a> BlockCtx<'a> {
                 0 => SymByte::Const(0),
                 _ => match src_bytes[i] {
                     SymByte::Const(c) => SymByte::Const(c & bm),
-                    _ => SymByte::GprByte {
-                        vreg: dst,
-                        byte_index: i as u8,
-                    },
+                    SymByte::VecLaneByte { .. } | SymByte::GprByte { .. } | SymByte::Unknown => {
+                        SymByte::GprByte {
+                            vreg: dst,
+                            byte_index: i as u8,
+                        }
+                    }
                 },
             };
         }
@@ -1836,7 +1850,9 @@ fn shift_bytes_const(
             let fill = match src_bytes[7] {
                 SymByte::Const(b) if (b & 0x80) != 0 => SymByte::Const(0xff),
                 SymByte::Const(_) => SymByte::Const(0),
-                _ => SymByte::Unknown,
+                SymByte::VecLaneByte { .. } | SymByte::GprByte { .. } | SymByte::Unknown => {
+                    SymByte::Unknown
+                }
             };
             bytes.fill(fill);
             bytes[..(8 - byte_shift)].copy_from_slice(&src_bytes[byte_shift..8]);

@@ -39,6 +39,8 @@ fn extract_live_compare(inst: &SelectedInstruction) -> Option<LiveCompare> {
     {
         return None;
     }
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Only recognizes compare instructions for flag reuse; all other kinds return None.
     match inst.kind {
         SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => Some(LiveCompare::Pair(
             inst.operands[0].virtual_register,
@@ -66,7 +68,7 @@ fn extract_bool_compare_operand(inst: &SelectedInstruction) -> Option<(VirtualRe
         LiveCompare::Immediate(v, IntegerValue::Unsigned(1) | IntegerValue::Signed(1)) => {
             Some((v, false))
         }
-        _ => None,
+        LiveCompare::Pair(..) | LiveCompare::Immediate(..) => None,
     }
 }
 
@@ -128,7 +130,15 @@ fn count_function_vreg_uses(function: &SelectedFunction) -> Vec<usize> {
                 } => {
                     bump_vreg_use(uses, argument);
                 }
-                _ => {}
+                SelectedStructuralTransport::ScalarReference {
+                    base: selected_instructions::SelectedAddressBase::Local(_),
+                    ..
+                }
+                | SelectedStructuralTransport::Address {
+                    base: selected_instructions::SelectedAddressBase::Local(_),
+                    ..
+                }
+                | SelectedStructuralTransport::Unused => {}
             }
         }
         if let Some(case) = &succ.structural_case {
@@ -266,6 +276,8 @@ pub(super) fn fold_select_flag_reuse(
                 let mut hit_flag_write = false;
                 for (j, cand) in block.instructions.iter().enumerate().skip(i + 1) {
                     if inst_reads_nzcv(cand, nzcv_units) {
+                        #[allow(clippy::wildcard_enum_match_arm)]
+                        // Any flag consumer other than SelectI64(Equal|NotEqual) blocks flag-reuse folding.
                         match cand.kind {
                             SelectedInstructionKind::SelectI64 {
                                 condition: SelectI64Condition::NotEqual,
@@ -334,7 +346,22 @@ pub(super) fn fold_select_flag_reuse(
                                 Some((when_zero, when_nonzero)),
                             )
                         }
-                        _ => (None, None),
+                        SelectedTerminator::EliminateEmpty { .. }
+                        | SelectedTerminator::InvokeNoNormal { .. }
+                        | SelectedTerminator::OperationInvokeNoNormal { .. }
+                        | SelectedTerminator::OperationTrap { .. }
+                        | SelectedTerminator::Crash { .. }
+                        | SelectedTerminator::PrivilegeExit { .. }
+                        | SelectedTerminator::HostedExitProcess { .. }
+                        | SelectedTerminator::Jump { .. }
+                        | SelectedTerminator::ConditionalBranch { .. }
+                        | SelectedTerminator::ConditionalBranchZero { .. }
+                        | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                        | SelectedTerminator::Return { .. }
+                        | SelectedTerminator::TailCall { .. } => (None, None),
                     };
                     let (has_op_cont, has_case_dispatch_cont) = match edges_pair {
                         Some((a, b)) => (
@@ -390,7 +417,22 @@ pub(super) fn fold_select_flag_reuse(
                                 when_zero,
                                 when_nonzero,
                             } => (instruction, when_zero, when_nonzero),
-                            _ => unreachable!("checked above"),
+                            SelectedTerminator::EliminateEmpty { .. }
+                            | SelectedTerminator::InvokeNoNormal { .. }
+                            | SelectedTerminator::OperationInvokeNoNormal { .. }
+                            | SelectedTerminator::OperationTrap { .. }
+                            | SelectedTerminator::Crash { .. }
+                            | SelectedTerminator::PrivilegeExit { .. }
+                            | SelectedTerminator::HostedExitProcess { .. }
+                            | SelectedTerminator::Jump { .. }
+                            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                            | SelectedTerminator::Return { .. }
+                            | SelectedTerminator::TailCall { .. } => {
+                                unreachable!("checked above")
+                            }
                         };
                         if select_targets.is_empty() {
                             merge_provenance_data(&mut term_inst.provenance, folded_prov);
@@ -453,7 +495,12 @@ pub(super) fn fold_select_flag_reuse(
                                     when_less: fallthrough,
                                 }
                             }
-                            _ => unreachable!("filtered above"),
+                            SelectI64Condition::U64LessOrEqual
+                            | SelectI64Condition::I64LessOrEqual
+                            | SelectI64Condition::U64GreaterThan
+                            | SelectI64Condition::I64GreaterThan => {
+                                unreachable!("filtered above")
+                            }
                         };
                     } else {
                         merge_provenance_data(
@@ -506,6 +553,8 @@ pub(super) fn fold_select_flag_reuse(
                 .iter()
                 .all(|op| op.fixed_view.is_none() && op.tied_to.is_none());
             if no_fixed && mem_access_insts.binary_search(&inst.id).is_err() {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Only tracks boolean/constant producers; unrelated instructions are already invalidated above.
                 match inst.kind {
                     SelectedInstructionKind::MaterializeI64 { value }
                         if inst.operands.len() == 1
@@ -518,7 +567,7 @@ pub(super) fn fold_select_flag_reuse(
                             IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => {
                                 set_vreg_assoc(&mut const_01, inst.operands[0].virtual_register, 1);
                             }
-                            _ => {}
+                            IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => {}
                         }
                     }
                     kind if SelectI64Condition::from_materialize_boolean(kind).is_some()

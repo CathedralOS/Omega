@@ -1176,7 +1176,7 @@ impl<'a> BlockCtx<'a> {
         }
         let max_byte = |b: SymByte| match b {
             SymByte::Const(v) => v,
-            _ => u8::MAX,
+            SymByte::VecLaneByte { .. } | SymByte::GprByte { .. } | SymByte::Unknown => u8::MAX,
         };
         Some(u32::from_le_bytes([
             max_byte(bytes[0]),

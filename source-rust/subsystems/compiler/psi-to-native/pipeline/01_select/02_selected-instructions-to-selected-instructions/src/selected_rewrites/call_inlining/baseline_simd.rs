@@ -259,7 +259,18 @@ pub(super) fn inline_with_policy(
                 selected_instructions::LocalStorageSlotId::Inlined { call_site, .. } => {
                     call_site.checked_add(1)
                 }
-                _ => None,
+                selected_instructions::LocalStorageSlotId::Spill { .. }
+                | selected_instructions::LocalStorageSlotId::Boundary { .. }
+                | selected_instructions::LocalStorageSlotId::Structural { .. }
+                | selected_instructions::LocalStorageSlotId::StructuralParameter { .. }
+                | selected_instructions::LocalStorageSlotId::StructuralBlockParameter { .. }
+                | selected_instructions::LocalStorageSlotId::EdgeSnapshot { .. }
+                | selected_instructions::LocalStorageSlotId::StructuralCallArgument { .. }
+                | selected_instructions::LocalStorageSlotId::InvocationArgument { .. }
+                | selected_instructions::LocalStorageSlotId::InvocationResult { .. }
+                | selected_instructions::LocalStorageSlotId::BoundaryResult { .. }
+                | selected_instructions::LocalStorageSlotId::WideScalar { .. }
+                | selected_instructions::LocalStorageSlotId::WideScratch { .. } => None,
             })
             .max()
             .unwrap_or(0);

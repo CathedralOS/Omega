@@ -92,15 +92,18 @@ fn charges_the_local_probe_for_a_decline_and_the_full_audit_for_a_fold() {
         2 * address_fold_measured_steps(transformed, &transformed.functions[0]).unwrap()
     );
 
-    let declined_steps =
-        |function: &SelectedFunction| match attempt(function, &environment, 1000).unwrap() {
-            CandidateAttempt::Clean {
-                declined: 1,
-                evaluated: 1,
-                validation_steps,
-            } => validation_steps,
-            _ => panic!("expected one declined address-fold candidate"),
-        };
+    let declined_steps = |function: &SelectedFunction| {
+        if let CandidateAttempt::Clean {
+            declined: 1,
+            evaluated: 1,
+            validation_steps,
+        } = attempt(function, &environment, 1000).unwrap()
+        {
+            validation_steps
+        } else {
+            panic!("expected one declined address-fold candidate")
+        }
+    };
     for access in [RegisterOperandAccess::Def, RegisterOperandAccess::UseDef] {
         let operand = &mut function.blocks[0].instructions[1].operands[1];
         operand.virtual_register = pointer;

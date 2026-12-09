@@ -120,6 +120,8 @@ impl ConditionMaterializationRule {
     }
 
     pub(crate) fn decided_value(&self, left: u64, right: u64) -> IntegerValue {
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Declared consumers are strictly the 5 MaterializeBoolean* kinds.
         let holds = match self.consumer {
             MachineSemanticKind::MaterializeBooleanEqual => left == right,
             MachineSemanticKind::MaterializeBooleanU64LessThan => left < right,

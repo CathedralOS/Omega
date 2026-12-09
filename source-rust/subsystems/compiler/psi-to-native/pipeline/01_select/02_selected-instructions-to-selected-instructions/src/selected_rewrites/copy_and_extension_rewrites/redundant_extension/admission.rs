@@ -28,6 +28,8 @@ enum Extension {
 }
 
 fn extension(kind: SelectedInstructionKind) -> Option<Extension> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted integer-extension recognizer; non-extend kinds return None.
     Some(match kind {
         SelectedInstructionKind::ZeroExtendU8 => Extension::Zero { width: 8 },
         SelectedInstructionKind::ZeroExtendU16 => Extension::Zero { width: 16 },
@@ -51,6 +53,8 @@ fn producer_normalization(
     kind: SelectedInstructionKind,
     defined_operand: u16,
 ) -> Option<Normalization> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted width-normalizing producer recognizer; other producers return None conservatively.
     Some(match kind {
         SelectedInstructionKind::Load8 { .. } | SelectedInstructionKind::Load8Indexed => {
             Normalization::ZeroExtended { width: 8 }

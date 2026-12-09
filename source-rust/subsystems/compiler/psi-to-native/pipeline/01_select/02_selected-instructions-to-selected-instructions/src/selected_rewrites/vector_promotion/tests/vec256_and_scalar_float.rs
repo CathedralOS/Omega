@@ -3598,25 +3598,30 @@ fn flushes_pending_vec_write_before_narrow_load_stored_to_packed_loaded_slot() {
         let out_insts = &func.blocks[0].instructions;
         let src_ptrs: HashSet<VirtualRegisterId> = out_insts
             .iter()
-            .filter_map(|i| match i.kind {
-                SelectedInstructionKind::FrameAddress {
+            .filter_map(|i| {
+                if let SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(s),
                     ..
-                } if s == src_slot => Some(i.operands[0].virtual_register),
-                _ => None,
+                } = i.kind
+                    && s == src_slot
+                {
+                    Some(i.operands[0].virtual_register)
+                } else {
+                    None
+                }
             })
             .collect();
         let flush_idx = out_insts
             .iter()
-            .position(|i| match i.kind {
-                SelectedInstructionKind::PackedStore128Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                } => s == src_slot,
-                SelectedInstructionKind::PackedStore128 { .. } => {
-                    src_ptrs.contains(&i.operands[0].virtual_register)
-                }
-                _ => false,
+            .position(|i| {
+                matches!(
+                    i.kind,
+                    SelectedInstructionKind::PackedStore128Frame {
+                        slot: FrameStorageSlotId::Local(s),
+                        ..
+                    } if s == src_slot
+                ) || (matches!(i.kind, SelectedInstructionKind::PackedStore128 { .. })
+                    && src_ptrs.contains(&i.operands[0].virtual_register))
             })
             .unwrap_or_else(|| {
                 panic!(
@@ -3625,15 +3630,15 @@ fn flushes_pending_vec_write_before_narrow_load_stored_to_packed_loaded_slot() {
             });
         let load8_idx = out_insts
             .iter()
-            .position(|i| match i.kind {
-                SelectedInstructionKind::Load8Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                } => s == src_slot,
-                SelectedInstructionKind::Load8 { .. } => {
-                    src_ptrs.contains(&i.operands[0].virtual_register)
-                }
-                _ => false,
+            .position(|i| {
+                matches!(
+                    i.kind,
+                    SelectedInstructionKind::Load8Frame {
+                        slot: FrameStorageSlotId::Local(s),
+                        ..
+                    } if s == src_slot
+                ) || (matches!(i.kind, SelectedInstructionKind::Load8 { .. })
+                    && src_ptrs.contains(&i.operands[0].virtual_register))
             })
             .unwrap_or_else(|| {
                 panic!("target {target:?}: expected Load8 from src_slot: {out_insts:?}")
@@ -3804,25 +3809,30 @@ fn flushes_pending_vec_write_before_narrow_load_passed_directly_to_call() {
         let out_insts = &func.blocks[0].instructions;
         let slot_ptrs: HashSet<VirtualRegisterId> = out_insts
             .iter()
-            .filter_map(|i| match i.kind {
-                SelectedInstructionKind::FrameAddress {
+            .filter_map(|i| {
+                if let SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(s),
                     ..
-                } if s == slot => Some(i.operands[0].virtual_register),
-                _ => None,
+                } = i.kind
+                    && s == slot
+                {
+                    Some(i.operands[0].virtual_register)
+                } else {
+                    None
+                }
             })
             .collect();
         let flush_idx = out_insts
             .iter()
-            .position(|i| match i.kind {
-                SelectedInstructionKind::PackedStore128Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                } => s == slot,
-                SelectedInstructionKind::PackedStore128 { .. } => {
-                    slot_ptrs.contains(&i.operands[0].virtual_register)
-                }
-                _ => false,
+            .position(|i| {
+                matches!(
+                    i.kind,
+                    SelectedInstructionKind::PackedStore128Frame {
+                        slot: FrameStorageSlotId::Local(s),
+                        ..
+                    } if s == slot
+                ) || (matches!(i.kind, SelectedInstructionKind::PackedStore128 { .. })
+                    && slot_ptrs.contains(&i.operands[0].virtual_register))
             })
             .unwrap_or_else(|| {
                 panic!(
@@ -3831,15 +3841,15 @@ fn flushes_pending_vec_write_before_narrow_load_passed_directly_to_call() {
             });
         let load16_idx = out_insts
             .iter()
-            .position(|i| match i.kind {
-                SelectedInstructionKind::Load16Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                } => s == slot,
-                SelectedInstructionKind::Load16 { .. } => {
-                    slot_ptrs.contains(&i.operands[0].virtual_register)
-                }
-                _ => false,
+            .position(|i| {
+                matches!(
+                    i.kind,
+                    SelectedInstructionKind::Load16Frame {
+                        slot: FrameStorageSlotId::Local(s),
+                        ..
+                    } if s == slot
+                ) || (matches!(i.kind, SelectedInstructionKind::Load16 { .. })
+                    && slot_ptrs.contains(&i.operands[0].virtual_register))
             })
             .unwrap_or_else(|| {
                 panic!("target {target:?}: expected Load16 from slot: {out_insts:?}")
@@ -4470,4 +4480,413 @@ fn coalesces_32byte_vec256_external_copies_into_packed_load_store_256() {
         )),
         "expected all 64-bit copy loads/stores to be eliminated: kinds={kinds:?}"
     );
+}
+
+#[test]
+fn cleanup_invalidates_cached_load_on_copy_bytes_destination_not_source() {
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let fa_key = keys.frame_address.unwrap();
+        let load64_frame_key = keys.load64_frame.unwrap();
+        let store_key = keys.store.unwrap();
+        let mat_key = keys.materialize_i64;
+        let copy_bytes_key = keys.copy_bytes.unwrap();
+        let ret_key = keys.return_unit;
+
+        let fa_row = env.constraint(fa_key).unwrap();
+        let load64_frame_row = env.constraint(load64_frame_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let mat_row = env.constraint(mat_key).unwrap();
+        let copy_bytes_row = env.constraint(copy_bytes_key).unwrap();
+        let gpr64 = fa_row.operands[0].class;
+
+        let op1 = OperationId::new(1).unwrap();
+        let src_slot = LocalStorageSlotId::Structural {
+            operation: op1,
+            place: PlaceId::new(10).unwrap(),
+        };
+        let dst_slot = LocalStorageSlotId::Structural {
+            operation: op1,
+            place: PlaceId::new(11).unwrap(),
+        };
+
+        let out_ptr = VirtualRegisterId(0);
+        let p_src = VirtualRegisterId(1);
+        let p_dst = VirtualRegisterId(2);
+        let v_before = VirtualRegisterId(3);
+        let copy_len = VirtualRegisterId(4);
+        let v_after = VirtualRegisterId(5);
+
+        let entry_vreg = |id, parameter_index, sv| VirtualRegister {
+            id,
+            scalar_type: i64_ty(),
+            class: gpr64,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index,
+                source_value: ValueId::new(sv).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let scratch_vreg = |id, inst_id, operand| VirtualRegister {
+            id,
+            scalar_type: i64_ty(),
+            class: gpr64,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(inst_id),
+                operand,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk = |id: u32,
+                  kind: SelectedInstructionKind,
+                  constraint: register_model::RegisterConstraintKey,
+                  row: &RegisterInstructionConstraint,
+                  ops: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands: make_operands(row, ops),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let mut vregs = vec![
+            entry_vreg(out_ptr, 0, 1),
+            scratch_vreg(p_src, 1, 0),
+            scratch_vreg(p_dst, 2, 0),
+            scratch_vreg(v_before, 3, 0),
+            scratch_vreg(copy_len, 4, 0),
+            scratch_vreg(v_after, 6, 0),
+        ];
+        let mut next_vreg = 6u32;
+        let mut pad_ops = |inst_id: u32,
+                           row: &RegisterInstructionConstraint,
+                           base: &[VirtualRegisterId]|
+         -> Vec<VirtualRegisterId> {
+            let mut ops = base.to_vec();
+            while ops.len() < row.operands.len() {
+                let id = VirtualRegisterId(next_vreg);
+                next_vreg += 1;
+                vregs.push(scratch_vreg(id, inst_id, ops.len() as u16));
+                ops.push(id);
+            }
+            ops
+        };
+
+        // Load from dst_slot -> CopyBytes(p_src -> p_dst, 8) -> reload dst_slot.
+        // Because CopyBytes writes operands[1] (p_dst), the second load from dst_slot
+        // must NOT be forwarded from v_before.
+        let ops3 = pad_ops(3, load64_frame_row, &[v_before]);
+        let ops5 = pad_ops(5, copy_bytes_row, &[p_src, p_dst, copy_len]);
+        let ops6 = pad_ops(6, load64_frame_row, &[v_after]);
+        let insts = vec![
+            mk(
+                1,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(src_slot),
+                    byte_offset: 0,
+                },
+                fa_key,
+                fa_row,
+                &[p_src],
+            ),
+            mk(
+                2,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(dst_slot),
+                    byte_offset: 0,
+                },
+                fa_key,
+                fa_row,
+                &[p_dst],
+            ),
+            mk(
+                3,
+                SelectedInstructionKind::Load64Frame {
+                    slot: FrameStorageSlotId::Local(dst_slot),
+                    byte_offset: 0,
+                },
+                load64_frame_key,
+                load64_frame_row,
+                &ops3,
+            ),
+            mk(
+                4,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(8),
+                },
+                mat_key,
+                mat_row,
+                &[copy_len],
+            ),
+            mk(
+                5,
+                SelectedInstructionKind::CopyBytes,
+                copy_bytes_key,
+                copy_bytes_row,
+                &ops5,
+            ),
+            mk(
+                6,
+                SelectedInstructionKind::Load64Frame {
+                    slot: FrameStorageSlotId::Local(dst_slot),
+                    byte_offset: 0,
+                },
+                load64_frame_key,
+                load64_frame_row,
+                &ops6,
+            ),
+            mk(
+                7,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[out_ptr, v_before],
+            ),
+            mk(
+                8,
+                SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[out_ptr, v_after],
+            ),
+        ];
+
+        let mut func = base_function(
+            vec![
+                SelectedLocalStorageSlot {
+                    id: src_slot,
+                    byte_size: 16,
+                    alignment: 8,
+                },
+                SelectedLocalStorageSlot {
+                    id: dst_slot,
+                    byte_size: 16,
+                    alignment: 8,
+                },
+            ],
+            vregs,
+            insts,
+            SelectedInstructionId(9),
+            ret_key,
+        );
+
+        promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+        let out_insts = &func.blocks[0].instructions;
+        let dst_loads: Vec<_> = out_insts
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.kind,
+                    SelectedInstructionKind::Load64Frame {
+                        slot: FrameStorageSlotId::Local(s),
+                        ..
+                    } if s == dst_slot
+                ) || matches!(i.kind, SelectedInstructionKind::Load64 { .. })
+            })
+            .collect();
+        assert_eq!(
+            dst_loads.len(),
+            2,
+            "target {target:?}: CopyBytes targeting dst_slot (operands[1]) must invalidate cached load of dst_slot: {out_insts:?}"
+        );
+    }
+}
+
+#[test]
+fn cleanup_invalidates_cached_ptr_load_on_store32_frame_to_escaped_slot() {
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let fa_key = keys.frame_address.unwrap();
+        let load64_key = keys.load64.unwrap();
+        let store_key = keys.store.unwrap();
+        let store32_frame_key = keys.store32_frame.unwrap();
+        let ret_key = keys.return_unit;
+
+        let fa_row = env.constraint(fa_key).unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let store32_frame_row = env.constraint(store32_frame_key).unwrap();
+        let gpr64 = fa_row.operands[0].class;
+
+        let slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place: PlaceId::new(12).unwrap(),
+        };
+
+        let out_ptr = VirtualRegisterId(0);
+        let val32 = VirtualRegisterId(1);
+        let p_slot = VirtualRegisterId(2);
+        let v_before = VirtualRegisterId(3);
+        let v_after = VirtualRegisterId(4);
+
+        let entry_vreg = |id, parameter_index, sv| VirtualRegister {
+            id,
+            scalar_type: i64_ty(),
+            class: gpr64,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index,
+                source_value: ValueId::new(sv).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let scratch_vreg = |id, inst_id, operand| VirtualRegister {
+            id,
+            scalar_type: i64_ty(),
+            class: gpr64,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(inst_id),
+                operand,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk = |id: u32,
+                  kind: SelectedInstructionKind,
+                  constraint: register_model::RegisterConstraintKey,
+                  row: &RegisterInstructionConstraint,
+                  ops: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands: make_operands(row, ops),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let mut vregs = vec![
+            entry_vreg(out_ptr, 0, 1),
+            entry_vreg(val32, 1, 2),
+            scratch_vreg(p_slot, 1, 0),
+            scratch_vreg(v_before, 3, 1),
+            scratch_vreg(v_after, 5, 1),
+        ];
+        let mut ops4 = vec![val32];
+        if store32_frame_row.operands.len() == 2 {
+            let scratch = VirtualRegisterId(5);
+            vregs.push(scratch_vreg(scratch, 4, 1));
+            ops4.push(scratch);
+        }
+
+        // Escape `p_slot` by storing its address to `out_ptr`, then load through `p_slot`,
+        // overwrite the low 32 bits via `Store32Frame`, and reload through `p_slot`.
+        // The second load must NOT be forwarded from `v_before`.
+        let insts = vec![
+            mk(
+                1,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                fa_key,
+                fa_row,
+                &[p_slot],
+            ),
+            mk(
+                2,
+                SelectedInstructionKind::Store {
+                    byte_offset: 16,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[out_ptr, p_slot],
+            ),
+            mk(
+                3,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                load64_key,
+                load64_row,
+                &[p_slot, v_before],
+            ),
+            mk(
+                4,
+                SelectedInstructionKind::Store32Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                store32_frame_key,
+                store32_frame_row,
+                &ops4,
+            ),
+            mk(
+                5,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                load64_key,
+                load64_row,
+                &[p_slot, v_after],
+            ),
+            mk(
+                6,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[out_ptr, v_before],
+            ),
+            mk(
+                7,
+                SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[out_ptr, v_after],
+            ),
+        ];
+
+        let mut func = base_function(
+            vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 16,
+                alignment: 8,
+            }],
+            vregs,
+            insts,
+            SelectedInstructionId(8),
+            ret_key,
+        );
+
+        promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+        let out_insts = &func.blocks[0].instructions;
+        let loads: Vec<_> = out_insts
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.kind,
+                    SelectedInstructionKind::Load64 { .. }
+                        | SelectedInstructionKind::Load64Frame { .. }
+                )
+            })
+            .collect();
+        assert_eq!(
+            loads.len(),
+            2,
+            "target {target:?}: Store32Frame to escaped slot must invalidate cached pointer loads: {out_insts:?}"
+        );
+    }
 }

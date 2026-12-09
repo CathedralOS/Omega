@@ -154,51 +154,48 @@ fn analyze_vec256_slots(
 
     for (block_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
-            match &inst.kind {
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset,
-                } => {
-                    touched_slots.insert(*s);
-                    let size = slot_sizes.get(s).copied().unwrap_or(0);
-                    if (*byte_offset as usize) > size
+            match inst.kind.slot_ref() {
+                Some(selected_instructions::InstructionSlotRef::Frame(
+                    selected_instructions::FrameSlotAccess {
+                        slot: FrameStorageSlotId::Local(s),
+                        byte_offset,
+                        access: selected_instructions::FrameSlotAccessKind::Address,
+                    },
+                )) => {
+                    touched_slots.insert(s);
+                    let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                    if (byte_offset as usize) > size
                         || inst.operands.len() != 1
                         || multi_def_vregs.contains(&inst.operands[0].virtual_register)
                     {
-                        escaped.insert(*s);
+                        escaped.insert(s);
                     }
                 }
-                SelectedInstructionKind::HostedReadByte { slot }
-                | SelectedInstructionKind::HostedWriteByteI32 { slot }
-                | SelectedInstructionKind::SaveFloatingControl { slot }
-                | SelectedInstructionKind::RestoreFloatingControl { slot } => {
-                    escaped.insert(*slot);
-                }
-                _ => {
-                    if let Some((FrameStorageSlotId::Local(s), _, byte_offset, width)) =
-                        direct_frame_access(&inst.kind)
-                    {
-                        touched_slots.insert(s);
-                        let size = slot_sizes.get(&s).copied().unwrap_or(0);
-                        if (byte_offset as usize).saturating_add(width) > size {
-                            escaped.insert(s);
-                        }
+                Some(selected_instructions::InstructionSlotRef::Frame(
+                    selected_instructions::FrameSlotAccess {
+                        slot: FrameStorageSlotId::Local(s),
+                        byte_offset,
+                        access:
+                            selected_instructions::FrameSlotAccessKind::Load { byte_width }
+                            | selected_instructions::FrameSlotAccessKind::Store { byte_width },
+                    },
+                )) => {
+                    touched_slots.insert(s);
+                    let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                    if (byte_offset as usize).saturating_add(usize::from(byte_width)) > size {
+                        escaped.insert(s);
                     }
                 }
+                Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
+                    slot, ..
+                }) => {
+                    escaped.insert(slot);
+                }
+                Some(selected_instructions::InstructionSlotRef::Frame(_)) | None => {}
             }
         }
         let term = terminator_instruction(&block.terminator);
-        if let SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(s),
-            ..
-        }
-        | SelectedInstructionKind::HostedReadByte { slot: s }
-        | SelectedInstructionKind::HostedWriteByteI32 { slot: s }
-        | SelectedInstructionKind::SaveFloatingControl { slot: s }
-        | SelectedInstructionKind::RestoreFloatingControl { slot: s } = &term.kind
-        {
-            escaped.insert(*s);
-        } else if let Some((FrameStorageSlotId::Local(s), ..)) = direct_frame_access(&term.kind) {
+        if let Some(s) = term.kind.local_slot() {
             escaped.insert(s);
         }
         for succ in terminator_successors(&block.terminator) {
@@ -283,6 +280,8 @@ fn analyze_vec256_slots(
         let prev = ptr_to_slot_global.len();
         for (block_idx, block) in function.blocks.iter().enumerate() {
             for inst in &block.instructions {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Pointer-propagation recognizes only CopyI64 and AddressOffset; other ops do not propagate pointers.
                 match &inst.kind {
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
@@ -331,6 +330,8 @@ fn analyze_vec256_slots(
                     continue;
                 };
                 let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Escape check delegates to exhaustive pointer_access/packed_op_spec and fails closed (`false`) on unknown uses.
                 let ok = match &inst.kind {
                     SelectedInstructionKind::CopyI64
                     | SelectedInstructionKind::AddressOffset { .. } => op_pos == 0,
@@ -367,7 +368,9 @@ fn analyze_vec256_slots(
                 let escapes = match role {
                     EdgeRegister::Argument => true,
                     EdgeRegister::Structural => !is_et_cont,
-                    _ => false,
+                    EdgeRegister::Parameter | EdgeRegister::Case | EdgeRegister::CaseParameter => {
+                        false
+                    }
                 };
                 if escapes && let Some(&(_, s, _)) = ptr_to_slot_global.get(&register) {
                     escaped.insert(s);
@@ -414,6 +417,8 @@ fn compute_vec256_chunk_liveness(
     let mut touched: BTreeSet<(LocalStorageSlotId, u32)> = BTreeSet::new();
     for block in &function.blocks {
         for inst in &block.instructions {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Targeted 256-bit load/store collector; other ops do not seed 256-bit chunks.
             let byte_offset = match inst.kind {
                 SelectedInstructionKind::PackedLoad256 { byte_offset }
                 | SelectedInstructionKind::PackedStore256 { byte_offset } => byte_offset,
@@ -981,6 +986,8 @@ pub(super) fn promote_vec256(
 
         for mut inst in std::mem::take(&mut function.blocks[block_idx].instructions) {
             if !has_fixed_or_tied(&inst) {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Specialized vec256 fast-paths; unmatched instructions fall through to general direct_frame_access/pointer_access/effect fallback below.
                 match inst.kind {
                     SelectedInstructionKind::FrameAddress {
                         slot: FrameStorageSlotId::Local(slot),
@@ -1286,6 +1293,7 @@ pub(super) fn promote_vec256(
                         out.push(inst);
                         continue;
                     }
+                    // Fall through to the general exhaustive fallback below.
                     _ => {}
                 }
             }

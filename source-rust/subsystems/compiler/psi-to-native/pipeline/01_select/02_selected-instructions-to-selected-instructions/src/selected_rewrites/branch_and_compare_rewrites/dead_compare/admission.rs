@@ -27,6 +27,8 @@ pub(crate) struct Admission<'source> {
 }
 
 pub(crate) fn compare_operand_arity(kind: SelectedInstructionKind) -> Option<usize> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted scalar-compare recognizer; non-compare kinds return None.
     match kind {
         SelectedInstructionKind::CompareI64 => Some(2),
         SelectedInstructionKind::CompareI64Immediate { .. }

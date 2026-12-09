@@ -21,33 +21,23 @@ pub(crate) fn consumer_shape(
     kind: SelectedInstructionKind,
 ) -> Option<(u32, RegisterOperandAccess)> {
     use SelectedInstructionKind::*;
-    let scale = match kind {
-        Load8 { .. } | AddressOffset { .. } => 1,
-        Load16 { .. } => 2,
-        Load32 { .. } | PackedLoad32ZeroExtend { .. } | PackedStore32 { .. } => 4,
-        Load64 { .. } | PackedLoad64ZeroExtend { .. } | PackedStore64 { .. } => 8,
-        PackedLoad128 { .. } | PackedStore128 { .. } => 16,
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted address-foldable load/store/offset recognizer; unmatched kinds return None.
+    match kind {
+        Load8 { .. } | AddressOffset { .. } => Some((1, RegisterOperandAccess::Def)),
+        Load16 { .. } => Some((2, RegisterOperandAccess::Def)),
+        Load32 { .. } | PackedLoad32ZeroExtend { .. } => Some((4, RegisterOperandAccess::Def)),
+        Load64 { .. } | PackedLoad64ZeroExtend { .. } => Some((8, RegisterOperandAccess::Def)),
+        PackedLoad128 { .. } => Some((16, RegisterOperandAccess::Def)),
+        PackedStore32 { .. } => Some((4, RegisterOperandAccess::Use)),
+        PackedStore64 { .. } => Some((8, RegisterOperandAccess::Use)),
+        PackedStore128 { .. } => Some((16, RegisterOperandAccess::Use)),
         Store { byte_size, .. } => match byte_size {
-            1 | 2 | 4 | 8 => u32::from(byte_size),
-            _ => return None,
+            1 | 2 | 4 | 8 => Some((u32::from(byte_size), RegisterOperandAccess::Use)),
+            _ => None,
         },
-        _ => return None,
-    };
-    let second = match kind {
-        Load8 { .. }
-        | Load16 { .. }
-        | Load32 { .. }
-        | Load64 { .. }
-        | PackedLoad32ZeroExtend { .. }
-        | PackedLoad64ZeroExtend { .. }
-        | PackedLoad128 { .. }
-        | AddressOffset { .. } => RegisterOperandAccess::Def,
-        Store { .. } | PackedStore32 { .. } | PackedStore64 { .. } | PackedStore128 { .. } => {
-            RegisterOperandAccess::Use
-        }
-        _ => return None,
-    };
-    Some((scale, second))
+        _ => None,
+    }
 }
 
 pub(crate) fn admitted_offset(
@@ -211,18 +201,12 @@ pub(crate) fn admit<'source>(
             return Err(AddressFoldError::UnsupportedUse);
         }
     }
-    let byte_offset = match consumer.kind {
-        selected_instructions::load_width_triple_pattern!(byte_offset, ..)
-        | SelectedInstructionKind::Load64 { byte_offset }
-        | SelectedInstructionKind::Store { byte_offset, .. }
-        | SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset }
-        | SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset }
-        | SelectedInstructionKind::PackedLoad128 { byte_offset }
-        | SelectedInstructionKind::PackedStore32 { byte_offset }
-        | SelectedInstructionKind::PackedStore64 { byte_offset }
-        | SelectedInstructionKind::PackedStore128 { byte_offset }
-        | SelectedInstructionKind::AddressOffset { byte_offset } => byte_offset,
-        _ => return Err(AddressFoldError::UnsupportedInstruction),
+    let byte_offset = if let Some((_, byte_offset, _)) = consumer.kind.pointer_access() {
+        byte_offset
+    } else if let SelectedInstructionKind::AddressOffset { byte_offset } = consumer.kind {
+        byte_offset
+    } else {
+        return Err(AddressFoldError::UnsupportedInstruction);
     };
     let combined = byte_offset
         .checked_add(producer_offset)
@@ -230,6 +214,8 @@ pub(crate) fn admit<'source>(
     if !admitted_offset(combined, scale, plan.target.architecture) {
         return Err(AddressFoldError::UnsupportedOffset);
     }
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted offset-bearing consumer rewrite; non-foldable kinds return UnsupportedInstruction.
     let kind = match consumer.kind {
         SelectedInstructionKind::Load8 { .. } => SelectedInstructionKind::Load8 {
             byte_offset: combined,
