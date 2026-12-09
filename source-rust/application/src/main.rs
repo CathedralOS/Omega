@@ -75,6 +75,22 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+        Invocation::FormatSource { paths, check } => {
+            match omega_source::format_paths(&paths, check) {
+                Ok(report) => {
+                    if check && !report.changed_files.is_empty() {
+                        for path in &report.changed_files {
+                            eprintln!("needs formatting: {}", path.display());
+                        }
+                        return ExitCode::FAILURE;
+                    }
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         Invocation::InspectTerminal(request @ InspectTerminalArguments::Artifact { .. }) => {
             commands::inspect::run(request, output);
         }
@@ -115,6 +131,7 @@ fn run_on_execution_budget(
         Invocation::Help(_)
         | Invocation::Version
         | Invocation::ParseSource(_)
+        | Invocation::FormatSource { .. }
         | Invocation::InspectTerminal(InspectTerminalArguments::Artifact { .. })
         | Invocation::AuditSource(_) => {
             unreachable!("handled before worker startup")

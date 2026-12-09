@@ -1,6 +1,11 @@
 //! Source operations on authored Omega files.
 #![forbid(unsafe_code)]
 
+#[path = "format/format.rs"]
+pub mod format;
+
+pub use format::{FormatOutcome, FormatReport, format_file, format_paths, format_text};
+
 use source_syntax::SourceParseError;
 use std::path::Path;
 

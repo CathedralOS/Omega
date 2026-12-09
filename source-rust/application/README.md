@@ -9,7 +9,7 @@ and turns the result into output and an exit status:
 | --- | --- |
 | `omega <root.omg>` (build), `--check`, `omega psi inspect` | the compiler |
 | `omega run` | the interpreter runtime |
-| `omega source parse` | the [source subsystem](../subsystems/source/source.rs) |
+| `omega source parse` / `format` | the [source subsystem](../subsystems/source/source.rs) |
 | `omega packages install`, `omega packages update`, `omega packages audit` | the package manager |
 
 [main.rs](src/main.rs) dispatches an invocation. [Arguments](src/arguments/arguments.rs) owns command spelling. [Commands](src/commands/mod.rs) presents results and sets the shell exit status.
@@ -175,6 +175,7 @@ omega run [--psi-work-budget <positive-u64>] [--keep] [--target <name>] [--input
 omega psi inspect --machine <qualified> [--target <name>] <root.omg>
 omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]
 omega source parse [--] <file>
+omega source format [--check] [--] <path>...
 omega source rewrite <ExactRule>... [--check] <root.omg>
 omega packages audit --kind <local|git> <locator> [--rev <rev>]
 omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...

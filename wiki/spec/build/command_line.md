@@ -15,6 +15,7 @@ omega build [--allow Network] [--network-peer <ip:port> [--network-max-datagram 
 omega run [--target <name>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <root.omg> [-- <guest-arg>...]
 omega run [--target <name>] [--max-psi-input-bytes <bytes>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <program.psi> [-- <guest-arg>...]
 omega source parse [--] <file>
+omega source format [--check] [--] <path>...
 omega source rewrite <ExactRule>... [--check] <root.omg>
 omega packages audit --kind <local|git> <locator> [--rev <rev>]
 omega packages audit [--project <dir>] [--target <name>]... [--details] ...
@@ -29,6 +30,8 @@ These forms show command routing rather than an exhaustive list of options. `ome
 `--emit-psi` writes the compiled Psi artifact within the destination's capacity. Pass `--max-psi-output-bytes` to set an inclusive output byte limit, and pass `--max-psi-input-bytes` on the receiving host to set an inclusive input byte limit when it [loads the artifact](embedding.md#loading-and-preparation). Both flags take a nonnegative decimal byte count; omitting a flag leaves that limit uncapped.
 
 `omega source parse` checks the syntax of the entire file. It exits silently with status 0 on success, writes file-read, lexer, and parser errors to stderr with status 1 (including path, one-based line and byte column, and byte range), and exits with status 2 on invalid usage. Pass `--` before a filename starting with a dash.
+
+`omega source format [--check] [--] <path>...` formats one or more Omega source files (or recursively formats `.omg` files under named directories) under the compiler's canonical ruleset, preserving all comments and literal spellings and verifying token/comment preservation before writing. With `--check`, it writes nothing, lists files needing formatting on stderr, and exits with status 1 when changes are needed or 0 when already formatted; parse/read errors exit with status 1 and invalid usage exits with status 2.
 
 In the [source-based workflow](../packages/staged_inputs.md#installing-and-updating), `omega packages`, `omega packages help add`, and `omega packages help update` explain how to edit the consuming stage. The version 4 package manager accepts these acquisition, review, resume, and discard commands:
 
