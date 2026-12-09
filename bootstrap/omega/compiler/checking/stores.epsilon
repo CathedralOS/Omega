@@ -23,6 +23,7 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
     machine loan() {
         transition self.parser.expressions[target].kind {
             OmegaExpressionKind::Indexed -> indexed()
+            OmegaExpressionKind::Projection -> projected()
             _ -> operand()
         }
     }
@@ -30,6 +31,9 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
         // The address is captured. Shared reads can finish before the store;
         // a mutable loan of this backing could invalidate the captured place.
         transition self.retain_index_loan(target, 0) { 1 -> operand() _ -> return 0 }
+    }
+    machine projected() {
+        transition self.retain_place_loan(target, 0) { 1 -> operand() _ -> return 0 }
     }
     machine operand() {
         transition self.check_value(source, owner, state, before, value, self.place_types[target]) {

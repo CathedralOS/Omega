@@ -1739,6 +1739,198 @@ def signed_i64_range_and_arithmetic_cases():
     )
 
 
+def dynamic_indexed_field_and_wrapping_shift_cases():
+    pos_proj = b"""
+data Inner [copy] {
+    tag: u8;
+    val: u64;
+}
+data Token [copy] {
+    kind: u16;
+    start: u64;
+    inner: Inner;
+}
+data Stream [copy] {
+    tokens: [Token; 8];
+    count: u64;
+}
+
+machine push_tok(s: @mutable Stream, kind: u16, start: u64, tag: u8) -> bool
+requires s.count < 7, start < 1000 terminates? {
+    let next: u64 = s.count + 1;
+    s.tokens[next].kind = kind;
+    s.tokens[next].start = start;
+    s.tokens[next].inner.tag = tag;
+    s.tokens[next].inner.val = (s.tokens[0].start & 255) + start;
+    s.count = next;
+    true
+}
+
+machine patch_at(s: @mutable Stream, idx: u64, kind: u16) terminates? {
+    match idx < 8 {
+        true -> { s.tokens[idx].kind = kind; },
+        _ -> {}
+    };
+}
+
+machine main() -> u8 terminates? {
+    mutable s: Stream;
+    s.count = 0;
+    s.tokens[0].start = 100;
+    s.tokens[0].kind = 7;
+    transition s.count < 7 {
+        true -> step1(@mutable s),
+        _ -> 1
+    }
+    machine step1(s: @mutable Stream) -> u8
+    requires s.count < 7 terminates? {
+        let ok1: bool = push_tok(s, 11, 20, 3);
+        transition s.count < 7 {
+            true -> step2(s, ok1),
+            _ -> 1
+        }
+    }
+    machine step2(s: @mutable Stream, ok1: bool) -> u8
+    requires s.count < 7 terminates? {
+        let ok2: bool = push_tok(s, 22, 30, 9);
+        patch_at(s, 2, 55);
+        transition ok1 && ok2 && s.count == 2 &&
+            s.tokens[1].kind == 11 && s.tokens[1].start == 20 &&
+            s.tokens[1].inner.tag == 3 && s.tokens[1].inner.val == 120 &&
+            s.tokens[2].kind == 55 && s.tokens[2].inner.tag == 9 &&
+            s.tokens[2].inner.val == 130 {
+            true -> 42,
+            _ -> 1
+        }
+    }
+}
+"""
+    policy_core = b"public domain<T> T::Wrapping; public domain<T> T::Trapping;\n"
+    def wrap_pkg(src):
+        units = [(0, src), (1, policy_core)]
+        paths = ["main.omg", "numeric/numeric_policy.omg"]
+        return encode([("app", 0), ("omega", 1)], [], units, 0, b"main", paths=paths)[0]
+
+    pos_wrap = wrap_pkg(b"""
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+machine shl_u64(x: u64, k: u64) -> u64 terminates? {
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    (xw << k) as - |numeric_policy|::Wrapping
+}
+
+machine shr_u8(x: u64, k: u8) -> u64 terminates? {
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    (xw >> k) as - |numeric_policy|::Wrapping
+}
+
+machine shl_i32(x: u64, k: i32) -> u64 terminates? {
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    (xw << k) as - |numeric_policy|::Wrapping
+}
+
+machine shl_anon(x: u64) -> u64 terminates? {
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    (xw << 3) as - |numeric_policy|::Wrapping
+}
+
+machine shr_wrap_count(x: u64, k: u64) -> u64 terminates? {
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    let kw: u64 in |numeric_policy|::Wrapping = k as + |numeric_policy|::Wrapping;
+    (xw >> kw) as - |numeric_policy|::Wrapping
+}
+
+machine main() -> u8 terminates? {
+    let a: u64 = shl_u64(1u64, 65u64);
+    let b: u64 = shr_u8(9223372036854775808u64, 63u8);
+    let c: u64 = shl_i32(1u64, -1i32);
+    let d: u64 = shl_anon(5u64);
+    let e: u64 = shr_wrap_count(32u64, 66u64);
+    transition a == 2u64 && b == 1u64 && c == 9223372036854775808u64 && d == 40u64 && e == 8u64 {
+        true -> 42,
+        _ -> 1
+    }
+}
+""")
+    neg_oob = b"""
+data Token [copy] { kind: u16; }
+data Stream [copy] { tokens: [Token; 8]; }
+machine f(s: @mutable Stream, idx: u64)
+requires idx <= 8 terminates? {
+    s.tokens[idx].kind = 1;
+}
+machine main() -> u8 terminates? {
+    mutable s: Stream;
+    f(@mutable s, 0);
+    42
+}
+"""
+    neg_imm = b"""
+data Token [copy] { kind: u16; }
+data Stream [copy] { tokens: [Token; 8]; }
+machine f(s: @Stream, idx: u64)
+requires idx < 8 terminates? {
+    s.tokens[idx].kind = 1;
+}
+machine main() -> u8 terminates? {
+    mutable s: Stream;
+    f(@s, 0);
+    42
+}
+"""
+    neg_rhs_overlap = b"""
+data Token [copy] { kind: u16; }
+data Stream [copy] { tokens: [Token; 8]; }
+machine bump(s: @mutable Stream) -> u16 terminates? {
+    s.tokens[0].kind = 9;
+    9
+}
+machine f(s: @mutable Stream, idx: u64)
+requires idx < 8 terminates? {
+    s.tokens[idx].kind = bump(s);
+}
+machine main() -> u8 terminates? {
+    mutable s: Stream;
+    f(@mutable s, 1);
+    42
+}
+"""
+    neg_plain_left = wrap_pkg(b"""
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine main() -> u8 terminates? {
+    let r: u64 in |numeric_policy|::Wrapping = 1u64 << 2u64;
+    let v: u64 = r as - |numeric_policy|::Wrapping;
+    match v == 4u64 { true -> 42, _ -> 1 }
+}
+""")
+    neg_bool_count = wrap_pkg(b"""
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine main() -> u8 terminates? {
+    let xw: u64 in |numeric_policy|::Wrapping = 1u64 as + |numeric_policy|::Wrapping;
+    let r: u64 in |numeric_policy|::Wrapping = xw << true;
+    let v: u64 = r as - |numeric_policy|::Wrapping;
+    match v == 1u64 { true -> 42, _ -> 1 }
+}
+""")
+    return (
+        [
+            ("dynamic-indexed-field-places",
+             encode([("app", 0)], [], [(0, pos_proj)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("wrapping-domain-shifts", pos_wrap, 42),
+        ],
+        [
+            ("dynamic-indexed-field-oob-refused",
+             encode([("app", 0)], [], [(0, neg_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("dynamic-indexed-field-immutable-refused",
+             encode([("app", 0)], [], [(0, neg_imm)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("dynamic-indexed-field-rhs-mut-overlap-refused",
+             encode([("app", 0)], [], [(0, neg_rhs_overlap)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("wrapping-shift-plain-left-rejected", neg_plain_left, 1),
+            ("wrapping-shift-bool-count-rejected", neg_bool_count, 1),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -1793,4 +1985,7 @@ if __name__ == "__main__":
     si_pos, si_neg = signed_i64_range_and_arithmetic_cases()
     programs.extend(si_pos)
     refusals.extend(si_neg)
+    dw_pos, dw_neg = dynamic_indexed_field_and_wrapping_shift_cases()
+    programs.extend(dw_pos)
+    refusals.extend(dw_neg)
     run_cases(__doc__, programs, refusals)
