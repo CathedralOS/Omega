@@ -414,18 +414,17 @@ impl<'machine> TerminalScalarExpressions<'machine> {
             }
             _ => {}
         }
-        let equation = crate::goal_free_scalar_leaf_semantics(operation, &self.types)
+        let equation = match crate::goal_free_scalar_leaf_semantics(operation, &self.types)
             .map_err(|reason| {
                 format!("scalar operation has invalid canonical semantics: {reason:?}")
-            })?
-            .map(|semantics| semantics.result_equation().clone())
-            .or(
-                crate::proof_bearing_scalar_leaf_semantics(operation, &self.types)
-                    .map_err(|reason| {
-                        format!("scalar operation has invalid checked semantics: {reason:?}")
-                    })?
-                    .map(|semantics| semantics.result_equation().clone()),
-            );
+            })? {
+            Some(semantics) => Some(semantics.result_equation().clone()),
+            None => crate::proof_bearing_scalar_leaf_semantics(operation, &self.types)
+                .map_err(|reason| {
+                    format!("scalar operation has invalid checked semantics: {reason:?}")
+                })?
+                .map(|semantics| semantics.result_equation().clone()),
+        };
         Ok(match equation {
             Some(mut eq) => {
                 if let Proposition::Equal(_, right) = &mut eq {

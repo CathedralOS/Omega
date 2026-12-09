@@ -97,7 +97,7 @@ impl<'a> Replay<'a> {
     pub(super) fn exported_result(
         &self,
         machine: &DescriptorMachine,
-        states: &States,
+        states: HistoryStates<'_>,
         origin: &Origin,
         slot: (&[DescriptorPathSegment], Option<StructuralTypeId>),
         depth: usize,
@@ -144,7 +144,7 @@ impl<'a> Replay<'a> {
     pub(super) fn exported_roster(
         &self,
         machine: &DescriptorMachine,
-        states: &States,
+        states: HistoryStates<'_>,
         backing: &DescriptorLocation,
         depth: usize,
     ) -> Option<Vec<DescriptorStoredOrigin>> {
@@ -167,7 +167,7 @@ impl<'a> Replay<'a> {
         if let Some((position, origins)) = self.returned_roster_origins(machine, backing, None) {
             let call = machine.direct_call(position)?;
             let before = states.get(&position)?;
-            let reads = DescriptorReadDepth::at(machine, before, Some(states));
+            let reads = DescriptorReadDepth::at_history(machine, before, Some(states));
             let expected = machine.location_type_indexed(&self.type_index, backing, None);
             let mut rebased = Vec::new();
             for origin in origins {
@@ -186,12 +186,12 @@ impl<'a> Replay<'a> {
             return None;
         }
         let (producer, element_type, step) =
-            machine.sequence_construction(self.types, backing.root, None)?;
+            machine.sequence_construction_indexed(&self.type_index, backing.root, None)?;
         if element_type != expected_element {
             return None;
         }
         let state = states.get(&producer)?;
-        let reads = DescriptorReadDepth::at(machine, state, Some(states));
+        let reads = DescriptorReadDepth::at_history(machine, state, Some(states));
         let mut elements = Vec::with_capacity(step.inputs.len());
         for (element, _) in &step.inputs {
             let element = element.as_ref()?;
@@ -311,11 +311,11 @@ impl<'a> Replay<'a> {
         let Origin::Storage(location) = origin else {
             return false;
         };
-        let Some(place) = machine.places.iter().find(|row| row.place == location.root) else {
+        let Some(definition) = machine.place_definition(location.root) else {
             return false;
         };
         if !matches!(
-            place.definition,
+            definition,
             DescriptorDefinition::Local
                 | DescriptorDefinition::Parameter {
                     access: StructuralAccess::Owned,
@@ -801,7 +801,7 @@ impl<'a> Replay<'a> {
                     for origin in origins {
                         slot.merge(self.exported_result(
                             machine,
-                            &states,
+                            HistoryStates::Map(&states),
                             &origin,
                             (
                                 &location.path,

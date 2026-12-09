@@ -272,6 +272,28 @@ pub(crate) struct Replay<'a> {
     requested: Vec<Vec<MachineId>>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum HistoryStates<'state> {
+    Map(&'state States),
+    Ranked {
+        states: &'state [Option<State>],
+        ranks:
+            &'state std::collections::HashMap<DescriptorPosition, usize, arena::BuildIndexHasher>,
+    },
+}
+
+impl<'state> HistoryStates<'state> {
+    #[inline]
+    pub(crate) fn get(&self, position: &DescriptorPosition) -> Option<&'state State> {
+        match self {
+            Self::Map(map) => map.get(position),
+            Self::Ranked { states, ranks } => ranks
+                .get(position)
+                .and_then(|&rank| states.get(rank)?.as_ref()),
+        }
+    }
+}
+
 /// A state replay this many nested calls deep is refused rather than
 /// overflowing the stack.
 const STATE_REPLAY_DEPTH_BOUND: usize = 128;
@@ -279,7 +301,7 @@ const STATE_REPLAY_DEPTH_BOUND: usize = 128;
 pub(crate) struct DescriptorReadDepth<'state> {
     depth: std::cell::Cell<usize>,
     pub(super) captured: std::cell::Cell<Option<(MachineId, DescriptorPosition)>>,
-    pub(super) history: Option<(&'state DescriptorMachine, &'state States)>,
+    pub(super) history: Option<(&'state DescriptorMachine, HistoryStates<'state>)>,
     pub(super) history_fallback: Option<&'state States>,
     pub(super) live: Option<(&'state DescriptorMachine, &'state State)>,
 }
@@ -297,6 +319,14 @@ impl<'state> DescriptorReadDepth<'state> {
         live: &'state State,
         history: Option<&'state States>,
     ) -> Self {
+        Self::at_history(machine, live, history.map(HistoryStates::Map))
+    }
+
+    pub(crate) fn at_history(
+        machine: &'state DescriptorMachine,
+        live: &'state State,
+        history: Option<HistoryStates<'state>>,
+    ) -> Self {
         Self {
             history: history.map(|history| (machine, history)),
             live: Some((machine, live)),
@@ -308,6 +338,15 @@ impl<'state> DescriptorReadDepth<'state> {
         machine: &'state DescriptorMachine,
         live: &'state State,
         history: &'state States,
+        fallback: &'state States,
+    ) -> Self {
+        Self::at_history_with_fallback(machine, live, HistoryStates::Map(history), fallback)
+    }
+
+    pub(crate) fn at_history_with_fallback(
+        machine: &'state DescriptorMachine,
+        live: &'state State,
+        history: HistoryStates<'state>,
         fallback: &'state States,
     ) -> Self {
         Self {

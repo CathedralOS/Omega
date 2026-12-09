@@ -1389,8 +1389,18 @@ impl DescriptorSlotKind {
         root: PlaceId,
     ) -> Option<&'t crate::descriptor_lifetimes::locations::SlotInventoryTemplate> {
         let structural_type = *machine.place_types.get(&root)?;
+        let definition = machine.place_definition(root)?;
+        self.entry_inventory_template_for_place_indexed(types, structural_type, definition)
+    }
+
+    pub(crate) fn entry_inventory_template_for_place_indexed<'t>(
+        self,
+        types: &'t crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        structural_type: StructuralTypeId,
+        definition: &DescriptorDefinition,
+    ) -> Option<&'t crate::descriptor_lifetimes::locations::SlotInventoryTemplate> {
         let shared_input = matches!(
-            machine.place_definition(root)?,
+            definition,
             DescriptorDefinition::Parameter {
                 access: StructuralAccess::SharedBorrow,
                 ..

@@ -156,7 +156,6 @@ impl<'a> Replay<'a> {
         if !machine.flow.contains_key(&machine.entry) {
             return None;
         }
-        let mut states = States::from([(machine.entry, self.initial(machine)?)]);
         let mut arrivals = States::new();
         let mut invocation_states = InvocationStates::new();
         let mut normal_exits = States::new();
@@ -172,6 +171,9 @@ impl<'a> Replay<'a> {
             ranks.insert(point, rank);
             flow_by_rank.push(machine.flow.get(&point)?);
         }
+        let entry_rank = *ranks.get(&machine.entry)?;
+        let mut states_by_rank: Vec<Option<State>> = vec![None; order.len()];
+        states_by_rank[entry_rank] = Some(self.initial(machine)?);
         let mut is_normal_exit = vec![false; order.len()];
         for exit in &machine.normal_exits {
             if let Some(&rank) = ranks.get(exit) {
@@ -192,7 +194,7 @@ impl<'a> Replay<'a> {
                 .is_some_and(|inputs| inputs.machine == machine.id);
         let visit_bound = machine.flow.len().saturating_mul(4096).max(4096);
         let mut pending = PendingRanks::with_len(order.len());
-        pending.insert(ranks[&machine.entry]);
+        pending.insert(entry_rank);
         let mut visits = 0usize;
         while let Some(rank) = pending.pop_last() {
             let position = order[rank];
@@ -208,7 +210,7 @@ impl<'a> Replay<'a> {
                 Some(position),
                 "descriptor flow point has no exact incoming state",
             );
-            let before = states.get(&position)?.clone();
+            let before = states_by_rank[rank].as_ref()?.clone();
             let step = flow_by_rank[rank];
             let calls_at_pos = if has_calls {
                 machine.calls_at(position)
@@ -217,7 +219,11 @@ impl<'a> Replay<'a> {
             };
             let direct_call = direct_call_in(calls_at_pos);
             let after = {
-                let reads = DescriptorReadDepth::at(machine, &before, Some(&states));
+                let history = HistoryStates::Ranked {
+                    states: &states_by_rank,
+                    ranks: &ranks,
+                };
+                let reads = DescriptorReadDepth::at_history(machine, &before, Some(history));
                 *failure = incomplete(
                     Some(position),
                     "descriptor storage transfer cannot be reconstructed",
@@ -302,7 +308,11 @@ impl<'a> Replay<'a> {
                             && machine.place_types.get(&location.root).is_some_and(|ty| {
                                 !self.is_descriptor(*ty)
                                     || machine
-                                        .sequence_construction(self.types, location.root, completed)
+                                        .sequence_construction_indexed(
+                                            &self.type_index,
+                                            location.root,
+                                            completed,
+                                        )
                                         .is_some()
                             }) {
                             Origin::Storage(location.clone())
@@ -382,12 +392,16 @@ impl<'a> Replay<'a> {
                     "descriptor normal-exit cleanup state cannot be reconstructed",
                 );
                 let completed = if edge_may_have_cleanup_calls_in(calls_at_pos, exit_edge) {
+                    let history = HistoryStates::Ranked {
+                        states: &states_by_rank,
+                        ranks: &ranks,
+                    };
                     self.apply_cleanup_calls(
                         machine,
                         position,
                         exit_edge,
                         after.clone(),
-                        &states,
+                        history,
                         None,
                         depth,
                         &case_storage,
@@ -458,12 +472,16 @@ impl<'a> Replay<'a> {
                 let has_cleanups = edge_may_have_cleanup_calls_in(calls_at_pos, edge.edge);
                 let carried = if edge_is_passthrough(edge) {
                     if has_cleanups {
+                        let history = HistoryStates::Ranked {
+                            states: &states_by_rank,
+                            ranks: &ranks,
+                        };
                         self.apply_cleanup_calls(
                             machine,
                             position,
                             edge.edge,
                             selected,
-                            &states,
+                            history,
                             None,
                             depth,
                             &case_storage,
@@ -473,13 +491,17 @@ impl<'a> Replay<'a> {
                         selected
                     }
                 } else {
+                    let history = HistoryStates::Ranked {
+                        states: &states_by_rank,
+                        ranks: &ranks,
+                    };
                     let completed = if has_cleanups {
                         self.apply_cleanup_calls(
                             machine,
                             position,
                             edge.edge,
                             selected.clone(),
-                            &states,
+                            history,
                             None,
                             depth,
                             &case_storage,
@@ -492,20 +514,26 @@ impl<'a> Replay<'a> {
                         Some(position),
                         "descriptor successor binding cannot be reconstructed",
                     );
-                    let reads = DescriptorReadDepth::at(machine, &selected, Some(&states));
+                    let reads = DescriptorReadDepth::at_history(machine, &selected, Some(history));
                     self.transfer_edge(machine, &selected, &completed, edge, &case_storage, &reads)?
                 };
-                match states.entry(edge.target) {
-                    std::collections::btree_map::Entry::Vacant(slot) => {
-                        slot.insert(carried);
+                match &mut states_by_rank[target_rank] {
+                    None => {
+                        states_by_rank[target_rank] = Some(carried);
                         pending.insert(target_rank);
                     }
-                    std::collections::btree_map::Entry::Occupied(mut slot) => {
-                        if merge_state(&*self.type_index, slot.get_mut(), &carried) {
+                    Some(existing) => {
+                        if merge_state(&*self.type_index, existing, &carried) {
                             pending.insert(target_rank);
                         }
                     }
                 }
+            }
+        }
+        let mut states = States::new();
+        for (rank, state) in states_by_rank.into_iter().enumerate() {
+            if let Some(state) = state {
+                states.insert(order[rank], state);
             }
         }
         let pruned_before = self.replay_pruned_case_arms(
@@ -620,7 +648,7 @@ impl<'a> Replay<'a> {
                         position,
                         edge.edge,
                         selected,
-                        reachable,
+                        HistoryStates::Map(reachable),
                         Some(&pruned),
                         depth,
                         case_storage,
@@ -639,7 +667,7 @@ impl<'a> Replay<'a> {
                         position,
                         edge.edge,
                         selected.clone(),
-                        reachable,
+                        HistoryStates::Map(reachable),
                         Some(&pruned),
                         depth,
                         case_storage,
@@ -765,7 +793,11 @@ impl<'a> Replay<'a> {
                             && machine.place_types.get(&location.root).is_some_and(|ty| {
                                 !self.is_descriptor(*ty)
                                     || machine
-                                        .sequence_construction(self.types, location.root, completed)
+                                        .sequence_construction_indexed(
+                                            &self.type_index,
+                                            location.root,
+                                            completed,
+                                        )
                                         .is_some()
                             }) {
                             Origin::Storage(location.clone())
@@ -834,7 +866,7 @@ impl<'a> Replay<'a> {
                     position,
                     exit_edge,
                     after.clone(),
-                    reachable,
+                    HistoryStates::Map(reachable),
                     Some(&pruned),
                     depth,
                     case_storage,
@@ -902,7 +934,7 @@ impl<'a> Replay<'a> {
                             position,
                             edge.edge,
                             selected,
-                            reachable,
+                            HistoryStates::Map(reachable),
                             Some(&pruned),
                             depth,
                             case_storage,
@@ -921,7 +953,7 @@ impl<'a> Replay<'a> {
                             position,
                             edge.edge,
                             selected.clone(),
-                            reachable,
+                            HistoryStates::Map(reachable),
                             Some(&pruned),
                             depth,
                             case_storage,

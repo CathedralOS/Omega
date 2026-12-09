@@ -43,7 +43,7 @@ impl Replay<'_> {
         let completed = depth.captured.get();
         (location.path.is_empty()
             && machine
-                .sequence_construction(self.types, location.root, completed)
+                .sequence_construction_indexed(&self.type_index, location.root, completed)
                 .is_some())
             || self
                 .returned_roster_origins(machine, location, completed)
@@ -1342,9 +1342,9 @@ impl Replay<'_> {
             depth.history_fallback,
         ) {
             (Some(history), Some(fallback)) => {
-                DescriptorReadDepth::at_with_fallback(machine, before, history, fallback)
+                DescriptorReadDepth::at_history_with_fallback(machine, before, history, fallback)
             }
-            (history, _) => DescriptorReadDepth::at(machine, before, history),
+            (history, _) => DescriptorReadDepth::at_history(machine, before, history),
         };
         let mut value = OriginSet::new();
         for origin in origins {
@@ -1425,8 +1425,8 @@ impl Replay<'_> {
             Origin::Backing(DescriptorCallOrigin::Empty) => return Some(BTreeSet::new()),
             Origin::Storage(location) => {
                 if location.path.is_empty()
-                    && let Some((producer, actual, step)) = machine.sequence_construction(
-                        self.types,
+                    && let Some((producer, actual, step)) = machine.sequence_construction_indexed(
+                        &self.type_index,
                         location.root,
                         depth.captured.get(),
                     )
