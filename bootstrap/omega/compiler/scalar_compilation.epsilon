@@ -3435,7 +3435,7 @@ machine OmegaScalarCompiler::check_transition_target(
     // Checking a transfer against its callee's result contract requires
     // substitution at that edge. Refuse when the caller owes an exit proof.
     machine target(row: OmegaTransitionStatementSyntax) {
-        transition self.check_result_contract(source, state_index, -1, before) {
+        transition self.check_transfer_exit_contract(state_index) {
             1 -> resolve(row)
             _ -> return 0
         }
@@ -5084,6 +5084,13 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine unit_terminal(index: i32, state_index: i32) {
+        transition self.check_result_contract(source, state_index, -1,
+            self.parser.machine_states[self.local_state_row(state_index)].statement_count) {
+            1 -> retain_unit_terminal(index, state_index)
+            _ -> return
+        }
+    }
+    machine retain_unit_terminal(index: i32, state_index: i32) {
         self.state_terminal_kind[self.local_state_row(state_index)] = 6;
         transition true { true -> check_states(index, state_index + 1) }
     }
@@ -9264,18 +9271,18 @@ machine OmegaScalarCompiler::pure_arguments(@mutable self, first: i32, count: i3
 
 machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i32, before: i32, root: i32, offset: i32) -> i32 {
     transition self.call_effects.preserves(state_index, before, root, offset) {
-        1 -> binding(self.parser.machine_states[self.local_state_row(state_index)])
+        1 -> binding(self.state_first_parameter(state_index), self.state_parameter_count(state_index))
         _ -> return 0
     }
-    machine binding(state: OmegaMachineStateSyntax) {
-        transition (offset == 0) && (root >= state.first_parameter) && (root < state.first_parameter + state.parameter_count) &&
+    machine binding(first: i32, count: i32) {
+        transition (offset == 0) && (root >= first) && (root < first + count) &&
             (self.immutable_integer_cell(state_index, root, self.parameter_types[root]) == 1) {
             true -> return 1
-            _ -> immutable_slice_length(state)
+            _ -> immutable_slice_length(first, count)
         }
     }
-    machine immutable_slice_length(state: OmegaMachineStateSyntax) {
-        transition (offset == 8) && (root >= state.first_parameter) && (root < state.first_parameter + state.parameter_count) &&
+    machine immutable_slice_length(first: i32, count: i32) {
+        transition (offset == 8) && (root >= first) && (root < first + count) &&
             (omega_slice_element(self.parameter_types[root]) > 0) &&
             (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) {
             true -> return 1

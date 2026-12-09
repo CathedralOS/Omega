@@ -25,8 +25,15 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
         }
     }
     // A transition checks every result, including fallbacks and unselected arms.
-    // A machine transfer refuses any exit obligation it cannot discharge.
+    // A Unit body discharges exit postconditions on completion. A machine
+    // transfer refuses any exit obligation it cannot discharge.
     machine postcondition(offset: i32, start: i32, body: OmegaMachineStateSyntax) {
+        transition self.state_types[state_index] == 2 {
+            true -> next(offset + 1)
+            _ -> scalar_postcondition(offset, start, body)
+        }
+    }
+    machine scalar_postcondition(offset: i32, start: i32, body: OmegaMachineStateSyntax) {
         transition body.statement_count > 0 {
             true -> exit_kind(offset, start, self.parser.statements[body.first_statement + body.statement_count - 1].kind)
             _ -> unsupported_exit(start)
@@ -409,7 +416,8 @@ machine OmegaScalarCompiler::stable_bound_argument(@mutable self, state: i32, ex
     }
     machine slice(slot: i32, first: i32) {
         transition (slot >= first) && (slot - first < self.state_parameter_count(state)) {
-            true -> return (omega_shared_slice_element(self.parameter_types[slot]) > 0) &&
+            true -> return ((omega_shared_slice_element(self.parameter_types[slot]) > 0) ||
+                ((self.parameter_types[slot] >= 400000) && (self.parameter_types[slot] < 404096))) &&
                 (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0)
             _ -> return 0
         }

@@ -1135,6 +1135,124 @@ def nat_ranking_and_owned_record_cases():
     )
 
 
+def field_postcondition_slice_extent_and_shared_ref_cases():
+    pos = (
+        b"data State { a: u64; b: u64; c: u64; }\n"
+        b"data Req { flag: bool; a: u64; b: u64; }\n"
+        b"machine touch_c(s: @mutable State) { s.c = 7u64; }\n"
+        b"machine reset_state(s: @mutable State)\n"
+        b"ensures s.a == 0u64 && s.b <= 4u64 {\n"
+        b"    s.a = 0u64;\n"
+        b"    s.b = 3u64;\n"
+        b"    touch_c(s);\n"
+        b"}\n"
+        b"machine skip_header(buf: @[u8], pos: u64, l: u64) -> u64\n"
+        b"requires pos < 1000u64, pos + 4u64 <= buf.length {\n"
+        b"    let next: u64 = pos + 4u64;\n"
+        b"    let mid: u64 = pos + 2u64;\n"
+        b"    let rem_mid: u64 = buf.length - mid;\n"
+        b"    transition l <= 1000u64 && l <= buf.length - next && rem_mid >= 2u64 {\n"
+        b"        true -> (next + l),\n"
+        b"        _ -> 0u64\n"
+        b"    }\n"
+        b"}\n"
+        b"machine validate_req(req: @Req) -> u8 {\n"
+        b"    transition {\n"
+        b"        req.flag -> 1,\n"
+        b"        req.a > 10u64 || req.b > 20u64 -> 2,\n"
+        b"        _ -> accept_req(req)\n"
+        b"    }\n"
+        b"    machine accept_req(r: @Req) -> u8\n"
+        b"    requires r.a <= 10u64, r.b <= 20u64 {\n"
+        b"        let sum: u64 = r.a + r.b;\n"
+        b"        transition sum == 15u64 { true -> 42, _ -> 3 }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    mutable s: State;\n"
+        b"    s.a = 9u64; s.b = 9u64; s.c = 0u64;\n"
+        b"    reset_state(@mutable s);\n"
+        b"    let buf: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];\n"
+        b"    let end: u64 = skip_header(@buf[0..8], 1u64, 2u64);\n"
+        b"    mutable req: Req;\n"
+        b"    req.flag = false; req.a = 5u64; req.b = 10u64;\n"
+        b"    let ok: u8 = validate_req(@req);\n"
+        b"    transition s.a == 0u64 && s.b == 3u64 && s.c == 7u64 && end == 7u64 && ok == 42 {\n"
+        b"        true -> 42,\n"
+        b"        _ -> 1\n"
+        b"    }\n"
+        b"}\n"
+    )
+    neg_wrong_lit = (
+        b"data State { a: u64; }\n"
+        b"machine bad(s: @mutable State) ensures s.a == 0u64 { s.a = 1u64; }\n"
+        b"machine main() -> u8 { mutable s: State; bad(@mutable s); 0 }\n"
+    )
+    neg_clobbered = (
+        b"data State { a: u64; }\n"
+        b"machine clobber(s: @mutable State) { s.a = 9u64; }\n"
+        b"machine bad(s: @mutable State) ensures s.a == 0u64 { s.a = 0u64; clobber(s); }\n"
+        b"machine main() -> u8 { mutable s: State; bad(@mutable s); 0 }\n"
+    )
+    neg_transfer = (
+        b"data State { a: u64; }\n"
+        b"machine helper(s: @mutable State) { s.a = 9u64; }\n"
+        b"machine bad(s: @mutable State) ensures s.a == 0u64 {\n"
+        b"    s.a = 0u64;\n"
+        b"    transition { _ -> helper(s) }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable s: State; bad(@mutable s); 0 }\n"
+    )
+    neg_slice_over = (
+        b"machine bad(buf: @[u8], pos: u64) -> u64\n"
+        b"requires pos < 1000u64, pos + 4u64 <= buf.length {\n"
+        b"    let next: u64 = pos + 5u64;\n"
+        b"    buf.length - next\n"
+        b"}\n"
+        b"machine main() -> u8 { let buf: [u8; 8] = [0,0,0,0,0,0,0,0]; _ = bad(@buf[0..8], 0u64); 0 }\n"
+    )
+    neg_slice_strict = (
+        b"machine bad(buf: @[u8], pos: u64) -> u8\n"
+        b"requires pos < 1000u64, pos + 4u64 <= buf.length {\n"
+        b"    let next: u64 = pos + 4u64;\n"
+        b"    buf[next]\n"
+        b"}\n"
+        b"machine main() -> u8 { let buf: [u8; 8] = [0,0,0,0,0,0,0,0]; bad(@buf[0..8], 0u64) }\n"
+    )
+    neg_mut_ref_fallthrough = (
+        b"data Req { flag: bool; a: u64; }\n"
+        b"machine bad(req: @mutable Req) -> u8 {\n"
+        b"    transition {\n"
+        b"        req.flag -> 1,\n"
+        b"        req.a > 10u64 -> 2,\n"
+        b"        _ -> accept(req)\n"
+        b"    }\n"
+        b"    machine accept(r: @mutable Req) -> u8 requires r.a <= 10u64 { 42 }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable r: Req; bad(@mutable r) }\n"
+    )
+    return (
+        [
+            ("field-postcondition-slice-extent-and-shared-ref",
+             encode([("app", 0)], [], [(0, pos)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("exit-place-wrong-literal-refused",
+             encode([("app", 0)], [], [(0, neg_wrong_lit)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("exit-place-clobbered-by-call-refused",
+             encode([("app", 0)], [], [(0, neg_clobbered)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("exit-place-transfer-refused",
+             encode([("app", 0)], [], [(0, neg_transfer)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-extent-overflow-sub-refused",
+             encode([("app", 0)], [], [(0, neg_slice_over)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-extent-at-most-strict-index-refused",
+             encode([("app", 0)], [], [(0, neg_slice_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mutable-ref-fallthrough-refused",
+             encode([("app", 0)], [], [(0, neg_mut_ref_fallthrough)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -1168,4 +1286,7 @@ if __name__ == "__main__":
     nat_pos, nat_neg = nat_ranking_and_owned_record_cases()
     programs.extend(nat_pos)
     refusals.extend(nat_neg)
+    fp_pos, fp_neg = field_postcondition_slice_extent_and_shared_ref_cases()
+    programs.extend(fp_pos)
+    refusals.extend(fp_neg)
     run_cases(__doc__, programs, refusals)

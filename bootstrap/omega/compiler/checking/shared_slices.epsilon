@@ -335,8 +335,8 @@ machine OmegaScalarCompiler::slice_formal(
         _ -> return -1
     }
     machine cell(slot: i32) {
-        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
-        transition (slot >= body.first_parameter) && (slot < body.first_parameter + body.parameter_count) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (slot >= first) && (slot < first + self.state_parameter_count(state_index)) {
             true -> return slot
             _ -> return -1
         }
@@ -1031,7 +1031,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine next_bound(cursor: i32) {
         transition cursor < self.bound_count[state_index] {
             true -> bound_row(cursor, self.entry_bounds[self.bound_first[state_index] + cursor])
-            _ -> return 0
+            _ -> return self.slice_term_proves_index(source, state_index, before, slot, index, strict)
         }
     }
     machine bound_row(cursor: i32, row: OmegaEntryBound) {
@@ -1085,8 +1085,8 @@ machine OmegaScalarCompiler::check_slice_index_bound(@mutable self, source: @[u8
         _ -> return 0
     }
     machine proved(proof: i32) {
-        transition (proof == 1) || (self.slice_term_proves_index(source, state_index, before, slot, row.index) == 1) {
-            true -> return 1
+        transition proof {
+            1 -> return 1
             _ -> unsupported()
         }
     }
