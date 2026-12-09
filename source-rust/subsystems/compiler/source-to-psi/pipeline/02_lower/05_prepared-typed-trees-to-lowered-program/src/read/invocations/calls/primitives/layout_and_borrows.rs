@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::*;
 
 impl<'t> Program<'t> {
@@ -22,7 +24,16 @@ impl<'t> Program<'t> {
                 .expect("u8 is valid");
                 Some(self.plain_scalar_storage(id, ScalarType::Integer(byte))?)
             }
-            _ => None,
+            StorageShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. })
+            | StorageShape::Opaque
+            | StorageShape::BorrowingOpaque { .. }
+            | StorageShape::TypeParameter(_)
+            | StorageShape::Record(_)
+            | StorageShape::Sum(_)
+            | StorageShape::Reference { .. }
+            | StorageShape::FixedArray { .. }
+            | StorageShape::AtomicCell(..)
+            | StorageShape::PrimitiveScalar { .. } => None,
         })
     }
 
@@ -62,6 +73,9 @@ impl<'t> Program<'t> {
         let mut place = self.expression(id, slots, *operand, None)?;
         // A borrowed formal is represented directly by its lent place. A named
         // or projected descriptor in value position already crosses Referent.
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Only direct slots and referent projections denote an existing
+        // borrowed place; every other expression produces a fresh value.
         let mut reference = match &place.kind {
             ExpressionKind::Slot(slot) => slots[*slot].borrowed.is_some(),
             ExpressionKind::Referent(_) => matches!(
@@ -89,14 +103,16 @@ impl<'t> Program<'t> {
                     let u64_scalar = ScalarType::Integer(
                         IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"),
                     );
-                    let (primitive, extent) = match self.data_type(id, record)?.shape {
-                        crate::body::StorageShape::ByteSequence(
-                            terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
-                        ) => (
+                    let (primitive, extent) = if let crate::body::StorageShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
+                    ) = self.data_type(id, record)?.shape
+                    {
+                        (
                             CollectionPrimitive::BorrowArray,
                             Some(terminal_semantics::CollectionExtent::Fixed(capacity)),
-                        ),
-                        _ => (CollectionPrimitive::Borrow, None),
+                        )
+                    } else {
+                        (CollectionPrimitive::Borrow, None)
                     };
                     let target_symbol = self.sealed_collection_declaration(id, primitive)?;
                     let elem_vt =
@@ -123,27 +139,28 @@ impl<'t> Program<'t> {
         {
             return Err(invalid());
         }
-        let home = match (&place.kind, place.result) {
-            (ExpressionKind::Slot(slot), Some(value @ ValueType::Scalar(scalar, _)))
-                if !slots[*slot].homed && slots[*slot].borrowed.is_none() =>
-            {
-                let plain = self.plain_scalar_reference(id, scalar)?;
-                let reference = if let Some(policy) = value.policy() {
-                    let carrier = self.typed.type_reference_symbol(plain);
-                    self.typed
-                        .type_reference_table
-                        .find_arithmetic_result_type_reference(
-                            carrier,
-                            crate::body::Policy::domain(Some(policy)),
-                        )
-                        .ok_or_else(invalid)?
-                } else {
-                    plain
-                };
-                let storage = self.storage_type(id, reference, value)?;
-                Some(self.data_type(id, storage)?.identity.clone())
-            }
-            _ => None,
+        let home = if let (ExpressionKind::Slot(slot), Some(value @ ValueType::Scalar(scalar, _))) =
+            (&place.kind, place.result)
+            && !slots[*slot].homed
+            && slots[*slot].borrowed.is_none()
+        {
+            let plain = self.plain_scalar_reference(id, scalar)?;
+            let reference = if let Some(policy) = value.policy() {
+                let carrier = self.typed.type_reference_symbol(plain);
+                self.typed
+                    .type_reference_table
+                    .find_arithmetic_result_type_reference(
+                        carrier,
+                        crate::body::Policy::domain(Some(policy)),
+                    )
+                    .ok_or_else(invalid)?
+            } else {
+                plain
+            };
+            let storage = self.storage_type(id, reference, value)?;
+            Some(self.data_type(id, storage)?.identity.clone())
+        } else {
+            None
         };
         let result = match query {
             StorageLocationQuery::Address => self.address_type,
@@ -286,22 +303,21 @@ impl<'t> Program<'t> {
                 // `CodeLayout<'code>` points at immutable program code regions,
                 // so it satisfies any expected `'code` lifetime on the same
                 // carrier (mirroring quoted byte literals).
-                let regions = match expected {
-                    Some(ValueType::Record(expected_record, _, expected_regions))
-                        if expected_record == record
-                            && expected_regions != crate::body::Regions::NONE =>
-                    {
-                        expected_regions
-                    }
-                    _ if regions == crate::body::Regions::NONE => {
-                        let lifetime = self.fresh_region();
-                        self.intern_regions(vec![lifetime])
-                    }
-                    _ => regions,
+                let regions = if let Some(ValueType::Record(expected_record, _, expected_regions)) =
+                    expected
+                    && expected_record == record
+                    && expected_regions != crate::body::Regions::NONE
+                {
+                    expected_regions
+                } else if regions == crate::body::Regions::NONE {
+                    let lifetime = self.fresh_region();
+                    self.intern_regions(vec![lifetime])
+                } else {
+                    regions
                 };
                 ValueType::Record(record, qualification, regions)
             }
-            other => other,
+            other @ (ValueType::Scalar(..) | ValueType::Rigid(_)) => other,
         };
         Ok(Expression {
             call_context: None,
@@ -373,7 +389,6 @@ impl<'t> Program<'t> {
             return Ok(None);
         };
         let foreign = |reason| identity(id, reason);
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         self.visible_to(id, factory.factory)?;
         self.direct_selection(
             id,
@@ -598,16 +613,20 @@ impl<'t> Program<'t> {
                     ),
                 ));
             }
-            let ValueType::Record(view_carrier, _, _) = view_value else {
-                return Err(unavailable(
-                    "resident view needs evaluated layout, content, profile and policy custody",
-                ));
-            };
-            let Some(access_view) = self.access_view_for_carrier(view_carrier).cloned() else {
-                return Err(unavailable(
-                    "resident view needs evaluated layout, content, profile and policy custody",
-                ));
-            };
+            let access_view = match view_value {
+                ValueType::Record(view_carrier, _, _) => {
+                    self.access_view_for_carrier(view_carrier).cloned()
+                }
+                ValueType::Scalar(..) | ValueType::Rigid(_) => None,
+            }
+            .ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Call(
+                        "resident view needs evaluated layout, content, profile and policy custody",
+                    ),
+                )
+            })?;
             let source_value = self.local_type(id, source_type)?;
             let ValueType::Record(source_record, _, _) = source_value else {
                 return Err(foreign("resident source schema is not a record"));
@@ -649,8 +668,9 @@ impl<'t> Program<'t> {
         // contract needs evidence. A resident argument mismatch is an error
         // even when the closed header also has predicate obligations.
         if !signature.contracts.is_empty() {
-            return Err(unavailable(
-                "sealed borrow needs its complete static or operational contract",
+            return Err(refuse_at(
+                id,
+                Unserved::Call("sealed borrow needs its complete static or operational contract"),
             ));
         }
         if !same_index(&self.source_scope, *declared_source, source_type) {
@@ -691,8 +711,11 @@ impl<'t> Program<'t> {
             }));
         }
         if !self.same_type(Some(source_value), view_value) {
-            return Err(unavailable(
-                "a different qualified view needs evaluated policy, layout and backing correspondence",
+            return Err(refuse_at(
+                id,
+                Unserved::Call(
+                    "a different qualified view needs evaluated policy, layout and backing correspondence",
+                ),
             ));
         }
         let result = self.local_type(id, signature.return_type)?;

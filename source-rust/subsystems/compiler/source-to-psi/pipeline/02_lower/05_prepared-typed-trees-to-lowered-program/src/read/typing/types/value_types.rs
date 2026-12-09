@@ -1,4 +1,5 @@
 //! Resolving typed-tree value shapes, scalar carriers, storage types, and qualifications.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ScalarType};
 use terminal_check_tables::Checked;
@@ -28,7 +29,14 @@ impl Program<'_> {
                         || self.typed.symbols.integer_family(*symbol).is_some()
                         || self.data_declaration(*symbol).is_some())
             }
-            _ => true,
+            TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Unit => true,
         }
     }
 
@@ -371,9 +379,12 @@ impl Program<'_> {
                 return Err(foreign_at(id, "invalid constrained storage carrier"));
             }
             visiting.push(handle);
-            match self.typed.type_reference_table.type_reference(handle) {
-                TypeReferenceNode::Constrained { base_type, .. } => handle = *base_type,
-                _ => return Ok(handle),
+            if let TypeReferenceNode::Constrained { base_type, .. } =
+                self.typed.type_reference_table.type_reference(handle)
+            {
+                handle = *base_type;
+            } else {
+                return Ok(handle);
             }
         }
     }
@@ -463,7 +474,9 @@ impl Program<'_> {
                 ValueType::Rigid(rigid) if !self.reading_schema => {
                     self.parameter_storage(id, rigid, handle)
                 }
-                value => Ok(value),
+                value @ (ValueType::Scalar(..) | ValueType::Record(..) | ValueType::Rigid(_)) => {
+                    Ok(value)
+                }
             };
         }
         // Data indexed by values is one type of the mathematical signature
@@ -574,9 +587,11 @@ impl Program<'_> {
                     }
                 })
                 .collect();
-            let owner = match table.operand_lifetime_owner(handle) {
-                retained if retained.is_valid() => retained,
-                _ => self.lifetime_owner,
+            let retained_owner = table.operand_lifetime_owner(handle);
+            let owner = if retained_owner.is_valid() {
+                retained_owner
+            } else {
+                self.lifetime_owner
             };
             crate::read::places::lifetime_application(
                 id,
@@ -647,7 +662,6 @@ impl Program<'_> {
     ) -> Checked<Qualification> {
         use crate::source_state::types::{DomainConstraintSubject, TypeConstraintNode};
         use numerics::arithmetic::ArithmeticDomain;
-        let unserved = |what| Err(refuse_at(id, Unserved::Type(what)));
         let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         let mut qualification = carrier.qualification();
         let mut written = qualification.domains;
@@ -682,46 +696,50 @@ impl Program<'_> {
                     }
                     qualification.policy = Policy::of_domain(*policy);
                 }
-                TypeConstraintNode::Domain(domain)
-                    if domain.subject == DomainConstraintSubject::Declared =>
-                {
-                    self.named_domain(id, domain)?;
-                    let instance = self.supplied_domain_instance(
-                        id,
-                        crate::body::DomainInstance {
-                            declaration: domain.symbol,
-                            identity: domain.semantic_id,
-                        },
-                    )?;
-                    if written.contains(instance) {
-                        let origin = domain
-                            .source_selection
-                            .map_or(no_span, |s| crate::SourceOrigin::of(s.source_span));
-                        return Err(crate::reject(
+                TypeConstraintNode::Domain(domain) => match domain.subject {
+                    DomainConstraintSubject::Declared => {
+                        self.named_domain(id, domain)?;
+                        let instance = self.supplied_domain_instance(
                             id,
-                            origin,
-                            format!(
-                                "this type names {} more than once",
-                                self.domain_named(instance),
-                            ),
+                            crate::body::DomainInstance {
+                                declaration: domain.symbol,
+                                identity: domain.semantic_id,
+                            },
+                        )?;
+                        if written.contains(instance) {
+                            let origin = domain
+                                .source_selection
+                                .map_or(no_span, |s| crate::SourceOrigin::of(s.source_span));
+                            return Err(crate::reject(
+                                id,
+                                origin,
+                                format!(
+                                    "this type names {} more than once",
+                                    self.domain_named(instance),
+                                ),
+                            ));
+                        }
+                        written = written.with(instance).ok_or_else(|| {
+                            refuse_at(
+                                id,
+                                Unserved::Type("constrained by more than four declared domains"),
+                            )
+                        })?;
+                        let _ = written;
+                        qualification.domains = match spelling {
+                            DomainSpelling::CompleteType => {
+                                self.with_refinement(id, qualification.domains, instance)?
+                            }
+                        };
+                    }
+                    DomainConstraintSubject::Value(_)
+                    | DomainConstraintSubject::OmegaLayout { .. } => {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Type("constrained by a compiler-owned domain"),
                         ));
                     }
-                    written = written.with(instance).ok_or_else(|| {
-                        refuse_at(
-                            id,
-                            Unserved::Type("constrained by more than four declared domains"),
-                        )
-                    })?;
-                    let _ = written;
-                    qualification.domains = match spelling {
-                        DomainSpelling::CompleteType => {
-                            self.with_refinement(id, qualification.domains, instance)?
-                        }
-                    };
-                }
-                TypeConstraintNode::Domain(_) => {
-                    return unserved("constrained by a compiler-owned domain");
-                }
+                },
                 TypeConstraintNode::Named(_) => {
                     return Err(crate::reject(
                         id,

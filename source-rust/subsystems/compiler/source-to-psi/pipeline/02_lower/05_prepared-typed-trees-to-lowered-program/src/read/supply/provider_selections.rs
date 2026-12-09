@@ -1,5 +1,6 @@
 //! Admit the exact provider records chosen by source policy. No candidate
 //! body, schema application or declaration is inferred from a name.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use crate::source_state::provider_declarations::ProviderPlanningContext;
 use crate::source_state::service_declarations::projection;

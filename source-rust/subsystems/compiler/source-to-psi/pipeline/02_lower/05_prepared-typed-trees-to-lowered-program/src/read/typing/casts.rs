@@ -12,6 +12,8 @@ Collection recasts retain their written reference type and use collection-view
 formation. Other storage recasts require an explicit reference formation.
 */
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::qualifications::explain_policy_refusal;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode, TableCastExpression};
 use crate::source_state::types::TypeReferenceNode;
@@ -257,31 +259,29 @@ impl Program<'_> {
         let landing = target
             .scalar()
             .filter(|_| self.wholly_anonymous(cast.value));
-        let operand = match landing {
+        let operand = if let Some(integer @ ScalarType::Integer(_)) = landing
+            && !matches!(
+                self.typed.expression_table.expression(cast.value),
+                crate::source_state::expression::ExpressionNode::Integer(_)
+            ) {
             // `as` to a computational integer type lands the complete
             // anonymous operand, fractional intermediates included.
-            Some(integer @ ScalarType::Integer(_))
-                if !matches!(
-                    self.typed.expression_table.expression(cast.value),
-                    crate::source_state::expression::ExpressionNode::Integer(_)
-                ) =>
-            {
-                let (kind, integer, operators) = self.anonymous_expression_value(
-                    id,
-                    cast.value,
-                    Some(integer),
-                    crate::read::types::AnonymousLanding::ExplicitAs,
-                )?;
-                let owner = self.machine_symbol(id)?;
-                self.complete_anonymous_operators(id, owner, &operators)?;
-                Expression {
-                    call_context: None,
-                    kind,
-                    result: Some(ValueType::plain(ScalarType::Integer(integer))),
-                    source: SourceOrigin::of(self.typed.expression_table.source_span(cast.value)),
-                }
+            let (kind, integer, operators) = self.anonymous_expression_value(
+                id,
+                cast.value,
+                Some(integer),
+                crate::read::types::AnonymousLanding::ExplicitAs,
+            )?;
+            let owner = self.machine_symbol(id)?;
+            self.complete_anonymous_operators(id, owner, &operators)?;
+            Expression {
+                call_context: None,
+                kind,
+                result: Some(ValueType::plain(ScalarType::Integer(integer))),
+                source: SourceOrigin::of(self.typed.expression_table.source_span(cast.value)),
             }
-            _ => self.expression(id, slots, cast.value, landing.map(ValueType::plain))?,
+        } else {
+            self.expression(id, slots, cast.value, landing.map(ValueType::plain))?
         };
         let source_type = match operand.result {
             Some(source_type @ ValueType::Scalar(..)) => source_type,
@@ -550,9 +550,9 @@ impl Program<'_> {
             crate::source_state::SourceNode::Expression(handle),
             span,
         )?;
-        let unavailable = |detail| foreign(id, detail);
-        let declaration = terminal_semantics::numeric_primitives::declaration_path(meaning)
-            .map_err(unavailable)?;
+        let defect = |detail| foreign(id, detail);
+        let declaration =
+            terminal_semantics::numeric_primitives::declaration_path(meaning).map_err(defect)?;
         let target = self.typed.symbols
             .find_top_level_by_name_and_kinds_from_source_matching(
                 &declaration,
@@ -563,16 +563,16 @@ impl Program<'_> {
                         == Some(language_core::sealed_intrinsics::SealedIntrinsic::FloatOperationRequirement)
                         && self.typed.numeric_intrinsic_execution(symbol) == Some(meaning)
                 },
-            ).ok_or_else(|| unavailable("exact carrier conversion has no canonical declaration"))?;
+            ).ok_or_else(|| defect("exact carrier conversion has no canonical declaration"))?;
         let boundary = self.boundary_declaration(id, target)?;
         let signature = self
             .boundaries
             .signature(boundary)
-            .ok_or_else(|| unavailable("exact carrier conversion lost its signature"))?;
+            .ok_or_else(|| defect("exact carrier conversion lost its signature"))?;
         if signature.parameters.len() != 1
             || operand.result != signature.parameters.first().copied()
         {
-            return Err(unavailable(
+            return Err(defect(
                 "exact carrier conversion changes its operand format",
             ));
         }
@@ -642,7 +642,7 @@ impl Program<'_> {
         let operand = self
             .expression(id, slots, value, landing)?
             .with_membership_tests(tests.into_iter().rev());
-        let unavailable = |what| foreign(id, what);
+        let defect = |what| foreign(id, what);
         let actual = operand
             .result
             .ok_or_else(|| reject(id, source, "a domain cast cannot qualify a Unit value"))?;
@@ -658,7 +658,7 @@ impl Program<'_> {
                         && actual_parts.slice_qualification == input_parts.slice_qualification
                 });
         if actual.erased() != input.erased() && !slice_formal_match {
-            return Err(unavailable(
+            return Err(defect(
                 "domain cast does not account for the operand's qualifications",
             ));
         }
@@ -674,14 +674,14 @@ impl Program<'_> {
         if slice_element {
             let mut retained_elem = self
                 .slice_view_parts(id, actual)?
-                .ok_or_else(|| unavailable("slice element cast of a non-slice value"))?
+                .ok_or_else(|| defect("slice element cast of a non-slice value"))?
                 .element_qualification;
             for (domain, origin) in removed {
                 self.domain_removal(id, domain, actual, origin)?;
                 retained_elem.domains = retained_elem
                     .domains
                     .without(domain)
-                    .ok_or_else(|| unavailable("domain cast removes an absent membership"))?;
+                    .ok_or_else(|| defect("domain cast removes an absent membership"))?;
             }
             if actual == result && added.is_empty() {
                 return Ok(operand);
@@ -711,7 +711,7 @@ impl Program<'_> {
             retained.domains = retained
                 .domains
                 .without(domain)
-                .ok_or_else(|| unavailable("domain cast removes an absent membership"))?;
+                .ok_or_else(|| defect("domain cast removes an absent membership"))?;
         }
         if actual == result && added.is_empty() {
             return Ok(operand);
@@ -843,7 +843,18 @@ impl Program<'_> {
                                 stored
                             },
                         ),
-                        _ => (SliceElementCarrier::Record(element), qualification),
+                        crate::StorageShape::Opaque
+                        | crate::StorageShape::BorrowingOpaque { .. }
+                        | crate::StorageShape::TypeParameter(_)
+                        | crate::StorageShape::Record(_)
+                        | crate::StorageShape::Sum(_)
+                        | crate::StorageShape::ByteSequence(_)
+                        | crate::StorageShape::Reference { .. }
+                        | crate::StorageShape::ElementView { .. }
+                        | crate::StorageShape::FixedArray { .. }
+                        | crate::StorageShape::AtomicCell(..) => {
+                            (SliceElementCarrier::Record(element), qualification)
+                        }
                     };
                 Ok(Some(SliceViewParts {
                     element_carrier,
@@ -869,7 +880,19 @@ impl Program<'_> {
                     access,
                 }))
             }
-            _ => Ok(None),
+            crate::StorageShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+                | terminal_psi::ByteSequenceCarrier::BoundedOwned { .. },
+            )
+            | crate::StorageShape::Opaque
+            | crate::StorageShape::BorrowingOpaque { .. }
+            | crate::StorageShape::TypeParameter(_)
+            | crate::StorageShape::Record(_)
+            | crate::StorageShape::Sum(_)
+            | crate::StorageShape::Reference { .. }
+            | crate::StorageShape::FixedArray { .. }
+            | crate::StorageShape::AtomicCell(..)
+            | crate::StorageShape::PrimitiveScalar { .. } => Ok(None),
         }
     }
 

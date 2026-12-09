@@ -1,5 +1,7 @@
 //! A transparent domain alias checks its constituent declarations, including
 //! dependencies that the package check would otherwise reach only at a use.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::read::refuse_at;
 
 use super::{Program, judged_where_used};

@@ -1,4 +1,5 @@
 //! Reading domain theories, instances, refinements, and base-type eligibility.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::Checked;
@@ -233,6 +234,16 @@ impl Program<'_> {
         })
     }
 
+    fn with_declared_domain(
+        id: MachineId,
+        domains: crate::body::DomainSet,
+        member: crate::body::DomainInstance,
+    ) -> Checked<crate::body::DomainSet> {
+        domains
+            .with(member)
+            .ok_or_else(|| refuse_at(id, Unserved::Type("more than four declared domains")))
+    }
+
     pub(in crate::read) fn with_refinement(
         &self,
         id: MachineId,
@@ -241,9 +252,7 @@ impl Program<'_> {
     ) -> Checked<crate::body::DomainSet> {
         while !domains.contains(member) {
             let definition = self.domain_theory(id, member)?;
-            domains = domains
-                .with(member)
-                .ok_or_else(|| refuse_at(id, Unserved::Type("more than four declared domains")))?;
+            domains = Self::with_declared_domain(id, domains, member)?;
             let Some(parent) =
                 crate::source_state::domain::refinement_parent(self.typed, definition)
             else {
@@ -288,6 +297,9 @@ impl Program<'_> {
         domain: crate::body::DomainInstance,
     ) -> Option<numerics::arithmetic::ArithmeticDomain> {
         let definition = self.typed.domain_definition(domain.declaration)?;
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Only the three core arithmetic-policy vocabulary markers map to an
+        // `ArithmeticDomain`; all other CoreVocabulary symbols are non-policy.
         match self.typed.core_vocabulary(definition.symbol)? {
             language_core::core_vocabulary::CoreVocabulary::WrappingPolicy => {
                 Some(numerics::arithmetic::ArithmeticDomain::Wrapping)
@@ -365,7 +377,13 @@ impl Program<'_> {
                         return Ok(*bound);
                     }
                 }
-                _ => {}
+                TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Unit => {}
             }
         }
         self.scalar_type(id, handle).map(ValueType::plain)
@@ -521,10 +539,7 @@ impl Program<'_> {
         if let Some(instance) = parent
             && !required.domains.contains(instance)
         {
-            required.domains = required
-                .domains
-                .with(instance)
-                .ok_or_else(|| refuse_at(id, Unserved::Type("more than four declared domains")))?;
+            required.domains = Self::with_declared_domain(id, required.domains, instance)?;
         }
         if let Some(policy) = required.policy
             && carrier.qualification().policy != Some(policy)
@@ -688,7 +703,9 @@ impl Program<'_> {
                 {
                     written.source_selection
                 }
-                _ => None,
+                crate::source_state::types::TypeConstraintNode::Domain(_)
+                | crate::source_state::types::TypeConstraintNode::ArithmeticDomain(_)
+                | crate::source_state::types::TypeConstraintNode::Named(_) => None,
             })
             .map_or(
                 crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),

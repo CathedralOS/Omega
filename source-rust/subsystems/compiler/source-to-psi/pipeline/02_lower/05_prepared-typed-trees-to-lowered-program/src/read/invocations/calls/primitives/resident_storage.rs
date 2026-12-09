@@ -1,5 +1,7 @@
 //! The private resident initialization and extraction machines operate on an
 //! independent layout selection for the exact semantic value being stored.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::read::refuse_at;
 
 use super::{Checked, MachineId, Program, SourceOrigin, StaticInvocation, Unserved, identity};
@@ -24,7 +26,6 @@ impl Program<'_> {
         }
         let typed = self.typed;
         let foreign = |reason| identity(id, reason);
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let Some(operation) = AccessExecutionDeclaration::authenticate(typed, invocation.target)
             .map_err(|error| crate::reject(id, source, error.message))?
         else {
@@ -120,8 +121,11 @@ impl Program<'_> {
                     ),
                 ));
             }
-            return Err(unavailable(
-                "resident placement needs its closed LayoutStorage<T, Layout> selection",
+            return Err(refuse_at(
+                id,
+                Unserved::Call(
+                    "resident placement needs its closed LayoutStorage<T, Layout> selection",
+                ),
             ));
         };
         let stored = storage
@@ -135,8 +139,11 @@ impl Program<'_> {
         let stored_id = stored.scope.index_identity(typed, stored.reference);
         let supplied_id = supplied.scope.index_identity(typed, supplied.reference);
         let (Some(stored_id), Some(supplied_id)) = (stored_id, supplied_id) else {
-            return Err(unavailable(
-                "resident placement needs closed semantic types for the storage and value",
+            return Err(refuse_at(
+                id,
+                Unserved::Call(
+                    "resident placement needs closed semantic types for the storage and value",
+                ),
             ));
         };
         if stored_id != supplied_id {
@@ -156,8 +163,11 @@ impl Program<'_> {
         let placement = selected(placement.symbol)
             .ok_or_else(|| foreign("resident placement needs its selected type index"))?;
         self.resident_index(id, source, placement, schema)?;
-        Err(unavailable(
-            "resident placement needs evaluated layout, access policy, live content and the selected resource profile for this grant",
+        Err(refuse_at(
+            id,
+            Unserved::Call(
+                "resident placement needs evaluated layout, access policy, live content and the selected resource profile for this grant",
+            ),
         ))
     }
 }

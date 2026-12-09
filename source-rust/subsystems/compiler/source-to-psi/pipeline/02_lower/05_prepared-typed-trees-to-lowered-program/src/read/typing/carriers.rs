@@ -766,6 +766,15 @@ impl Program<'_> {
         if !expression.is_valid() {
             return Ok(None);
         }
+        let require_own_width = |param: semantic_vocabulary::WidthParameter| {
+            if param.owner != id {
+                return Err(crate::read::refuse_at(
+                    id,
+                    crate::Unserved::Type("integer width parameter from an enclosing caller"),
+                ));
+            }
+            Ok(param)
+        };
         let table = &self.typed.expression_table;
         match table.expression(expression) {
             ExpressionNode::Member(_) => {
@@ -776,15 +785,7 @@ impl Program<'_> {
                                 CarrierQuery::WidthBits(u64::from(bits))
                             }
                             Some(IntegerWidth::Parameter(param)) => {
-                                if param.owner != id {
-                                    return Err(crate::read::refuse_at(
-                                        id,
-                                        crate::Unserved::Type(
-                                            "integer width parameter from an enclosing caller",
-                                        ),
-                                    ));
-                                }
-                                CarrierQuery::WidthParam(param)
+                                CarrierQuery::WidthParam(require_own_width(param)?)
                             }
                             None => CarrierQuery::WidthBits(0),
                         },
@@ -802,16 +803,8 @@ impl Program<'_> {
                                 "integer bounds query requires an unqualified fixed-width integer type",
                             )
                         })?;
-                    if matches!(
-                        integer.width(),
-                        Some(IntegerWidth::Parameter(param)) if param.owner != id
-                    ) {
-                        return Err(crate::read::refuse_at(
-                            id,
-                            crate::Unserved::Type(
-                                "integer width parameter from an enclosing caller",
-                            ),
-                        ));
+                    if let Some(IntegerWidth::Parameter(param)) = integer.width() {
+                        require_own_width(param)?;
                     }
                     return Ok(Some(CarrierQuery::Bounds { integer, endpoint }));
                 }

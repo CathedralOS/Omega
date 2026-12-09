@@ -1,5 +1,6 @@
 //! Resolve bodyless requirements by their declaration, retaining the service
 //! which owns the call and its independently declared completion behavior.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use crate::source_state::static_applications::StaticMachineApplicationHandle;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
@@ -650,15 +651,18 @@ impl Program<'_> {
         else {
             return Ok(());
         };
-        if !matches!(
-            primitive,
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Only RunSlice, ZeroedRun, and ByteRun carry run-custody P/T type
+        // arguments; all other compiler primitives are unaffected here.
+        let has_t = match primitive {
             CompilerPrimitive::RunSlice(_)
-                | CompilerPrimitive::ByteRun(_)
-                | CompilerPrimitive::ZeroedRun
-        ) {
-            return Ok(());
-        }
-        let unavailable = |reason| crate::read::refuse_at(context, crate::Unserved::Call(reason));
+            | CompilerPrimitive::ZeroedRun
+            | CompilerPrimitive::ByteRun(ByteRunOperation::RetirePlainRun) => true,
+            CompilerPrimitive::ByteRun(
+                ByteRunOperation::InitializeZeroedBytes | ByteRunOperation::RetireByteRun,
+            ) => false,
+            _ => return Ok(()),
+        };
         let defect = |reason| foreign(context, reason);
         let source = crate::SourceOrigin::of(
             self.typed
@@ -683,44 +687,42 @@ impl Program<'_> {
             .static_machine_application_bindings(instantiation.binding_application());
         let bound_type =
             |param: SymbolHandle| -> Option<crate::source_state::types::TypeReferenceHandle> {
-                bindings.iter().find_map(|binding| match binding.value {
-                    StaticMachineBindingValue::Type(reference) if binding.parameter == param => {
+                bindings.iter().find_map(|binding| {
+                    if let StaticMachineBindingValue::Type(reference) = binding.value
+                        && binding.parameter == param
+                    {
                         Some(reference)
+                    } else {
+                        None
                     }
-                    _ => None,
                 })
             };
 
-        let (p_ref, t_ref_opt) = match primitive {
-            CompilerPrimitive::RunSlice(_)
-            | CompilerPrimitive::ZeroedRun
-            | CompilerPrimitive::ByteRun(ByteRunOperation::RetirePlainRun) => {
-                let Some([p_param, t_param]) = type_params.as_array() else {
-                    return Err(defect("run custody lost its P and T binders"));
-                };
-                let (Some(p_ref), Some(t_ref)) =
-                    (bound_type(p_param.symbol), bound_type(t_param.symbol))
-                else {
-                    return Err(defect("run custody needs concrete P and T arguments"));
-                };
-                (p_ref, Some(t_ref))
-            }
-            CompilerPrimitive::ByteRun(_) => {
-                let Some([p_param]) = type_params.as_array() else {
-                    return Err(defect("byte run custody lost its P binder"));
-                };
-                let Some(p_ref) = bound_type(p_param.symbol) else {
-                    return Err(defect("byte run custody needs a concrete P argument"));
-                };
-                (p_ref, None)
-            }
-            _ => return Ok(()),
+        let (p_ref, t_ref_opt) = if has_t {
+            let Some([p_param, t_param]) = type_params.as_array() else {
+                return Err(defect("run custody lost its P and T binders"));
+            };
+            let (Some(p_ref), Some(t_ref)) =
+                (bound_type(p_param.symbol), bound_type(t_param.symbol))
+            else {
+                return Err(defect("run custody needs concrete P and T arguments"));
+            };
+            (p_ref, Some(t_ref))
+        } else {
+            let Some([p_param]) = type_params.as_array() else {
+                return Err(defect("byte run custody lost its P binder"));
+            };
+            let Some(p_ref) = bound_type(p_param.symbol) else {
+                return Err(defect("byte run custody needs a concrete P argument"));
+            };
+            (p_ref, None)
         };
 
         let p_value = self.value_type(context, p_ref)?;
         if matches!(p_value, ValueType::Rigid(_)) {
-            return Err(unavailable(
-                "run custody placement needs a closed placement index",
+            return Err(crate::read::refuse_at(
+                context,
+                crate::Unserved::Call("run custody placement needs a closed placement index"),
             ));
         }
         let p_qual = p_value.qualification();
@@ -738,7 +740,10 @@ impl Program<'_> {
         if let Some(t_ref) = t_ref_opt {
             let t_value = self.value_type(context, t_ref)?;
             if matches!(t_value, ValueType::Rigid(_)) {
-                return Err(unavailable("run custody needs a closed element type"));
+                return Err(crate::read::refuse_at(
+                    context,
+                    crate::Unserved::Call("run custody needs a closed element type"),
+                ));
             }
             if p_value
                 .qualified(Qualification::NONE)
@@ -883,7 +888,7 @@ impl Program<'_> {
                                     self.typed.expression_table.expression(*expr),
                                     crate::source_state::expression::ExpressionNode::Boolean(true)
                                 ),
-                                _ => true,
+                                ProofFact::Membership(_) | ProofFact::Proposition(_) => true,
                             })
                 });
                 if has_predicate {
@@ -1022,7 +1027,14 @@ impl Program<'_> {
                 StorageShape::FixedArray { element, .. } => {
                     children.push(*element);
                 }
-                _ => {}
+                StorageShape::Opaque
+                | StorageShape::BorrowingOpaque { .. }
+                | StorageShape::TypeParameter(_)
+                | StorageShape::ByteSequence(_)
+                | StorageShape::Reference { .. }
+                | StorageShape::ElementView { .. }
+                | StorageShape::AtomicCell(..)
+                | StorageShape::PrimitiveScalar { .. } => {}
             }
             (immediate, children)
         };

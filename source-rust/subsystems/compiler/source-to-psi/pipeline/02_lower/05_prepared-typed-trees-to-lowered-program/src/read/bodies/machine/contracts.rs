@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::*;
 use crate::publication::identity as foreign;
 
@@ -484,13 +486,15 @@ impl<'t> Program<'t> {
             if slot.erased || self.record_value_indices(id, record)?.is_empty() {
                 continue;
             }
-            let reference = match self
-                .typed
-                .type_reference_table
-                .type_reference(formal.type_reference)
+            let reference = if slot.borrowed.is_some()
+                && let TypeReferenceNode::Reference { referee, .. } = self
+                    .typed
+                    .type_reference_table
+                    .type_reference(formal.type_reference)
             {
-                TypeReferenceNode::Reference { referee, .. } if slot.borrowed.is_some() => *referee,
-                _ => formal.type_reference,
+                *referee
+            } else {
+                formal.type_reference
             };
             let root = crate::read::contracts::formal_place(id, &slots, position)?;
             for clause in
@@ -712,14 +716,13 @@ impl<'t> Program<'t> {
         machine: &Machine,
         read_premises: usize,
     ) -> Checked<()> {
-        match &machine.termination_plan.interface {
-            TerminationInterface::Published(TerminationGuarantee::Terminates { premises })
-                if premises.len() != read_premises =>
-            {
-                Err(foreign(id, "termination under an unread progress premise"))
-            }
-            _ => Ok(()),
+        if let TerminationInterface::Published(TerminationGuarantee::Terminates { premises }) =
+            &machine.termination_plan.interface
+            && premises.len() != read_premises
+        {
+            return Err(foreign(id, "termination under an unread progress premise"));
         }
+        Ok(())
     }
 
     /// Returns true if `expression` is `true` or static type rules evaluate it
@@ -867,15 +870,17 @@ impl<'t> Program<'t> {
                 "const parameter belongs in the generic header rather than the value parameter list",
             ));
         }
-        let reference = match formal.type_reference.is_valid().then(|| {
-            self.typed
+        let reference = if formal.type_reference.is_valid()
+            && let TypeReferenceNode::Reference {
+                referee, access, ..
+            } = self
+                .typed
                 .type_reference_table
                 .type_reference(formal.type_reference)
-        }) {
-            Some(TypeReferenceNode::Reference {
-                referee, access, ..
-            }) => Some((*referee, *access)),
-            _ => None,
+        {
+            Some((*referee, *access))
+        } else {
+            None
         };
         if formal.is_mutable && !reference.is_some_and(|(_, access)| access.is_exclusive()) {
             return Err(crate::reject(
@@ -1054,9 +1059,12 @@ impl<'t> Program<'t> {
                 return Err(foreign(id, "invalid constrained storage carrier"));
             }
             visiting.push(handle);
-            match self.typed.type_reference_table.type_reference(handle) {
-                TypeReferenceNode::Constrained { base_type, .. } => handle = *base_type,
-                _ => return Ok(handle),
+            if let TypeReferenceNode::Constrained { base_type, .. } =
+                self.typed.type_reference_table.type_reference(handle)
+            {
+                handle = *base_type;
+            } else {
+                return Ok(handle);
             }
         }
     }

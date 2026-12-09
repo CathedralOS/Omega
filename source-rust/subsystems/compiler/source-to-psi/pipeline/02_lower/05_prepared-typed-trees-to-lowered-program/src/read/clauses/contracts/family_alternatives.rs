@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::*;
 
 /// Inspect only evaluated source bodies. Signature and type metadata may
@@ -106,15 +108,16 @@ impl Program<'_> {
         }
         let table = &self.typed.expression_table;
         let types = &self.typed.type_reference_table;
-        let operand =
-            |handle: ExpressionHandle| match handle.is_valid().then(|| table.expression(handle)) {
-                Some(ExpressionNode::TypeExpression(reference))
-                    if types.contains_type_reference(*reference) =>
-                {
-                    Some(*reference)
-                }
-                _ => None,
-            };
+        let operand = |handle: ExpressionHandle| {
+            if handle.is_valid()
+                && let ExpressionNode::TypeExpression(reference) = table.expression(handle)
+                && types.contains_type_reference(*reference)
+            {
+                Some(*reference)
+            } else {
+                None
+            }
+        };
         // One alternative per disjunct containing `T == X` (either alone or as
         // a conjunct of a case-constrained branch such as `(self in C) && T == X`),
         // with `X` a closed scalar or record type. Keep its source reference
@@ -139,7 +142,7 @@ impl Program<'_> {
             let other = match (binder(left), binder(right)) {
                 (true, false) => right,
                 (false, true) => left,
-                _ => return None,
+                (true, true) | (false, false) => return None,
             };
             if self.scalar_type(id, other).is_ok() {
                 return Some(other);
@@ -232,7 +235,7 @@ impl Program<'_> {
                             == self.typed.normalized_type_identity(*b)
                     }
                     (None, None) => true,
-                    _ => false,
+                    (Some(_), None) | (None, Some(_)) => false,
                 })
             };
         let merge_rows = |left: &[Option<TypeReferenceHandle>],
@@ -261,6 +264,12 @@ impl Program<'_> {
         let record_partition = |found: &mut FoundPartition,
                                 listed: Vec<Vec<Option<TypeReferenceHandle>>>|
          -> Checked<()> {
+            let duplicate_family = || {
+                Err(refuse_at(
+                    id,
+                    Unserved::Machine("finite family listed by two clauses"),
+                ))
+            };
             let mut unique: Vec<Vec<Option<TypeReferenceHandle>>> = Vec::new();
             for row in listed {
                 if !unique.iter().any(|known| same_row(known, &row)) {
@@ -268,10 +277,7 @@ impl Program<'_> {
                 }
             }
             if unique.is_empty() {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Machine("finite family listed by two clauses"),
-                ));
+                return duplicate_family();
             }
             if let Some(existing) = found {
                 // Allow joining a singleton equality (`len == 1`) with any
@@ -284,10 +290,7 @@ impl Program<'_> {
                             && unique.iter().any(|row| row[pos].is_some())
                     });
                     if !shares_binder {
-                        return Err(refuse_at(
-                            id,
-                            Unserved::Machine("finite family listed by two clauses"),
-                        ));
+                        return duplicate_family();
                     }
                 }
                 let max_allowed = existing.len().max(unique.len());
@@ -299,20 +302,14 @@ impl Program<'_> {
                         };
                         if !merged.iter().any(|known| same_row(known, &combined)) {
                             if multi_way_join && merged.len() >= max_allowed {
-                                return Err(refuse_at(
-                                    id,
-                                    Unserved::Machine("finite family listed by two clauses"),
-                                ));
+                                return duplicate_family();
                             }
                             merged.push(combined);
                         }
                     }
                 }
                 if merged.is_empty() {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Machine("finite family listed by two clauses"),
-                    ));
+                    return duplicate_family();
                 }
                 *existing = merged;
                 return Ok(());
@@ -545,11 +542,12 @@ impl Program<'_> {
                         else {
                             return None;
                         };
-                        match transition.guard {
-                            crate::source_state::statement::TransitionGuardNode::When(guard) => {
-                                Some(guard)
-                            }
-                            _ => None,
+                        if let crate::source_state::statement::TransitionGuardNode::When(guard) =
+                            transition.guard
+                        {
+                            Some(guard)
+                        } else {
+                            None
                         }
                     })
                     .collect::<Vec<_>>();
@@ -595,7 +593,29 @@ impl Program<'_> {
                             selected = Some(position);
                             guarded_types.push((position, reference));
                         }
-                        _ => {}
+                        ExpressionNode::Unary(_)
+                        | ExpressionNode::Binary(_)
+                        | ExpressionNode::Name(_)
+                        | ExpressionNode::Member(_)
+                        | ExpressionNode::Indexed(_)
+                        | ExpressionNode::Call(_)
+                        | ExpressionNode::Cast(_)
+                        | ExpressionNode::Borrow(_)
+                        | ExpressionNode::Range(_)
+                        | ExpressionNode::Boolean(_)
+                        | ExpressionNode::Integer(_)
+                        | ExpressionNode::Float(_)
+                        | ExpressionNode::UndeterminedNaN(_)
+                        | ExpressionNode::String(_)
+                        | ExpressionNode::ArrayLiteral(_)
+                        | ExpressionNode::StructLiteral(_)
+                        | ExpressionNode::ZeroValue(_)
+                        | ExpressionNode::MachineValue(_)
+                        | ExpressionNode::TypeExpression(_)
+                        | ExpressionNode::Match(_)
+                        | ExpressionNode::Block(_)
+                        | ExpressionNode::Atomic(_)
+                        | ExpressionNode::SavedSubject(_) => {}
                     }
                 }
                 let mut calls = PartitionCalls::default();

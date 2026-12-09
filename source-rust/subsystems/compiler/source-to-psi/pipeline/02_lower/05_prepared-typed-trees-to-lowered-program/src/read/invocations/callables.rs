@@ -1,6 +1,8 @@
 //! Resolve a stored machine once, keeping its contract separate from its body.
 //! Construction only records code selection. The checker later proves every
 //! obligation reconstructed from that selection and the published contract.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::calls::identity as foreign_identity;
 use crate::read::unavailable;
 
@@ -130,15 +132,22 @@ impl<'t> Program<'t> {
         let has_crash_routes = clauses
             .iter()
             .any(|clause| matches!(clause.kind, SignatureContractKind::Crashes { .. }));
-        match (declared.contract_axes.crashes, has_crash_routes) {
-            (language_core::CrashAxis::Closed(language_core::CrashClauseBound::None), false)
-            | (language_core::CrashAxis::Closed(language_core::CrashClauseBound::Routes), true) => {
-                Ok(())
-            }
-            _ => Err(foreign_identity(
+        if matches!(
+            (declared.contract_axes.crashes, has_crash_routes),
+            (
+                language_core::CrashAxis::Closed(language_core::CrashClauseBound::None),
+                false,
+            ) | (
+                language_core::CrashAxis::Closed(language_core::CrashClauseBound::Routes),
+                true,
+            )
+        ) {
+            Ok(())
+        } else {
+            Err(foreign_identity(
                 machine,
                 "callable contract crash axis disagrees with its authored clauses",
-            )),
+            ))
         }
     }
 
@@ -337,6 +346,8 @@ impl<'t> Program<'t> {
                 "machine value lost its closed application",
             ));
         }
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Only Machine and State symbols name a concrete callable entry.
         let owner = match typed.symbols.get(selected).kind {
             SymbolKind::Machine => selected,
             SymbolKind::State => typed.symbols.get(selected).parent,

@@ -637,7 +637,6 @@ impl Program<'_> {
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         use language_core::ReferenceAccess;
-        let unavailable = |detail| refuse_at(machine, Unserved::Expression(detail));
         let Some(borrow) = self.typed.expression_table.borrow_expression(cast.value) else {
             return Ok(None);
         };
@@ -679,7 +678,10 @@ impl Program<'_> {
         self.complete_executable_range(machine, borrow.target, indexed.collection, &base)?;
         self.collection_range_selection(machine, borrow.target, array)?;
         let Some(length) = length.literal() else {
-            return Err(unavailable("window recast of a symbolic extent"));
+            return Err(refuse_at(
+                machine,
+                Unserved::Expression("window recast of a symbolic extent"),
+            ));
         };
         let count = ValueType::plain(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"),
@@ -788,7 +790,6 @@ impl Program<'_> {
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         use terminal_psi::StructuralAccess;
-        let unavailable = |detail| refuse_at(machine, Unserved::Expression(detail));
         let Some((
             ValueType::Record(array, _, _),
             access @ (StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow),
@@ -881,7 +882,10 @@ impl Program<'_> {
             ));
         }
         let Some(extent) = length.literal() else {
-            return Err(unavailable("fixed-array reference to a symbolic extent"));
+            return Err(refuse_at(
+                machine,
+                Unserved::Expression("fixed-array reference to a symbolic extent"),
+            ));
         };
         let base = match self.borrowed_array_range(
             machine,

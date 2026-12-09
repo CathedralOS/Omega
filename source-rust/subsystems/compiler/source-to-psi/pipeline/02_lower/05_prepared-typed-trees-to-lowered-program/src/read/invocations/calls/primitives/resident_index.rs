@@ -1,4 +1,6 @@
 //! The placement index of resident custody is the qualified type of its value.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::read::refuse_at;
 
 use super::{
@@ -7,6 +9,21 @@ use super::{
 };
 
 impl Program<'_> {
+    fn closed_resident_type(
+        &mut self,
+        id: MachineId,
+        reference: TypeReferenceHandle,
+    ) -> Checked<crate::body::ValueType> {
+        let value = self.local_type(id, reference)?;
+        if matches!(value, crate::body::ValueType::Rigid(_)) {
+            return Err(refuse_at(
+                id,
+                Unserved::Call("resident placement needs a closed type index and value"),
+            ));
+        }
+        Ok(value)
+    }
+
     /// Read the canonical qualified type P and the resident value type T under
     /// the source frames that supplied them to initialization, extraction or a view.
     pub(in crate::read) fn resident_index(
@@ -19,13 +36,7 @@ impl Program<'_> {
         let typed = self.typed;
         let foreign = |reason| identity(id, reason);
         let placed = self.qualified_storage_placement(id, source, placement)?;
-        let value = self.local_type(id, schema)?;
-        if matches!(value, crate::body::ValueType::Rigid(_)) {
-            return Err(refuse_at(
-                id,
-                Unserved::Call("resident placement needs a closed type index and value"),
-            ));
-        }
+        let value = self.closed_resident_type(id, schema)?;
         let domains = placed.qualification().domains;
         // Record coordinates can differ between an imported type and the
         // same type inside a domain alias. Compare their source indices under
@@ -81,13 +92,7 @@ impl Program<'_> {
         source: SourceOrigin,
         placement: TypeReferenceHandle,
     ) -> Checked<crate::body::ValueType> {
-        let placed = self.local_type(id, placement)?;
-        if matches!(placed, crate::body::ValueType::Rigid(_)) {
-            return Err(refuse_at(
-                id,
-                Unserved::Call("resident placement needs a closed type index and value"),
-            ));
-        }
+        let placed = self.closed_resident_type(id, placement)?;
         if placed.qualification().domains.is_empty() {
             return Err(crate::reject(
                 id,

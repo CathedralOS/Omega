@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::read::refuse_at;
 /*
 Mathematical machines that are generic over other machines.
@@ -181,11 +183,15 @@ impl<'t> Program<'t> {
                     .trait_type_parameters(trait_def)
                     .iter()
                     .find(|parameter| parameter.symbol == symbol)
-                    .and_then(|parameter| match &parameter.kind {
-                        TypeParameterKind::Machine {
+                    .and_then(|parameter| {
+                        if let TypeParameterKind::Machine {
                             contract: MachineParameterContract::Structural(signature),
-                        } => Some(signature.as_ref()),
-                        _ => None,
+                        } = &parameter.kind
+                        {
+                            Some(signature.as_ref())
+                        } else {
+                            None
+                        }
                     });
             }
         }
@@ -200,11 +206,15 @@ impl<'t> Program<'t> {
                 .machine_type_parameters(machine)
                 .into_iter()
                 .find(|parameter| parameter.symbol == symbol)
-                .and_then(|parameter| match &parameter.kind {
-                    TypeParameterKind::Machine {
+                .and_then(|parameter| {
+                    if let TypeParameterKind::Machine {
                         contract: MachineParameterContract::Structural(signature),
-                    } => Some(signature.as_ref()),
-                    _ => None,
+                    } = &parameter.kind
+                    {
+                        Some(signature.as_ref())
+                    } else {
+                        None
+                    }
                 })
         })
     }
@@ -237,13 +247,14 @@ impl<'t> Program<'t> {
             }
             // A parameter with no selected machine leaves the copy
             // unexplained; a citation of it is then refused as written.
-            let argument = bindings.iter().find_map(|binding| match &binding.value {
-                StaticMachineBindingValue::Machine(argument)
-                    if binding.parameter == parameter.symbol =>
+            let argument = bindings.iter().find_map(|binding| {
+                if let StaticMachineBindingValue::Machine(argument) = &binding.value
+                    && binding.parameter == parameter.symbol
                 {
                     Some(argument)
+                } else {
+                    None
                 }
-                _ => None,
             });
             selected.push(argument?);
         }
@@ -747,7 +758,10 @@ impl<'t> Program<'t> {
                     StatementNode::Assignment(assignment) => {
                         self.template_called(id, scope, assignment.value, &mut body)?;
                     }
-                    _ => return None,
+                    StatementNode::Assembly(_)
+                    | StatementNode::AssemblyFact(_)
+                    | StatementNode::LocalData(_)
+                    | StatementNode::Transition(_) => return None,
                 }
             }
             Some(())
