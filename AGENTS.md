@@ -163,6 +163,7 @@ Use `lane: statement` (lowercase, declarative, max 85 chars, no trailing period,
 - **No direct pushes to `main`:** Land only via squash-merged PRs (`gh pr merge <N> --squash --delete-branch`). Open a draft PR on claim and push WIP checkpoints early ([landing guide](wiki/development/landing.md#multi-host-draft-pr-slots)). Rebase only on conflicts or needed prerequisites.
 - **Claims (`mbx xtask claims`):** Register informational claims before editing shared paths; update progress with `claims note`.
 - **Frozen/retired paths:** Keep `samples/cli/facts/` frozen in count, keep `tests/omega/` empty, and keep sample coverage out of the shipped CLI (`check-rules` enforces these mechanically).
+- **Write all scripts in Omega:** Write every new repository script and standalone automation tool in Omega (`.omg`, run via `omega run` or built natively). Do not add new Python, shell (`.sh`), PowerShell (`.ps1`), or standalone Rust scripts; retire or port existing non-Omega scripts to Omega when touching them. If an Omega compiler or standard-library gap blocks writing a script in Omega, fix the compiler or library rather than falling back to another scripting language (only bootstrap/setup entrypoints required before an `omega` binary exists are exempt).
 
 ## Design references
 
