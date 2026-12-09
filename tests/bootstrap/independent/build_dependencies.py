@@ -517,3 +517,169 @@ def deployments():
     ]:
         wire, roots, entry_start, _ = case(left + right, entry=body)
         yield cname, wire, roots, b'\0' + struct.pack('<II', 2, entry_start + body.index(marker))
+
+    # Transitive dependency Build replay: chains, diamonds, per-edge service
+    # ceilings across multiple hops, cycles, back-edges, and disconnected subgraphs.
+    def pkg_build(name, body=b'', uses=b''):
+        dep_use = b'use {omega}/build/dependency.omg; ' if (body and b'|dependency|' in body) else b''
+        return (uses + dep_use + b'machine build(builder:@mutable BuildPlan){'
+                b'builder.product=BuildProduct::Package{name:"' + name + b'"};' + body + b'}')
+
+    def app_build(body, uses=b''):
+        return uses + prelude + body + b'}'
+
+    chain_pkgs = [('app', 0), ('mid', 0), ('leaf', 0), ('core', 1)]
+    chain_roots = b'pkg/app\0pkg/mid\0pkg/leaf\0pkg/core\0'
+    chain_edges = [(0, 1, 'mid'), (1, 2, 'leaf')]
+    chain_units = [
+        (0, b'use {mid}/mid.omg; public machine entry_start()->u8 { |mid|::step() }'),
+        (1, b'use {leaf}/leaf.omg; public machine step()->u8 { |leaf|::one() }'),
+        (2, b'public machine one()->u8 { 42 }'),
+    ]
+    chain_paths = ['main.omg', 'mid.omg', 'leaf.omg']
+    reg_mid = registration('mid_dep', '../mid')
+    reg_leaf = registration('leaf_dep', '../leaf')
+
+    def chain_case(mid_body, *, edges=chain_edges, pkgs=chain_pkgs, roots=chain_roots,
+                   units=chain_units, paths=chain_paths, extra_builds=None,
+                   app_uses=b'', app_body=reg_mid, mid_uses=b'', leaf_body=b''):
+        files = [
+            (0, 'build.omg', app_build(app_body, uses=app_uses)),
+            (1, 'build.omg', pkg_build(b'mid', mid_body, uses=mid_uses)),
+            (2, 'build.omg', pkg_build(b'leaf', leaf_body)),
+            (3, 'defaults/build.omg', default),
+        ]
+        if extra_builds:
+            files = extra_builds
+        wire, _, _, rows = encode(pkgs, edges, units, 0, b'entry_start',
+                                  paths=paths, build_sources=files,
+                                  build_entries=[(i, i) for i in range(len(pkgs))])
+        size, = struct.unpack_from('<I', wire, 32)
+        arena = wire[-size:]
+        return wire, roots, rows, arena, arena.index(app_uses + prelude)
+
+    wire, roots, _, _, _ = chain_case(reg_leaf)
+    yield 'transitive-chain', wire, roots, 42
+
+    wire, roots, _, _, bstart = chain_case(b'')
+    yield 'transitive-missing-registration-refused', wire, roots, b'\0' + struct.pack('<II', 2, bstart)
+
+    wire, roots, _, _, bstart = chain_case(registration('wrong_dep', '../other'))
+    yield 'transitive-wrong-path-refused', wire, roots, b'\0' + struct.pack('<II', 2, bstart)
+
+    # Diamond graph: app -> left -> shared, app -> right -> shared.
+    # shared selects ProcessExit on alpha_bootstrap so double activation would conflict.
+    diamond_pkgs = [('app', 0), ('left', 0), ('right', 0), ('shared', 2), ('core', 1)]
+    diamond_roots = b'pkg/app\0pkg/left\0pkg/right\0pkg/shared\0pkg/core\0'
+    diamond_edges = [(0, 1, 'left'), (0, 2, 'right'), (1, 3, 'shared'), (2, 3, 'shared')]
+    diamond_units = [
+        (0, b'use {left}/left.omg; use {right}/right.omg; '
+            b'public machine entry_start()->u8 { let a: u8 = |left|::from_left(); let b: u8 = |right|::from_right(); '
+            b'transition a == 20 && b == 20 { true -> 42, _ -> 0 } }'),
+        (1, b'use {shared}/shared.omg; public machine from_left()->u8 { |shared|::base() }'),
+        (2, b'use {shared}/shared.omg; public machine from_right()->u8 { |shared|::base() }'),
+        (3, b'public machine base()->u8 { 20 }'),
+        (3, exit_provider_src),
+        (4, never_src),
+        (4, exit_trait_src),
+        (4, exit_prim_src),
+    ]
+    diamond_paths = ['main.omg', 'left.omg', 'right.omg', 'shared.omg',
+                     'process_exit.omg', 'types/never.omg',
+                     'process/process_exit.omg', 'process/process_exit_native.omg']
+    bundled_shared = (b'let spec: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "shared" }); '
+                      b'_ = Build::dependency(builder, spec);')
+    diamond_builds = [
+        (0, 'build.omg', app_build(left + right)),
+        (1, 'build.omg', pkg_build(b'left', bundled_shared)),
+        (2, 'build.omg', pkg_build(b'right', bundled_shared)),
+        (3, 'build.omg',
+         b'use process_exit.omg; use {omega}/language/core/process/process_exit.omg as core_exit; '
+         b'machine build(builder:@mutable BuildPlan){'
+         b'builder.product=BuildProduct::Package{name:"shared"};'
+         b'Build::select_provider::<|core_exit|::ProcessExit,|process_exit|::NativeProcessExit>(builder,alpha_bootstrap);}'),
+        (4, 'defaults/build.omg', default),
+    ]
+    wire, _, _, _ = encode(diamond_pkgs, diamond_edges, diamond_units, 0, b'entry_start',
+                           paths=diamond_paths, build_sources=diamond_builds,
+                           build_entries=[(i, i) for i in range(len(diamond_pkgs))])
+    yield 'transitive-diamond-single-activation', wire, diamond_roots, 42
+
+    # Transitive per-edge service ceilings: app -> mid -> leaf and app -> leaf (to name Audit).
+    # Both (app, mid) and (mid, leaf) must grant Audit for app -> mid::step() -> leaf::one().
+    t_ceil_edges = [(0, 1, 'mid'), (0, 2, 'leaf'), (1, 2, 'leaf')]
+    t_ceil_units = [
+        (0, b'use {mid}/mid.omg; use {leaf}/leaf.omg; '
+            b'public machine entry_start()->u8 reaches |leaf|::Audit { |mid|::step() }'),
+        (1, b'use {leaf}/leaf.omg; public machine step()->u8 reaches |leaf|::Audit { |leaf|::one() }'),
+        (2, b'public boundary trait Audit {} public machine one()->u8 reaches Audit { 42 }'),
+    ]
+    grant_mid = (b'let mid_src: Source = Source::Path { location: "../mid" }; '
+                 b'let mid_desc: DependencyDescription = |dependency|::from_source(mid_src); '
+                 b'let mid_allow: [BoundaryServiceReference; 1] = [Build::service::<|perms|::Audit>(builder)]; '
+                 b'_ = |dependency|::add(builder, mid_desc, @mid_allow[..]);')
+    grant_leaf = (b'let leaf_src: Source = Source::Path { location: "../leaf" }; '
+                  b'let leaf_desc: DependencyDescription = |dependency|::from_source(leaf_src); '
+                  b'let leaf_allow: [BoundaryServiceReference; 1] = [Build::service::<|perms|::Audit>(builder)]; '
+                  b'_ = |dependency|::add(builder, leaf_desc, @leaf_allow[..]);')
+    wire, roots, _, _, _ = chain_case(
+        grant_leaf, edges=t_ceil_edges, units=t_ceil_units,
+        app_uses=b'use {leaf}/leaf.omg as perms;', app_body=grant_mid + reg_leaf,
+        mid_uses=b'use {leaf}/leaf.omg as perms;',
+    )
+    yield 'transitive-service-ceilings-granted', wire, roots, 42
+
+    wire, roots, _, arena, _ = chain_case(
+        reg_leaf, edges=t_ceil_edges, units=t_ceil_units,
+        app_uses=b'use {leaf}/leaf.omg as perms;', app_body=grant_mid + reg_leaf,
+    )
+    yield 'transitive-service-ceiling-missing-inner', wire, roots, b'\0' + struct.pack('<II', 1, arena.index(b'|leaf|::one()'))
+
+    wire, roots, _, arena, _ = chain_case(
+        grant_leaf, edges=t_ceil_edges, units=t_ceil_units,
+        app_body=reg_mid + reg_leaf, mid_uses=b'use {leaf}/leaf.omg as perms;',
+    )
+    yield 'transitive-service-ceiling-missing-outer', wire, roots, b'\0' + struct.pack('<II', 1, arena.index(b'|mid|::step()'))
+
+    # Cycle controls: 2-cycle between dependencies, back-edge to root, and disconnected cycle.
+    wire, roots, _, _, bstart = chain_case(
+        reg_leaf, edges=[(0, 1, 'mid'), (1, 2, 'leaf'), (2, 1, 'mid')],
+        leaf_body=registration('back_dep', '../mid'),
+    )
+    yield 'transitive-cycle-refused', wire, roots, b'\0' + struct.pack('<II', 2, bstart)
+
+    wire, roots, _, _, bstart = chain_case(
+        registration('root_dep', '../app'), edges=[(0, 1, 'mid'), (1, 0, 'app')],
+        pkgs=[('app', 0), ('mid', 0), ('core', 1)], roots=b'pkg/app\0pkg/mid\0pkg/core\0',
+        units=chain_units[:2], paths=['main.omg', 'mid.omg'],
+        extra_builds=[
+            (0, 'build.omg', app_build(reg_mid)),
+            (1, 'build.omg', pkg_build(b'mid', registration('root_dep', '../app'))),
+            (2, 'defaults/build.omg', default),
+        ],
+    )
+    yield 'transitive-back-to-root-refused', wire, roots, b'\0' + struct.pack('<II', 2, bstart)
+
+    disc_pkgs = [('app', 0), ('mid', 0), ('cyc_a', 0), ('cyc_b', 0), ('core', 1)]
+    disc_roots = b'pkg/app\0pkg/mid\0pkg/cyc_a\0pkg/cyc_b\0pkg/core\0'
+    disc_edges = [(0, 1, 'mid'), (2, 3, 'cyc_b'), (3, 2, 'cyc_a')]
+    disc_units = [
+        (0, b'use {mid}/mid.omg; public machine entry_start()->u8 { |mid|::step() }'),
+        (1, b'public machine step()->u8 { 42 }'),
+        (2, b'public machine a()->u8 { 1 }'),
+        (3, b'public machine b()->u8 { 2 }'),
+    ]
+    disc_builds = [
+        (0, 'build.omg', app_build(reg_mid)),
+        (1, 'build.omg', pkg_build(b'mid')),
+        (2, 'build.omg', pkg_build(b'cyc_a', registration('to_b', '../cyc_b'))),
+        (3, 'build.omg', pkg_build(b'cyc_b', registration('to_a', '../cyc_a'))),
+        (4, 'defaults/build.omg', default),
+    ]
+    wire, _, _, _ = encode(disc_pkgs, disc_edges, disc_units, 0, b'entry_start',
+                           paths=['main.omg', 'mid.omg', 'a.omg', 'b.omg'],
+                           build_sources=disc_builds,
+                           build_entries=[(i, i) for i in range(len(disc_pkgs))])
+    size, = struct.unpack_from('<I', wire, 32)
+    yield 'transitive-disconnected-cycle-refused', wire, disc_roots, b'\0' + struct.pack('<II', 2, wire[-size:].index(prelude))
+
