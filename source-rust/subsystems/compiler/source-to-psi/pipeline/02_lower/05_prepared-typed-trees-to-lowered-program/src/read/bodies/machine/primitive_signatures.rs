@@ -218,6 +218,12 @@ impl<'t> Program<'t> {
                 language_core::sealed_intrinsics::PackedIntegerPrimitive::BitSelectF32x4
             ) && signature.parameters.len() == 3
                 && signature.parameters[1] == signature.parameters[2])
+            || (matches!(
+                primitive,
+                language_core::sealed_intrinsics::PackedIntegerPrimitive::WidenMulAddU8x8ToU16x8
+            ) && signature.parameters.len() == 3
+                && signature.parameters[0] == signature.parameters[1]
+                && signature.result.as_ref() == Some(&signature.parameters[2]))
             || signature
                 .parameters
                 .windows(2)
@@ -387,6 +393,12 @@ impl<'t> Program<'t> {
                     language_core::sealed_intrinsics::PackedIntegerPrimitive::BitSelectF32x4
                 ) && inputs == 3
                     && signature.parameters[1] == signature.parameters[2])
+                || (matches!(
+                    primitive,
+                    language_core::sealed_intrinsics::PackedIntegerPrimitive::WidenMulAddU8x8ToU16x8
+                ) && inputs == 3
+                    && signature.parameters[0] == signature.parameters[1]
+                    && signature.result.as_ref() == Some(&signature.parameters[2]))
                 || signature.parameters[..inputs]
                     .windows(2)
                     .all(|pair| pair[0] == pair[1]);

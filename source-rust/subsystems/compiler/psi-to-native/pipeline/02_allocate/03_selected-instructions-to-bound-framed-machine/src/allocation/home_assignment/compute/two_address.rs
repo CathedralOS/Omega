@@ -28,6 +28,7 @@ impl PreparedTwoAddressPreferences {
     }
 
     pub(crate) fn new(
+        architecture: target::Architecture,
         domain_count: usize,
         domain_of: &[u32],
         selected: Option<&SelectedFunction>,
@@ -69,54 +70,97 @@ impl PreparedTwoAddressPreferences {
 
         for block in &function.blocks {
             for instruction in &block.instructions {
-                match instruction.kind {
-                    SelectedInstructionKind::BitwiseNotI64
-                    | SelectedInstructionKind::SwapBytesU64
-                    | SelectedInstructionKind::SwapBytesU32
-                    | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
-                    | SelectedInstructionKind::ShiftRightU64Immediate { .. }
-                    | SelectedInstructionKind::ShiftRightI64Immediate { .. }
-                    | SelectedInstructionKind::RotateRightI64Immediate { .. }
-                    | SelectedInstructionKind::BitwiseAndI64Mask { .. }
-                    | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
-                    | SelectedInstructionKind::BitwiseOrI64Immediate { .. }
-                    | SelectedInstructionKind::BitwiseXorI64Immediate { .. } => {
-                        if let [src, dst] = instruction.operands.as_slice() {
-                            push_edge(src.virtual_register, dst.virtual_register, 1);
-                        }
-                    }
-                    SelectedInstructionKind::BitwiseAndI64
-                    | SelectedInstructionKind::BitwiseOrI64
-                    | SelectedInstructionKind::BitwiseXorI64
-                    | SelectedInstructionKind::ExactMultiplyI64 { .. }
-                    | SelectedInstructionKind::WrappingMultiplyI64 => {
-                        if let [lhs, rhs, dst] = instruction.operands.as_slice() {
-                            push_edge(lhs.virtual_register, dst.virtual_register, 1);
-                            if rhs.virtual_register != lhs.virtual_register {
-                                push_edge(rhs.virtual_register, dst.virtual_register, 1);
+                match architecture {
+                    target::Architecture::X86_64 => match instruction.kind {
+                        SelectedInstructionKind::BitwiseNotI64
+                        | SelectedInstructionKind::SwapBytesU64
+                        | SelectedInstructionKind::SwapBytesU32
+                        | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                        | SelectedInstructionKind::ShiftRightU64Immediate { .. }
+                        | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+                        | SelectedInstructionKind::RotateRightI64Immediate { .. }
+                        | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+                        | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
+                        | SelectedInstructionKind::BitwiseOrI64Immediate { .. }
+                        | SelectedInstructionKind::BitwiseXorI64Immediate { .. } => {
+                            if let [src, dst] = instruction.operands.as_slice() {
+                                push_edge(src.virtual_register, dst.virtual_register, 1);
                             }
                         }
-                    }
-                    SelectedInstructionKind::ExactSubtractI64 { .. }
-                    | SelectedInstructionKind::WrappingSubtractI64 => {
-                        if let [lhs, rhs, dst] = instruction.operands.as_slice() {
-                            push_edge(lhs.virtual_register, dst.virtual_register, 1);
-                            if rhs.virtual_register != lhs.virtual_register {
-                                push_edge(rhs.virtual_register, dst.virtual_register, -1);
+                        SelectedInstructionKind::BitwiseAndI64
+                        | SelectedInstructionKind::BitwiseOrI64
+                        | SelectedInstructionKind::BitwiseXorI64
+                        | SelectedInstructionKind::ExactMultiplyI64 { .. }
+                        | SelectedInstructionKind::WrappingMultiplyI64 => {
+                            if let [lhs, rhs, dst] = instruction.operands.as_slice() {
+                                push_edge(lhs.virtual_register, dst.virtual_register, 1);
+                                if rhs.virtual_register != lhs.virtual_register {
+                                    push_edge(rhs.virtual_register, dst.virtual_register, 1);
+                                }
                             }
                         }
-                    }
-                    SelectedInstructionKind::ScalarFloatBinaryReg { .. } => {
-                        if let [lhs, rhs, dst] = instruction.operands.as_slice() {
-                            push_edge(lhs.virtual_register, dst.virtual_register, 1);
-                            if rhs.virtual_register != lhs.virtual_register {
-                                // `dst == rhs` emits a 2-`movapd` scratch swap and
-                                // blocks `lhs` from matching `dst`.
-                                push_edge(rhs.virtual_register, dst.virtual_register, -2);
+                        SelectedInstructionKind::ExactSubtractI64 { .. }
+                        | SelectedInstructionKind::WrappingSubtractI64 => {
+                            if let [lhs, rhs, dst] = instruction.operands.as_slice() {
+                                push_edge(lhs.virtual_register, dst.virtual_register, 1);
+                                if rhs.virtual_register != lhs.virtual_register {
+                                    push_edge(rhs.virtual_register, dst.virtual_register, -1);
+                                }
                             }
                         }
-                    }
-                    _ => {}
+                        SelectedInstructionKind::ScalarFloatBinaryReg { .. } => {
+                            if let [lhs, rhs, dst] = instruction.operands.as_slice() {
+                                push_edge(lhs.virtual_register, dst.virtual_register, 1);
+                                if rhs.virtual_register != lhs.virtual_register {
+                                    // `dst == rhs` emits a 2-`movapd` scratch swap and
+                                    // blocks `lhs` from matching `dst`.
+                                    push_edge(rhs.virtual_register, dst.virtual_register, -2);
+                                }
+                            }
+                        }
+                        _ => {}
+                    },
+                    target::Architecture::Aarch64 => match instruction.kind {
+                        // AArch64 NEON destructive-accumulator forms (`mla.8h`, `mls.8h`,
+                        // `umlal.8h`, `mla.4s`, `fmla.4s`, `fmla.2d`): matching `dst == acc`
+                        // emits a single 4-byte instruction; aliasing `dst` with `a` or `b`
+                        // when `dst != acc` forces two `mov.16b` copies via `v31`.
+                        SelectedInstructionKind::PackedMulAddI16x8Reg
+                        | SelectedInstructionKind::PackedMulSubI16x8Reg
+                        | SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+                        | SelectedInstructionKind::PackedMulAddI32x4Reg
+                        | SelectedInstructionKind::PackedFmaF32x4Reg
+                        | SelectedInstructionKind::PackedFmaF64x2Reg => {
+                            if let [a, b, acc, dst] = instruction.operands.as_slice() {
+                                push_edge(acc.virtual_register, dst.virtual_register, 1);
+                                if a.virtual_register != acc.virtual_register {
+                                    push_edge(a.virtual_register, dst.virtual_register, -2);
+                                }
+                                if b.virtual_register != acc.virtual_register
+                                    && b.virtual_register != a.virtual_register
+                                {
+                                    push_edge(b.virtual_register, dst.virtual_register, -2);
+                                }
+                            }
+                        }
+                        // AArch64 NEON `bsl.16b` overwrites its mask operand in place.
+                        SelectedInstructionKind::PackedBitSelectF32x4Reg
+                        | SelectedInstructionKind::PackedBitSelectI16x8Reg => {
+                            if let [mask, a, b, dst] = instruction.operands.as_slice() {
+                                push_edge(mask.virtual_register, dst.virtual_register, 1);
+                                if a.virtual_register != mask.virtual_register {
+                                    push_edge(a.virtual_register, dst.virtual_register, -2);
+                                }
+                                if b.virtual_register != mask.virtual_register
+                                    && b.virtual_register != a.virtual_register
+                                {
+                                    push_edge(b.virtual_register, dst.virtual_register, -2);
+                                }
+                            }
+                        }
+                        _ => {}
+                    },
+                    target::Architecture::Wasm32 | target::Architecture::Wasm64 => {}
                 }
             }
         }

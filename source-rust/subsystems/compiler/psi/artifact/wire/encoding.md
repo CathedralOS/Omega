@@ -1304,7 +1304,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 153 | PackedFloatUnary | selector byte (0 SplatF32x8, 1 HsumF32x8, 2 SqrtF32x4, 3 SqrtF64x2, 4 ConvertI32x4ToF32x4, 5 ConvertF32x4ToI32x4Saturating, 6 NegF32x4, 7 ShuffleF32x4 + `u8` control mask), source structural argument |
 | 154 | FxState | `u8` operation (0 Save, 1 Restore) + structural argument |
 | 155 | IntegerBitOp | `u8` operation (0 TrailingZeros, 1 LeadingZeros, 2 SwapBytes) + operand value id |
-| 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16, 1 MulAddI16x8, 2 MulSubI16x8), a, b, and c structural arguments |
+| 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16, 1 MulAddI16x8, 2 MulSubI16x8, 3 WidenMulAddU8x8ToU16x8), a, b, and c structural arguments |
 
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),
@@ -1358,8 +1358,9 @@ or/xor over `i16x8` (76..77), bitwise 128-bit and/and-not/or/xor over `u16x8`
 (78..81), bitwise 128-bit and/and-not/or/xor over `i8x16` (82..85), bitwise
 128-bit and-not over `u8x16` (86), unsigned 8-byte rounding average over `u8x8`
 (87), zero-extending 8-byte addition to `i16x8` (88), zero-extending low 8-byte
-addition from `u8x16` to `i16x8` (89), or zero-extending high 8-byte addition
-from `u8x16` to `i16x8` (90).
+addition from `u8x16` to `i16x8` (89), zero-extending high 8-byte addition
+from `u8x16` to `i16x8` (90), or widening unsigned 8-byte multiply to `u16x8`
+(91).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte
@@ -1389,7 +1390,9 @@ byte from 0 through 15), 4-lane 32-bit immediate shuffle of `u32x4` (31,
 followed by an 8-bit control mask byte from 0 through 255), logical left shift
 of `i32x4` (32, followed by a count byte from 0 through 31), logical right shift
 of `i32x4` (33, followed by a count byte from 0 through 31), 4-dword sign-bit
-movemask to `[u32; 1]` (34), or 2-qword sign-bit movemask to `[u32; 1]` (35).
+movemask to `[u32; 1]` (34), 2-qword sign-bit movemask to `[u32; 1]` (35), or
+unsigned saturating rounding narrowing right shift of `u16x8` to `u8x8` (36,
+followed by a count byte from 0 through 8).
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces

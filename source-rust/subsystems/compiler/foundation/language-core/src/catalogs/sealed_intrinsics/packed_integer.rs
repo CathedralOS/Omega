@@ -171,10 +171,13 @@ pub enum PackedIntegerPrimitive {
     WidenAddU8x8ToI16x8,
     WidenAddLowU8x16ToI16x8,
     WidenAddHighU8x16ToI16x8,
+    WidenMulU8x8ToU16x8,
+    WidenMulAddU8x8ToU16x8,
+    RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 168] = [
+    pub const ALL: [Self; 171] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -343,6 +346,9 @@ impl PackedIntegerPrimitive {
         Self::WidenAddU8x8ToI16x8,
         Self::WidenAddLowU8x16ToI16x8,
         Self::WidenAddHighU8x16ToI16x8,
+        Self::WidenMulU8x8ToU16x8,
+        Self::WidenMulAddU8x8ToU16x8,
+        Self::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -520,6 +526,9 @@ impl PackedIntegerPrimitive {
             Self::WidenAddU8x8ToI16x8 => "vuaddl_u8x8",
             Self::WidenAddLowU8x16ToI16x8 => "vuaddl_low_u8x16",
             Self::WidenAddHighU8x16ToI16x8 => "vuaddl_high_u8x16",
+            Self::WidenMulU8x8ToU16x8 => "vumull_u8x8",
+            Self::WidenMulAddU8x8ToU16x8 => "vumlal_u8x8",
+            Self::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating => "vuqrshrn_u16x8",
         }
     }
 
@@ -647,14 +656,16 @@ impl PackedIntegerPrimitive {
             | Self::MaxF64x2
             | Self::WidenAddU8x8ToI16x8
             | Self::WidenAddLowU8x16ToI16x8
-            | Self::WidenAddHighU8x16ToI16x8 => 2,
+            | Self::WidenAddHighU8x16ToI16x8
+            | Self::WidenMulU8x8ToU16x8 => 2,
             Self::FmaF32x4
             | Self::FmaF32x8
             | Self::FmaF64x2
             | Self::TableLookup2U8x16
             | Self::BitSelectF32x4
             | Self::MulAddI16x8
-            | Self::MulSubI16x8 => 3,
+            | Self::MulSubI16x8
+            | Self::WidenMulAddU8x8ToU16x8 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating
@@ -698,6 +709,7 @@ impl PackedIntegerPrimitive {
             | Self::ConvertF32x4ToI32x4Saturating
             | Self::ShuffleU32x4
             | Self::ShuffleF32x4
+            | Self::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating
             | Self::NegF32x4 => 1,
         }
     }
@@ -720,7 +732,8 @@ impl PackedIntegerPrimitive {
             | Self::ShiftRightBytesU8x16
             | Self::AlignRightBytesU8x16
             | Self::ShuffleU32x4
-            | Self::ShuffleF32x4 => 1,
+            | Self::ShuffleF32x4
+            | Self::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating => 1,
             _ => 0,
         }
     }

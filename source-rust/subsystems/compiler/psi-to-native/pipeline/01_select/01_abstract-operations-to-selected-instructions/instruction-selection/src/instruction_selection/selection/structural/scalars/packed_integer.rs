@@ -631,6 +631,14 @@ pub(crate) fn emit(
                         .packed_concat_u8x8
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8 => (
+                    SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_abs_diff_i16x8_reg
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => (
                     SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
                     builder
@@ -643,7 +651,8 @@ pub(crate) fn emit(
             let (left_bytes, right_bytes) = match operation {
                 PackedIntegerBinaryOperation::ConcatU8x8
                 | PackedIntegerBinaryOperation::AvgU8x8
-                | PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 => (8, 8),
+                | PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8
+                | PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8 => (8, 8),
                 _ => (16, 16),
             };
             (
@@ -774,6 +783,19 @@ pub(crate) fn emit(
                         .constraints
                         .keys
                         .packed_shift_right_logical_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating {
+                    count,
+                } => (
+                    16,
+                    SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg {
+                        count: *count,
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_convert_f32x4_to_i32x4_saturating_reg
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerUnaryOperation::ShiftLeftI16x8 { count } => (
@@ -1283,6 +1305,15 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
                 ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8 => (
+                    SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_add_i16x8_reg
+                        .ok_or_else(invalid)?,
+                    vec![(a, 8), (b, 8), (c, 16)],
+                ),
             };
             (result, inputs, kind, key)
         }
@@ -1416,11 +1447,16 @@ pub(crate) fn emit(
                 }
             }
             LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
+                let role = match index {
+                    0 => terminal_semantics::PackedArrayRole::Input,
+                    1 => terminal_semantics::PackedArrayRole::RightInput,
+                    _ => terminal_semantics::PackedArrayRole::ThirdInput,
+                };
                 if terminal_semantics::packed_integer_ternary_array_type(
                     geometry.iter(),
                     selected.id,
                     *operation,
-                    terminal_semantics::PackedArrayRole::Input,
+                    role,
                 )
                 .is_none()
                 {
@@ -1563,11 +1599,16 @@ pub(crate) fn emit(
         let force_register_path = matches!(
             row.kind,
             LegalizedScalarInstructionKind::PackedIntegerBinary {
-                operation: PackedIntegerBinaryOperation::AvgU8x8,
+                operation: PackedIntegerBinaryOperation::AvgU8x8
+                    | PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8,
+                ..
+            } | LegalizedScalarInstructionKind::PackedIntegerUnary {
+                operation: PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. },
                 ..
             } | LegalizedScalarInstructionKind::PackedIntegerTernary {
                 operation: semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8
-                    | semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8,
+                    | semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8
+                    | semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8,
                 ..
             }
         );
@@ -1889,6 +1930,18 @@ fn packed_reg_equivalent(
         )),
         K::PackedMulAddI16x8Reg => Some((K::PackedMulAddI16x8Reg, keys.packed_mul_add_i16x8_reg?)),
         K::PackedMulSubI16x8Reg => Some((K::PackedMulSubI16x8Reg, keys.packed_mul_add_i16x8_reg?)),
+        K::PackedWidenMulU8x8ToU16x8Reg => Some((
+            K::PackedWidenMulU8x8ToU16x8Reg,
+            keys.packed_abs_diff_i16x8_reg?,
+        )),
+        K::PackedWidenMulAddU8x8ToU16x8Reg => Some((
+            K::PackedWidenMulAddU8x8ToU16x8Reg,
+            keys.packed_mul_add_i16x8_reg?,
+        )),
+        K::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count } => Some((
+            K::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count },
+            keys.packed_convert_f32x4_to_i32x4_saturating_reg?,
+        )),
         K::PackedMulHighI16x8 => Some((K::PackedMulHighI16x8Reg, keys.packed_mul_high_i16x8_reg?)),
         K::PackedMulHighRoundScaleI16x8 => Some((
             K::PackedMulHighRoundScaleI16x8Reg,
@@ -2169,6 +2222,7 @@ fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 => {
                     P::WidenAddHighU8x16ToI16x8
                 }
+                PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8 => P::WidenMulU8x8ToU16x8,
                 PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => {
                     P::NarrowPairI16x8ToU8x16Saturating
                 }
@@ -2229,6 +2283,9 @@ fn packed_instruction_primitive(
                 PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 { .. } => {
                     P::ShiftRightLogicalI32x4
                 }
+                PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating {
+                    ..
+                } => P::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating,
                 PackedIntegerUnaryOperation::ShiftLeftI16x8 { .. } => P::ShiftLeftI16x8,
                 PackedIntegerUnaryOperation::ShiftRightLogicalI16x8 { .. } => {
                     P::ShiftRightLogicalI16x8
@@ -2271,6 +2328,9 @@ fn packed_instruction_primitive(
                 }
                 semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8 => P::MulAddI16x8,
                 semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8 => P::MulSubI16x8,
+                semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8 => {
+                    P::WidenMulAddU8x8ToU16x8
+                }
             })
         }
         LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
@@ -2567,6 +2627,9 @@ fn packed_consumer_admits_vector(
                     16,
                     16,
                 ),
+                PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8 => {
+                    (SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg, 8, 8)
+                }
                 PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => (
                     SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
                     16,
@@ -2688,6 +2751,14 @@ fn packed_consumer_admits_vector(
                 PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count }
                 | PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 { count } => (
                     SelectedInstructionKind::PackedShiftRightLogicalU32x4 { count: *count },
+                    16,
+                ),
+                PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating {
+                    count,
+                } => (
+                    SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg {
+                        count: *count,
+                    },
                     16,
                 ),
                 PackedIntegerUnaryOperation::ShiftLeftI16x8 { count } => (
@@ -2875,21 +2946,27 @@ fn packed_consumer_admits_vector(
             if result.place == target {
                 return false;
             }
-            let sel_kind = match operation {
+            let (sel_kind, a_bytes, b_bytes, c_bytes) = match operation {
                 semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16 => {
-                    SelectedInstructionKind::PackedTableLookup2U8x16
+                    (SelectedInstructionKind::PackedTableLookup2U8x16, 16, 16, 16)
                 }
                 semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8 => {
-                    SelectedInstructionKind::PackedMulAddI16x8Reg
+                    (SelectedInstructionKind::PackedMulAddI16x8Reg, 16, 16, 16)
                 }
                 semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8 => {
-                    SelectedInstructionKind::PackedMulSubI16x8Reg
+                    (SelectedInstructionKind::PackedMulSubI16x8Reg, 16, 16, 16)
                 }
+                semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8 => (
+                    SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg,
+                    8,
+                    8,
+                    16,
+                ),
             };
             packed_reg_equivalent(sel_kind, keys).is_some()
-                && check_arg(a, 16)
-                && check_arg(b, 16)
-                && check_arg(c, 16)
+                && check_arg(a, a_bytes)
+                && check_arg(b, b_bytes)
+                && check_arg(c, c_bytes)
         }
         LegalizedScalarInstructionKind::PackedFloatTernary {
             result,

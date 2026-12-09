@@ -297,6 +297,9 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedConcatU8x8Reg
             | Kind::PackedWidenAddU8x8ToI16x8Reg
             | Kind::PackedWidenAddHighU8x16ToI16x8Reg
+            | Kind::PackedWidenMulU8x8ToU16x8Reg
+            | Kind::PackedWidenMulAddU8x8ToU16x8Reg
+            | Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | Kind::PackedShuffleGeneralI16x8Reg { .. }
             | Kind::PackedDeinterleave3U8x16MemToRegs
             | Kind::PackedInterleave3U8x16RegsToMem

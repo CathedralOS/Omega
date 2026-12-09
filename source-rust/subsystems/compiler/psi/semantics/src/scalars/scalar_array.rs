@@ -5,6 +5,7 @@ use terminal_psi::{StructuralTypeDeclaration, StructuralTypeShape};
 pub enum PackedArrayRole {
     Input,
     RightInput,
+    ThirdInput,
     Result,
 }
 
@@ -47,7 +48,7 @@ pub fn packed_integer_array_type<'types>(
             (IntegerSign::Unsigned, 8, 16)
         }
         (
-            ConcatU8x8 | WidenAddU8x8ToI16x8,
+            ConcatU8x8 | WidenAddU8x8ToI16x8 | WidenMulU8x8ToU16x8,
             PackedArrayRole::Input | PackedArrayRole::RightInput,
         )
         | (AvgU8x8, _) => (IntegerSign::Unsigned, 8, 8),
@@ -131,13 +132,13 @@ pub fn packed_integer_array_type<'types>(
         (ShuffleI16x8 { lanes }, _) if lanes.iter().all(|&index| index < 16) => {
             (IntegerSign::Signed, 16, 8)
         }
-        (BitAndU16x8 | BitAndNotU16x8 | BitOrU16x8 | BitXorU16x8, _) => {
-            (IntegerSign::Unsigned, 16, 8)
-        }
+        (BitAndU16x8 | BitAndNotU16x8 | BitOrU16x8 | BitXorU16x8, _)
+        | (WidenMulU8x8ToU16x8, PackedArrayRole::Result) => (IntegerSign::Unsigned, 16, 8),
         (BitAndI8x16 | BitAndNotI8x16 | BitOrI8x16 | BitXorI8x16, _) => {
             (IntegerSign::Signed, 8, 16)
         }
-        (ShuffleI16x8 { .. } | AlignRightBytesU8x16 { .. }, _) => return None,
+        (ShuffleI16x8 { .. } | AlignRightBytesU8x16 { .. }, _)
+        | (_, PackedArrayRole::ThirdInput) => return None,
     };
     packed_array_lane_type(types, root, sign, bits, lanes)
 }
@@ -146,12 +147,18 @@ pub fn packed_integer_ternary_array_type<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
     operation: semantic_vocabulary::PackedIntegerTernaryOperation,
-    _role: PackedArrayRole,
+    role: PackedArrayRole,
 ) -> Option<semantic_vocabulary::IntegerType> {
     use semantic_vocabulary::{IntegerSign, PackedIntegerTernaryOperation::*};
-    let (sign, bits, lanes) = match operation {
-        TableLookup2U8x16 => (IntegerSign::Unsigned, 8, 16),
-        MulAddI16x8 | MulSubI16x8 => (IntegerSign::Signed, 16, 8),
+    let (sign, bits, lanes) = match (operation, role) {
+        (TableLookup2U8x16, _) => (IntegerSign::Unsigned, 8, 16),
+        (MulAddI16x8 | MulSubI16x8, _) => (IntegerSign::Signed, 16, 8),
+        (WidenMulAddU8x8ToU16x8, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
+            (IntegerSign::Unsigned, 8, 8)
+        }
+        (WidenMulAddU8x8ToU16x8, PackedArrayRole::ThirdInput | PackedArrayRole::Result) => {
+            (IntegerSign::Unsigned, 16, 8)
+        }
     };
     packed_array_lane_type(types, root, sign, bits, lanes)
 }
@@ -193,7 +200,15 @@ pub fn packed_integer_unary_array_type<'types>(
             (IntegerSign::Unsigned, 8, 16)
         }
         (WidenU8x8ToI16x8, PackedArrayRole::Input)
-        | (NarrowI16x8ToU8x8Saturating, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 8),
+        | (
+            NarrowI16x8ToU8x8Saturating
+            | RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { count: 0..=8 },
+            PackedArrayRole::Result,
+        ) => (IntegerSign::Unsigned, 8, 8),
+        (
+            RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { count: 0..=8 },
+            PackedArrayRole::Input,
+        ) => (IntegerSign::Unsigned, 16, 8),
         (WidenU8x4ToI16x8 | WidenDupU8x4ToI16x8, PackedArrayRole::Input)
         | (NarrowI16x8ToU8x4Saturating, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 4),
         (
@@ -249,10 +264,11 @@ pub fn packed_integer_unary_array_type<'types>(
             | ShiftLeftBytesU8x16 { .. }
             | ShiftRightBytesU8x16 { .. }
             | ShiftLeftI32x4 { .. }
-            | ShiftRightLogicalI32x4 { .. },
+            | ShiftRightLogicalI32x4 { .. }
+            | RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. },
             _,
         )
-        | (_, PackedArrayRole::RightInput) => return None,
+        | (_, PackedArrayRole::RightInput | PackedArrayRole::ThirdInput) => return None,
     };
     packed_array_lane_type(types, root, sign, bits, lanes)
 }

@@ -76,10 +76,10 @@ pub(crate) fn validate_packed_integer(
                 return malformed("packed integer operand has no storage authority");
             };
         let input_type = super::super::validate_structural_path(module, root, &operand.path)?;
-        let role = if index == 1 {
-            terminal_semantics::PackedArrayRole::RightInput
-        } else {
-            terminal_semantics::PackedArrayRole::Input
+        let role = match index {
+            0 => terminal_semantics::PackedArrayRole::Input,
+            1 => terminal_semantics::PackedArrayRole::RightInput,
+            _ => terminal_semantics::PackedArrayRole::ThirdInput,
         };
         if operand.access != StructuralAccess::SharedBorrow
             || lane_type(input_type, role).is_none()

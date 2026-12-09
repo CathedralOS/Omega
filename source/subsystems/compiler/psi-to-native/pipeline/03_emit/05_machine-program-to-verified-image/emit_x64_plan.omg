@@ -2851,6 +2851,9 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             148 -> (|xops|::emit_sse2_rr(out, 239, 210) && |xops|::emit_sse2_rr(out, 104, 194) && |xops|::emit_sse2_rr(out, 104, 202) && |xops|::emit_sse2_rr(out, 253, 193)), // vuaddl_high_u8x16: zero-extend high 8B + paddw
             149 -> |xops|::emit_sse_ps_rr(out, 80, 192), // vmovmskps: movmskps eax, xmm0 (0F 50 C0)
             150 -> |xops|::emit_sse2_rr(out, 80, 192),   // vmovmskpd: movmskpd eax, xmm0 (66 0F 50 C0)
+            151 -> (|xops|::emit_sse2_rr(out, 239, 210) && |xops|::emit_sse2_rr(out, 96, 194) && |xops|::emit_sse2_rr(out, 96, 202) && |xops|::emit_sse2_rr(out, 213, 193)), // vumull_u8x8: zero-extend low 8B + pmullw
+            152 -> (|xops|::emit_sse2_rr(out, 239, 219) && |xops|::emit_sse2_rr(out, 96, 195) && |xops|::emit_sse2_rr(out, 96, 203) && |xops|::emit_sse2_rr(out, 213, 193) && |xops|::emit_sse2_rr(out, 253, 194)), // vumlal_u8x8: zero-extend low 8B + pmullw + paddw
+            153 -> match aux == 0 { true -> (|xops|::emit_sse2_rr(out, 117, 201) && |xops|::emit_sse2_sh_imm(out, 113, 241, 8u8) && |xops|::emit_sse2_rr(out, 221, 193) && |xops|::emit_sse2_rr(out, 249, 193) && |xops|::emit_sse2_rr(out, 103, 192)), false -> (aux <= 8 && |xops|::emit_sse2_rr(out, 117, 201) && |xops|::emit_sse2_sh_imm(out, 113, 209, 15u8) && match aux > 1 { true -> |xops|::emit_sse2_sh_imm(out, 113, 241, (aux - 1) as u8), false -> true } && |xops|::emit_sse2_rr(out, 221, 193) && |xops|::emit_sse2_sh_imm(out, 113, 208, aux as u8) && |xops|::emit_sse2_rr(out, 103, 192)) }, // vuqrshrn_u16x8: saturating rounding shift right narrow u16x8 -> u8x8
             _ -> false
         }
     }

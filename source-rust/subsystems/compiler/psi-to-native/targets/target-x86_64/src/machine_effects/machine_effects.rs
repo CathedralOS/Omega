@@ -642,7 +642,9 @@ fn encoded_effects(
         Semantic::PackedFmaF32x4Reg
         | Semantic::PackedFmaF64x2Reg
         | Semantic::PackedMulAddI32x4Reg => plain(vec![0, 1, 2], vec![3]),
-        Semantic::PackedMulAddI16x8Reg | Semantic::PackedMulSubI16x8Reg => {
+        Semantic::PackedMulAddI16x8Reg
+        | Semantic::PackedMulSubI16x8Reg
+        | Semantic::PackedWidenMulAddU8x8ToU16x8Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
             effects.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]);
             effects
@@ -650,7 +652,8 @@ fn encoded_effects(
         Semantic::PackedAbsDiffI16x8Reg
         | Semantic::PackedMulHighRoundScaleI16x8Reg
         | Semantic::PackedWidenAddU8x8ToI16x8Reg
-        | Semantic::PackedWidenAddHighU8x16ToI16x8Reg => {
+        | Semantic::PackedWidenAddHighU8x16ToI16x8Reg
+        | Semantic::PackedWidenMulU8x8ToU16x8Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]);
             effects
@@ -692,7 +695,8 @@ fn encoded_effects(
             e.implicit_unit_clobbers = units_of(&["xmm0", "xmm1"]);
             e
         }
-        Semantic::PackedConvertF32x4ToI32x4SaturatingReg => {
+        Semantic::PackedConvertF32x4ToI32x4SaturatingReg
+        | Semantic::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg => {
             let mut e = plain(vec![0], vec![1]);
             e.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]);
             e
@@ -972,7 +976,12 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedMulAddI16x8Reg | Semantic::PackedMulSubI16x8Reg => {
             crate::encoder_resolved(8, Some(12))
         }
+        Semantic::PackedWidenMulAddU8x8ToU16x8Reg => crate::encoder_resolved(16, Some(26)),
         Semantic::PackedWidenAddU8x8ToI16x8Reg => crate::encoder_resolved(12, Some(18)),
+        Semantic::PackedWidenMulU8x8ToU16x8Reg => crate::encoder_resolved(12, Some(22)),
+        Semantic::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg => {
+            crate::encoder_resolved(20, Some(32))
+        }
         Semantic::PackedWidenAddHighU8x16ToI16x8Reg => crate::encoder_resolved(20, Some(28)),
         Semantic::PackedAbsDiffI16x8Reg => crate::encoder_resolved(16, Some(18)),
         Semantic::PackedMulHighRoundScaleI16x8Reg => crate::encoder_resolved(22, Some(26)),

@@ -7,6 +7,9 @@ use selected_instructions::scratch::StampMap;
 /// - `PackedMulI16x8Reg(a, b) + PackedAddI16x8Reg(c, prod)` -> `PackedMulAddI16x8Reg(a, b, c)` (`mla.8h`)
 /// - `PackedMulI16x8Reg(a, b) + PackedSubI16x8Reg(c, prod)` -> `PackedMulSubI16x8Reg(a, b, c)` (`mls.8h`)
 /// - `2x PackedWidenU8x8ToI16x8Reg + PackedAddI16x8Reg` -> `PackedWidenAddU8x8ToI16x8Reg` (`uaddl.8h`)
+/// - `2x PackedWidenU8x8ToI16x8Reg + PackedMulI16x8Reg` -> `PackedWidenMulU8x8ToU16x8Reg` (`umull.8h`)
+/// - `PackedWidenMulU8x8ToU16x8Reg(a, b) + PackedAddI16x8Reg(c, prod)` -> `PackedWidenMulAddU8x8ToU16x8Reg(a, b, c)` (`umlal.8h`)
+/// - `2x PackedWidenU8x8ToI16x8Reg + PackedMulAddI16x8Reg` -> `PackedWidenMulAddU8x8ToU16x8Reg` (`umlal.8h`)
 /// - `2x PackedRoundingShiftRightArithmeticI32x4Reg { count } + PackedPackI32x4PairToI16x8SaturatingReg`
 ///   -> `PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count }` (`sqrshrn.4h` + `sqrshrn2.8h`)
 /// - `2x PackedShiftRightArithmeticI16x8Reg { count } + PackedNarrowPairI16x8ToU8x16SaturatingReg`
@@ -55,6 +58,8 @@ pub(super) fn fuse_neon_reg_ops(
     let mut mul_defs: StampMap<(usize, VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
     let mut mul16_defs: Vec<Option<(usize, VirtualRegisterId, VirtualRegisterId)>> =
         vec![None; max_vreg];
+    let mut umull_defs: Vec<Option<(usize, VirtualRegisterId, VirtualRegisterId)>> =
+        vec![None; max_vreg];
     let mut widen_u8x8_defs: Vec<Option<(usize, VirtualRegisterId)>> = vec![None; max_vreg];
     let mut srshr_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
     let mut sshr16_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
@@ -62,6 +67,7 @@ pub(super) fn fuse_neon_reg_ops(
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
         mul_defs.clear();
         mul16_defs.fill(None);
+        umull_defs.fill(None);
         widen_u8x8_defs.fill(None);
         srshr_defs.clear();
         sshr16_defs.clear();
@@ -85,7 +91,31 @@ pub(super) fn fuse_neon_reg_ops(
                     let a = inst.operands[0].virtual_register;
                     let b = inst.operands[1].virtual_register;
                     let dst = inst.operands[2].virtual_register;
-                    if inst.provenance.edges.is_empty()
+                    if a != b
+                        && let (Some(key), Some(row)) = (uaddl_key, uaddl_row)
+                        && let (Some((l_idx, l_src)), Some((r_idx, r_src))) = (
+                            widen_u8x8_defs.get(a.0 as usize).copied().flatten(),
+                            widen_u8x8_defs.get(b.0 as usize).copied().flatten(),
+                        )
+                    {
+                        inst.kind = SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg;
+                        inst.constraint = key;
+                        inst.operands = make_operands(row, &[l_src, r_src, dst]);
+                        inst.implicit_uses = row.implicit_uses.clone();
+                        inst.implicit_defs = row.implicit_defs.clone();
+                        inst.clobbers = row.clobbers.clone();
+                        fused_transfers.push((b_idx, l_idx, i_idx));
+                        fused_transfers.push((b_idx, r_idx, i_idx));
+                        if inst.provenance.edges.is_empty()
+                            && !multi_def_vregs.contains(&dst)
+                            && !multi_def_vregs.contains(&l_src)
+                            && !multi_def_vregs.contains(&r_src)
+                            && use_counts.get(dst.0).copied() == Some(1)
+                            && let Some(slot) = umull_defs.get_mut(dst.0 as usize)
+                        {
+                            *slot = Some((i_idx, l_src, r_src));
+                        }
+                    } else if inst.provenance.edges.is_empty()
                         && !multi_def_vregs.contains(&dst)
                         && !multi_def_vregs.contains(&a)
                         && !multi_def_vregs.contains(&b)
@@ -93,6 +123,44 @@ pub(super) fn fuse_neon_reg_ops(
                         && let Some(slot) = mul16_defs.get_mut(dst.0 as usize)
                     {
                         *slot = Some((i_idx, a, b));
+                    }
+                }
+                SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
+                    if inst.operands.len() == 3 =>
+                {
+                    let a = inst.operands[0].virtual_register;
+                    let b = inst.operands[1].virtual_register;
+                    let dst = inst.operands[2].virtual_register;
+                    if inst.provenance.edges.is_empty()
+                        && !multi_def_vregs.contains(&dst)
+                        && !multi_def_vregs.contains(&a)
+                        && !multi_def_vregs.contains(&b)
+                        && use_counts.get(dst.0).copied() == Some(1)
+                        && let Some(slot) = umull_defs.get_mut(dst.0 as usize)
+                    {
+                        *slot = Some((i_idx, a, b));
+                    }
+                }
+                SelectedInstructionKind::PackedMulAddI16x8Reg if inst.operands.len() == 4 => {
+                    let a = inst.operands[0].virtual_register;
+                    let b = inst.operands[1].virtual_register;
+                    let c = inst.operands[2].virtual_register;
+                    let dst = inst.operands[3].virtual_register;
+                    if a != b
+                        && let (Some(key), Some(row)) = (mla16_key, mla16_row)
+                        && let (Some((l_idx, l_src)), Some((r_idx, r_src))) = (
+                            widen_u8x8_defs.get(a.0 as usize).copied().flatten(),
+                            widen_u8x8_defs.get(b.0 as usize).copied().flatten(),
+                        )
+                    {
+                        inst.kind = SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg;
+                        inst.constraint = key;
+                        inst.operands = make_operands(row, &[l_src, r_src, c, dst]);
+                        inst.implicit_uses = row.implicit_uses.clone();
+                        inst.implicit_defs = row.implicit_defs.clone();
+                        inst.clobbers = row.clobbers.clone();
+                        fused_transfers.push((b_idx, l_idx, i_idx));
+                        fused_transfers.push((b_idx, r_idx, i_idx));
                     }
                 }
                 SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg if inst.operands.len() == 2 => {
@@ -176,25 +244,46 @@ pub(super) fn fuse_neon_reg_ops(
                         fused_transfers.push((b_idx, l_idx, i_idx));
                         fused_transfers.push((b_idx, r_idx, i_idx));
                     } else if let (Some(key), Some(row)) = (mla16_key, mla16_row) {
-                        let matched = if let Some((mul_idx, a, b)) =
-                            mul16_defs.get(rhs.0 as usize).copied().flatten()
+                        let matched_umull = if let Some((mul_idx, a, b)) =
+                            umull_defs.get(rhs.0 as usize).copied().flatten()
                         {
                             Some((mul_idx, a, b, lhs))
                         } else if let Some((mul_idx, a, b)) =
-                            mul16_defs.get(lhs.0 as usize).copied().flatten()
+                            umull_defs.get(lhs.0 as usize).copied().flatten()
                         {
                             Some((mul_idx, a, b, rhs))
                         } else {
                             None
                         };
-                        if let Some((mul_idx, a, b, c)) = matched {
-                            inst.kind = SelectedInstructionKind::PackedMulAddI16x8Reg;
+                        if let Some((mul_idx, a, b, c)) = matched_umull {
+                            inst.kind = SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg;
                             inst.constraint = key;
                             inst.operands = make_operands(row, &[a, b, c, dst]);
                             inst.implicit_uses = row.implicit_uses.clone();
                             inst.implicit_defs = row.implicit_defs.clone();
                             inst.clobbers = row.clobbers.clone();
                             fused_transfers.push((b_idx, mul_idx, i_idx));
+                        } else {
+                            let matched = if let Some((mul_idx, a, b)) =
+                                mul16_defs.get(rhs.0 as usize).copied().flatten()
+                            {
+                                Some((mul_idx, a, b, lhs))
+                            } else if let Some((mul_idx, a, b)) =
+                                mul16_defs.get(lhs.0 as usize).copied().flatten()
+                            {
+                                Some((mul_idx, a, b, rhs))
+                            } else {
+                                None
+                            };
+                            if let Some((mul_idx, a, b, c)) = matched {
+                                inst.kind = SelectedInstructionKind::PackedMulAddI16x8Reg;
+                                inst.constraint = key;
+                                inst.operands = make_operands(row, &[a, b, c, dst]);
+                                inst.implicit_uses = row.implicit_uses.clone();
+                                inst.implicit_defs = row.implicit_defs.clone();
+                                inst.clobbers = row.clobbers.clone();
+                                fused_transfers.push((b_idx, mul_idx, i_idx));
+                            }
                         }
                     }
                 }

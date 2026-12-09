@@ -1955,6 +1955,51 @@ fn packed_i16x8_mul_add_sub_and_widen_add_encode_and_validate() {
             &["xmm0", "xmm1", "xmm1"],
         ),
         (
+            Kind::PackedWidenMulU8x8ToU16x8Reg,
+            Family::PackedWidenMulU8x8ToU16x8Reg,
+            &["xmm4", "xmm5", "xmm6"],
+        ),
+        (
+            Kind::PackedWidenMulU8x8ToU16x8Reg,
+            Family::PackedWidenMulU8x8ToU16x8Reg,
+            &["xmm0", "xmm1", "xmm1"],
+        ),
+        (
+            Kind::PackedWidenMulU8x8ToU16x8Reg,
+            Family::PackedWidenMulU8x8ToU16x8Reg,
+            &["xmm4", "xmm4", "xmm4"],
+        ),
+        (
+            Kind::PackedWidenMulAddU8x8ToU16x8Reg,
+            Family::PackedWidenMulAddU8x8ToU16x8Reg,
+            &["xmm4", "xmm5", "xmm6", "xmm7"],
+        ),
+        (
+            Kind::PackedWidenMulAddU8x8ToU16x8Reg,
+            Family::PackedWidenMulAddU8x8ToU16x8Reg,
+            &["xmm0", "xmm1", "xmm2", "xmm2"],
+        ),
+        (
+            Kind::PackedWidenMulAddU8x8ToU16x8Reg,
+            Family::PackedWidenMulAddU8x8ToU16x8Reg,
+            &["xmm0", "xmm0", "xmm1", "xmm1"],
+        ),
+        (
+            Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count: 0 },
+            Family::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg,
+            &["xmm4", "xmm5"],
+        ),
+        (
+            Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count: 1 },
+            Family::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg,
+            &["xmm0", "xmm0"],
+        ),
+        (
+            Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count: 6 },
+            Family::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg,
+            &["xmm4", "xmm5"],
+        ),
+        (
             Kind::PackedWidenAddU8x8ToI16x8,
             Family::PackedWidenAddU8x8ToI16x8,
             &["r12", "r13", "rdi"],

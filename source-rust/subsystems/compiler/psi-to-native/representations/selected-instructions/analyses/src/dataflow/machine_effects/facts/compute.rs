@@ -1166,6 +1166,15 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg => {
             MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8Reg
         }
+        SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg => {
+            MachineSemanticKind::PackedWidenMulU8x8ToU16x8Reg
+        }
+        SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg => {
+            MachineSemanticKind::PackedWidenMulAddU8x8ToU16x8Reg
+        }
+        SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg {
+            ..
+        } => MachineSemanticKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg,
         SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. } => {
             MachineSemanticKind::PackedShuffleGeneralI16x8Reg
         }

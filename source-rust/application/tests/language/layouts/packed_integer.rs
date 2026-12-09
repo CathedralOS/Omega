@@ -6805,3 +6805,307 @@ public machine main() {
         "out-of-range u8x16::ext::<16> must be refused at compile time:\n{report}"
     );
 }
+
+#[test]
+fn packed_ubfx_umull_umlal_uqrshrn_and_mla_coalescing_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u16x8.omg as u16x8;
+use {system}/simd/u8x8.omg as u8x8;
+
+machine cabac_ubfx(rng: u64) -> u64 {
+    let q: u64 = (rng >> 6u64) & 3u64;
+    let b: u64 = (rng >> 8u64) & 255u64;
+    q + b
+}
+
+machine chroma_mla_loop(
+    src: @[u8], src_stride: u64, dst: @mutable [u8], dst_stride: u64,
+    rem: u64, s1: u64, d_off: u64,
+    top_h: |simd|::Lanes<i16, 8>,
+    w_ix: |simd|::Lanes<i16, 8>, w_fx: |simd|::Lanes<i16, 8>,
+    w_iy: |simd|::Lanes<i16, 8>, w_fy: |simd|::Lanes<i16, 8>, c32: |simd|::Lanes<i16, 8>,
+    lim_s: u64, lim_d: u64
+)
+requires src_stride <= 16384u64 && dst_stride <= 16384u64
+    && src.length >= 9u64 && src.length <= 268435456u64 && lim_s == src.length - 9u64
+    && dst.length >= 8u64 && dst.length <= 268435456u64 && lim_d == dst.length - 8u64
+terminates by rem {
+    transition rem > 0u64 && s1 <= lim_s && d_off <= lim_d {
+        true -> {
+            let vc: @[u8; 8] = @src[s1..(s1 + 8u64)] as @[u8; 8];
+            let c: |simd|::Lanes<i16, 8> = |i16x8|::widen_u8x8(vc);
+            let vd: @[u8; 8] = @src[(s1 + 1u64)..(s1 + 9u64)] as @[u8; 8];
+            let d: |simd|::Lanes<i16, 8> = |i16x8|::widen_u8x8(vd);
+            let pc: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_mul(@c, @w_ix);
+            let bot_h: |simd|::Lanes<i16, 8> = |i16x8|::mul_add(@pc, @d, @w_fx);
+            let pt: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_mul(@top_h, @w_iy);
+            let sum: |simd|::Lanes<i16, 8> = |i16x8|::mul_add(@pt, @bot_h, @w_fy);
+            let biased: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@sum, @c32);
+            let sh: |simd|::Lanes<i16, 8> = |i16x8|::shift_right_arithmetic::<6>(@biased);
+            let dv: @mutable [u8; 8] = @mutable dst[d_off..(d_off + 8u64)] as @mutable [u8; 8];
+            $dv = |i16x8|::saturating_narrow_u8x8(@sh);
+            chroma_mla_loop(src, src_stride, dst, dst_stride, rem - 1u64, s1 + src_stride, d_off + dst_stride,
+                bot_h, w_ix, w_fx, w_iy, w_fy, c32, lim_s, lim_d)
+        },
+        false -> {}
+    }
+}
+
+machine chroma_umlal_loop(
+    src: @[u8], src_stride: u64, dst: @mutable [u8], dst_stride: u64,
+    rem: u64, s0: u64, s1: u64, d_off: u64,
+    w00: |simd|::Lanes<u8, 8>, w01: |simd|::Lanes<u8, 8>,
+    w10: |simd|::Lanes<u8, 8>, w11: |simd|::Lanes<u8, 8>,
+    lim_s: u64, lim_d: u64
+)
+requires src_stride <= 16384u64 && dst_stride <= 16384u64
+    && src.length >= 9u64 && src.length <= 268435456u64 && lim_s == src.length - 9u64
+    && dst.length >= 8u64 && dst.length <= 268435456u64 && lim_d == dst.length - 8u64
+terminates by rem {
+    transition rem > 0u64 && s0 <= lim_s && s1 <= lim_s && d_off <= lim_d {
+        true -> {
+            let r00: @[u8; 8] = @src[s0..(s0 + 8u64)] as @[u8; 8];
+            let r01: @[u8; 8] = @src[(s0 + 1u64)..(s0 + 9u64)] as @[u8; 8];
+            let r10: @[u8; 8] = @src[s1..(s1 + 8u64)] as @[u8; 8];
+            let r11: @[u8; 8] = @src[(s1 + 1u64)..(s1 + 9u64)] as @[u8; 8];
+            let a0: |simd|::Lanes<u16, 8> = |u16x8|::widen_mul_u8x8(r00, @w00.values);
+            let a1: |simd|::Lanes<u16, 8> = |u16x8|::widen_mul_add_u8x8(@a0, r01, @w01.values);
+            let a2: |simd|::Lanes<u16, 8> = |u16x8|::widen_mul_add_u8x8(@a1, r10, @w10.values);
+            let a3: |simd|::Lanes<u16, 8> = |u16x8|::widen_mul_add_u8x8(@a2, r11, @w11.values);
+            let dv: @mutable [u8; 8] = @mutable dst[d_off..(d_off + 8u64)] as @mutable [u8; 8];
+            $dv = |u16x8|::shift_right_round_narrow_u8x8::<6>(@a3);
+            chroma_umlal_loop(src, src_stride, dst, dst_stride, rem - 1u64, s1, s1 + src_stride, d_off + dst_stride,
+                w00, w01, w10, w11, lim_s, lim_d)
+        },
+        false -> {}
+    }
+}
+
+public machine main() crashes? Trap {
+    mutable src: [u8; 32] = [
+        10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8, 80u8, 90u8, 100u8,
+        15u8, 25u8, 35u8, 45u8, 55u8, 65u8, 75u8, 85u8, 95u8, 105u8,
+        20u8, 30u8, 40u8, 50u8, 60u8, 70u8, 80u8, 90u8, 100u8, 255u8,
+        250u8, 240u8
+    ];
+    mutable dst1: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable dst2: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+
+    // 1. Chroma MC: mla.8h path vs umull.8h + 3x umlal.8h + uqrshrn.8b #6 path.
+    let w_ix: |simd|::Lanes<i16, 8> = |i16x8|::splat(5i16);
+    let w_fx: |simd|::Lanes<i16, 8> = |i16x8|::splat(3i16);
+    let w_iy: |simd|::Lanes<i16, 8> = |i16x8|::splat(6i16);
+    let w_fy: |simd|::Lanes<i16, 8> = |i16x8|::splat(2i16);
+    let c32: |simd|::Lanes<i16, 8> = |i16x8|::splat(32i16);
+    let r0: @[u8; 8] = @src[0u64..8u64] as @[u8; 8];
+    let r1: @[u8; 8] = @src[1u64..9u64] as @[u8; 8];
+    let top_h: |simd|::Lanes<i16, 8> = |i16x8|::mul_add(
+        @|i16x8|::wrapping_mul(@|i16x8|::widen_u8x8(r0), @w_ix),
+        @|i16x8|::widen_u8x8(r1),
+        @w_fx
+    );
+    chroma_mla_loop(@src[..], 10u64, @mutable dst1[..], 8u64, 2u64, 10u64, 0u64,
+        top_h, w_ix, w_fx, w_iy, w_fy, c32, 23u64, 8u64);
+
+    let w00: |simd|::Lanes<u8, 8> = |u8x8|::splat(30u8);
+    let w01: |simd|::Lanes<u8, 8> = |u8x8|::splat(18u8);
+    let w10: |simd|::Lanes<u8, 8> = |u8x8|::splat(10u8);
+    let w11: |simd|::Lanes<u8, 8> = |u8x8|::splat(6u8);
+    chroma_umlal_loop(@src[..], 10u64, @mutable dst2[..], 8u64, 2u64, 0u64, 10u64, 0u64,
+        w00, w01, w10, w11, 23u64, 8u64);
+
+    // 2. u8x8::from_slice / store_slice, u16x8::widen_mul_u8x8_lanes / widen_mul_add_u8x8_lanes,
+    //    saturating_narrow_u8x8, and shift_right_round_narrow_u8x8 saturation/rounding edges.
+    let v_lo: |simd|::Lanes<u8, 8> = |u8x8|::from_slice(@src[..], 22u64);
+    let v_hi: |simd|::Lanes<u8, 8> = |u8x8|::splat(255u8);
+    let v_w6: |simd|::Lanes<u8, 8> = |u8x8|::splat(6u8);
+    let prod_lanes: |simd|::Lanes<u16, 8> = |u16x8|::widen_mul_u8x8_lanes(@v_lo, @v_hi);
+    let acc_lanes: |simd|::Lanes<u16, 8> = |u16x8|::widen_mul_add_u8x8_lanes(@prod_lanes, @v_lo, @v_w6);
+    let sat0: [u8; 8] = |u16x8|::saturating_narrow_u8x8(@prod_lanes);
+    let sat8: [u8; 8] = |u16x8|::shift_right_round_narrow_u8x8::<8>(@prod_lanes);
+    mutable scratch_out: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    |u8x8|::store_slice(@mutable scratch_out[..], 0u64, @|u8x8|::load(@sat8));
+
+    // 3. Runtime ubfx check (fed from dst2 so it is not constant-folded).
+    let rng: u64 = ((dst2[0] as u64) << 8u64) | ((dst2[1] as u64) << 6u64) | 19u64;
+    let u: u64 = cabac_ubfx(rng);
+    let expected_u: u64 = ((dst2[1] as u64) & 3u64) + (((dst2[0] as u64) | ((dst2[1] as u64) >> 2u64)) & 255u64);
+
+    // Check lane values:
+    // v_lo[0] = src[22] = 40; prod_lanes[0] = 40 * 255 = 10200; acc_lanes[0] = 10200 + 40*6 = 10440.
+    // v_lo[7] = src[29] = 255; prod_lanes[7] = 65025; sat0[7] = 255; sat8[7] = min((65025 + 128) >> 8, 255) = 254.
+    // prod_lanes[0] = 10200 -> sat0[0] = 255; sat8[0] = (10200 + 128) >> 8 = 40.
+    let ok: bool =
+        u == expected_u
+        && prod_lanes.values[0] == 10200u16
+        && acc_lanes.values[0] == 10440u16
+        && prod_lanes.values[7] == 65025u16
+        && sat0[0] == 255u8 && sat0[7] == 255u8
+        && scratch_out[0] == 40u8 && scratch_out[7] == 254u8
+        && dst1[0] == dst2[0] && dst1[1] == dst2[1] && dst1[2] == dst2[2] && dst1[3] == dst2[3]
+        && dst1[4] == dst2[4] && dst1[5] == dst2[5] && dst1[6] == dst2[6] && dst1[7] == dst2[7]
+        && dst1[8] == dst2[8] && dst1[9] == dst2[9] && dst1[10] == dst2[10] && dst1[11] == dst2[11]
+        && dst1[12] == dst2[12] && dst1[13] == dst2[13] && dst1[14] == dst2[14] && dst1[15] == dst2[15];
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    let scratch = selected_project_source(
+        source,
+        &[
+            "SelectedAcyclicCallInlining",
+            "SelectedPackedVectorPromotion",
+        ],
+    );
+    let build = scratch.path().join("build.omg");
+    let base = fs::read_to_string(&build).unwrap();
+    for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
+        let build_source = base
+            .lines()
+            .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&build, build_source).unwrap();
+        let out_dir = scratch.path().join(format!("out-{target}"));
+        let (output, report) = observations::run(
+            &scratch,
+            &[
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir.to_str().unwrap(),
+            ],
+            &["build.omg"],
+        );
+        assert!(output.status.success(), "{target} build failed: {report}");
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos_arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 run failed: {run:?}"
+        );
+        let disasm = std::process::Command::new("otool")
+            .args(["-tV"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        let mut saw_ubfx = false;
+        let mut saw_umlal_loop = false;
+        let mut saw_mla_loop = false;
+        for section in text.split("\n_omega_terminal_machine_").skip(1) {
+            if section.contains("ubfx\tx") && section.contains("#6, #2") {
+                saw_ubfx = true;
+                assert!(
+                    section.contains("#8, #8"),
+                    "expected second ubfx #8, #8 in cabac_ubfx:\n{section}"
+                );
+                assert!(
+                    !section.contains("lsr\t") && !section.contains("and\t"),
+                    "expected cabac_ubfx to fold shifts+masks into ubfx:\n{section}"
+                );
+            }
+            if section.contains("umull.8h") && section.contains("umlal.8h") {
+                saw_umlal_loop = true;
+                let umlal_count = section.matches("umlal.8h").count();
+                assert_eq!(
+                    umlal_count, 3,
+                    "expected 3 umlal.8h in chroma_umlal_loop, got {umlal_count}:\n{section}"
+                );
+                assert!(
+                    section.contains("uqrshrn.8b"),
+                    "expected uqrshrn.8b in chroma_umlal_loop:\n{section}"
+                );
+                assert!(
+                    !section.contains("mov.16b"),
+                    "expected zero mov.16b in chroma_umlal_loop:\n{section}"
+                );
+                assert!(
+                    !section.contains("str\td8") && !section.contains("str\tq"),
+                    "expected zero vector spills in chroma_umlal_loop:\n{section}"
+                );
+            }
+            if section.contains("sqshrun.8b") && section.contains("mla.8h") {
+                saw_mla_loop = true;
+                let mov_count = section.matches("mov.16b").count();
+                assert!(
+                    mov_count <= 1,
+                    "expected at most 1 mov.16b (top_h=bot_h loop carry) in chroma_mla_loop, got {mov_count}:\n{section}"
+                );
+                assert!(
+                    !section.contains("str\td8") && !section.contains("str\tq"),
+                    "expected zero vector spills in chroma_mla_loop:\n{section}"
+                );
+            }
+        }
+        assert!(
+            saw_ubfx,
+            "expected cabac_ubfx with ubfx #6, #2 in macos_arm64 disassembly:\n{text}"
+        );
+        assert!(
+            saw_umlal_loop,
+            "expected chroma_umlal_loop with umull.8h + 3x umlal.8h + uqrshrn.8b in macos_arm64 disassembly:\n{text}"
+        );
+        assert!(
+            saw_mla_loop,
+            "expected chroma_mla_loop with coalesced mla.8h in macos_arm64 disassembly:\n{text}"
+        );
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let bin = scratch.path().join("out-linux_x86_64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "linux_x86_64 run failed: {run:?}"
+        );
+        let disasm = std::process::Command::new("objdump")
+            .args(["-d", "-M", "intel"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        assert!(
+            text.contains("pmullw") && text.contains("packuswb"),
+            "expected baseline SSE2 pmullw + packuswb in linux_x86_64 disassembly:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn packed_u16x8_shift_right_round_narrow_rejects_out_of_range_count() {
+    for bad_count in ["0u64", "9u64"] {
+        let source = format!(
+            r#"
+use {{system}}/simd/simd.omg as simd;
+use {{system}}/simd/u16x8.omg as u16x8;
+
+public machine main() {{
+    let a: |simd|::Lanes<u16, 8> = |u16x8|::splat(100u16);
+    let _bad: [u8; 8] = |u16x8|::shift_right_round_narrow_u8x8::<{bad_count}>(@a);
+}}
+"#
+        );
+        let scratch = project_source(&source);
+        let (output, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
+        assert!(
+            !output.status.success(),
+            "out-of-range u16x8::shift_right_round_narrow_u8x8::<{bad_count}> must be refused:\n{report}"
+        );
+    }
+}

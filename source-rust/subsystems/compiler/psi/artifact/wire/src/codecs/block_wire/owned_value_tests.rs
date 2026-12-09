@@ -258,6 +258,11 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         binary(WidenAddU8x8ToI16x8),
         binary(WidenAddLowU8x16ToI16x8),
         binary(WidenAddHighU8x16ToI16x8),
+        binary(WidenMulU8x8ToU16x8),
+        OperationKind::PackedIntegerUnary {
+            operation: semantic_vocabulary::PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { count: 6 },
+            source: operand.clone(),
+        },
         OperationKind::PackedIntegerTernary {
             operation: semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16,
             a: operand.clone(),
@@ -272,6 +277,12 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         },
         OperationKind::PackedIntegerTernary {
             operation: semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8,
+            a: operand.clone(),
+            b: operand.clone(),
+            c: operand.clone(),
+        },
+        OperationKind::PackedIntegerTernary {
+            operation: semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8,
             a: operand.clone(),
             b: operand.clone(),
             c: operand.clone(),

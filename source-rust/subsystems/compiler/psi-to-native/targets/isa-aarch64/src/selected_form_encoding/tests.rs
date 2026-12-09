@@ -4120,3 +4120,106 @@ fn logical_immediates_and_extract_bits_encode_validate_and_reject_invalid() {
         assert!(encode_aarch64_selected_form(p, kind, key(fam), &ops).is_err());
     }
 }
+
+#[test]
+fn packed_u8x8_umull_umlal_and_uqrshrn_encode_exact_neon_words() {
+    let p = phys();
+
+    // umull.8h v0, v1, v2 -> 0x2e22_c020
+    let ops_umull = vs(p, &["q1", "q2", "q0"]);
+    let enc_umull = encode_aarch64_selected_form(
+        p,
+        Kind::PackedWidenMulU8x8ToU16x8Reg,
+        key(Fam::PackedWidenMulU8x8ToU16x8Reg),
+        &ops_umull,
+    )
+    .unwrap();
+    assert_eq!(enc_umull.bytes(), &0x2e22_c020_u32.to_le_bytes());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::PackedWidenMulU8x8ToU16x8Reg,
+            key(Fam::PackedWidenMulU8x8ToU16x8Reg),
+            &ops_umull,
+            enc_umull.bytes(),
+        )
+        .unwrap(),
+        enc_umull
+    );
+
+    // umlal.8h v0, v1, v2 (d == c: single 4-byte instruction 0x2e22_8020)
+    let ops_umlal_tied = vs(p, &["q1", "q2", "q0", "q0"]);
+    let enc_umlal_tied = encode_aarch64_selected_form(
+        p,
+        Kind::PackedWidenMulAddU8x8ToU16x8Reg,
+        key(Fam::PackedWidenMulAddU8x8ToU16x8Reg),
+        &ops_umlal_tied,
+    )
+    .unwrap();
+    assert_eq!(enc_umlal_tied.bytes(), &0x2e22_8020_u32.to_le_bytes());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::PackedWidenMulAddU8x8ToU16x8Reg,
+            key(Fam::PackedWidenMulAddU8x8ToU16x8Reg),
+            &ops_umlal_tied,
+            enc_umlal_tied.bytes(),
+        )
+        .unwrap(),
+        enc_umlal_tied
+    );
+
+    // umlal.8h untied (d != c, d != a, b -> mov + umlal = 8 bytes)
+    let ops_umlal_untied = vs(p, &["q1", "q2", "q3", "q0"]);
+    let enc_umlal_untied = encode_aarch64_selected_form(
+        p,
+        Kind::PackedWidenMulAddU8x8ToU16x8Reg,
+        key(Fam::PackedWidenMulAddU8x8ToU16x8Reg),
+        &ops_umlal_untied,
+    )
+    .unwrap();
+    assert_eq!(enc_umlal_untied.bytes().len(), 8);
+
+    // umlal.8h aliased (d == a -> mov v31, vc; umlal v31, va, vb; mov vd, v31 = 12 bytes)
+    let ops_umlal_alias = vs(p, &["q1", "q2", "q3", "q1"]);
+    let enc_umlal_alias = encode_aarch64_selected_form(
+        p,
+        Kind::PackedWidenMulAddU8x8ToU16x8Reg,
+        key(Fam::PackedWidenMulAddU8x8ToU16x8Reg),
+        &ops_umlal_alias,
+    )
+    .unwrap();
+    assert_eq!(enc_umlal_alias.bytes().len(), 12);
+
+    // uqrshrn.8b v0, v1, #6 -> 0x2f0a_9c20
+    let ops_narrow = vs(p, &["q1", "q0"]);
+    let enc_uqrshrn6 = encode_aarch64_selected_form(
+        p,
+        Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count: 6 },
+        key(Fam::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg),
+        &ops_narrow,
+    )
+    .unwrap();
+    assert_eq!(enc_uqrshrn6.bytes(), &0x2f0a_9c20_u32.to_le_bytes());
+
+    // uqxtn.8b v0, v1 (count == 0) -> 0x2e21_4820
+    let enc_uqxtn = encode_aarch64_selected_form(
+        p,
+        Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count: 0 },
+        key(Fam::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg),
+        &ops_narrow,
+    )
+    .unwrap();
+    assert_eq!(enc_uqxtn.bytes(), &0x2e21_4820_u32.to_le_bytes());
+
+    // Out-of-range count > 8 must fail cleanly.
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count: 9 },
+            key(Fam::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg),
+            &ops_narrow,
+        )
+        .is_err()
+    );
+}

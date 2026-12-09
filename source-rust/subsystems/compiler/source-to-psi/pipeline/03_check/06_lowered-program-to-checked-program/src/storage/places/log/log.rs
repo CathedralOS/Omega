@@ -932,7 +932,11 @@ impl<'a> Storage<'a> {
                         "packed integer operation requires a plain result array",
                     ));
                 }
-                for argument in [a, b, c] {
+                for (argument, role) in [
+                    (a, terminal_semantics::PackedArrayRole::Input),
+                    (b, terminal_semantics::PackedArrayRole::RightInput),
+                    (c, terminal_semantics::PackedArrayRole::ThirdInput),
+                ] {
                     let place = self.argument(argument, concerns)?;
                     if argument.access != StructuralAccess::SharedBorrow
                         || self.projection_type(&place, concerns).is_none_or(|ty| {
@@ -940,7 +944,7 @@ impl<'a> Storage<'a> {
                                 self.types.iter(),
                                 ty,
                                 *primitive,
-                                terminal_semantics::PackedArrayRole::Input,
+                                role,
                             )
                             .is_none()
                         })

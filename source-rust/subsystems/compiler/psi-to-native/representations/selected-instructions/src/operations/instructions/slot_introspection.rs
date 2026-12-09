@@ -382,6 +382,9 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedConcatU8x8Reg
         | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
         | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
+        | SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
+        | SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+        | SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
         | SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
         | SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
         | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem

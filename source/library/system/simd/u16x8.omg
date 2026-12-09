@@ -214,6 +214,64 @@ public machine mul_high(
     from_i16_array(@out)
 }
 
+// Widening unsigned 8x8 -> 16-bit lane multiply: (a[i] as u16) * (b[i] as u16).
+public machine widen_mul_u8x8(a: @[u8; 8], b: @[u8; 8]) -> |simd|::Lanes<u16, 8> {
+    mutable values: [u16; 8];
+    asm { vumull_u8x8 values, a, b }
+    |simd|::Lanes { values: values }
+}
+
+// Widening unsigned 8x8 -> 16-bit lane multiply on Lanes<u8, 8>: (a[i] as u16) * (b[i] as u16).
+public machine widen_mul_u8x8_lanes(
+    a: @|simd|::Lanes<u8, 8>,
+    b: @|simd|::Lanes<u8, 8>
+) -> |simd|::Lanes<u16, 8> {
+    mutable values: [u16; 8];
+    asm { vumull_u8x8 values, a.values, b.values }
+    |simd|::Lanes { values: values }
+}
+
+// Widening unsigned 8x8 -> 16-bit lane multiply-accumulate: acc[i] +% ((a[i] as u16) * (b[i] as u16)).
+public machine widen_mul_add_u8x8(
+    acc: @|simd|::Lanes<u16, 8>,
+    a: @[u8; 8],
+    b: @[u8; 8]
+) -> |simd|::Lanes<u16, 8> {
+    mutable values: [u16; 8];
+    asm { vumlal_u8x8 values, a, b, acc.values }
+    |simd|::Lanes { values: values }
+}
+
+// Widening unsigned 8x8 -> 16-bit lane multiply-accumulate on Lanes<u8, 8>:
+// acc[i] +% ((a[i] as u16) * (b[i] as u16)).
+public machine widen_mul_add_u8x8_lanes(
+    acc: @|simd|::Lanes<u16, 8>,
+    a: @|simd|::Lanes<u8, 8>,
+    b: @|simd|::Lanes<u8, 8>
+) -> |simd|::Lanes<u16, 8> {
+    mutable values: [u16; 8];
+    asm { vumlal_u8x8 values, a.values, b.values, acc.values }
+    |simd|::Lanes { values: values }
+}
+
+// Unsigned saturating rounding narrowing right shift by a constant count in 1..=8:
+// min(((input[i] as u32) + (1 << (Count - 1))) >> Count, 255) as u8.
+public machine shift_right_round_narrow_u8x8<const Count: u64>(
+    input: @|simd|::Lanes<u16, 8>
+) -> [u8; 8]
+requires Count >= 1u64 && Count <= 8u64 {
+    mutable bytes: [u8; 8];
+    asm { vuqrshrn_u16x8 bytes, input.values, Count }
+    bytes
+}
+
+// Unsigned saturating narrow of eight u16 lanes to eight u8 lanes: min(input[i], 255) as u8.
+public machine saturating_narrow_u8x8(input: @|simd|::Lanes<u16, 8>) -> [u8; 8] {
+    mutable bytes: [u8; 8];
+    asm { vuqrshrn_u16x8 bytes, input.values, 0u64 }
+    bytes
+}
+
 public machine bit_and(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>

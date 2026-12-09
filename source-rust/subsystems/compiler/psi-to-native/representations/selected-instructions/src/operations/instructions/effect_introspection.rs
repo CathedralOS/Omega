@@ -390,6 +390,9 @@ impl SelectedInstructionKind {
             | Self::PackedConcatU8x8Reg
             | Self::PackedWidenAddU8x8ToI16x8Reg
             | Self::PackedWidenAddHighU8x16ToI16x8Reg
+            | Self::PackedWidenMulU8x8ToU16x8Reg
+            | Self::PackedWidenMulAddU8x8ToU16x8Reg
+            | Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedShuffleGeneralI16x8Reg { .. } => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
@@ -1093,6 +1096,9 @@ impl SelectedInstructionKind {
             | Self::PackedConcatU8x8Reg
             | Self::PackedWidenAddU8x8ToI16x8Reg
             | Self::PackedWidenAddHighU8x16ToI16x8Reg
+            | Self::PackedWidenMulU8x8ToU16x8Reg
+            | Self::PackedWidenMulAddU8x8ToU16x8Reg
+            | Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedShuffleGeneralI16x8Reg { .. }
             | Self::PackedDeinterleave3U8x16MemToRegs
             | Self::PackedInterleave3U8x16RegsToMem
