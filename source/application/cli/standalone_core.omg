@@ -434,6 +434,7 @@ public data TypeRefRes [copy] {
     name_len: u64;
     next_tok: u64;
     closed_outer_gt: bool;
+    has_type_args: bool;
 }
 
 public data BuildScanState {
@@ -508,12 +509,12 @@ public machine parse_type_ref(ts: @|lex|::TokenStream, i: u64) -> TypeRefRes ter
         _ -> empty_tr()
     }
     machine empty_tr() -> TypeRefRes terminates? {
-        TypeRefRes { ok: false, alias_start: 0, alias_len: 0, name_start: 0, name_len: 0, next_tok: 0, closed_outer_gt: false }
+        TypeRefRes { ok: false, alias_start: 0, alias_len: 0, name_start: 0, name_len: 0, next_tok: 0, closed_outer_gt: false, has_type_args: false }
     }
     machine finish_tr(ts: @|lex|::TokenStream, as0: u64, al0: u64, ns: u64, nl: u64, next: u64) -> TypeRefRes terminates? {
         transition next <= ts.count && next < 4095 && ts.tokens[next].kind == |lex|::TOK_LT {
             true -> skip_gen(ts, as0, al0, ns, nl, next + 1, 1, 0),
-            _ -> TypeRefRes { ok: true, alias_start: as0, alias_len: al0, name_start: ns, name_len: nl, next_tok: next, closed_outer_gt: false }
+            _ -> TypeRefRes { ok: true, alias_start: as0, alias_len: al0, name_start: ns, name_len: nl, next_tok: next, closed_outer_gt: false, has_type_args: false }
         }
     }
     machine skip_gen(ts: @|lex|::TokenStream, as0: u64, al0: u64, ns: u64, nl: u64, k: u64, depth: u64, steps: u64) -> TypeRefRes terminates? {
@@ -528,14 +529,14 @@ public machine parse_type_ref(ts: @|lex|::TokenStream, i: u64) -> TypeRefRes ter
         transition {
             tk == |lex|::TOK_LT && depth < 32 -> skip_gen(ts, as0, al0, ns, nl, k + 1, depth + 1, steps + 1),
             tk == |lex|::TOK_GT && depth == 1 -> TypeRefRes {
-                ok: true, alias_start: as0, alias_len: al0, name_start: ns, name_len: nl, next_tok: k + 1, closed_outer_gt: false
+                ok: true, alias_start: as0, alias_len: al0, name_start: ns, name_len: nl, next_tok: k + 1, closed_outer_gt: false, has_type_args: true
             },
             tk == |lex|::TOK_GT && depth > 1 -> skip_gen(ts, as0, al0, ns, nl, k + 1, depth - 1, steps + 1),
             tk == |lex|::TOK_SHR && depth == 1 -> TypeRefRes {
-                ok: true, alias_start: as0, alias_len: al0, name_start: ns, name_len: nl, next_tok: k + 1, closed_outer_gt: true
+                ok: true, alias_start: as0, alias_len: al0, name_start: ns, name_len: nl, next_tok: k + 1, closed_outer_gt: true, has_type_args: true
             },
             tk == |lex|::TOK_SHR && depth == 2 -> TypeRefRes {
-                ok: true, alias_start: as0, alias_len: al0, name_start: ns, name_len: nl, next_tok: k + 1, closed_outer_gt: false
+                ok: true, alias_start: as0, alias_len: al0, name_start: ns, name_len: nl, next_tok: k + 1, closed_outer_gt: false, has_type_args: true
             },
             tk == |lex|::TOK_SHR && depth > 2 -> skip_gen(ts, as0, al0, ns, nl, k + 1, depth - 2, steps + 1),
             _ -> skip_gen(ts, as0, al0, ns, nl, k + 1, depth, steps + 1)
