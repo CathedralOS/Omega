@@ -1,5 +1,6 @@
 use {omega}/language/core/process/external_binding.omg as native;
 use network.omg as net;
+use families/darwin/posix_network_native.omg as darwin_net;
 use families/linux/posix_network_native.omg as linux_net;
 use families/posix/network_adapter.omg as posix_network_adapter;
 use families/posix/network_host.omg as posix_network_host;
@@ -7,15 +8,27 @@ use targets/linux_arm64/posix_network.omg as linux_arm64_posix_network;
 use targets/linux_arm64/posix_network_native.omg as linux_arm64_posix_network_impl;
 use targets/linux_x86_64/posix_network.omg as linux_x86_64_posix_network;
 use targets/linux_x86_64/posix_network_native.omg as linux_x86_64_posix_network_impl;
+use targets/macos_arm64/posix_network.omg as macos_arm64_posix_network;
+use targets/macos_arm64/posix_network_native.omg as macos_arm64_posix_network_impl;
+use targets/macos_x86_64/posix_network.omg as macos_x86_64_posix_network;
+use targets/macos_x86_64/posix_network_native.omg as macos_x86_64_posix_network_impl;
 
-// Select Linux networking providers and bind raw kernel socket syscalls.
+// Select Linux and macOS networking providers and bind raw kernel/libSystem leaves.
 machine configure_posix_network(builder: @mutable BuildPlan) {
     Build::select_provider::<|net|::NetworkService, |posix_network_adapter|::NetworkPosixProvider>(builder, linux_x86_64);
     Build::select_provider::<|net|::NetworkService, |posix_network_adapter|::NetworkPosixProvider>(builder, linux_arm64);
+    Build::select_provider::<|net|::NetworkService, |posix_network_adapter|::NetworkPosixProvider>(builder, macos_arm64);
+    Build::select_provider::<|net|::NetworkService, |posix_network_adapter|::NetworkPosixProvider>(builder, macos_x86_64);
+
     Build::select_provider::<|posix_network_host|::PosixNetworkHost, |linux_x86_64_posix_network|::LinuxX8664PosixNetwork>(builder, linux_x86_64);
     Build::select_provider::<|posix_network_host|::PosixNetworkHost, |linux_arm64_posix_network|::LinuxArm64PosixNetwork>(builder, linux_arm64);
+    Build::select_provider::<|posix_network_host|::PosixNetworkHost, |macos_arm64_posix_network|::MacosArm64PosixNetwork>(builder, macos_arm64);
+    Build::select_provider::<|posix_network_host|::PosixNetworkHost, |macos_x86_64_posix_network|::MacosX8664PosixNetwork>(builder, macos_x86_64);
+
     Build::select_provider::<|posix_network_host|::PosixNetworkTarget, |linux_net|::LinuxPosixNetworkTarget>(builder, linux_x86_64);
     Build::select_provider::<|posix_network_host|::PosixNetworkTarget, |linux_net|::LinuxPosixNetworkTarget>(builder, linux_arm64);
+    Build::select_provider::<|posix_network_host|::PosixNetworkTarget, |darwin_net|::DarwinPosixNetworkTarget>(builder, macos_arm64);
+    Build::select_provider::<|posix_network_host|::PosixNetworkTarget, |darwin_net|::DarwinPosixNetworkTarget>(builder, macos_x86_64);
 
     // Linux x86-64 socket syscalls.
     Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::socket>(builder, linux_x86_64,
@@ -72,4 +85,64 @@ machine configure_posix_network(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::Syscall { number: 210 });
     Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::close>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 57 });
+
+    // macOS arm64 libSystem socket bindings.
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::socket>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_socket" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::connect>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_connect" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::bind>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_bind" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::listen>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_listen" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::accept>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_accept" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::getsockname>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_getsockname" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::setsockopt>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_setsockopt" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::send>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_send" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::recv>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_recv" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::sendto>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_sendto" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::recvfrom>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_recvfrom" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::shutdown>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_shutdown" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::close>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_close" } });
+    Build::bind_native::<|macos_arm64_posix_network_impl|::PosixNetworkDarwinArm64::fcntl>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "___fcntl" } });
+
+    // macOS x86-64 libSystem socket bindings.
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::socket>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_socket" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::connect>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_connect" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::bind>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_bind" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::listen>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_listen" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::accept>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_accept" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::getsockname>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_getsockname" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::setsockopt>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_setsockopt" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::send>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_send" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::recv>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_recv" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::sendto>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_sendto" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::recvfrom>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_recvfrom" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::shutdown>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_shutdown" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::close>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_close" } });
+    Build::bind_native::<|macos_x86_64_posix_network_impl|::PosixNetworkDarwinX86::fcntl>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "___fcntl" } });
 }

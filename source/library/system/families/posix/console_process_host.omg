@@ -59,6 +59,10 @@ public boundary trait PosixConsoleProcessHost {
     reaches none;
 }
 
+public boundary trait PosixConsoleProcessTarget {
+    machine error_kind(neg_errno: i32) -> |cp|::ProcessErrorKind reaches none;
+}
+
 public machine posix_process_errno_to_kind(neg_errno: i32) -> |cp|::ProcessErrorKind
 reaches none {
     transition neg_errno {

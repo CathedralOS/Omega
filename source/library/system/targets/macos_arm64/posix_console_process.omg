@@ -1,0 +1,56 @@
+use families/darwin/posix_console_process_native.omg as darwin_cp;
+use families/posix/console_process_host.omg as posix;
+use targets/macos_arm64/posix_console_process_native.omg as operations;
+use {omega}/language/core/process/program_launch.omg as authority;
+
+// The macos_arm64 raw POSIX console-process provider.
+public MacosArm64PosixConsoleProcess satisfies |posix|::PosixConsoleProcessHost {
+    machine spawn_raw(
+        executable: @[u8],
+        arguments: @[@[u8]],
+        working_directory: @[u8],
+        environment: @[@[u8]],
+        stdin_mode: i32,
+        stdout_mode: i32,
+        stderr_mode: i32
+    ) -> |posix|::PosixSpawnRaw
+    blocks?
+    reaches |authority|::ProgramLaunch {
+        |darwin_cp|::darwin_spawn_raw::<|operations|::MacosArm64PosixConsoleProcessIo>(
+            executable, arguments, working_directory, environment, stdin_mode, stdout_mode, stderr_mode
+        )
+    }
+
+    machine wait_nonblocking_raw(pid: i32) -> |posix|::PosixWaitRaw
+    reaches none {
+        |darwin_cp|::darwin_wait_raw::<|operations|::MacosArm64PosixConsoleProcessIo>(pid, false)
+    }
+
+    machine wait_blocking_raw(pid: i32) -> |posix|::PosixWaitRaw
+    blocks?
+    reaches none {
+        |darwin_cp|::darwin_wait_raw::<|operations|::MacosArm64PosixConsoleProcessIo>(pid, true)
+    }
+
+    machine kill_group_raw(pgid: i32, sig: i32) -> i32
+    reaches none {
+        |darwin_cp|::darwin_kill_group_raw::<|operations|::MacosArm64PosixConsoleProcessIo>(pgid, sig)
+    }
+
+    machine pipe_read_raw(fd: i32, buffer: @mutable [u8], count: u64) -> i64
+    blocks?
+    reaches none {
+        |darwin_cp|::darwin_pipe_read_raw::<|operations|::MacosArm64PosixConsoleProcessIo>(fd, buffer, count)
+    }
+
+    machine pipe_write_raw(fd: i32, bytes: @[u8]) -> i64
+    blocks?
+    reaches none {
+        |darwin_cp|::darwin_pipe_write_raw::<|operations|::MacosArm64PosixConsoleProcessIo>(fd, bytes)
+    }
+
+    machine pipe_close_raw(fd: i32) -> i32
+    reaches none {
+        |darwin_cp|::darwin_pipe_close_raw::<|operations|::MacosArm64PosixConsoleProcessIo>(fd)
+    }
+}

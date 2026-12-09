@@ -1,0 +1,42 @@
+use calling.omg as abi;
+use families/darwin/posix_console_process_native.omg as darwin_cp;
+use families/posix/byte_view_calling.omg as byte_views;
+use {omega}/language/core/process/program_launch.omg as authority;
+
+// macOS x86-64 child-process boundary trait over `/usr/lib/libSystem.B.dylib`.
+
+boundary trait PosixConsoleProcessDarwinX86: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
+    machine pipe(fds: @mutable [i32; 2]) -> i32 reaches none;
+    machine fcntl(fd: i32, cmd: i32, arg: i64) -> i32 reaches none;
+    machine fork() -> i32 reaches |authority|::ProgramLaunch;
+    machine setpgid(pid: i32, pgid: i32) -> i32 reaches none;
+    machine chdir(path: @[u8; 4096]) -> i32 reaches |authority|::ProgramLaunch;
+    machine open(path: @[u8; 4096], flags: i32) -> i32 reaches |authority|::ProgramLaunch;
+    machine dup2(oldfd: i32, newfd: i32) -> i32 reaches none;
+    machine execve(path: @[u8; 4096], argv: @[u64; 129], envp: @[u64; 65]) -> i32 reaches |authority|::ProgramLaunch;
+    machine waitpid(pid: i32, wstatus: @mutable i32, options: i32) -> i32 reaches none;
+    machine kill(pid: i32, sig: i32) -> i32 reaches none;
+    machine read(fd: i32, buffer: @mutable [u8]) -> i64 reaches none;
+    machine write(fd: i32, bytes: @[u8]) -> i64 reaches none;
+    machine close(fd: i32) -> i32 reaches none;
+    machine exit_now(status: i32) -> i32 reaches none;
+    machine slab_addr(dst: @mutable [u8; 32768], src: @[u8; 1], zero_len: u64) -> u64 reaches none;
+}
+
+public MacosX8664PosixConsoleProcessIo satisfies |darwin_cp|::DarwinPosixConsoleProcessIo {
+    machine pipe(fds: @mutable [i32; 2]) -> i32 reaches none { PosixConsoleProcessDarwinX86::pipe(fds) }
+    machine fcntl(fd: i32, cmd: i32, arg: i64) -> i32 reaches none { PosixConsoleProcessDarwinX86::fcntl(fd, cmd, arg) }
+    machine fork() -> i32 reaches |authority|::ProgramLaunch { PosixConsoleProcessDarwinX86::fork() }
+    machine setpgid(pid: i32, pgid: i32) -> i32 reaches none { PosixConsoleProcessDarwinX86::setpgid(pid, pgid) }
+    machine chdir(path: @[u8; 4096]) -> i32 reaches |authority|::ProgramLaunch { PosixConsoleProcessDarwinX86::chdir(path) }
+    machine open(path: @[u8; 4096], flags: i32) -> i32 reaches |authority|::ProgramLaunch { PosixConsoleProcessDarwinX86::open(path, flags) }
+    machine dup2(oldfd: i32, newfd: i32) -> i32 reaches none { PosixConsoleProcessDarwinX86::dup2(oldfd, newfd) }
+    machine execve(path: @[u8; 4096], argv: @[u64; 129], envp: @[u64; 65]) -> i32 reaches |authority|::ProgramLaunch { PosixConsoleProcessDarwinX86::execve(path, argv, envp) }
+    machine waitpid(pid: i32, wstatus: @mutable i32, options: i32) -> i32 reaches none { PosixConsoleProcessDarwinX86::waitpid(pid, wstatus, options) }
+    machine kill(pid: i32, sig: i32) -> i32 reaches none { PosixConsoleProcessDarwinX86::kill(pid, sig) }
+    machine read(fd: i32, buffer: @mutable [u8]) -> i64 reaches none { PosixConsoleProcessDarwinX86::read(fd, buffer) }
+    machine write(fd: i32, bytes: @[u8]) -> i64 reaches none { PosixConsoleProcessDarwinX86::write(fd, bytes) }
+    machine close(fd: i32) -> i32 reaches none { PosixConsoleProcessDarwinX86::close(fd) }
+    machine exit_now(status: i32) -> i32 reaches none { PosixConsoleProcessDarwinX86::exit_now(status) }
+    machine slab_addr(dst: @mutable [u8; 32768], src: @[u8; 1], zero_len: u64) -> u64 reaches none { PosixConsoleProcessDarwinX86::slab_addr(dst, src, zero_len) }
+}

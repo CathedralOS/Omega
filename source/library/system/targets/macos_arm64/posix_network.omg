@@ -1,0 +1,71 @@
+use families/darwin/posix_network_native.omg as darwin_net;
+use families/posix/network_host.omg as posix;
+use targets/macos_arm64/posix_network_native.omg as operations;
+use {omega}/language/core/authority/network_authority.omg as authority;
+
+// The macos_arm64 raw POSIX networking provider. system's Build selects it for macos_arm64.
+public MacosArm64PosixNetwork satisfies |posix|::PosixNetworkHost {
+    machine socket_open(domain: i32, sock_type: i32, protocol: i32) -> i32
+    reaches |authority|::Network {
+        |darwin_net|::darwin_socket_open::<|operations|::MacosArm64PosixNetworkIo>(domain, sock_type, protocol)
+    }
+    machine connect_raw(fd: i32, sockaddr: @[u8]) -> i32
+    reaches |authority|::NetworkInitiateContact
+    blocks? {
+        |darwin_net|::darwin_connect_raw::<|operations|::MacosArm64PosixNetworkIo>(fd, sockaddr)
+    }
+    machine bind_raw(fd: i32, sockaddr: @[u8]) -> i32
+    reaches |authority|::Network {
+        |darwin_net|::darwin_bind_raw::<|operations|::MacosArm64PosixNetworkIo>(fd, sockaddr)
+    }
+    machine listen_raw(fd: i32, backlog: i32) -> i32
+    reaches |authority|::NetworkServe {
+        |darwin_net|::darwin_listen_raw::<|operations|::MacosArm64PosixNetworkIo>(fd, backlog)
+    }
+    machine accept_raw(fd: i32, peer_out: @mutable [u8]) -> i32
+    reaches |authority|::NetworkServe
+    blocks? {
+        |darwin_net|::darwin_accept_raw::<|operations|::MacosArm64PosixNetworkIo>(fd, peer_out)
+    }
+    machine send_raw(fd: i32, bytes: @[u8], flags: i32) -> i64
+    reaches |authority|::NetworkSend
+    blocks? {
+        |darwin_net|::darwin_send_raw::<|operations|::MacosArm64PosixNetworkIo>(fd, bytes, flags)
+    }
+    machine recv_raw(fd: i32, buffer: @mutable [u8], count: u64, flags: i32) -> i64
+    reaches |authority|::NetworkReceive
+    blocks? {
+        |darwin_net|::darwin_recv_raw::<|operations|::MacosArm64PosixNetworkIo>(fd, buffer, count, flags)
+    }
+    machine sendto_raw(fd: i32, bytes: @[u8], flags: i32, dest_addr: @[u8]) -> i64
+    reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
+    blocks? {
+        |darwin_net|::darwin_sendto_raw::<|operations|::MacosArm64PosixNetworkIo>(fd, bytes, flags, dest_addr)
+    }
+    machine recvfrom_raw(fd: i32, buffer: @mutable [u8], count: u64, flags: i32, src_addr_out: @mutable [u8]) -> i64
+    reaches |authority|::NetworkReceive
+    blocks? {
+        |darwin_net|::darwin_recvfrom_raw::<|operations|::MacosArm64PosixNetworkIo>(fd, buffer, count, flags, src_addr_out)
+    }
+    machine getaddrinfo_raw(node: @[u8], service: @[u8], family: i32, out_addr: @mutable [u8]) -> i32
+    reaches |authority|::NetworkResolveName
+    blocks? {
+        |darwin_net|::darwin_getaddrinfo_raw(node, service, family, out_addr)
+    }
+    machine getsockname_raw(fd: i32, local_out: @mutable [u8]) -> i32
+    reaches none {
+        |darwin_net|::darwin_getsockname_raw::<|operations|::MacosArm64PosixNetworkIo>(fd, local_out)
+    }
+    machine setsockopt_reuseaddr(fd: i32) -> i32
+    reaches none {
+        |darwin_net|::darwin_setsockopt_reuseaddr::<|operations|::MacosArm64PosixNetworkIo>(fd)
+    }
+    machine shutdown_raw(fd: i32, how: i32) -> i32
+    reaches none {
+        |darwin_net|::darwin_shutdown_raw::<|operations|::MacosArm64PosixNetworkIo>(fd, how)
+    }
+    machine close_raw(fd: i32) -> i32
+    reaches none {
+        |darwin_net|::darwin_close_raw::<|operations|::MacosArm64PosixNetworkIo>(fd)
+    }
+}
