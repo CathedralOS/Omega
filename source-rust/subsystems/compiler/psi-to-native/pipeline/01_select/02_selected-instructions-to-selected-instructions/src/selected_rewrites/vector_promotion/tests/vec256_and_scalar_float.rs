@@ -4175,3 +4175,299 @@ fn flushes_pending_vec_write_before_flag_defining_compare_for_branch() {
         }
     }
 }
+
+#[test]
+fn coalesces_32byte_vec256_external_copies_into_packed_load_store_256() {
+    let env = register_environment::baseline_target_register_environment(NativeTarget::macos_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let fa_key = keys.frame_address.unwrap();
+    let load64_key = keys.load64.unwrap();
+    let store_key = keys.store.unwrap();
+    let load256_key = keys.packed_load_256.expect("x86-64 packed_load_256");
+    let store256_key = keys.packed_store_256.expect("x86-64 packed_store_256");
+    let add_key = keys
+        .packed_add_f32x8_reg
+        .expect("x86-64 packed_add_f32x8_reg");
+    let ret_key = keys.return_unit;
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let load64_row = env.constraint(load64_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let load256_row = env.constraint(load256_key).unwrap();
+    let store256_row = env.constraint(store256_key).unwrap();
+    let add_row = env.constraint(add_key).unwrap();
+
+    let src_a = VirtualRegisterId(0);
+    let src_b = VirtualRegisterId(1);
+    let dst_ext = VirtualRegisterId(2);
+    let lp_a = VirtualRegisterId(3);
+    let lp_b = VirtualRegisterId(4);
+    let lp_out = VirtualRegisterId(5);
+    let tmp_a = [
+        VirtualRegisterId(6),
+        VirtualRegisterId(7),
+        VirtualRegisterId(8),
+        VirtualRegisterId(9),
+    ];
+    let tmp_b = [
+        VirtualRegisterId(10),
+        VirtualRegisterId(11),
+        VirtualRegisterId(12),
+        VirtualRegisterId(13),
+    ];
+    let tmp_out = [
+        VirtualRegisterId(14),
+        VirtualRegisterId(15),
+        VirtualRegisterId(16),
+        VirtualRegisterId(17),
+    ];
+    let va = VirtualRegisterId(18);
+    let vb = VirtualRegisterId(19);
+    let vout = VirtualRegisterId(20);
+
+    let slot_a = LocalStorageSlotId::Structural {
+        operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+    };
+    let slot_b = LocalStorageSlotId::Structural {
+        operation: semantic_vocabulary::OperationId::new(2).unwrap(),
+        place: semantic_vocabulary::PlaceId::new(2).unwrap(),
+    };
+    let slot_out = LocalStorageSlotId::Structural {
+        operation: semantic_vocabulary::OperationId::new(3).unwrap(),
+        place: semantic_vocabulary::PlaceId::new(3).unwrap(),
+    };
+
+    let gpr = fa_row.operands[0].class;
+    let vec256 = load256_row.operands[1].class;
+    let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+    let mut vregs: Vec<VirtualRegister> = [src_a, src_b, dst_ext]
+        .into_iter()
+        .enumerate()
+        .map(|(i, id)| VirtualRegister {
+            id,
+            scalar_type: i64_ty(),
+            class: gpr,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(i as u64 + 1).unwrap(),
+                parameter_index: i,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        })
+        .collect();
+    for id in 3u32..18u32 {
+        vregs.push(VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: i64_ty(),
+            class: gpr,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(id),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    }
+    for id in 18u32..21u32 {
+        vregs.push(VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u128_ty,
+            class: vec256,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(id),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    }
+
+    let mk =
+        |id, kind, constraint, row: &RegisterInstructionConstraint, ops: &[VirtualRegisterId]| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint,
+                operands: ops
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &v)| op_from(row, i, v))
+                    .collect(),
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+
+    let mut insts = Vec::new();
+    let mut next_id = 0u32;
+    let push_copy_32 = |insts: &mut Vec<SelectedInstruction>,
+                        next_id: &mut u32,
+                        src: VirtualRegisterId,
+                        dst_slot: Option<(LocalStorageSlotId, VirtualRegisterId)>,
+                        dst_ptr: VirtualRegisterId,
+                        tmps: [VirtualRegisterId; 4]| {
+        if let Some((slot, lp)) = dst_slot {
+            insts.push(mk(
+                *next_id,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                fa_key,
+                fa_row,
+                &[lp],
+            ));
+            *next_id += 1;
+        }
+        for (lane, &tmp) in tmps.iter().enumerate() {
+            insts.push(mk(
+                *next_id,
+                SelectedInstructionKind::Load64 {
+                    byte_offset: (lane as u32) * 8,
+                },
+                load64_key,
+                load64_row,
+                &[src, tmp],
+            ));
+            *next_id += 1;
+        }
+        for (lane, &tmp) in tmps.iter().enumerate() {
+            insts.push(mk(
+                *next_id,
+                SelectedInstructionKind::Store {
+                    byte_offset: (lane as u32) * 8,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[dst_ptr, tmp],
+            ));
+            *next_id += 1;
+        }
+    };
+
+    push_copy_32(
+        &mut insts,
+        &mut next_id,
+        src_a,
+        Some((slot_a, lp_a)),
+        lp_a,
+        tmp_a,
+    );
+    push_copy_32(
+        &mut insts,
+        &mut next_id,
+        src_b,
+        Some((slot_b, lp_b)),
+        lp_b,
+        tmp_b,
+    );
+    insts.push(mk(
+        next_id,
+        SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+        load256_key,
+        load256_row,
+        &[lp_a, va],
+    ));
+    next_id += 1;
+    insts.push(mk(
+        next_id,
+        SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+        load256_key,
+        load256_row,
+        &[lp_b, vb],
+    ));
+    next_id += 1;
+    insts.push(mk(
+        next_id,
+        SelectedInstructionKind::PackedAddF32x8Reg,
+        add_key,
+        add_row,
+        &[va, vb, vout],
+    ));
+    next_id += 1;
+    insts.push(mk(
+        next_id,
+        SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Local(slot_out),
+            byte_offset: 0,
+        },
+        fa_key,
+        fa_row,
+        &[lp_out],
+    ));
+    next_id += 1;
+    insts.push(mk(
+        next_id,
+        SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+        store256_key,
+        store256_row,
+        &[lp_out, vout],
+    ));
+    next_id += 1;
+    push_copy_32(&mut insts, &mut next_id, lp_out, None, dst_ext, tmp_out);
+
+    let mut func = base_function(
+        vec![
+            SelectedLocalStorageSlot {
+                id: slot_a,
+                byte_size: 32,
+                alignment: 32,
+            },
+            SelectedLocalStorageSlot {
+                id: slot_b,
+                byte_size: 32,
+                alignment: 32,
+            },
+            SelectedLocalStorageSlot {
+                id: slot_out,
+                byte_size: 32,
+                alignment: 32,
+            },
+        ],
+        vregs,
+        insts,
+        SelectedInstructionId(next_id),
+        ret_key,
+    );
+
+    promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+    let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+    let load256_count = kinds
+        .iter()
+        .filter(|k| matches!(k, SelectedInstructionKind::PackedLoad256 { byte_offset: 0 }))
+        .count();
+    let store256_count = kinds
+        .iter()
+        .filter(|k| {
+            matches!(
+                k,
+                SelectedInstructionKind::PackedStore256 { byte_offset: 0 }
+            )
+        })
+        .count();
+    assert_eq!(
+        load256_count, 2,
+        "expected both 32-byte input copies to coalesce into PackedLoad256: kinds={kinds:?}"
+    );
+    assert_eq!(
+        store256_count, 1,
+        "expected 32-byte output copy to coalesce into PackedStore256: kinds={kinds:?}"
+    );
+    assert!(
+        kinds.contains(&SelectedInstructionKind::PackedAddF32x8Reg),
+        "expected PackedAddF32x8Reg to remain: kinds={kinds:?}"
+    );
+    assert!(
+        !kinds.iter().any(|k| matches!(
+            k,
+            SelectedInstructionKind::Load64 { .. } | SelectedInstructionKind::Store { .. }
+        )),
+        "expected all 64-bit copy loads/stores to be eliminated: kinds={kinds:?}"
+    );
+}

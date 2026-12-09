@@ -1425,6 +1425,7 @@ fn promote_function(
         function,
         environment,
         packed_keys,
+        keys.packed_load_256.zip(keys.packed_store_256),
         vec128_class,
         &slot_sizes,
         &slot_analysis.non_escaping_slots,
