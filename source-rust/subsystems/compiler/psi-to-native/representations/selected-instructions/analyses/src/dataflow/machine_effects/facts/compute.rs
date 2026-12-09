@@ -886,6 +886,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedLoad32ZeroExtendIndexed
         }
         SelectedInstructionKind::PackedStore32Indexed => MachineSemanticKind::PackedStore32Indexed,
+        SelectedInstructionKind::PackedLoad128Indexed { .. } => {
+            MachineSemanticKind::PackedLoad128Indexed
+        }
+        SelectedInstructionKind::PackedStore128Indexed { .. } => {
+            MachineSemanticKind::PackedStore128Indexed
+        }
         SelectedInstructionKind::PackedMaterializeZero => {
             MachineSemanticKind::PackedMaterializeZero
         }

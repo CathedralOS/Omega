@@ -1168,6 +1168,14 @@ fn validate_non_return_effects(
                 byte_count: 4,
             },
             None,
+        )
+        | (
+            SelectedInstructionKind::PackedLoad128Indexed { .. },
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 16,
+            },
+            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1]
@@ -1214,6 +1222,14 @@ fn validate_non_return_effects(
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
                 byte_count: 4,
+            },
+            None,
+        )
+        | (
+            SelectedInstructionKind::PackedStore128Indexed { .. },
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 16,
             },
             None,
         ) => {

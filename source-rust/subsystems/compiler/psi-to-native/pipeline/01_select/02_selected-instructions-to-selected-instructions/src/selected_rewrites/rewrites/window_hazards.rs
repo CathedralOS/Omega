@@ -112,6 +112,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedLoad64ZeroExtend { .. }
         | PackedLoad32ZeroExtend { .. }
         | PackedLoad32ZeroExtendIndexed
+        | PackedLoad128Indexed { .. }
         | PackedMaterializeZero
         | PackedFromGpr64ZeroExtend
         | PackedBroadcastGpr { .. }
@@ -395,6 +396,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedStore64 { .. }
         | PackedStore32 { .. }
         | PackedStore32Indexed
+        | PackedStore128Indexed { .. }
         | PackedInterleave3U8x16RegsToMem
         | PackedInterleave4U8x16RegsToMem
         | PackedInterleave4U8x8RegsToMem => UnrosteredReach::Store,

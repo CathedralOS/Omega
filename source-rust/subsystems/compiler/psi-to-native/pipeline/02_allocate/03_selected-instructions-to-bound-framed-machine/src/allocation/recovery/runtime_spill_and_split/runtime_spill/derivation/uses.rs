@@ -638,6 +638,7 @@ pub(super) fn collect_victim_uses<'source>(
                                                 | SelectedInstructionKind::PackedStore64 { .. }
                                                 | SelectedInstructionKind::PackedStore32 { .. }
                                                 | SelectedInstructionKind::PackedStore32Indexed
+                                                | SelectedInstructionKind::PackedStore128Indexed { .. }
                                         )
                                     {
                                         return Err(RuntimeSpillError::UnsupportedUse);

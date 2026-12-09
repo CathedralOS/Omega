@@ -228,6 +228,7 @@ impl SelectedInstructionKind {
             | Self::PackedStore64 { .. }
             | Self::PackedStore32 { .. }
             | Self::PackedStore32Indexed
+            | Self::PackedStore128Indexed { .. }
             | Self::PackedStore256 { .. }
             | Self::PackedInterleave3U8x16RegsToMem
             | Self::PackedInterleave4U8x16RegsToMem
@@ -434,6 +435,7 @@ impl SelectedInstructionKind {
             | Self::PackedLoad64ZeroExtend { .. }
             | Self::PackedLoad32ZeroExtend { .. }
             | Self::PackedLoad32ZeroExtendIndexed
+            | Self::PackedLoad128Indexed { .. }
             | Self::PackedLoad256 { .. }
             | Self::PackedDeinterleave3U8x16MemToRegs
             | Self::PackedDeinterleave4U8x16MemToRegs
@@ -952,6 +954,8 @@ impl SelectedInstructionKind {
             | Self::PackedConvertF32x4ToI32x4Saturating
             | Self::PackedLoad32ZeroExtendIndexed
             | Self::PackedStore32Indexed
+            | Self::PackedLoad128Indexed { .. }
+            | Self::PackedStore128Indexed { .. }
             | Self::PackedMaterializeZero
             | Self::PackedFromGpr64ZeroExtend
             | Self::PackedBroadcastGpr { .. }

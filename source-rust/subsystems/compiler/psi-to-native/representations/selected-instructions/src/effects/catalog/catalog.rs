@@ -159,6 +159,8 @@ machine_semantic_kinds! {
     { fixed PackedStore32 },
     { fixed PackedLoad32ZeroExtendIndexed },
     { fixed PackedStore32Indexed },
+    { fixed PackedLoad128Indexed },
+    { fixed PackedStore128Indexed },
     { fixed PackedMaterializeZero },
     { fixed PackedFromGpr64ZeroExtend },
     { fixed PackedBroadcastGpr },
@@ -746,6 +748,8 @@ pub enum MachineAlternativeFamily {
     PackedStore32,
     PackedLoad32ZeroExtendIndexed,
     PackedStore32Indexed,
+    PackedLoad128Indexed,
+    PackedStore128Indexed,
     PackedMaterializeZero,
     PackedFromGpr64ZeroExtend,
     PackedBroadcastGpr,
@@ -1239,6 +1243,8 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
                 Self::PackedLoad32ZeroExtendIndexed
             }
             MachineSemanticKind::PackedStore32Indexed => Self::PackedStore32Indexed,
+            MachineSemanticKind::PackedLoad128Indexed => Self::PackedLoad128Indexed,
+            MachineSemanticKind::PackedStore128Indexed => Self::PackedStore128Indexed,
             MachineSemanticKind::PackedMaterializeZero => Self::PackedMaterializeZero,
             MachineSemanticKind::PackedFromGpr64ZeroExtend => Self::PackedFromGpr64ZeroExtend,
             MachineSemanticKind::PackedBroadcastGpr => Self::PackedBroadcastGpr,

@@ -303,6 +303,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedLoad64ZeroExtend
         | MachineSemanticKind::PackedLoad32ZeroExtend
         | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
+        | MachineSemanticKind::PackedLoad128Indexed
         | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
         | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs => {
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1
@@ -312,6 +313,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedStore64
         | MachineSemanticKind::PackedStore32
         | MachineSemanticKind::PackedStore32Indexed
+        | MachineSemanticKind::PackedStore128Indexed
         | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
         | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
         | MachineSemanticKind::PackedInterleave4U8x8RegsToMem => {
@@ -548,7 +550,9 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedLoad32ZeroExtend
         | MachineSemanticKind::PackedStore32
         | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
+        | MachineSemanticKind::PackedLoad128Indexed
         | MachineSemanticKind::PackedStore32Indexed
+        | MachineSemanticKind::PackedStore128Indexed
         | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
         | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
         | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs

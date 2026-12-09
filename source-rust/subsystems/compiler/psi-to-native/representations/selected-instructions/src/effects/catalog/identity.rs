@@ -668,6 +668,8 @@ macro_rules! effect_tag_arms {
             $enum::PackedBitSelectF32x4Reg => 601,
             $enum::PackedLoad32ZeroExtendIndexed => 602,
             $enum::PackedStore32Indexed => 603,
+            $enum::PackedLoad128Indexed => 633,
+            $enum::PackedStore128Indexed => 634,
             $enum::PackedSanitizeTblIndicesU8x16Reg => 608,
             $enum::PackedTblU8x16RawReg => 609,
             $enum::PackedMulAddI16x8Reg => 615,

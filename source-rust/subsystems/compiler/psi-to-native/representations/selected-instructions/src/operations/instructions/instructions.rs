@@ -522,6 +522,14 @@ pub enum SelectedInstructionKind {
     },
     PackedLoad32ZeroExtendIndexed,
     PackedStore32Indexed,
+    PackedLoad128Indexed {
+        byte_offset: i32,
+        scale: u8,
+    },
+    PackedStore128Indexed {
+        byte_offset: i32,
+        scale: u8,
+    },
     PackedMaterializeZero,
     PackedFromGpr64ZeroExtend,
     PackedBroadcastGpr {
@@ -1298,6 +1306,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedStore32 { .. }
             | $crate::SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
             | $crate::SelectedInstructionKind::PackedStore32Indexed
+            | $crate::SelectedInstructionKind::PackedLoad128Indexed { .. }
+            | $crate::SelectedInstructionKind::PackedStore128Indexed { .. }
             | $crate::SelectedInstructionKind::PackedMaterializeZero
             | $crate::SelectedInstructionKind::PackedFromGpr64ZeroExtend
             | $crate::SelectedInstructionKind::PackedBroadcastGpr { .. }
