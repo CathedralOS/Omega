@@ -1233,7 +1233,10 @@ impl Denotation {
     }
 
     /// Build `int_double`/`int_odd` applications directly for any nonnegative `BigInt`.
-    pub(super) fn rem_applied_big(&mut self, mag: &BigInt) -> Result<TermHandle, BoundedDenotationError> {
+    pub(super) fn rem_applied_big(
+        &mut self,
+        mag: &BigInt,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         let (core, _) = self.integer_bitwise_ops()?;
         let mut cur = self.binary_term(false, 0)?;
         let dbl = self.constant(core.int_double);
@@ -1325,7 +1328,10 @@ impl Denotation {
     }
 
     /// Prove `Id Int (int_add applied(n) int_one) applied(n + 1)` for any nonnegative `BigInt`.
-    pub(super) fn rem_succ_applied_big(&mut self, n: &BigInt) -> Result<TermHandle, BoundedDenotationError> {
+    pub(super) fn rem_succ_applied_big(
+        &mut self,
+        n: &BigInt,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         Ok(self.rem_succ_applied_big_inner(n)?.2)
     }
 
@@ -1430,7 +1436,7 @@ impl Denotation {
         b_t: TermHandle,
         can_swap: bool,
     ) -> Result<(TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
-        let (core, _, mul_laws, _, div_laws) = self.integer_div_laws()?;
+        let (core, _, mul_laws) = self.ensure_integer_mul_laws()?;
         let int = self.constant(core.int);
         let dbl = self.constant(core.int_double);
         let odd = self.constant(core.int_odd);
@@ -1528,7 +1534,7 @@ impl Denotation {
             let r_t = self.app(dbl, rh_t);
             let ea = self.refl(int, a_t);
             let er = self.refl(int, r_t);
-            let head = self.constant(div_laws.int_mul_step_double);
+            let head = self.constant(mul_laws.int_mul_step_double);
             let proof = self
                 .arena
                 .apply_arguments(head, &[a_t, b_t, r_t, ah_t, rh_t, ea, er, eh]);
@@ -1540,7 +1546,7 @@ impl Denotation {
             let ea = self.refl(int, a_t);
             let ed = self.refl(int, drh_t);
             let (_, _, r_t, er) = self.rem_eval_add_applied_big_inner(&drh, b)?;
-            let head = self.constant(div_laws.int_mul_step_odd);
+            let head = self.constant(mul_laws.int_mul_step_odd);
             let proof = self
                 .arena
                 .apply_arguments(head, &[a_t, b_t, r_t, ah_t, rh_t, drh_t, ea, ed, eh, er]);
@@ -1554,7 +1560,7 @@ impl Denotation {
         a: &BigInt,
         b: &BigInt,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let (core, order, mul_laws, _, _) = self.integer_div_laws()?;
+        let (core, order, mul_laws) = self.ensure_integer_mul_laws()?;
         let int = self.constant(core.int);
         let neg_fn = self.constant(core.int_neg);
         let a_abs = a.abs();
@@ -1640,7 +1646,10 @@ impl Denotation {
     }
 
     /// Prove `Id Int (int_sub applied_signed(c) int_one) applied_signed(c - 1)` for `c <= 0`.
-    pub(super) fn rem_nonpos_sub_one_eq(&mut self, c: &BigInt) -> Result<TermHandle, BoundedDenotationError> {
+    pub(super) fn rem_nonpos_sub_one_eq(
+        &mut self,
+        c: &BigInt,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         let (core, order) = self.ensure_integer_order_laws()?;
         let int = self.constant(core.int);
         let one = self.constant(core.int_one);

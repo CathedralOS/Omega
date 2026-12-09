@@ -631,7 +631,7 @@ impl Denotation {
         else {
             return Ok(None);
         };
-        let (core, _, _, _, div_laws) = self.integer_div_laws()?;
+        let (core, _, mul_laws) = self.ensure_integer_mul_laws()?;
         let int = self.constant(core.int);
         let a = self.fixed_scalar_term(left)?;
         let b = self.fixed_scalar_term(right)?;
@@ -699,8 +699,8 @@ impl Denotation {
                 lower_evs.push(lev);
                 upper_evs.push(uev);
             }
-            let lo_head = self.constant(div_laws.int_mul_interval_lower);
-            let hi_head = self.constant(div_laws.int_mul_interval_upper);
+            let lo_head = self.constant(mul_laws.int_mul_interval_lower);
+            let hi_head = self.constant(mul_laws.int_mul_interval_upper);
             let min_le_prod = self.arena.apply_arguments(
                 lo_head,
                 &[
@@ -833,9 +833,9 @@ impl Denotation {
             corner_evs.push(ev);
         }
         let head = self.constant(if lower {
-            div_laws.int_mul_interval_lower
+            mul_laws.int_mul_interval_lower
         } else {
-            div_laws.int_mul_interval_upper
+            mul_laws.int_mul_interval_upper
         });
         let raw_ev = self.arena.apply_arguments(
             head,

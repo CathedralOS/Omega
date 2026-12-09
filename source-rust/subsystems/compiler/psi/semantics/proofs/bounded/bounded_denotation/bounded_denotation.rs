@@ -82,10 +82,22 @@ impl MathematicalJudgmentReceipt {
     }
 
     fn for_certificate(arena: &TermArena, certificate: &MathematicalCertificate) -> Self {
+        Self::with_assumption_closure(
+            arena,
+            certificate,
+            certificate_assumption_closure_count(arena, certificate),
+        )
+    }
+
+    fn with_assumption_closure(
+        arena: &TermArena,
+        certificate: &MathematicalCertificate,
+        assumption_closure: usize,
+    ) -> Self {
         let sat = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         MathematicalJudgmentReceipt {
             declarations: sat(certificate.signature.len()),
-            assumption_closure: sat(certificate_assumption_closure_count(arena, certificate)),
+            assumption_closure: sat(assumption_closure),
             context_depth: sat(certificate.context.len()),
             arena_slots: sat(arena.len()),
         }
@@ -216,6 +228,30 @@ pub(crate) fn verify_bounded_certificate_with_machine_parameters(
     budget: &mut Budget,
     prevalidated: bool,
 ) -> Result<BoundedDenotation, BoundedDenotationError> {
+    verify_bounded_certificate_with_receipt(
+        context,
+        goal,
+        assumptions,
+        semantic_axioms,
+        machine_parameter_values,
+        proof,
+        budget,
+        prevalidated,
+    )
+    .map(|(denoted, _)| denoted)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_bounded_certificate_with_receipt(
+    context: &PropositionContext,
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+    machine_parameter_values: &[ValueId],
+    proof: &ProofNode,
+    budget: &mut Budget,
+    prevalidated: bool,
+) -> Result<(BoundedDenotation, MathematicalJudgmentReceipt), BoundedDenotationError> {
     let prefix = required_integer_theory_tier(goal, assumptions, semantic_axioms, proof)
         .map(mathematical_kernel::arithmetic::CheckedIntegerPrefix::get);
     let denotation = match prefix {
@@ -232,14 +268,26 @@ pub(crate) fn verify_bounded_certificate_with_machine_parameters(
         proof,
         prevalidated,
     )?;
-    match prefix {
+    let assumption_closure = match prefix {
         Some(prefix) => prefix
-            .verify_certificate(&mut denoted.arena, &denoted.certificate, budget)
+            .verify_certificate_with_assumption_count(
+                &mut denoted.arena,
+                &denoted.certificate,
+                budget,
+            )
             .map_err(BoundedDenotationError::Kernel)?,
-        None => verify_mathematical_certificate(&mut denoted.arena, &denoted.certificate, budget)
-            .map_err(BoundedDenotationError::Kernel)?,
-    }
-    Ok(denoted)
+        None => {
+            verify_mathematical_certificate(&mut denoted.arena, &denoted.certificate, budget)
+                .map_err(BoundedDenotationError::Kernel)?;
+            certificate_assumption_closure_count(&denoted.arena, &denoted.certificate)
+        }
+    };
+    let receipt = MathematicalJudgmentReceipt::with_assumption_closure(
+        &denoted.arena,
+        &denoted.certificate,
+        assumption_closure,
+    );
+    Ok((denoted, receipt))
 }
 
 /// Chooses the smallest kernel-checked [`IntegerTheoryTier`] prefix that covers
@@ -293,7 +341,7 @@ fn required_integer_theory_tier(
         }
 
         fn resolve(self) -> Option<IntegerTheoryTier> {
-            if self.ieee_div_sqrt {
+            if self.ieee_div_sqrt || (self.ieee_arith && (self.div || self.bitwise)) {
                 Some(IntegerTheoryTier::IeeeDivSqrt)
             } else if self.ieee_arith {
                 Some(IntegerTheoryTier::IeeeArith)
@@ -376,16 +424,18 @@ fn required_integer_theory_tier(
                     needs.need(IntegerTheoryTier::Core);
                 }
                 ScalarTerm::Value { scalar_type, .. }
-                | ScalarTerm::Application { scalar_type, .. } => {
-                    if matches!(scalar_type, ScalarType::Integer(_)) {
-                        needs.need(IntegerTheoryTier::Core);
-                    }
-                }
+                | ScalarTerm::Application { scalar_type, .. } => match scalar_type {
+                    ScalarType::Integer(_) => needs.need(IntegerTheoryTier::Core),
+                    ScalarType::IeeeFloat(_) => needs.need(IntegerTheoryTier::IeeeArith),
+                    _ => {}
+                },
                 ScalarTerm::StructuralRead {
                     path, scalar_type, ..
                 } => {
-                    if matches!(scalar_type, ScalarType::Integer(_)) {
-                        needs.need(IntegerTheoryTier::Core);
+                    match scalar_type {
+                        ScalarType::Integer(_) => needs.need(IntegerTheoryTier::Core),
+                        ScalarType::IeeeFloat(_) => needs.need(IntegerTheoryTier::IeeeArith),
+                        _ => {}
                     }
                     for step in path {
                         if let semantic_vocabulary::ScalarReadProjection::Index(index) = step {
@@ -398,21 +448,28 @@ fn required_integer_theory_tier(
                     scalar_type,
                     ..
                 } => {
-                    if matches!(scalar_type, ScalarType::Integer(_)) {
-                        needs.need(IntegerTheoryTier::Core);
+                    match scalar_type {
+                        ScalarType::Integer(_) => needs.need(IntegerTheoryTier::Core),
+                        ScalarType::IeeeFloat(_) => needs.need(IntegerTheoryTier::IeeeArith),
+                        _ => {}
                     }
                     work.extend(arguments.iter());
                 }
-                ScalarTerm::BooleanNot { operand } | ScalarTerm::IeeeFloatBits { operand, .. } => {
+                ScalarTerm::BooleanNot { operand } => {
+                    work.push(operand);
+                }
+                ScalarTerm::IeeeFloatBits { operand, .. } => {
+                    needs.need(IntegerTheoryTier::IeeeArith);
                     work.push(operand);
                 }
                 ScalarTerm::BooleanEqual { left, right } => {
                     work.push(left);
                     work.push(right);
                 }
-                ScalarTerm::IeeeFloatLiteral(_)
-                | ScalarTerm::BooleanField { .. }
-                | ScalarTerm::IeeeFloatField { .. }
+                ScalarTerm::IeeeFloatLiteral(_) | ScalarTerm::IeeeFloatField { .. } => {
+                    needs.need(IntegerTheoryTier::IeeeArith);
+                }
+                ScalarTerm::BooleanField { .. }
                 | ScalarTerm::Boolean(_)
                 | ScalarTerm::ByteSequencePredicate { .. } => {}
             }
@@ -488,17 +545,24 @@ fn required_integer_theory_tier(
                     scan_math(math_work, scalar_work, needs);
                 }
                 Proposition::ScalarIeeeFloatComparison { left, right, .. } => {
+                    needs.need(IntegerTheoryTier::IeeeArith);
                     scalar_work.push(left);
                     scalar_work.push(right);
                     scan_scalars(scalar_work, needs);
                 }
                 Proposition::FloatIntegerConversion(conv) => {
+                    needs.need(IntegerTheoryTier::IeeeArith);
                     scalar_work.push(&conv.source);
                     scalar_work.push(&conv.result);
                     scan_scalars(scalar_work, needs);
                 }
-                Proposition::IeeeFloatIntegerExact { source, .. }
-                | Proposition::IntegerIeeeFloatExact { source, .. } => {
+                Proposition::IeeeFloatIntegerExact { source, .. } => {
+                    needs.need(IntegerTheoryTier::IeeeArith);
+                    scalar_work.push(source);
+                    scan_scalars(scalar_work, needs);
+                }
+                Proposition::IntegerIeeeFloatExact { source, .. } => {
+                    needs.need(IntegerTheoryTier::Standard);
                     scalar_work.push(source);
                     scan_scalars(scalar_work, needs);
                 }
@@ -533,6 +597,7 @@ fn required_integer_theory_tier(
                 Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
                     use numerics::float_semantics::{FloatSemanticName, FloatSemanticOperation};
                     use semantic_vocabulary::FloatMeaningClauseValue;
+                    needs.need(IntegerTheoryTier::IeeeArith);
                     for row in clause.float_meaning_rows() {
                         let FloatMeaningClauseValue::Application { contract, .. } = row else {
                             continue;
@@ -747,9 +812,11 @@ fn required_integer_theory_tier(
             ProofRule::ConjunctionElimination { conjunction, .. } => {
                 nodes.push(conjunction);
             }
-            ProofRule::ConjunctionIntroduction(items)
-            | ProofRule::IeeeFloatOrderChain(items)
-            | ProofRule::FloatMeaningNormalization(items) => {
+            ProofRule::ConjunctionIntroduction(items) => {
+                nodes.extend(items.iter().map(std::sync::Arc::as_ref));
+            }
+            ProofRule::IeeeFloatOrderChain(items) | ProofRule::FloatMeaningNormalization(items) => {
+                needs.need(IntegerTheoryTier::IeeeArith);
                 nodes.extend(items.iter().map(std::sync::Arc::as_ref));
             }
             ProofRule::DisjunctionElimination {
@@ -774,13 +841,16 @@ fn required_integer_theory_tier(
                 nodes.push(middle_equals_right);
             }
             ProofRule::FloatIntegerConversion { premise, computed } => {
+                needs.need(IntegerTheoryTier::IeeeArith);
                 nodes.push(premise);
                 if let Some(computed) = computed {
                     nodes.push(computed);
                 }
             }
-            ProofRule::IntegerFloatExact
-            | ProofRule::StructuralCaseExhaustion
+            ProofRule::IntegerFloatExact => {
+                needs.need(IntegerTheoryTier::Standard);
+            }
+            ProofRule::StructuralCaseExhaustion
             | ProofRule::Primitive(_)
             | ProofRule::SemanticAxiom { .. }
             | ProofRule::Assumption { .. } => {}
@@ -898,6 +968,161 @@ mod tier_tests {
         assert_eq!(
             required_integer_theory_tier(&math_comb, &[], &[], &leaf),
             Some(IntegerTheoryTier::DivBitwise)
+        );
+    }
+
+    #[test]
+    fn required_tier_routes_ieee_float_terms_and_combined_div_bitwise() {
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let f64_ty = semantic_vocabulary::IeeeFloatFormat::Binary64;
+        let x = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::IeeeFloat(f64_ty));
+        let zero = ScalarTerm::IeeeFloatLiteral(semantic_vocabulary::IeeeFloatValue::Binary64(0));
+        let flt_cmp = Proposition::ScalarIeeeFloatComparison {
+            format: f64_ty,
+            kind: semantic_vocabulary::IeeeFloatComparisonKind::LessThan,
+            left: x.clone(),
+            right: zero,
+        };
+        let leaf = ProofNode {
+            conclusion: Proposition::Truth,
+            rule: ProofRule::Primitive(crate::PrimitiveJudgment::Truth),
+        };
+        assert_eq!(
+            required_integer_theory_tier(&flt_cmp, &[], &[], &leaf),
+            Some(IntegerTheoryTier::IeeeArith)
+        );
+
+        let n = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u32_ty));
+        let mask = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(0xff)).unwrap();
+        let bit_and = ScalarTerm::integer_bitwise_and(u32_ty, n, mask).unwrap();
+        let bit_prem = Proposition::Equal(bit_and.clone(), bit_and);
+        assert_eq!(
+            required_integer_theory_tier(&flt_cmp, &[bit_prem], &[], &leaf),
+            Some(IntegerTheoryTier::IeeeDivSqrt)
+        );
+
+        let exact_int = Proposition::IntegerIeeeFloatExact {
+            source: ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(u32_ty)),
+            target: f64_ty,
+        };
+        assert_eq!(
+            required_integer_theory_tier(&exact_int, &[], &[], &leaf),
+            Some(IntegerTheoryTier::Standard)
+        );
+    }
+
+    #[test]
+    fn multiply_bounds_verify_on_standard_prefix_without_loading_div() {
+        use mathematical_kernel::arithmetic::CheckedIntegerPrefix;
+
+        let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let a_id = ValueId::new(1).unwrap();
+        let b_id = ValueId::new(2).unwrap();
+        let a = ScalarTerm::value(a_id, ScalarType::Integer(i32_ty));
+        let b = ScalarTerm::value(b_id, ScalarType::Integer(i32_ty));
+        let ilit = |v: i128| ScalarTerm::integer(i32_ty, IntegerValue::Signed(v)).unwrap();
+        let ctx = PropositionContext::from_value_types([
+            (a_id, ScalarType::Integer(i32_ty)),
+            (b_id, ScalarType::Integer(i32_ty)),
+        ])
+        .unwrap();
+
+        let mul_target = ScalarTerm::ExactIntegerMultiply {
+            scalar_type: i32_ty,
+            left: Box::new(a.clone()),
+            right: Box::new(b.clone()),
+        };
+        let mul_math = IntegerMathTerm::Multiply(
+            Box::new(IntegerMathTerm::MathValue {
+                source_type: i32_ty,
+                value: a_id,
+            }),
+            Box::new(IntegerMathTerm::MathValue {
+                source_type: i32_ty,
+                value: b_id,
+            }),
+        );
+        let prem = Proposition::Conjunction(vec![
+            Proposition::LessOrEqual(a.clone(), ilit(4)),
+            Proposition::LessOrEqual(ilit(-5), a.clone()),
+            Proposition::LessOrEqual(b.clone(), ilit(7)),
+            Proposition::LessOrEqual(ilit(-3), b),
+        ]);
+        let goal = Proposition::IntegerMathLessOrEqual(
+            mul_math.clone(),
+            IntegerMathTerm::big_literal(&BigInt::from_i64(28)),
+        );
+        let proof = ProofNode {
+            conclusion: goal.clone(),
+            rule: ProofRule::IntegerAffineBound {
+                root_bound: std::sync::Arc::new(ProofNode {
+                    conclusion: prem.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                witness: crate::IntegerAffineWitness {
+                    root: a.clone(),
+                    target: mul_target.clone(),
+                    definition_axioms: vec![],
+                    literal_axioms: vec![],
+                },
+            },
+        };
+        let (denoted, receipt) = verify_bounded_certificate_with_receipt(
+            &ctx,
+            &goal,
+            std::slice::from_ref(&prem),
+            &[],
+            &[],
+            &proof,
+            &mut Budget::default(),
+            false,
+        )
+        .expect("multiply bound verifies on Standard prefix");
+        let div_prefix_len = CheckedIntegerPrefix::get(IntegerTheoryTier::Div)
+            .instantiate()
+            .1
+            .len();
+        assert!(
+            denoted.certificate.signature.len() < div_prefix_len,
+            "multiply bound should stay below Div prefix size ({} < {div_prefix_len})",
+            denoted.certificate.signature.len()
+        );
+        assert_eq!(receipt, denoted.receipt());
+        assert_eq!(receipt.assumption_closure, 2);
+
+        // Negative twin: claiming a tighter upper bound (27 < 4 * 7 = 28) must be refused.
+        let bad_goal = Proposition::IntegerMathLessOrEqual(
+            mul_math,
+            IntegerMathTerm::big_literal(&BigInt::from_i64(27)),
+        );
+        let bad_proof = ProofNode {
+            conclusion: bad_goal.clone(),
+            rule: ProofRule::IntegerAffineBound {
+                root_bound: std::sync::Arc::new(ProofNode {
+                    conclusion: prem.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                witness: crate::IntegerAffineWitness {
+                    root: a,
+                    target: mul_target,
+                    definition_axioms: vec![],
+                    literal_axioms: vec![],
+                },
+            },
+        };
+        assert!(
+            verify_bounded_certificate_with_receipt(
+                &ctx,
+                &bad_goal,
+                std::slice::from_ref(&prem),
+                &[],
+                &[],
+                &bad_proof,
+                &mut Budget::default(),
+                false,
+            )
+            .is_err(),
+            "false tighter multiplication bound must be rejected"
         );
     }
 }
