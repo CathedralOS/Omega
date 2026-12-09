@@ -23,8 +23,6 @@ source-admission = { path = "../../source-to-psi/representations/source-files/cu
 source-text = { path = "../../../../foundation/source-text" }
 wire = { path = "../../../../foundation/wire" }
 record-storage = { path = "../../../../foundation/record-storage" }
-cap-fs-ext = "4.0.3"
-cap-std = "4.0.3"
 artifacts = { path = "../../foundation/measurements" }
 optimization-selections = { path = "../../foundation/optimization-selections" }
 arena = { path = "../../../../foundation/arena" }
@@ -36,9 +34,6 @@ semantic-vocabulary = { path = "../../foundation/semantic-records" }
 terminal-psi = { path = "../../psi" }
 diagnostics = { path = "../../../../foundation/diagnostics" }
 worker-budget = { path = "../../foundation/worker-budget" }
-
-[target.'cfg(windows)'.dependencies]
-cap-primitives = "4.0.3"
 
 [dev-dependencies]
 source-compiler = { path = "../../source-to-psi", features = ["test-support"] }

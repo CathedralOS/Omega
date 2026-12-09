@@ -27,10 +27,7 @@ use crate::source_acquisition::tree::filesystem::IoResultAt;
 use crate::source_acquisition::tree::filesystem::io_error;
 #[cfg(test)]
 use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
-use cap_fs_ext::DirExt;
-#[cfg(unix)]
-use cap_std::fs::DirBuilderExt as CapabilityDirBuilderExt;
-use cap_std::fs::{
+use platform_custody::capability::fs::{
     Dir as CapabilityDirectory, DirBuilder as CapabilityDirBuilder, Metadata as CapabilityMetadata,
 };
 use std::ffi::{OsStr, OsString};
@@ -390,10 +387,11 @@ pub(crate) fn retain_private_cache_directory(
     }
     #[cfg(unix)]
     {
-        use cap_std::fs::PermissionsExt;
-
         parent
-            .set_permissions(name, cap_std::fs::Permissions::from_mode(0o700))
+            .set_permissions(
+                name,
+                platform_custody::capability::fs::Permissions::from_mode(0o700),
+            )
             .at(path)?;
         let retained = parent.symlink_metadata(name).at(path)?;
         if !same_capability_file_identity(&retained, &opened) {
@@ -408,8 +406,6 @@ pub(crate) fn retain_private_cache_directory(
     verify_capability_cache_node_owner_and_mode(kind, path, &opened)?;
     #[cfg(unix)]
     {
-        use cap_fs_ext::OsMetadataExt;
-
         if opened.mode() & 0o777 != 0o700 {
             return Err(cache_custody_invalid(
                 kind,

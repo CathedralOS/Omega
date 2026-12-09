@@ -5,8 +5,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use cap_fs_ext::DirExt;
-use cap_std::fs::Dir as CapabilityDirectory;
+use platform_custody::capability::fs::Dir as CapabilityDirectory;
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::platform::same_capability_file_identity;

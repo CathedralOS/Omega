@@ -19,8 +19,8 @@ use crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE;
 use crate::source_acquisition::tree::filesystem::IoResultAt;
 #[cfg(test)]
 use crate::source_acquisition::tree::filesystem::is_executable;
-use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
-use cap_std::fs::{
+use platform_custody::capability::fs::FollowSymlinks;
+use platform_custody::capability::fs::{
     Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
     OpenOptions as CapabilityOpenOptions,
 };
@@ -98,8 +98,6 @@ fn verify_capability_snapshot_directory_mode(
     path: &Path,
     metadata: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
-    use cap_fs_ext::OsMetadataExt;
-
     if metadata.mode() & 0o7777 != u32::from(CANONICAL_DIRECTORY_MODE) {
         return Err(cache_custody_invalid(
             kind,
@@ -125,8 +123,6 @@ fn verify_capability_snapshot_file_mode(
     path: &Path,
     metadata: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
-    use cap_fs_ext::OsMetadataExt;
-
     if !matches!(metadata.mode() & 0o7777, 0o444 | 0o555) {
         return Err(cache_custody_invalid(
             kind,
@@ -212,8 +208,6 @@ pub(crate) fn make_open_snapshot_read_only(
 
 #[cfg(unix)]
 fn capability_is_executable(metadata: &CapabilityMetadata) -> bool {
-    use cap_fs_ext::OsMetadataExt;
-
     metadata.mode() & 0o111 != 0
 }
 
@@ -222,10 +216,11 @@ fn set_open_snapshot_directory_read_only(
     directory: &CapabilityDirectory,
     path: &Path,
 ) -> Result<(), SourceResolveError> {
-    use cap_std::fs::PermissionsExt;
-
     directory
-        .set_permissions(".", cap_std::fs::Permissions::from_mode(0o555))
+        .set_permissions(
+            ".",
+            platform_custody::capability::fs::Permissions::from_mode(0o555),
+        )
         .at(path)
 }
 
@@ -322,9 +317,10 @@ fn set_snapshot_directory_read_only(_path: &Path) -> Result<(), SourceResolveErr
 pub(crate) fn make_open_tree_owner_writable(root: &CapabilityDirectory) {
     #[cfg(unix)]
     {
-        use cap_std::fs::PermissionsExt;
-
-        let _ = root.set_permissions(".", cap_std::fs::Permissions::from_mode(0o700));
+        let _ = root.set_permissions(
+            ".",
+            platform_custody::capability::fs::Permissions::from_mode(0o700),
+        );
         if let Ok(entries) = root.entries() {
             for entry in entries.flatten() {
                 let name = entry.file_name();

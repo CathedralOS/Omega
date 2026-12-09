@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use crate::source_acquisition::selection::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
+use crate::source_acquisition::selection::{
+    SourceCaptureObligation as Obligation, SourceCaptureRequest,
+};
 
 use super::{
     LocalSourceLimits, capture_local_source_input, capture_selected_local_source_input, temp_root,

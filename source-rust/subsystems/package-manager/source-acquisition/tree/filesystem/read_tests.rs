@@ -15,9 +15,9 @@ use super::read_capability_file_bounded;
 use super::read_opened_file_bounded;
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::test_support::temp_root;
-use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
-use cap_std::ambient_authority;
-use cap_std::fs::{Dir, File, Metadata, OpenOptions};
+use platform_custody::capability::ambient_authority;
+use platform_custody::capability::fs::FollowSymlinks;
+use platform_custody::capability::fs::{Dir, File, Metadata, OpenOptions};
 #[cfg(unix)]
 use std::ffi::OsStr;
 use std::fs::FileTimes;

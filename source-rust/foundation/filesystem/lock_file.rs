@@ -13,10 +13,9 @@
 // `FollowSymlinks::No`) then opens the winner's regular file or rejects a
 // symlink at that name.
 
-use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
-#[cfg(unix)]
-use cap_std::fs::OpenOptionsExt;
-use cap_std::fs::{Dir as CapabilityDirectory, File as CapabilityFile, OpenOptions};
+use crate::capability::fs::{
+    Dir as CapabilityDirectory, File as CapabilityFile, FollowSymlinks, OpenOptions,
+};
 use std::{io, path::Path};
 
 pub fn open_or_create_lock_file(

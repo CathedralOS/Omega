@@ -13,10 +13,7 @@ use super::{
     Path, PathBuf, RecordFileError, RecordFileLimits, RecordFileRoot, enforce_byte_limit, io_at,
     io_error, replay_exact, synchronize_directory, unconfirmed_at,
 };
-use cap_fs_ext::OpenOptionsFollowExt;
-#[cfg(unix)]
-use cap_std::fs::OpenOptionsExt;
-use cap_std::fs::Permissions;
+use crate::capability::fs::Permissions;
 use std::io::Write;
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};

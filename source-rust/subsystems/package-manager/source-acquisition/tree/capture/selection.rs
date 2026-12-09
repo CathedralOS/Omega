@@ -12,8 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::source_acquisition::selection::{SourceCaptureObligation, SourceCaptureRequest, SourceSelectionError};
-use cap_std::fs::Dir as CapabilityDirectory;
+use crate::source_acquisition::selection::{
+    SourceCaptureObligation, SourceCaptureRequest, SourceSelectionError,
+};
+use platform_custody::capability::fs::Dir as CapabilityDirectory;
 
 use super::traversal::{
     CapturedDirectoryObservation, CapturedMemberObservation, CapturedTreeObservations,
@@ -133,7 +135,7 @@ fn selection_io_error(root: &Path, reason: SourceSelectionError) -> SourceResolv
 struct ActiveDirectory {
     relative_path: PathBuf,
     directory: Arc<CapabilityDirectory>,
-    metadata: cap_std::fs::Metadata,
+    metadata: platform_custody::capability::fs::Metadata,
 }
 
 #[derive(Clone, Copy)]
@@ -149,7 +151,7 @@ struct ChildWork {
     relative_path: PathBuf,
     leaf_name: OsString,
     hint: ChildKindHint,
-    expected_opening: Option<cap_std::fs::Metadata>,
+    expected_opening: Option<platform_custody::capability::fs::Metadata>,
 }
 
 enum CaptureTask {
@@ -183,7 +185,8 @@ pub(super) fn capture_members(
     let root_arc = Arc::new(root_directory.try_clone().at(root)?);
     let budget = SharedBudget::new(root, limits);
     let mut seen_scoped: HashSet<Vec<u8>> = HashSet::from([Vec::new()]);
-    let mut partial_ancestors: BTreeMap<PathBuf, cap_std::fs::Metadata> = BTreeMap::new();
+    let mut partial_ancestors: BTreeMap<PathBuf, platform_custody::capability::fs::Metadata> =
+        BTreeMap::new();
     let mut initial_dirs: Vec<ActiveDirectory> = Vec::new();
     let mut explicit_leaves: Vec<ChildWork> = Vec::new();
     let mut enumerated_root = false;
@@ -512,7 +515,8 @@ fn list_and_partition_directory(
     output: &mut WorkerOutput,
 ) -> Result<(Vec<ChildWork>, Vec<ChildWork>), SourceResolveError> {
     let display = root.join(&dir.relative_path);
-    let mut raw_entries: Vec<(OsString, Option<cap_std::fs::FileType>)> = Vec::new();
+    let mut raw_entries: Vec<(OsString, Option<platform_custody::capability::fs::FileType>)> =
+        Vec::new();
     for member in dir.directory.entries().at(&display)? {
         let entry = member.at(&display)?;
         let name = entry.file_name();
@@ -736,7 +740,9 @@ fn process_child(
                     relative_bytes: canonical_relative_path_bytes(&item.relative_path),
                     relative_path: item.relative_path,
                     kind: SourceEntryKind::Symlink {
-                        target_bytes: crate::source_acquisition::tree::filesystem::raw_os_bytes(target.as_os_str()),
+                        target_bytes: crate::source_acquisition::tree::filesystem::raw_os_bytes(
+                            target.as_os_str(),
+                        ),
                     },
                 });
                 Ok(())
@@ -815,7 +821,9 @@ fn native_capture_path_is_canonical(path: &[u8]) -> bool {
                 .any(|component| component.is_empty() || matches!(component, b"." | b".."))
     }
     #[cfg(not(unix))]
-    crate::source_acquisition::selection::canonical_filesystem_metadata_path_is_canonical(path, false)
+    crate::source_acquisition::selection::canonical_filesystem_metadata_path_is_canonical(
+        path, false,
+    )
 }
 
 #[cfg(unix)]

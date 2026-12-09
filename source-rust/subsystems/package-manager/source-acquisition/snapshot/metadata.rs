@@ -10,10 +10,11 @@ use crate::source_acquisition::limits::{
     LOCAL_SNAPSHOT_METADATA, LOCAL_SNAPSHOT_POLICY, LOCAL_SNAPSHOT_SOURCE, LocalSourceLimits,
 };
 use crate::source_acquisition::tree::ResolvedLocalSource;
-use crate::source_acquisition::tree::capture::{SourceTreePolicy, capture_local_source_from_open_root};
+use crate::source_acquisition::tree::capture::{
+    SourceTreePolicy, capture_local_source_from_open_root,
+};
 use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
 use crate::source_acquisition::{take_framed_bytes, take_u64};
-use cap_fs_ext::DirExt;
 use std::path::Path;
 
 use super::permissions::verify_open_snapshot_tree_modes;

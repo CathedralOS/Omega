@@ -14,7 +14,9 @@
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::lock::StorageEntryLock;
-use crate::source_acquisition::custody::tree::{StorageCustodyKind, cache_custody_invalid, read_bounded_cache_record};
+use crate::source_acquisition::custody::tree::{
+    StorageCustodyKind, cache_custody_invalid, read_bounded_cache_record,
+};
 use crate::source_acquisition::error::{cache_invalid, git_tree_invalid};
 use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
 use crate::source_acquisition::git::executable::GitExecutor;
@@ -31,10 +33,11 @@ use crate::source_acquisition::tree::capture::{
     CapturedLocalEntry, CapturedLocalEntryKind, SourceTreePolicy, capture_exact_materialized,
     capture_local_source_from_open_root,
 };
-use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
+use crate::source_acquisition::tree::filesystem::{
+    IoResultAt, io_error, open_absolute_directory_nofollow,
+};
 use crate::source_acquisition::tree::identity::SourceIdentityHasher;
-use cap_fs_ext::DirExt;
-use cap_std::fs::Dir as CapabilityDirectory;
+use platform_custody::capability::fs::Dir as CapabilityDirectory;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -45,7 +48,9 @@ use crate::source_acquisition::snapshot::construction::{
     create_snapshot_symlink_from_open_root, open_or_create_snapshot_directory,
     write_snapshot_file_from_open_root,
 };
-use crate::source_acquisition::snapshot::permissions::{make_open_snapshot_read_only, verify_open_snapshot_tree_modes};
+use crate::source_acquisition::snapshot::permissions::{
+    make_open_snapshot_read_only, verify_open_snapshot_tree_modes,
+};
 use crate::source_acquisition::snapshot::publication::PendingMaterializedSnapshot;
 
 pub(crate) fn resolve_git_snapshot(

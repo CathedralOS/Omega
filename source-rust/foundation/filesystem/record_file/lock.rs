@@ -62,7 +62,7 @@ impl RecordFileRoot {
 
 impl RecordFileLock {
     pub fn verify_current(&self) -> Result<(), RecordFileError> {
-        let metadata = cap_std::fs::Metadata::from_file(&self.file)
+        let metadata = crate::capability::fs::Metadata::from_file(&self.file)
             .map_err(|error| io_error(&self.display_path, error))?;
         verify_regular_identity(
             &self.directory,

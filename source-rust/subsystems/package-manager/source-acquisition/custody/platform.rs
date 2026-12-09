@@ -18,10 +18,12 @@ use crate::source_acquisition::SourceResolveError;
 #[cfg(any(target_os = "macos", windows))]
 use crate::source_acquisition::tree::filesystem::{IoResultAt, open_absolute_directory_nofollow};
 #[cfg(any(target_os = "macos", windows))]
-use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+use platform_custody::capability::fs::FollowSymlinks;
 #[cfg(any(target_os = "macos", windows))]
-use cap_std::fs::OpenOptions as CapabilityOpenOptions;
-use cap_std::fs::{Dir as CapabilityDirectory, Metadata as CapabilityMetadata};
+use platform_custody::capability::fs::OpenOptions as CapabilityOpenOptions;
+use platform_custody::capability::fs::{
+    Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
+};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::path::Path;
@@ -44,9 +46,22 @@ pub(crate) fn same_capability_file_identity(
     left: &CapabilityMetadata,
     right: &CapabilityMetadata,
 ) -> bool {
-    use cap_fs_ext::MetadataExt;
-
-    left.dev() == right.dev() && left.ino() == right.ino()
+    #[cfg(unix)]
+    {
+        left.dev() == right.dev() && left.ino() == right.ino()
+    }
+    #[cfg(windows)]
+    {
+        matches!(
+            (
+                left.volume_serial_number(),
+                left.file_index(),
+                right.volume_serial_number(),
+                right.file_index(),
+            ),
+            (Some(lv), Some(li), Some(rv), Some(ri)) if lv == rv && li == ri
+        )
+    }
 }
 
 pub(crate) fn verify_capability_cache_node_owner_and_mode(
@@ -56,7 +71,6 @@ pub(crate) fn verify_capability_cache_node_owner_and_mode(
 ) -> Result<(), SourceResolveError> {
     #[cfg(unix)]
     {
-        use cap_fs_ext::OsMetadataExt;
         verify_owner_and_mode(
             kind,
             path,
@@ -153,8 +167,6 @@ pub(super) fn retain_verified_windows_cache_ancestor(
     classified: &std::fs::Metadata,
     verified_parent: Option<&CapabilityDirectory>,
 ) -> Result<CapabilityDirectory, SourceResolveError> {
-    use cap_fs_ext::DirExt;
-
     let directory = match verified_parent {
         Some(parent) => parent.open_dir_nofollow(path.file_name().ok_or_else(|| {
             cache_custody_invalid(kind, path, "cache ancestor has no child component")
@@ -331,8 +343,6 @@ pub(crate) fn verify_macos_cache_ancestor_acl_custody(
     classified: &std::fs::Metadata,
     parent: Option<&CapabilityDirectory>,
 ) -> Result<Option<CapabilityDirectory>, SourceResolveError> {
-    use cap_fs_ext::DirExt;
-
     let opened = match parent {
         None => open_absolute_directory_nofollow(path),
         Some(parent) => match path.file_name() {

@@ -1,0 +1,935 @@
+//! Handle-anchored, symlink-safe capability filesystem operations replacing
+//! `cap-std`, `cap-fs-ext`, and `cap-primitives` across `source-rust/`.
+//!
+//! - On Unix (`unix.rs`), every operation walks components via `openat` with
+//!   `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and executes leaf operations via
+//!   `*at` syscalls (`openat`, `mkdirat`, `unlinkat`, `renameat`, `linkat`,
+//!   `readlinkat`, `fstatat`, `fchmodat`, `fdopendir`).
+//! - On Windows (`windows.rs`), every operation walks components via native
+//!   NT handle-relative `NtCreateFile(RootDirectory = parent, FILE_OPEN_REPARSE_POINT)`
+//!   and executes leaf operations via `SetFileInformationByHandle`,
+//!   `GetFileInformationByHandle`, `NtQueryDirectoryFile`, and
+//!   `DeviceIoControl(FSCTL_GET_REPARSE_POINT)`.
+
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(unix)]
+use unix as imp;
+#[cfg(windows)]
+use windows as imp;
+
+/// Capability token mirroring `cap_std::AmbientAuthority` for explicit root opens.
+#[derive(Clone, Copy, Debug)]
+pub struct AmbientAuthority(());
+
+/// Obtain the ambient authority token required by `Dir::open_ambient_dir`.
+#[must_use]
+pub const fn ambient_authority() -> AmbientAuthority {
+    AmbientAuthority(())
+}
+
+pub mod time {
+    use std::time::{Duration, SystemTimeError};
+
+    /// System timestamp wrapper matching `cap_std::time::SystemTime`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub struct SystemTime(std::time::SystemTime);
+
+    impl SystemTime {
+        #[must_use]
+        pub const fn from_std(time: std::time::SystemTime) -> Self {
+            Self(time)
+        }
+
+        #[must_use]
+        pub const fn into_std(self) -> std::time::SystemTime {
+            self.0
+        }
+
+        pub fn duration_since(self, earlier: Self) -> Result<Duration, SystemTimeError> {
+            self.0.duration_since(earlier.0)
+        }
+
+        pub fn elapsed(self) -> Result<Duration, SystemTimeError> {
+            self.0.elapsed()
+        }
+    }
+}
+
+pub mod fs {
+    use super::AmbientAuthority;
+    use super::imp;
+    use super::time::SystemTime;
+    use std::ffi::OsString;
+    use std::io::{self, Read, Seek, SeekFrom, Write};
+    use std::path::{Component, Path, PathBuf};
+
+    /// Controls whether the final path component may traverse a symbolic link.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum FollowSymlinks {
+        Yes,
+        No,
+    }
+
+    /// Validated relative path components inside a capability directory.
+    pub(super) enum ValidatedPath<'a> {
+        /// `.` (the capability directory itself).
+        Dot,
+        /// Zero or more intermediate directory components plus one final leaf.
+        Relative {
+            parents: Vec<&'a std::ffi::OsStr>,
+            leaf: &'a std::ffi::OsStr,
+        },
+    }
+
+    pub(super) fn validate_relative_path(path: &Path) -> io::Result<ValidatedPath<'_>> {
+        let mut components = Vec::new();
+        for comp in path.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::Normal(part) => {
+                    if part.is_empty() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "empty path component",
+                        ));
+                    }
+                    components.push(part);
+                }
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "path escapes capability directory",
+                    ));
+                }
+            }
+        }
+        match components.pop() {
+            None => {
+                if path.as_os_str().is_empty() {
+                    Err(io::Error::new(io::ErrorKind::NotFound, "empty path"))
+                } else {
+                    Ok(ValidatedPath::Dot)
+                }
+            }
+            Some(leaf) => Ok(ValidatedPath::Relative {
+                parents: components,
+                leaf,
+            }),
+        }
+    }
+
+    /// Options controlling capability-relative file opens.
+    #[derive(Clone, Debug)]
+    pub struct OpenOptions {
+        pub(super) read: bool,
+        pub(super) write: bool,
+        pub(super) append: bool,
+        pub(super) truncate: bool,
+        pub(super) create: bool,
+        pub(super) create_new: bool,
+        pub(super) follow: FollowSymlinks,
+        pub(super) nonblock: bool,
+        pub(super) sync: bool,
+        #[cfg(unix)]
+        pub(super) mode: u32,
+        #[cfg(unix)]
+        pub(super) custom_flags: i32,
+    }
+
+    impl Default for OpenOptions {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl OpenOptions {
+        #[must_use]
+        pub fn new() -> Self {
+            Self {
+                read: false,
+                write: false,
+                append: false,
+                truncate: false,
+                create: false,
+                create_new: false,
+                follow: FollowSymlinks::Yes,
+                nonblock: false,
+                sync: false,
+                #[cfg(unix)]
+                mode: 0o666,
+                #[cfg(unix)]
+                custom_flags: 0,
+            }
+        }
+
+        pub fn read(&mut self, read: bool) -> &mut Self {
+            self.read = read;
+            self
+        }
+
+        pub fn write(&mut self, write: bool) -> &mut Self {
+            self.write = write;
+            self
+        }
+
+        pub fn append(&mut self, append: bool) -> &mut Self {
+            self.append = append;
+            self
+        }
+
+        pub fn truncate(&mut self, truncate: bool) -> &mut Self {
+            self.truncate = truncate;
+            self
+        }
+
+        pub fn create(&mut self, create: bool) -> &mut Self {
+            self.create = create;
+            self
+        }
+
+        pub fn create_new(&mut self, create_new: bool) -> &mut Self {
+            self.create_new = create_new;
+            self
+        }
+
+        pub fn follow(&mut self, follow: FollowSymlinks) -> &mut Self {
+            self.follow = follow;
+            self
+        }
+
+        pub fn nonblock(&mut self, nonblock: bool) -> &mut Self {
+            self.nonblock = nonblock;
+            self
+        }
+
+        pub fn sync(&mut self, sync: bool) -> &mut Self {
+            self.sync = sync;
+            self
+        }
+
+        #[cfg(unix)]
+        pub fn mode(&mut self, mode: u32) -> &mut Self {
+            self.mode = mode;
+            self
+        }
+
+        #[cfg(unix)]
+        pub fn custom_flags(&mut self, flags: i32) -> &mut Self {
+            self.custom_flags = flags;
+            self
+        }
+    }
+
+    /// Directory builder options for `Dir::create_dir_with`.
+    #[derive(Clone, Debug)]
+    pub struct DirBuilder {
+        pub(super) recursive: bool,
+        #[cfg(unix)]
+        pub(super) mode: u32,
+    }
+
+    impl Default for DirBuilder {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl DirBuilder {
+        #[must_use]
+        pub fn new() -> Self {
+            Self {
+                recursive: false,
+                #[cfg(unix)]
+                mode: 0o777,
+            }
+        }
+
+        pub fn recursive(&mut self, recursive: bool) -> &mut Self {
+            self.recursive = recursive;
+            self
+        }
+
+        #[cfg(unix)]
+        pub fn mode(&mut self, mode: u32) -> &mut Self {
+            self.mode = mode;
+            self
+        }
+    }
+
+    /// File type classification (`is_file`, `is_dir`, `is_symlink`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub struct FileType(pub(super) imp::FileTypeInner);
+
+    impl FileType {
+        #[must_use]
+        pub fn is_dir(&self) -> bool {
+            self.0.is_dir()
+        }
+
+        #[must_use]
+        pub fn is_file(&self) -> bool {
+            self.0.is_file()
+        }
+
+        #[must_use]
+        pub fn is_symlink(&self) -> bool {
+            self.0.is_symlink()
+        }
+    }
+
+    /// File permissions (`readonly` on all platforms, POSIX `mode` on Unix).
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Permissions(pub(super) imp::PermissionsInner);
+
+    impl Permissions {
+        #[must_use]
+        pub fn readonly(&self) -> bool {
+            self.0.readonly()
+        }
+
+        pub fn set_readonly(&mut self, readonly: bool) {
+            self.0.set_readonly(readonly);
+        }
+
+        #[cfg(unix)]
+        #[must_use]
+        pub fn mode(&self) -> u32 {
+            self.0.mode()
+        }
+
+        #[cfg(unix)]
+        #[must_use]
+        pub fn from_mode(mode: u32) -> Self {
+            Self(imp::PermissionsInner::from_mode(mode))
+        }
+    }
+
+    /// Handle-verified metadata including OS identity fields.
+    #[derive(Clone, Debug)]
+    pub struct Metadata(pub(super) imp::MetadataInner);
+
+    impl Metadata {
+        pub fn from_file(file: &std::fs::File) -> io::Result<Self> {
+            imp::MetadataInner::from_file(file).map(Self)
+        }
+
+        #[cfg(windows)]
+        #[must_use]
+        pub fn from_just_metadata(metadata: std::fs::Metadata) -> Self {
+            Self(imp::MetadataInner::from_just_metadata(metadata))
+        }
+
+        #[must_use]
+        pub fn file_type(&self) -> FileType {
+            FileType(self.0.file_type())
+        }
+
+        #[must_use]
+        pub fn is_dir(&self) -> bool {
+            self.file_type().is_dir()
+        }
+
+        #[must_use]
+        pub fn is_file(&self) -> bool {
+            self.file_type().is_file()
+        }
+
+        #[must_use]
+        pub fn is_symlink(&self) -> bool {
+            self.file_type().is_symlink()
+        }
+
+        #[must_use]
+        pub fn len(&self) -> u64 {
+            self.0.len()
+        }
+
+        #[must_use]
+        pub fn is_empty(&self) -> bool {
+            self.len() == 0
+        }
+
+        #[must_use]
+        pub fn permissions(&self) -> Permissions {
+            Permissions(self.0.permissions())
+        }
+
+        pub fn modified(&self) -> io::Result<SystemTime> {
+            self.0.modified().map(SystemTime::from_std)
+        }
+
+        #[cfg(unix)]
+        #[must_use]
+        pub fn dev(&self) -> u64 {
+            self.0.dev()
+        }
+
+        #[cfg(unix)]
+        #[must_use]
+        pub fn ino(&self) -> u64 {
+            self.0.ino()
+        }
+
+        #[cfg(unix)]
+        #[must_use]
+        pub fn nlink(&self) -> u64 {
+            self.0.nlink()
+        }
+
+        #[cfg(unix)]
+        #[must_use]
+        pub fn uid(&self) -> u32 {
+            self.0.uid()
+        }
+
+        #[cfg(unix)]
+        #[must_use]
+        pub fn gid(&self) -> u32 {
+            self.0.gid()
+        }
+
+        #[cfg(unix)]
+        #[must_use]
+        pub fn mode(&self) -> u32 {
+            self.0.mode()
+        }
+
+        #[cfg(unix)]
+        #[must_use]
+        pub fn ctime(&self) -> i64 {
+            self.0.ctime()
+        }
+
+        #[cfg(unix)]
+        #[must_use]
+        pub fn ctime_nsec(&self) -> i64 {
+            self.0.ctime_nsec()
+        }
+
+        #[cfg(windows)]
+        #[must_use]
+        pub fn volume_serial_number(&self) -> Option<u32> {
+            self.0.volume_serial_number()
+        }
+
+        #[cfg(windows)]
+        #[must_use]
+        pub fn file_index(&self) -> Option<u64> {
+            self.0.file_index()
+        }
+
+        #[cfg(windows)]
+        #[must_use]
+        pub fn number_of_links(&self) -> Option<u32> {
+            self.0.number_of_links()
+        }
+
+        #[cfg(windows)]
+        #[must_use]
+        pub fn nlink(&self) -> u64 {
+            u64::from(self.0.number_of_links().unwrap_or(0))
+        }
+
+        /// Fail-closed OS object-identity comparison (`(dev, ino)` on Unix,
+        /// `(volume_serial_number, file_index)` on Windows).
+        #[must_use]
+        pub fn same_identity(&self, other: &Self) -> bool {
+            #[cfg(unix)]
+            {
+                self.dev() == other.dev() && self.ino() == other.ino()
+            }
+            #[cfg(windows)]
+            {
+                matches!(
+                    (
+                        self.volume_serial_number(),
+                        self.file_index(),
+                        other.volume_serial_number(),
+                        other.file_index(),
+                    ),
+                    (Some(lv), Some(li), Some(rv), Some(ri)) if lv == rv && li == ri
+                )
+            }
+        }
+    }
+
+    /// Open file handle acquired through a capability directory.
+    #[derive(Debug)]
+    pub struct File(std::fs::File);
+
+    impl File {
+        #[must_use]
+        pub fn from_std(file: std::fs::File) -> Self {
+            Self(file)
+        }
+
+        #[must_use]
+        pub fn into_std(self) -> std::fs::File {
+            self.0
+        }
+
+        pub fn metadata(&self) -> io::Result<Metadata> {
+            Metadata::from_file(&self.0)
+        }
+
+        pub fn set_len(&self, size: u64) -> io::Result<()> {
+            self.0.set_len(size)
+        }
+
+        pub fn set_permissions(&self, perm: Permissions) -> io::Result<()> {
+            imp::set_file_permissions(&self.0, perm.0)
+        }
+
+        pub fn set_times(&self, times: std::fs::FileTimes) -> io::Result<()> {
+            self.0.set_times(times)
+        }
+
+        pub fn sync_all(&self) -> io::Result<()> {
+            self.0.sync_all()
+        }
+
+        pub fn sync_data(&self) -> io::Result<()> {
+            self.0.sync_data()
+        }
+
+        pub fn try_clone(&self) -> io::Result<Self> {
+            self.0.try_clone().map(Self)
+        }
+    }
+
+    impl Read for File {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl Read for &File {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            (&self.0).read(buf)
+        }
+    }
+
+    impl Write for File {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    impl Write for &File {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            (&self.0).write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            (&self.0).flush()
+        }
+    }
+
+    impl Seek for File {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+
+    #[cfg(unix)]
+    impl std::os::fd::AsRawFd for File {
+        fn as_raw_fd(&self) -> std::os::fd::RawFd {
+            self.0.as_raw_fd()
+        }
+    }
+
+    #[cfg(unix)]
+    impl std::os::fd::AsFd for File {
+        fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+            self.0.as_fd()
+        }
+    }
+
+    #[cfg(windows)]
+    impl std::os::windows::io::AsRawHandle for File {
+        fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
+            self.0.as_raw_handle()
+        }
+    }
+
+    #[cfg(windows)]
+    impl std::os::windows::io::AsHandle for File {
+        fn as_handle(&self) -> std::os::windows::io::BorrowedHandle<'_> {
+            self.0.as_handle()
+        }
+    }
+
+    /// Directory entry yielded by `Dir::entries`.
+    pub struct DirEntry(pub(super) imp::DirEntryInner);
+
+    impl DirEntry {
+        #[must_use]
+        pub fn file_name(&self) -> OsString {
+            self.0.file_name()
+        }
+
+        pub fn file_type(&self) -> io::Result<FileType> {
+            self.0.file_type().map(FileType)
+        }
+
+        pub fn metadata(&self) -> io::Result<Metadata> {
+            self.0.metadata().map(Metadata)
+        }
+
+        pub fn open(&self) -> io::Result<File> {
+            self.0.open().map(File)
+        }
+
+        pub fn open_dir(&self) -> io::Result<Dir> {
+            self.0.open_dir().map(Dir)
+        }
+    }
+
+    /// Iterator over direct entries of a capability directory.
+    pub struct ReadDir(pub(super) imp::ReadDirInner);
+
+    impl Iterator for ReadDir {
+        type Item = io::Result<DirEntry>;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            self.0.next().map(|res| res.map(DirEntry))
+        }
+    }
+
+    /// Handle-anchored capability directory.
+    #[derive(Debug)]
+    pub struct Dir(pub(super) imp::DirInner);
+
+    impl Dir {
+        pub fn open_ambient_dir(
+            path: impl AsRef<Path>,
+            _ambient_authority: AmbientAuthority,
+        ) -> io::Result<Self> {
+            imp::DirInner::open_ambient_dir(path.as_ref()).map(Self)
+        }
+
+        pub fn try_clone(&self) -> io::Result<Self> {
+            self.0.try_clone().map(Self)
+        }
+
+        pub fn open_dir(&self, path: impl AsRef<Path>) -> io::Result<Self> {
+            self.0
+                .open_dir(path.as_ref(), FollowSymlinks::Yes)
+                .map(Self)
+        }
+
+        pub fn open_dir_nofollow(&self, path: impl AsRef<Path>) -> io::Result<Self> {
+            self.0.open_dir(path.as_ref(), FollowSymlinks::No).map(Self)
+        }
+
+        pub fn open(&self, path: impl AsRef<Path>) -> io::Result<File> {
+            let mut opts = OpenOptions::new();
+            opts.read(true);
+            self.open_with(path, &opts)
+        }
+
+        pub fn open_with(&self, path: impl AsRef<Path>, options: &OpenOptions) -> io::Result<File> {
+            self.0.open_with(path.as_ref(), options).map(File)
+        }
+
+        pub fn create_dir(&self, path: impl AsRef<Path>) -> io::Result<()> {
+            self.0.create_dir(path.as_ref(), &DirBuilder::new())
+        }
+
+        pub fn create_dir_all(&self, path: impl AsRef<Path>) -> io::Result<()> {
+            let mut builder = DirBuilder::new();
+            builder.recursive(true);
+            self.0.create_dir(path.as_ref(), &builder)
+        }
+
+        pub fn create_dir_with(
+            &self,
+            path: impl AsRef<Path>,
+            builder: &DirBuilder,
+        ) -> io::Result<()> {
+            self.0.create_dir(path.as_ref(), builder)
+        }
+
+        pub fn entries(&self) -> io::Result<ReadDir> {
+            self.0.entries().map(ReadDir)
+        }
+
+        pub fn dir_metadata(&self) -> io::Result<Metadata> {
+            self.0.dir_metadata().map(Metadata)
+        }
+
+        pub fn symlink_metadata(&self, path: impl AsRef<Path>) -> io::Result<Metadata> {
+            self.0.symlink_metadata(path.as_ref()).map(Metadata)
+        }
+
+        pub fn metadata(&self, path: impl AsRef<Path>) -> io::Result<Metadata> {
+            self.0.metadata(path.as_ref()).map(Metadata)
+        }
+
+        pub fn exists(&self, path: impl AsRef<Path>) -> bool {
+            self.metadata(path).is_ok()
+        }
+
+        pub fn set_permissions(&self, path: impl AsRef<Path>, perm: Permissions) -> io::Result<()> {
+            self.0.set_permissions(path.as_ref(), perm.0)
+        }
+
+        pub fn remove_file(&self, path: impl AsRef<Path>) -> io::Result<()> {
+            self.0.remove_file(path.as_ref())
+        }
+
+        pub fn remove_dir(&self, path: impl AsRef<Path>) -> io::Result<()> {
+            self.0.remove_dir(path.as_ref())
+        }
+
+        pub fn remove_dir_all(&self, path: impl AsRef<Path>) -> io::Result<()> {
+            self.0.remove_dir_all(path.as_ref())
+        }
+
+        pub fn remove_open_dir_all(self) -> io::Result<()> {
+            self.0.remove_open_dir_all()
+        }
+
+        pub fn rename(
+            &self,
+            from: impl AsRef<Path>,
+            to_dir: &Self,
+            to: impl AsRef<Path>,
+        ) -> io::Result<()> {
+            self.0.rename(from.as_ref(), &to_dir.0, to.as_ref())
+        }
+
+        pub fn hard_link(
+            &self,
+            src_path: impl AsRef<Path>,
+            dst_dir: &Self,
+            dst_path: impl AsRef<Path>,
+        ) -> io::Result<()> {
+            self.0
+                .hard_link(src_path.as_ref(), &dst_dir.0, dst_path.as_ref())
+        }
+
+        pub fn read_link_contents(&self, path: impl AsRef<Path>) -> io::Result<PathBuf> {
+            self.0.read_link_contents(path.as_ref())
+        }
+
+        pub fn symlink_file(
+            &self,
+            original: impl AsRef<Path>,
+            link: impl AsRef<Path>,
+        ) -> io::Result<()> {
+            self.0.symlink_file(original.as_ref(), link.as_ref())
+        }
+
+        /// Resolve `path` strictly within this capability directory, expanding
+        /// relative symbolic links while refusing any traversal or link target
+        /// that escapes the capability root.
+        pub fn canonicalize(&self, path: impl AsRef<Path>) -> io::Result<PathBuf> {
+            use std::collections::VecDeque;
+
+            let mut queue: VecDeque<OsString> = VecDeque::new();
+            for comp in path.as_ref().components() {
+                match comp {
+                    Component::CurDir => {}
+                    Component::ParentDir => queue.push_back(OsString::from("..")),
+                    Component::Normal(part) => queue.push_back(part.to_os_string()),
+                    Component::RootDir | Component::Prefix(_) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "path escapes capability directory",
+                        ));
+                    }
+                }
+            }
+
+            let mut resolved: Vec<OsString> = Vec::new();
+            let mut symlinks_followed = 0usize;
+            while let Some(part) = queue.pop_front() {
+                if part == "." {
+                    continue;
+                }
+                if part == ".." {
+                    if resolved.pop().is_none() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "path escapes capability directory",
+                        ));
+                    }
+                    continue;
+                }
+                let mut candidate = PathBuf::new();
+                for seg in &resolved {
+                    candidate.push(seg);
+                }
+                candidate.push(&part);
+
+                let meta = self.symlink_metadata(&candidate)?;
+                if meta.is_symlink() {
+                    symlinks_followed += 1;
+                    if symlinks_followed > 40 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "too many levels of symbolic links",
+                        ));
+                    }
+                    let target = self.read_link_contents(&candidate)?;
+                    let mut target_parts = Vec::new();
+                    for comp in target.components() {
+                        match comp {
+                            Component::CurDir => {}
+                            Component::ParentDir => target_parts.push(OsString::from("..")),
+                            Component::Normal(p) => target_parts.push(p.to_os_string()),
+                            Component::RootDir | Component::Prefix(_) => {
+                                return Err(io::Error::new(
+                                    io::ErrorKind::PermissionDenied,
+                                    "symbolic link escapes capability directory",
+                                ));
+                            }
+                        }
+                    }
+                    for seg in target_parts.into_iter().rev() {
+                        queue.push_front(seg);
+                    }
+                } else {
+                    resolved.push(part);
+                }
+            }
+
+            let mut out = PathBuf::new();
+            for seg in resolved {
+                out.push(seg);
+            }
+            if out.as_os_str().is_empty() {
+                Ok(PathBuf::from("."))
+            } else {
+                Ok(out)
+            }
+        }
+
+        #[cfg(unix)]
+        #[must_use]
+        pub fn into_std_file(self) -> std::fs::File {
+            self.0.into_std_file()
+        }
+
+        #[cfg(windows)]
+        #[must_use]
+        pub fn into_std_file(self) -> std::fs::File {
+            self.0.into_std_file()
+        }
+    }
+
+    #[cfg(unix)]
+    impl std::os::fd::AsRawFd for Dir {
+        fn as_raw_fd(&self) -> std::os::fd::RawFd {
+            self.0.as_raw_fd()
+        }
+    }
+
+    #[cfg(unix)]
+    impl std::os::fd::AsFd for Dir {
+        fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+            self.0.as_fd()
+        }
+    }
+
+    #[cfg(windows)]
+    impl std::os::windows::io::AsRawHandle for Dir {
+        fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
+            self.0.as_raw_handle()
+        }
+    }
+
+    #[cfg(windows)]
+    impl std::os::windows::io::AsHandle for Dir {
+        fn as_handle(&self) -> std::os::windows::io::BorrowedHandle<'_> {
+            self.0.as_handle()
+        }
+    }
+
+    #[cfg(windows)]
+    impl From<Dir> for std::os::windows::io::OwnedHandle {
+        fn from(dir: Dir) -> Self {
+            dir.0.into_owned_handle()
+        }
+    }
+
+    #[cfg(unix)]
+    impl From<Dir> for std::os::fd::OwnedFd {
+        fn from(dir: Dir) -> Self {
+            dir.0.into_owned_fd()
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::temporary_directory::TemporaryDirectory;
+        use std::io::{Read, Write};
+
+        #[test]
+        fn capability_dir_rejects_parent_and_absolute_escapes() {
+            let tmp = TemporaryDirectory::create("capability-escape", false).unwrap();
+            let dir = Dir::open_ambient_dir(tmp.path(), super::super::ambient_authority()).unwrap();
+            for bad in ["../outside", "a/../../outside", "/etc/passwd"] {
+                assert!(dir.open_dir_nofollow(bad).is_err(), "must reject {bad}");
+                assert!(dir.symlink_metadata(bad).is_err(), "must reject {bad}");
+                assert!(dir.canonicalize(bad).is_err(), "must reject {bad}");
+                let mut opts = OpenOptions::new();
+                opts.read(true).follow(FollowSymlinks::No);
+                assert!(dir.open_with(bad, &opts).is_err(), "must reject {bad}");
+            }
+        }
+
+        #[test]
+        fn capability_dir_round_trips_files_links_renames_and_recursive_removal() {
+            let tmp = TemporaryDirectory::create("capability-ops", false).unwrap();
+            let dir = Dir::open_ambient_dir(tmp.path(), super::super::ambient_authority()).unwrap();
+            dir.create_dir_all("nested/child").unwrap();
+            let sub = dir.open_dir_nofollow("nested/child").unwrap();
+            let mut create = OpenOptions::new();
+            create
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .follow(FollowSymlinks::No);
+            let mut file = sub.open_with("alpha.bin", &create).unwrap();
+            file.write_all(b"hello capability").unwrap();
+            file.sync_all().unwrap();
+            let meta_a = file.metadata().unwrap();
+            drop(file);
+
+            sub.hard_link("alpha.bin", &sub, "beta.bin").unwrap();
+            let meta_b = sub.symlink_metadata("beta.bin").unwrap();
+            assert!(meta_a.same_identity(&meta_b));
+
+            sub.rename("beta.bin", &sub, "gamma.bin").unwrap();
+            assert!(sub.symlink_metadata("beta.bin").is_err());
+            let mut read_back = String::new();
+            sub.open("gamma.bin")
+                .unwrap()
+                .read_to_string(&mut read_back)
+                .unwrap();
+            assert_eq!(read_back, "hello capability");
+
+            let names: Vec<OsString> = sub
+                .entries()
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert_eq!(names.len(), 2);
+
+            let nested = dir.open_dir_nofollow("nested").unwrap();
+            nested.remove_open_dir_all().unwrap();
+            assert!(dir.symlink_metadata("nested").is_err());
+        }
+    }
+}

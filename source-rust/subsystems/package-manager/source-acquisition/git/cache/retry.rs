@@ -17,7 +17,7 @@ use crate::source_acquisition::limits::{GIT_CACHE_METADATA, LocalSourceLimits};
 use crate::source_acquisition::snapshot::permissions::make_open_tree_owner_writable;
 use crate::source_acquisition::tree::filesystem::IoResultAt;
 use crate::source_acquisition::tree::filesystem::io_error;
-use cap_std::fs::Dir as CapabilityDirectory;
+use platform_custody::capability::fs::Dir as CapabilityDirectory;
 use std::ffi::OsStr;
 use std::path::Path;
 

@@ -14,8 +14,7 @@ use crate::source_acquisition::tree::filesystem::IoResultAt;
 use crate::source_acquisition::tree::filesystem::io_error;
 #[cfg(test)]
 use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
-use cap_fs_ext::DirExt;
-use cap_std::fs::Dir as CapabilityDirectory;
+use platform_custody::capability::fs::Dir as CapabilityDirectory;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;

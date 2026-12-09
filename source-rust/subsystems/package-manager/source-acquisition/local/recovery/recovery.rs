@@ -10,13 +10,14 @@ use crate::source_acquisition::custody::tree::verify_local_cache_custody;
 use crate::source_acquisition::error::local_snapshot_invalid;
 use crate::source_acquisition::identity::SourceContentDigest;
 use crate::source_acquisition::limits::{LOCAL_CACHE_SNAPSHOTS, LocalSourceLimits};
-use crate::source_acquisition::snapshot::metadata::{local_snapshot_content_identity, verify_local_snapshot};
+use crate::source_acquisition::snapshot::metadata::{
+    local_snapshot_content_identity, verify_local_snapshot,
+};
 use crate::source_acquisition::storage::RetainedStorageLane;
 use crate::source_acquisition::tree::ResolvedLocalSource;
 use crate::source_acquisition::tree::filesystem::IoResultAt;
 use crate::source_acquisition::tree::filesystem::io_error;
-use cap_fs_ext::DirExt;
-use cap_std::fs::Dir;
+use platform_custody::capability::fs::Dir;
 use std::ffi::OsStr;
 use std::path::{Component, Path};
 

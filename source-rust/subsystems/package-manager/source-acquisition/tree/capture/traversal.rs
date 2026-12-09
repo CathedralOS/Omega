@@ -15,15 +15,19 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use cap_std::fs::Dir as CapabilityDirectory;
+use platform_custody::capability::fs::Dir as CapabilityDirectory;
 
 use super::traversal_observations::{SourceEntry, SourceEntryKind, SourceTreePolicy};
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::error::{local_source_changed, too_many_files};
 use crate::source_acquisition::limits::{DEFAULT_BUILD_OUTPUT_DIRECTORY, LocalSourceLimits};
 #[cfg(test)]
-use crate::source_acquisition::tree::filesystem::{CapturedEntryObservation, require_unchanged_entry};
-use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_captured_directory, raw_os_bytes};
+use crate::source_acquisition::tree::filesystem::{
+    CapturedEntryObservation, require_unchanged_entry,
+};
+use crate::source_acquisition::tree::filesystem::{
+    IoResultAt, io_error, open_captured_directory, raw_os_bytes,
+};
 
 /// Cap retained capability directory handles so deep or wide trees never press
 /// against host file-descriptor limits while still avoiding per-file root walks.
@@ -237,13 +241,13 @@ fn open_from_root(
 
 pub(super) struct CapturedDirectoryObservation {
     pub(super) relative_path: PathBuf,
-    pub(super) metadata: cap_std::fs::Metadata,
+    pub(super) metadata: platform_custody::capability::fs::Metadata,
     pub(super) listed_names: Option<Vec<OsString>>,
 }
 
 pub(super) struct CapturedMemberObservation {
     pub(super) relative_path: PathBuf,
-    pub(super) metadata: cap_std::fs::Metadata,
+    pub(super) metadata: platform_custody::capability::fs::Metadata,
 }
 
 #[derive(Default)]
@@ -256,7 +260,7 @@ pub(super) struct CapturedTreeObservations {
 pub(super) fn close_captured_directory(
     directory: &CapabilityDirectory,
     display_dir: &Path,
-    opening_metadata: &cap_std::fs::Metadata,
+    opening_metadata: &platform_custody::capability::fs::Metadata,
     listed_names: &[OsString],
     observed_entries: &[CapturedEntryObservation],
 ) -> Result<(), SourceResolveError> {
@@ -617,8 +621,8 @@ mod close_tests {
     use std::ffi::OsString;
     use std::path::PathBuf;
 
-    use cap_std::ambient_authority;
-    use cap_std::fs::Dir as CapabilityDirectory;
+    use platform_custody::capability::ambient_authority;
+    use platform_custody::capability::fs::Dir as CapabilityDirectory;
 
     use super::close_captured_directory;
     use crate::source_acquisition::SourceResolveError;
@@ -686,7 +690,7 @@ mod close_tests {
     }
 
     struct DirectoryObservation {
-        opening: cap_std::fs::Metadata,
+        opening: platform_custody::capability::fs::Metadata,
         listed: Vec<OsString>,
         observed: Vec<CapturedEntryObservation>,
     }
@@ -747,12 +751,11 @@ mod close_tests {
 
 #[cfg(test)]
 mod tree_tests {
-    use cap_fs_ext::DirExt;
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
-    use cap_std::ambient_authority;
-    use cap_std::fs::Dir as CapabilityDirectory;
+    use platform_custody::capability::ambient_authority;
+    use platform_custody::capability::fs::Dir as CapabilityDirectory;
 
     use super::{
         CapturedDirectoryObservation, CapturedMemberObservation, CapturedTreeObservations,

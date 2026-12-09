@@ -21,10 +21,10 @@ Publication modes:
   `PublishedButUnconfirmed` so callers know the mutation has already occurred.
 */
 
-use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
-use cap_std::fs::{
-    Dir as CapabilityDirectory, File as CapabilityFile, Metadata,
-    OpenOptions as CapabilityOpenOptions,
+use crate::capability::ambient_authority;
+use crate::capability::fs::{
+    Dir as CapabilityDirectory, File as CapabilityFile, FollowSymlinks, Metadata,
+    OpenOptions as CapabilityOpenOptions, Permissions,
 };
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Seek, SeekFrom};
@@ -64,7 +64,7 @@ impl RecordFileRoot {
     /// Open the directory selected by the caller for this file operation.
     pub fn open_directory(path: &Path) -> Result<Self, RecordFileError> {
         let directory = io_at(
-            CapabilityDirectory::open_ambient_dir(path, cap_std::ambient_authority()),
+            CapabilityDirectory::open_ambient_dir(path, ambient_authority()),
             path,
         )?;
         Self::from_directory(directory, path.to_owned())
@@ -245,7 +245,7 @@ fn synchronize_directory(
 
 pub struct RootRecordRead<'root> {
     bytes: Vec<u8>,
-    permissions: cap_std::fs::Permissions,
+    permissions: Permissions,
     file: CapabilityFile,
     root: &'root RecordFileRoot,
     file_name: OsString,
@@ -332,18 +332,11 @@ fn verify_regular_identity(
 
 #[cfg(unix)]
 fn same_capability_file_identity(left: &Metadata, right: &Metadata) -> bool {
-    use cap_std::fs::MetadataExt;
-
     left.dev() == right.dev() && left.ino() == right.ino()
 }
 
 #[cfg(windows)]
 fn same_capability_file_identity(left: &Metadata, right: &Metadata) -> bool {
-    // @Hack: cap-std exposes volume_serial_number/file_index only when its
-    // nightly feature probe passes; cap-fs-ext's dev/ino wrappers panic when
-    // backing identity is absent, so we import _WindowsByHandle for Option-valued access.
-    use cap_primitives::fs::_WindowsByHandle;
-
     matches!(
         (
             left.volume_serial_number(),

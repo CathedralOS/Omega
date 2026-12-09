@@ -18,8 +18,8 @@ use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
-use cap_std::{
+use platform_custody::capability::fs::FollowSymlinks;
+use platform_custody::capability::{
     ambient_authority,
     fs::{Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions},
 };
@@ -131,11 +131,11 @@ pub(crate) fn read_capability_file_observed(
     directory: &CapabilityDirectory,
     name: &OsStr,
     display_path: &Path,
-    expected_opening: Option<&cap_std::fs::Metadata>,
+    expected_opening: Option<&platform_custody::capability::fs::Metadata>,
     reserve_budget: impl FnOnce(u64) -> Result<u64, SourceResolveError>,
     limit: u64,
     chunk: &mut [u8],
-) -> Result<(cap_std::fs::Metadata, Vec<u8>, bool), SourceResolveError> {
+) -> Result<(platform_custody::capability::fs::Metadata, Vec<u8>, bool), SourceResolveError> {
     let mut options = CapabilityOpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
     let mut file = match directory.open_with(name, &options) {
@@ -171,8 +171,8 @@ pub(crate) fn read_capability_file_observed(
 }
 
 fn read_opened_file_bounded(
-    file: &mut cap_std::fs::File,
-    metadata: &cap_std::fs::Metadata,
+    file: &mut platform_custody::capability::fs::File,
+    metadata: &platform_custody::capability::fs::Metadata,
     display_path: &Path,
     remaining: u64,
     limit: u64,
@@ -218,31 +218,28 @@ fn read_opened_file_bounded(
 #[cfg(test)]
 pub(crate) struct CapturedEntryObservation {
     pub(crate) name: OsString,
-    pub(crate) metadata: cap_std::fs::Metadata,
+    pub(crate) metadata: platform_custody::capability::fs::Metadata,
 }
 
 fn require_unchanged_source_file(
-    initial: &cap_std::fs::Metadata,
-    observed: &cap_std::fs::Metadata,
+    initial: &platform_custody::capability::fs::Metadata,
+    observed: &platform_custody::capability::fs::Metadata,
     display_path: &Path,
 ) -> Result<(), SourceResolveError> {
     require_unchanged_entry(initial, observed, display_path)
 }
 
 pub(crate) fn require_unchanged_entry(
-    initial: &cap_std::fs::Metadata,
-    observed: &cap_std::fs::Metadata,
+    initial: &platform_custody::capability::fs::Metadata,
+    observed: &platform_custody::capability::fs::Metadata,
     display_path: &Path,
 ) -> Result<(), SourceResolveError> {
     require_same_entry(initial, observed, display_path)?;
     let same_modified =
         initial.modified().at(display_path)? == observed.modified().at(display_path)?;
     #[cfg(unix)]
-    let same_change_time = {
-        use cap_fs_ext::OsMetadataExt;
-
-        initial.ctime() == observed.ctime() && initial.ctime_nsec() == observed.ctime_nsec()
-    };
+    let same_change_time =
+        { initial.ctime() == observed.ctime() && initial.ctime_nsec() == observed.ctime_nsec() };
     #[cfg(not(unix))]
     let same_change_time = true;
 
@@ -253,17 +250,14 @@ pub(crate) fn require_unchanged_entry(
 }
 
 pub(crate) fn require_same_entry(
-    initial: &cap_std::fs::Metadata,
-    observed: &cap_std::fs::Metadata,
+    initial: &platform_custody::capability::fs::Metadata,
+    observed: &platform_custody::capability::fs::Metadata,
     display_path: &Path,
 ) -> Result<(), SourceResolveError> {
     #[cfg(not(windows))]
-    let same_identity = cap_fs_ext::MetadataExt::dev(initial)
-        == cap_fs_ext::MetadataExt::dev(observed)
-        && cap_fs_ext::MetadataExt::ino(initial) == cap_fs_ext::MetadataExt::ino(observed);
+    let same_identity = initial.dev() == observed.dev() && initial.ino() == observed.ino();
     #[cfg(windows)]
     let same_identity = {
-        use cap_primitives::fs::_WindowsByHandle;
         matches!(
             (initial.volume_serial_number(), initial.file_index(), observed.volume_serial_number(), observed.file_index()),
             (Some(initial_volume), Some(initial_index), Some(observed_volume), Some(observed_index))
@@ -280,14 +274,16 @@ pub(crate) fn require_same_entry(
 }
 
 #[cfg(unix)]
-fn capability_metadata_is_executable(metadata: &cap_std::fs::Metadata) -> bool {
-    use cap_fs_ext::OsMetadataExt;
-
+fn capability_metadata_is_executable(
+    metadata: &platform_custody::capability::fs::Metadata,
+) -> bool {
     metadata.mode() & 0o111 != 0
 }
 
 #[cfg(not(unix))]
-fn capability_metadata_is_executable(_metadata: &cap_std::fs::Metadata) -> bool {
+fn capability_metadata_is_executable(
+    _metadata: &platform_custody::capability::fs::Metadata,
+) -> bool {
     false
 }
 

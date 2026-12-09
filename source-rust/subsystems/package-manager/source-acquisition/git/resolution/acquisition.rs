@@ -13,7 +13,9 @@
 // entries that fail custody or object authentication.
 
 use crate::source_acquisition::custody::lock::StorageEntryLock;
-use crate::source_acquisition::custody::publication::{direct_cache_child_name, retained_cache_directory_exists};
+use crate::source_acquisition::custody::publication::{
+    direct_cache_child_name, retained_cache_directory_exists,
+};
 use crate::source_acquisition::custody::tree::StorageCustodyKind;
 use crate::source_acquisition::error::SourceResolveError;
 use crate::source_acquisition::git::cache::creation::create_git_cache_entry;
@@ -22,16 +24,20 @@ use crate::source_acquisition::git::cache::invalidation::invalidate_git_cache_en
 use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
 use crate::source_acquisition::git::cache::retry::{discard_incomplete_entry, may_preserve_cache};
 use crate::source_acquisition::git::executable::GitExecutor;
-use crate::source_acquisition::git::executable::selection::{PrimaryGitSelection, resolver_package_controlled_roots};
+use crate::source_acquisition::git::executable::selection::{
+    PrimaryGitSelection, resolver_package_controlled_roots,
+};
 use crate::source_acquisition::git::git_command::reconciliation::{
     reconcile_git_cache_operation_result, reconcile_git_command_result,
 };
 use crate::source_acquisition::git::objects::identity::{git_object_algorithm, is_object_id};
 use crate::source_acquisition::git::request::GitSourceRequest;
 use crate::source_acquisition::limits::LocalSourceLimits;
-use crate::source_acquisition::observations::resolved::{PendingResolvedGitSource, ResolvedGitSource};
+use crate::source_acquisition::observations::resolved::{
+    PendingResolvedGitSource, ResolvedGitSource,
+};
 use crate::source_acquisition::storage::RetainedStorageLane;
-use cap_std::fs::Dir as CapabilityDirectory;
+use platform_custody::capability::fs::Dir as CapabilityDirectory;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -130,10 +136,14 @@ pub(super) fn with_git_repository_from_retained_cache<Evidence, Output>(
             git_cache_identity(locator_identity, requested_rev, execution_transport);
         let entry_root = cache_dir.join(format!("git-{cache_identity}"));
         let lock_name = OsString::from(format!("git-{cache_identity}.lock"));
-        let entry_lock =
-            StorageEntryLock::acquire_from_parent(cache_dir, cache_directory, &lock_name, &executor)?;
-        let entry_name =
-            direct_cache_child_name(StorageCustodyKind::Git, cache_dir, &entry_root)?.to_os_string();
+        let entry_lock = StorageEntryLock::acquire_from_parent(
+            cache_dir,
+            cache_directory,
+            &lock_name,
+            &executor,
+        )?;
+        let entry_name = direct_cache_child_name(StorageCustodyKind::Git, cache_dir, &entry_root)?
+            .to_os_string();
         let mut cache_entry_existed = retained_cache_directory_exists(
             StorageCustodyKind::Git,
             entry_lock.parent(),

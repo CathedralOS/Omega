@@ -10,8 +10,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
-use cap_std::fs::{
+use platform_custody::capability::fs::FollowSymlinks;
+use platform_custody::capability::fs::{
     Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
     OpenOptions as CapabilityOpenOptions,
 };
@@ -173,8 +173,6 @@ fn verify_git_regular_file_link_count(
     path: &Path,
     metadata: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
-    use cap_fs_ext::MetadataExt;
-
     if metadata.nlink() != 1 {
         return Err(cache_invalid(
             path,

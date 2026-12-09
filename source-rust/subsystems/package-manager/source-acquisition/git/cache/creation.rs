@@ -14,10 +14,12 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::source_acquisition::git::execution::ResolverExecutionPhase;
-use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
-use cap_std::fs::{Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions};
+use platform_custody::capability::fs::FollowSymlinks;
+use platform_custody::capability::fs::{
+    Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions,
+};
 #[cfg(unix)]
-use cap_std::fs::{
+use platform_custody::capability::fs::{
     OpenOptionsExt as CapabilityOpenOptionsExt, PermissionsExt as CapabilityPermissionsExt,
 };
 
@@ -147,8 +149,6 @@ pub(crate) fn create_git_cache_entry(
     )?;
     #[cfg(unix)]
     {
-        use cap_fs_ext::OsMetadataExt;
-
         if metadata_custody.mode() & 0o777 != 0o600 {
             return Err(cache_invalid(
                 &metadata_path,
