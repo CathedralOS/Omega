@@ -134,7 +134,10 @@ pub fn retain_selected_provider_adapters(
     selected: &build_providers::selections::SelectedProviderPlanFacts,
 ) -> Result<Vec<SelectedProviderAdapter>, String> {
     let mut adapters = Vec::new();
-    for plan in selected.plans() {
+    for ((plan, report_fingerprint), plan_digest) in selected
+        .plans_with_report_fingerprints()
+        .zip(selected.plan_digests().iter().copied())
+    {
         let mut owner = None;
         for row in &plan.rows {
             let build_providers::plans::ProviderBinding::CheckedAdapter {
@@ -167,7 +170,7 @@ pub fn retain_selected_provider_adapters(
                 }
             };
             for requirement in selected.selected_row_requirement_identities(
-                plan.report_fingerprint(),
+                report_fingerprint,
                 plan.identities.text(row.requirement_identity),
             ) {
                 let machine = selected
@@ -186,7 +189,7 @@ pub fn retain_selected_provider_adapters(
                 }
                 adapters.push(SelectedProviderAdapter {
                     provider_declaration: owner.to_owned(),
-                    provider_plan_digest: plan.identity_digest(),
+                    provider_plan_digest: plan_digest,
                     selected_requirement_identity: plan
                         .identities
                         .text(row.requirement_identity)

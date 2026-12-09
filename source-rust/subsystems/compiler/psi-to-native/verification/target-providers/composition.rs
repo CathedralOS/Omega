@@ -152,9 +152,9 @@ pub fn validate_provider_composition_with_analyses(
 ) -> Result<(), String> {
     let independent_digests: Vec<_> = independent.iter().map(|entry| entry.plan_digest).collect();
     let fused_plans = selected
-        .plans()
-        .iter()
-        .filter(|plan| !independent_digests.contains(&plan.identity_digest()));
+        .plans_with_digests()
+        .filter(|(_, digest)| !independent_digests.contains(digest))
+        .map(|(plan, _)| plan);
     let candidates = selected_checked_candidates_for(fused_plans, module)?;
     let calls = match analyses {
         Some(analyses) if std::ptr::eq(analyses.module(), module) => analyses.calls(),
@@ -179,10 +179,9 @@ pub fn validate_provider_composition_with_analyses(
         })
         .collect::<Vec<_>>();
     for entry in independent {
-        if let Some(plan) = selected
-            .plans()
-            .iter()
-            .find(|plan| plan.identity_digest() == entry.plan_digest)
+        if let Some((plan, _)) = selected
+            .plans_with_digests()
+            .find(|(_, digest)| *digest == entry.plan_digest)
         {
             for (requirement, _) in &entry.candidates {
                 requirement_slots.push((requirement.as_str(), plan));
@@ -206,14 +205,17 @@ pub fn validate_provider_composition_with_analyses(
         slots.dedup_by(|left, right| std::ptr::eq(*left, *right));
         match slots.as_slice() {
             [] => Ok(None),
-            [slot] => Ok(Some(slot_target(slot, requirement))),
+            [slot] => Ok(Some(slot_target(selected, slot, requirement))),
             _ => Err(format!(
                 "invoked requirement `{requirement}` has competing selected slots"
             )),
         }
     };
 
-    validate_selected_synchronous_composition(selected.plans(), |plan, row| {
+    validate_selected_synchronous_composition(
+        selected.plans(),
+        Some(selected.plan_digests()),
+        |plan, row| {
         let failure = |reason: String| {
             diagnostics::Diagnostic::error(format!(
                 "selected provider `{}` synchronous invocation admission failed: {reason}",
@@ -222,9 +224,10 @@ pub fn validate_provider_composition_with_analyses(
         };
         let mut targets = Vec::new();
         let mut direct_entries = Vec::new();
-        if let Some(position) = independent
-            .iter()
-            .position(|entry| entry.plan_digest == plan.identity_digest())
+        if !independent.is_empty()
+            && let Some(position) = independent
+                .iter()
+                .position(|entry| entry.plan_digest == selected.plan_digest_for(plan))
         {
             let entry = &independent[position];
             let graph = &independent_graphs[position];
@@ -315,11 +318,12 @@ pub(crate) fn validate_synchronous_calls_with_analyses(
 }
 
 fn slot_target(
+    selected: &build_providers::selections::SelectedProviderPlanFacts,
     plan: &build_providers::plans::ProviderPlan,
     requirement: &str,
 ) -> SynchronousBoundaryTarget {
     SynchronousBoundaryTarget::Selected {
-        plan: plan.identity_digest(),
+        plan: selected.plan_digest_for(plan),
         requirement: Some(requirement.to_owned()),
         label: plan.name.clone(),
     }
@@ -341,7 +345,11 @@ pub fn matching_folded_constant_dependencies<'plan>(
             "folded constant target closure is `{required_target}`, not `{target}`"
         ));
     }
-    let plans: Vec<_> = plans.into_iter().collect();
+    let plans: Vec<_> = plans
+        .into_iter()
+        .filter(|plan| plan.target == target)
+        .map(|plan| (plan, plan.identity_digest()))
+        .collect();
     let mut matched = Vec::new();
     for dependency in closure
         .dependencies
@@ -354,9 +362,10 @@ pub fn matching_folded_constant_dependencies<'plan>(
             .ok_or("folded constant requirement identity is absent")?;
         let mut matches = 0;
         let mut preimage = None;
-        for plan in plans.iter().copied().filter(|plan| {
-            plan.target == target && plan.identity_digest().as_bytes() == &dependency.plan
-        }) {
+        for &(plan, _) in plans
+            .iter()
+            .filter(|(_, digest)| digest.as_bytes() == &dependency.plan)
+        {
             for row in plan
                 .rows
                 .iter()

@@ -20,10 +20,11 @@ pub fn settle_comparison_occurrences(
     execution_machines: &[semantic_vocabulary::MachineId],
 ) -> Result<SelectedComparisonOccurrences, Vec<Diagnostic>> {
     let plans = selected.plans();
-    let mut plan_indices = plans
+    let plan_digests = selected.plan_digests();
+    let mut plan_indices = plan_digests
         .iter()
         .enumerate()
-        .map(|(index, plan)| (*plan.identity_digest().as_bytes(), index))
+        .map(|(index, digest)| (*digest.as_bytes(), index))
         .collect::<Vec<_>>();
     plan_indices.sort_unstable_by_key(|(identity, _)| *identity);
     let realizations = coverage.realizations().rows();
@@ -81,7 +82,7 @@ pub fn settle_comparison_occurrences(
                 ));
             }
             let provider_plan_index = *provider_plan_index;
-            let provider_plan_commitment = plans[provider_plan_index].identity_digest();
+            let provider_plan_commitment = plan_digests[provider_plan_index];
             let BoundaryApplicationRealization::ExactCompilerIntrinsic { execution } =
                 row.realization()
             else {
@@ -145,16 +146,18 @@ pub fn settle_comparison_occurrences(
             }
         }
     }
-    TerminalIeeeFloatComparisonOccurrenceProposal::validate_roster(
+    TerminalIeeeFloatComparisonOccurrenceProposal::validate_roster_with_digests(
         module,
         plans,
+        Some(plan_digests),
         &occurrences.ieee_float,
         execution_machines,
     )
     .and_then(|()| {
-        TerminalIntegerComparisonOccurrenceProposal::validate_roster(
+        TerminalIntegerComparisonOccurrenceProposal::validate_roster_with_digests(
             module,
             plans,
+            Some(plan_digests),
             &occurrences.integer,
             execution_machines,
         )

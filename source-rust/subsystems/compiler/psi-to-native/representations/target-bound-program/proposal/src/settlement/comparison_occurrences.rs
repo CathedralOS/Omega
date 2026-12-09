@@ -44,8 +44,18 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
         occurrences: &[Self],
         execution_machines: &[semantic_vocabulary::MachineId],
     ) -> Result<(), &'static str> {
+        Self::validate_roster_with_digests(module, plans, None, occurrences, execution_machines)
+    }
+
+    pub fn validate_roster_with_digests(
+        module: &terminal_psi::TerminalModule,
+        plans: &[build_providers::plans::ProviderPlan],
+        plan_digests: Option<&[semantic_vocabulary::provider_identity::ProviderPlanDigest]>,
+        occurrences: &[Self],
+        execution_machines: &[semantic_vocabulary::MachineId],
+    ) -> Result<(), &'static str> {
         validate_comparison_scope(module, execution_machines)?;
-        let comparisons = module
+        let mut comparisons = module
             .machines
             .iter()
             .filter(|machine| execution_machines.binary_search(&machine.id).is_ok())
@@ -66,7 +76,19 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
                 "Terminal proposal must retain every IEEE comparison occurrence exactly once",
             );
         }
+        comparisons.sort_unstable_by_key(|(machine, operation)| (machine.id, operation.id));
+        let mut computed_digests: Vec<
+            Option<semantic_vocabulary::provider_identity::ProviderPlanDigest>,
+        > = if plan_digests.is_some_and(|digests| digests.len() == plans.len()) {
+            Vec::new()
+        } else {
+            vec![None; plans.len()]
+        };
         let mut seen = std::collections::BTreeSet::new();
+        let mut current_scalars: Option<(
+            *const terminal_psi::TerminalMachine,
+            Vec<(semantic_vocabulary::ValueId, ScalarType)>,
+        )> = None;
         for occurrence in occurrences {
             if execution_machines
                 .binary_search(&occurrence.terminal_machine)
@@ -77,22 +99,29 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
             if !seen.insert((occurrence.terminal_machine, occurrence.terminal_operation)) {
                 return Err("Terminal proposal repeats an IEEE comparison occurrence");
             }
-            let plan = plans
-                .get(occurrence.provider_plan_index)
-                .ok_or("Terminal IEEE comparison names an absent selected plan")?;
-            if plan.identity_digest() != occurrence.provider_plan_commitment {
+            let digest = plan_digest_at(
+                plans,
+                plan_digests,
+                &mut computed_digests,
+                occurrence.provider_plan_index,
+            )
+            .ok_or("Terminal IEEE comparison names an absent selected plan")?;
+            if digest != occurrence.provider_plan_commitment {
                 return Err("Terminal IEEE comparison changed its selected plan");
             }
-            let matching = comparisons
-                .iter()
-                .filter(|(machine, operation)| {
-                    machine.id == occurrence.terminal_machine
-                        && operation.id == occurrence.terminal_operation
-                })
-                .collect::<Vec<_>>();
-            let [(machine, operation)] = matching.as_slice() else {
+            let key = (occurrence.terminal_machine, occurrence.terminal_operation);
+            let first = comparisons
+                .partition_point(|(machine, operation)| (machine.id, operation.id) < key);
+            let Some(&(machine, operation)) = comparisons.get(first) else {
                 return Err("Terminal IEEE comparison does not name one exact operation");
             };
+            if (machine.id, operation.id) != key
+                || comparisons
+                    .get(first + 1)
+                    .is_some_and(|(m, op)| (m.id, op.id) == key)
+            {
+                return Err("Terminal IEEE comparison does not name one exact operation");
+            }
             let terminal_psi::OperationKind::IeeeFloatCompare {
                 comparison,
                 left,
@@ -109,21 +138,17 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
             {
                 return Err("Terminal IEEE comparison changed operation or result type");
             }
+            let machine_ptr = machine as *const terminal_psi::TerminalMachine;
+            if current_scalars
+                .as_ref()
+                .is_none_or(|(ptr, _)| *ptr != machine_ptr)
+            {
+                current_scalars = Some((machine_ptr, sorted_scalar_declarations(machine)));
+            }
+            let scalars = &current_scalars.as_ref().expect("populated").1;
             for operand in [left, right] {
-                let mut declarations = machine
-                    .parameters
-                    .iter()
-                    .copied()
-                    .chain(machine.block_parameters().copied())
-                    .chain(
-                        machine
-                            .operations()
-                            .filter_map(|operation| operation.result.scalar()),
-                    )
-                    .filter(|declaration| declaration.id == operand);
-                if declarations.next().is_none_or(|declaration| {
-                    declaration.scalar_type != ScalarType::IeeeFloat(occurrence.format)
-                }) || declarations.next().is_some()
+                if unique_scalar_type(scalars, operand)
+                    != Some(ScalarType::IeeeFloat(occurrence.format))
                 {
                     return Err("Terminal IEEE comparison changed operand format or identity");
                 }
@@ -169,8 +194,35 @@ impl TerminalIntegerComparisonOccurrenceProposal {
         occurrences: &[Self],
         execution_machines: &[semantic_vocabulary::MachineId],
     ) -> Result<(), &'static str> {
+        Self::validate_roster_with_digests(module, plans, None, occurrences, execution_machines)
+    }
+
+    pub fn validate_roster_with_digests(
+        module: &terminal_psi::TerminalModule,
+        plans: &[build_providers::plans::ProviderPlan],
+        plan_digests: Option<&[semantic_vocabulary::provider_identity::ProviderPlanDigest]>,
+        occurrences: &[Self],
+        execution_machines: &[semantic_vocabulary::MachineId],
+    ) -> Result<(), &'static str> {
         validate_comparison_scope(module, execution_machines)?;
+        if occurrences.is_empty() {
+            return Ok(());
+        }
+        let mut machines_by_id = module
+            .machines
+            .iter()
+            .map(|machine| (machine.id, machine))
+            .collect::<Vec<_>>();
+        machines_by_id.sort_unstable_by_key(|(id, _)| *id);
+        let mut computed_digests: Vec<
+            Option<semantic_vocabulary::provider_identity::ProviderPlanDigest>,
+        > = if plan_digests.is_some_and(|digests| digests.len() == plans.len()) {
+            Vec::new()
+        } else {
+            vec![None; plans.len()]
+        };
         let mut seen = std::collections::BTreeSet::new();
+        let mut current_machine: Option<IndexedComparisonMachine<'_>> = None;
         for occurrence in occurrences {
             if execution_machines
                 .binary_search(&occurrence.terminal_machine)
@@ -181,33 +233,58 @@ impl TerminalIntegerComparisonOccurrenceProposal {
             if !seen.insert((occurrence.terminal_machine, occurrence.terminal_operation)) {
                 return Err("Terminal proposal repeats an integer comparison occurrence");
             }
-            let plan = plans
-                .get(occurrence.provider_plan_index)
-                .ok_or("Terminal integer comparison names an absent selected plan")?;
-            if plan.identity_digest() != occurrence.provider_plan_commitment {
+            let digest = plan_digest_at(
+                plans,
+                plan_digests,
+                &mut computed_digests,
+                occurrence.provider_plan_index,
+            )
+            .ok_or("Terminal integer comparison names an absent selected plan")?;
+            if digest != occurrence.provider_plan_commitment {
                 return Err("Terminal integer comparison changed its selected plan");
             }
-            let mut matching = module
-                .machines
+            let first = machines_by_id.partition_point(|(id, _)| *id < occurrence.terminal_machine);
+            let mut matching_machines = machines_by_id[first..]
                 .iter()
-                .flat_map(|machine| {
-                    machine.blocks.iter().flat_map(move |block| {
-                        block
-                            .operations
-                            .iter()
-                            .map(move |operation| (machine, operation))
-                    })
-                })
-                .filter(|(machine, operation)| {
-                    machine.id == occurrence.terminal_machine
-                        && operation.id == occurrence.terminal_operation
-                });
-            let Some((machine, operation)) = matching.next() else {
+                .take_while(|(id, _)| *id == occurrence.terminal_machine)
+                .map(|(_, machine)| *machine);
+            let Some(first_machine) = matching_machines.next() else {
                 return Err("Terminal integer comparison does not name one exact operation");
             };
-            if matching.next().is_some() {
-                return Err("Terminal integer comparison does not name one exact operation");
-            }
+            let (machine, operation, indexed) = if matching_machines.next().is_none() {
+                let machine_ptr = first_machine as *const terminal_psi::TerminalMachine;
+                if current_machine
+                    .as_ref()
+                    .is_none_or(|entry| entry.machine_ptr != machine_ptr)
+                {
+                    current_machine = Some(IndexedComparisonMachine::new(first_machine));
+                }
+                let entry = current_machine.as_ref().expect("populated");
+                let operation = entry
+                    .unique_operation(occurrence.terminal_operation)
+                    .ok_or("Terminal integer comparison does not name one exact operation")?;
+                (first_machine, operation, Some(entry))
+            } else {
+                let mut matching = machines_by_id[first..]
+                    .iter()
+                    .take_while(|(id, _)| *id == occurrence.terminal_machine)
+                    .flat_map(|(_, machine)| {
+                        machine.blocks.iter().flat_map(move |block| {
+                            block
+                                .operations
+                                .iter()
+                                .map(move |operation| (*machine, operation))
+                        })
+                    })
+                    .filter(|(_, operation)| operation.id == occurrence.terminal_operation);
+                let Some((machine, operation)) = matching.next() else {
+                    return Err("Terminal integer comparison does not name one exact operation");
+                };
+                if matching.next().is_some() {
+                    return Err("Terminal integer comparison does not name one exact operation");
+                }
+                (machine, operation, None)
+            };
             use CompilerPrimitiveIntegerComparisonOperation as Comparison;
             use terminal_psi::OperationKind;
             let (left, right) = match (occurrence.comparison, &operation.kind) {
@@ -232,15 +309,18 @@ impl TerminalIntegerComparisonOccurrenceProposal {
                 return Err("Terminal integer comparison changed its result type");
             }
             if occurrence.comparison == Comparison::NotEqual {
-                let negations = machine
-                    .operations()
-                    .filter(|candidate| {
-                        matches!(
-                            candidate.kind,
-                            OperationKind::BooleanNot { operand } if operand == result.id
-                        )
-                    })
-                    .count();
+                let negations = match indexed {
+                    Some(entry) => entry.boolean_not_count(result.id),
+                    None => machine
+                        .operations()
+                        .filter(|candidate| {
+                            matches!(
+                                candidate.kind,
+                                OperationKind::BooleanNot { operand } if operand == result.id
+                            )
+                        })
+                        .count(),
+                };
                 if negations != 1 {
                     return Err("Terminal integer comparison changed its authored negation");
                 }
@@ -249,27 +329,142 @@ impl TerminalIntegerComparisonOccurrenceProposal {
                 .scalar_type()
                 .ok_or("Terminal integer comparison has a noninteger selected type")?;
             for operand in [left, right] {
-                let mut declarations = machine
-                    .parameters
-                    .iter()
-                    .copied()
-                    .chain(machine.block_parameters().copied())
-                    .chain(
-                        machine
-                            .operations()
-                            .filter_map(|operation| operation.result.scalar()),
-                    )
-                    .filter(|declaration| declaration.id == operand);
-                if declarations
-                    .next()
-                    .is_none_or(|declaration| declaration.scalar_type != scalar_type)
-                    || declarations.next().is_some()
-                {
+                let matched = match indexed {
+                    Some(entry) => unique_scalar_type(&entry.scalars, operand) == Some(scalar_type),
+                    None => {
+                        let mut declarations = machine
+                            .parameters
+                            .iter()
+                            .copied()
+                            .chain(machine.block_parameters().copied())
+                            .chain(
+                                machine
+                                    .operations()
+                                    .filter_map(|operation| operation.result.scalar()),
+                            )
+                            .filter(|declaration| declaration.id == operand);
+                        declarations
+                            .next()
+                            .is_some_and(|declaration| declaration.scalar_type == scalar_type)
+                            && declarations.next().is_none()
+                    }
+                };
+                if !matched {
                     return Err("Terminal integer comparison changed operand type or identity");
                 }
             }
         }
         Ok(())
+    }
+}
+
+fn plan_digest_at(
+    plans: &[build_providers::plans::ProviderPlan],
+    plan_digests: Option<&[semantic_vocabulary::provider_identity::ProviderPlanDigest]>,
+    computed_digests: &mut [Option<semantic_vocabulary::provider_identity::ProviderPlanDigest>],
+    index: usize,
+) -> Option<semantic_vocabulary::provider_identity::ProviderPlanDigest> {
+    if let Some(digests) = plan_digests
+        && digests.len() == plans.len()
+    {
+        return digests.get(index).copied();
+    }
+    let plan = plans.get(index)?;
+    Some(*computed_digests[index].get_or_insert_with(|| plan.identity_digest()))
+}
+
+fn sorted_scalar_declarations(
+    machine: &terminal_psi::TerminalMachine,
+) -> Vec<(semantic_vocabulary::ValueId, ScalarType)> {
+    let mut scalars = machine
+        .parameters
+        .iter()
+        .copied()
+        .chain(machine.block_parameters().copied())
+        .chain(
+            machine
+                .operations()
+                .filter_map(|operation| operation.result.scalar()),
+        )
+        .map(|declaration| (declaration.id, declaration.scalar_type))
+        .collect::<Vec<_>>();
+    scalars.sort_unstable_by_key(|(id, _)| *id);
+    scalars
+}
+
+fn unique_scalar_type(
+    scalars: &[(semantic_vocabulary::ValueId, ScalarType)],
+    operand: semantic_vocabulary::ValueId,
+) -> Option<ScalarType> {
+    let first = scalars.partition_point(|(id, _)| *id < operand);
+    let &(id, scalar_type) = scalars.get(first)?;
+    if id != operand
+        || scalars
+            .get(first + 1)
+            .is_some_and(|(next, _)| *next == operand)
+    {
+        return None;
+    }
+    Some(scalar_type)
+}
+
+struct IndexedComparisonMachine<'a> {
+    machine_ptr: *const terminal_psi::TerminalMachine,
+    operations: Vec<(
+        semantic_vocabulary::OperationId,
+        &'a terminal_psi::Operation,
+    )>,
+    scalars: Vec<(semantic_vocabulary::ValueId, ScalarType)>,
+    boolean_nots: Vec<semantic_vocabulary::ValueId>,
+}
+
+impl<'a> IndexedComparisonMachine<'a> {
+    fn new(machine: &'a terminal_psi::TerminalMachine) -> Self {
+        let mut operations = Vec::new();
+        let mut boolean_nots = Vec::new();
+        for block in &machine.blocks {
+            for operation in &block.operations {
+                operations.push((operation.id, operation));
+                if let terminal_psi::OperationKind::BooleanNot { operand } = operation.kind {
+                    boolean_nots.push(operand);
+                }
+            }
+        }
+        operations.sort_unstable_by_key(|(id, _)| *id);
+        boolean_nots.sort_unstable();
+        Self {
+            machine_ptr: machine as *const terminal_psi::TerminalMachine,
+            operations,
+            scalars: sorted_scalar_declarations(machine),
+            boolean_nots,
+        }
+    }
+
+    fn unique_operation(
+        &self,
+        operation_id: semantic_vocabulary::OperationId,
+    ) -> Option<&'a terminal_psi::Operation> {
+        let first = self
+            .operations
+            .partition_point(|(id, _)| *id < operation_id);
+        let &(id, operation) = self.operations.get(first)?;
+        if id != operation_id
+            || self
+                .operations
+                .get(first + 1)
+                .is_some_and(|(next, _)| *next == operation_id)
+        {
+            return None;
+        }
+        Some(operation)
+    }
+
+    fn boolean_not_count(&self, operand: semantic_vocabulary::ValueId) -> usize {
+        let first = self.boolean_nots.partition_point(|id| *id < operand);
+        self.boolean_nots[first..]
+            .iter()
+            .take_while(|id| **id == operand)
+            .count()
     }
 }
 
