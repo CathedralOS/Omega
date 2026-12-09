@@ -992,6 +992,9 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
             | SelectedInstructionKind::PackedConcatU8x8
+            | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
+            | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
+            | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8
             | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
             MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
                 left_pointer_operand: 0,
@@ -1880,6 +1883,9 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedInterleave4U8x16
                 | SelectedInstructionKind::PackedInterleave4U8x8
                 | SelectedInstructionKind::PackedConcatU8x8
+                | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
+                | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
+                | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8
                 | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
                 | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
                 | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }

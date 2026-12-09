@@ -395,6 +395,9 @@ pub enum SelectedInstructionKind {
     PackedInterleave4U8x16,
     PackedInterleave4U8x8,
     PackedConcatU8x8,
+    PackedWidenAddU8x8ToI16x8,
+    PackedWidenAddLowU8x16ToI16x8,
+    PackedWidenAddHighU8x16ToI16x8,
     PackedNarrowPairI16x8ToU8x16Saturating,
     PackedWidenDupU8x4ToI16x8,
     PackedRoundingShiftRightArithmeticI32x4 {
@@ -675,6 +678,8 @@ pub enum SelectedInstructionKind {
     PackedConvertI32x4ToF32x4Reg,
     PackedConvertF32x4ToI32x4SaturatingReg,
     PackedMulAddI32x4Reg,
+    PackedMulAddI16x8Reg,
+    PackedMulSubI16x8Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
         count: u8,
     },
@@ -700,6 +705,8 @@ pub enum SelectedInstructionKind {
     PackedFmaF32x8Reg,
     PackedHsumF32x8ToF32Reg,
     PackedConcatU8x8Reg,
+    PackedWidenAddU8x8ToI16x8Reg,
+    PackedWidenAddHighU8x16ToI16x8Reg,
     PackedShuffleGeneralI16x8Reg {
         lanes: [u8; 8],
     },
@@ -1242,6 +1249,9 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedInterleave4U8x16
             | $crate::SelectedInstructionKind::PackedInterleave4U8x8
             | $crate::SelectedInstructionKind::PackedConcatU8x8
+            | $crate::SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
+            | $crate::SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
+            | $crate::SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8
             | $crate::SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
             | $crate::SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
@@ -1390,6 +1400,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedConvertI32x4ToF32x4Reg
             | $crate::SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg
             | $crate::SelectedInstructionKind::PackedMulAddI32x4Reg
+            | $crate::SelectedInstructionKind::PackedMulAddI16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulSubI16x8Reg
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
                 ..
             }
@@ -1414,6 +1426,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedFmaF32x8Reg
             | $crate::SelectedInstructionKind::PackedHsumF32x8ToF32Reg
             | $crate::SelectedInstructionKind::PackedConcatU8x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
             | $crate::SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
             | $crate::SelectedInstructionKind::PackedInterleave3U8x16RegsToMem

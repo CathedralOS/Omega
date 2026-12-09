@@ -143,6 +143,9 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedInterleave4U8x16
         | SelectedInstructionKind::PackedInterleave4U8x8
         | SelectedInstructionKind::PackedConcatU8x8
+        | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
+        | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
+        | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8
         | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
         | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
         | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
@@ -356,6 +359,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedConvertI32x4ToF32x4Reg
         | SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg
         | SelectedInstructionKind::PackedMulAddI32x4Reg
+        | SelectedInstructionKind::PackedMulAddI16x8Reg
+        | SelectedInstructionKind::PackedMulSubI16x8Reg
         | SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
         | SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
         | SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
@@ -371,6 +376,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedFmaF32x8Reg
         | SelectedInstructionKind::PackedHsumF32x8ToF32Reg
         | SelectedInstructionKind::PackedConcatU8x8Reg
+        | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
+        | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
         | SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
         | SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
         | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem

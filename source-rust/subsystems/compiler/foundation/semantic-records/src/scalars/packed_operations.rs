@@ -89,6 +89,9 @@ pub enum PackedIntegerBinaryOperation {
     BitOrI8x16,
     BitXorI8x16,
     BitAndNotU8x16,
+    WidenAddU8x8ToI16x8,
+    WidenAddLowU8x16ToI16x8,
+    WidenAddHighU8x16ToI16x8,
 }
 
 /// One read-only packed array produces a fresh fixed array.
@@ -134,6 +137,8 @@ pub enum PackedIntegerUnaryOperation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PackedIntegerTernaryOperation {
     TableLookup2U8x16,
+    MulAddI16x8,
+    MulSubI16x8,
 }
 
 /// Unary packed IEEE-754 binary32 and binary64 operations.

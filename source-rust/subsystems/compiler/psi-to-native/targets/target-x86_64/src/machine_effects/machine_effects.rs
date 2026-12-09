@@ -639,7 +639,15 @@ fn encoded_effects(
         Semantic::PackedFmaF32x4Reg
         | Semantic::PackedFmaF64x2Reg
         | Semantic::PackedMulAddI32x4Reg => plain(vec![0, 1, 2], vec![3]),
-        Semantic::PackedAbsDiffI16x8Reg | Semantic::PackedMulHighRoundScaleI16x8Reg => {
+        Semantic::PackedMulAddI16x8Reg | Semantic::PackedMulSubI16x8Reg => {
+            let mut effects = plain(vec![0, 1, 2], vec![3]);
+            effects.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]);
+            effects
+        }
+        Semantic::PackedAbsDiffI16x8Reg
+        | Semantic::PackedMulHighRoundScaleI16x8Reg
+        | Semantic::PackedWidenAddU8x8ToI16x8Reg
+        | Semantic::PackedWidenAddHighU8x16ToI16x8Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]);
             effects
@@ -957,6 +965,11 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedFmaF32x4Reg
         | Semantic::PackedFmaF64x2Reg
         | Semantic::PackedMulAddI32x4Reg => crate::encoder_resolved(5, Some(10)),
+        Semantic::PackedMulAddI16x8Reg | Semantic::PackedMulSubI16x8Reg => {
+            crate::encoder_resolved(8, Some(12))
+        }
+        Semantic::PackedWidenAddU8x8ToI16x8Reg => crate::encoder_resolved(12, Some(18)),
+        Semantic::PackedWidenAddHighU8x16ToI16x8Reg => crate::encoder_resolved(20, Some(28)),
         Semantic::PackedAbsDiffI16x8Reg => crate::encoder_resolved(16, Some(18)),
         Semantic::PackedMulHighRoundScaleI16x8Reg => crate::encoder_resolved(22, Some(26)),
         Semantic::PackedBitSelectI16x8Reg => crate::encoder_resolved(12, Some(15)),

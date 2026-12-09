@@ -729,6 +729,9 @@ fn is_packed_memory_write_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedInterleave4U8x16
             | SelectedInstructionKind::PackedInterleave4U8x8
             | SelectedInstructionKind::PackedConcatU8x8
+            | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
+            | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
+            | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8
             | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
             | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
             | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }

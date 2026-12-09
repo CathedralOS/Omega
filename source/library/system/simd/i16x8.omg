@@ -64,6 +64,28 @@ public machine wrapping_mul(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<
     |simd|::Lanes { values: values }
 }
 
+// Lane-wise wrapping 16-bit signed multiply-add: acc[i] + a[i] * b[i].
+public machine mul_add(
+    acc: @|simd|::Lanes<i16, 8>,
+    a: @|simd|::Lanes<i16, 8>,
+    b: @|simd|::Lanes<i16, 8>
+) -> |simd|::Lanes<i16, 8> {
+    mutable values: [i16; 8];
+    asm { vpmuladdw values, a.values, b.values, acc.values }
+    |simd|::Lanes { values: values }
+}
+
+// Lane-wise wrapping 16-bit signed multiply-subtract: acc[i] - a[i] * b[i].
+public machine mul_sub(
+    acc: @|simd|::Lanes<i16, 8>,
+    a: @|simd|::Lanes<i16, 8>,
+    b: @|simd|::Lanes<i16, 8>
+) -> |simd|::Lanes<i16, 8> {
+    mutable values: [i16; 8];
+    asm { vpmulsubw values, a.values, b.values, acc.values }
+    |simd|::Lanes { values: values }
+}
+
 // Signed 16-bit high multiply: ((left[i] as i32 * right[i] as i32) >> 16) as i16.
 public machine mul_high(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
@@ -140,6 +162,34 @@ requires Count < 16u64 {
 public machine widen_u8x8(input: @[u8; 8]) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
     asm { vpmovzxbw values, input }
+    |simd|::Lanes { values: values }
+}
+
+// Zero-extend two 8-byte arrays and add lane-wise into 8 i16 lanes: (a[i] as i16) + (b[i] as i16).
+public machine widen_add_u8x8(a: @[u8; 8], b: @[u8; 8]) -> |simd|::Lanes<i16, 8> {
+    mutable values: [i16; 8];
+    asm { vuaddl_u8x8 values, a, b }
+    |simd|::Lanes { values: values }
+}
+
+// Zero-extend two 8-lane u8 vectors and add lane-wise into 8 i16 lanes: (a[i] as i16) + (b[i] as i16).
+public machine widen_add_u8x8_lanes(a: @|simd|::Lanes<u8, 8>, b: @|simd|::Lanes<u8, 8>) -> |simd|::Lanes<i16, 8> {
+    mutable values: [i16; 8];
+    asm { vuaddl_u8x8 values, a.values, b.values }
+    |simd|::Lanes { values: values }
+}
+
+// Zero-extend the low 8 lanes of two u8x16 vectors and add lane-wise into 8 i16 lanes.
+public machine widen_add_low_u8x16(a: @|simd|::Lanes<u8, 16>, b: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<i16, 8> {
+    mutable values: [i16; 8];
+    asm { vuaddl_low_u8x16 values, a.values, b.values }
+    |simd|::Lanes { values: values }
+}
+
+// Zero-extend the high 8 lanes of two u8x16 vectors and add lane-wise into 8 i16 lanes.
+public machine widen_add_high_u8x16(a: @|simd|::Lanes<u8, 16>, b: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<i16, 8> {
+    mutable values: [i16; 8];
+    asm { vuaddl_high_u8x16 values, a.values, b.values }
     |simd|::Lanes { values: values }
 }
 

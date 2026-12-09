@@ -164,10 +164,15 @@ pub enum PackedIntegerPrimitive {
     NegF32x4,
     BitSelectF32x4,
     ShuffleF32x4,
+    MulAddI16x8,
+    MulSubI16x8,
+    WidenAddU8x8ToI16x8,
+    WidenAddLowU8x16ToI16x8,
+    WidenAddHighU8x16ToI16x8,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 160] = [
+    pub const ALL: [Self; 166] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -329,6 +334,11 @@ impl PackedIntegerPrimitive {
         Self::ShiftLeftI32x4,
         Self::ShiftRightLogicalI32x4,
         Self::ShuffleF32x4,
+        Self::MulAddI16x8,
+        Self::MulSubI16x8,
+        Self::WidenAddU8x8ToI16x8,
+        Self::WidenAddLowU8x16ToI16x8,
+        Self::WidenAddHighU8x16ToI16x8,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -499,6 +509,11 @@ impl PackedIntegerPrimitive {
             Self::NegF32x4 => "vnegps",
             Self::BitSelectF32x4 => "vbslps",
             Self::ShuffleF32x4 => "vpshufd_f32x4",
+            Self::MulAddI16x8 => "vpmuladdw",
+            Self::MulSubI16x8 => "vpmulsubw",
+            Self::WidenAddU8x8ToI16x8 => "vuaddl_u8x8",
+            Self::WidenAddLowU8x16ToI16x8 => "vuaddl_low_u8x16",
+            Self::WidenAddHighU8x16ToI16x8 => "vuaddl_high_u8x16",
         }
     }
 
@@ -623,12 +638,17 @@ impl PackedIntegerPrimitive {
             | Self::MinF32x4
             | Self::MaxF32x4
             | Self::MinF64x2
-            | Self::MaxF64x2 => 2,
+            | Self::MaxF64x2
+            | Self::WidenAddU8x8ToI16x8
+            | Self::WidenAddLowU8x16ToI16x8
+            | Self::WidenAddHighU8x16ToI16x8 => 2,
             Self::FmaF32x4
             | Self::FmaF32x8
             | Self::FmaF64x2
             | Self::TableLookup2U8x16
-            | Self::BitSelectF32x4 => 3,
+            | Self::BitSelectF32x4
+            | Self::MulAddI16x8
+            | Self::MulSubI16x8 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating

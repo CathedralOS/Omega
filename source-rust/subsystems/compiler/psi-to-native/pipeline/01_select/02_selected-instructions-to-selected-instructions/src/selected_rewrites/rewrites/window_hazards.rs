@@ -229,6 +229,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedNarrowPairI16x8ToU8x16SaturatingReg
         | PackedWidenDupU8x4ToI16x8Reg
         | PackedMulAddI32x4Reg
+        | PackedMulAddI16x8Reg
+        | PackedMulSubI16x8Reg
         | PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
         | PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
         | PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
@@ -243,6 +245,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedFmaF32x8Reg
         | PackedHsumF32x8ToF32Reg
         | PackedConcatU8x8Reg
+        | PackedWidenAddU8x8ToI16x8Reg
+        | PackedWidenAddHighU8x16ToI16x8Reg
         | PackedShuffleGeneralI16x8Reg { .. }
         | PackedDeinterleave3U8x16MemToRegs
         | PackedDeinterleave4U8x16MemToRegs => UnrosteredReach::Private,
@@ -339,6 +343,9 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedInterleave4U8x16
         | PackedInterleave4U8x8
         | PackedConcatU8x8
+        | PackedWidenAddU8x8ToI16x8
+        | PackedWidenAddLowU8x16ToI16x8
+        | PackedWidenAddHighU8x16ToI16x8
         | PackedNarrowPairI16x8ToU8x16Saturating
         | PackedWidenDupU8x4ToI16x8
         | PackedRoundingShiftRightArithmeticI32x4 { .. }

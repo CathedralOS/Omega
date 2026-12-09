@@ -871,6 +871,45 @@ pub fn emit_packed_integer_binary(
                 v128_store64_lane(0, 0),
             ]);
         }
+        PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load64_zero(0),
+                simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
+                Instruction::LocalGet(right_ptr),
+                v128_load64_zero(0),
+                simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
+                simd_op(SUBOP_I16X8_ADD),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
+                simd_op(SUBOP_I16X8_ADD),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I16X8_EXTEND_HIGH_I8X16_U),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I16X8_EXTEND_HIGH_I8X16_U),
+                simd_op(SUBOP_I16X8_ADD),
+                v128_store(0),
+            ]);
+        }
         PackedIntegerBinaryOperation::SaturatingAddI8x16 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD_SAT_S, out);
         }
@@ -1027,6 +1066,34 @@ pub fn emit_packed_integer_ternary(
                 simd_op(SUBOP_I8X16_SUB),
                 simd_op(SUBOP_I8X16_SWIZZLE),
                 simd_op(SUBOP_V128_OR),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerTernaryOperation::MulAddI16x8 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(c_ptr),
+                v128_load(0),
+                Instruction::LocalGet(a_ptr),
+                v128_load(0),
+                Instruction::LocalGet(b_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I16X8_MUL),
+                simd_op(SUBOP_I16X8_ADD),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerTernaryOperation::MulSubI16x8 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(c_ptr),
+                v128_load(0),
+                Instruction::LocalGet(a_ptr),
+                v128_load(0),
+                Instruction::LocalGet(b_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I16X8_MUL),
+                simd_op(SUBOP_I16X8_SUB),
                 v128_store(0),
             ]);
         }

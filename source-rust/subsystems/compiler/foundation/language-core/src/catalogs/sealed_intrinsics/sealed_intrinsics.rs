@@ -1632,6 +1632,46 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "hardware/assembly_packed_integer.omg",
+        "vpmuladdw",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MulAddI16x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpmulsubw",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MulSubI16x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vuaddl_u8x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::WidenAddU8x8ToI16x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vuaddl_low_u8x16",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::WidenAddLowU8x16ToI16x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vuaddl_high_u8x16",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::WidenAddHighU8x16ToI16x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
         "vpaddq",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(

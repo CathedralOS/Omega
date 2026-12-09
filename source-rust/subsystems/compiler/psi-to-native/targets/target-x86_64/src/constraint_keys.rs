@@ -358,6 +358,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_sub_f32x4_reg: Some(crate::X86_64_PACKED_SUB_F32X4_REG),
             packed_mul_f32x4_reg: Some(crate::X86_64_PACKED_MUL_F32X4_REG),
             packed_fma_f32x4_reg: Some(crate::X86_64_PACKED_FMA_F32X4_REG),
+            packed_mul_add_i16x8_reg: Some(crate::X86_64_PACKED_MUL_ADD_I16X8_REG),
             packed_fma_f64x2_reg: Some(crate::X86_64_PACKED_FMA_F64X2_REG),
             packed_table_lookup_2_u8x16_reg: Some(crate::X86_64_PACKED_TABLE_LOOKUP_2_U8X16_REG),
             packed_abs_diff_i16x8_reg: Some(crate::X86_64_PACKED_ABS_DIFF_I16X8_REG),

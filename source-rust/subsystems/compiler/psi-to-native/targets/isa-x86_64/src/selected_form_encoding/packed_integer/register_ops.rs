@@ -187,6 +187,127 @@ pub(super) fn spec(
             spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
             Ok(spec)
         }
+        Kind::PackedWidenAddU8x8ToI16x8Reg | Kind::PackedWidenAddHighU8x16ToI16x8Reg => {
+            let is_high = matches!(kind, Kind::PackedWidenAddHighU8x16ToI16x8Reg);
+            check_alt(
+                physical,
+                alternative,
+                if is_high {
+                    Family::PackedWidenAddHighU8x16ToI16x8Reg
+                } else {
+                    Family::PackedWidenAddU8x8ToI16x8Reg
+                },
+            )?;
+            let &[l, r, d] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, d) = (
+                resolve_xmm(physical, l)?,
+                resolve_xmm(physical, r)?,
+                resolve_xmm(physical, d)?,
+            );
+            let scratch = (0..4)
+                .find(|&candidate| candidate != l && candidate != r && candidate != d)
+                .expect("four candidates minus at most three operands");
+            let mut insns = Vec::with_capacity(if is_high { 5 } else { 3 });
+            let (first_dst, first_src, second_dst, second_src) = if d != r {
+                (d, l, scratch, r)
+            } else {
+                (scratch, l, d, r)
+            };
+            if is_high {
+                insns.push(Insn::Vpunpckhqdq {
+                    destination_xmm: first_dst,
+                    left_xmm: first_src,
+                    right_xmm: first_src,
+                });
+                insns.push(Insn::Vpmovzxbw {
+                    destination_xmm: first_dst,
+                    source_xmm: first_dst,
+                });
+                insns.push(Insn::Vpunpckhqdq {
+                    destination_xmm: second_dst,
+                    left_xmm: second_src,
+                    right_xmm: second_src,
+                });
+                insns.push(Insn::Vpmovzxbw {
+                    destination_xmm: second_dst,
+                    source_xmm: second_dst,
+                });
+            } else {
+                insns.push(Insn::Vpmovzxbw {
+                    destination_xmm: first_dst,
+                    source_xmm: first_src,
+                });
+                insns.push(Insn::Vpmovzxbw {
+                    destination_xmm: second_dst,
+                    source_xmm: second_src,
+                });
+            }
+            insns.push(Insn::Vpaddw {
+                destination_xmm: d,
+                left_xmm: first_dst,
+                right_xmm: second_dst,
+            });
+            let mut spec = pure_spec(insns, operands, 2);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
+        Kind::PackedMulAddI16x8Reg | Kind::PackedMulSubI16x8Reg => {
+            let is_sub = matches!(kind, Kind::PackedMulSubI16x8Reg);
+            check_alt(
+                physical,
+                alternative,
+                if is_sub {
+                    Family::PackedMulSubI16x8Reg
+                } else {
+                    Family::PackedMulAddI16x8Reg
+                },
+            )?;
+            let &[a_id, b_id, c_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (a, b, c, d) = (
+                resolve_xmm(physical, a_id)?,
+                resolve_xmm(physical, b_id)?,
+                resolve_xmm(physical, c_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let prod_reg = if d != c {
+                d
+            } else {
+                (0..4)
+                    .find(|&candidate| candidate != a && candidate != b && candidate != c)
+                    .expect("four candidates minus at most three distinct inputs when d == c")
+            };
+            let combine = if is_sub {
+                Insn::Vpsubw {
+                    destination_xmm: d,
+                    left_xmm: c,
+                    right_xmm: prod_reg,
+                }
+            } else {
+                Insn::Vpaddw {
+                    destination_xmm: d,
+                    left_xmm: c,
+                    right_xmm: prod_reg,
+                }
+            };
+            let mut spec = pure_spec(
+                vec![
+                    Insn::Vpmullw {
+                        destination_xmm: prod_reg,
+                        left_xmm: a,
+                        right_xmm: b,
+                    },
+                    combine,
+                ],
+                operands,
+                3,
+            );
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
         Kind::PackedMulHighRoundScaleI16x8Reg => {
             check_alt(
                 physical,

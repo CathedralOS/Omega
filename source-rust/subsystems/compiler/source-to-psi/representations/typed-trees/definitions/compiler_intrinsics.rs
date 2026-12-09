@@ -959,9 +959,13 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::ShiftLeftBytesU8x16
             | PackedIntegerPrimitive::ShiftRightBytesU8x16
             | PackedIntegerPrimitive::AlignRightBytesU8x16
+            | PackedIntegerPrimitive::WidenAddLowU8x16ToI16x8
+            | PackedIntegerPrimitive::WidenAddHighU8x16ToI16x8
             | PackedIntegerPrimitive::MovemaskU8x16
             | PackedIntegerPrimitive::LoadLeU32x4 => (u8_atom, 16),
-            PackedIntegerPrimitive::ConcatU8x8 | PackedIntegerPrimitive::AvgU8x8 => (u8_atom, 8),
+            PackedIntegerPrimitive::ConcatU8x8
+            | PackedIntegerPrimitive::AvgU8x8
+            | PackedIntegerPrimitive::WidenAddU8x8ToI16x8 => (u8_atom, 8),
             PackedIntegerPrimitive::Deinterleave3U8x16
             | PackedIntegerPrimitive::Interleave3U8x16 => (u8_atom, 48),
             PackedIntegerPrimitive::Deinterleave4U8x16

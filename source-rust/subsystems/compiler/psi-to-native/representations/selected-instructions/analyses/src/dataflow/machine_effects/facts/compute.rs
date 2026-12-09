@@ -817,6 +817,15 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedInterleave4U8x8
         }
         SelectedInstructionKind::PackedConcatU8x8 => MachineSemanticKind::PackedConcatU8x8,
+        SelectedInstructionKind::PackedWidenAddU8x8ToI16x8 => {
+            MachineSemanticKind::PackedWidenAddU8x8ToI16x8
+        }
+        SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8 => {
+            MachineSemanticKind::PackedWidenAddLowU8x16ToI16x8
+        }
+        SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8 => {
+            MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8
+        }
         SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating => {
             MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
         }
@@ -1112,6 +1121,8 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedConvertF32x4ToI32x4SaturatingReg
         }
         SelectedInstructionKind::PackedMulAddI32x4Reg => MachineSemanticKind::PackedMulAddI32x4Reg,
+        SelectedInstructionKind::PackedMulAddI16x8Reg => MachineSemanticKind::PackedMulAddI16x8Reg,
+        SelectedInstructionKind::PackedMulSubI16x8Reg => MachineSemanticKind::PackedMulSubI16x8Reg,
         SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. } => {
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
         }
@@ -1135,6 +1146,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedHsumF32x8ToF32Reg
         }
         SelectedInstructionKind::PackedConcatU8x8Reg => MachineSemanticKind::PackedConcatU8x8Reg,
+        SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg => {
+            MachineSemanticKind::PackedWidenAddU8x8ToI16x8Reg
+        }
+        SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg => {
+            MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8Reg
+        }
         SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. } => {
             MachineSemanticKind::PackedShuffleGeneralI16x8Reg
         }

@@ -3790,3 +3790,149 @@ fn indexed_load_and_store_encode_all_aarch64_forms_and_reject_invalid_modes() {
         .is_err()
     );
 }
+
+#[test]
+fn packed_i16x8_mla_mls_and_uaddl_encode_exact_neon_words() {
+    let p = phys();
+
+    // mla.8h v2, v0, v1 (d == c: single 4-byte instruction 0x4e61_9402)
+    let ops_mla_tied = vs(p, &["q0", "q1", "q2", "q2"]);
+    let enc_mla_tied = encode_aarch64_selected_form(
+        p,
+        Kind::PackedMulAddI16x8Reg,
+        key(Fam::PackedMulAddI16x8Reg),
+        &ops_mla_tied,
+    )
+    .unwrap();
+    assert_eq!(enc_mla_tied.bytes(), 0x4e61_9402_u32.to_le_bytes());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::PackedMulAddI16x8Reg,
+            key(Fam::PackedMulAddI16x8Reg),
+            &ops_mla_tied,
+            enc_mla_tied.bytes(),
+        )
+        .unwrap(),
+        enc_mla_tied
+    );
+
+    // mls.8h v2, v0, v1 (d == c: single 4-byte instruction 0x6e61_9402)
+    let enc_mls_tied = encode_aarch64_selected_form(
+        p,
+        Kind::PackedMulSubI16x8Reg,
+        key(Fam::PackedMulSubI16x8Reg),
+        &ops_mla_tied,
+    )
+    .unwrap();
+    assert_eq!(enc_mls_tied.bytes(), 0x6e61_9402_u32.to_le_bytes());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::PackedMulSubI16x8Reg,
+            key(Fam::PackedMulSubI16x8Reg),
+            &ops_mla_tied,
+            enc_mls_tied.bytes(),
+        )
+        .unwrap(),
+        enc_mls_tied
+    );
+
+    // mla.8h with d != c and d != a,b (mov + mla.8h = 8 bytes)
+    let ops_mla_untied = vs(p, &["q0", "q1", "q2", "q3"]);
+    let enc_mla_untied = encode_aarch64_selected_form(
+        p,
+        Kind::PackedMulAddI16x8Reg,
+        key(Fam::PackedMulAddI16x8Reg),
+        &ops_mla_untied,
+    )
+    .unwrap();
+    let expected_untied: Vec<u8> = [0x4ea2_1c43_u32, 0x4e61_9403_u32]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    assert_eq!(enc_mla_untied.bytes(), expected_untied.as_slice());
+
+    // mls.8h with d == a (mov v31, vc; mls v31, va, vb; mov vd, v31 = 12 bytes)
+    let ops_mls_alias = vs(p, &["q0", "q1", "q2", "q0"]);
+    let enc_mls_alias = encode_aarch64_selected_form(
+        p,
+        Kind::PackedMulSubI16x8Reg,
+        key(Fam::PackedMulSubI16x8Reg),
+        &ops_mls_alias,
+    )
+    .unwrap();
+    let expected_alias: Vec<u8> = [0x4ea2_1c5f_u32, 0x6e61_941f_u32, 0x4ebf_1fe0_u32]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    assert_eq!(enc_mls_alias.bytes(), expected_alias.as_slice());
+
+    // uaddl.8h v3, v1.8b, v2.8b (0x2e22_0023)
+    let ops_uaddl = vs(p, &["q1", "q2", "q3"]);
+    let enc_uaddl = encode_aarch64_selected_form(
+        p,
+        Kind::PackedWidenAddU8x8ToI16x8Reg,
+        key(Fam::PackedWidenAddU8x8ToI16x8Reg),
+        &ops_uaddl,
+    )
+    .unwrap();
+    assert_eq!(enc_uaddl.bytes(), 0x2e22_0023_u32.to_le_bytes());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::PackedWidenAddU8x8ToI16x8Reg,
+            key(Fam::PackedWidenAddU8x8ToI16x8Reg),
+            &ops_uaddl,
+            enc_uaddl.bytes(),
+        )
+        .unwrap(),
+        enc_uaddl
+    );
+
+    // uaddl2.8h v3, v1.16b, v2.16b (0x6e22_0023)
+    let enc_uaddl2 = encode_aarch64_selected_form(
+        p,
+        Kind::PackedWidenAddHighU8x16ToI16x8Reg,
+        key(Fam::PackedWidenAddHighU8x16ToI16x8Reg),
+        &ops_uaddl,
+    )
+    .unwrap();
+    assert_eq!(enc_uaddl2.bytes(), 0x6e22_0023_u32.to_le_bytes());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::PackedWidenAddHighU8x16ToI16x8Reg,
+            key(Fam::PackedWidenAddHighU8x16ToI16x8Reg),
+            &ops_uaddl,
+            enc_uaddl2.bytes(),
+        )
+        .unwrap(),
+        enc_uaddl2
+    );
+
+    // Memory forms: 16 bytes each (ldr + ldr + uaddl/uaddl2 + str)
+    let ops_mem = vs(p, &["x0", "x1", "x2"]);
+    for (kind, fam) in [
+        (
+            Kind::PackedWidenAddU8x8ToI16x8,
+            Fam::PackedWidenAddU8x8ToI16x8,
+        ),
+        (
+            Kind::PackedWidenAddLowU8x16ToI16x8,
+            Fam::PackedWidenAddLowU8x16ToI16x8,
+        ),
+        (
+            Kind::PackedWidenAddHighU8x16ToI16x8,
+            Fam::PackedWidenAddHighU8x16ToI16x8,
+        ),
+    ] {
+        let encoded = encode_aarch64_selected_form(p, kind, key(fam), &ops_mem).unwrap();
+        assert_eq!(encoded.bytes().len(), 16);
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, key(fam), &ops_mem, encoded.bytes())
+                .unwrap(),
+            encoded
+        );
+    }
+}

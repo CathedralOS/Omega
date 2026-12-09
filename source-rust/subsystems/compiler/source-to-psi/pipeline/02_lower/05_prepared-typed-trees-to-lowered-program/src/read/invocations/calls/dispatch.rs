@@ -207,6 +207,27 @@ impl<'t> Program<'t> {
                     semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16,
                 )
             }
+            PackedIntegerPrimitive::MulAddI16x8 => crate::body::PackedIntegerOperation::Ternary(
+                semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8,
+            ),
+            PackedIntegerPrimitive::MulSubI16x8 => crate::body::PackedIntegerOperation::Ternary(
+                semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8,
+            ),
+            PackedIntegerPrimitive::WidenAddU8x8ToI16x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8,
+                )
+            }
+            PackedIntegerPrimitive::WidenAddLowU8x16ToI16x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8,
+                )
+            }
+            PackedIntegerPrimitive::WidenAddHighU8x16ToI16x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8,
+                )
+            }
             PackedIntegerPrimitive::BitOrU8x16 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitOrU8x16,
             ),

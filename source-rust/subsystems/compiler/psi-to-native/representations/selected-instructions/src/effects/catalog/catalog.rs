@@ -221,6 +221,9 @@ machine_semantic_kinds! {
     { fixed PackedInterleave4U8x16 },
     { fixed PackedInterleave4U8x8 },
     { fixed PackedConcatU8x8 },
+    { fixed PackedWidenAddU8x8ToI16x8 },
+    { fixed PackedWidenAddLowU8x16ToI16x8 },
+    { fixed PackedWidenAddHighU8x16ToI16x8 },
     { fixed PackedNarrowPairI16x8ToU8x16Saturating },
     { fixed PackedWidenDupU8x4ToI16x8 },
     { fixed PackedRoundingShiftRightArithmeticI32x4 },
@@ -381,6 +384,8 @@ machine_semantic_kinds! {
     { fixed PackedCmpEqU64x2Reg },
     { fixed PackedCmpGtI64x2Reg },
     { fixed PackedMulAddI32x4Reg },
+    { fixed PackedMulAddI16x8Reg },
+    { fixed PackedMulSubI16x8Reg },
     { fixed PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg },
     { fixed PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg },
     { fixed PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg },
@@ -396,6 +401,8 @@ machine_semantic_kinds! {
     { fixed PackedFmaF32x8Reg },
     { fixed PackedHsumF32x8ToF32Reg },
     { fixed PackedConcatU8x8Reg },
+    { fixed PackedWidenAddU8x8ToI16x8Reg },
+    { fixed PackedWidenAddHighU8x16ToI16x8Reg },
     { fixed PackedShuffleGeneralI16x8Reg },
     { fixed PackedDeinterleave3U8x16MemToRegs },
     { fixed PackedInterleave3U8x16RegsToMem },
@@ -850,6 +857,9 @@ pub enum MachineAlternativeFamily {
     PackedInterleave4U8x16,
     PackedInterleave4U8x8,
     PackedConcatU8x8,
+    PackedWidenAddU8x8ToI16x8,
+    PackedWidenAddLowU8x16ToI16x8,
+    PackedWidenAddHighU8x16ToI16x8,
     PackedNarrowPairI16x8ToU8x16Saturating,
     PackedWidenDupU8x4ToI16x8,
     PackedRoundingShiftRightArithmeticI32x4,
@@ -950,6 +960,8 @@ pub enum MachineAlternativeFamily {
     PackedWidenLowI16x8ToI32x4Reg,
     PackedWidenHighI16x8ToI32x4Reg,
     PackedMulAddI32x4Reg,
+    PackedMulAddI16x8Reg,
+    PackedMulSubI16x8Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
     PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg,
     PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
@@ -965,6 +977,8 @@ pub enum MachineAlternativeFamily {
     PackedFmaF32x8Reg,
     PackedHsumF32x8ToF32Reg,
     PackedConcatU8x8Reg,
+    PackedWidenAddU8x8ToI16x8Reg,
+    PackedWidenAddHighU8x16ToI16x8Reg,
     PackedShuffleGeneralI16x8Reg,
     PackedDeinterleave3U8x16MemToRegs,
     PackedInterleave3U8x16RegsToMem,
@@ -1347,6 +1361,13 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedInterleave4U8x16 => Self::PackedInterleave4U8x16,
             MachineSemanticKind::PackedInterleave4U8x8 => Self::PackedInterleave4U8x8,
             MachineSemanticKind::PackedConcatU8x8 => Self::PackedConcatU8x8,
+            MachineSemanticKind::PackedWidenAddU8x8ToI16x8 => Self::PackedWidenAddU8x8ToI16x8,
+            MachineSemanticKind::PackedWidenAddLowU8x16ToI16x8 => {
+                Self::PackedWidenAddLowU8x16ToI16x8
+            }
+            MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8 => {
+                Self::PackedWidenAddHighU8x16ToI16x8
+            }
             MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
                 Self::PackedNarrowPairI16x8ToU8x16Saturating
             }
@@ -1471,6 +1492,8 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
                 Self::PackedWidenHighI16x8ToI32x4Reg
             }
             MachineSemanticKind::PackedMulAddI32x4Reg => Self::PackedMulAddI32x4Reg,
+            MachineSemanticKind::PackedMulAddI16x8Reg => Self::PackedMulAddI16x8Reg,
+            MachineSemanticKind::PackedMulSubI16x8Reg => Self::PackedMulSubI16x8Reg,
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
                 Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
             }
@@ -1492,6 +1515,10 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedFmaF32x8Reg => Self::PackedFmaF32x8Reg,
             MachineSemanticKind::PackedHsumF32x8ToF32Reg => Self::PackedHsumF32x8ToF32Reg,
             MachineSemanticKind::PackedConcatU8x8Reg => Self::PackedConcatU8x8Reg,
+            MachineSemanticKind::PackedWidenAddU8x8ToI16x8Reg => Self::PackedWidenAddU8x8ToI16x8Reg,
+            MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8Reg => {
+                Self::PackedWidenAddHighU8x16ToI16x8Reg
+            }
             MachineSemanticKind::PackedShuffleGeneralI16x8Reg => Self::PackedShuffleGeneralI16x8Reg,
             MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs => {
                 Self::PackedDeinterleave3U8x16MemToRegs

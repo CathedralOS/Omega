@@ -132,6 +132,9 @@ macro_rules! declared_semantics {
             | Semantic::PackedInterleave4U8x16RegsToMem
             | Semantic::PackedInterleave4U8x8RegsToMem
             | Semantic::PackedConcatU8x8
+            | Semantic::PackedWidenAddU8x8ToI16x8
+            | Semantic::PackedWidenAddLowU8x16ToI16x8
+            | Semantic::PackedWidenAddHighU8x16ToI16x8
             | Semantic::PackedNarrowPairI16x8ToU8x16Saturating
             | Semantic::PackedWidenDupU8x4ToI16x8
             | Semantic::PackedRoundingShiftRightArithmeticI32x4
@@ -305,6 +308,9 @@ pub(super) fn declaration(
         | Semantic::PackedSubI32x4
         | Semantic::PackedPackI32x4PairToI16x8Saturating
         | Semantic::PackedConcatU8x8
+        | Semantic::PackedWidenAddU8x8ToI16x8
+        | Semantic::PackedWidenAddLowU8x16ToI16x8
+        | Semantic::PackedWidenAddHighU8x16ToI16x8
         | Semantic::PackedNarrowPairI16x8ToU8x16Saturating => (
             MachineMemoryEffect::PackedBinary16BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
@@ -358,6 +364,13 @@ pub(super) fn declaration(
                 crate::encoder_resolved(34, Some(40))
             } else if semantic == Semantic::PackedClmulStepU64x2 {
                 crate::encoder_resolved(28, Some(34))
+            } else if matches!(
+                semantic,
+                Semantic::PackedWidenAddU8x8ToI16x8 | Semantic::PackedWidenAddLowU8x16ToI16x8
+            ) {
+                crate::encoder_resolved(24, Some(36))
+            } else if semantic == Semantic::PackedWidenAddHighU8x16ToI16x8 {
+                crate::encoder_resolved(32, Some(46))
             } else if matches!(
                 semantic,
                 Semantic::PackedPackI32x4PairToI16x8Saturating

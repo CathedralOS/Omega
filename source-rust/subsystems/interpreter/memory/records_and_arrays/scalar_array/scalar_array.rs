@@ -16,6 +16,7 @@ use terminal_psi::TerminalMachine;
 pub(crate) mod bindings;
 pub(crate) mod initialization;
 pub(crate) mod loans;
+mod packed_ternary_widen;
 pub(crate) mod storage;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -1267,52 +1268,24 @@ impl TerminalExecution<'_> {
         }
         let types = self.structural_types();
         if let OperationKind::PackedIntegerTernary {
-            operation: op @ semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16,
+            operation: op,
             a,
             b,
             c,
         } = &operation.kind
         {
-            let result_int = terminal_semantics::packed_integer_ternary_array_type(
-                types.values(),
-                result.structural_type,
-                *op,
-                PackedArrayRole::Result,
-            )
-            .ok_or(malformed())?;
-            let input_check = |ty| {
-                terminal_semantics::packed_integer_ternary_array_type(
-                    types.values(),
-                    ty,
-                    *op,
-                    PackedArrayRole::Input,
-                )
-            };
-            let t0: [u64; 16] = self.packed_input_u64_lanes(a, input_check)?;
-            let t1: [u64; 16] = self.packed_input_u64_lanes(b, input_check)?;
-            let idx: [u64; 16] = self.packed_input_u64_lanes(c, input_check)?;
-            let elements = (0..16).map(|i| {
-                let k = (idx[i] & 0xff) as usize;
-                let v = if k < 16 {
-                    t0[k] & 0xff
-                } else if k < 32 {
-                    t1[k - 16] & 0xff
-                } else {
-                    0
-                };
-                Ok(TerminalScalarValue::Integer {
-                    scalar_type: result_int,
-                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
-                })
-            });
-            let snapshot = TerminalScalarArrayValue::collect(
-                result.structural_type,
-                Vec::new(),
-                16,
-                elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            return self.execute_packed_integer_ternary(result, *op, a, b, c);
+        }
+        if let OperationKind::PackedIntegerBinary {
+            operation:
+                op @ (PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8
+                | PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8
+                | PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8),
+            left,
+            right,
+        } = &operation.kind
+        {
+            return self.execute_packed_widen_add_u8_to_i16x8(result, *op, left, right);
         }
         if let OperationKind::PackedIntegerBinary {
             operation:
@@ -2780,6 +2753,9 @@ fn packed_binary_lanes(
         | MaxU32x4
         | AvgU8x16
         | AvgU8x8
+        | WidenAddU8x8ToI16x8
+        | WidenAddLowU8x16ToI16x8
+        | WidenAddHighU8x16ToI16x8
         | MulAddWordsToI32x4
         | CmpEqU64x2
         | CmpGtI64x2

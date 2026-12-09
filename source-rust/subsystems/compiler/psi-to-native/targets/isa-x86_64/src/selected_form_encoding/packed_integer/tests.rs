@@ -1907,3 +1907,84 @@ fn packed_float_min_max_encode_and_validate_within_bounds() {
         }
     }
 }
+
+#[test]
+fn packed_i16x8_mul_add_sub_and_widen_add_encode_and_validate() {
+    let physical = crate::validated_x86_64_physical_register_model();
+    let v = |name| physical.model().view_named(name).unwrap().id;
+
+    let cases: &[(Kind, Family, &[&str])] = &[
+        (
+            Kind::PackedMulAddI16x8Reg,
+            Family::PackedMulAddI16x8Reg,
+            &["xmm4", "xmm5", "xmm6", "xmm7"],
+        ),
+        (
+            Kind::PackedMulAddI16x8Reg,
+            Family::PackedMulAddI16x8Reg,
+            &["xmm0", "xmm1", "xmm2", "xmm2"],
+        ),
+        (
+            Kind::PackedMulSubI16x8Reg,
+            Family::PackedMulSubI16x8Reg,
+            &["xmm4", "xmm5", "xmm6", "xmm4"],
+        ),
+        (
+            Kind::PackedMulSubI16x8Reg,
+            Family::PackedMulSubI16x8Reg,
+            &["xmm0", "xmm1", "xmm2", "xmm2"],
+        ),
+        (
+            Kind::PackedWidenAddU8x8ToI16x8Reg,
+            Family::PackedWidenAddU8x8ToI16x8Reg,
+            &["xmm4", "xmm5", "xmm6"],
+        ),
+        (
+            Kind::PackedWidenAddU8x8ToI16x8Reg,
+            Family::PackedWidenAddU8x8ToI16x8Reg,
+            &["xmm0", "xmm1", "xmm1"],
+        ),
+        (
+            Kind::PackedWidenAddHighU8x16ToI16x8Reg,
+            Family::PackedWidenAddHighU8x16ToI16x8Reg,
+            &["xmm4", "xmm5", "xmm6"],
+        ),
+        (
+            Kind::PackedWidenAddHighU8x16ToI16x8Reg,
+            Family::PackedWidenAddHighU8x16ToI16x8Reg,
+            &["xmm0", "xmm1", "xmm1"],
+        ),
+        (
+            Kind::PackedWidenAddU8x8ToI16x8,
+            Family::PackedWidenAddU8x8ToI16x8,
+            &["r12", "r13", "rdi"],
+        ),
+        (
+            Kind::PackedWidenAddLowU8x16ToI16x8,
+            Family::PackedWidenAddLowU8x16ToI16x8,
+            &["r12", "r13", "rdi"],
+        ),
+        (
+            Kind::PackedWidenAddHighU8x16ToI16x8,
+            Family::PackedWidenAddHighU8x16ToI16x8,
+            &["r12", "r13", "rdi"],
+        ),
+    ];
+
+    for &(kind, family, reg_names) in cases {
+        let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();
+        let key = MachineAlternativeKey { family, variant: 0 };
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &ops).unwrap();
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, encoded.bytes())
+                .unwrap(),
+            encoded
+        );
+        assert_byte_fragility(encoded.bytes(), |b| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, b).is_err()
+        });
+        assert_every_bit_flip_rejected(encoded.bytes(), |b| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, b).is_err()
+        });
+    }
+}

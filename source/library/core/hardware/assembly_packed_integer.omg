@@ -822,3 +822,31 @@ public machine vpsrld_i32x4<'input, const Count: u64>(source: @'input [i32; 4]) 
 reaches none
 requires Count < 32u64
 ;
+
+// Lane-wise wrapping 16-bit signed multiply-add: acc[i] + a[i] * b[i] (operands: a, b, acc).
+public machine vpmuladdw<'a, 'b, 'acc>(a: @'a [i16; 8], b: @'b [i16; 8], acc: @'acc [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// Lane-wise wrapping 16-bit signed multiply-subtract: acc[i] - a[i] * b[i] (operands: a, b, acc).
+public machine vpmulsubw<'a, 'b, 'acc>(a: @'a [i16; 8], b: @'b [i16; 8], acc: @'acc [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// Zero-extend eight unsigned bytes from each input and add lane-wise into eight i16 lanes:
+// (left[i] as i16) + (right[i] as i16). Lowers to NEON `uaddl.8h` on AArch64.
+public machine vuaddl_u8x8<'left, 'right>(left: @'left [u8; 8], right: @'right [u8; 8]) -> [i16; 8]
+reaches none
+;
+
+// Zero-extend the low eight unsigned bytes of each 16-byte input and add lane-wise into eight i16 lanes:
+// (left[i] as i16) + (right[i] as i16) for i in 0..8. Lowers to NEON `uaddl.8h` on AArch64.
+public machine vuaddl_low_u8x16<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [i16; 8]
+reaches none
+;
+
+// Zero-extend the high eight unsigned bytes of each 16-byte input and add lane-wise into eight i16 lanes:
+// (left[i + 8] as i16) + (right[i + 8] as i16) for i in 0..8. Lowers to NEON `uaddl2.8h` on AArch64.
+public machine vuaddl_high_u8x16<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [i16; 8]
+reaches none
+;

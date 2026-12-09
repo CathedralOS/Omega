@@ -370,6 +370,9 @@ fn spec(
 
     match kind {
         Kind::PackedConcatU8x8
+        | Kind::PackedWidenAddU8x8ToI16x8
+        | Kind::PackedWidenAddLowU8x16ToI16x8
+        | Kind::PackedWidenAddHighU8x16ToI16x8
         | Kind::PackedDeinterleave3U8x16
         | Kind::PackedInterleave3U8x16
         | Kind::PackedDeinterleave4U8x16

@@ -426,6 +426,7 @@ pub fn target_register_environment_identity(
         selected_keys.packed_sub_f32x4_reg,
         selected_keys.packed_mul_f32x4_reg,
         selected_keys.packed_fma_f32x4_reg,
+        selected_keys.packed_mul_add_i16x8_reg,
         selected_keys.packed_abs_diff_i16x8_reg,
         selected_keys.packed_bit_select_i16x8_reg,
         selected_keys.packed_mul_i16x8_reg,

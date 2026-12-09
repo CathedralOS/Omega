@@ -382,6 +382,9 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::BitXorI8x16 => bytes.u8(85),
         semantic_vocabulary::PackedIntegerBinaryOperation::BitAndNotU8x16 => bytes.u8(86),
         semantic_vocabulary::PackedIntegerBinaryOperation::AvgU8x8 => bytes.u8(87),
+        semantic_vocabulary::PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 => bytes.u8(88),
+        semantic_vocabulary::PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8 => bytes.u8(89),
+        semantic_vocabulary::PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 => bytes.u8(90),
     }
 );
 field!(
@@ -440,6 +443,8 @@ field!(
     semantic_vocabulary::PackedIntegerTernaryOperation,
     |bytes, value| match value {
         semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16 => bytes.u8(0),
+        semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8 => bytes.u8(1),
+        semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8 => bytes.u8(2),
     }
 );
 field!(

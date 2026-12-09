@@ -202,7 +202,9 @@ pub const fn packed_primitive_features(
         | P::AvgU8x8
         | P::AvgU16x8
         | P::MulHighU16x8
-        | P::MulAddWordsToI32x4 => SimdTargetFeatureRequirement {
+        | P::MulAddWordsToI32x4
+        | P::MulAddI16x8
+        | P::MulSubI16x8 => SimdTargetFeatureRequirement {
             x86_64: sse2,
             aarch64: neon,
         },
@@ -221,6 +223,9 @@ pub const fn packed_primitive_features(
 
         // SSE4.1: pmovzxbw / pmovsxwd / pmulld / pminsb / pmaxsb / pminuw / pmaxuw / pminsd / pmaxsd / pminud / pmaxud.
         P::WidenU8x8ToI16x8
+        | P::WidenAddU8x8ToI16x8
+        | P::WidenAddLowU8x16ToI16x8
+        | P::WidenAddHighU8x16ToI16x8
         | P::WidenU8x4ToI16x8
         | P::WidenDupU8x4ToI16x8
         | P::WidenI16x4ToI32x4

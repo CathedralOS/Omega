@@ -367,6 +367,11 @@ machine emit_pk_core(plan: @|ra|::RegAllocPlan, pc: u64, pk: u64, aux: u64, vd: 
         141 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1317042176u32, vd, vn, vm)), // vpunpckhdq_i32x4: zip2.4s (0x4e807800)
         142 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1321220096u32, vd, vn, vm)), // vpunpcklqdq_i32x4: zip1.2d (0x4ec03800)
         143 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1321236480u32, vd, vn, vm)), // vpunpckhqdq_i32x4: zip2.2d (0x4ec07800)
+        144 -> emit_pk_fma(plan, pc, aux, 1314952192u32, vd, vn, vm, out),            // vpmuladdw: mla.8h (0x4e609400)
+        145 -> emit_pk_fma(plan, pc, aux, 1851823104u32, vd, vn, vm, out),            // vpmulsubw: mls.8h (0x6e609400)
+        146 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(773849088u32, vd, vn, vm)),  // vuaddl_u8x8: uaddl.8h (0x2e200000)
+        147 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(773849088u32, vd, vn, vm)),  // vuaddl_low_u8x16: uaddl.8h (0x2e200000)
+        148 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1847590912u32, vd, vn, vm)), // vuaddl_high_u8x16: uaddl2.8h (0x6e200000)
         _ -> false
     }
 }
