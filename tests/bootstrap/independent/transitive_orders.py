@@ -2392,6 +2392,76 @@ machine main() -> u8 terminates? { let _: bool = bad("data", 0, 0); 0 }
     )
 
 
+def local_fixed_subrange_indexing_cases():
+    pos_src = rb"""
+machine load_window(src: @[u8], idx: u64, k: u64) -> u8
+requires idx < 1000000000, idx + 16 <= src.length, k < 16 terminates? {
+    let s: @[u8] = @src[idx..idx + 16];
+    let vc: [u8; 16] = [
+        s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+        s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]
+    ];
+    let dyn: u8 = s[k];
+    transition vc[0] == 65 && vc[15] == 80 && dyn == 68 && s.length == 16 {
+        true -> 42,
+        _ -> 1
+    }
+}
+
+machine main() -> u8 terminates? {
+    load_window("..ABCDEFGHIJKLMNOP..", 2, 3)
+}
+"""
+    neg_oob_lit = rb"""
+machine bad(src: @[u8], idx: u64) -> u8
+requires idx < 1000000000, idx + 16 <= src.length terminates? {
+    let s: @[u8] = @src[idx..idx + 16];
+    s[16]
+}
+machine main() -> u8 terminates? { bad("0123456789abcdef", 0) }
+"""
+    neg_oob_dyn = rb"""
+machine bad(src: @[u8], idx: u64, k: u64) -> u8
+requires idx < 1000000000, idx + 16 <= src.length, k <= 16 terminates? {
+    let s: @[u8] = @src[idx..idx + 16];
+    s[k]
+}
+machine main() -> u8 terminates? { bad("0123456789abcdef", 0, 0) }
+"""
+    neg_empty = rb"""
+machine bad(src: @[u8], idx: u64) -> u8
+requires idx <= src.length terminates? {
+    let s: @[u8] = @src[idx..idx];
+    s[0]
+}
+machine main() -> u8 terminates? { bad("a", 0) }
+"""
+    neg_mismatch = rb"""
+machine bad(src: @[u8], idx: u64, end: u64) -> u8
+requires idx <= end, end <= src.length terminates? {
+    let s: @[u8] = @src[idx..end];
+    s[0]
+}
+machine main() -> u8 terminates? { bad("ab", 0, 2) }
+"""
+    return (
+        [
+            ("local-fixed-subrange-indexing",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("local-fixed-subrange-oob-literal-refused",
+             encode([("app", 0)], [], [(0, neg_oob_lit)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("local-fixed-subrange-oob-dynamic-refused",
+             encode([("app", 0)], [], [(0, neg_oob_dyn)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("local-fixed-subrange-empty-read-refused",
+             encode([("app", 0)], [], [(0, neg_empty)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("local-fixed-subrange-mismatched-base-refused",
+             encode([("app", 0)], [], [(0, neg_mismatch)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -2464,4 +2534,7 @@ if __name__ == "__main__":
     oi_pos, oi_neg = offset_index_at_length_cases()
     programs.extend(oi_pos)
     refusals.extend(oi_neg)
+    lf_pos, lf_neg = local_fixed_subrange_indexing_cases()
+    programs.extend(lf_pos)
+    refusals.extend(lf_neg)
     run_cases(__doc__, programs, refusals)
