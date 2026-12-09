@@ -72,6 +72,14 @@ public boundary trait PosixNetworkHost {
     blocks?
 ;
 
+    machine getsockname_raw(fd: i32, local_out: @mutable [u8]) -> i32
+    reaches none
+;
+
+    machine setsockopt_reuseaddr(fd: i32) -> i32
+    reaches none
+;
+
     machine shutdown_raw(fd: i32, how: i32) -> i32
     reaches none
 ;
@@ -79,6 +87,16 @@ public boundary trait PosixNetworkHost {
     machine close_raw(fd: i32) -> i32
     reaches none
 ;
+}
+
+public boundary trait PosixNetworkTarget {
+    machine af_inet() -> i32 reaches none;
+    machine af_inet6() -> i32 reaches none;
+    machine sock_stream() -> i32 reaches none;
+    machine sock_dgram() -> i32 reaches none;
+    machine sock_cloexec() -> i32 reaches none;
+    machine msg_nosignal() -> i32 reaches none;
+    machine sockaddr_has_len_byte() -> bool reaches none;
 }
 
 public machine posix_errno_to_kind(neg_errno: i32) -> |net|::NetworkErrorKind {

@@ -76,6 +76,7 @@ use families/windows/gui.omg as windows_gui_impl;
 use bindings/filesystem_posix.omg as build_fs_posix;
 use bindings/filesystem_windows.omg as build_fs_windows;
 use bindings/gui_windows.omg as build_gui_windows;
+use bindings/network_posix.omg as build_net_posix;
 use bindings/uefi.omg as build_uefi;
 
 use targets/wasm32_freestanding/virtual_memory_impl.omg as wasm32_freestanding_virtual_memory_impl;
@@ -120,6 +121,7 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     |build_fs_posix|::configure_posix_canonical(builder);
     |build_fs_posix|::configure_posix_filesystem(builder);
     |build_fs_posix|::configure_posix_filesystem_darwin(builder);
+    |build_net_posix|::configure_posix_network(builder);
     configure_console(builder);
     configure_stderr(builder);
     configure_arguments(builder);

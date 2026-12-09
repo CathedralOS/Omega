@@ -1,0 +1,75 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use network.omg as net;
+use families/linux/posix_network_native.omg as linux_net;
+use families/posix/network_adapter.omg as posix_network_adapter;
+use families/posix/network_host.omg as posix_network_host;
+use targets/linux_arm64/posix_network.omg as linux_arm64_posix_network;
+use targets/linux_arm64/posix_network_native.omg as linux_arm64_posix_network_impl;
+use targets/linux_x86_64/posix_network.omg as linux_x86_64_posix_network;
+use targets/linux_x86_64/posix_network_native.omg as linux_x86_64_posix_network_impl;
+
+// Select Linux networking providers and bind raw kernel socket syscalls.
+machine configure_posix_network(builder: @mutable BuildPlan) {
+    Build::select_provider::<|net|::NetworkService, |posix_network_adapter|::NetworkPosixProvider>(builder, linux_x86_64);
+    Build::select_provider::<|net|::NetworkService, |posix_network_adapter|::NetworkPosixProvider>(builder, linux_arm64);
+    Build::select_provider::<|posix_network_host|::PosixNetworkHost, |linux_x86_64_posix_network|::LinuxX8664PosixNetwork>(builder, linux_x86_64);
+    Build::select_provider::<|posix_network_host|::PosixNetworkHost, |linux_arm64_posix_network|::LinuxArm64PosixNetwork>(builder, linux_arm64);
+    Build::select_provider::<|posix_network_host|::PosixNetworkTarget, |linux_net|::LinuxPosixNetworkTarget>(builder, linux_x86_64);
+    Build::select_provider::<|posix_network_host|::PosixNetworkTarget, |linux_net|::LinuxPosixNetworkTarget>(builder, linux_arm64);
+
+    // Linux x86-64 socket syscalls.
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::socket>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 41 });
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::connect>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 42 });
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::accept>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 43 });
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::sendto_connected>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 44 });
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::sendto_addr>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 44 });
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::recvfrom_connected>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 45 });
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::recvfrom_addr>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 45 });
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::shutdown>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 48 });
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::bind>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 49 });
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::listen>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 50 });
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::getsockname>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 51 });
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::setsockopt>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 54 });
+    Build::bind_native::<|linux_x86_64_posix_network_impl|::PosixNetworkLinuxX86::close>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 3 });
+
+    // Linux arm64 socket syscalls.
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::socket>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 198 });
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::bind>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 200 });
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::listen>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 201 });
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::accept>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 202 });
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::connect>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 203 });
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::getsockname>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 204 });
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::sendto_connected>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 206 });
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::sendto_addr>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 206 });
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::recvfrom_connected>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 207 });
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::recvfrom_addr>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 207 });
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::setsockopt>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 208 });
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::shutdown>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 210 });
+    Build::bind_native::<|linux_arm64_posix_network_impl|::PosixNetworkLinuxArm64::close>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 57 });
+}
