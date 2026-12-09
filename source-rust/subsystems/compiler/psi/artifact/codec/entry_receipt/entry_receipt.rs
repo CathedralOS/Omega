@@ -54,7 +54,7 @@ pub fn prepare_program_entry_receipt(
                         .service_schema(contract.schema_declaration, contract.schema_application)
                         .is_ok_and(|schema| {
                             schema.surface.identity_text(schema.surface.trait_name)
-                                == "UefiPhysicalImage"
+                                == "targets::uefi_x86_64::UefiPhysicalImage"
                         })
             });
     if entry.result != TerminalMachineResult::Unit && !is_uefi_physical_entry {

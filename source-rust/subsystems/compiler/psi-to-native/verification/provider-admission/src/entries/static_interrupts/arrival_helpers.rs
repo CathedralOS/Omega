@@ -166,9 +166,12 @@ pub(super) fn validate(
             .as_ref()
             .and_then(|declaration| declaration.execution.static_interrupt_operation())
             != Some(StaticInterruptOperation::Install)
-            || declaration.structural_parameters.len() != 6
+            || !matches!(declaration.structural_parameters.len(), 6 | 7)
         {
-            return Err("installation does not have the authenticated six-operand contract".into());
+            return Err(
+                "installation does not have the authenticated six- or seven-operand contract"
+                    .into(),
+            );
         }
         let root = Root {
             registration,
