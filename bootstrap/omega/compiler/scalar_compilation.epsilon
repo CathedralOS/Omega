@@ -1584,6 +1584,7 @@ machine OmegaScalarCompiler::expression_type(
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
         OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
         OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
+        OmegaExpressionKind::CaseMatch -> match_type(row)
         OmegaExpressionKind::Match -> match_type(row)
         _ -> return -1
     }
@@ -5089,6 +5090,10 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine discard_result(index: i32, state_index: i32, offset: i32, expression: i32) {
         transition self.parser.expressions[expression].kind {
             OmegaExpressionKind::Call -> discard_type(index, state_index, offset, expression,
+                self.expression_type(source, index, state_index, offset, expression))
+            OmegaExpressionKind::CaseMatch -> discard_type(index, state_index, offset, expression,
+                self.expression_type(source, index, state_index, offset, expression))
+            OmegaExpressionKind::Match -> discard_type(index, state_index, offset, expression,
                 self.expression_type(source, index, state_index, offset, expression))
             _ -> incomplete(4, self.diagnostic_offset)
         }
@@ -8806,8 +8811,14 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine indexed() {
-        return (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(self.cell_types[49152 + expression]) > 0) &&
-            (self.guard_implies(OmegaGuardGoal::IndexedCeiling(expression, maximum), guard, truth) == 1);
+        transition omega_unsigned_width(self.cell_types[49152 + expression]) > 0 {
+            true -> indexed_bounds()
+            _ -> return 0
+        }
+    }
+    machine indexed_bounds() {
+        return ((minimum <= 0) || (self.guard_implies(OmegaGuardGoal::IndexedFloor(expression, minimum), guard, truth) == 1)) &&
+            ((maximum < 0) || (self.guard_implies(OmegaGuardGoal::IndexedCeiling(expression, maximum), guard, truth) == 1));
     }
     machine literal(value: i32) {
         return (value >= 0) && (value >= minimum) && ((maximum < 0) || (value <= maximum));

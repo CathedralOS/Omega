@@ -638,6 +638,85 @@ def quoted_bytes_array_and_literal_eq_cases():
     )
 
 
+def indexed_floor_and_discard_match_cases():
+    # 9. Lower-bound guards on indexed reads (`indeg[t] > 0 -> indeg[t] - 1`,
+    #    `!= 0`) and statement-position `match` expressions whose arms return
+    #    Unit/Copy values (both in state bodies and inside transition blocks).
+    pos_floor_and_match = (
+        b"data Acc { total: u32; }\n"
+        b"machine add(a: @mutable Acc, v: u32) requires v <= 100 {\n"
+        b"    transition a.total <= 1000 { true -> { a.total = a.total + v; }, _ -> {} }\n"
+        b"}\n"
+        b"machine dec_slot(arr: @mutable [u8; 4], t: u64) requires t < 4 {\n"
+        b"    arr[t] = match arr[t] > 0 { true -> arr[t] - 1, _ -> 0 };\n"
+        b"}\n"
+        b"machine apply(a: @mutable Acc, sel: u8) {\n"
+        b"    match sel {\n"
+        b"        0 -> add(a, 10),\n"
+        b"        1 -> add(a, 20),\n"
+        b"        _ -> add(a, 30)\n"
+        b"    };\n"
+        b"    transition sel < 2 {\n"
+        b"        true -> {\n"
+        b"            match sel {\n"
+        b"                0 -> add(a, 1),\n"
+        b"                _ -> add(a, 2)\n"
+        b"            };\n"
+        b"        },\n"
+        b"        _ -> {}\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    mutable arr: [u8; 4] = [0, 3, 1, 0];\n"
+        b"    dec_slot(@mutable arr, 0);\n"
+        b"    dec_slot(@mutable arr, 1);\n"
+        b"    dec_slot(@mutable arr, 2);\n"
+        b"    mutable a: Acc;\n"
+        b"    apply(@mutable a, 0);\n"
+        b"    apply(@mutable a, 1);\n"
+        b"    apply(@mutable a, 5);\n"
+        b"    match arr[0] == 0 && arr[1] == 2 && arr[2] == 0 && a.total == 63 { true -> 42, _ -> 7 }\n"
+        b"}\n"
+    )
+    neg_floor_ge0 = (
+        b"machine bad(arr: @mutable [u8; 4], t: u64) -> u8 requires t < 4 {\n"
+        b"    match arr[t] >= 0 { true -> arr[t] - 1, _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable a: [u8; 4] = [1, 0, 0, 0]; bad(@mutable a, 0) }\n"
+    )
+    neg_floor_other_idx = (
+        b"machine bad(arr: @mutable [u8; 4], a: u64, b: u64) -> u8 requires a < 4, b < 4 {\n"
+        b"    match arr[a] > 0 { true -> arr[b] - 1, _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable x: [u8; 4] = [1, 1, 0, 0]; bad(@mutable x, 0, 1) }\n"
+    )
+    neg_floor_mutated = (
+        b"machine bad(arr: @mutable [u8; 4], t: u64) -> u8 requires t < 4 {\n"
+        b"    transition arr[t] > 0 { true -> { arr[t] = 0; arr[t] - 1 }, _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable x: [u8; 4] = [2, 0, 0, 0]; bad(@mutable x, 0) }\n"
+    )
+    neg_discard_mismatch = (
+        b"machine noop() {}\n"
+        b"machine bad(sel: u8) -> u8 {\n"
+        b"    match sel { 0 -> noop(), _ -> 5 };\n"
+        b"    42\n"
+        b"}\n"
+        b"machine main() -> u8 { bad(0) }\n"
+    )
+    return (
+        [
+            ("indexed-floor-and-discard-match", encode([("app", 1)], [], [(0, pos_floor_and_match)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("indexed-floor-inclusive-zero-refused", encode([("app", 1)], [], [(0, neg_floor_ge0)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("indexed-floor-different-index-refused", encode([("app", 1)], [], [(0, neg_floor_other_idx)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("indexed-floor-mutated-before-sub-refused", encode([("app", 1)], [], [(0, neg_floor_mutated)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("discard-match-arm-type-mismatch-refused", encode([("app", 1)], [], [(0, neg_discard_mismatch)], 0, b"main", paths=["main.omg"])[0], 1),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -659,4 +738,7 @@ if __name__ == "__main__":
     qbytes_pos, qbytes_neg = quoted_bytes_array_and_literal_eq_cases()
     programs.extend(qbytes_pos)
     refusals.extend(qbytes_neg)
+    floor_pos, floor_neg = indexed_floor_and_discard_match_cases()
+    programs.extend(floor_pos)
+    refusals.extend(floor_neg)
     run_cases(__doc__, programs, refusals)
