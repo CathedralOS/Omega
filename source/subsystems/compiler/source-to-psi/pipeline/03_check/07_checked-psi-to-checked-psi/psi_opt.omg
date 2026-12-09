@@ -1184,7 +1184,7 @@ public machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutabl
             op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < pv.length && is_agg_store -> { pv[ins.dst] = 0; },
             op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < pv.length && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> set_pv(alias, pv, ins.dst, ins.arg0),
             op == |fir|::OP_READ && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.dst < alias.length && ins.arg0 > 0 && ins.arg0 < pv.length && !is_agg_store -> try_fwd(ir, alias, pv, any_a, ins.dst, ins.arg0),
-            op == |fir|::OP_CAST && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.dst < alias.length && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id -> set_alias(alias, any_a, ins.dst, ins.arg0),
+            op == |fir|::OP_CAST && ins.imm == 0 && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.dst < alias.length && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id && ir.val_elem_types[ins.dst] == ir.val_elem_types[ins.arg0] -> set_alias(alias, any_a, ins.dst, ins.arg0),
             op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.dst < alias.length && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && ins.imm > 0 && ins.imm < |fir|::MAX_VALS -> try_sel_same(ir, alias, any_a, ins.dst, ins.arg1, ins.imm),
             is_local_agg_wr && ins.dst > 0 && ins.dst < pv.length -> { pv[ins.dst] = 0; },
             clobbers_mem -> clr_u16_slice(pv, 1, ir.place_count),
@@ -1209,7 +1209,7 @@ public machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutabl
     requires dst < |fir|::MAX_VALS, dst < alias.length, pid < pv.length terminates? {
         let cur: u64 = pv[pid] as u64;
         transition {
-            cur > 0 && cur < |fir|::MAX_VALS && cur != dst && ir.vals[dst].type_id == ir.vals[cur].type_id -> set_alias(alias, any_a, dst, cur),
+            cur > 0 && cur < |fir|::MAX_VALS && cur != dst && ir.vals[dst].type_id == ir.vals[cur].type_id && ir.val_elem_types[dst] == ir.val_elem_types[cur] -> set_alias(alias, any_a, dst, cur),
             cur == 0 -> { pv[pid] = (dst & 65535) as u16; },
             _ -> {}
         }

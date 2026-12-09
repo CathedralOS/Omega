@@ -1633,6 +1633,13 @@ requires lid < 32 terminates? {
             },
             _ -> {}
         };
+        match root > 0 && root < 32 && ir.places[root].kind == |fir|::PLACE_PARAM && fidx < 64 {
+            true -> {
+                cs.param_field_written[root] = cs.param_field_written[root] | (1u64 << fidx);
+                cs.has_param_data_write = 1;
+            },
+            _ -> {}
+        };
         match (cs.loan_root_is_recast[lid] != 0 || root_has_data_inv(prog, ir, root)) && root_has_data_inv(prog, ir, root) {
             true -> {
                 cs.place_inv_open[root] = 1;

@@ -1117,28 +1117,7 @@ requires slot < 16 terminates? {
         let rhs: u64 = cs.place_case[i].mask;
         cs.cfg.place_case[idx].mask = match lhs != 0 && rhs != 0 { true -> lhs | rhs, false -> 0 };
         cs.cfg.slice_len_val[idx] = match (cs.cfg.slice_len_val[idx] as u64) == cs.slice_len_val[i] { true -> cs.cfg.slice_len_val[idx], _ -> 0 };
-        let d_ple: u64 = cs.cfg.place_le_val[idx] as u64;
-        let i_ple: u64 = cs.place_le_val[i] as u64;
-        let d_ple_lo_i: |cint|::SmOpt = match both_live && d_ple > 0 { true -> val_lo_in_cs(ir, cs, d_ple), _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } } };
-        let i_ple_lo_d: |cint|::SmOpt = match both_live && i_ple > 0 { true -> val_lo_in_cfg(ir, bp, bv, cs, i_ple), _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } } };
-        let i_is_zero: bool = i_hi.neg == 0 && i_hi.mag == 0;
-        let d_is_zero: bool = d_hi.neg == 0 && d_hi.mag == 0;
-        let ple_m: u16 = match both_live {
-            true -> match {
-                d_ple > 0 && i_ple > 0 && (|crel|::same_leaf_source(ir, cs, d_ple, i_ple) || |crel|::same_val_cs(ir, cs, d_ple, i_ple)) -> cs.cfg.place_le_val[idx],
-                d_ple > 0 && i_pv > 0 && (|crel|::same_leaf_source(ir, cs, d_ple, i_pv) || |crel|::same_val_cs(ir, cs, d_ple, i_pv)) -> cs.cfg.place_le_val[idx],
-                i_ple > 0 && d_pv > 0 && (|crel|::same_leaf_source(ir, cs, i_ple, d_pv) || |crel|::same_val_cs(ir, cs, i_ple, d_pv)) -> cs.place_le_val[i],
-                i_is_zero && is_unsigned_imm_expr(ir, d_pv) -> (d_pv & 65535) as u16,
-                d_is_zero && is_unsigned_imm_expr(ir, i_pv) -> (i_pv & 65535) as u16,
-                d_ple > 0 && d_ple_lo_i.ok && |cint|::sm_le(i_hi, d_ple_lo_i.val) -> cs.cfg.place_le_val[idx],
-                i_ple > 0 && i_ple_lo_d.ok && |cint|::sm_le(d_hi, i_ple_lo_d.val) -> cs.place_le_val[i],
-                i_is_zero && is_unsigned_imm_expr(ir, d_ple) -> (d_ple & 65535) as u16,
-                d_is_zero && is_unsigned_imm_expr(ir, i_ple) -> (i_ple & 65535) as u16,
-                _ -> 0
-            },
-            _ -> 0
-        };
-        cs.cfg.place_le_val[idx] = ple_m;
+        cs.cfg.place_le_val[idx] = join_place_le(ir, bp, bv, idx, i, both_live, d_pv, i_pv, d_hi, i_hi, cs);
         let d_pge: u64 = cs.cfg.place_ge_val[idx] as u64;
         let i_pge: u64 = cs.place_ge_val[i] as u64;
         let d_pge_hi_i: |cint|::SmOpt = match both_live && d_pge > 0 { true -> val_hi_in_cs(ir, cs, d_pge), _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } } };
@@ -1156,6 +1135,56 @@ requires slot < 16 terminates? {
         };
         cs.cfg.place_ge_val[idx] = pge_m;
         merge_p(ir, bp, bv, cs, max_p, i + 1)
+    }
+
+    machine join_place_le(ir: @|fir|::FlatIR, bp: u64, bv: u64, idx: u64, i: u64, both_live: bool, d_pv: u64, i_pv: u64, d_hi: |cint|::SmInt, i_hi: |cint|::SmInt, cs: @|cst|::CheckState) -> u16
+    requires bp <= 1920, bv <= 15360, idx < 2048, i < 128 terminates? {
+        transition both_live {
+            true -> compute(ir, bp, bv, idx, i, d_pv, i_pv, d_hi, i_hi, cs),
+            _ -> 0
+        }
+        machine compute(ir: @|fir|::FlatIR, bp: u64, bv: u64, idx: u64, i: u64, d_pv: u64, i_pv: u64, d_hi: |cint|::SmInt, i_hi: |cint|::SmInt, cs: @|cst|::CheckState) -> u16
+        requires bp <= 1920, bv <= 15360, idx < 2048, i < 128 terminates? {
+            let d_raw: u16 = cs.cfg.place_le_val[idx];
+            let i_raw: u16 = cs.place_le_val[i];
+            let d_strict: bool = (d_raw & 32768) != 0;
+            let i_strict: bool = (i_raw & 32768) != 0;
+            let d_u16: u16 = d_raw & 32767;
+            let i_u16: u16 = i_raw & 32767;
+            let d_ple: u64 = d_u16 as u64;
+            let i_ple: u64 = i_u16 as u64;
+            let same_both: bool = d_ple > 0 && i_ple > 0 && (|crel|::same_leaf_source(ir, cs, d_ple, i_ple) || |crel|::same_val_cs(ir, cs, d_ple, i_ple));
+            transition {
+                same_both && d_strict && i_strict -> (d_u16 | 32768),
+                same_both -> d_u16,
+                true -> fallback(ir, bp, bv, d_u16, i_u16, d_ple, i_ple, d_strict, i_strict, d_pv, i_pv, d_hi, i_hi, cs)
+            }
+        }
+        machine fallback(ir: @|fir|::FlatIR, bp: u64, bv: u64, d_u16: u16, i_u16: u16, d_ple: u64, i_ple: u64, d_strict: bool, i_strict: bool, d_pv: u64, i_pv: u64, d_hi: |cint|::SmInt, i_hi: |cint|::SmInt, cs: @|cst|::CheckState) -> u16
+        requires bp <= 1920, bv <= 15360 terminates? {
+            let d_lo: |cint|::SmOpt = match d_ple > 0 { true -> val_lo_in_cs(ir, cs, d_ple), _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } } };
+            let i_lo: |cint|::SmOpt = match i_ple > 0 { true -> val_lo_in_cfg(ir, bp, bv, cs, i_ple), _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } } };
+            transition {
+                d_ple > 0 && d_strict && d_lo.ok && |cint|::sm_lt(i_hi, d_lo.val) -> (d_u16 | 32768),
+                i_ple > 0 && i_strict && i_lo.ok && |cint|::sm_lt(d_hi, i_lo.val) -> (i_u16 | 32768),
+                d_ple > 0 && i_pv > 0 && (|crel|::same_leaf_source(ir, cs, d_ple, i_pv) || |crel|::same_val_cs(ir, cs, d_ple, i_pv)) -> d_u16,
+                i_ple > 0 && d_pv > 0 && (|crel|::same_leaf_source(ir, cs, i_ple, d_pv) || |crel|::same_val_cs(ir, cs, i_ple, d_pv)) -> i_u16,
+                d_ple > 0 && d_lo.ok && |cint|::sm_le(i_hi, d_lo.val) -> d_u16,
+                i_ple > 0 && i_lo.ok && |cint|::sm_le(d_hi, i_lo.val) -> i_u16,
+                true -> zero_cases(ir, d_u16, i_u16, d_ple, i_ple, d_pv, i_pv, d_hi, i_hi)
+            }
+        }
+        machine zero_cases(ir: @|fir|::FlatIR, d_u16: u16, i_u16: u16, d_ple: u64, i_ple: u64, d_pv: u64, i_pv: u64, d_hi: |cint|::SmInt, i_hi: |cint|::SmInt) -> u16 terminates? {
+            let i_is_zero: bool = i_hi.neg == 0 && i_hi.mag == 0;
+            let d_is_zero: bool = d_hi.neg == 0 && d_hi.mag == 0;
+            transition {
+                i_is_zero && is_unsigned_imm_expr(ir, d_pv) -> (d_pv & 32767) as u16,
+                d_is_zero && is_unsigned_imm_expr(ir, i_pv) -> (i_pv & 32767) as u16,
+                i_is_zero && is_unsigned_imm_expr(ir, d_ple) -> d_u16,
+                d_is_zero && is_unsigned_imm_expr(ir, i_ple) -> i_u16,
+                _ -> 0
+            }
+        }
     }
 
     machine merge_l(bl: u64, cs: @mutable |cst|::CheckState, lc: u64, i: u64)
