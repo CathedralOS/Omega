@@ -183,13 +183,24 @@ redirection, or live child `stdin`/`stdout`/`stderr` pipes. Interpreted
 launches pass data across the boundary through granted paths rather than
 interactive Unix or Windows stdio pipes.
 
-Full child-process management for hosted tooling — live linear `ChildProcess`
-handles (`wait` and `terminate`, backed by OS process-container teardown on
-fault or exit) together with OS-specific `stdin`/`stdout`/`stderr` pipes —
-belongs in native per-OS platform libraries under `source/library/system/`
-following the [three-layer platform services model](platform_services.md#three-layers)
-(POSIX and Windows family implementations under an optional hosted CLI
-library). Host scripts that need interactive child processes or streaming pipes
-compile as native Omega programs rather than expanding the interpreter sandbox.
-Cathedral keeps its native Matrix child-launch and capability-scoped IPC model
-without inheriting Unix/Windows `stdin`/`stdout`/`stderr` conventions.
+Full child-process management — live linear `ChildProcess` handles (`wait` and
+`terminate`, backed by OS process-container teardown on fault or exit) together
+with opt-in `stdin`/`stdout`/`stderr` byte streams — belongs in native per-OS
+platform libraries under `source/library/system/` following the
+[three-layer platform services model](platform_services.md#three-layers):
+
+- **POSIX (Linux, macOS):** `pipe` + `posix_spawn` + process-group containment.
+- **Windows:** `CreatePipe` + `CreateProcessW` (`STARTUPINFO`) + Job Object
+  containment.
+- **Cathedral:** Purely a userspace formality with zero kernel changes — a
+  parent Matrix or launcher allocates capability-scoped IPC byte-stream
+  channels for whichever streams it attaches and exposes them through its
+  child's bootstrap `ACQUIRE` service handshake (`stdin`/`stdout`/`stderr`
+  parts). Non-console Cathedral applications never import `Console` or acquire
+  those channels and pay zero cost.
+
+Host scripts that need interactive child processes or streaming pipes compile
+as native Omega programs against that library rather than expanding the
+interpreter sandbox. Existing `launch_captured` on `ProgramLauncher` remains
+a legacy bounded interpreter convenience until native per-OS process libraries
+supersede it.
