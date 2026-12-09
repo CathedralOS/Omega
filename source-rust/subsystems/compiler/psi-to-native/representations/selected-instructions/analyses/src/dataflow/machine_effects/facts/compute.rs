@@ -699,6 +699,8 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedCmpGtI8x16 => MachineSemanticKind::PackedCmpGtI8x16,
         SelectedInstructionKind::PackedBitAndU8x16 => MachineSemanticKind::PackedBitAndU8x16,
         SelectedInstructionKind::PackedMovemaskU8x16 => MachineSemanticKind::PackedMovemaskU8x16,
+        SelectedInstructionKind::PackedMovemaskU32x4 => MachineSemanticKind::PackedMovemaskU32x4,
+        SelectedInstructionKind::PackedMovemaskU64x2 => MachineSemanticKind::PackedMovemaskU64x2,
         SelectedInstructionKind::PackedShiftLeftU32x4 { .. } => {
             MachineSemanticKind::PackedShiftLeftU32x4
         }
@@ -895,6 +897,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedHighToGpr64 => MachineSemanticKind::PackedHighToGpr64,
         SelectedInstructionKind::PackedMovemaskU8x16Reg => {
             MachineSemanticKind::PackedMovemaskU8x16Reg
+        }
+        SelectedInstructionKind::PackedMovemaskU32x4Reg => {
+            MachineSemanticKind::PackedMovemaskU32x4Reg
+        }
+        SelectedInstructionKind::PackedMovemaskU64x2Reg => {
+            MachineSemanticKind::PackedMovemaskU64x2Reg
         }
         SelectedInstructionKind::Float64ToVector128 => MachineSemanticKind::Float64ToVector128,
         SelectedInstructionKind::Vector128ToFloat64 => MachineSemanticKind::Vector128ToFloat64,

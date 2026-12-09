@@ -2628,14 +2628,14 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
 
     machine do_pk(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, pk: u64, aux: u64, shape: u64) -> bool
     requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
-        transition pk == 59 {
-            true -> do_pk_movmskb_reg(ir, out, plan, vb, ins),
+        transition pk == 59 || pk == 149 || pk == 150 {
+            true -> do_pk_movmskb_reg(ir, out, plan, vb, ins, pk),
             _ -> do_pk_std(ir, out, plan, vb, ins, pk, aux, shape)
         }
     }
-    // Register-form PackedMovemaskU8x16 (`pk == 59`): emits `pmovmskb rD, xS` directly into GPR `dr`
-    // without touching xmm0..xmm4 or spilling to the stack when register-allocated.
-    machine do_pk_movmskb_reg(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool
+    // Register-form movemask (`pk == 59` pmovmskb, `149` movmskps, `150` movmskpd): emits directly
+    // into GPR `dr` without touching xmm0..xmm4 or spilling to the stack when register-allocated.
+    machine do_pk_movmskb_reg(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, pk: u64) -> bool
     requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
         let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
         let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
@@ -2647,9 +2647,11 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             _ -> (|xops|::emit_rbp_byte(out, 139, |xops|::val_off(plan, vb, ins.arg0))
                 && |xops|::push_u8(out, 243) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 111) && |xops|::push_u8(out, 40)) // movdqu xmm5, [rax]
         };
-        ok0 && |xops|::push_u8(out, 102)
+        let need_66: bool = pk == 59 || pk == 150;
+        let op2: u8 = match pk == 59 { true -> 215u8, _ -> 80u8 };
+        ok0 && match need_66 { true -> |xops|::push_u8(out, 102), _ -> true }
             && match rd >= 8 { true -> |xops|::push_u8(out, 68), _ -> true }
-            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 215)
+            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, op2)
             && |xops|::push_u8(out, (192 + ((rd & 7) << 3) + (xs & 7)) as u8)
             && match dr != |ra|::REG_NONE {
                 true -> true,
@@ -2677,8 +2679,8 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             _ -> (shape != 4)
         };
         let ok_core: bool = ok2 && emit_pk_x64_core(out, pk, aux);
-        ok_core && match pk == 59 {
-            true -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst)),      // vpmovmskb: mov [dst], rax (zero-extended eax)
+        ok_core && match pk == 59 || pk == 149 || pk == 150 {
+            true -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst)),      // movemask: mov [dst], rax (zero-extended eax)
             _ -> |xops|::emit_sse_rbp(out, 243, 127, |xops|::val_off(plan, vb, ins.dst))      // movdqu [dst], xmm0
         }
     }
@@ -2847,6 +2849,8 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             146 -> (|xops|::emit_sse2_rr(out, 239, 210) && |xops|::emit_sse2_rr(out, 96, 194) && |xops|::emit_sse2_rr(out, 96, 202) && |xops|::emit_sse2_rr(out, 253, 193)), // vuaddl_u8x8: zero-extend low 8B + paddw
             147 -> (|xops|::emit_sse2_rr(out, 239, 210) && |xops|::emit_sse2_rr(out, 96, 194) && |xops|::emit_sse2_rr(out, 96, 202) && |xops|::emit_sse2_rr(out, 253, 193)), // vuaddl_low_u8x16: zero-extend low 8B + paddw
             148 -> (|xops|::emit_sse2_rr(out, 239, 210) && |xops|::emit_sse2_rr(out, 104, 194) && |xops|::emit_sse2_rr(out, 104, 202) && |xops|::emit_sse2_rr(out, 253, 193)), // vuaddl_high_u8x16: zero-extend high 8B + paddw
+            149 -> |xops|::emit_sse_ps_rr(out, 80, 192), // vmovmskps: movmskps eax, xmm0 (0F 50 C0)
+            150 -> |xops|::emit_sse2_rr(out, 80, 192),   // vmovmskpd: movmskpd eax, xmm0 (66 0F 50 C0)
             _ -> false
         }
     }

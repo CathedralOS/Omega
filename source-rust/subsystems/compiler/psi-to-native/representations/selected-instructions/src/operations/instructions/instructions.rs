@@ -409,6 +409,8 @@ pub enum SelectedInstructionKind {
     PackedCmpGtI8x16,
     PackedBitAndU8x16,
     PackedMovemaskU8x16,
+    PackedMovemaskU32x4,
+    PackedMovemaskU64x2,
     PackedShiftLeftU32x4 {
         count: u8,
     },
@@ -528,6 +530,8 @@ pub enum SelectedInstructionKind {
     PackedToGpr64,
     PackedHighToGpr64,
     PackedMovemaskU8x16Reg,
+    PackedMovemaskU32x4Reg,
+    PackedMovemaskU64x2Reg,
     Float64ToVector128,
     Vector128ToFloat64,
     MaterializeScalarFloatImmediate {
@@ -1180,6 +1184,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedCmpGtI8x16
             | $crate::SelectedInstructionKind::PackedBitAndU8x16
             | $crate::SelectedInstructionKind::PackedMovemaskU8x16
+            | $crate::SelectedInstructionKind::PackedMovemaskU32x4
+            | $crate::SelectedInstructionKind::PackedMovemaskU64x2
             | $crate::SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
             | $crate::SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
             | $crate::SelectedInstructionKind::PackedShiftLeftI16x8 { .. }
@@ -1285,6 +1291,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedToGpr64
             | $crate::SelectedInstructionKind::PackedHighToGpr64
             | $crate::SelectedInstructionKind::PackedMovemaskU8x16Reg
+            | $crate::SelectedInstructionKind::PackedMovemaskU32x4Reg
+            | $crate::SelectedInstructionKind::PackedMovemaskU64x2Reg
             | $crate::SelectedInstructionKind::PackedFromGpr64Pair
             | $crate::SelectedInstructionKind::PackedAddI16x8Reg
             | $crate::SelectedInstructionKind::PackedSubI16x8Reg

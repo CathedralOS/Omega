@@ -1,5 +1,41 @@
 use super::*;
 
+pub(super) fn can_promote_packed_keys(
+    packed_keys: &PackedRegKeys,
+    kind: &SelectedInstructionKind,
+) -> bool {
+    match kind {
+        SelectedInstructionKind::PackedConcatU8x8 => packed_keys.concat_u8x8_reg.is_some(),
+        SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
+        | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
+        | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8 => {
+            packed_keys.abs_diff_i16x8_reg.is_some()
+        }
+        SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => {
+            packed_keys.shuffle_general_i16x8_reg.is_some()
+        }
+        SelectedInstructionKind::PackedDeinterleave3U8x16 => {
+            packed_keys.deinterleave3_u8x16_mem_to_regs.is_some()
+        }
+        SelectedInstructionKind::PackedDeinterleave4U8x16 => {
+            packed_keys.deinterleave4_u8x16_mem_to_regs.is_some()
+        }
+        SelectedInstructionKind::PackedInterleave3U8x16 => {
+            packed_keys.interleave3_u8x16_regs_to_mem.is_some()
+        }
+        SelectedInstructionKind::PackedInterleave4U8x16 => {
+            packed_keys.interleave4_u8x16_regs_to_mem.is_some()
+        }
+        SelectedInstructionKind::PackedInterleave4U8x8 => {
+            packed_keys.interleave4_u8x8_regs_to_mem.is_some()
+        }
+        SelectedInstructionKind::PackedMovemaskU8x16 => packed_keys.movemask_u8x16_reg.is_some(),
+        SelectedInstructionKind::PackedMovemaskU32x4 => packed_keys.movemask_u32x4_reg.is_some(),
+        SelectedInstructionKind::PackedMovemaskU64x2 => packed_keys.movemask_u64x2_reg.is_some(),
+        _ => true,
+    }
+}
+
 impl<'a> BlockCtx<'a> {
     pub(super) fn can_promote_packed_op(
         &self,
@@ -66,6 +102,20 @@ impl<'a> BlockCtx<'a> {
             }
             SelectedInstructionKind::PackedMovemaskU8x16 => {
                 self.packed_keys.movemask_u8x16_reg.is_some()
+                    && self.keys.store.is_some()
+                    && inst.operands.len() >= 2
+                    && addr_ok(inst.operands[0].virtual_register)
+                    && addr_ok(inst.operands[1].virtual_register)
+            }
+            SelectedInstructionKind::PackedMovemaskU32x4 => {
+                self.packed_keys.movemask_u32x4_reg.is_some()
+                    && self.keys.store.is_some()
+                    && inst.operands.len() >= 2
+                    && addr_ok(inst.operands[0].virtual_register)
+                    && addr_ok(inst.operands[1].virtual_register)
+            }
+            SelectedInstructionKind::PackedMovemaskU64x2 => {
+                self.packed_keys.movemask_u64x2_reg.is_some()
                     && self.keys.store.is_some()
                     && inst.operands.len() >= 2
                     && addr_ok(inst.operands[0].virtual_register)
@@ -239,11 +289,30 @@ impl<'a> BlockCtx<'a> {
                 }
                 return Ok(());
             }
-            SelectedInstructionKind::PackedMovemaskU8x16 => {
-                let movemask_key = self
-                    .packed_keys
-                    .movemask_u8x16_reg
-                    .ok_or_else(StructuralRewriteError::custody)?;
+            SelectedInstructionKind::PackedMovemaskU8x16
+            | SelectedInstructionKind::PackedMovemaskU32x4
+            | SelectedInstructionKind::PackedMovemaskU64x2 => {
+                let (movemask_key, reg_kind) = match inst.kind {
+                    SelectedInstructionKind::PackedMovemaskU8x16 => (
+                        self.packed_keys
+                            .movemask_u8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                        SelectedInstructionKind::PackedMovemaskU8x16Reg,
+                    ),
+                    SelectedInstructionKind::PackedMovemaskU32x4 => (
+                        self.packed_keys
+                            .movemask_u32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                        SelectedInstructionKind::PackedMovemaskU32x4Reg,
+                    ),
+                    SelectedInstructionKind::PackedMovemaskU64x2 => (
+                        self.packed_keys
+                            .movemask_u64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                        SelectedInstructionKind::PackedMovemaskU64x2Reg,
+                    ),
+                    _ => unreachable!(),
+                };
                 let (read_id, v_in) = self.resolve_packed_input(
                     out,
                     inst.operands[0].virtual_register,
@@ -253,7 +322,7 @@ impl<'a> BlockCtx<'a> {
                 )?;
                 let (_mm_id, gpr_dst) = self.emit_def_inst(
                     out,
-                    SelectedInstructionKind::PackedMovemaskU8x16Reg,
+                    reg_kind,
                     movemask_key,
                     &[v_in],
                     false,

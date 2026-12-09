@@ -423,7 +423,9 @@ pub(super) fn validate_encoded_effects(
             Some(crate::MachineMemoryEffect::PackedUnary4To16BytesV1)
         }
         MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
-        | MachineSemanticKind::PackedMovemaskU8x16 => {
+        | MachineSemanticKind::PackedMovemaskU8x16
+        | MachineSemanticKind::PackedMovemaskU32x4
+        | MachineSemanticKind::PackedMovemaskU64x2 => {
             Some(crate::MachineMemoryEffect::PackedUnary16To4BytesV1)
         }
         _ => None,
@@ -475,7 +477,9 @@ pub(super) fn validate_encoded_effects(
                 MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 { .. },
             ) | (
                 MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
-                    | MachineSemanticKind::PackedMovemaskU8x16,
+                    | MachineSemanticKind::PackedMovemaskU8x16
+                    | MachineSemanticKind::PackedMovemaskU32x4
+                    | MachineSemanticKind::PackedMovemaskU64x2,
                 MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 { .. },
             )
         );

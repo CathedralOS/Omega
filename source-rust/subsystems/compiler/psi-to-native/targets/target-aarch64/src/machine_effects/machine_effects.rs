@@ -418,6 +418,8 @@ fn declaration(
             semantic,
             MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
                 | MachineSemanticKind::PackedMovemaskU8x16
+                | MachineSemanticKind::PackedMovemaskU32x4
+                | MachineSemanticKind::PackedMovemaskU64x2
         ) {
             MachineMemoryEffect::PackedUnary16To4BytesV1
         } else if matches!(
@@ -505,6 +507,8 @@ fn declaration(
                 | MachineSemanticKind::PackedCmpGtI8x16
                 | MachineSemanticKind::PackedBitAndU8x16
                 | MachineSemanticKind::PackedMovemaskU8x16
+                | MachineSemanticKind::PackedMovemaskU32x4
+                | MachineSemanticKind::PackedMovemaskU64x2
                 | MachineSemanticKind::PackedBitAndU32x4
                 | MachineSemanticKind::PackedBitAndNotU32x4
                 | MachineSemanticKind::PackedBitXorU32x4
@@ -1201,7 +1205,7 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
-        S::PackedMovemaskU8x16 => {
+        S::PackedMovemaskU8x16 | S::PackedMovemaskU32x4 | S::PackedMovemaskU64x2 => {
             let mut effects = memory(
                 vec![0, 1],
                 vec![2],
@@ -1410,7 +1414,7 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = units("q31")?;
             effects
         }
-        S::PackedMovemaskU8x16Reg => {
+        S::PackedMovemaskU8x16Reg | S::PackedMovemaskU32x4Reg | S::PackedMovemaskU64x2Reg => {
             let mut effects = plain(vec![0], vec![1]);
             let mut clobbers = units("q30")?;
             clobbers.extend(units("q31")?);
@@ -1914,6 +1918,10 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         MachineSemanticKind::PackedShuffleGeneralI16x8 => MachineSizeKnowledge::ExactBytes(44),
         MachineSemanticKind::PackedMovemaskU8x16 => MachineSizeKnowledge::ExactBytes(52),
         MachineSemanticKind::PackedMovemaskU8x16Reg => MachineSizeKnowledge::ExactBytes(44),
+        MachineSemanticKind::PackedMovemaskU32x4 => MachineSizeKnowledge::ExactBytes(44),
+        MachineSemanticKind::PackedMovemaskU32x4Reg => MachineSizeKnowledge::ExactBytes(40),
+        MachineSemanticKind::PackedMovemaskU64x2 => MachineSizeKnowledge::ExactBytes(36),
+        MachineSemanticKind::PackedMovemaskU64x2Reg => MachineSizeKnowledge::ExactBytes(32),
         MachineSemanticKind::PackedFromGpr64Pair => MachineSizeKnowledge::ExactBytes(8),
         MachineSemanticKind::PackedShuffleI16x8Reg
         | MachineSemanticKind::PackedBitSelectI16x8Reg => MachineSizeKnowledge::EncoderResolved {

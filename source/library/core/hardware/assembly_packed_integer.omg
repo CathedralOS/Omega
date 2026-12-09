@@ -274,6 +274,16 @@ public machine vpmovmskb<'input>(source: @'input [u8; 16]) -> [u32; 1]
 reaches none
 ;
 
+// Extract the sign bit (bit 31) of each of the 4 u32 lanes into bits 0..3 of a u32 (bits 4..31 are 0).
+public machine vmovmskps<'input>(source: @'input [u32; 4]) -> [u32; 1]
+reaches none
+;
+
+// Extract the sign bit (bit 63) of each of the 2 u64 lanes into bits 0..1 of a u32 (bits 2..31 are 0).
+public machine vmovmskpd<'input>(source: @'input [u64; 2]) -> [u32; 1]
+reaches none
+;
+
 // Lane-wise logical left shift on four 32-bit unsigned lanes by a constant count in 0..32.
 public machine vpslld<'input, const Count: u64>(source: @'input [u32; 4]) -> [u32; 4]
 reaches none

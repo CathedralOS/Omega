@@ -221,6 +221,8 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(Interleave4U8x8),
         unary(WidenDupU8x4ToI16x8),
         unary(MovemaskU8x16),
+        unary(MovemaskU32x4),
+        unary(MovemaskU64x2),
         unary(ShiftLeftU32x4 { count: 31 }),
         unary(ShiftRightLogicalU32x4 { count: 0 }),
         unary(LoadLeU32x4),

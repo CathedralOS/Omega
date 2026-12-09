@@ -151,6 +151,8 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_to_gpr64: Some(crate::X86_64_PACKED_TO_GPR64),
             packed_high_to_gpr64: Some(crate::X86_64_PACKED_HIGH_TO_GPR64),
             packed_movemask_u8x16_reg: Some(crate::X86_64_PACKED_MOVEMASK_U8X16_REG),
+            packed_movemask_u32x4_reg: Some(crate::X86_64_PACKED_MOVEMASK_U32X4_REG),
+            packed_movemask_u64x2_reg: Some(crate::X86_64_PACKED_MOVEMASK_U64X2_REG),
             float64_to_vector128: None,
             vector128_to_float64: None,
             materialize_scalar_float_immediate: Some(
@@ -230,6 +232,8 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_cmpgt_i8x16: Some(crate::X86_64_PACKED_CMPGT_I8X16),
             packed_bit_and_u8x16: Some(crate::X86_64_PACKED_BIT_AND_U8X16),
             packed_movemask_u8x16: Some(crate::X86_64_PACKED_MOVEMASK_U8X16),
+            packed_movemask_u32x4: Some(crate::X86_64_PACKED_MOVEMASK_U32X4),
+            packed_movemask_u64x2: Some(crate::X86_64_PACKED_MOVEMASK_U64X2),
             packed_shift_left_u32x4: Some(crate::X86_64_PACKED_SHIFT_LEFT_U32X4),
             packed_shift_right_logical_u32x4: Some(crate::X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4),
             packed_bit_and_u32x4: Some(crate::X86_64_PACKED_BIT_AND_U32X4),

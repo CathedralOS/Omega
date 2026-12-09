@@ -2038,7 +2038,10 @@ impl TerminalExecution<'_> {
             return self.scalar_array_values.publish(result.place, snapshot);
         }
         if let OperationKind::PackedIntegerUnary {
-            operation: op @ PackedIntegerUnaryOperation::MovemaskU8x16,
+            operation:
+                op @ (PackedIntegerUnaryOperation::MovemaskU8x16
+                | PackedIntegerUnaryOperation::MovemaskU32x4
+                | PackedIntegerUnaryOperation::MovemaskU64x2),
             source,
         } = &operation.kind
         {
@@ -2049,20 +2052,60 @@ impl TerminalExecution<'_> {
                 PackedArrayRole::Result,
             )
             .ok_or(malformed())?;
-            let src: [u64; 16] = self.packed_input_u64_lanes(source, |ty| {
-                terminal_semantics::packed_integer_unary_array_type(
-                    types.values(),
-                    ty,
-                    *op,
-                    PackedArrayRole::Input,
-                )
-            })?;
-            let mut mask = 0u32;
-            for (i, &lane) in src.iter().enumerate() {
-                if ((lane as u8) & 0x80) != 0 {
-                    mask |= 1u32 << i;
+            let mask = match *op {
+                PackedIntegerUnaryOperation::MovemaskU8x16 => {
+                    let src: [u64; 16] = self.packed_input_u64_lanes(source, |ty| {
+                        terminal_semantics::packed_integer_unary_array_type(
+                            types.values(),
+                            ty,
+                            *op,
+                            PackedArrayRole::Input,
+                        )
+                    })?;
+                    let mut mask = 0u32;
+                    for (i, &lane) in src.iter().enumerate() {
+                        if ((lane as u8) & 0x80) != 0 {
+                            mask |= 1u32 << i;
+                        }
+                    }
+                    mask
                 }
-            }
+                PackedIntegerUnaryOperation::MovemaskU32x4 => {
+                    let src: [u64; 4] = self.packed_input_u64_lanes(source, |ty| {
+                        terminal_semantics::packed_integer_unary_array_type(
+                            types.values(),
+                            ty,
+                            *op,
+                            PackedArrayRole::Input,
+                        )
+                    })?;
+                    let mut mask = 0u32;
+                    for (i, &lane) in src.iter().enumerate() {
+                        if ((lane as u32) & 0x8000_0000) != 0 {
+                            mask |= 1u32 << i;
+                        }
+                    }
+                    mask
+                }
+                PackedIntegerUnaryOperation::MovemaskU64x2 => {
+                    let src: [u64; 2] = self.packed_input_u64_lanes(source, |ty| {
+                        terminal_semantics::packed_integer_unary_array_type(
+                            types.values(),
+                            ty,
+                            *op,
+                            PackedArrayRole::Input,
+                        )
+                    })?;
+                    let mut mask = 0u32;
+                    for (i, &lane) in src.iter().enumerate() {
+                        if (lane & 0x8000_0000_0000_0000) != 0 {
+                            mask |= 1u32 << i;
+                        }
+                    }
+                    mask
+                }
+                _ => unreachable!(),
+            };
             let elements = [Ok(TerminalScalarValue::Integer {
                 scalar_type: result_int,
                 value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(mask)),
@@ -2827,6 +2870,8 @@ fn packed_unary_lanes(
         | Interleave4U8x16
         | Interleave4U8x8
         | MovemaskU8x16
+        | MovemaskU32x4
+        | MovemaskU64x2
         | ShiftLeftU32x4 { .. }
         | ShiftRightLogicalU32x4 { .. }
         | ShiftLeftI32x4 { .. }

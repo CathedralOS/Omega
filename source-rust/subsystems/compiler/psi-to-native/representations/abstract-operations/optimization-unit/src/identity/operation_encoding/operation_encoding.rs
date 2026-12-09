@@ -257,6 +257,8 @@ field!(
             bytes.u8(33);
             bytes.u8(*count);
         }
+        semantic_vocabulary::PackedIntegerUnaryOperation::MovemaskU32x4 => bytes.u8(34),
+        semantic_vocabulary::PackedIntegerUnaryOperation::MovemaskU64x2 => bytes.u8(35),
     }
 );
 field!(

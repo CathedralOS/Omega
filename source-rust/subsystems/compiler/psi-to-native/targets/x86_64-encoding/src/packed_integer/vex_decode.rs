@@ -723,6 +723,20 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 0, false, 0x50) if vvvv == 0 => (
+                    Self::Vmovmskps {
+                        destination_gpr: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x50) if vvvv == 0 => (
+                    Self::Vmovmskpd {
+                        destination_gpr: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (2, 1, false, 0x1d) if vvvv == 0 => (
                     Self::Vpabsw {
                         destination_xmm: reg,

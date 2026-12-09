@@ -144,6 +144,8 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
         PackedIntegerUnaryOperation::WidenLowI16x8ToI32x4,
         PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4,
         PackedIntegerUnaryOperation::MovemaskU8x16,
+        PackedIntegerUnaryOperation::MovemaskU32x4,
+        PackedIntegerUnaryOperation::MovemaskU64x2,
         PackedIntegerUnaryOperation::ShiftLeftU32x4 { count: 4 },
         PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count: 4 },
         PackedIntegerUnaryOperation::LoadLeU32x4,

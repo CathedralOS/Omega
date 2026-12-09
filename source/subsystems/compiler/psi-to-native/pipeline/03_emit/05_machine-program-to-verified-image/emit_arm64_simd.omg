@@ -196,9 +196,10 @@ public machine emit_simd_packed(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|:
     let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
     let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
     let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
+    let is_movmsk: bool = pk == 59 || pk == 149 || pk == 150;
     let vd: u32 = match dr != |ra|::REG_NONE {
         true -> (dr as u32),
-        _ -> match pk == 59 { true -> |enc|::REG_X16, _ -> |enc|::REG_V7 }
+        _ -> match is_movmsk { true -> |enc|::REG_X16, _ -> |enc|::REG_V7 }
     };
     let vn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> |enc|::REG_V7 };
     let vm: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> |enc|::REG_V31 };
@@ -211,7 +212,7 @@ public machine emit_simd_packed(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|:
     let ok_op: bool = ok0 && ok1 && emit_pk_core(plan, pc, pk, aux, vd, vn, vm, out);
     ok_op && match dr != |ra|::REG_NONE {
         true -> true,
-        _ -> match pk == 59 {
+        _ -> match is_movmsk {
             true -> |enc|::a64_store_gpr_val(plan, pc, |enc|::REG_X16, inst.dst, out),
             _ -> |enc|::a64_str_q_sp(|enc|::REG_V7, |enc|::val_off(plan, pc, inst.dst), out)
         }
@@ -372,6 +373,8 @@ machine emit_pk_core(plan: @|ra|::RegAllocPlan, pc: u64, pk: u64, aux: u64, vd: 
         146 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(773849088u32, vd, vn, vm)),  // vuaddl_u8x8: uaddl.8h (0x2e200000)
         147 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(773849088u32, vd, vn, vm)),  // vuaddl_low_u8x16: uaddl.8h (0x2e200000)
         148 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1847590912u32, vd, vn, vm)), // vuaddl_high_u8x16: uaddl2.8h (0x6e200000)
+        149 -> emit_pk_movmskps(vd, vn, out),                                         // vmovmskps: 4-lane u32 sign-bit mask
+        150 -> emit_pk_movmskpd(vd, vn, out),                                         // vmovmskpd: 2-lane u64 sign-bit mask
         _ -> false
     }
 }
@@ -410,6 +413,30 @@ machine emit_pk_movmskb(rd: u32, vn: u32, out: @mutable |obuf|::OutputBuffer) ->
         && |enc|::emit_word(out, |enc|::enc_neon_rr(238139392u32, |enc|::REG_V31, |enc|::REG_V31))    // addv.8b b31, v31 (0x0e31b800)
         && |enc|::emit_word(out, |enc|::enc_neon_rr(1845691392u32, |enc|::REG_V30, |enc|::REG_V31))   // ins.b v30[1], v31[0] (0x6e030400)
         && |enc|::emit_word(out, (235027456u32 | (|enc|::REG_V30 << 5) | (rd & 31)))                   // umov wd, v30.h[0] (0x0e023c00)
+}
+machine emit_pk_movmskps(rd: u32, vn: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    let xtmp: u32 = |enc|::REG_X16;
+    |enc|::emit_word(out, (1327563776u32 | ((vn & 31) << 5) | |enc|::REG_V31))                        // sshr.4s v31, vn, #31 (0x4f210400)
+        && |enc|::emit_word(out, (3531603968u32 | (1u32 << 5) | xtmp))                                // movz x16, #1
+        && |enc|::emit_word(out, (4072669184u32 | (2u32 << 5) | xtmp))                                // movk x16, #2, lsl #32
+        && |enc|::emit_word(out, (1309154304u32 | (xtmp << 5) | |enc|::REG_V30))                      // ins v30.d[0], x16
+        && |enc|::emit_word(out, (3531603968u32 | (4u32 << 5) | xtmp))                                // movz x16, #4
+        && |enc|::emit_word(out, (4072669184u32 | (8u32 << 5) | xtmp))                                // movk x16, #8, lsl #32
+        && |enc|::emit_word(out, (1310202880u32 | (xtmp << 5) | |enc|::REG_V30))                      // ins v30.d[1], x16
+        && |enc|::emit_word(out, |enc|::enc_neon_rrr(1310727168u32, |enc|::REG_V31, |enc|::REG_V31, |enc|::REG_V30)) // and.16b v31, v31, v30
+        && |enc|::emit_word(out, (1320269824u32 | (|enc|::REG_V31 << 5) | |enc|::REG_V31))            // addv s31, v31.4s (0x4eb1b800)
+        && |enc|::emit_word(out, (235158528u32 | (|enc|::REG_V31 << 5) | (rd & 31)))                  // umov wd, v31.s[0] (0x0e043c00)
+}
+machine emit_pk_movmskpd(rd: u32, vn: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    let xtmp: u32 = |enc|::REG_X16;
+    |enc|::emit_word(out, (1329660928u32 | ((vn & 31) << 5) | |enc|::REG_V31))                        // sshr.2d v31, vn, #63 (0x4f410400)
+        && |enc|::emit_word(out, (3531603968u32 | (1u32 << 5) | xtmp))                                // movz x16, #1
+        && |enc|::emit_word(out, (1309154304u32 | (xtmp << 5) | |enc|::REG_V30))                      // ins v30.d[0], x16
+        && |enc|::emit_word(out, (3531603968u32 | (2u32 << 5) | xtmp))                                // movz x16, #2
+        && |enc|::emit_word(out, (1310202880u32 | (xtmp << 5) | |enc|::REG_V30))                      // ins v30.d[1], x16
+        && |enc|::emit_word(out, |enc|::enc_neon_rrr(1310727168u32, |enc|::REG_V31, |enc|::REG_V31, |enc|::REG_V30)) // and.16b v31, v31, v30
+        && |enc|::emit_word(out, |enc|::enc_neon_rrr(1323351040u32, |enc|::REG_V31, |enc|::REG_V31, |enc|::REG_V31)) // addp.2d v31, v31, v31 (0x4ee0bc00)
+        && |enc|::emit_word(out, (235158528u32 | (|enc|::REG_V31 << 5) | (rd & 31)))                  // umov wd, v31.s[0] (0x0e043c00)
 }
 machine emit_pk_sh16(base: u32, cnt: u64, vd: u32, vn: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     transition cnt == 0 {

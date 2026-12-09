@@ -2469,6 +2469,72 @@ fn packed_movemask_u8x16_reg_encodes_neon_words_and_rejects_bad_operands() {
 }
 
 #[test]
+fn packed_movemask_u32x4_and_u64x2_reg_encode_neon_words_and_reject_bad_operands() {
+    let p = phys();
+    let ops = vs(p, &["q0", "x0"]);
+    let words_u32x4: [u32; 10] = [
+        0x4f21_041f, // sshr v31.4s, v0.4s, #31
+        0xd280_0020, // movz x0, #1
+        0xf2c0_0040, // movk x0, #2, lsl #32
+        0x4e08_1c1e, // ins v30.d[0], x0
+        0xd280_0080, // movz x0, #4
+        0xf2c0_0100, // movk x0, #8, lsl #32
+        0x4e18_1c1e, // ins v30.d[1], x0
+        0x4e3e_1fff, // and v31.16b, v31.16b, v30.16b
+        0x4eb1_bbff, // addv s31, v31.4s
+        0x0e04_3fe0, // umov w0, v31.s[0]
+    ];
+    let expected_u32x4: Vec<u8> = words_u32x4.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let enc_u32x4 = encode_aarch64_selected_form(
+        p,
+        Kind::PackedMovemaskU32x4Reg,
+        key(Fam::PackedMovemaskU32x4Reg),
+        &ops,
+    )
+    .unwrap();
+    assert_eq!(enc_u32x4.bytes(), expected_u32x4.as_slice());
+
+    let words_u64x2: [u32; 8] = [
+        0x4f41_041f, // sshr v31.2d, v0.2d, #63
+        0xd280_0020, // movz x0, #1
+        0x4e08_1c1e, // ins v30.d[0], x0
+        0xd280_0040, // movz x0, #2
+        0x4e18_1c1e, // ins v30.d[1], x0
+        0x4e3e_1fff, // and v31.16b, v31.16b, v30.16b
+        0x4eff_bfff, // addp v31.2d, v31.2d, v31.2d
+        0x0e04_3fe0, // umov w0, v31.s[0]
+    ];
+    let expected_u64x2: Vec<u8> = words_u64x2.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let enc_u64x2 = encode_aarch64_selected_form(
+        p,
+        Kind::PackedMovemaskU64x2Reg,
+        key(Fam::PackedMovemaskU64x2Reg),
+        &ops,
+    )
+    .unwrap();
+    assert_eq!(enc_u64x2.bytes(), expected_u64x2.as_slice());
+
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedMovemaskU32x4Reg,
+            key(Fam::PackedMovemaskU32x4Reg),
+            &vs(p, &["x0", "q1"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedMovemaskU64x2Reg,
+            key(Fam::PackedMovemaskU64x2Reg),
+            &vs(p, &["q0"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    );
+}
+
+#[test]
 fn float64_vector128_bridges_elide_same_index_and_encode_fmov_d() {
     let p = phys();
     // Same-register-number bridges elide to 0 bytes.

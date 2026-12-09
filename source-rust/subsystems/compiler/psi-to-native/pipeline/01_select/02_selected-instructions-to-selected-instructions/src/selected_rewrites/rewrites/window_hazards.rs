@@ -110,6 +110,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedToGpr64
         | PackedHighToGpr64
         | PackedMovemaskU8x16Reg
+        | PackedMovemaskU32x4Reg
+        | PackedMovemaskU64x2Reg
         | Float64ToVector128
         | Vector128ToFloat64
         | MaterializeScalarFloatImmediate { .. }
@@ -268,6 +270,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedWidenU8x4ToI16x8
         | PackedNarrowI16x8ToU8x4Saturating
         | PackedMovemaskU8x16
+        | PackedMovemaskU32x4
+        | PackedMovemaskU64x2
         | PackedAddU8x16
         | PackedMinI16x8
         | PackedAbsDiffI16x8

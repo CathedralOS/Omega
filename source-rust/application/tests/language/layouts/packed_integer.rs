@@ -6705,6 +6705,88 @@ public machine main() crashes? Trap {
 }
 
 #[test]
+fn packed_vmovmskps_and_vmovmskpd_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/mask.omg as smask;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u32x4.omg as u32x4;
+use {system}/simd/u64x2.omg as u64x2;
+
+public machine main() crashes? Trap {
+    let a32: |simd|::Lanes<u32, 4> = |u32x4|::load(@[10u32, 20u32, 30u32, 40u32]);
+    let b32: |simd|::Lanes<u32, 4> = |u32x4|::load(@[10u32, 99u32, 30u32, 40u32]);
+    let m32_eq: |smask|::Mask<u32, 4> = |u32x4|::cmp_eq(@a32, @b32);
+    let m32_none: |smask|::Mask<u32, 4> = |smask|::splat_u32x4(false);
+    let m32_all: |smask|::Mask<u32, 4> = |smask|::splat_u32x4(true);
+    // Non-canonical inputs: only MSB (bit 31) selects each mask bit.
+    let m32_msb: |smask|::Mask<u32, 4> = |smask|::Mask {
+        lanes: [2147483647u32, 2147483648u32, 0u32, 2147483648u32]
+    };
+
+    let a64: |simd|::Lanes<u64, 2> = |u64x2|::load(@[100u64, 200u64]);
+    let b64: |simd|::Lanes<u64, 2> = |u64x2|::load(@[999u64, 200u64]);
+    let m64_eq: |smask|::Mask<u64, 2> = |u64x2|::cmp_eq(@a64, @b64);
+    let m64_none: |smask|::Mask<u64, 2> = |smask|::splat_u64x2(false);
+    let m64_all: |smask|::Mask<u64, 2> = |smask|::splat_u64x2(true);
+    // Non-canonical inputs: only MSB (bit 63) selects each mask bit.
+    let m64_msb: |smask|::Mask<u64, 2> = |smask|::Mask {
+        lanes: [9223372036854775808u64, 9223372036854775807u64]
+    };
+
+    let ok32: bool =
+        |smask|::to_bitmask_u32x4(@m32_eq) == 13u64
+        && |smask|::any_u32x4(@m32_eq)
+        && !|smask|::all_u32x4(@m32_eq)
+        && |smask|::to_bitmask_u32x4(@m32_none) == 0u64
+        && !|smask|::any_u32x4(@m32_none)
+        && |smask|::to_bitmask_u32x4(@m32_all) == 15u64
+        && |smask|::all_u32x4(@m32_all)
+        && |smask|::to_bitmask_u32x4(@m32_msb) == 10u64;
+
+    let ok64: bool =
+        |smask|::to_bitmask_u64x2(@m64_eq) == 2u64
+        && |smask|::any_u64x2(@m64_eq)
+        && !|smask|::all_u64x2(@m64_eq)
+        && |smask|::to_bitmask_u64x2(@m64_none) == 0u64
+        && !|smask|::any_u64x2(@m64_none)
+        && |smask|::to_bitmask_u64x2(@m64_all) == 3u64
+        && |smask|::all_u64x2(@m64_all)
+        && |smask|::to_bitmask_u64x2(@m64_msb) == 1u64;
+
+    transition ok32 && ok64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) = observations::run(
+                &scratch,
+                &["--every-validator", "--target", target],
+                &["build.omg"],
+            );
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+#[test]
 fn packed_u8x16_ext_rejects_out_of_range_imm() {
     let source = r#"
 use {system}/simd/simd.omg as simd;

@@ -208,7 +208,11 @@ pub fn packed_integer_unary_array_type<'types>(
             (IntegerSign::Unsigned, 8, 32)
         }
         (MovemaskU8x16 | LoadLeU32x4, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 16),
-        (MovemaskU8x16, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 1),
+        (MovemaskU32x4, PackedArrayRole::Input) => (IntegerSign::Unsigned, 32, 4),
+        (MovemaskU64x2, PackedArrayRole::Input) => (IntegerSign::Unsigned, 64, 2),
+        (MovemaskU8x16 | MovemaskU32x4 | MovemaskU64x2, PackedArrayRole::Result) => {
+            (IntegerSign::Unsigned, 32, 1)
+        }
         (LoadLeU32x4, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 4),
         (
             ShiftLeftU32x4 { count: 0..=31 }

@@ -345,8 +345,12 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if declaration.semantic == MachineSemanticKind::PackedMovemaskU8x16
-            && declaration.memory == crate::MachineMemoryEffect::PackedUnary16To4BytesV1
+        ) if matches!(
+            declaration.semantic,
+            MachineSemanticKind::PackedMovemaskU8x16
+                | MachineSemanticKind::PackedMovemaskU32x4
+                | MachineSemanticKind::PackedMovemaskU64x2
+        ) && declaration.memory == crate::MachineMemoryEffect::PackedUnary16To4BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && encoded.external_operand_reads == [0, 1]

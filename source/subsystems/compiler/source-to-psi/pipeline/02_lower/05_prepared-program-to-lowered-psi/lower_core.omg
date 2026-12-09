@@ -1903,6 +1903,8 @@ public machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminat
     let m144: [u8; 11] = "vuaddl_u8x8";
     let m145: [u8; 16] = "vuaddl_low_u8x16";
     let m146: [u8; 17] = "vuaddl_high_u8x16";
+    let m147: [u8; 9]  = "vmovmskps";
+    let m148: [u8; 9]  = "vmovmskpd";
     transition {
         span_eq(src, s, l, @m36[..]) -> |fir|::SIMD_PK_VCLMUL_STEP,
         span_eq(src, s, l, @m37[..]) -> |fir|::SIMD_PK_VADDPS,
@@ -2010,6 +2012,8 @@ public machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminat
         span_eq(src, s, l, @m144[..]) -> |fir|::SIMD_PK_VUADDL_U8X8,
         span_eq(src, s, l, @m145[..]) -> |fir|::SIMD_PK_VUADDL_LOW_U8X16,
         span_eq(src, s, l, @m146[..]) -> |fir|::SIMD_PK_VUADDL_HIGH_U8X16,
+        span_eq(src, s, l, @m147[..]) -> |fir|::SIMD_PK_VMOVMSKPS,
+        span_eq(src, s, l, @m148[..]) -> |fir|::SIMD_PK_VMOVMSKPD,
         _ -> 0
     }
     }

@@ -571,7 +571,7 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             102 -> true, // OP_SIMD_UNOP
             103 -> true, // OP_SIMD_SHUFFLE
             104 -> true, // OP_SIMD_LANE
-            105 -> ((ins.imm & 255) == 59), // OP_SIMD_PACKED: register-form PackedMovemaskU8x16
+            105 -> ((ins.imm & 255) == 59 || (ins.imm & 255) == 149 || (ins.imm & 255) == 150), // OP_SIMD_PACKED: register-form movemask (u8x16/u32x4/u64x2)
             179 -> |fir|::is_valid_int_bit_op(ins.type_id, ins.imm), // OP_INT_BIT_OP
             _ -> false
         }

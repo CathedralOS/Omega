@@ -151,6 +151,8 @@ impl SelectedInstructionKind {
             | Self::PackedCmpGtI8x16
             | Self::PackedBitAndU8x16
             | Self::PackedMovemaskU8x16
+            | Self::PackedMovemaskU32x4
+            | Self::PackedMovemaskU64x2
             | Self::PackedShiftLeftU32x4 { .. }
             | Self::PackedShiftRightLogicalU32x4 { .. }
             | Self::PackedShiftLeftI16x8 { .. }
@@ -463,6 +465,8 @@ impl SelectedInstructionKind {
             | Self::PackedToGpr64
             | Self::PackedHighToGpr64
             | Self::PackedMovemaskU8x16Reg
+            | Self::PackedMovemaskU32x4Reg
+            | Self::PackedMovemaskU64x2Reg
             | Self::Float64ToVector128
             | Self::Vector128ToFloat64
             | Self::MaterializeScalarFloatImmediate { .. }
@@ -868,6 +872,8 @@ impl SelectedInstructionKind {
             | Self::PackedCmpGtI8x16
             | Self::PackedBitAndU8x16
             | Self::PackedMovemaskU8x16
+            | Self::PackedMovemaskU32x4
+            | Self::PackedMovemaskU64x2
             | Self::PackedShiftLeftU32x4 { .. }
             | Self::PackedShiftRightLogicalU32x4 { .. }
             | Self::PackedShiftLeftI16x8 { .. }
@@ -947,6 +953,8 @@ impl SelectedInstructionKind {
             | Self::PackedToGpr64
             | Self::PackedHighToGpr64
             | Self::PackedMovemaskU8x16Reg
+            | Self::PackedMovemaskU32x4Reg
+            | Self::PackedMovemaskU64x2Reg
             | Self::Float64ToVector128
             | Self::Vector128ToFloat64
             | Self::MaterializeScalarFloatImmediate { .. }
