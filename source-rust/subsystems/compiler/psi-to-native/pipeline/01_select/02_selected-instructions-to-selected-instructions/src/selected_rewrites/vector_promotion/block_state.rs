@@ -1519,11 +1519,15 @@ impl<'a> BlockCtx<'a> {
         // words) can supply the lane directly without spilling through stack.
         // Because `lane` contains no `SymByte::Unknown` bytes (checked above),
         // byte-wise equality cannot spuriously match unknown GPR bytes.
+        // Prefer an already-upper-32-zero register over a later packed pair
+        // (such as `lo | (hi << 32)`) whose low 4 bytes also match `lane`, so
+        // `pack_gpr32_pair` avoids emitting a redundant `ZeroExtendU32` and
+        // lets DCE remove any superseded pack instruction.
         self.gpr_bytes
             .iter()
             .filter(|&(&vreg, bytes)| !self.multi_def_vregs.contains(&vreg) && &bytes[0..4] == lane)
             .map(|(&vreg, _)| vreg)
-            .max_by_key(|vreg| vreg.0)
+            .max_by_key(|&vreg| (self.is_upper32_zero(vreg), vreg.0))
             .map(Gpr32Lane::Reg)
     }
 
