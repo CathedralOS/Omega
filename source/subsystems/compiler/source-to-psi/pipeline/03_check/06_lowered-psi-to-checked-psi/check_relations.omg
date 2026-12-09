@@ -1678,7 +1678,7 @@ public machine invalidate_rel_place(ir: @|fir|::FlatIR, pid: u64, cs: @mutable |
     }
     machine step_ple(ir: @|fir|::FlatIR, pid: u64, s: u64, cs: @mutable |cst|::CheckState)
     requires s < 128 terminates? {
-        let rhs: u64 = cs.place_le_val[s] as u64;
+        let rhs: u64 = (cs.place_le_val[s] & 32767) as u64;
         match rhs > 0 && val_reads_place(ir, rhs, pid) {
             true -> { cs.place_le_val[s] = 0; },
             _ -> {}

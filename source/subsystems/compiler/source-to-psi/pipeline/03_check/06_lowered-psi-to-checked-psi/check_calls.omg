@@ -330,7 +330,7 @@ machine release_one_call_loan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, s
     requires di < 1024 terminates? {
         let ins: |fir|::Inst = ir.insts[di];
         let pid: u64 = ins.arg0;
-        let ok_p: bool = (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && pid > 0 && pid <= ir.place_count && pid < 128;
+        let ok_p: bool = (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE || ins.op == |fir|::OP_REBORROW) && pid > 0 && pid <= ir.place_count && pid < 128;
         match ok_p {
             true -> do_widen_b(ir, pid, cs),
             _ -> {}
@@ -1233,15 +1233,17 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
     }
 
     machine compute_ret_loan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, ins: |fir|::Inst, cs: @mutable |cst|::CheckState) -> u8 terminates? {
-        let is_ref: bool = |fir|::is_borrow_type(ins.type_id) || ins.type_id == |fir|::TY_SLICE;
+        let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
+        let is_ref: bool = |fir|::is_borrow_type(bty) || bty == |fir|::TY_SLICE;
         let cid: u64 = ins.arg0;
-        transition is_ref && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && cid > 0 && cid < |arena|::MAX_DECLS {
-            true -> resolve_rl(prog, ir, first_a, argc, cid, ins.dst, ins.type_id, cs),
+        let is_br_data: bool = !is_ref && |fir|::is_data_type(bty) && data_contains_borrow(prog, bty);
+        transition (is_ref || is_br_data) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && cid > 0 && cid < |arena|::MAX_DECLS {
+            true -> resolve_rl(prog, ir, first_a, argc, cid, ins.dst, ins.type_id, is_br_data, cs),
             _ -> 0
         }
     }
 
-    machine resolve_rl(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, cid: u64, dst: u64, ty: u16, cs: @mutable |cst|::CheckState) -> u8
+    machine resolve_rl(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, cid: u64, dst: u64, ty: u16, is_br_data: bool, cs: @mutable |cst|::CheckState) -> u8
     requires cid < |arena|::MAX_DECLS, dst < |fir|::MAX_VALS terminates? {
         let rorig: u8 = prog.decls[cid].ret_lifetime_origin;
         let rmask0: u16 = prog.ret_lifetime_mask[cid];
@@ -1255,12 +1257,16 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
             _ -> 0
         };
         let gknown: bool = gvid > 0 && gvid < 1024 && cs.val_known[gvid] == 1 && cs.val_lo_neg[gvid] == 0 && cs.val_hi_neg[gvid] == 0 && cs.val_lo[gvid] == cs.val_hi[gvid] && cs.val_lo[gvid] <= 1;
-        let eff_mask: u16 = match gvid > 0 && gvid < 1024 && gknown && base_mask != 0 {
+        let eff_mask0: u16 = match gvid > 0 && gvid < 1024 && gknown && base_mask != 0 {
             true -> match cs.val_lo[gvid] == 1 {
                 true -> (base_mask & cs.ret_lt_true_mask[cid]),
                 _ -> (base_mask & cs.ret_lt_false_mask[cid])
             },
             _ -> base_mask
+        };
+        let eff_mask: u16 = match eff_mask0 == 0 && is_br_data {
+            true -> collect_loaned_arg_bits(ir, first_a, argc, 0, 0, cs),
+            _ -> eff_mask0
         };
         let lkind: u8 = match ty == |fir|::TY_BORROW_MUT { true -> |fir|::ACCESS_MUT as u8, _ -> match ty == |fir|::TY_BORROW_WRITE { true -> |fir|::ACCESS_WRITE as u8, _ -> |fir|::ACCESS_SHARED as u8 } };
         let is_single: bool = eff_mask != 0 && (eff_mask & (eff_mask - 1)) == 0;
@@ -1346,7 +1352,8 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let cmax: |cint|::SmInt = |cint|::carrier_max_sm(ty);
         let not_self_par: bool = callee_id != ir.decl_id
             && (ir.decl_id == 0 || ir.decl_id >= |arena|::MAX_DECLS || prog.decls[ir.decl_id].parent_decl != callee_id);
-        let gen_ok: bool = !is_contract_call && callee_id > 0 && callee_id < |arena|::MAX_DECLS && not_self_par
+        let gen_ok: bool = !is_contract_call && !|fir|::is_borrow_type(ty) && ty != |fir|::TY_SLICE
+            && callee_id > 0 && callee_id < |arena|::MAX_DECLS && not_self_par
             && cs.ret_sum_dcount == prog.decl_count
             && prog.decl_count >= 1
             && (prog.decls[1].body_start ^ ((prog.decls[1].body_len & 1048575) << 20)) == cs.ret_sum_gen;
@@ -1415,4 +1422,75 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         }
     }
 }
+
+machine ty_is_borrow_or_slice(prog: @|pops|::ProgramArena, ty: u16) -> bool terminates? {
+    let b: u16 = |fir|::strip_domains(prog, ty);
+    transition {
+        |fir|::is_borrow_type(b) || b == |fir|::TY_SLICE -> true,
+        b > 0 && (b as u64) < |arena|::MAX_TYPES -> chk_tk(prog, b as u64),
+        _ -> false
+    }
+    machine chk_tk(prog: @|pops|::ProgramArena, tid: u64) -> bool
+    requires tid < |arena|::MAX_TYPES terminates? {
+        let k: u8 = prog.types[tid].kind;
+        k == |arena|::TYK_BORROW || k == |arena|::TYK_SLICE
+    }
+}
+
+machine data_contains_borrow(prog: @|pops|::ProgramArena, bty: u16) -> bool terminates? {
+    let did: u64 = |fir|::data_decl_id(bty);
+    transition did > 0 && did < |arena|::MAX_DECLS {
+        true -> chk_decl(prog, did),
+        _ -> false
+    }
+    machine chk_decl(prog: @|pops|::ProgramArena, did: u64) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        transition (d.flags & |arena|::FLAG_IS_SUM) != 0 {
+            true -> walk_vars(prog, d.first_member, d.member_count, 0),
+            _ -> walk_mems(prog, d.first_member, d.member_count, 0)
+        }
+    }
+    machine walk_vars(prog: @|pops|::ProgramArena, fv: u64, vc: u64, i: u64) -> bool terminates? {
+        transition i < vc && i < 32 && fv < |arena|::MAX_VARIANTS && i < |arena|::MAX_VARIANTS - fv {
+            true -> step_var(prog, fv, vc, i),
+            _ -> false
+        }
+    }
+    machine step_var(prog: @|pops|::ProgramArena, fv: u64, vc: u64, i: u64) -> bool
+    requires i < 32, fv < |arena|::MAX_VARIANTS, i < |arena|::MAX_VARIANTS - fv terminates? {
+        transition walk_mems(prog, prog.variants[fv + i].first_field, prog.variants[fv + i].field_count, 0) {
+            true -> true,
+            _ -> walk_vars(prog, fv, vc, i + 1)
+        }
+    }
+    machine walk_mems(prog: @|pops|::ProgramArena, ff: u64, fc: u64, j: u64) -> bool terminates? {
+        transition j < fc && j < 32 && ff > 0 && ff < |arena|::MAX_MEMBERS && j < |arena|::MAX_MEMBERS - ff {
+            true -> step_mem(prog, ff, fc, j),
+            _ -> false
+        }
+    }
+    machine step_mem(prog: @|pops|::ProgramArena, ff: u64, fc: u64, j: u64) -> bool
+    requires j < 32, ff < |arena|::MAX_MEMBERS, j < |arena|::MAX_MEMBERS - ff terminates? {
+        transition ty_is_borrow_or_slice(prog, prog.members[ff + j].type_id) {
+            true -> true,
+            _ -> walk_mems(prog, ff, fc, j + 1)
+        }
+    }
+}
+
+machine collect_loaned_arg_bits(ir: @|fir|::FlatIR, first_a: u64, argc: u64, k: u64, acc: u16, cs: @|cst|::CheckState) -> u16 terminates? {
+    transition k < 16 && k < argc && first_a > 0 && first_a < 512 && k < 512 - first_a {
+        true -> step_lab(ir, first_a, argc, k, acc, cs),
+        _ -> acc
+    }
+    machine step_lab(ir: @|fir|::FlatIR, first_a: u64, argc: u64, k: u64, acc: u16, cs: @|cst|::CheckState) -> u16
+    requires k < 16, k < argc, first_a < 512, k < 512 - first_a terminates? {
+        let avid: u64 = ir.call_args[first_a + k];
+        let has_l: bool = avid > 0 && avid < 1024 && cs.val_loan_id[avid] > 0;
+        let nacc: u16 = match has_l { true -> (acc | ((1u64 << k) as u16)), _ -> acc };
+        collect_loaned_arg_bits(ir, first_a, argc, k + 1, nacc, cs)
+    }
+}
+
 
