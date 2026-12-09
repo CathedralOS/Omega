@@ -2014,6 +2014,96 @@ machine main() -> u8 terminates? {
     )
 
 
+def subword_bounded_add_and_mul_cases():
+    pos = b"""
+const UW_BASE: u8 = 16;
+const IW_BASE: u8 = 128;
+
+machine suf2(b0: u8, b1: u8) -> u8 terminates? {
+    let ok_d: bool = b1 >= 49 && b1 <= 57;
+    let w: u8 = match ok_d { true -> b1 - 48, _ -> 0 };
+    transition {
+        b0 == 117 && ok_d -> (UW_BASE + w),
+        b0 == 105 && ok_d -> (IW_BASE + w),
+        _ -> 0
+    }
+}
+
+machine suf3(b0: u8, b1: u8, b2: u8) -> u8 terminates? {
+    let ok_d: bool = b1 >= 49 && b1 <= 54 && b2 >= 48 && b2 <= 57;
+    let w: u8 = match ok_d { true -> (b1 - 48) * 10 + (b2 - 48), _ -> 0 };
+    transition {
+        b0 == 117 && ok_d && w >= 10 && w <= 64 -> (UW_BASE + w),
+        b0 == 105 && ok_d && w >= 10 && w <= 64 -> (IW_BASE + w),
+        _ -> 0
+    }
+}
+
+machine scaled_u8(a: u8, b: u8) -> u8
+requires a <= 15, b <= 16 terminates? {
+    let p: u8 = a * b;
+    p + 15
+}
+
+machine main() -> u8 terminates? {
+    let r1: u8 = suf2(117, 57);
+    let r2: u8 = suf2(105, 57);
+    let r3: u8 = suf3(117, 54, 52);
+    let r4: u8 = suf3(105, 50, 52);
+    let r5: u8 = scaled_u8(15, 16);
+    transition r1 == 25 && r2 == 137 && r3 == 80 && r4 == 152 && r5 == 255 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_const_add_ovf = b"""
+const BASE: u8 = 200;
+machine f(w: u8) -> u8
+requires w <= 56 terminates? {
+    BASE + w
+}
+machine main() -> u8 terminates? { f(0) }
+"""
+    neg_two_add_ovf = b"""
+machine f(a: u8, b: u8) -> u8
+requires a <= 128, b <= 128 terminates? {
+    a + b
+}
+machine main() -> u8 terminates? { f(0, 0) }
+"""
+    neg_mul_ovf = b"""
+machine f(a: u8) -> u8
+requires a <= 26 terminates? {
+    a * 10
+}
+machine main() -> u8 terminates? { f(0) }
+"""
+    neg_mul_add_ovf = b"""
+machine f(a: u8, b: u8) -> u8
+requires a <= 25, b <= 6 terminates? {
+    a * 10 + b
+}
+machine main() -> u8 terminates? { f(0, 0) }
+"""
+    return (
+        [
+            ("subword-bounded-add-and-mul",
+             encode([("app", 0)], [], [(0, pos)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("subword-const-add-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_const_add_ovf)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("subword-two-add-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_two_add_ovf)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("subword-mul-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_mul_ovf)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("subword-mul-add-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_mul_add_ovf)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -2074,4 +2164,7 @@ if __name__ == "__main__":
     cs_pos, cs_neg = const_quoted_bytes_and_packed_simd_cases()
     programs.extend(cs_pos)
     refusals.extend(cs_neg)
+    sb_pos, sb_neg = subword_bounded_add_and_mul_cases()
+    programs.extend(sb_pos)
+    refusals.extend(sb_neg)
     run_cases(__doc__, programs, refusals)
