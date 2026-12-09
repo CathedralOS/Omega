@@ -7,8 +7,9 @@ use super::fixed_index_symmetry::{
     FixedIndexSymmetry, SlotSymmetryExpansion, SlotSymmetryGroup, group_symmetric_slots,
 };
 use crate::descriptor_lifetimes::{
-    DeadTailCutoff, DescriptorLocation, DescriptorPosition, FlowPredecessors, StructuralTypeIndex,
-    descriptor_continuation_locations_indexed, descriptor_entry_lifetime_with_contents_indexed,
+    CompactLifetime, DeadTailCutoff, DescriptorLocation, DescriptorPosition, FlowPredecessors,
+    StructuralTypeIndex, descriptor_continuation_locations_indexed,
+    descriptor_entry_lifetime_compact_indexed, descriptor_location_lifetime_compact_indexed,
     descriptor_location_lifetime_with_contents_indexed,
 };
 use crate::descriptor_results::{
@@ -1271,11 +1272,14 @@ fn machine_candidates(
     let index_symmetry = FixedIndexSymmetry::collect(flow, &contents);
     let mut grouped_by_type =
         BTreeMap::<semantic_vocabulary::StructuralTypeId, Vec<SlotSymmetryGroup<'_>>>::new();
-    let mut dead = BTreeMap::<DescriptorPosition, BTreeSet<DescriptorLocation>>::new();
+    let positions = predecessors.positions();
+    let mut dead_by_pos: Vec<Vec<DescriptorLocation>> = vec![Vec::new(); positions.len()];
+    let mut overflow_dead = BTreeMap::<DescriptorPosition, BTreeSet<DescriptorLocation>>::new();
     let mut live = BTreeMap::<DescriptorPosition, BTreeSet<DescriptorLocation>>::new();
     let mut lifetimes = Vec::new();
+    let mut compact_lifetimes: Vec<CompactLifetime> = Vec::new();
     struct SymmetryLifetime<'t> {
-        rep: crate::descriptor_lifetimes::DescriptorLifetime,
+        rep: CompactLifetime,
         expansion: SlotSymmetryExpansion<'t>,
     }
     let mut symmetry_lifetimes: Vec<SymmetryLifetime<'_>> = Vec::new();
@@ -1310,17 +1314,17 @@ fn machine_candidates(
                 root: parameter.place,
                 path: group.rep_path.to_vec(),
             };
-            let lifetime = descriptor_entry_lifetime_with_contents_indexed(
+            let lifetime = descriptor_entry_lifetime_compact_indexed(
                 flow,
                 &predecessors,
                 Some(&cutoff),
                 (machine.entry, 0),
                 &slot,
-                false,
+                true,
                 needs_contents,
             );
             if group.expansion.is_empty() {
-                lifetimes.push(lifetime);
+                compact_lifetimes.push(lifetime);
             } else {
                 symmetry_lifetimes.push(SymmetryLifetime {
                     rep: lifetime,
@@ -1357,17 +1361,17 @@ fn machine_candidates(
                         root: parameter.place,
                         path: group.rep_path.to_vec(),
                     };
-                    let lifetime = descriptor_entry_lifetime_with_contents_indexed(
+                    let lifetime = descriptor_entry_lifetime_compact_indexed(
                         flow,
                         &predecessors,
                         Some(&cutoff),
                         (block.id, 0),
                         &slot,
-                        false,
+                        true,
                         needs_contents,
                     );
                     if group.expansion.is_empty() {
-                        lifetimes.push(lifetime);
+                        compact_lifetimes.push(lifetime);
                     } else {
                         symmetry_lifetimes.push(SymmetryLifetime {
                             rep: lifetime,
@@ -1562,7 +1566,7 @@ fn machine_candidates(
                         root: output.place,
                         path: group.rep_path.to_vec(),
                     };
-                    let lifetime = descriptor_location_lifetime_with_contents_indexed(
+                    let lifetime = descriptor_location_lifetime_compact_indexed(
                         flow,
                         &predecessors,
                         Some(&cutoff),
@@ -1572,7 +1576,7 @@ fn machine_candidates(
                         needs_contents,
                     );
                     if group.expansion.is_empty() {
-                        lifetimes.push(lifetime);
+                        compact_lifetimes.push(lifetime);
                     } else {
                         symmetry_lifetimes.push(SymmetryLifetime {
                             rep: lifetime,
@@ -1605,41 +1609,141 @@ fn machine_candidates(
                 }
             }
         }
-        for parent in &symmetry_lifetimes {
-            for (at, authorities) in &parent.rep.authorized {
-                let Some(inputs) = retained_inputs.get(at) else {
+        let indexed_retained: Vec<(
+            DescriptorPosition,
+            Option<u32>,
+            &[(DescriptorLocation, usize)],
+        )> = retained_inputs
+            .iter()
+            .map(|(&at, inputs)| (at, predecessors.position_index(at), inputs.as_slice()))
+            .collect();
+        for parent in &compact_lifetimes {
+            if parent.authorized.is_empty() {
+                continue;
+            }
+            let mut materialized: Option<(
+                BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
+                Option<BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>>,
+            )> = None;
+            for &(at, pos_idx, inputs) in &indexed_retained {
+                let auth_set = match pos_idx {
+                    Some(idx) => parent.authorized.set_at_pos(idx),
+                    None => parent.authorized.set_at_overflow(at),
+                };
+                let Some(auth_set) = auth_set else {
                     continue;
                 };
                 for (input, child) in inputs {
-                    if authorities.contains(input) {
+                    if parent
+                        .authorized
+                        .loc_id(input)
+                        .is_some_and(|id| auth_set.contains(id))
+                    {
+                        let (auth_map, surv_map) = materialized.get_or_insert_with(|| {
+                            let auth = parent.authorized.to_btree_map(positions);
+                            let surv = parent.surviving.as_ref().map(|s| s.to_btree_map(positions));
+                            (auth, surv)
+                        });
                         record_parent_homes(
                             &lifetimes[*child],
-                            &parent.rep.authorized,
-                            Some(&parent.rep.surviving),
+                            auth_map,
+                            surv_map.as_ref(),
                             &mut dependencies,
                             &mut live,
                         );
                     }
-                    parent.expansion.for_each_matching_parent(
-                        input,
-                        authorities,
-                        &parent.rep.authorized,
-                        &parent.rep.surviving,
-                        |mapped_auth, mapped_surv| {
-                            record_parent_homes(
-                                &lifetimes[*child],
-                                mapped_auth,
-                                Some(mapped_surv),
-                                &mut dependencies,
-                                &mut live,
-                            );
-                        },
-                    );
+                }
+            }
+        }
+        let empty_surv = BTreeMap::new();
+        for parent in &symmetry_lifetimes {
+            if parent.rep.authorized.is_empty() {
+                continue;
+            }
+            let mut materialized: Option<(
+                BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
+                Option<BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>>,
+            )> = None;
+            for &(at, pos_idx, inputs) in &indexed_retained {
+                let auth_set = match pos_idx {
+                    Some(idx) => parent.rep.authorized.set_at_pos(idx),
+                    None => parent.rep.authorized.set_at_overflow(at),
+                };
+                let Some(auth_set) = auth_set else {
+                    continue;
+                };
+                let mut auth_at_pos: Option<BTreeSet<DescriptorLocation>> = None;
+                for (input, child) in inputs {
+                    let has_matching_root = parent
+                        .rep
+                        .authorized
+                        .locs
+                        .iter()
+                        .any(|loc| loc.root == input.root);
+                    if !has_matching_root {
+                        continue;
+                    }
+                    let direct_hit = parent
+                        .rep
+                        .authorized
+                        .loc_id(input)
+                        .is_some_and(|id| auth_set.contains(id));
+                    if direct_hit {
+                        let (auth_map, surv_map) = materialized.get_or_insert_with(|| {
+                            let auth = parent.rep.authorized.to_btree_map(positions);
+                            let surv = parent
+                                .rep
+                                .surviving
+                                .as_ref()
+                                .map(|s| s.to_btree_map(positions));
+                            (auth, surv)
+                        });
+                        record_parent_homes(
+                            &lifetimes[*child],
+                            auth_map,
+                            surv_map.as_ref(),
+                            &mut dependencies,
+                            &mut live,
+                        );
+                    }
+                    let authorities = auth_at_pos.get_or_insert_with(|| {
+                        let mut set = BTreeSet::new();
+                        auth_set.for_each_bit(|id| {
+                            set.insert(parent.rep.authorized.locs[id as usize].clone());
+                        });
+                        set
+                    });
+                    if parent.expansion.matches_input(input, authorities) {
+                        let (auth_map, surv_map) = materialized.get_or_insert_with(|| {
+                            let auth = parent.rep.authorized.to_btree_map(positions);
+                            let surv = parent
+                                .rep
+                                .surviving
+                                .as_ref()
+                                .map(|s| s.to_btree_map(positions));
+                            (auth, surv)
+                        });
+                        parent.expansion.for_each_matching_parent(
+                            input,
+                            authorities,
+                            auth_map,
+                            surv_map.as_ref().unwrap_or(&empty_surv),
+                            |mapped_auth, mapped_surv| {
+                                record_parent_homes(
+                                    &lifetimes[*child],
+                                    mapped_auth,
+                                    Some(mapped_surv),
+                                    &mut dependencies,
+                                    &mut live,
+                                );
+                            },
+                        );
+                    }
                 }
             }
         }
     }
-    let mut deferred_live_singletons = Vec::new();
+    let mut deferred_live_retained = Vec::new();
     for lifetime in lifetimes {
         let mut live_entries = Vec::new();
         for (at, locations) in lifetime.authorized {
@@ -1648,46 +1752,131 @@ fn machine_candidates(
             }
             if lifetime.live.contains(&at) {
                 live_entries.push((at, locations));
+            } else if let Some(pos_idx) = predecessors.position_index(at) {
+                dead_by_pos[pos_idx as usize].extend(locations);
             } else {
-                dead.entry(at).or_default().extend(locations);
+                overflow_dead.entry(at).or_default().extend(locations);
             }
         }
         if !live_entries.is_empty() {
-            deferred_live_singletons.push(live_entries);
+            deferred_live_retained.push(live_entries);
         }
     }
-    let mut deferred_live_symmetric = Vec::new();
-    for sym in symmetry_lifetimes {
-        let mut live_entries = Vec::new();
-        for (at, locations) in sym.rep.authorized {
-            if locations.is_empty() {
+    for lifetime in &compact_lifetimes {
+        let mut live_cursor = 0usize;
+        let live_pos = &lifetime.live_pos;
+        for &(pos_idx, ref set) in &lifetime.authorized.by_pos {
+            while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
+                live_cursor += 1;
+            }
+            if live_cursor < live_pos.len() && live_pos[live_cursor] == pos_idx {
                 continue;
             }
-            if sym.rep.live.contains(&at) {
-                live_entries.push((at, locations));
-            } else {
-                let target = dead.entry(at).or_default();
-                sym.expansion.insert_expanded_into(&locations, target);
-                target.extend(locations);
-            }
+            let bucket = &mut dead_by_pos[pos_idx as usize];
+            set.for_each_bit(|id| {
+                bucket.push(lifetime.authorized.locs[id as usize].clone());
+            });
         }
-        if !live_entries.is_empty() {
-            deferred_live_symmetric.push((live_entries, sym.expansion));
+        for &(at, ref set) in &lifetime.authorized.overflow {
+            let bucket = overflow_dead.entry(at).or_default();
+            set.for_each_bit(|id| {
+                bucket.insert(lifetime.authorized.locs[id as usize].clone());
+            });
         }
     }
-    for live_entries in deferred_live_singletons {
+    for sym in &symmetry_lifetimes {
+        let mut live_cursor = 0usize;
+        let live_pos = &sym.rep.live_pos;
+        for &(pos_idx, ref set) in &sym.rep.authorized.by_pos {
+            while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
+                live_cursor += 1;
+            }
+            if live_cursor < live_pos.len() && live_pos[live_cursor] == pos_idx {
+                continue;
+            }
+            let bucket = &mut dead_by_pos[pos_idx as usize];
+            set.for_each_bit(|id| {
+                let loc = &sym.rep.authorized.locs[id as usize];
+                sym.expansion
+                    .for_each_expanded(loc, |expanded| bucket.push(expanded));
+                bucket.push(loc.clone());
+            });
+        }
+        for &(at, ref set) in &sym.rep.authorized.overflow {
+            let bucket = overflow_dead.entry(at).or_default();
+            set.for_each_bit(|id| {
+                let loc = &sym.rep.authorized.locs[id as usize];
+                sym.expansion.for_each_expanded(loc, |expanded| {
+                    bucket.insert(expanded);
+                });
+                bucket.insert(loc.clone());
+            });
+        }
+    }
+    let mut has_dead_or_dep = vec![false; positions.len()];
+    let mut any_dead_or_dep = false;
+    for (idx, bucket) in dead_by_pos.iter().enumerate() {
+        if !bucket.is_empty() || dependencies.contains_key(&positions[idx]) {
+            has_dead_or_dep[idx] = true;
+            any_dead_or_dep = true;
+        }
+    }
+    for live_entries in deferred_live_retained {
         for (at, locations) in live_entries {
-            if dead.contains_key(&at) || dependencies.contains_key(&at) {
+            let active = predecessors.position_index(at).map_or_else(
+                || overflow_dead.contains_key(&at) || dependencies.contains_key(&at),
+                |idx| has_dead_or_dep[idx as usize],
+            );
+            if active {
                 live.entry(at).or_default().extend(locations);
             }
         }
     }
-    for (live_entries, expansion) in deferred_live_symmetric {
-        for (at, locations) in live_entries {
-            if dead.contains_key(&at) || dependencies.contains_key(&at) {
-                let target = live.entry(at).or_default();
-                expansion.insert_expanded_into(&locations, target);
-                target.extend(locations);
+    if any_dead_or_dep {
+        for lifetime in &compact_lifetimes {
+            if lifetime.live_pos.is_empty() || lifetime.authorized.by_pos.is_empty() {
+                continue;
+            }
+            let mut live_cursor = 0usize;
+            let live_pos = &lifetime.live_pos;
+            for &(pos_idx, ref set) in &lifetime.authorized.by_pos {
+                if !has_dead_or_dep[pos_idx as usize] {
+                    continue;
+                }
+                while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
+                    live_cursor += 1;
+                }
+                if live_cursor < live_pos.len() && live_pos[live_cursor] == pos_idx {
+                    let target = live.entry(positions[pos_idx as usize]).or_default();
+                    set.for_each_bit(|id| {
+                        target.insert(lifetime.authorized.locs[id as usize].clone());
+                    });
+                }
+            }
+        }
+        for sym in &symmetry_lifetimes {
+            if sym.rep.live_pos.is_empty() || sym.rep.authorized.by_pos.is_empty() {
+                continue;
+            }
+            let mut live_cursor = 0usize;
+            let live_pos = &sym.rep.live_pos;
+            for &(pos_idx, ref set) in &sym.rep.authorized.by_pos {
+                if !has_dead_or_dep[pos_idx as usize] {
+                    continue;
+                }
+                while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
+                    live_cursor += 1;
+                }
+                if live_cursor < live_pos.len() && live_pos[live_cursor] == pos_idx {
+                    let target = live.entry(positions[pos_idx as usize]).or_default();
+                    set.for_each_bit(|id| {
+                        let loc = &sym.rep.authorized.locs[id as usize];
+                        sym.expansion.for_each_expanded(loc, |expanded| {
+                            target.insert(expanded);
+                        });
+                        target.insert(loc.clone());
+                    });
+                }
             }
         }
     }
@@ -1708,6 +1897,20 @@ fn machine_candidates(
             }
         }
     }
+    let mut dead_entries: Vec<(DescriptorPosition, Vec<DescriptorLocation>)> = Vec::new();
+    for (idx, mut locs) in dead_by_pos.into_iter().enumerate() {
+        if !locs.is_empty() {
+            locs.sort_unstable();
+            locs.dedup();
+            dead_entries.push((positions[idx], locs));
+        }
+    }
+    if !overflow_dead.is_empty() {
+        for (at, locs) in overflow_dead {
+            dead_entries.push((at, locs.into_iter().collect()));
+        }
+        dead_entries.sort_unstable_by_key(|(at, _)| *at);
+    }
     let mut resolved_paths: Vec<(
         semantic_vocabulary::StructuralTypeId,
         BTreeMap<
@@ -1716,7 +1919,7 @@ fn machine_candidates(
         >,
     )> = Vec::new();
     let mut candidates = Candidates::new();
-    for (at, locations) in dead {
+    for (at, locations) in dead_entries {
         let mut selected = BTreeMap::new();
         'locations: for location in locations {
             if live
