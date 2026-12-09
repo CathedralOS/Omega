@@ -240,7 +240,9 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             return (self.literal_below_ceiling(other, maximum, 0, strict) == 1) &&
                 (self.match_equation_term(state, term, OmegaEquationValue::Checked(subject), bindings) == 1)
         OmegaGuardGoal::SliceTerm{state, term, slice, slice_offset, bindings, width, strength} ->
-            return (strict >= strength) && (self.guard_slice_term(state, term, slice, slice_offset, bindings, width, subject, other) == 1)
+            return ((strict >= strength) && (self.guard_slice_term(state, term, slice, slice_offset, bindings, width, subject, other) == 1)) ||
+                ((depth > 0) && (self.guard_slice_term_subject(state, term, bindings, width, subject) == 1) &&
+                    (self.transitive_guard_ordered(other, slice, slice_offset, strength, strict, scope, scope_truth, use_active, stable_only) == 1))
         OmegaGuardGoal::VariableSum{state, a, b, limit, reverse, strength} ->
             return (strict >= strength) && (self.guard_variable_sum(state, a, b, limit, reverse, subject, other) == 1)
         OmegaGuardGoal::OrderedCells{left, left_offset, right, right_offset, strength} ->

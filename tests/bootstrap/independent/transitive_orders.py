@@ -2196,6 +2196,127 @@ machine main() -> u8 terminates? { let _: u64 = bad(1844674407370955162); 0 }
     )
 
 
+def asm_demand_and_transitive_slice_term_cases():
+    num_policy = rb"""
+use numeric/integer.omg;
+public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();
+"""
+    num_int = rb"""
+public data Carrier [copy] { integer: bool; fixed_width: bool; }
+public machine carrier<T>() -> Carrier { Carrier { integer: false, fixed_width: false } }
+public machine is_fixed_width_integer<T>() -> bool
+ensures result == (carrier::<T>().integer && carrier::<T>().fixed_width)
+{ carrier::<T>().integer && carrier::<T>().fixed_width }
+public machine trailing_zeros_u32(value: u32) -> u32 reaches none;
+"""
+    pos_src = rb"""
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/numeric/integer.omg as int_ops;
+
+machine is_non_decimal(src: @[u8], start: u64, end: u64) -> bool terminates? {
+    transition start < 1000000000 && start + 1 < end && end <= src.length {
+        true -> chk(src, start),
+        _ -> false
+    }
+    machine chk(src: @[u8], start: u64) -> bool
+    requires start < 1000000000, start + 1 < src.length terminates? {
+        let b0: u8 = src[start];
+        let b1: u8 = src[start + 1];
+        b0 == 48 && (b1 == 120 || b1 == 98 || b1 == 111)
+    }
+}
+
+machine is_non_decimal_strict_end(src: @[u8], start: u64, end: u64) -> bool terminates? {
+    transition start < 1000000000 && start + 1 <= end && end < src.length {
+        true -> chk(src, start),
+        _ -> false
+    }
+    machine chk(src: @[u8], start: u64) -> bool
+    requires start < 1000000000, start + 1 < src.length terminates? {
+        src[start] == 48 && src[start + 1] == 120
+    }
+}
+
+machine simd_probe() -> u32 terminates? {
+    let a: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    let b: [u8; 16] = [0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    mutable eq: [u8; 16];
+    mutable mask: [u32; 1];
+    asm { vpcmpeqb eq, a, b }
+    asm { vpmovmskb mask, eq }
+    |int_ops|::trailing_zeros_u32(mask[0])
+}
+
+machine main() -> u8 terminates? {
+    let ok1: bool = is_non_decimal("0x10", 0, 4);
+    let ok2: bool = !is_non_decimal("10", 0, 2);
+    let ok3: bool = is_non_decimal_strict_end("0x10", 0, 2);
+    let tz: u32 = simd_probe();
+    transition ok1 && ok2 && ok3 && tz == 2u32 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_both_incl = rb"""
+machine bad(src: @[u8], start: u64, end: u64) -> bool terminates? {
+    transition start < 1000000000 && start + 1 <= end && end <= src.length {
+        true -> chk(src, start),
+        _ -> false
+    }
+    machine chk(src: @[u8], start: u64) -> bool
+    requires start < 1000000000, start + 1 < src.length terminates? {
+        src[start + 1] == 120
+    }
+}
+machine main() -> u8 terminates? { let _: bool = bad("0x", 0, 2); 0 }
+"""
+    neg_missing_upper = rb"""
+machine bad(src: @[u8], start: u64, end: u64) -> bool terminates? {
+    transition start < 1000000000 && start + 1 < end {
+        true -> chk(src, start),
+        _ -> false
+    }
+    machine chk(src: @[u8], start: u64) -> bool
+    requires start < 1000000000, start + 1 < src.length terminates? {
+        src[start + 1] == 120
+    }
+}
+machine main() -> u8 terminates? { let _: bool = bad("0x", 0, 2); 0 }
+"""
+    neg_wrong_var = rb"""
+machine bad(src: @[u8], start: u64, end: u64, other: u64) -> bool terminates? {
+    transition start < 1000000000 && start + 1 < end && other <= src.length {
+        true -> chk(src, start),
+        _ -> false
+    }
+    machine chk(src: @[u8], start: u64) -> bool
+    requires start < 1000000000, start + 1 < src.length terminates? {
+        src[start + 1] == 120
+    }
+}
+machine main() -> u8 terminates? { let _: bool = bad("0x", 0, 2, 2); 0 }
+"""
+    pos_packet = encode(
+        [("omega", 1), ("app", 0)],
+        [(1, 0, "omega")],
+        [(0, num_policy), (0, num_int), (1, pos_src)],
+        2, b"main",
+        paths=["numeric/numeric_policy.omg", "numeric/integer.omg", "main.omg"],
+    )[0]
+    return (
+        [("asm-demand-and-transitive-slice-term", pos_packet, 42)],
+        [
+            ("transitive-slice-term-both-inclusive-refused",
+             encode([("app", 0)], [], [(0, neg_both_incl)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("transitive-slice-term-missing-upper-refused",
+             encode([("app", 0)], [], [(0, neg_missing_upper)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("transitive-slice-term-wrong-var-refused",
+             encode([("app", 0)], [], [(0, neg_wrong_var)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -2262,4 +2383,7 @@ if __name__ == "__main__":
     wr_pos, wr_neg = wide_scaled_radix_accumulate_cases()
     programs.extend(wr_pos)
     refusals.extend(wr_neg)
+    ad_pos, ad_neg = asm_demand_and_transitive_slice_term_cases()
+    programs.extend(ad_pos)
+    refusals.extend(ad_neg)
     run_cases(__doc__, programs, refusals)
