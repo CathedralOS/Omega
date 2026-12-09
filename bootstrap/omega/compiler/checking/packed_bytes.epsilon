@@ -9,6 +9,42 @@ machine OmegaScalarCompiler::select_packed_instruction(@mutable self, source: @[
     machine add(row: OmegaExpressionSyntax) {
         transition self.span_equals(source, row.payload0, row.payload1, "vpaddb") {
             1 -> select(row, 3, OmegaCheckedValueKind::PackedByteAdd)
+            _ -> sub(row)
+        }
+    }
+    machine sub(row: OmegaExpressionSyntax) {
+        transition self.span_equals(source, row.payload0, row.payload1, "vpsubb") {
+            1 -> select(row, 3, OmegaCheckedValueKind::PackedByteSub)
+            _ -> min_u(row)
+        }
+    }
+    machine min_u(row: OmegaExpressionSyntax) {
+        transition self.span_equals(source, row.payload0, row.payload1, "vpminub") {
+            1 -> select(row, 3, OmegaCheckedValueKind::PackedByteMinUnsigned)
+            _ -> max_u(row)
+        }
+    }
+    machine max_u(row: OmegaExpressionSyntax) {
+        transition self.span_equals(source, row.payload0, row.payload1, "vpmaxub") {
+            1 -> select(row, 3, OmegaCheckedValueKind::PackedByteMaxUnsigned)
+            _ -> bit_or(row)
+        }
+    }
+    machine bit_or(row: OmegaExpressionSyntax) {
+        transition self.span_equals(source, row.payload0, row.payload1, "vpor") {
+            1 -> select(row, 3, OmegaCheckedValueKind::PackedByteOr)
+            _ -> bit_and(row)
+        }
+    }
+    machine bit_and(row: OmegaExpressionSyntax) {
+        transition self.span_equals(source, row.payload0, row.payload1, "vpand") {
+            1 -> select(row, 3, OmegaCheckedValueKind::PackedByteAnd)
+            _ -> bit_xor(row)
+        }
+    }
+    machine bit_xor(row: OmegaExpressionSyntax) {
+        transition self.span_equals(source, row.payload0, row.payload1, "vpxor") {
+            1 -> select(row, 3, OmegaCheckedValueKind::PackedByteXor)
             _ -> mask(row)
         }
     }
@@ -32,6 +68,12 @@ machine OmegaScalarCompiler::check_packed_result(@mutable self, source: @[u8], o
         OmegaCheckedValueKind::PackedByteMovemask -> return self.check_packed_bytes(source, owner, state, before,
             expression, expected, 32, 1, operation)
         OmegaCheckedValueKind::PackedByteAdd -> bytes()
+        OmegaCheckedValueKind::PackedByteSub -> bytes()
+        OmegaCheckedValueKind::PackedByteMinUnsigned -> bytes()
+        OmegaCheckedValueKind::PackedByteMaxUnsigned -> bytes()
+        OmegaCheckedValueKind::PackedByteOr -> bytes()
+        OmegaCheckedValueKind::PackedByteAnd -> bytes()
+        OmegaCheckedValueKind::PackedByteXor -> bytes()
         OmegaCheckedValueKind::PackedByteEquality -> bytes()
         _ -> return 0
     }

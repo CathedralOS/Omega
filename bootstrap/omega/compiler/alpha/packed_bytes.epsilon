@@ -52,14 +52,28 @@ machine OmegaScalarCompiler::emit_packed_movemask(@mutable self, expression: i32
     }
 }
 
-// Each input lane is a zero-extended byte. The byte store retains the low
-// eight bits of a sum, giving vpaddb its specified wrapping result.
+// Each input lane is a zero-extended byte (r1 = left, r2 = right). The byte
+// store retains the low eight bits, giving vpaddb/vpsubb wrapping byte results.
 machine OmegaScalarCompiler::emit_byte_lane(@mutable self, operation: OmegaCheckedValueKind, store: i32) -> i32 {
     transition operation {
         OmegaCheckedValueKind::PackedByteAdd -> return self.tape.emit_rr(3, 2, 1)
+        OmegaCheckedValueKind::PackedByteSub -> return (self.tape.emit_rr(4, 1, 2) == 1) &&
+            (self.tape.emit_rr(2, 2, 1) == 1)
+        OmegaCheckedValueKind::PackedByteMinUnsigned -> return (self.tape.emit_rrx_label(15, 2, 1, store) == 1) &&
+            (self.tape.emit_rr(2, 2, 1) == 1)
+        OmegaCheckedValueKind::PackedByteMaxUnsigned -> return (self.tape.emit_rrx_label(15, 1, 2, store) == 1) &&
+            (self.tape.emit_rr(2, 2, 1) == 1)
+        OmegaCheckedValueKind::PackedByteOr -> bitop(OmegaBinaryOperatorKind::BitwiseOr)
+        OmegaCheckedValueKind::PackedByteAnd -> bitop(OmegaBinaryOperatorKind::BitwiseAnd)
+        OmegaCheckedValueKind::PackedByteXor -> bitop(OmegaBinaryOperatorKind::BitwiseXor)
         OmegaCheckedValueKind::PackedByteEquality -> return (self.tape.emit_rr(4, 1, 2) == 1) &&
             (self.tape.emit_imm(2, 0, 0) == 1) && (self.tape.emit_rx_label(14, 1, store) == 1) &&
             (self.tape.emit_imm(2, 255, 0) == 1)
         _ -> return 0
+    }
+    machine bitop(kind: OmegaBinaryOperatorKind) {
+        return (self.tape.emit_rr(2, 7, 0) == 1) && (self.tape.emit_rr(2, 0, 1) == 1) &&
+            (self.emit_word_helper(kind) == 1) && (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.tape.emit_rr(2, 0, 7) == 1);
     }
 }
