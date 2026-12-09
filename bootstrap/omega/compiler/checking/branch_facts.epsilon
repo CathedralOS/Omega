@@ -102,10 +102,22 @@ machine OmegaScalarCompiler::collect_stable_outcome(@mutable self, state: i32, e
     }
     machine shape() {
         transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Place -> snapshot()
             OmegaCheckedValueKind::LogicalNot -> negated()
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
             _ -> return
         }
+    }
+    machine snapshot() {
+        let origin: i32 = self.immutable_value_source(expression);
+        transition (origin != expression) && (self.cell_types[49152 + origin] == 1) {
+            true -> unfold(origin)
+            _ -> return
+        }
+    }
+    machine unfold(origin: i32) {
+        self.collect_stable_outcome(state, origin, truth);
+        return;
     }
     machine negated() { self.collect_stable_outcome(state, self.value_payloads[expression], 1 - truth); return; }
     machine binary(row: OmegaBinaryExpressionSyntax) {
