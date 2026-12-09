@@ -113,6 +113,63 @@ pub(super) fn encode(
                 Trap::MayArchitecturalFaultV1,
             ))
         }
+        Kind::PackedLoad128Indexed { byte_offset, scale }
+        | Kind::PackedStore128Indexed { byte_offset, scale } => {
+            if byte_offset != 0 || !matches!(scale, 1 | 16) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let is_load = matches!(kind, Kind::PackedLoad128Indexed { .. });
+            let family = if is_load {
+                Fam::PackedLoad128Indexed
+            } else {
+                Fam::PackedStore128Indexed
+            };
+            check_alt(physical, alternative, family)?;
+            let &[base_id, idx_id, vec_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let base = resolve_gpr(physical, base_id)?;
+            let idx = resolve_gpr(physical, idx_id)?;
+            let vec = resolve_vec(physical, vec_id)?;
+            // LDR Qt, [Xn, Xm{, LSL #4}] = 0x3ce0_6800 (S=0) / 0x3ce0_7800 (S=1)
+            // STR Qt, [Xn, Xm{, LSL #4}] = 0x3ca0_6800 (S=0) / 0x3ca0_7800 (S=1)
+            let s_bit = if scale == 16 { 1u32 << 12 } else { 0 };
+            let base_op = if is_load {
+                0x3ce0_6800_u32
+            } else {
+                0x3ca0_6800_u32
+            };
+            let word =
+                base_op | s_bit | (u32::from(idx) << 16) | (u32::from(base) << 5) | u32::from(vec);
+            let (reads, writes, mem) = if is_load {
+                (
+                    vec![0, 1],
+                    vec![2],
+                    MemEff::PackedVectorLoadBytesV1 {
+                        pointer_operand: 0,
+                        byte_count: 16,
+                    },
+                )
+            } else {
+                (
+                    vec![0, 1, 2],
+                    Vec::new(),
+                    MemEff::PackedVectorStoreBytesV1 {
+                        pointer_operand: 0,
+                        byte_count: 16,
+                    },
+                )
+            };
+            Ok(make_encoded(
+                &[word],
+                operands,
+                reads,
+                writes,
+                &[],
+                mem,
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
         Kind::PackedMaterializeZero => {
             check_alt(physical, alternative, Fam::PackedMaterializeZero)?;
             let &[dst_id] = operands else {

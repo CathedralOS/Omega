@@ -1059,23 +1059,26 @@ impl<'a> BlockCtx<'a> {
 
         // 3b. Four 32-bit GPR lanes (e.g. `[f32; 4]` / `[u32; 4]` packed into a local slot):
         //     (a) 4 contiguous external Load32 -> single PackedLoad128 (zero stack stores / zero STLF)
-        //     (b) General 4x32-bit GPR lanes [g0, g1, g2, g3] -> pack into two 64-bit GPRs
-        //         and assemble with PackedFromGpr64Pair.
+        //     (b) General 4x32-bit GPR/const/zero-extended lanes [g0, g1, g2, g3] -> pack into
+        //         two 64-bit GPRs and assemble with PackedFromGpr64Pair.
         if width == 16
-            && let (Some(g0), Some(g1), Some(g2), Some(g3)) = (
-                match_gpr_bytes(&slice[0..4]),
-                match_gpr_bytes(&slice[4..8]),
-                match_gpr_bytes(&slice[8..12]),
-                match_gpr_bytes(&slice[12..16]),
+            && let (Some(l0), Some(l1), Some(l2), Some(l3)) = (
+                self.match_gpr32_lane(&slice[0..4]),
+                self.match_gpr32_lane(&slice[4..8]),
+                self.match_gpr32_lane(&slice[8..12]),
+                self.match_gpr32_lane(&slice[12..16]),
             )
         {
             let arch = self.environment.physical().model().architecture;
-            if let (Some(&o0), Some(&o1), Some(&o2), Some(&o3)) = (
-                self.ext_load4_origin.get(&g0),
-                self.ext_load4_origin.get(&g1),
-                self.ext_load4_origin.get(&g2),
-                self.ext_load4_origin.get(&g3),
-            ) && o0.base == o1.base
+            if let (Gpr32Lane::Reg(g0), Gpr32Lane::Reg(g1), Gpr32Lane::Reg(g2), Gpr32Lane::Reg(g3)) =
+                (l0, l1, l2, l3)
+                && let (Some(&o0), Some(&o1), Some(&o2), Some(&o3)) = (
+                    self.ext_load4_origin.get(&g0),
+                    self.ext_load4_origin.get(&g1),
+                    self.ext_load4_origin.get(&g2),
+                    self.ext_load4_origin.get(&g3),
+                )
+                && o0.base == o1.base
                 && o0.base == o2.base
                 && o0.base == o3.base
                 && o0.offset.checked_add(4) == Some(o1.offset)
@@ -1107,58 +1110,13 @@ impl<'a> BlockCtx<'a> {
                     ));
                 return Ok((Some(id), v));
             }
-            // (b) General 4x32-bit GPR lanes [g0, g1, g2, g3] -> pack into two 64-bit GPRs
-            //     and assemble with PackedFromGpr64Pair (fmov d, lo; ins v.d[1], hi on AArch64;
-            //     movq + pinsrq on x86-64). Avoids 4x str w + ldr q partial store-forwarding
-            //     stalls; cleanup.rs elides ZeroExtendU32 when g0/g2 are already 32-bit clean.
-            let (_, g0_lo) = self.emit_def_inst(
-                out,
-                SelectedInstructionKind::ZeroExtendU32,
-                self.keys.copy_i64,
-                &[g0],
-                false,
-                SelectedInstructionProvenance::default(),
-            )?;
-            let (_, g1_hi) = self.emit_def_inst(
-                out,
-                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
-                self.keys.extend_integer_word,
-                &[g1],
-                false,
-                SelectedInstructionProvenance::default(),
-            )?;
-            let (_, lo) = self.emit_def_inst(
-                out,
-                SelectedInstructionKind::BitwiseOrI64,
-                self.keys.subtract_i64,
-                &[g0_lo, g1_hi],
-                false,
-                SelectedInstructionProvenance::default(),
-            )?;
-            let (_, g2_lo) = self.emit_def_inst(
-                out,
-                SelectedInstructionKind::ZeroExtendU32,
-                self.keys.copy_i64,
-                &[g2],
-                false,
-                SelectedInstructionProvenance::default(),
-            )?;
-            let (_, g3_hi) = self.emit_def_inst(
-                out,
-                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
-                self.keys.extend_integer_word,
-                &[g3],
-                false,
-                SelectedInstructionProvenance::default(),
-            )?;
-            let (_, hi) = self.emit_def_inst(
-                out,
-                SelectedInstructionKind::BitwiseOrI64,
-                self.keys.subtract_i64,
-                &[g2_lo, g3_hi],
-                false,
-                SelectedInstructionProvenance::default(),
-            )?;
+            // (b) General 4x32-bit GPR/const/zero-extended lanes [l0, l1, l2, l3] -> pack
+            //     into two 64-bit GPRs and assemble with PackedFromGpr64Pair (fmov d, lo;
+            //     ins v.d[1], hi on AArch64; movq + pinsrq on x86-64). Avoids 4x str w +
+            //     ldr q partial store-forwarding stalls; skips ZeroExtendU32 when the low
+            //     lane is already known upper-32-bit zero.
+            let lo = self.pack_gpr32_pair(out, l0, l1)?;
+            let hi = self.pack_gpr32_pair(out, l2, l3)?;
             let (id, v) = self.emit_def_inst(
                 out,
                 SelectedInstructionKind::PackedFromGpr64Pair,
@@ -1210,6 +1168,160 @@ impl<'a> BlockCtx<'a> {
         self.vec_high8_zero.insert(v, high_zero);
         Ok((Some(id), v))
     }
+
+    pub(super) fn max_u32_value(&self, vreg: VirtualRegisterId) -> Option<u32> {
+        let bytes = self.gpr_bytes.get(&vreg)?;
+        if !bytes[4..8].iter().all(|b| matches!(b, SymByte::Const(0))) {
+            return None;
+        }
+        let max_byte = |b: SymByte| match b {
+            SymByte::Const(v) => v,
+            _ => u8::MAX,
+        };
+        Some(u32::from_le_bytes([
+            max_byte(bytes[0]),
+            max_byte(bytes[1]),
+            max_byte(bytes[2]),
+            max_byte(bytes[3]),
+        ]))
+    }
+
+    pub(super) fn record_upper32_zero_if_u32_sum(
+        &mut self,
+        dst: VirtualRegisterId,
+        max_lhs: u32,
+        max_rhs: u64,
+    ) {
+        if u64::from(max_lhs)
+            .checked_add(max_rhs)
+            .is_some_and(|sum| sum <= u64::from(u32::MAX))
+        {
+            self.gpr_bytes.insert(
+                dst,
+                [
+                    SymByte::GprByte {
+                        vreg: dst,
+                        byte_index: 0,
+                    },
+                    SymByte::GprByte {
+                        vreg: dst,
+                        byte_index: 1,
+                    },
+                    SymByte::GprByte {
+                        vreg: dst,
+                        byte_index: 2,
+                    },
+                    SymByte::GprByte {
+                        vreg: dst,
+                        byte_index: 3,
+                    },
+                    SymByte::Const(0),
+                    SymByte::Const(0),
+                    SymByte::Const(0),
+                    SymByte::Const(0),
+                ],
+            );
+        }
+    }
+
+    fn is_upper32_zero(&self, vreg: VirtualRegisterId) -> bool {
+        self.gpr_bytes
+            .get(&vreg)
+            .is_some_and(|bytes| bytes[4..8].iter().all(|b| matches!(b, SymByte::Const(0))))
+    }
+
+    fn match_gpr32_lane(&self, lane: &[SymByte]) -> Option<Gpr32Lane> {
+        if lane.len() != 4 {
+            return None;
+        }
+        if let Some(vreg) = match_gpr_bytes(lane) {
+            return Some(Gpr32Lane::Reg(vreg));
+        }
+        if let [
+            SymByte::Const(b0),
+            SymByte::Const(b1),
+            SymByte::Const(b2),
+            SymByte::Const(b3),
+        ] = *lane
+        {
+            return Some(Gpr32Lane::Const(u32::from_le_bytes([b0, b1, b2, b3])));
+        }
+        // Any single-def GPR in the current block whose low 4 bytes match
+        // `lane` (e.g. ZeroExtendU8/ZeroExtendU16, masked values, or shifted
+        // words) can supply the lane directly without spilling through stack.
+        self.gpr_bytes
+            .iter()
+            .filter(|&(&vreg, bytes)| !self.multi_def_vregs.contains(&vreg) && &bytes[0..4] == lane)
+            .map(|(&vreg, _)| vreg)
+            .max_by_key(|vreg| vreg.0)
+            .map(Gpr32Lane::Reg)
+    }
+
+    fn pack_gpr32_pair(
+        &mut self,
+        out: &mut Vec<SelectedInstruction>,
+        lo_lane: Gpr32Lane,
+        hi_lane: Gpr32Lane,
+    ) -> Result<VirtualRegisterId, StructuralRewriteError> {
+        if let (Gpr32Lane::Const(c0), Gpr32Lane::Const(c1)) = (lo_lane, hi_lane) {
+            return self.get_or_materialize_gpr_const(out, u64::from(c0) | (u64::from(c1) << 32));
+        }
+        let lo_clean = match lo_lane {
+            Gpr32Lane::Const(0) => None,
+            Gpr32Lane::Const(c) => Some(self.get_or_materialize_gpr_const(out, u64::from(c))?),
+            Gpr32Lane::Reg(g) if self.is_upper32_zero(g) => Some(g),
+            Gpr32Lane::Reg(g) => {
+                let (_, ext) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::ZeroExtendU32,
+                    self.keys.copy_i64,
+                    &[g],
+                    false,
+                    SelectedInstructionProvenance::default(),
+                )?;
+                Some(ext)
+            }
+        };
+        let hi_shifted = match hi_lane {
+            Gpr32Lane::Const(0) => None,
+            Gpr32Lane::Const(c) => {
+                Some(self.get_or_materialize_gpr_const(out, u64::from(c) << 32)?)
+            }
+            Gpr32Lane::Reg(g) => {
+                let (_, shifted) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
+                    self.keys.extend_integer_word,
+                    &[g],
+                    false,
+                    SelectedInstructionProvenance::default(),
+                )?;
+                Some(shifted)
+            }
+        };
+        match (lo_clean, hi_shifted) {
+            (Some(lo), Some(hi)) => {
+                let (_, packed) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::BitwiseOrI64,
+                    self.keys.subtract_i64,
+                    &[lo, hi],
+                    false,
+                    SelectedInstructionProvenance::default(),
+                )?;
+                Ok(packed)
+            }
+            (Some(lo), None) => Ok(lo),
+            (None, Some(hi)) => Ok(hi),
+            (None, None) => self.get_or_materialize_gpr_const(out, 0),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Gpr32Lane {
+    Reg(VirtualRegisterId),
+    Const(u32),
 }
 
 /// Match a 16-byte slice that repeats the low `1`, `2`, `4`, or `8` bytes of a

@@ -182,6 +182,11 @@ impl<'a> BlockCtx<'a> {
                                 self.gpr_linear_offset
                                     .insert(dst, (root, prev_k.wrapping_add(k)));
                             }
+                            if let (Some(max_l), Some(max_r)) =
+                                (self.max_u32_value(lhs), self.max_u32_value(rhs))
+                            {
+                                self.record_upper32_zero_if_u32_sum(dst, max_l, u64::from(max_r));
+                            }
                         }
                     }
                     out.push(inst.clone());
@@ -201,6 +206,31 @@ impl<'a> BlockCtx<'a> {
                                 .unwrap_or((var, 0));
                             self.gpr_linear_offset
                                 .insert(dst, (root, prev_k.wrapping_add(k)));
+                            if let Some(max_v) = self.max_u32_value(var) {
+                                self.record_upper32_zero_if_u32_sum(dst, max_v, k);
+                            }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::WrappingAddI64Immediate { offset } => {
+                    if inst.operands.len() == 2 && *offset >= 0 {
+                        let var = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let k = *offset as u64;
+                        if !self.multi_def_vregs.contains(&dst)
+                            && !self.multi_def_vregs.contains(&var)
+                        {
+                            let (root, prev_k) = self
+                                .gpr_linear_offset
+                                .get(&var)
+                                .copied()
+                                .unwrap_or((var, 0));
+                            self.gpr_linear_offset
+                                .insert(dst, (root, prev_k.wrapping_add(k)));
+                            if let Some(max_v) = self.max_u32_value(var) {
+                                self.record_upper32_zero_if_u32_sum(dst, max_v, k);
+                            }
                         }
                     }
                     out.push(inst.clone());

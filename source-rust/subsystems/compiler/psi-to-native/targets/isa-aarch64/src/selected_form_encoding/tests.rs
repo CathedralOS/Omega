@@ -1846,6 +1846,42 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &[0xbc22_7820],
         ),
         (
+            Kind::PackedLoad128Indexed {
+                byte_offset: 0,
+                scale: 1,
+            },
+            Fam::PackedLoad128Indexed,
+            &["x1", "x2", "q0"],
+            &[0x3ce2_6820],
+        ),
+        (
+            Kind::PackedLoad128Indexed {
+                byte_offset: 0,
+                scale: 16,
+            },
+            Fam::PackedLoad128Indexed,
+            &["x1", "x2", "q0"],
+            &[0x3ce2_7820],
+        ),
+        (
+            Kind::PackedStore128Indexed {
+                byte_offset: 0,
+                scale: 1,
+            },
+            Fam::PackedStore128Indexed,
+            &["x1", "x2", "q0"],
+            &[0x3ca2_6820],
+        ),
+        (
+            Kind::PackedStore128Indexed {
+                byte_offset: 0,
+                scale: 16,
+            },
+            Fam::PackedStore128Indexed,
+            &["x1", "x2", "q0"],
+            &[0x3ca2_7820],
+        ),
+        (
             Kind::PackedSqrtF64x2Reg,
             Fam::PackedSqrtF64x2Reg,
             &["q1", "q0"],

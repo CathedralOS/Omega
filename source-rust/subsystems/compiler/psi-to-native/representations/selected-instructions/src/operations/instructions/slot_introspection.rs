@@ -236,6 +236,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedStore32 { .. }
         | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
         | SelectedInstructionKind::PackedStore32Indexed
+        | SelectedInstructionKind::PackedLoad128Indexed { .. }
+        | SelectedInstructionKind::PackedStore128Indexed { .. }
         | SelectedInstructionKind::PackedMaterializeZero
         | SelectedInstructionKind::PackedFromGpr64ZeroExtend
         | SelectedInstructionKind::PackedBroadcastGpr { .. }

@@ -365,6 +365,8 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedTblU8x16RawReg
             | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
             | SelectedInstructionKind::PackedStore32Indexed
+            | SelectedInstructionKind::PackedLoad128Indexed { .. }
+            | SelectedInstructionKind::PackedStore128Indexed { .. }
             | SelectedInstructionKind::PackedAlignRightBytesU8x16Reg { .. }
             | SelectedInstructionKind::PackedCmpEqU8x16Reg
             | SelectedInstructionKind::PackedCmpGtI8x16Reg

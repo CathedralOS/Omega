@@ -2242,7 +2242,15 @@ fn folds_paired_external_load64_through_local_slot_to_packed_load128_and_drops_d
     let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
     let load128_count = kinds
         .iter()
-        .filter(|k| matches!(k, SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }))
+        .filter(|k| {
+            matches!(
+                k,
+                SelectedInstructionKind::PackedLoad128Indexed {
+                    byte_offset: 0,
+                    scale: 1
+                }
+            )
+        })
         .count();
     let scalar_load64_count = kinds
         .iter()

@@ -2703,6 +2703,38 @@ fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
             Family::PackedStore32Indexed,
             &["rdi", "rcx", "xmm8"][..],
         ),
+        (
+            Kind::PackedLoad128Indexed {
+                byte_offset: 0,
+                scale: 1,
+            },
+            Family::PackedLoad128Indexed,
+            &["rdi", "rax", "xmm3"][..],
+        ),
+        (
+            Kind::PackedLoad128Indexed {
+                byte_offset: 16,
+                scale: 4,
+            },
+            Family::PackedLoad128Indexed,
+            &["rbp", "r9", "xmm11"][..],
+        ),
+        (
+            Kind::PackedStore128Indexed {
+                byte_offset: 0,
+                scale: 8,
+            },
+            Family::PackedStore128Indexed,
+            &["r13", "rcx", "xmm8"][..],
+        ),
+        (
+            Kind::PackedStore128Indexed {
+                byte_offset: 512,
+                scale: 2,
+            },
+            Family::PackedStore128Indexed,
+            &["rdi", "rsi", "xmm2"][..],
+        ),
     ] {
         let key = Key { family, variant: 0 };
         let ops = views(p, ops_names);
@@ -2713,4 +2745,52 @@ fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
             "{kind:?}"
         );
     }
+    // Verify exact VEX bytes for vmovdqu xmm3, [rdi + rax*1] and vmovdqu [rdi + rsi*2 + 512], xmm2.
+    let load_enc = encode_x86_64_selected_form(
+        p,
+        Kind::PackedLoad128Indexed {
+            byte_offset: 0,
+            scale: 1,
+        },
+        Key {
+            family: Family::PackedLoad128Indexed,
+            variant: 0,
+        },
+        &views(p, &["rdi", "rax", "xmm3"]),
+    )
+    .unwrap();
+    assert_eq!(load_enc.bytes(), &[0xc5, 0xfa, 0x6f, 0x1c, 0x07]);
+    let store_enc = encode_x86_64_selected_form(
+        p,
+        Kind::PackedStore128Indexed {
+            byte_offset: 512,
+            scale: 2,
+        },
+        Key {
+            family: Family::PackedStore128Indexed,
+            variant: 0,
+        },
+        &views(p, &["rdi", "rsi", "xmm2"]),
+    )
+    .unwrap();
+    assert_eq!(
+        store_enc.bytes(),
+        &[0xc5, 0xfa, 0x7f, 0x94, 0x77, 0x00, 0x02, 0x00, 0x00]
+    );
+    // Reject unsupported SIB scale 16 on x86-64.
+    assert!(
+        encode_x86_64_selected_form(
+            p,
+            Kind::PackedLoad128Indexed {
+                byte_offset: 0,
+                scale: 16,
+            },
+            Key {
+                family: Family::PackedLoad128Indexed,
+                variant: 0,
+            },
+            &views(p, &["rdi", "rax", "xmm3"]),
+        )
+        .is_err()
+    );
 }

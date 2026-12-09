@@ -396,12 +396,15 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
         (
             MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
                 pointer_operand: 0,
-                byte_count: 4,
+                byte_count,
             },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if declaration.semantic == MachineSemanticKind::PackedLoad32ZeroExtendIndexed
-            && declaration.memory == crate::MachineMemoryEffect::PackedVectorLoadBytesV1
+        ) if matches!(
+            (declaration.semantic, byte_count),
+            (MachineSemanticKind::PackedLoad32ZeroExtendIndexed, 4)
+                | (MachineSemanticKind::PackedLoad128Indexed, 16)
+        ) && declaration.memory == crate::MachineMemoryEffect::PackedVectorLoadBytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && encoded.external_operand_reads == [0, 1]
@@ -493,12 +496,15 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
         (
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
-                byte_count: 4,
+                byte_count,
             },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if declaration.semantic == MachineSemanticKind::PackedStore32Indexed
-            && declaration.memory == crate::MachineMemoryEffect::PackedVectorStoreBytesV1
+        ) if matches!(
+            (declaration.semantic, byte_count),
+            (MachineSemanticKind::PackedStore32Indexed, 4)
+                | (MachineSemanticKind::PackedStore128Indexed, 16)
+        ) && declaration.memory == crate::MachineMemoryEffect::PackedVectorStoreBytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && encoded.external_operand_reads == [0, 1, 2]

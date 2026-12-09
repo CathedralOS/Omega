@@ -2235,6 +2235,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             | SelectedInstructionKind::Load64Indexed
                             | SelectedInstructionKind::LoadIndexed { .. }
                             | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+                            | SelectedInstructionKind::PackedLoad128Indexed { .. }
                     )
                 {
                     cached_loads.clear();

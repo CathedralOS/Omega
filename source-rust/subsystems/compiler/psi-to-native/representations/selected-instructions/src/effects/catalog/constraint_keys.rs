@@ -512,10 +512,12 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_load_32_zero_extend;
             }
             MachineSemanticKind::PackedStore32 => return self.rows.packed_store_32,
-            MachineSemanticKind::PackedLoad32ZeroExtendIndexed => {
+            MachineSemanticKind::PackedLoad32ZeroExtendIndexed
+            | MachineSemanticKind::PackedLoad128Indexed => {
                 return self.rows.packed_load32_indexed;
             }
-            MachineSemanticKind::PackedStore32Indexed => {
+            MachineSemanticKind::PackedStore32Indexed
+            | MachineSemanticKind::PackedStore128Indexed => {
                 return self.rows.packed_store32_indexed;
             }
             MachineSemanticKind::PackedMaterializeZero => {
