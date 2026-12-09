@@ -8,6 +8,9 @@ pub const CORE_VOCABULARY_VERSION: u64 = 1;
 pub trait CoreArtifactBackend: Send + Sync {
     fn compiler_binary_identity(&self) -> &str;
     fn toolchain_identity(&self) -> Option<String>;
+    fn is_writable(&self) -> bool {
+        true
+    }
     fn hash_domain(&self, domain: &[u8], segments: &[&[u8]]) -> [u8; 32];
     fn read_entry(&self, sublane: &str, key_hex: &str, maximum_bytes: usize) -> Option<Vec<u8>>;
     fn write_entry(&self, sublane: &str, key_hex: &str, bytes: &[u8]);

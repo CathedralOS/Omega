@@ -65,6 +65,10 @@ impl CoreArtifactBackend for PackageCoreArtifactBackend {
             .clone()
     }
 
+    fn is_writable(&self) -> bool {
+        PrivateArtifactStoreRoot::open_core_state_v1().is_ok()
+    }
+
     fn hash_domain(&self, domain: &[u8], segments: &[&[u8]]) -> [u8; 32] {
         blake3_hash_domain(domain, segments)
     }

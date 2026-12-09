@@ -20,6 +20,7 @@ mod core_store;
 mod stage_source;
 use activation::SourceContext;
 pub(crate) use core_store::clear_in_process_cores;
+pub use core_store::flush_pending_core_store_writes;
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct PrecheckedCoreScope {
