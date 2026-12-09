@@ -2804,3 +2804,185 @@ fn fuses_complementary_shifts_into_rotate_right_and_skips_invalid_forms() {
         assert_eq!(arith_shr.blocks[0].instructions.len(), 3);
     }
 }
+
+#[test]
+fn fuses_masked_32bit_shifts_into_rotate_right_i32_and_skips_unmasked() {
+    use selected_instructions::{
+        SelectedFunctionContracts, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, ValueId};
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    let build = |native: NativeTarget, lead_mask: bool, tail_mask: bool| {
+        let env = register_environment::baseline_target_register_environment(native).unwrap();
+        let catalog = env.constraints().clone();
+        let keys = env.selected_keys();
+        let constraints = SelectedSelectionConstraints {
+            keys: keys.clone(),
+            fixed_inputs: Vec::new(),
+        };
+        let gpr_class = super::row(&catalog, keys.copy_i64).unwrap().operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let v = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_ty,
+            class: gpr_class,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk = |id: u32, kind: SelectedInstructionKind, key, regs: &[u32]| {
+            let vregs: Vec<_> = regs.iter().copied().map(VirtualRegisterId).collect();
+            crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(id),
+                kind,
+                key,
+                &vregs,
+                SelectedInstructionProvenance::default(),
+                &catalog,
+            )
+            .unwrap()
+        };
+        let mut instructions = Vec::new();
+        let src_vr = if lead_mask {
+            instructions.push(mk(
+                0,
+                SelectedInstructionKind::ZeroExtendU32,
+                keys.extend_integer_word,
+                &[0, 1],
+            ));
+            1
+        } else {
+            0
+        };
+        instructions.push(mk(
+            1,
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: 7 },
+            keys.extend_integer_word,
+            &[src_vr, 2],
+        ));
+        instructions.push(mk(
+            2,
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 25 },
+            keys.extend_integer_word,
+            &[src_vr, 3],
+        ));
+        instructions.push(mk(
+            3,
+            SelectedInstructionKind::BitwiseOrI64,
+            keys.subtract_i64,
+            &[2, 3, 4],
+        ));
+        let ret_vr = if tail_mask {
+            instructions.push(mk(
+                4,
+                SelectedInstructionKind::ZeroExtendU32,
+                keys.extend_integer_word,
+                &[4, 5],
+            ));
+            5
+        } else {
+            4
+        };
+        let ret = mk(
+            5,
+            SelectedInstructionKind::ReturnScalar,
+            keys.return_i64,
+            &[ret_vr],
+        );
+        let func = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                local_storage_slots: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    v(
+                        0,
+                        VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                    ),
+                    v(
+                        1,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(0),
+                            operand: 1,
+                        },
+                    ),
+                    v(
+                        2,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 1,
+                        },
+                    ),
+                    v(
+                        3,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(2),
+                            operand: 1,
+                        },
+                    ),
+                    v(
+                        4,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(3),
+                            operand: 2,
+                        },
+                    ),
+                    v(
+                        5,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(4),
+                            operand: 1,
+                        },
+                    ),
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: ret,
+                    psi_return_edge: EdgeId::new(10).unwrap(),
+                },
+            }]
+            .into(),
+        };
+        (func, constraints, catalog)
+    };
+
+    for native in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let (mut func, c, cat) = build(native, true, true);
+        super::fuse_rotate_right(&mut func, &c, &cat).unwrap();
+        assert_eq!(func.blocks[0].instructions.len(), 1);
+        assert_eq!(
+            func.blocks[0].instructions[0].kind,
+            SelectedInstructionKind::RotateRightI32Immediate { shift: 25 }
+        );
+        assert_eq!(
+            func.blocks[0].instructions[0].operands[0].virtual_register,
+            VirtualRegisterId(0)
+        );
+
+        let (mut no_lead, c, cat) = build(native, false, true);
+        super::fuse_rotate_right(&mut no_lead, &c, &cat).unwrap();
+        assert_eq!(no_lead.blocks[0].instructions.len(), 4);
+
+        let (mut no_tail, c, cat) = build(native, true, false);
+        super::fuse_rotate_right(&mut no_tail, &c, &cat).unwrap();
+        assert_eq!(no_tail.blocks[0].instructions.len(), 4);
+    }
+}

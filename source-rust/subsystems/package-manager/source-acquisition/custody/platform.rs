@@ -105,7 +105,7 @@ fn verify_owner_and_mode(
     mode: u32,
     is_symlink: bool,
 ) -> Result<(), SourceResolveError> {
-    if owner != nix::unistd::Uid::effective().as_raw() {
+    if owner != rustix::process::geteuid().as_raw() {
         return Err(cache_custody_invalid(
             kind,
             path,

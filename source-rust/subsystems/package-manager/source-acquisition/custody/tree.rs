@@ -230,7 +230,7 @@ fn verify_retained_cache_directory(
 fn verify_cache_ancestry(kind: StorageCustodyKind, root: &Path) -> Result<(), SourceResolveError> {
     use std::os::unix::fs::MetadataExt;
 
-    let effective_user = nix::unistd::Uid::effective().as_raw();
+    let effective_user = rustix::process::geteuid().as_raw();
     let ancestors: Vec<&Path> = root.ancestors().skip(1).collect();
     let mut verified_parent: Option<CapabilityDirectory> = None;
     for ancestor in ancestors.into_iter().rev() {
@@ -291,7 +291,10 @@ fn verify_cache_ancestry(kind: StorageCustodyKind, root: &Path) -> Result<(), So
 }
 
 #[cfg(all(not(unix), not(windows)))]
-fn verify_cache_ancestry(_kind: StorageCustodyKind, _root: &Path) -> Result<(), SourceResolveError> {
+fn verify_cache_ancestry(
+    _kind: StorageCustodyKind,
+    _root: &Path,
+) -> Result<(), SourceResolveError> {
     Ok(())
 }
 

@@ -759,6 +759,7 @@ impl SelectedInstructionKind {
             | Self::ShiftRightU64Immediate { .. }
             | Self::ShiftRightI64Immediate { .. }
             | Self::RotateRightI64Immediate { .. }
+            | Self::RotateRightI32Immediate { .. }
             | Self::BitwiseAndI64Mask { .. }
             | Self::BitwiseAndI64Immediate { .. }
             | Self::BitwiseOrI64Immediate { .. }
@@ -1517,6 +1518,7 @@ impl SelectedInstructionKind {
             | Self::ShiftRightU64Immediate { .. }
             | Self::ShiftRightI64Immediate { .. }
             | Self::RotateRightI64Immediate { .. }
+            | Self::RotateRightI32Immediate { .. }
             | Self::BitwiseAndI64Mask { .. }
             | Self::BitwiseAndI64Immediate { .. }
             | Self::BitwiseOrI64Immediate { .. }

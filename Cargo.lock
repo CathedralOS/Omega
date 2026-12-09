@@ -232,6 +232,7 @@ dependencies = [
  "language-core",
  "platform-custody",
  "record-storage",
+ "rustix",
  "semantic-vocabulary",
  "target",
  "wire",

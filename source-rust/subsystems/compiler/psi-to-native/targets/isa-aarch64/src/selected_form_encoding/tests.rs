@@ -3808,6 +3808,59 @@ fn rotate_right_i64_immediate_encodes_extr_and_rejects_out_of_range_shift() {
 }
 
 #[test]
+fn rotate_right_i32_immediate_encodes_extr_w_and_rejects_out_of_range_shift() {
+    use selected_instructions::{
+        MachineAlternativeFamily as Fam, MachineAlternativeKey, SelectedInstructionKind as Kind,
+    };
+
+    let physical = crate::validated_aarch64_physical_register_model();
+    let reg = |name: &str| physical.model().view_named(name).unwrap().id;
+    let alt = MachineAlternativeKey {
+        family: Fam::RotateRightI32Immediate,
+        variant: 0,
+    };
+
+    // ror w0, w0, #25 == extr w0, w0, w0, #25 == 0x1380_6400
+    let same = crate::encode_aarch64_selected_form(
+        physical,
+        Kind::RotateRightI32Immediate { shift: 25 },
+        alt,
+        &[reg("x0"), reg("x0")],
+    )
+    .expect("ror w0, w0, #25");
+    assert_eq!(same.bytes, 0x1380_6400u32.to_le_bytes());
+
+    // ror w3, w5, #17 == extr w3, w5, w5, #17 == 0x1385_44a3
+    let distinct = crate::encode_aarch64_selected_form(
+        physical,
+        Kind::RotateRightI32Immediate { shift: 17 },
+        alt,
+        &[reg("x5"), reg("x3")],
+    )
+    .expect("ror w3, w5, #17");
+    assert_eq!(distinct.bytes, 0x1385_44a3u32.to_le_bytes());
+
+    assert!(
+        crate::encode_aarch64_selected_form(
+            physical,
+            Kind::RotateRightI32Immediate { shift: 0 },
+            alt,
+            &[reg("x0"), reg("x0")],
+        )
+        .is_err()
+    );
+    assert!(
+        crate::encode_aarch64_selected_form(
+            physical,
+            Kind::RotateRightI32Immediate { shift: 32 },
+            alt,
+            &[reg("x0"), reg("x0")],
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn shifted_alu_i64_encodes_all_fifteen_forms_and_rejects_out_of_range_shift() {
     use selected_instructions::{
         MachineAlternativeFamily as Fam, MachineAlternativeKey, SelectedInstructionKind as Kind,

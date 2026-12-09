@@ -1127,6 +1127,9 @@ pub enum SelectedInstructionKind {
     RotateRightI64Immediate {
         shift: u8,
     },
+    RotateRightI32Immediate {
+        shift: u8,
+    },
     BitwiseAndI64Mask {
         width: u8,
     },

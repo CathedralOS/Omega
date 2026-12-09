@@ -535,6 +535,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::RotateRightI64Immediate { .. } => {
             MachineSemanticKind::RotateRightI64Immediate
         }
+        SelectedInstructionKind::RotateRightI32Immediate { .. } => {
+            MachineSemanticKind::RotateRightI32Immediate
+        }
         SelectedInstructionKind::BitwiseAndI64Mask { .. } => MachineSemanticKind::BitwiseAndI64Mask,
         SelectedInstructionKind::ExtractBitsU64 { .. } => MachineSemanticKind::ExtractBitsU64,
         SelectedInstructionKind::WrappingAddI64Immediate { .. } => {

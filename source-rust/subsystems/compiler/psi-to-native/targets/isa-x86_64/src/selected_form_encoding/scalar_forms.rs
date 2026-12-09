@@ -766,6 +766,23 @@ pub(crate) fn encode_unchecked(
             };
             bytes.extend([rex64(0, 0, regs[1]), 0xc1, modrm(3, ext, regs[1]), shift]);
         }
+        Kind::RotateRightI32Immediate { shift } => {
+            if !(1..=31).contains(&shift) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            if regs[1] != regs[0] {
+                let mov_rex = rex(false, regs[0], 0, regs[1]);
+                if mov_rex != 0x40 {
+                    bytes.push(mov_rex);
+                }
+                bytes.extend([0x89, modrm(3, regs[0], regs[1])]);
+            }
+            let ror_rex = rex(false, 0, 0, regs[1]);
+            if ror_rex != 0x40 {
+                bytes.push(ror_rex);
+            }
+            bytes.extend([0xc1, modrm(3, 1, regs[1]), shift]);
+        }
         Kind::BitwiseAndI64Mask { width } => {
             if !(1..=31).contains(&width) {
                 return Err(Error::EncodedFormMismatch);
@@ -969,6 +986,7 @@ pub(crate) fn footprint(
         | Kind::ShiftRightU64Immediate { .. }
         | Kind::ShiftRightI64Immediate { .. }
         | Kind::RotateRightI64Immediate { .. }
+        | Kind::RotateRightI32Immediate { .. }
         | Kind::BitwiseAndI64Mask { .. }
         | Kind::BitwiseAndI64Immediate { .. }
         | Kind::BitwiseOrI64Immediate { .. }

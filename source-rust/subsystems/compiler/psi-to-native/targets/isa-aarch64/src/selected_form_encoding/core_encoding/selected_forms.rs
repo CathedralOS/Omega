@@ -98,6 +98,7 @@ enum SimpleForm {
     Csel(u8),
     Rr(u32),
     Ror(u8),
+    Ror32(u8),
     Rr2(u32, u32),
     Copy,
     RmRd(u32),
@@ -119,6 +120,7 @@ impl SimpleForm {
             Self::Cset(_) | Self::Cmp0 | Self::CmpImm(_) | Self::CcmpImm(_, _, _) => 1,
             Self::Rr(_)
             | Self::Ror(_)
+            | Self::Ror32(_)
             | Self::Rr2(_, _)
             | Self::Copy
             | Self::RmRd(_)
@@ -137,6 +139,7 @@ impl SimpleForm {
             Self::Csel(_) => (vec![0, 1], vec![2], false, true),
             Self::Rr(_)
             | Self::Ror(_)
+            | Self::Ror32(_)
             | Self::Rr2(_, _)
             | Self::Copy
             | Self::RmRd(_)
@@ -160,6 +163,13 @@ impl SimpleForm {
             Self::Rr(op) => w.push(enc::rr(op, r[1], r[0])),
             Self::Ror(shift) => w.push(
                 0x93c0_0000
+                    | (u32::from(r[0]) << 16)
+                    | (u32::from(shift) << 10)
+                    | (u32::from(r[0]) << 5)
+                    | u32::from(r[1]),
+            ),
+            Self::Ror32(shift) => w.push(
+                0x1380_0000
                     | (u32::from(r[0]) << 16)
                     | (u32::from(shift) << 10)
                     | (u32::from(r[0]) << 5)
@@ -302,6 +312,9 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         }
         Kind::RotateRightI64Immediate { shift } if (1..=63).contains(&shift) => {
             (Fam::RotateRightI64Immediate, S::Ror(shift))
+        }
+        Kind::RotateRightI32Immediate { shift } if (1..=31).contains(&shift) => {
+            (Fam::RotateRightI32Immediate, S::Ror32(shift))
         }
         Kind::BitwiseAndI64Mask { width } if (1..=63).contains(&width) => {
             (Fam::BitwiseAndI64Mask, S::Rr(0x9240_0000 | (u32::from(width - 1) << 10)))

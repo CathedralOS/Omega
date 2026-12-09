@@ -1015,6 +1015,7 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::ShiftRightU64Immediate
             | MachineSemanticKind::ShiftRightI64Immediate
             | MachineSemanticKind::RotateRightI64Immediate
+            | MachineSemanticKind::RotateRightI32Immediate
             | MachineSemanticKind::BitwiseAndI64Mask
             | MachineSemanticKind::BitwiseAndI64Immediate
             | MachineSemanticKind::BitwiseOrI64Immediate
