@@ -1513,6 +1513,73 @@ def scalar_record_field_borrow_cases():
     )
 
 
+def guarded_slice_subrange_cases():
+    pos = (
+        b"machine sum_slice(s: @[u8]) -> u64 {\n"
+        b"    transition s.length == 2 { true -> (s[0] as u64) + (s[1] as u64), _ -> 0 }\n"
+        b"}\n"
+        b"machine copy_first(dst: @mutable [u8; 4], s: @[u8]) {\n"
+        b"    transition s.length > 0 { true -> { dst[0] = s[0]; }, _ -> {} }\n"
+        b"}\n"
+        b"machine take_sub(src: @[u8], lim: u64, a: u32, b: u32, out: @mutable [u8; 4]) -> u64 {\n"
+        b"    let ns: u64 = a as u64;\n"
+        b"    let nl: u64 = b as u64;\n"
+        b"    let ne: u64 = match lim <= src.length && ns <= lim && nl <= lim - ns { true -> ns + nl, _ -> 0 };\n"
+        b"    match lim <= src.length && ns <= ne && ne <= src.length && nl > 0 {\n"
+        b"        true -> copy_first(out, @src[ns..ne]),\n"
+        b"        _ -> copy_first(out, \"?\")\n"
+        b"    };\n"
+        b"    match ns <= ne && ne <= src.length {\n"
+        b"        true -> sum_slice(@src[ns..ne]),\n"
+        b"        _ -> 0\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let data: [u8; 4] = [5, 20, 22, 9];\n"
+        b"    mutable out: [u8; 4];\n"
+        b"    let s: u64 = take_sub(@data[..], 4, 1, 2, @mutable out);\n"
+        b"    transition s == 42 && out[0] == 20 { true -> 42, _ -> 7 }\n"
+        b"}\n"
+    )
+    neg_no_upper = (
+        b"machine take(s: @[u8]) -> u8 { 1 }\n"
+        b"machine bad(src: @[u8], ns: u64, ne: u64) -> u8 {\n"
+        b"    match ns <= ne { true -> take(@src[ns..ne]), _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { bad(\"abcd\", 1, 3) }\n"
+    )
+    neg_disjunction = (
+        b"machine take(s: @[u8]) -> u8 { 1 }\n"
+        b"machine bad(src: @[u8], ns: u64, ne: u64) -> u8 {\n"
+        b"    match ns <= ne || ne <= src.length { true -> take(@src[ns..ne]), _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { bad(\"abcd\", 1, 3) }\n"
+    )
+    neg_mutated_before_subrange = (
+        b"machine take(a: u64, s: @[u8]) -> u8 { 1 }\n"
+        b"machine bump(v: @mutable u64) -> u64 { $v = 99; 0 }\n"
+        b"machine bad(src: @[u8]) -> u8 {\n"
+        b"    mutable ne: u64 = 2;\n"
+        b"    match ne <= src.length { true -> take(bump(@mutable ne), @src[0..ne]), _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { bad(\"abcd\") }\n"
+    )
+    return (
+        [
+            ("guarded-slice-subrange-in-match",
+             encode([("app", 0)], [], [(0, pos)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("guarded-slice-subrange-missing-upper-refused",
+             encode([("app", 0)], [], [(0, neg_no_upper)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-slice-subrange-disjunction-refused",
+             encode([("app", 0)], [], [(0, neg_disjunction)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-slice-subrange-mutated-end-refused",
+             encode([("app", 0)], [], [(0, neg_mutated_before_subrange)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -1558,4 +1625,7 @@ if __name__ == "__main__":
     sf_pos, sf_neg = scalar_record_field_borrow_cases()
     programs.extend(sf_pos)
     refusals.extend(sf_neg)
+    gs_pos, gs_neg = guarded_slice_subrange_cases()
+    programs.extend(gs_pos)
+    refusals.extend(gs_neg)
     run_cases(__doc__, programs, refusals)

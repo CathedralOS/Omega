@@ -323,7 +323,8 @@ machine OmegaScalarCompiler::slice_subrange_endpoint(
 ) -> i32 {
     transition self.slice_length_cell(source, state_index, before, endpoint) == slot {
         1 -> return 1
-        _ -> return self.prove_actual_slice_index(source, state_index, before, endpoint, collection, -1, 0, 0)
+        _ -> return self.prove_actual_slice_index(source, state_index, before, endpoint, collection,
+            self.value_guard.condition, self.value_guard.truth, 0)
     }
 }
 
