@@ -63,6 +63,7 @@ pub enum PackedIntegerBinaryOperation {
     MinU32x4,
     MaxU32x4,
     AvgU8x16,
+    AvgU8x8,
     AvgU16x8,
     MulHighU16x8,
     MulAddWordsToI32x4,

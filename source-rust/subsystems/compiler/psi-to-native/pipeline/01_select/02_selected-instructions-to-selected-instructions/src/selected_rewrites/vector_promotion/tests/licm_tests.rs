@@ -2234,3 +2234,311 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
         "both non-view MutableBorrow and written descriptor Load64 must stay in loop body"
     );
 }
+
+#[test]
+fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_stores() {
+    use selected_instructions::{
+        SelectedBlocks, SelectedImageAddressReference, SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{OperationId, PlaceId};
+    use std::collections::{HashMap, HashSet};
+
+    for target in [NativeTarget::linux_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let img_key = keys.byte_literal_image_address.unwrap();
+        let load128_key = keys.packed_load_128.unwrap();
+        let store128_key = keys.packed_store_128.unwrap();
+        let add_key = keys.packed_add_i16x8_reg.unwrap();
+        let ao_key = keys.address_offset.unwrap();
+        let jump_key = keys.jump;
+        let br_key = keys.conditional_branch;
+        let ret_key = keys.return_unit;
+
+        let img_row = env.constraint(img_key).unwrap();
+        let load128_row = env.constraint(load128_key).unwrap();
+        let store128_row = env.constraint(store128_key).unwrap();
+        let add_row = env.constraint(add_key).unwrap();
+        let ao_row = env.constraint(ao_key).unwrap();
+        let br_row = env.constraint(br_key).unwrap();
+
+        let gpr_class = load128_row.operands[0].class;
+        let vec_class = load128_row.operands[1].class;
+
+        let dst_ptr = VirtualRegisterId(0);
+        let ro_base = VirtualRegisterId(1);
+        let ro_off = VirtualRegisterId(2);
+        let v_c0 = VirtualRegisterId(3);
+        let v_c1 = VirtualRegisterId(4);
+        let v_sum = VirtualRegisterId(5);
+
+        let vregs = vec![
+            VirtualRegister {
+                id: dst_ptr,
+                class: gpr_class,
+                scalar_type: i64_ty(),
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: ro_base,
+                class: gpr_class,
+                scalar_type: i64_ty(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(10),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: ro_off,
+                class: gpr_class,
+                scalar_type: i64_ty(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(11),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v_c0,
+                class: vec_class,
+                scalar_type: super::packed_vector_scalar_type(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(12),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v_c1,
+                class: vec_class,
+                scalar_type: super::packed_vector_scalar_type(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(13),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v_sum,
+                class: vec_class,
+                scalar_type: super::packed_vector_scalar_type(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(14),
+                    operand: 2,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &RegisterInstructionConstraint,
+                       ops: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: ops
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| op_from(row, i, v))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let mk_jump = |id: u32, target: u32, src_blk: u64, edge: u64| SelectedTerminator::Jump {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind: SelectedInstructionKind::Jump,
+                constraint: jump_key,
+                operands: vec![],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            successor: SelectedSuccessor {
+                block: SelectedBlockId(target),
+                role: SelectedSuccessorRole::Semantic,
+                source_target: BlockId::new(src_blk).unwrap(),
+                psi_edge: Some(EdgeId::new(edge).unwrap()),
+                structural_case: None,
+                bindings: vec![],
+                structural_bindings: vec![],
+                work: vec![],
+            },
+        };
+
+        let body_insts = vec![
+            mk_inst(
+                10,
+                SelectedInstructionKind::ImageAddress {
+                    reference: SelectedImageAddressReference::ByteLiteral {
+                        operation: OperationId::new(1).unwrap(),
+                        place: PlaceId::new(1).unwrap(),
+                    },
+                },
+                img_key,
+                img_row,
+                &[ro_base],
+            ),
+            mk_inst(
+                11,
+                SelectedInstructionKind::AddressOffset { byte_offset: 16 },
+                ao_key,
+                ao_row,
+                &[ro_base, ro_off],
+            ),
+            mk_inst(
+                12,
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                load128_key,
+                load128_row,
+                &[ro_base, v_c0],
+            ),
+            mk_inst(
+                13,
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                load128_key,
+                load128_row,
+                &[ro_off, v_c1],
+            ),
+            mk_inst(
+                14,
+                SelectedInstructionKind::PackedAddI16x8Reg,
+                add_key,
+                add_row,
+                &[v_c0, v_c1, v_sum],
+            ),
+            mk_inst(
+                15,
+                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                store128_key,
+                store128_row,
+                &[dst_ptr, v_sum],
+            ),
+        ];
+
+        let mut func = base_function(vec![], vregs, vec![], SelectedInstructionId(99), ret_key);
+        func.blocks = SelectedBlocks::from(vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![],
+                terminator: mk_jump(1, 1, 2, 1),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                        constraint: br_key,
+                        operands: vec![],
+                        implicit_uses: br_row.implicit_uses.clone(),
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    when_nonzero: SelectedSuccessor {
+                        block: SelectedBlockId(2),
+                        role: SelectedSuccessorRole::Semantic,
+                        source_target: BlockId::new(3).unwrap(),
+                        psi_edge: Some(EdgeId::new(2).unwrap()),
+                        structural_case: None,
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![],
+                    },
+                    when_zero: SelectedSuccessor {
+                        block: SelectedBlockId(3),
+                        role: SelectedSuccessorRole::Semantic,
+                        source_target: BlockId::new(4).unwrap(),
+                        psi_edge: Some(EdgeId::new(3).unwrap()),
+                        structural_case: None,
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![],
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                instructions: body_insts,
+                terminator: mk_jump(90, 1, 2, 4),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(3),
+                origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(91),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: ret_key,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(5).unwrap(),
+                },
+            },
+        ]);
+
+        let empty_slots = HashMap::new();
+        let empty_multi_def = HashSet::new();
+        let hoisted = super::licm::hoist_loop_invariants(
+            &mut func,
+            &env,
+            vec_class,
+            &empty_slots,
+            &empty_multi_def,
+        );
+        assert!(
+            hoisted,
+            "expected .rodata ImageAddress + PackedLoad128 to be hoisted"
+        );
+        let loop_rodata_loads = func.blocks[2]
+            .instructions
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.kind,
+                    SelectedInstructionKind::ImageAddress { .. }
+                        | SelectedInstructionKind::PackedLoad128 { .. }
+                )
+            })
+            .count();
+        assert_eq!(
+            loop_rodata_loads, 0,
+            "all .rodata ImageAddress and PackedLoad128 instructions must be hoisted out of the loop"
+        );
+        let preheader_loads = func.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::PackedLoad128 { .. }))
+            .count();
+        assert_eq!(
+            preheader_loads, 2,
+            "both .rodata PackedLoad128 instructions must land in the preheader"
+        );
+    }
+}

@@ -321,6 +321,7 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             BitOrI8x16 => writer.u8(84),
             BitXorI8x16 => writer.u8(85),
             BitAndNotU8x16 => writer.u8(86),
+            AvgU8x8 => writer.u8(87),
         }
         Ok(())
     }
@@ -432,6 +433,7 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             84 => BitOrI8x16,
             85 => BitXorI8x16,
             86 => BitAndNotU8x16,
+            87 => AvgU8x8,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }

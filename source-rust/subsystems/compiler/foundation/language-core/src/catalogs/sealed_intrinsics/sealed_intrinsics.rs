@@ -1800,6 +1800,14 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "hardware/assembly_packed_integer.omg",
+        "vpavgb_u8x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::AvgU8x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
         "vpavgw",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(

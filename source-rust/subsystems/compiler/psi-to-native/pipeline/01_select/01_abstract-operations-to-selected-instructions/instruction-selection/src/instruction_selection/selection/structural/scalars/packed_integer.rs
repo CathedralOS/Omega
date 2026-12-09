@@ -339,7 +339,7 @@ pub(crate) fn emit(
                         .packed_max_u32x4
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerBinaryOperation::AvgU8x16 => (
+                PackedIntegerBinaryOperation::AvgU8x16 | PackedIntegerBinaryOperation::AvgU8x8 => (
                     SelectedInstructionKind::PackedAvgU8x16,
                     builder
                         .constraints
@@ -617,7 +617,8 @@ pub(crate) fn emit(
                 ),
             };
             let (left_bytes, right_bytes) = match operation {
-                PackedIntegerBinaryOperation::ConcatU8x8 => (8, 8),
+                PackedIntegerBinaryOperation::ConcatU8x8
+                | PackedIntegerBinaryOperation::AvgU8x8 => (8, 8),
                 _ => (16, 16),
             };
             (
@@ -1490,9 +1491,16 @@ pub(crate) fn emit(
             4 => keys.packed_store_32,
             _ => None,
         };
+        let force_register_path = matches!(
+            row.kind,
+            LegalizedScalarInstructionKind::PackedIntegerBinary {
+                operation: PackedIntegerBinaryOperation::AvgU8x8,
+                ..
+            }
+        );
         if returns_in_gprs
             || local_vector_only
-            || (any_vector_input && can_load_all && store_key.is_some())
+            || ((any_vector_input || force_register_path) && can_load_all && store_key.is_some())
         {
             let vec_ty = vec_u128_scalar_type();
             let mut vec_operands = Vec::with_capacity(inputs.len() + 1);
@@ -1647,7 +1655,15 @@ pub(crate) fn emit(
             return Ok(());
         }
     }
-    if any_vector_input {
+    if any_vector_input
+        || matches!(
+            row.kind,
+            LegalizedScalarInstructionKind::PackedIntegerBinary {
+                operation: PackedIntegerBinaryOperation::AvgU8x8,
+                ..
+            }
+        )
+    {
         return Err(invalid());
     }
     let mut operands = Vec::with_capacity(inputs.len() + 2);
@@ -2078,7 +2094,9 @@ fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::MaxI32x4 => P::MaxI32x4,
                 PackedIntegerBinaryOperation::MinU32x4 => P::MinU32x4,
                 PackedIntegerBinaryOperation::MaxU32x4 => P::MaxU32x4,
-                PackedIntegerBinaryOperation::AvgU8x16 => P::AvgU8x16,
+                PackedIntegerBinaryOperation::AvgU8x16 | PackedIntegerBinaryOperation::AvgU8x8 => {
+                    P::AvgU8x16
+                }
                 PackedIntegerBinaryOperation::AvgU16x8 => P::AvgU16x8,
                 PackedIntegerBinaryOperation::MulHighU16x8 => P::MulHighU16x8,
                 PackedIntegerBinaryOperation::MulAddWordsToI32x4 => P::MulAddWordsToI32x4,
@@ -2492,6 +2510,9 @@ fn packed_consumer_admits_vector(
                 }
                 PackedIntegerBinaryOperation::AvgU8x16 => {
                     (SelectedInstructionKind::PackedAvgU8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::AvgU8x8 => {
+                    (SelectedInstructionKind::PackedAvgU8x16, 8, 8)
                 }
                 PackedIntegerBinaryOperation::AvgU16x8 => {
                     (SelectedInstructionKind::PackedAvgU16x8, 16, 16)

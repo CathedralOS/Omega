@@ -129,6 +129,7 @@ pub enum PackedIntegerPrimitive {
     MinU32x4,
     MaxU32x4,
     AvgU8x16,
+    AvgU8x8,
     AvgU16x8,
     MulHighU16x8,
     MulAddWordsToI32x4,
@@ -165,7 +166,7 @@ pub enum PackedIntegerPrimitive {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 159] = [
+    pub const ALL: [Self; 160] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -275,6 +276,7 @@ impl PackedIntegerPrimitive {
         Self::MinU32x4,
         Self::MaxU32x4,
         Self::AvgU8x16,
+        Self::AvgU8x8,
         Self::AvgU16x8,
         Self::MulHighU16x8,
         Self::MulAddWordsToI32x4,
@@ -460,6 +462,7 @@ impl PackedIntegerPrimitive {
             Self::MinU32x4 => "vpminud",
             Self::MaxU32x4 => "vpmaxud",
             Self::AvgU8x16 => "vpavgb",
+            Self::AvgU8x8 => "vpavgb_u8x8",
             Self::AvgU16x8 => "vpavgw",
             Self::MulHighU16x8 => "vpmulhuw",
             Self::MulAddWordsToI32x4 => "vpmaddwd",
@@ -602,6 +605,7 @@ impl PackedIntegerPrimitive {
             | Self::MinU32x4
             | Self::MaxU32x4
             | Self::AvgU8x16
+            | Self::AvgU8x8
             | Self::AvgU16x8
             | Self::MulHighU16x8
             | Self::MulAddWordsToI32x4
@@ -701,4 +705,3 @@ impl PackedIntegerPrimitive {
         })
     }
 }
-

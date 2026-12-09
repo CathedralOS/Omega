@@ -3434,6 +3434,7 @@ fn hardware_saturating_128bit_integer_ops_match_psi_and_native() {
     let source = r#"
 use {system}/simd/simd.omg as simd;
 use {system}/simd/mask.omg as mask;
+use {system}/simd/u8x8.omg as u8x8;
 use {system}/simd/u8x16.omg as u8x16;
 use {system}/simd/i8x16.omg as i8x16;
 use {system}/simd/i16x8.omg as i16x8;
@@ -3749,6 +3750,7 @@ fn hardware_avg_mulhuw_maddwd_cmp64_ops_match_psi_and_native() {
     let source = r#"
 use {system}/simd/simd.omg as simd;
 use {system}/simd/mask.omg as mask;
+use {system}/simd/u8x8.omg as u8x8;
 use {system}/simd/u8x16.omg as u8x16;
 use {system}/simd/u16x8.omg as u16x8;
 use {system}/simd/i16x8.omg as i16x8;
@@ -3769,11 +3771,20 @@ public machine main() crashes? Trap {
     ]);
     let u8_avg: |simd|::Lanes<u8, 16> = |u8x16|::avg(@u8a, @u8b);
     let u8_chain: |simd|::Lanes<u8, 16> = |u8x16|::avg(@u8_avg, @u8b);
+    let u8x8_a: |simd|::Lanes<u8, 8> = |u8x8|::load(@[0u8, 1u8, 255u8, 254u8, 100u8, 10u8, 128u8, 127u8]);
+    let u8x8_b: |simd|::Lanes<u8, 8> = |u8x8|::load(@[0u8, 0u8, 255u8, 255u8, 101u8, 20u8, 128u8, 128u8]);
+    let u8x8_avg: |simd|::Lanes<u8, 8> = |u8x8|::avg(@u8x8_a, @u8x8_b);
+    let u8x8_raw: [u8; 8] = |u8x16|::avg_u8x8(@u8x8_avg.values, @u8x8_b.values);
     let ok_u8: bool =
         u8_avg.values[0] == 0u8 && u8_avg.values[1] == 1u8
         && u8_avg.values[2] == 255u8 && u8_avg.values[3] == 255u8
         && u8_avg.values[4] == 101u8 && u8_avg.values[5] == 15u8
-        && u8_avg.values[8] == 128u8 && u8_chain.values[5] == 18u8;
+        && u8_avg.values[8] == 128u8 && u8_chain.values[5] == 18u8
+        && u8x8_avg.values[0] == 0u8 && u8x8_avg.values[1] == 1u8
+        && u8x8_avg.values[2] == 255u8 && u8x8_avg.values[3] == 255u8
+        && u8x8_avg.values[4] == 101u8 && u8x8_avg.values[5] == 15u8
+        && u8x8_avg.values[6] == 128u8 && u8x8_avg.values[7] == 128u8
+        && u8x8_raw[5] == 18u8;
 
     // 2. u16x8::avg (vpavgw) and u16x8::mul_high (vpmulhuw)
     let u16a: |simd|::Lanes<u16, 8> = |u16x8|::load(@[

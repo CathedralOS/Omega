@@ -36,6 +36,13 @@ pub fn capture_source_publication(
         let operation_count = u32::try_from(count)
             .map_err(|_| "publication operation count exceeds its wire range")?;
         let mut sites = Vec::with_capacity(count);
+        let constant_aggregates = constant_aggregate_literals(
+            plan,
+            function,
+            layouts.as_ref(),
+            constants.as_ref(),
+            &escape_facts,
+        );
         let mut byte_literals = Vec::new();
         let mut call_targets = Vec::new();
         for (ordinal, operation) in function.operations().enumerate() {
@@ -73,15 +80,10 @@ pub fn capture_source_publication(
                     alignment: 1,
                     bytes: Arc::from(bytes.as_slice()),
                 });
-            } else if let Some(literal) = constant_scalar_array_literal(
-                plan,
-                function,
-                layouts.as_ref(),
-                constants.as_ref(),
-                &escape_facts,
-                operation,
-            ) {
-                byte_literals.push(literal);
+            } else if let Some(psi_operation) = operation.psi_operation()
+                && let Some(literal) = constant_aggregates.get(&psi_operation)
+            {
+                byte_literals.push(literal.clone());
             }
             if let Operation::CallStructural {
                 psi_operation,
@@ -125,6 +127,13 @@ pub(crate) fn verify_source_publication(
     let escape_facts = analyze_shared_borrow_escapes(plan);
     for (source, current) in plan.functions.iter().zip(facts.functions()) {
         let constants = scalar_constant_definitions(source);
+        let constant_aggregates = constant_aggregate_literals(
+            plan,
+            source,
+            layouts.as_ref(),
+            constants.as_ref(),
+            &escape_facts,
+        );
         let operations = source.operations().collect::<Vec<_>>();
         if source.machine != current.machine
             || usize::try_from(current.operation_count).ok() != Some(operations.len())
@@ -203,18 +212,13 @@ pub(crate) fn verify_source_publication(
                     return Err("publication literal differs from its source place or bytes");
                 }
                 expected_literal_count += 1;
-            } else if let Some(expected) = constant_scalar_array_literal(
-                plan,
-                source,
-                layouts.as_ref(),
-                constants.as_ref(),
-                &escape_facts,
-                operation,
-            ) {
+            } else if let Some(psi_operation) = operation.psi_operation()
+                && let Some(expected) = constant_aggregates.get(&psi_operation)
+            {
                 let row = current
                     .byte_literal(expected.operation)
                     .ok_or("publication literal is missing from its source occurrence")?;
-                if row != &expected {
+                if row != expected {
                     return Err("publication literal differs from its source place or bytes");
                 }
                 expected_literal_count += 1;
@@ -327,30 +331,150 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
     }
 }
 
-fn constant_scalar_array_literal(
+fn is_plain_poolable_aggregate(
+    plan: &AbstractOperationPlan,
+    structural_type: StructuralTypeId,
+    multiplicity: terminal_psi::StructuralMultiplicity,
+    has_claims: bool,
+    has_qualification_establishments: bool,
+) -> bool {
+    if has_claims || has_qualification_establishments {
+        return false;
+    }
+    match multiplicity {
+        terminal_psi::StructuralMultiplicity::Unrestricted => true,
+        terminal_psi::StructuralMultiplicity::Affine => {
+            plan.structural_type(structural_type).is_some_and(|decl| {
+                decl.no_code_affine_cleanup
+                    && !decl.owns_linear_claim
+                    && decl.nominal_cleanup.is_none()
+            })
+        }
+        terminal_psi::StructuralMultiplicity::Linear => false,
+    }
+}
+
+fn checked_align_up_u32(offset: u32, alignment: u32) -> Option<u32> {
+    if !alignment.is_power_of_two() {
+        return None;
+    }
+    let mask = alignment - 1;
+    offset.checked_add(mask).map(|v| v & !mask)
+}
+
+fn constant_aggregate_literals(
     plan: &AbstractOperationPlan,
     function: &AbstractFunction,
     layouts: Option<&StructuralLayouts<'_>>,
     constants: Option<&DenseIdMap<ValueId, &Operation>>,
     escape_facts: &SharedBorrowEscapeFacts,
-    operation: &Operation,
-) -> Option<NativeByteLiteral> {
-    let Operation::EstablishScalarArray {
-        psi_operation,
-        result,
-        elements,
-    } = operation
-    else {
-        return None;
+) -> DenseIdMap<OperationId, NativeByteLiteral> {
+    let mut literals = DenseIdMap::new();
+    let (Some(layouts), Some(constants)) = (layouts, constants) else {
+        return literals;
     };
-    if !result.is_unrestricted_plain() || elements.is_empty() {
+    let mut constant_places: DenseIdMap<PlaceId, Arc<[u8]>> = DenseIdMap::new();
+    for _ in 0..8 {
+        let mut changed = false;
+        for operation in function.operations() {
+            let Some(psi_operation) = operation.psi_operation() else {
+                continue;
+            };
+            if literals.contains_key(&psi_operation) {
+                continue;
+            }
+            let encoded = match operation {
+                Operation::EstablishScalarArray {
+                    result, elements, ..
+                } => encode_constant_scalar_array(
+                    layouts,
+                    constants,
+                    result.is_unrestricted_plain(),
+                    result.place,
+                    result.structural_type,
+                    elements,
+                ),
+                Operation::EstablishRecord {
+                    result,
+                    fields,
+                    instantiated,
+                    ..
+                } => encode_constant_record(
+                    plan,
+                    layouts,
+                    constants,
+                    &constant_places,
+                    is_plain_poolable_aggregate(
+                        plan,
+                        result.structural_type,
+                        result.multiplicity,
+                        !result.claims.is_empty(),
+                        !result.qualification_establishments.is_empty(),
+                    ),
+                    result.place,
+                    result.structural_type,
+                    fields,
+                    |field_id| instantiated.get(field_id),
+                ),
+                Operation::EstablishStructuralArray {
+                    result, elements, ..
+                } => encode_constant_structural_array(
+                    plan,
+                    layouts,
+                    &constant_places,
+                    is_plain_poolable_aggregate(
+                        plan,
+                        result.structural_type,
+                        result.multiplicity,
+                        !result.claims.is_empty(),
+                        !result.qualification_establishments.is_empty(),
+                    ),
+                    result.place,
+                    result.structural_type,
+                    elements,
+                ),
+                _ => None,
+            };
+            let Some((place, alignment, bytes)) = encoded else {
+                continue;
+            };
+            if !scalar_array_is_read_only(plan, function, psi_operation, place, escape_facts) {
+                continue;
+            }
+            let bytes: Arc<[u8]> = Arc::from(bytes);
+            constant_places.insert(place, Arc::clone(&bytes));
+            literals.insert(
+                psi_operation,
+                NativeByteLiteral {
+                    operation: psi_operation,
+                    place,
+                    alignment,
+                    bytes,
+                },
+            );
+            changed = true;
+        }
+        if !changed {
+            break;
+        }
+    }
+    literals
+}
+
+fn encode_constant_scalar_array(
+    layouts: &StructuralLayouts<'_>,
+    constants: &DenseIdMap<ValueId, &Operation>,
+    is_unrestricted_plain: bool,
+    place: PlaceId,
+    structural_type: StructuralTypeId,
+    elements: &[ValueId],
+) -> Option<(PlaceId, u8, Vec<u8>)> {
+    if !is_unrestricted_plain || elements.is_empty() {
         return None;
     }
-    let layouts = layouts?;
-    let constants = constants?;
-    let storage = layouts.scalar_array_storage(result.structural_type)?;
+    let storage = layouts.scalar_array_storage(structural_type)?;
     let shape = storage.shape();
-    if !storage.matches(result.structural_type, shape, elements.len())
+    if !storage.matches(structural_type, shape, elements.len())
         || shape.byte_size == 0
         || !shape.alignment.is_power_of_two()
         || shape.alignment > 16
@@ -369,21 +493,171 @@ fn constant_scalar_array_literal(
         }
         bytes[offset..end].copy_from_slice(&encoded[..width]);
     }
-    if !scalar_array_is_read_only(
-        plan,
-        function,
-        *psi_operation,
-        result.place,
-        escape_facts,
-    ) {
+    Some((place, alignment, bytes))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_constant_record<'a>(
+    plan: &AbstractOperationPlan,
+    layouts: &StructuralLayouts<'_>,
+    constants: &DenseIdMap<ValueId, &Operation>,
+    constant_places: &DenseIdMap<PlaceId, Arc<[u8]>>,
+    is_unrestricted_plain: bool,
+    place: PlaceId,
+    structural_type: StructuralTypeId,
+    fields: &[terminal_psi::RecordFieldInitializer],
+    instantiated_field: impl Fn(
+        semantic_vocabulary::StructuralFieldId,
+    ) -> Option<&'a terminal_psi::StructuralFieldType>,
+) -> Option<(PlaceId, u8, Vec<u8>)> {
+    if !is_unrestricted_plain || fields.is_empty() {
         return None;
     }
-    Some(NativeByteLiteral {
-        operation: *psi_operation,
-        place: result.place,
-        alignment,
-        bytes: Arc::from(bytes),
-    })
+    let declaration = plan.structural_type(structural_type)?;
+    let StructuralTypeShape::Record {
+        fields: expected,
+        storage: terminal_psi::StructuralRecordStorage::Packed,
+    } = &declaration.shape
+    else {
+        return None;
+    };
+    let shape = layouts.shape(structural_type).ok()?;
+    if shape.byte_size == 0 || !shape.alignment.is_power_of_two() || shape.alignment > 16 {
+        return None;
+    }
+    let live_expected: Vec<_> = expected
+        .iter()
+        .filter(|field| {
+            !field.relevance.is_erased()
+                && !matches!(
+                    field.field_type,
+                    terminal_psi::StructuralFieldType::Erased { .. }
+                )
+        })
+        .collect();
+    if fields.len() != live_expected.len() {
+        return None;
+    }
+    let alignment = u8::try_from(shape.alignment).ok()?;
+    let byte_size = usize::try_from(shape.byte_size).ok()?;
+    let mut bytes = vec![0u8; byte_size];
+    let mut offset = 0u32;
+    let mut max_align = 1u16;
+    for (field, expected) in fields.iter().zip(live_expected.iter()) {
+        if field.field != expected.id {
+            return None;
+        }
+        let field_type = instantiated_field(expected.id).unwrap_or(&expected.field_type);
+        let field_shape = layouts.field_shape(field_type, structural_type).ok()?;
+        offset = checked_align_up_u32(offset, u32::from(field_shape.alignment))?;
+        max_align = max_align.max(field_shape.alignment);
+        let start = usize::try_from(offset).ok()?;
+        let field_size = usize::try_from(field_shape.byte_size).ok()?;
+        let end = start.checked_add(field_size)?;
+        if end > bytes.len() {
+            return None;
+        }
+        match (&field.value, field_type) {
+            (
+                terminal_psi::RecordFieldValue::Scalar { value, .. },
+                terminal_psi::StructuralFieldType::Scalar(scalar),
+            ) => {
+                let closed = ClosedScalarType::try_from(*scalar).ok()?;
+                let (width, encoded) = encode_scalar_constant(constants.get(value)?, closed)?;
+                if width != field_size {
+                    return None;
+                }
+                bytes[start..end].copy_from_slice(&encoded[..width]);
+            }
+            (
+                terminal_psi::RecordFieldValue::Scalar { value, .. },
+                terminal_psi::StructuralFieldType::IeeeFloat(format),
+            ) => {
+                let closed = ClosedScalarType::IeeeFloat(*format);
+                let (width, encoded) = encode_scalar_constant(constants.get(value)?, closed)?;
+                if width != field_size {
+                    return None;
+                }
+                bytes[start..end].copy_from_slice(&encoded[..width]);
+            }
+            (
+                terminal_psi::RecordFieldValue::Structural(arg),
+                terminal_psi::StructuralFieldType::Structural(_),
+            ) => {
+                if !arg.path.is_empty() || arg.access == StructuralAccess::MutableBorrow {
+                    return None;
+                }
+                let nested = constant_places.get(&arg.place)?;
+                if nested.len() != field_size {
+                    return None;
+                }
+                bytes[start..end].copy_from_slice(nested);
+            }
+            _ => return None,
+        }
+        offset = offset.checked_add(field_shape.byte_size)?;
+    }
+    if checked_align_up_u32(offset, u32::from(max_align))? != shape.byte_size
+        || max_align != shape.alignment
+    {
+        return None;
+    }
+    Some((place, alignment, bytes))
+}
+
+fn encode_constant_structural_array(
+    plan: &AbstractOperationPlan,
+    layouts: &StructuralLayouts<'_>,
+    constant_places: &DenseIdMap<PlaceId, Arc<[u8]>>,
+    is_unrestricted_plain: bool,
+    place: PlaceId,
+    structural_type: StructuralTypeId,
+    elements: &[terminal_psi::StructuralArgument],
+) -> Option<(PlaceId, u8, Vec<u8>)> {
+    if !is_unrestricted_plain || elements.is_empty() {
+        return None;
+    }
+    let declaration = plan.structural_type(structural_type)?;
+    let StructuralTypeShape::FixedArray {
+        element,
+        length: terminal_psi::ArrayExtent::Literal(length),
+    } = declaration.shape
+    else {
+        return None;
+    };
+    if u64::try_from(elements.len()).ok() != Some(length) {
+        return None;
+    }
+    let shape = layouts.shape(structural_type).ok()?;
+    let element_shape = layouts.shape(element).ok()?;
+    let stride = checked_align_up_u32(element_shape.byte_size, u32::from(element_shape.alignment))?;
+    if shape.byte_size == 0
+        || !shape.alignment.is_power_of_two()
+        || shape.alignment > 16
+        || u64::from(stride).checked_mul(length) != Some(u64::from(shape.byte_size))
+    {
+        return None;
+    }
+    let alignment = u8::try_from(shape.alignment).ok()?;
+    let byte_size = usize::try_from(shape.byte_size).ok()?;
+    let elem_size = usize::try_from(element_shape.byte_size).ok()?;
+    let mut bytes = vec![0u8; byte_size];
+    for (ordinal, arg) in elements.iter().enumerate() {
+        if !arg.path.is_empty() || arg.access == StructuralAccess::MutableBorrow {
+            return None;
+        }
+        let nested = constant_places.get(&arg.place)?;
+        if nested.len() != elem_size {
+            return None;
+        }
+        let start = usize::try_from(u32::try_from(ordinal).ok()?.checked_mul(stride)?).ok()?;
+        let end = start.checked_add(elem_size)?;
+        if end > bytes.len() {
+            return None;
+        }
+        bytes[start..end].copy_from_slice(nested);
+    }
+    Some((place, alignment, bytes))
 }
 
 fn encode_scalar_constant(
@@ -477,8 +751,7 @@ fn is_shared_borrow_type(plan: &AbstractOperationPlan, structural_type: Structur
         } | StructuralTypeShape::ByteSequence(
             ByteSequenceCarrier::BorrowedView {
                 access: None | Some(StructuralAccess::SharedBorrow),
-            }
-            | ByteSequenceCarrier::BoundedView {
+            } | ByteSequenceCarrier::BoundedView {
                 access: None | Some(StructuralAccess::SharedBorrow),
                 ..
             },
@@ -782,10 +1055,17 @@ fn scalar_array_is_read_only(
                     }
                 }
                 Operation::EstablishStructuralArray {
-                    result, elements, ..
+                    psi_operation,
+                    result,
+                    elements,
+                    ..
                 } => {
-                    if aliases.contains(&result.place)
-                        || elements.iter().any(|arg| aliases.contains(&arg.place))
+                    if *psi_operation != owner_operation
+                        && (aliases.contains(&result.place)
+                            || elements.iter().any(|arg| {
+                                aliases.contains(&arg.place)
+                                    && arg.access == StructuralAccess::MutableBorrow
+                            }))
                     {
                         return false;
                     }
@@ -809,8 +1089,28 @@ fn scalar_array_is_read_only(
                         return false;
                     }
                 }
-                Operation::EstablishRecord { result, fields, .. }
-                | Operation::EstablishCase { result, fields, .. } => {
+                Operation::EstablishRecord {
+                    psi_operation,
+                    result,
+                    fields,
+                    ..
+                } => {
+                    if *psi_operation != owner_operation
+                        && (aliases.contains(&result.place)
+                            || fields.iter().any(|field| match &field.value {
+                                terminal_psi::RecordFieldValue::Structural(arg) => {
+                                    aliases.contains(&arg.place)
+                                        && arg.access == StructuralAccess::MutableBorrow
+                                }
+                                terminal_psi::RecordFieldValue::Uninitialized
+                                | terminal_psi::RecordFieldValue::Scalar { .. }
+                                | terminal_psi::RecordFieldValue::PendingScalar { .. } => false,
+                            }))
+                    {
+                        return false;
+                    }
+                }
+                Operation::EstablishCase { result, fields, .. } => {
                     if aliases.contains(&result.place)
                         || fields.iter().any(|field| match &field.value {
                             terminal_psi::RecordFieldValue::Structural(arg) => {
@@ -929,7 +1229,10 @@ fn scalar_array_is_read_only(
                 Operation::StoreStructuralField {
                     destination, value, ..
                 } => {
-                    if aliases.contains(&destination.place()) || aliases.contains(&value.place) {
+                    if aliases.contains(&destination.place())
+                        || (aliases.contains(&value.place)
+                            && value.access == StructuralAccess::MutableBorrow)
+                    {
                         return false;
                     }
                 }
@@ -1570,5 +1873,193 @@ mod tests {
         let facts = capture_source_publication(&plan).unwrap();
         verify_source_publication(&plan, &facts).unwrap();
         assert!(facts.functions()[0].byte_literal(operation).is_some());
+    }
+
+    #[test]
+    fn read_only_constant_record_joins_literal_pool_and_mutable_record_stays_off() {
+        let build_record_plan = |mutable_record: bool| {
+            let (mut plan, arr_op) = scalar_array_plan(false);
+            let arr_place = PlaceId::new(1).unwrap();
+            let u32_ty = StructuralTypeId::new(1).unwrap();
+            let array_ty = StructuralTypeId::new(2).unwrap();
+            let record_ty = StructuralTypeId::new(4).unwrap();
+            let rec_ref_ty = StructuralTypeId::new(5).unwrap();
+            let u32_scalar = semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    32,
+                )
+                .unwrap(),
+            );
+            let field_arr = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+            let field_tag = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
+            let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+            let _ = names.intern("u32");
+            let _ = names.intern("[u32; 2]");
+            let _ = names.intern("@[u32; 2]");
+            let rec_ident = names.intern("ConstPair");
+            let rec_ref_ident = names.intern("@ConstPair");
+            let f_arr_ident = names.intern("lanes");
+            let f_tag_ident = names.intern("tag");
+            plan.identities = names.build();
+
+            let mut types = plan.structural_types.to_vec();
+            types.push(terminal_psi::StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: record_ty,
+                identity: rec_ident,
+                owns_linear_claim: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: vec![
+                        terminal_psi::StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            id: field_arr,
+                            identity: f_arr_ident,
+                            relevance: language_core::BindingRelevance::Relevant,
+                            field_type: terminal_psi::StructuralFieldType::Structural(array_ty),
+                            inline_carrier: None,
+                            storage: None,
+                        },
+                        terminal_psi::StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            id: field_tag,
+                            identity: f_tag_ident,
+                            relevance: language_core::BindingRelevance::Relevant,
+                            field_type: terminal_psi::StructuralFieldType::Scalar(u32_scalar),
+                            inline_carrier: None,
+                            storage: None,
+                        },
+                    ],
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+            types.push(terminal_psi::StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: rec_ref_ty,
+                identity: rec_ref_ident,
+                owns_linear_claim: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Reference {
+                    referent: record_ty,
+                    access: if mutable_record {
+                        StructuralAccess::MutableBorrow
+                    } else {
+                        StructuralAccess::SharedBorrow
+                    },
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+            plan.structural_types = types.into();
+            let _ = u32_ty;
+
+            let v_tag = ValueId::new(4).unwrap();
+            let rec_place = PlaceId::new(3).unwrap();
+            let rec_ref_place = PlaceId::new(4).unwrap();
+            let rec_op = OperationId::new(7).unwrap();
+            let ops = &mut plan.functions[0].blocks[0].operations;
+            let ret = ops.pop().unwrap();
+            ops.push(Operation::IntegerConstant {
+                psi_operation: OperationId::new(6).unwrap(),
+                observed: None,
+                result: v_tag,
+                scalar_type: u32_scalar,
+                value: IntegerValue::Unsigned(0x99aa_bbcc),
+            });
+            ops.push(Operation::EstablishRecord {
+                psi_operation: rec_op,
+                result: terminal_psi::StructuralOperationResult {
+                    place: rec_place,
+                    structural_type: record_ty,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                },
+                instantiated: Default::default(),
+                fields: vec![
+                    terminal_psi::RecordFieldInitializer {
+                        field: field_arr,
+                        value: terminal_psi::RecordFieldValue::Structural(
+                            terminal_psi::StructuralArgument::whole(
+                                arr_place,
+                                StructuralAccess::Owned,
+                            ),
+                        ),
+                    },
+                    terminal_psi::RecordFieldInitializer {
+                        field: field_tag,
+                        value: terminal_psi::RecordFieldValue::Scalar {
+                            value: v_tag,
+                            range_obligation: None,
+                        },
+                    },
+                ],
+            });
+            ops.push(Operation::EstablishReference {
+                psi_operation: OperationId::new(8).unwrap(),
+                result: terminal_psi::StructuralOperationResult {
+                    place: rec_ref_place,
+                    structural_type: rec_ref_ty,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                },
+                source: terminal_psi::StructuralArgument::whole(
+                    rec_place,
+                    if mutable_record {
+                        StructuralAccess::MutableBorrow
+                    } else {
+                        StructuralAccess::SharedBorrow
+                    },
+                ),
+                storage: None,
+            });
+            ops.push(ret);
+            (plan, arr_op, rec_op)
+        };
+
+        // Positive: read-only const struct joins .rodata with exact bytes & alignment.
+        let (plan, arr_op, rec_op) = build_record_plan(false);
+        let facts = capture_source_publication(&plan).unwrap();
+        verify_source_publication(&plan, &facts).unwrap();
+        assert!(facts.functions()[0].byte_literal(arr_op).is_some());
+        let rec_lit = facts.functions()[0]
+            .byte_literal(rec_op)
+            .expect("read-only const record must join literal pool");
+        assert_eq!(rec_lit.alignment, 4);
+        assert_eq!(
+            rec_lit.bytes.as_ref(),
+            &[
+                0x44, 0x33, 0x22, 0x11, 0x88, 0x77, 0x66, 0x55, 0xcc, 0xbb, 0xaa, 0x99
+            ]
+        );
+
+        // Negative: mutably borrowed record stays off the literal pool (writable).
+        let (mut_plan, _arr_op, mut_rec_op) = build_record_plan(true);
+        let mut_facts = capture_source_publication(&mut_plan).unwrap();
+        verify_source_publication(&mut_plan, &mut_facts).unwrap();
+        assert!(
+            mut_facts.functions()[0].byte_literal(mut_rec_op).is_none(),
+            "mutably borrowed record must not be placed in read-only literal pool"
+        );
     }
 }

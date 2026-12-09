@@ -1,8 +1,8 @@
 use super::*;
 use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrostered_reach};
 use calling_conventions::ValueLocation;
-use selected_instructions::SelectedMemoryAccessOrigin;
-use semantic_vocabulary::{PlaceId, StructuralPlaceKind};
+use selected_instructions::{SelectedImageAddressReference, SelectedMemoryAccessOrigin};
+use semantic_vocabulary::{OperationId, PlaceId, StructuralPlaceKind};
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
 
 const MAX_HOISTED_PER_LOOP: usize = 16;
@@ -109,6 +109,10 @@ pub(super) enum LicmPtrRoot {
         place: PlaceId,
         access: StructuralAccess,
     },
+    ReadOnlyStatic {
+        operation: OperationId,
+        place: PlaceId,
+    },
     External(VirtualRegisterId),
 }
 
@@ -193,6 +197,17 @@ pub(super) fn build_pointer_origins(
     let mut incoming_addr_vregs: HashSet<VirtualRegisterId> = HashSet::new();
     for block in &function.blocks {
         for inst in &block.instructions {
+            if let SelectedInstructionKind::ImageAddress {
+                reference: SelectedImageAddressReference::ByteLiteral { operation, place },
+            } = inst.kind
+                && !inst.operands.is_empty()
+            {
+                let dst = inst.operands[0].virtual_register;
+                if !multi_def_vregs.contains(&dst) {
+                    origins.insert(dst, (LicmPtrRoot::ReadOnlyStatic { operation, place }, 0));
+                }
+                continue;
+            }
             if let SelectedInstructionKind::FrameAddress { slot, byte_offset } = inst.kind
                 && !inst.operands.is_empty()
             {
@@ -326,7 +341,9 @@ pub(super) fn build_pointer_origins(
             } => {
                 push_unique_place(escaped_owned_params, place);
             }
-            LicmPtrRoot::StructuralParam { .. } | LicmPtrRoot::External(_) => {}
+            LicmPtrRoot::StructuralParam { .. }
+            | LicmPtrRoot::ReadOnlyStatic { .. }
+            | LicmPtrRoot::External(_) => {}
         }
     };
 
@@ -429,7 +446,7 @@ fn analyze_loop_writes(
                     push_unique_place(&mut summary.written_places, place);
                     push_unique_place(&mut summary.written_descriptor_places, place);
                 }
-                LicmPtrRoot::External(_) => {}
+                LicmPtrRoot::ReadOnlyStatic { .. } | LicmPtrRoot::External(_) => {}
             }
         }
     };
@@ -1327,7 +1344,6 @@ pub(super) fn hoist_loop_invariants(
                         RegisterOperandAccess::UseDef => false,
                     });
                 if consumer_meta_ok
-                    && !write_summary.has_unknown_write
                     && !obligation_read_insts.contains(&inst.id)
                     && let Some((byte_offset, load_width)) = packed_vec_load_info(&inst.kind)
                     && inst.operands.len() == 2
@@ -1336,6 +1352,10 @@ pub(super) fn hoist_loop_invariants(
                 {
                     let ptr_vreg = inst.operands[0].virtual_register;
                     let safe_key = match loop_ptr_origins.get(&ptr_vreg).copied() {
+                        Some((root @ LicmPtrRoot::ReadOnlyStatic { .. }, base_off)) => {
+                            base_off.checked_add(byte_offset).map(|t| (root, t))
+                        }
+                        _ if write_summary.has_unknown_write => None,
                         Some((
                             root @ LicmPtrRoot::StructuralParam {
                                 place,
@@ -1591,6 +1611,12 @@ pub(super) fn hoist_loop_invariants(
                         if !is_pure_provenance(&inst.provenance) {
                             left_provs.push(std::mem::take(&mut inst.provenance));
                         }
+                        if let SelectedInstructionKind::ImageAddress {
+                            reference: SelectedImageAddressReference::ByteLiteral { operation, .. },
+                        } = inst.kind
+                        {
+                            inst.provenance.operations.push(operation);
+                        }
                         to_hoist.push(inst);
                         if !is_ephemeral_vec_gpr {
                             hoisted_scalar_count += 1;
@@ -1607,7 +1633,6 @@ pub(super) fn hoist_loop_invariants(
                     }
 
                     if def_and_meta_ok
-                        && !write_summary.has_unknown_write
                         && !obligation_read_insts.contains(&inst.id)
                         && let Some((byte_offset, load_width)) = packed_vec_load_info(&inst.kind)
                         && inst.operands.len() == 2
@@ -1635,6 +1660,10 @@ pub(super) fn hoist_loop_invariants(
                         };
 
                         let safe_load_key = match loop_ptr_origins.get(&ptr_vreg).copied() {
+                            Some((root @ LicmPtrRoot::ReadOnlyStatic { .. }, base_off)) => {
+                                base_off.checked_add(byte_offset).map(|t| (root, t))
+                            }
+                            _ if write_summary.has_unknown_write => None,
                             Some((
                                 root @ LicmPtrRoot::StructuralParam {
                                     place,
@@ -1736,7 +1765,6 @@ pub(super) fn hoist_loop_invariants(
                     }
 
                     if def_and_meta_ok
-                        && !write_summary.has_unknown_write
                         && !obligation_read_insts.contains(&inst.id)
                         && let Some((byte_offset, load_width)) = scalar_load_info(&inst.kind)
                         && inst.operands.len() == 2
@@ -1764,6 +1792,10 @@ pub(super) fn hoist_loop_invariants(
                         };
                         if let Some(effective_ptr) = resolved_ptr {
                             let safe_load_key = match loop_ptr_origins.get(&ptr_vreg).copied() {
+                                Some((root @ LicmPtrRoot::ReadOnlyStatic { .. }, base_off)) => {
+                                    base_off.checked_add(byte_offset).map(|t| (root, t))
+                                }
+                                _ if write_summary.has_unknown_write => None,
                                 Some((
                                     root @ LicmPtrRoot::StructuralParam { place, access },
                                     base_off,

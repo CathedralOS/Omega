@@ -198,6 +198,7 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         binary(MinU32x4),
         binary(MaxU32x4),
         binary(AvgU8x16),
+        binary(AvgU8x8),
         binary(AvgU16x8),
         binary(MulHighU16x8),
         binary(MulAddWordsToI32x4),
