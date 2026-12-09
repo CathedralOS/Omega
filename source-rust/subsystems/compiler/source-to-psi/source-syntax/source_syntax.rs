@@ -1,7 +1,10 @@
 //! Parse one in-memory source and retain its tokens for source editing.
 #![forbid(unsafe_code)]
 
-use source_text::{SourceId, Span};
+pub use source_text::Span;
+pub use tokens;
+
+use source_text::SourceId;
 use syntax_trees::SyntaxTrees;
 use tokens::{TokenScratch, TokenStream};
 

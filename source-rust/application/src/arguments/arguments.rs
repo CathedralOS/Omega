@@ -66,6 +66,10 @@ pub(crate) enum Invocation {
     Compile(CompileArguments),
     Run(RunArguments),
     ParseSource(std::path::PathBuf),
+    FormatSource {
+        paths: Vec<std::path::PathBuf>,
+        check: bool,
+    },
     InspectTerminal(InspectTerminalArguments),
     Package {
         command: PackageCommand,
@@ -776,10 +780,49 @@ mod tests {
             .unwrap();
         assert!(error.contains("not implemented"), "{error}");
         assert!(error.contains("omega source rewrite"), "{error}");
-        let error = parse_slice(&["source", "format", "main.omg"])
+        let error = parse_slice(&["source", "unknown", "main.omg"])
             .err()
             .unwrap();
         assert!(error.contains("unknown source command"), "{error}");
+    }
+
+    #[test]
+    fn source_format_accepts_paths_check_and_double_dash() {
+        match parse_slice(&["source", "format", "main.omg"]).unwrap() {
+            Invocation::FormatSource { paths, check } => {
+                assert_eq!(paths, vec![std::path::PathBuf::from("main.omg")]);
+                assert!(!check);
+            }
+            _ => panic!("expected FormatSource"),
+        }
+        match parse_slice(&["source", "format", "--check", "a.omg", "dir"]).unwrap() {
+            Invocation::FormatSource { paths, check } => {
+                assert_eq!(
+                    paths,
+                    vec![
+                        std::path::PathBuf::from("a.omg"),
+                        std::path::PathBuf::from("dir")
+                    ]
+                );
+                assert!(check);
+            }
+            _ => panic!("expected FormatSource with --check"),
+        }
+        match parse_slice(&["source", "format", "--", "-dash.omg"]).unwrap() {
+            Invocation::FormatSource { paths, check } => {
+                assert_eq!(paths, vec![std::path::PathBuf::from("-dash.omg")]);
+                assert!(!check);
+            }
+            _ => panic!("expected FormatSource after --"),
+        }
+        assert!(matches!(
+            parse_slice(&["source", "format", "--help"]).unwrap(),
+            Invocation::Help(_)
+        ));
+        assert!(parse_slice(&["source", "format"]).is_err());
+        assert!(parse_slice(&["source", "format", "--check"]).is_err());
+        assert!(parse_slice(&["source", "format", "--check", "--check", "a.omg"]).is_err());
+        assert!(parse_slice(&["source", "format", "--bogus", "a.omg"]).is_err());
     }
 
     #[test]
