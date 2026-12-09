@@ -169,6 +169,7 @@ pub const fn packed_primitive_features(
         | P::DivF64x2
         | P::SqrtF32x4
         | P::NegF32x4
+        | P::ShuffleF32x4
         | P::BitSelectF32x4
         | P::SqrtF64x2
         | P::ConvertI32x4ToF32x4

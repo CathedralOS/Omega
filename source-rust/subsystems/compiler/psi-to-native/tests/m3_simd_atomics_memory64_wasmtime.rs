@@ -236,6 +236,7 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
         PackedFloatUnaryOperation::HsumF32x8,
         PackedFloatUnaryOperation::SqrtF32x4,
         PackedFloatUnaryOperation::SqrtF64x2,
+        PackedFloatUnaryOperation::ShuffleF32x4 { control: 0x1b },
     ];
     let float_binaries = [
         PackedFloatBinaryOperation::AddF32x4,

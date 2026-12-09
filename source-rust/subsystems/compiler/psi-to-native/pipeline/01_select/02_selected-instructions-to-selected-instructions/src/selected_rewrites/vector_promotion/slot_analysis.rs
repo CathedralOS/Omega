@@ -258,6 +258,26 @@ pub(super) fn analyze_non_escaping_slots(
         }
     }
 
+    let mut const_vregs: Vec<Option<u64>> = vec![None; function.virtual_registers.len()];
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
+                && let Some(dst) = inst.operands.first().map(|o| o.virtual_register)
+                && !multi_def_vregs.contains(&dst)
+                && let Some(c) = match value {
+                    IntegerValue::Signed(x) => i64::try_from(x).ok().map(|n| n as u64),
+                    IntegerValue::Unsigned(x) => u64::try_from(x).ok(),
+                }
+            {
+                let idx = dst.0 as usize;
+                if idx >= const_vregs.len() {
+                    const_vregs.resize(idx + 1, None);
+                }
+                const_vregs[idx] = Some(c);
+            }
+        }
+    }
+
     // Verify EVERY use of every local pointer across all blocks & terminators.
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -293,6 +313,24 @@ pub(super) fn analyze_non_escaping_slots(
                             && *byte_size > 0
                             && (off as usize) + (*byte_offset as usize) + (*byte_size as usize)
                                 <= size
+                    }
+                    SelectedInstructionKind::LoadEncodedScalar
+                    | SelectedInstructionKind::StoreEncodedScalar
+                        if op_pos == 0 && inst.operands.len() == 6 =>
+                    {
+                        const_vregs
+                            .get(inst.operands[1].virtual_register.0 as usize)
+                            .copied()
+                            .flatten()
+                            .and_then(|codec| {
+                                let width = codec & 0xff;
+                                matches!(width, 1 | 2 | 4 | 8).then_some(
+                                    (off as usize)
+                                        .checked_add(width as usize)
+                                        .is_some_and(|end| end <= size),
+                                )
+                            })
+                            .unwrap_or(false)
                     }
                     _ => {
                         if let Some((_, byte_offset, width)) = pointer_access(&inst.kind) {

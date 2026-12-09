@@ -81,8 +81,10 @@ impl<'t> Program<'t> {
             let index = u8::try_from(*value)
                 .ok()
                 .filter(|&index| {
-                    let max_imm: u16 = if matches!(primitive, PackedIntegerPrimitive::ShuffleU32x4)
-                    {
+                    let max_imm: u16 = if matches!(
+                        primitive,
+                        PackedIntegerPrimitive::ShuffleU32x4 | PackedIntegerPrimitive::ShuffleF32x4
+                    ) {
                         256
                     } else if matches!(
                         primitive,
@@ -559,6 +561,13 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::NegF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
                 semantic_vocabulary::PackedFloatUnaryOperation::NegF32x4,
             ),
+            PackedIntegerPrimitive::ShuffleF32x4 => {
+                crate::body::PackedIntegerOperation::FloatUnary(
+                    semantic_vocabulary::PackedFloatUnaryOperation::ShuffleF32x4 {
+                        control: shift_count("vpshufd_f32x4")?,
+                    },
+                )
+            }
             PackedIntegerPrimitive::SqrtF64x2 => crate::body::PackedIntegerOperation::FloatUnary(
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2,
             ),

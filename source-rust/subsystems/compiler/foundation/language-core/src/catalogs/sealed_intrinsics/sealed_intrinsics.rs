@@ -1616,6 +1616,14 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "hardware/assembly_packed_integer.omg",
+        "vpshufd_f32x4",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ShuffleF32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
         "vbslps",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(

@@ -6318,3 +6318,248 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn packed_4x32_external_stores_coalesce_and_f32x4_shuffle_const_no_spills() {
+    let source = r#"
+use {system}/simd/u32x4.omg as u32x4;
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/f32x4.omg as f32x4;
+use {system}/simd/simd.omg as simd;
+
+public machine store_u32_le(
+    dst: @mutable [u8],
+    offset: u64,
+    src: @[u8],
+    src_off: u64
+)
+requires dst.length >= 16u64 && offset <= dst.length - 16u64
+    && src.length >= 16u64 && src_off <= src.length - 16u64 {
+    let v: |simd|::Lanes<u32, 4> = |u32x4|::from_slice_le(src, src_off);
+    let doubled: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@v, @v);
+    |u32x4|::store_slice_le(dst, offset, @doubled);
+}
+
+public machine store_i32_le(
+    dst: @mutable [u8],
+    offset: u64,
+    src: @[u8],
+    src_off: u64
+)
+requires dst.length >= 16u64 && offset <= dst.length - 16u64
+    && src.length >= 16u64 && src_off <= src.length - 16u64 {
+    let v: |simd|::Lanes<i32, 4> = |i32x4|::from_le_bytes(src, src_off);
+    let doubled: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_add(@v, @v);
+    |i32x4|::store_le_bytes(dst, offset, @doubled);
+}
+
+public machine store_f32_le(
+    dst: @mutable [u8],
+    offset: u64,
+    src: @[u8],
+    src_off: u64
+)
+requires dst.length >= 16u64 && offset <= dst.length - 16u64
+    && src.length >= 16u64 && src_off <= src.length - 16u64 {
+    let v: |simd|::Lanes<f32, 4> = |f32x4|::from_le_bytes(src, src_off);
+    let doubled: |simd|::Lanes<f32, 4> = |f32x4|::add(@v, @v);
+    |f32x4|::store_le_bytes(dst, offset, @doubled);
+}
+
+public machine store_i16_le(
+    dst: @mutable [u8],
+    offset: u64,
+    src: @[u8],
+    src_off: u64
+)
+requires dst.length >= 16u64 && offset <= dst.length - 16u64
+    && src.length >= 16u64 && src_off <= src.length - 16u64 {
+    let v: |simd|::Lanes<i16, 8> = |i16x8|::from_le_bytes(src, src_off);
+    let doubled: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@v, @v);
+    |i16x8|::store_le_bytes(dst, offset, @doubled);
+}
+
+public machine reverse_f32x4_helper(
+    src: @[f32; 4],
+    dst: @mutable [f32; 4]
+) {
+    let v: |simd|::Lanes<f32, 4> = |f32x4|::load(src);
+    let doubled: |simd|::Lanes<f32, 4> = |f32x4|::add(@v, @v);
+    let rev: |simd|::Lanes<f32, 4> = |f32x4|::reverse(@doubled);
+    |f32x4|::store(dst, @rev);
+}
+
+public machine main() crashes? Trap {
+    let src_u32: [u8; 16] = [
+        1u8, 0u8, 0u8, 0u8,
+        2u8, 0u8, 0u8, 0u8,
+        3u8, 0u8, 0u8, 0u8,
+        4u8, 0u8, 0u8, 0u8
+    ];
+    mutable dst: [u8; 16];
+    store_u32_le(@mutable dst[..], 0u64, @src_u32[..], 0u64);
+    let u_ok: bool = dst[0] == 2u8 && dst[4] == 4u8 && dst[8] == 6u8 && dst[12] == 8u8;
+
+    let src_i32: [u8; 16] = [
+        255u8, 255u8, 255u8, 255u8,
+        5u8, 0u8, 0u8, 0u8,
+        10u8, 0u8, 0u8, 0u8,
+        20u8, 0u8, 0u8, 0u8
+    ];
+    store_i32_le(@mutable dst[..], 0u64, @src_i32[..], 0u64);
+    let i_ok: bool = dst[0] == 254u8 && dst[3] == 255u8 && dst[4] == 10u8 && dst[8] == 20u8 && dst[12] == 40u8;
+
+    mutable f_in: [u8; 16];
+    let vf_arr: [f32; 4] = [1.0f32, -2.0f32, 3.0f32, 4.0f32];
+    let vf_init: |simd|::Lanes<f32, 4> = |f32x4|::load(@vf_arr);
+    |f32x4|::store_le_bytes(@mutable f_in[..], 0u64, @vf_init);
+    store_f32_le(@mutable dst[..], 0u64, @f_in[..], 0u64);
+    let f_loaded: |simd|::Lanes<f32, 4> = |f32x4|::from_le_bytes(@dst[..], 0u64);
+    let f_ok: bool = f_loaded.values[0] == 2.0f32
+        && f_loaded.values[1] == -4.0f32
+        && f_loaded.values[2] == 6.0f32
+        && f_loaded.values[3] == 8.0f32;
+
+    let src_i16: [u8; 16] = [
+        1u8, 0u8, 255u8, 255u8, 3u8, 0u8, 4u8, 0u8,
+        5u8, 0u8, 6u8, 0u8, 7u8, 0u8, 8u8, 0u8
+    ];
+    store_i16_le(@mutable dst[..], 0u64, @src_i16[..], 0u64);
+    let i16_ok: bool = dst[0] == 2u8 && dst[2] == 254u8 && dst[3] == 255u8 && dst[14] == 16u8;
+
+    let rev_in: [f32; 4] = [1.0f32, -2.0f32, 3.0f32, 4.0f32];
+    mutable rev_out: [f32; 4];
+    reverse_f32x4_helper(@rev_in, @mutable rev_out);
+    let rev: |simd|::Lanes<f32, 4> = |f32x4|::load(@rev_out);
+    let splat2: |simd|::Lanes<f32, 4> = |f32x4|::splat_lane::<2>(@rev);
+    let rot_l: |simd|::Lanes<f32, 4> = |f32x4|::rotate_elements_left_const::<1>(@rev);
+    let rot_r: |simd|::Lanes<f32, 4> = |f32x4|::rotate_elements_right_const::<1>(@rev);
+    let shuf_ok: bool = rev_out[0] == 8.0f32
+        && rev_out[1] == 6.0f32
+        && rev_out[2] == -4.0f32
+        && rev_out[3] == 2.0f32
+        && splat2.values[0] == -4.0f32
+        && splat2.values[3] == -4.0f32
+        && rot_l.values[0] == 6.0f32
+        && rot_l.values[3] == 8.0f32
+        && rot_r.values[0] == 2.0f32
+        && rot_r.values[1] == 8.0f32;
+
+    transition u_ok && i_ok && f_ok && i16_ok && shuf_ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    let scratch = selected_project_source(source, SELECTIONS[1]);
+    let build = scratch.path().join("build.omg");
+    let base = fs::read_to_string(&build).unwrap();
+    for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
+        let build_source = base
+            .lines()
+            .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&build, build_source).unwrap();
+        let out_dir = format!("out-{target}");
+        let (output, report) = observations::run(
+            &scratch,
+            &[
+                "build",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                &out_dir,
+            ],
+            &["build.omg"],
+        );
+        assert!(output.status.success(), "{target} build failed:\n{report}");
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos_arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 run failed: {run:?}"
+        );
+
+        let disasm = std::process::Command::new("otool")
+            .args(["-tV"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        let mut store16_zero_spill_count = 0usize;
+        let mut saw_reverse = false;
+        for section in text.split("\n_omega_terminal_machine_").skip(1) {
+            let is_store_helper = (section.contains("add.4s")
+                || section.contains("fadd.4s")
+                || section.contains("add.8h"))
+                && !section.contains("rev64.4s")
+                && section.contains("ldr\tx")
+                && section.contains("str\tq");
+            if is_store_helper {
+                assert!(
+                    !section.contains("sub\tsp, sp"),
+                    "expected zero-spill stack frame in store helper:\n{section}"
+                );
+                assert!(
+                    !section.contains("str\tw"),
+                    "expected coalesced 16B store with zero scalar `str w` in store helper:\n{section}"
+                );
+                store16_zero_spill_count += 1;
+            }
+            if section.contains("fadd.4s") && section.contains("rev64.4s") {
+                saw_reverse = true;
+                assert!(
+                    !section.contains("sub\tsp, sp"),
+                    "expected zero-spill stack frame in reverse_f32x4_helper:\n{section}"
+                );
+                assert!(
+                    !section.contains("fmov"),
+                    "expected register-only SIMD reverse with zero scalar fmov:\n{section}"
+                );
+                assert!(
+                    section.contains("ext.16b"),
+                    "expected rev64.4s + ext.16b in reverse_f32x4_helper:\n{section}"
+                );
+            }
+        }
+        assert!(
+            store16_zero_spill_count >= 4,
+            "expected all 4 store helpers (u32x4, i32x4, f32x4, i16x8) to emit 16B `str q` with zero spills, got {store16_zero_spill_count}:\n{text}"
+        );
+        assert!(
+            saw_reverse,
+            "expected reverse_f32x4_helper with rev64.4s in disassembly:\n{text}"
+        );
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let bin = scratch.path().join("out-linux_x86_64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "linux_x86_64 run failed: {run:?}"
+        );
+        let disasm = std::process::Command::new("objdump")
+            .args(["-d", "-M", "intel"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        assert!(
+            text.contains("vpshufd"),
+            "expected register-only vpshufd in linux_x86_64 disassembly:\n{text}"
+        );
+    }
+}

@@ -404,6 +404,10 @@ field!(
             bytes.u8(5)
         }
         semantic_vocabulary::PackedFloatUnaryOperation::NegF32x4 => bytes.u8(6),
+        semantic_vocabulary::PackedFloatUnaryOperation::ShuffleF32x4 { control } => {
+            bytes.u8(7);
+            bytes.u8(*control);
+        }
     }
 );
 field!(

@@ -594,21 +594,7 @@ pub fn emit_packed_integer_unary(
             ]);
         }
         PackedIntegerUnaryOperation::ShuffleU32x4 { control } => {
-            let v = alloc.alloc_local(ValType::V128);
-            let mask: [u8; 16] = std::array::from_fn(|i| {
-                let lane = (control >> (2 * (i / 4))) & 0x03;
-                lane * 4 + (i % 4) as u8
-            });
-            out.extend([
-                Instruction::LocalGet(src_ptr),
-                v128_load(0),
-                Instruction::LocalSet(v),
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(v),
-                Instruction::LocalGet(v),
-                i8x16_shuffle(mask),
-                v128_store(0),
-            ]);
+            emit_shuffle_4x32(alloc, control, src_ptr, dst_ptr, out);
         }
     }
 }
@@ -1147,7 +1133,34 @@ pub fn emit_packed_float_unary(
                 v128_store(0),
             ]);
         }
+        PackedFloatUnaryOperation::ShuffleF32x4 { control } => {
+            emit_shuffle_4x32(alloc, control, src_ptr, dst_ptr, out);
+        }
     }
+}
+
+fn emit_shuffle_4x32(
+    alloc: &mut impl SimdScratchAlloc,
+    control: u8,
+    src_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    let v = alloc.alloc_local(ValType::V128);
+    let mask: [u8; 16] = std::array::from_fn(|i| {
+        let lane = (control >> (2 * (i / 4))) & 0x03;
+        lane * 4 + (i % 4) as u8
+    });
+    out.extend([
+        Instruction::LocalGet(src_ptr),
+        v128_load(0),
+        Instruction::LocalSet(v),
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(v),
+        Instruction::LocalGet(v),
+        i8x16_shuffle(mask),
+        v128_store(0),
+    ]);
 }
 
 /// Emits Wasm `0xFD` instructions for `PackedFloatBinaryOperation`.

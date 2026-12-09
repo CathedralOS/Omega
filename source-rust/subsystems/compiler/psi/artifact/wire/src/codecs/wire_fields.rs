@@ -691,6 +691,10 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
             ConvertI32x4ToF32x4 => writer.u8(4),
             ConvertF32x4ToI32x4Saturating => writer.u8(5),
             NegF32x4 => writer.u8(6),
+            ShuffleF32x4 { control } => {
+                writer.u8(7);
+                writer.u8(*control);
+            }
         }
         Ok(())
     }
@@ -706,6 +710,9 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
             4 => ConvertI32x4ToF32x4,
             5 => ConvertF32x4ToI32x4Saturating,
             6 => NegF32x4,
+            7 => ShuffleF32x4 {
+                control: reader.u8()?,
+            },
             tag => return Err(CodecError::InvalidTag("PackedFloatUnaryOperation", tag)),
         })
     }
