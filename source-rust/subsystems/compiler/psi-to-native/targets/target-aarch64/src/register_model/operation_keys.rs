@@ -446,6 +446,18 @@ pub const AARCH64_LOAD_FLOAT64_FRAME: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1251);
 pub const AARCH64_STORE_FLOAT64_FRAME: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1252);
+pub const AARCH64_PACKED_LOAD_128_FRAME_PAIR: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1257);
+pub const AARCH64_PACKED_STORE_128_FRAME_PAIR: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1258);
+pub const AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1259);
+pub const AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_NEON: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1260);
+pub const AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1261);
+pub const AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG_NEON: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1262);
 pub const AARCH64_PACKED_MIN_F32X4: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1223);
 pub const AARCH64_PACKED_MAX_F32X4: RegisterConstraintKey =
@@ -737,7 +749,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 413] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 419] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -1151,6 +1163,12 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 413] = 
     AARCH64_STORE64_PAIR,
     AARCH64_PACKED_LOAD128_PAIR,
     AARCH64_PACKED_STORE128_PAIR,
+    AARCH64_PACKED_LOAD_128_FRAME_PAIR,
+    AARCH64_PACKED_STORE_128_FRAME_PAIR,
+    AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4,
+    AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_NEON,
+    AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG,
+    AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG_NEON,
 ];
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =

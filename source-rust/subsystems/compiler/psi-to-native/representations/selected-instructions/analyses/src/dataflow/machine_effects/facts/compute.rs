@@ -648,6 +648,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedStore128Frame { .. } => {
             MachineSemanticKind::PackedStore128Frame
         }
+        SelectedInstructionKind::PackedLoad128FramePair { .. } => {
+            MachineSemanticKind::PackedLoad128FramePair
+        }
+        SelectedInstructionKind::PackedStore128FramePair { .. } => {
+            MachineSemanticKind::PackedStore128FramePair
+        }
         SelectedInstructionKind::LoadFloat64Frame { .. } => MachineSemanticKind::LoadFloat64Frame,
         SelectedInstructionKind::StoreFloat64Frame { .. } => MachineSemanticKind::StoreFloat64Frame,
         SelectedInstructionKind::PackedAddI16x8 => MachineSemanticKind::PackedAddI16x8,
@@ -876,6 +882,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedLoad128 { .. } => MachineSemanticKind::PackedLoad128,
         SelectedInstructionKind::PackedStore128 { .. } => MachineSemanticKind::PackedStore128,
+        SelectedInstructionKind::PackedUdotAddU8x16ToU32x4 => {
+            MachineSemanticKind::PackedUdotAddU8x16ToU32x4
+        }
+        SelectedInstructionKind::PackedSdotAddI8x16ToI32x4 => {
+            MachineSemanticKind::PackedSdotAddI8x16ToI32x4
+        }
         SelectedInstructionKind::PackedLoad64ZeroExtend { .. } => {
             MachineSemanticKind::PackedLoad64ZeroExtend
         }
@@ -1226,6 +1238,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg => {
             MachineSemanticKind::PackedWidenMulAddU8x8ToU16x8Reg
+        }
+        SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg => {
+            MachineSemanticKind::PackedUdotAddU8x16ToU32x4Reg
+        }
+        SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg => {
+            MachineSemanticKind::PackedSdotAddI8x16ToI32x4Reg
         }
         SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg {
             ..

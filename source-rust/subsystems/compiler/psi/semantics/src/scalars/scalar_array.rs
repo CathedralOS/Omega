@@ -186,6 +186,18 @@ pub fn packed_integer_ternary_array_type<'types>(
         (WidenMulAddU8x8ToU16x8, PackedArrayRole::ThirdInput | PackedArrayRole::Result) => {
             (IntegerSign::Unsigned, 16, 8)
         }
+        (UdotAddU8x16ToU32x4, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
+            (IntegerSign::Unsigned, 8, 16)
+        }
+        (UdotAddU8x16ToU32x4, PackedArrayRole::ThirdInput | PackedArrayRole::Result) => {
+            (IntegerSign::Unsigned, 32, 4)
+        }
+        (SdotAddI8x16ToI32x4, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
+            (IntegerSign::Signed, 8, 16)
+        }
+        (SdotAddI8x16ToI32x4, PackedArrayRole::ThirdInput | PackedArrayRole::Result) => {
+            (IntegerSign::Signed, 32, 4)
+        }
     };
     packed_array_lane_type(types, root, sign, bits, lanes)
 }

@@ -321,6 +321,18 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             store32_frame: Some(crate::AARCH64_STORE32_FRAME),
             packed_load_128_frame: Some(crate::AARCH64_PACKED_LOAD_128_FRAME),
             packed_store_128_frame: Some(crate::AARCH64_PACKED_STORE_128_FRAME),
+            packed_load_128_frame_pair: Some(crate::AARCH64_PACKED_LOAD_128_FRAME_PAIR),
+            packed_store_128_frame_pair: Some(crate::AARCH64_PACKED_STORE_128_FRAME_PAIR),
+            packed_dot_add_u8x16_to_u32x4: Some(if target == NativeTarget::macos_arm64() {
+                crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4
+            } else {
+                crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_NEON
+            }),
+            packed_dot_add_u8x16_to_u32x4_reg: Some(if target == NativeTarget::macos_arm64() {
+                crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG
+            } else {
+                crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG_NEON
+            }),
             load_float64_frame: Some(crate::AARCH64_LOAD_FLOAT64_FRAME),
             store_float64_frame: Some(crate::AARCH64_STORE_FLOAT64_FRAME),
             packed_load32_indexed: Some(crate::AARCH64_PACKED_LOAD32_INDEXED),

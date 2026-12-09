@@ -137,6 +137,10 @@ fn keys() -> SelectedConstraintKeys {
             store32_frame: Some(instruction(1226)),
             packed_load_128_frame: Some(instruction(1227)),
             packed_store_128_frame: Some(instruction(1228)),
+            packed_load_128_frame_pair: Some(instruction(1263)),
+            packed_store_128_frame_pair: Some(instruction(1264)),
+            packed_dot_add_u8x16_to_u32x4: Some(instruction(1265)),
+            packed_dot_add_u8x16_to_u32x4_reg: Some(instruction(1266)),
             load_float64_frame: Some(instruction(1259)),
             store_float64_frame: Some(instruction(1260)),
             packed_load32_indexed: Some(instruction(1235)),
@@ -1092,7 +1096,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 533] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 539] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1315,6 +1319,12 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 533] = [
         MachineAlternativeFamily::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg,
         632,
     ),
+    (MachineAlternativeFamily::PackedLoad128FramePair, 662),
+    (MachineAlternativeFamily::PackedStore128FramePair, 663),
+    (MachineAlternativeFamily::PackedUdotAddU8x16ToU32x4, 664),
+    (MachineAlternativeFamily::PackedUdotAddU8x16ToU32x4Reg, 665),
+    (MachineAlternativeFamily::PackedSdotAddI8x16ToI32x4, 666),
+    (MachineAlternativeFamily::PackedSdotAddI8x16ToI32x4Reg, 667),
     (
         MachineAlternativeFamily::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
         372,

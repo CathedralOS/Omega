@@ -1011,7 +1011,9 @@ fn validate_non_return_effects(
             SelectedInstructionKind::PackedFmaF32x4
             | SelectedInstructionKind::PackedFmaF64x2
             | SelectedInstructionKind::PackedBitSelectF32x4
-            | SelectedInstructionKind::PackedTableLookup2U8x16,
+            | SelectedInstructionKind::PackedTableLookup2U8x16
+            | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4
+            | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4,
             MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
                 a_pointer_operand: 0,
                 b_pointer_operand: 1,
@@ -1766,6 +1768,18 @@ fn validate_non_return_effects(
                 }
         }
         (
+            SelectedInstructionKind::PackedLoad128FramePair { slot, byte_offset },
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 32, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 32,
+                }
+        }
+        (
             SelectedInstructionKind::LoadFloat64Frame { slot, byte_offset },
             MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 8, .. },
             Some(address),
@@ -1823,6 +1837,18 @@ fn validate_non_return_effects(
                     slot,
                     byte_offset,
                     byte_size: 16,
+                }
+        }
+        (
+            SelectedInstructionKind::PackedStore128FramePair { slot, byte_offset },
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 32, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 32,
                 }
         }
         (

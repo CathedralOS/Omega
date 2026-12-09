@@ -1908,6 +1908,8 @@ public machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminat
     let m149: [u8; 11] = "vumull_u8x8";
     let m150: [u8; 11] = "vumlal_u8x8";
     let m151: [u8; 14] = "vuqrshrn_u16x8";
+    let m152: [u8; 9]  = "vudot_add";
+    let m153: [u8; 9]  = "vsdot_add";
     transition {
         span_eq(src, s, l, @m36[..]) -> |fir|::SIMD_PK_VCLMUL_STEP,
         span_eq(src, s, l, @m37[..]) -> |fir|::SIMD_PK_VADDPS,
@@ -2020,6 +2022,8 @@ public machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminat
         span_eq(src, s, l, @m149[..]) -> |fir|::SIMD_PK_VUMULL_U8X8,
         span_eq(src, s, l, @m150[..]) -> |fir|::SIMD_PK_VUMLAL_U8X8,
         span_eq(src, s, l, @m151[..]) -> |fir|::SIMD_PK_VUQRSHRN_U16X8,
+        span_eq(src, s, l, @m152[..]) -> |fir|::SIMD_PK_VUDOT_ADD,
+        span_eq(src, s, l, @m153[..]) -> |fir|::SIMD_PK_VSDOT_ADD,
         _ -> 0
     }
     }

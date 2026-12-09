@@ -2014,6 +2014,46 @@ fn packed_i16x8_mul_add_sub_and_widen_add_encode_and_validate() {
             Family::PackedWidenAddHighU8x16ToI16x8,
             &["r12", "r13", "rdi"],
         ),
+        (
+            Kind::PackedUdotAddU8x16ToU32x4Reg,
+            Family::PackedUdotAddU8x16ToU32x4Reg,
+            &["xmm6", "xmm7", "xmm8", "xmm9"],
+        ),
+        (
+            Kind::PackedUdotAddU8x16ToU32x4Reg,
+            Family::PackedUdotAddU8x16ToU32x4Reg,
+            &["xmm6", "xmm7", "xmm8", "xmm8"],
+        ),
+        (
+            Kind::PackedUdotAddU8x16ToU32x4Reg,
+            Family::PackedUdotAddU8x16ToU32x4Reg,
+            &["xmm6", "xmm6", "xmm7", "xmm6"],
+        ),
+        (
+            Kind::PackedSdotAddI8x16ToI32x4Reg,
+            Family::PackedSdotAddI8x16ToI32x4Reg,
+            &["xmm6", "xmm7", "xmm8", "xmm9"],
+        ),
+        (
+            Kind::PackedSdotAddI8x16ToI32x4Reg,
+            Family::PackedSdotAddI8x16ToI32x4Reg,
+            &["xmm6", "xmm7", "xmm8", "xmm8"],
+        ),
+        (
+            Kind::PackedSdotAddI8x16ToI32x4Reg,
+            Family::PackedSdotAddI8x16ToI32x4Reg,
+            &["xmm6", "xmm6", "xmm6", "xmm6"],
+        ),
+        (
+            Kind::PackedUdotAddU8x16ToU32x4,
+            Family::PackedUdotAddU8x16ToU32x4,
+            &["r12", "r13", "r14", "rdi"],
+        ),
+        (
+            Kind::PackedSdotAddI8x16ToI32x4,
+            Family::PackedSdotAddI8x16ToI32x4,
+            &["r12", "r13", "r14", "rdi"],
+        ),
     ];
 
     for &(kind, family, reg_names) in cases {

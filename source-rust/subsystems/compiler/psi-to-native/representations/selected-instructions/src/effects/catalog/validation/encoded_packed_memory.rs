@@ -181,6 +181,8 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
                 | MachineSemanticKind::PackedFmaF64x2
                 | MachineSemanticKind::PackedBitSelectF32x4
                 | MachineSemanticKind::PackedTableLookup2U8x16
+                | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
+                | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
         ) && declaration.memory == crate::MachineMemoryEffect::PackedTernary16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
@@ -478,7 +480,10 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && encoded.external_operand_reads == [0]
             && {
-                let outs = if byte_count == 48 { 3usize } else { 4usize };
+                let outs = match declaration.semantic {
+                    MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs => 3usize,
+                    _ => 4usize,
+                };
                 encoded.external_operand_writes.len() == outs
                     && encoded
                         .external_operand_writes
@@ -564,7 +569,10 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && {
-                let total = if byte_count == 48 { 4usize } else { 5usize };
+                let total = match declaration.semantic {
+                    MachineSemanticKind::PackedInterleave3U8x16RegsToMem => 4usize,
+                    _ => 5usize,
+                };
                 encoded.external_operand_reads.len() == total
                     && encoded
                         .external_operand_reads

@@ -378,6 +378,8 @@ machine emit_pk_core(plan: @|ra|::RegAllocPlan, pc: u64, pk: u64, aux: u64, vd: 
         151 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(773898240u32, vd, vn, vm)),  // vumull_u8x8: umull.8h (0x2e20c000)
         152 -> emit_pk_fma(plan, pc, aux, 773881856u32, vd, vn, vm, out),             // vumlal_u8x8: umlal.8h (0x2e208000)
         153 -> emit_pk_uqrshrn_low8(aux, vd, vn, out),                                // vuqrshrn_u16x8: uqxtn.8b / uqrshrn.8b
+        154 -> emit_pk_fma(plan, pc, aux, 1853920256u32, vd, vn, vm, out),            // vudot_add: udot.4s (0x6e809400)
+        155 -> emit_pk_fma(plan, pc, aux, 1317049344u32, vd, vn, vm, out),            // vsdot_add: sdot.4s (0x4e809400)
         _ -> false
     }
 }

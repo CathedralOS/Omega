@@ -7334,3 +7334,312 @@ public machine main() {
         "out-of-range i16x16::shift_right_arithmetic::<16> must be refused at compile time:\n{report}"
     );
 }
+
+#[test]
+fn packed_udot_sdot_and_aarch64_ldpq_stpq_zero_bytes_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/i8x16.omg as i8x16;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u32x4.omg as u32x4;
+use {system}/simd/u8x16.omg as u8x16;
+
+machine udot_acc_loop(
+    a: @[u8], b: @[u8], off: u64, rem: u64, acc: |simd|::Lanes<u32, 4>, lim: u64
+) -> |simd|::Lanes<u32, 4>
+requires a.length >= 32u64 && a.length == b.length && lim == a.length - 32u64
+terminates by rem {
+    transition rem > 0u64 && off <= lim {
+        true -> {
+            let a0: @[u8; 16] = @a[off..(off + 16u64)] as @[u8; 16];
+            let a1: @[u8; 16] = @a[(off + 16u64)..(off + 32u64)] as @[u8; 16];
+            let b0: @[u8; 16] = @b[off..(off + 16u64)] as @[u8; 16];
+            let b1: @[u8; 16] = @b[(off + 16u64)..(off + 32u64)] as @[u8; 16];
+            let acc1: |simd|::Lanes<u32, 4> = |u32x4|::dot_add_u8x16(@acc, a0, b0);
+            let acc2: |simd|::Lanes<u32, 4> = |u32x4|::dot_add_u8x16(@acc1, a1, b1);
+            udot_acc_loop(a, b, off + 32u64, rem - 1u64, acc2, lim)
+        },
+        false -> acc
+    }
+}
+
+machine sdot_acc_loop(
+    a: @[[i8; 16]], b: @[[i8; 16]], idx: u64, rem: u64, acc: |simd|::Lanes<i32, 4>, lim: u64
+) -> |simd|::Lanes<i32, 4>
+requires a.length >= 2u64 && a.length == b.length && lim == a.length - 2u64
+terminates by rem {
+    transition rem > 0u64 && idx <= lim {
+        true -> {
+            let acc1: |simd|::Lanes<i32, 4> = |i32x4|::dot_add_i8x16(@acc, @a[idx], @b[idx]);
+            let acc2: |simd|::Lanes<i32, 4> = |i32x4|::dot_add_i8x16(@acc1, @a[idx + 1u64], @b[idx + 1u64]);
+            sdot_acc_loop(a, b, idx + 2u64, rem - 1u64, acc2, lim)
+        },
+        false -> acc
+    }
+}
+
+machine copy_add_32b(
+    a: @[u8], b: @[u8], dst: @mutable [u8], off: u64, rem: u64, lim: u64
+)
+requires a.length >= 32u64 && a.length == b.length && a.length == dst.length && lim == a.length - 32u64
+terminates by rem {
+    transition rem > 0u64 && off <= lim {
+        true -> {
+            let ra0: @[u8; 16] = @a[off..(off + 16u64)] as @[u8; 16];
+            let ra1: @[u8; 16] = @a[(off + 16u64)..(off + 32u64)] as @[u8; 16];
+            let rb0: @[u8; 16] = @b[off..(off + 16u64)] as @[u8; 16];
+            let rb1: @[u8; 16] = @b[(off + 16u64)..(off + 32u64)] as @[u8; 16];
+            let a0: |simd|::Lanes<u8, 16> = |u8x16|::load(ra0);
+            let a1: |simd|::Lanes<u8, 16> = |u8x16|::load(ra1);
+            let b0: |simd|::Lanes<u8, 16> = |u8x16|::load(rb0);
+            let b1: |simd|::Lanes<u8, 16> = |u8x16|::load(rb1);
+            let s0: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@a0, @b0);
+            let s1: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@a1, @b1);
+            let d0: @mutable [u8; 16] = @mutable dst[off..(off + 16u64)] as @mutable [u8; 16];
+            $d0 = s0.values;
+            let d1: @mutable [u8; 16] = @mutable dst[(off + 16u64)..(off + 32u64)] as @mutable [u8; 16];
+            $d1 = s1.values;
+            copy_add_32b(a, b, dst, off + 32u64, rem - 1u64, lim)
+        },
+        false -> {}
+    }
+}
+
+machine or_bytes(buf: @[u8], idx: u64, acc: u64) -> u64
+requires idx <= buf.length
+terminates by buf.length - idx {
+    transition idx < buf.length {
+        true -> or_bytes(buf, idx + 1u64, acc | (buf[idx] as u64)),
+        false -> acc
+    }
+}
+
+machine check_bulk_zero() -> bool {
+    mutable small64: [u8; 64];
+    mutable big1083: [u8; 1083];
+    let z0: bool = or_bytes(@small64[..], 0u64, 0u64) == 0u64 && or_bytes(@big1083[..], 0u64, 0u64) == 0u64;
+    small64[0] = 3u8;
+    small64[63] = 5u8;
+    big1083[0] = 7u8;
+    big1083[1082] = 11u8;
+    z0 && small64[0] == 3u8 && small64[63] == 5u8 && big1083[0] == 7u8 && big1083[1082] == 11u8
+}
+
+public machine main() crashes? Trap {
+    let ua: [u8; 64] = [
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8,
+        255u8, 255u8, 255u8, 255u8, 10u8, 20u8, 30u8, 40u8, 100u8, 101u8, 102u8, 103u8, 0u8, 1u8, 2u8, 3u8,
+        2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8,
+        50u8, 60u8, 70u8, 80u8, 1u8, 0u8, 255u8, 128u8, 12u8, 13u8, 14u8, 15u8, 9u8, 8u8, 7u8, 6u8
+    ];
+    let ub: [u8; 64] = [
+        4u8, 3u8, 2u8, 1u8, 8u8, 7u8, 6u8, 5u8, 12u8, 11u8, 10u8, 9u8, 16u8, 15u8, 14u8, 13u8,
+        255u8, 255u8, 255u8, 255u8, 4u8, 3u8, 2u8, 1u8, 1u8, 2u8, 3u8, 4u8, 200u8, 201u8, 202u8, 203u8,
+        1u8, 1u8, 1u8, 1u8, 2u8, 2u8, 2u8, 2u8, 3u8, 3u8, 3u8, 3u8, 4u8, 4u8, 4u8, 4u8,
+        2u8, 3u8, 4u8, 5u8, 10u8, 20u8, 2u8, 3u8, 5u8, 4u8, 3u8, 2u8, 6u8, 7u8, 8u8, 9u8
+    ];
+    let u_init: |simd|::Lanes<u32, 4> = |u32x4|::load(@[4294967040u32, 100u32, 200u32, 300u32]);
+    let u_res: |simd|::Lanes<u32, 4> = udot_acc_loop(@ua[..], @ub[..], 0u64, 2u64, u_init, 32u64);
+
+    // Expected udot lanes:
+    // lane 0: 0xffff_ff00 + (4+6+6+4=20) + (255*255*4=260100) + (2+3+4+5=14) + (100+180+280+400=960)
+    //       = 0xffff_ff00 + 261094 = 260838 (wraps mod 2^32)
+    // lane 1: 100 + (40+42+42+40=164) + (40+60+60+40=200) + (12+14+16+18=60) + (10+0+510+384=904) = 1428
+    // lane 2: 200 + (108+110+110+108=436) + (100+202+306+412=1020) + (30+33+36+39=138) + (60+52+42+30=184) = 1978
+    // lane 3: 300 + (208+210+210+208=836) + (0+201+404+609=1214) + (56+60+64+68=248) + (54+56+56+54=220) = 2818
+    let u_lanes_a: |simd|::Lanes<u8, 16> = |u8x16|::splat(255u8);
+    let u_lanes_b: |simd|::Lanes<u8, 16> = |u8x16|::splat(255u8);
+    let u_lanes_acc: |simd|::Lanes<u32, 4> = |u32x4|::splat(10u32);
+    let u_lanes_out: |simd|::Lanes<u32, 4> = |u32x4|::dot_add_u8x16_lanes(@u_lanes_acc, @u_lanes_a, @u_lanes_b);
+
+    let sa: [[i8; 16]; 4] = [
+        [-128i8, -128i8, -128i8, -128i8, -128i8, 127i8, -1i8, 1i8, 10i8, -20i8, 30i8, -40i8, 127i8, 127i8, 127i8, 127i8],
+        [1i8, -2i8, 3i8, -4i8, 5i8, -6i8, 7i8, -8i8, -128i8, -128i8, 127i8, 127i8, -1i8, -1i8, -1i8, -1i8],
+        [10i8, 20i8, 30i8, 40i8, -10i8, -20i8, -30i8, -40i8, 0i8, 1i8, -1i8, 2i8, -128i8, 0i8, 127i8, 1i8],
+        [2i8, -3i8, 4i8, -5i8, 6i8, -7i8, 8i8, -9i8, 10i8, 11i8, 12i8, 13i8, -10i8, 10i8, -10i8, 10i8]
+    ];
+    let sb: [[i8; 16]; 4] = [
+        [-128i8, -128i8, -128i8, -128i8, 127i8, -128i8, 127i8, -128i8, -1i8, 2i8, -3i8, 4i8, 127i8, 127i8, 127i8, 127i8],
+        [-4i8, 3i8, -2i8, 1i8, -8i8, 7i8, -6i8, 5i8, 127i8, -128i8, -128i8, 127i8, 1i8, 2i8, 3i8, 4i8],
+        [1i8, 1i8, 1i8, 1i8, 2i8, 2i8, 2i8, 2i8, 5i8, 6i8, 7i8, 8i8, -1i8, 99i8, 1i8, -1i8],
+        [-5i8, 4i8, -3i8, 2i8, -9i8, 8i8, -7i8, 6i8, 1i8, -1i8, 1i8, -1i8, 3i8, 3i8, -3i8, -3i8]
+    ];
+    let s_init: |simd|::Lanes<i32, 4> = |i32x4|::load(@[2147483640i32, 0i32, 500i32, -500i32]);
+    let s_res: |simd|::Lanes<i32, 4> = sdot_acc_loop(@sa[..], @sb[..], 0u64, 2u64, s_init, 2u64);
+
+    // Expected sdot lanes:
+    // lane 0: 2147483640 + 65536 + (-4-6-6-4=-20) + (10+20+30+40=100) + (-10-12-12-10=-44)
+    //       = 2147483640 + 65572 -> wraps mod 2^32 to -2147418084i32
+    // lane 1: 0 + (-16256-16256-127-128=-32767) + (-40-42-42-40=-164) + (-20-40-60-80=-200) + (-54-56-56-54=-220) = -33351
+    // lane 2: 500 + (-10-40-90-160=-300) + (-16256+16384-16256+16129=1) + (0+6-7+16=15) + (10-11+12-13=-2) = 214
+    // lane 3: -500 + (16129*4=64516) + (-1-2-3-4=-10) + (128+0+127-1=254) + (-30+30+30-30=0) = 64260
+    let s_lanes_a: |simd|::Lanes<i8, 16> = |i8x16|::splat(-128i8);
+    let s_lanes_b: |simd|::Lanes<i8, 16> = |i8x16|::splat(-128i8);
+    let s_lanes_acc: |simd|::Lanes<i32, 4> = |i32x4|::splat(-100i32);
+    let s_lanes_out: |simd|::Lanes<i32, 4> = |i32x4|::dot_add_i8x16_lanes(@s_lanes_acc, @s_lanes_a, @s_lanes_b);
+
+    mutable copy_dst: [u8; 64];
+    copy_add_32b(@ua[..], @ub[..], @mutable copy_dst[..], 0u64, 2u64, 32u64);
+
+    let ok: bool =
+        u_res.values[0] == 260838u32
+        && u_res.values[1] == 1428u32
+        && u_res.values[2] == 1978u32
+        && u_res.values[3] == 2818u32
+        && u_lanes_out.values[0] == 260110u32
+        && u_lanes_out.values[3] == 260110u32
+        && s_res.values[0] == -2147418084i32
+        && s_res.values[1] == -33351i32
+        && s_res.values[2] == 214i32
+        && s_res.values[3] == 64260i32
+        && s_lanes_out.values[0] == 65436i32
+        && s_lanes_out.values[3] == 65436i32
+        && copy_dst[0] == 5u8
+        && copy_dst[16] == 254u8
+        && copy_dst[31] == 206u8
+        && copy_dst[63] == 15u8
+        && check_bulk_zero();
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    let scratch = selected_project_source(
+        source,
+        &[
+            "SelectedAcyclicCallInlining",
+            "SelectedPackedVectorPromotion",
+        ],
+    );
+    let build = scratch.path().join("build.omg");
+    let base = fs::read_to_string(&build).unwrap();
+    for target in [
+        "linux_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "macos_x86_64",
+        "windows_x86_64",
+        "windows_arm64",
+    ] {
+        let build_source = base
+            .lines()
+            .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&build, build_source).unwrap();
+        let out_dir = scratch.path().join(format!("out-{target}"));
+        let (output, report) = observations::run(
+            &scratch,
+            &[
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir.to_str().unwrap(),
+            ],
+            &["build.omg"],
+        );
+        assert!(output.status.success(), "{target} build failed: {report}");
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos_arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 run failed: {run:?}"
+        );
+        let disasm = std::process::Command::new("otool")
+            .args(["-tV"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        let mut saw_udot_loop = false;
+        let mut saw_sdot_loop = false;
+        let mut saw_copy_add_pair = false;
+        let mut saw_stp_zero_bytes = false;
+        for section in text.split("\n_omega_terminal_machine_").skip(1) {
+            if section.contains("udot.4s") && section.contains("ldp\tq") {
+                saw_udot_loop = true;
+                assert_eq!(
+                    section.matches("udot.4s").count(),
+                    2,
+                    "expected 2 udot.4s in udot_acc_loop:\n{section}"
+                );
+                assert_eq!(
+                    section.matches("ldp\tq").count(),
+                    2,
+                    "expected 2 paired ldp q in udot_acc_loop:\n{section}"
+                );
+                let loop_start = section.find("ldp\tq").unwrap();
+                let loop_end = section[loop_start..].find("\tb\t").unwrap() + loop_start;
+                assert!(
+                    !section[loop_start..loop_end].contains("mov.16b"),
+                    "expected zero mov.16b inside udot_acc_loop body:\n{section}"
+                );
+                assert!(
+                    !section.contains("str\td8") && !section.contains("str\tq"),
+                    "expected zero vector spills in udot_acc_loop:\n{section}"
+                );
+            }
+            if section.contains("sdot.4s") && section.matches("sdot.4s").count() == 2 {
+                saw_sdot_loop = true;
+                assert!(
+                    !section.contains("mov.16b"),
+                    "expected zero mov.16b in sdot_acc_loop:\n{section}"
+                );
+                assert!(
+                    !section.contains("str\td8") && !section.contains("str\tq"),
+                    "expected zero vector spills in sdot_acc_loop:\n{section}"
+                );
+            }
+            if section.contains("add.16b")
+                && section.contains("ldp\tq")
+                && section.contains("stp\tq")
+            {
+                saw_copy_add_pair = true;
+                assert_eq!(
+                    section.matches("ldp\tq").count(),
+                    2,
+                    "expected 2 paired ldp q in copy_add_32b:\n{section}"
+                );
+                assert_eq!(
+                    section.matches("stp\tq").count(),
+                    1,
+                    "expected 1 paired stp q in copy_add_32b:\n{section}"
+                );
+            }
+            if section.contains("stp\txzr, xzr")
+                && section.contains("stp\tq0, q0, [sp]")
+                && section.contains("stp\tq0, q0, [sp, #0x20]")
+            {
+                saw_stp_zero_bytes = true;
+            }
+        }
+        assert!(
+            saw_udot_loop,
+            "expected udot_acc_loop with 2x udot.4s + 2x ldp q + 0 loop mov.16b in macos_arm64 disassembly:\n{text}"
+        );
+        assert!(
+            saw_sdot_loop,
+            "expected sdot_acc_loop with 2x sdot.4s + 0 mov.16b in macos_arm64 disassembly:\n{text}"
+        );
+        assert!(
+            saw_copy_add_pair,
+            "expected copy_add_32b with 2x ldp q + 2x add.16b + stp q in macos_arm64 disassembly:\n{text}"
+        );
+        assert!(
+            saw_stp_zero_bytes,
+            "expected check_bulk_zero with stp q0, q0, [sp], stp q0, q0, [sp, #0x20], and vector-free stp xzr, xzr in macos_arm64 disassembly:\n{text}"
+        );
+    }
+}

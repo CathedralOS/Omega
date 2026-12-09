@@ -167,6 +167,8 @@ pub enum PackedIntegerTernaryOperation {
     MulAddI16x8,
     MulSubI16x8,
     WidenMulAddU8x8ToU16x8,
+    UdotAddU8x16ToU32x4,
+    SdotAddI8x16ToI32x4,
 }
 
 /// Unary packed IEEE-754 binary32 and binary64 operations.

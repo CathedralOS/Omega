@@ -1,7 +1,7 @@
 pub(crate) use super::cleanup_passes::fold_constant_branches;
 pub(super) use super::cleanup_passes::{
     eliminate_redundant_sign_extends, forward_split_store32_to_load64, fuse_compare_zero_branches,
-    fuse_neon_reg_ops, split_x86_tbl_u8x16,
+    fuse_neon_reg_ops, pair_aarch64_packed_128_frame_transfers, split_x86_tbl_u8x16,
 };
 pub(super) use super::scalar_immediates::fold_scalar_immediates;
 use super::*;
@@ -1898,14 +1898,14 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
+                    && inst.provenance.obligations.is_empty()
                     && ((matches!(inst.kind, SelectedInstructionKind::CopyI64)
-                        && is_pure_scalar_provenance(&inst.provenance))
+                        && !matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. }))
                         || (matches!(
                             inst.kind,
                             SelectedInstructionKind::PackedCopy128Reg
                                 | SelectedInstructionKind::PackedCopy256Reg
-                        ) && inst.provenance.edges.is_empty()
-                            && inst.provenance.obligations.is_empty()))
+                        ) && inst.provenance.edges.is_empty()))
                     && !inst
                         .provenance
                         .operations
@@ -2525,15 +2525,45 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         merge_provenance_into(tp, p);
                     }
                 }
-                if !to_host.is_empty()
-                    && let Some(host) = block
+                if !to_host.is_empty() {
+                    let is_removable_local_store = |inst: &SelectedInstruction| -> bool {
+                        let frame_slot = match inst.kind.writes_frame_slot() {
+                            Some(FrameStorageSlotId::Local(local)) => Some(local),
+                            Some(
+                                FrameStorageSlotId::Incoming { .. }
+                                | FrameStorageSlotId::Outgoing(_)
+                                | FrameStorageSlotId::ActivationBase,
+                            )
+                            | None => pointer_access(&inst.kind)
+                                .filter(|&(writes, ..)| writes)
+                                .and_then(|_| inst.operands.first())
+                                .and_then(|op| frame_slot_ptr.get(&op.virtual_register))
+                                .and_then(|&(slot, _)| match slot {
+                                    FrameStorageSlotId::Local(local) => Some(local),
+                                    FrameStorageSlotId::Incoming { .. }
+                                    | FrameStorageSlotId::Outgoing(_)
+                                    | FrameStorageSlotId::ActivationBase => None,
+                                }),
+                        };
+                        frame_slot.is_some_and(|slot| non_escaping_slots.contains(&slot))
+                    };
+                    let host_idx = block
                         .instructions
-                        .iter_mut()
-                        .rev()
-                        .find(|inst| is_provenance_transfer_host(inst))
-                {
-                    for p in to_host {
-                        merge_provenance_into(&mut host.provenance, p);
+                        .iter()
+                        .rposition(|inst| {
+                            is_provenance_transfer_host(inst) && !is_removable_local_store(inst)
+                        })
+                        .or_else(|| {
+                            block
+                                .instructions
+                                .iter()
+                                .rposition(is_provenance_transfer_host)
+                        });
+                    if let Some(idx) = host_idx {
+                        let host = &mut block.instructions[idx];
+                        for p in to_host {
+                            merge_provenance_into(&mut host.provenance, p);
+                        }
                     }
                 }
             }

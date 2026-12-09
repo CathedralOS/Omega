@@ -161,6 +161,8 @@ impl SelectedInstructionKind {
             | Self::PackedBitAndNotI16x8
             | Self::PackedAddU32x4
             | Self::PackedUdotU8x16ToU32x4
+            | Self::PackedUdotAddU8x16ToU32x4
+            | Self::PackedSdotAddI8x16ToI32x4
             | Self::PackedBitXorU64x2
             | Self::PackedClmulStepU64x2
             | Self::PackedAddF32x4
@@ -290,6 +292,7 @@ impl SelectedInstructionKind {
             | Self::Store16Frame { .. }
             | Self::Store32Frame { .. }
             | Self::PackedStore128Frame { .. }
+            | Self::PackedStore128FramePair { .. }
             | Self::StoreFloat64Frame { .. } => InstructionEffect {
                 memory: MemoryEffect::Write,
                 may_trap: false,
@@ -335,6 +338,8 @@ impl SelectedInstructionKind {
             | Self::PackedBitAndNotI16x8Reg
             | Self::PackedAddU32x4Reg
             | Self::PackedUdotU8x16ToU32x4Reg
+            | Self::PackedUdotAddU8x16ToU32x4Reg
+            | Self::PackedSdotAddI8x16ToI32x4Reg
             | Self::PackedBitXorU64x2Reg
             | Self::PackedClmulStepU64x2Reg
             | Self::PackedClmulXorU64x2Reg
@@ -548,6 +553,7 @@ impl SelectedInstructionKind {
             | Self::Load32Frame { .. }
             | Self::Load64Frame { .. }
             | Self::PackedLoad128Frame { .. }
+            | Self::PackedLoad128FramePair { .. }
             | Self::LoadFloat64Frame { .. } => InstructionEffect {
                 memory: MemoryEffect::Read,
                 may_trap: false,
@@ -1067,6 +1073,8 @@ impl SelectedInstructionKind {
             | Self::PackedBitAndNotI16x8
             | Self::PackedAddU32x4
             | Self::PackedUdotU8x16ToU32x4
+            | Self::PackedUdotAddU8x16ToU32x4
+            | Self::PackedSdotAddI8x16ToI32x4
             | Self::PackedBitXorU64x2
             | Self::PackedClmulStepU64x2
             | Self::PackedAddF32x4
@@ -1205,6 +1213,8 @@ impl SelectedInstructionKind {
             | Self::PackedBitAndNotI16x8Reg
             | Self::PackedAddU32x4Reg
             | Self::PackedUdotU8x16ToU32x4Reg
+            | Self::PackedUdotAddU8x16ToU32x4Reg
+            | Self::PackedSdotAddI8x16ToI32x4Reg
             | Self::PackedBitXorU64x2Reg
             | Self::PackedClmulStepU64x2Reg
             | Self::PackedClmulXorU64x2Reg
@@ -1391,6 +1401,8 @@ impl SelectedInstructionKind {
             | Self::Store32Frame { .. }
             | Self::PackedLoad128Frame { .. }
             | Self::PackedStore128Frame { .. }
+            | Self::PackedLoad128FramePair { .. }
+            | Self::PackedStore128FramePair { .. }
             | Self::LoadFloat64Frame { .. }
             | Self::StoreFloat64Frame { .. }
             | Self::FrameAddress { .. }

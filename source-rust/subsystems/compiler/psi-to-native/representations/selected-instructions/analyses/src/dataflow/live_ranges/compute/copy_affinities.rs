@@ -93,7 +93,9 @@ pub(super) fn derive(
                 | SelectedInstructionKind::PackedMulAddI32x4Reg
                 | SelectedInstructionKind::PackedMulAddI16x8Reg
                 | SelectedInstructionKind::PackedMulSubI16x8Reg
-                | SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg => {
+                | SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+                | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
+                | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg => {
                     if let [_, _, source, destination] = instruction.operands.as_slice()
                         && source.virtual_register != destination.virtual_register
                     {

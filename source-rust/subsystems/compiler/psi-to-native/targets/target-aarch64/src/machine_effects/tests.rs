@@ -16,18 +16,18 @@ use selected_instructions::MachineEncodedStackEffect;
 fn effect_classification_keeps_operand_and_implicit_effects_together() {
     let physical = crate::aarch64_physical_register_model_ref();
     let flags = physical.view_named("nzcv").unwrap().units.clone();
-    let comparison = super::encoded_effects(MachineSemanticKind::CompareI64).unwrap();
+    let comparison = super::encoded_effects(MachineSemanticKind::CompareI64, true).unwrap();
     assert_eq!(comparison.external_operand_reads, [0, 1]);
     assert_eq!(comparison.implicit_unit_defs, flags);
 
-    let subtract = super::encoded_effects(MachineSemanticKind::WrappingSubtractI64).unwrap();
+    let subtract = super::encoded_effects(MachineSemanticKind::WrappingSubtractI64, true).unwrap();
     assert_eq!(subtract.external_operand_reads, [0, 1]);
     assert_eq!(subtract.external_operand_writes, [2]);
     assert!(subtract.implicit_unit_uses.is_empty());
     assert!(subtract.implicit_unit_defs.is_empty());
     assert!(subtract.implicit_unit_clobbers.is_empty());
 
-    let copied = super::encoded_effects(MachineSemanticKind::CopyBytes).unwrap();
+    let copied = super::encoded_effects(MachineSemanticKind::CopyBytes, true).unwrap();
     assert_eq!(copied.external_operand_reads, [0, 1, 2]);
     assert_eq!(copied.implicit_unit_clobbers, flags);
     assert_eq!(
@@ -39,13 +39,13 @@ fn effect_classification_keeps_operand_and_implicit_effects_together() {
         super::MachineEncodedMemoryEffect::CopyBytesV1 { .. }
     ));
 
-    let loaded = super::encoded_effects(MachineSemanticKind::LoadPacked5).unwrap();
+    let loaded = super::encoded_effects(MachineSemanticKind::LoadPacked5, true).unwrap();
     assert_eq!(loaded.external_operand_writes, [1, 2]);
     assert!(matches!(
         loaded.memory,
         super::MachineEncodedMemoryEffect::ReadPointerV1 { byte_count: 5, .. }
     ));
-    let returned = super::encoded_effects(MachineSemanticKind::ReturnScalar).unwrap();
+    let returned = super::encoded_effects(MachineSemanticKind::ReturnScalar, true).unwrap();
     assert!(matches!(
         returned.control,
         MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. }
@@ -61,7 +61,7 @@ fn effect_classification_requires_context_and_rejects_other_architecture() {
         MachineSemanticKind::PrivilegedCrash,
     ] {
         assert!(matches!(
-            super::encoded_effects(semantic),
+            super::encoded_effects(semantic, true),
             Err(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch)
         ));
     }

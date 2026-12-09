@@ -1346,6 +1346,24 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                     vec![(a, 8), (b, 8), (c, 16)],
                 ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4 => (
+                    SelectedInstructionKind::PackedUdotAddU8x16ToU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_dot_add_u8x16_to_u32x4
+                        .ok_or_else(invalid)?,
+                    vec![(a, 16), (b, 16), (c, 16)],
+                ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => (
+                    SelectedInstructionKind::PackedSdotAddI8x16ToI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_dot_add_u8x16_to_u32x4
+                        .ok_or_else(invalid)?,
+                    vec![(a, 16), (b, 16), (c, 16)],
+                ),
             };
             (result, inputs, kind, key)
         }
@@ -1640,7 +1658,9 @@ pub(crate) fn emit(
             } | LegalizedScalarInstructionKind::PackedIntegerTernary {
                 operation: semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8
                     | semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8
-                    | semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8,
+                    | semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8
+                    | semantic_vocabulary::PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4
+                    | semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4,
                 ..
             }
         );
@@ -1969,6 +1989,14 @@ fn packed_reg_equivalent(
         K::PackedWidenMulAddU8x8ToU16x8Reg => Some((
             K::PackedWidenMulAddU8x8ToU16x8Reg,
             keys.packed_mul_add_i16x8_reg?,
+        )),
+        K::PackedUdotAddU8x16ToU32x4 => Some((
+            K::PackedUdotAddU8x16ToU32x4Reg,
+            keys.packed_dot_add_u8x16_to_u32x4_reg?,
+        )),
+        K::PackedSdotAddI8x16ToI32x4 => Some((
+            K::PackedSdotAddI8x16ToI32x4Reg,
+            keys.packed_dot_add_u8x16_to_u32x4_reg?,
         )),
         K::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count } => Some((
             K::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count },
@@ -2771,6 +2799,18 @@ fn packed_consumer_admits_vector(
                     SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg,
                     8,
                     8,
+                    16,
+                ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4 => (
+                    SelectedInstructionKind::PackedUdotAddU8x16ToU32x4,
+                    16,
+                    16,
+                    16,
+                ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => (
+                    SelectedInstructionKind::PackedSdotAddI8x16ToI32x4,
+                    16,
+                    16,
                     16,
                 ),
             };

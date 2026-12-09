@@ -141,7 +141,7 @@ pub fn aarch64_machine_effect_catalog(
                         MachineSemanticKind::ReturnAggregate | MachineSemanticKind::ReturnScalar
                     ) {
                         let mut returned =
-                            declaration(MachineSemanticKind::ReturnScalar, &selected_keys)?;
+                            declaration(MachineSemanticKind::ReturnScalar, target, &selected_keys)?;
                         returned.semantic = semantic;
                         returned.constraint = constraint;
                         returned
@@ -162,7 +162,7 @@ pub fn aarch64_machine_effect_catalog(
                     ) {
                         scalar_call_declaration(semantic, constraint, constraints)
                     } else {
-                        declaration(semantic, &selected_keys)?
+                        declaration(semantic, target, &selected_keys)?
                     },
                 )
             })
@@ -171,11 +171,11 @@ pub fn aarch64_machine_effect_catalog(
 }
 
 macro_rules! form_alternative {
-    ($family:expr, $size:expr, $encoded:expr) => {
+    ($family:expr, $variant:expr, $size:expr, $encoded:expr) => {
         std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
             key: MachineAlternativeKey {
                 family: $family,
-                variant: 0,
+                variant: $variant,
             },
             applicability: MachineAlternativeApplicability::Always,
             size: $size,
@@ -187,8 +187,10 @@ macro_rules! form_alternative {
 
 fn declaration(
     semantic: MachineSemanticKind,
+    target: NativeTarget,
     keys: &SelectedConstraintKeys,
 ) -> Result<MachineEffectDeclaration, Aarch64MachineEffectCatalogValidationError> {
+    let has_dotprod = target == NativeTarget::macos_arm64();
     Ok(MachineEffectDeclaration {
         semantic,
         constraint: keys
@@ -238,6 +240,7 @@ fn declaration(
                 | MachineSemanticKind::Store32Frame
                 | MachineSemanticKind::StoreFloat64Frame
                 | MachineSemanticKind::PackedStore128Frame
+                | MachineSemanticKind::PackedStore128FramePair
         ) {
             MachineMemoryEffect::WriteFrameStorageV1
         } else if matches!(
@@ -248,6 +251,7 @@ fn declaration(
                 | MachineSemanticKind::Load64Frame
                 | MachineSemanticKind::LoadFloat64Frame
                 | MachineSemanticKind::PackedLoad128Frame
+                | MachineSemanticKind::PackedLoad128FramePair
         ) {
             MachineMemoryEffect::ReadFrameStorageV1
         } else if matches!(
@@ -344,6 +348,8 @@ fn declaration(
                 | MachineSemanticKind::PackedFmaF64x2
                 | MachineSemanticKind::PackedBitSelectF32x4
                 | MachineSemanticKind::PackedTableLookup2U8x16
+                | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
+                | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
         ) {
             MachineMemoryEffect::PackedTernary16BytesV1
         } else if matches!(
@@ -502,6 +508,8 @@ fn declaration(
                 | MachineSemanticKind::PackedFmaF64x2
                 | MachineSemanticKind::PackedBitSelectF32x4
                 | MachineSemanticKind::PackedTableLookup2U8x16
+                | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
+                | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
                 | MachineSemanticKind::PackedAbsDiffI16x8
                 | MachineSemanticKind::PackedMulI16x8
                 | MachineSemanticKind::PackedTblU8x16
@@ -610,6 +618,8 @@ fn declaration(
                 | MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
                 | MachineSemanticKind::PackedLoad128
                 | MachineSemanticKind::PackedStore128
+                | MachineSemanticKind::PackedLoad128FramePair
+                | MachineSemanticKind::PackedStore128FramePair
                 | MachineSemanticKind::PackedLoad64ZeroExtend
                 | MachineSemanticKind::PackedStore64
                 | MachineSemanticKind::PackedLoad32ZeroExtend
@@ -652,17 +662,33 @@ fn declaration(
         },
         call: MachineCallEffect::NoneV1,
         cleanup: MachineCleanupEffect::NoneV1,
-        alternatives: form_alternative!(
-            semantic.into(),
-            size(semantic),
-            encoded_effects(semantic)?
-        ),
+        alternatives: {
+            let variant = if matches!(
+                semantic,
+                MachineSemanticKind::PackedUdotAddU8x16ToU32x4
+                    | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
+                    | MachineSemanticKind::PackedUdotAddU8x16ToU32x4Reg
+                    | MachineSemanticKind::PackedSdotAddI8x16ToI32x4Reg
+            ) && !has_dotprod
+            {
+                1
+            } else {
+                0
+            };
+            form_alternative!(
+                semantic.into(),
+                variant,
+                size(semantic, has_dotprod),
+                encoded_effects(semantic, has_dotprod)?
+            )
+        },
     })
 }
 
 /// Classifies operands and implicit effects together, including explicit flag-transparent forms.
 fn encoded_effects(
     semantic: MachineSemanticKind,
+    has_dotprod: bool,
 ) -> Result<MachineEncodedEffects, Aarch64MachineEffectCatalogValidationError> {
     use MachineSemanticKind as S;
     let physical = crate::aarch64_physical_register_model_ref();
@@ -854,18 +880,20 @@ fn encoded_effects(
         | S::Store16Frame
         | S::Store32Frame
         | S::StoreFloat64Frame
-        | S::PackedStore128Frame => {
-            let byte_count = match semantic {
-                S::Store8Frame => 1,
-                S::Store16Frame => 2,
-                S::Store32Frame => 4,
-                S::Store64 | S::StoreFloat64Frame => 8,
-                S::PackedStore128Frame => 16,
+        | S::PackedStore128Frame
+        | S::PackedStore128FramePair => {
+            let (byte_count, reads, writes) = match semantic {
+                S::Store8Frame => (1, vec![0], vec![1]),
+                S::Store16Frame => (2, vec![0], vec![1]),
+                S::Store32Frame => (4, vec![0], vec![1]),
+                S::Store64 | S::StoreFloat64Frame => (8, vec![0], vec![1]),
+                S::PackedStore128Frame => (16, vec![0], vec![1]),
+                S::PackedStore128FramePair => (32, vec![0, 1], vec![2]),
                 _ => unreachable!(),
             };
             let mut effects = memory(
-                vec![0],
-                vec![1],
+                reads,
+                writes,
                 MachineEncodedMemoryEffect::WriteFrameStorageV1 {
                     stack_pointer: view("sp")?,
                     byte_count,
@@ -879,7 +907,8 @@ fn encoded_effects(
         | S::Load32Frame
         | S::Load64Frame
         | S::LoadFloat64Frame
-        | S::PackedLoad128Frame => {
+        | S::PackedLoad128Frame
+        | S::PackedLoad128FramePair => {
             let (byte_count, writes) = match semantic {
                 S::Load8Frame => (1, vec![0]),
                 S::Load16Frame => (2, vec![0]),
@@ -887,6 +916,7 @@ fn encoded_effects(
                 S::Load64Frame => (8, vec![0]),
                 S::LoadFloat64Frame => (8, vec![0, 1]),
                 S::PackedLoad128Frame => (16, vec![0, 1]),
+                S::PackedLoad128FramePair => (32, vec![0, 1, 2]),
                 _ => unreachable!(),
             };
             let mut effects = memory(
@@ -1187,7 +1217,9 @@ fn encoded_effects(
         S::PackedFmaF32x4
         | S::PackedFmaF64x2
         | S::PackedBitSelectF32x4
-        | S::PackedTableLookup2U8x16 => {
+        | S::PackedTableLookup2U8x16
+        | S::PackedUdotAddU8x16ToU32x4
+        | S::PackedSdotAddI8x16ToI32x4 => {
             let mut effects = memory(
                 vec![0, 1, 2, 3],
                 vec![],
@@ -1201,6 +1233,14 @@ fn encoded_effects(
             let mut clobbers = units("q0")?;
             clobbers.extend(units("q1")?);
             clobbers.extend(units("q2")?);
+            if matches!(
+                semantic,
+                S::PackedUdotAddU8x16ToU32x4 | S::PackedSdotAddI8x16ToI32x4
+            ) && !has_dotprod
+            {
+                clobbers.extend(units("q3")?);
+                clobbers.extend(units("q4")?);
+            }
             clobbers.sort_unstable();
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
@@ -1465,6 +1505,21 @@ fn encoded_effects(
         | S::PackedWidenMulAddU8x8ToU16x8Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
             effects.implicit_unit_clobbers = units("q31")?;
+            effects
+        }
+        S::PackedUdotAddU8x16ToU32x4Reg | S::PackedSdotAddI8x16ToI32x4Reg => {
+            let mut effects = plain(vec![0, 1, 2], vec![3]);
+            if has_dotprod {
+                effects.implicit_unit_clobbers = units("q31")?;
+            } else {
+                let mut clobbers = Vec::new();
+                for name in ["q27", "q28", "q29", "q30", "q31"] {
+                    clobbers.extend(units(name)?);
+                }
+                clobbers.sort_unstable();
+                clobbers.dedup();
+                effects.implicit_unit_clobbers = clobbers;
+            }
             effects
         }
         S::PackedMovemaskU8x16Reg | S::PackedMovemaskU32x4Reg | S::PackedMovemaskU64x2Reg => {
@@ -1792,7 +1847,7 @@ fn encoded_effects(
     })
 }
 
-fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
+fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledge {
     if let Some(width) = packed_load_width(semantic) {
         return MachineSizeKnowledge::ExactBytes((2 * width - 1) * 4);
     }
@@ -1815,7 +1870,9 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::LoadFloat64Frame
         | MachineSemanticKind::StoreFloat64Frame
         | MachineSemanticKind::PackedLoad128Frame
-        | MachineSemanticKind::PackedStore128Frame => MachineSizeKnowledge::EncoderResolved {
+        | MachineSemanticKind::PackedStore128Frame
+        | MachineSemanticKind::PackedLoad128FramePair
+        | MachineSemanticKind::PackedStore128FramePair => MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 4,
             maximum_bytes: Some(
                 crate::form_effects::MAX_STORE64_BYTES + crate::form_effects::MAX_ADDRESS_BYTES + 8,
@@ -1864,6 +1921,28 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         }
         MachineSemanticKind::CopyBytes => MachineSizeKnowledge::ExactBytes(68),
         MachineSemanticKind::ZeroBytes => MachineSizeKnowledge::ExactBytes(124),
+        MachineSemanticKind::PackedLoad128Pair | MachineSemanticKind::PackedStore128Pair => {
+            MachineSizeKnowledge::ExactBytes(4)
+        }
+        MachineSemanticKind::PackedUdotAddU8x16ToU32x4
+        | MachineSemanticKind::PackedSdotAddI8x16ToI32x4 => {
+            if has_dotprod {
+                MachineSizeKnowledge::ExactBytes(20)
+            } else {
+                MachineSizeKnowledge::ExactBytes(40)
+            }
+        }
+        MachineSemanticKind::PackedUdotAddU8x16ToU32x4Reg
+        | MachineSemanticKind::PackedSdotAddI8x16ToI32x4Reg => {
+            if has_dotprod {
+                MachineSizeKnowledge::EncoderResolved {
+                    minimum_bytes: 4,
+                    maximum_bytes: Some(12),
+                }
+            } else {
+                MachineSizeKnowledge::ExactBytes(24)
+            }
+        }
         MachineSemanticKind::PackedAddI16x8
         | MachineSemanticKind::PackedSubI16x8
         | MachineSemanticKind::PackedAddU8x16

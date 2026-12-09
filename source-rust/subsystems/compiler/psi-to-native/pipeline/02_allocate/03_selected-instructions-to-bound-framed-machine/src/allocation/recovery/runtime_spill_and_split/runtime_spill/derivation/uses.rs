@@ -635,6 +635,7 @@ pub(super) fn collect_victim_uses<'source>(
                                                 | SelectedInstructionKind::ZeroBytes
                                                 | SelectedInstructionKind::PackedStore256 { .. }
                                                 | SelectedInstructionKind::PackedStore128 { .. }
+                                                | SelectedInstructionKind::PackedStore128Pair { .. }
                                                 | SelectedInstructionKind::PackedStore64 { .. }
                                                 | SelectedInstructionKind::PackedStore32 { .. }
                                                 | SelectedInstructionKind::PackedStore32Indexed
@@ -1487,6 +1488,7 @@ fn unwrap_local_spill_reload(
                     | SelectedInstructionKind::Load64Frame { .. }
                     | SelectedInstructionKind::LoadFloat64Frame { .. }
                     | SelectedInstructionKind::PackedLoad128Frame { .. }
+                    | SelectedInstructionKind::PackedLoad128FramePair { .. }
                     | SelectedInstructionKind::AddressOffset { .. }
                     | SelectedInstructionKind::CopyI64
                     | SelectedInstructionKind::CopyFloat64
@@ -1516,6 +1518,9 @@ fn unwrap_local_spill_reload(
                     slot: FrameStorageSlotId::Local(other),
                     ..
                 } | SelectedInstructionKind::PackedStore128Frame {
+                    slot: FrameStorageSlotId::Local(other),
+                    ..
+                } | SelectedInstructionKind::PackedStore128FramePair {
                     slot: FrameStorageSlotId::Local(other),
                     ..
                 } if other != spill_slot

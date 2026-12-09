@@ -255,7 +255,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         }
                     }
                     SelectedInstructionKind::WrappingAddI64Immediate { offset }
-                        if is_x86_64 && offset >= 0 && inst.operands.len() == 2 =>
+                        if (is_x86_64 || is_aarch64) && offset >= 0 && inst.operands.len() == 2 =>
                     {
                         let base = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
@@ -1721,7 +1721,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         }
                     }
                     SelectedInstructionKind::WrappingAddI64Immediate { offset }
-                        if is_x86_64 && offset >= 0 && inst.operands.len() == 2 =>
+                        if (is_x86_64 || is_aarch64) && offset >= 0 && inst.operands.len() == 2 =>
                     {
                         let base = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;

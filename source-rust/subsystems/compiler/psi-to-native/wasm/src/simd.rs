@@ -96,6 +96,8 @@ pub const SUBOP_I8X16_AVGR_U: u32 = 0x7B;
 pub const SUBOP_I16X8_ABS: u32 = 0x80;
 pub const SUBOP_I16X8_Q15MULR_SAT_S: u32 = 0x82;
 pub const SUBOP_I16X8_NARROW_I32X4_S: u32 = 0x85;
+pub const SUBOP_I16X8_EXTEND_LOW_I8X16_S: u32 = 0x87;
+pub const SUBOP_I16X8_EXTEND_HIGH_I8X16_S: u32 = 0x88;
 pub const SUBOP_I16X8_EXTEND_LOW_I8X16_U: u32 = 0x89;
 pub const SUBOP_I16X8_EXTEND_HIGH_I8X16_U: u32 = 0x8A;
 pub const SUBOP_I16X8_SHL: u32 = 0x8B;
@@ -1341,6 +1343,55 @@ pub fn emit_packed_integer_ternary(
                 simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
                 simd_op(SUBOP_I16X8_MUL),
                 simd_op(SUBOP_I16X8_ADD),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4
+        | PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => {
+            let (ext_low, ext_high) =
+                matches!(op, PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4)
+                    .then_some((
+                        SUBOP_I16X8_EXTEND_LOW_I8X16_S,
+                        SUBOP_I16X8_EXTEND_HIGH_I8X16_S,
+                    ))
+                    .unwrap_or((
+                        SUBOP_I16X8_EXTEND_LOW_I8X16_U,
+                        SUBOP_I16X8_EXTEND_HIGH_I8X16_U,
+                    ));
+            let a = alloc.alloc_local(ValType::V128);
+            let b = alloc.alloc_local(ValType::V128);
+            let lo = alloc.alloc_local(ValType::V128);
+            let hi = alloc.alloc_local(ValType::V128);
+            out.extend([
+                Instruction::LocalGet(a_ptr),
+                v128_load(0),
+                Instruction::LocalSet(a),
+                Instruction::LocalGet(b_ptr),
+                v128_load(0),
+                Instruction::LocalSet(b),
+                Instruction::LocalGet(a),
+                simd_op(ext_low),
+                Instruction::LocalGet(b),
+                simd_op(ext_low),
+                simd_op(SUBOP_I32X4_DOT_I16X8_S),
+                Instruction::LocalSet(lo),
+                Instruction::LocalGet(a),
+                simd_op(ext_high),
+                Instruction::LocalGet(b),
+                simd_op(ext_high),
+                simd_op(SUBOP_I32X4_DOT_I16X8_S),
+                Instruction::LocalSet(hi),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(c_ptr),
+                v128_load(0),
+                Instruction::LocalGet(lo),
+                Instruction::LocalGet(hi),
+                i8x16_shuffle([0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27]),
+                Instruction::LocalGet(lo),
+                Instruction::LocalGet(hi),
+                i8x16_shuffle([4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31]),
+                simd_op(SUBOP_I32X4_ADD),
+                simd_op(SUBOP_I32X4_ADD),
                 v128_store(0),
             ]);
         }

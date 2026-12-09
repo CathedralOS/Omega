@@ -156,6 +156,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedCmpGtI64x2
             | Kind::PackedLoad128 { .. }
             | Kind::PackedStore128 { .. }
+            | Kind::PackedUdotAddU8x16ToU32x4
+            | Kind::PackedSdotAddI8x16ToI32x4
             | Kind::PackedLoad64ZeroExtend { .. }
             | Kind::PackedStore64 { .. }
             | Kind::PackedLoad32ZeroExtend { .. }
@@ -303,6 +305,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedWidenAddHighU8x16ToI16x8Reg
             | Kind::PackedWidenMulU8x8ToU16x8Reg
             | Kind::PackedWidenMulAddU8x8ToU16x8Reg
+            | Kind::PackedUdotAddU8x16ToU32x4Reg
+            | Kind::PackedSdotAddI8x16ToI32x4Reg
             | Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | Kind::PackedShuffleGeneralI16x8Reg { .. }
             | Kind::PackedDeinterleave3U8x16MemToRegs
@@ -1126,6 +1130,82 @@ fn encode(
                 BINARY_MEM,
                 Trap::MayArchitecturalFaultV1,
             ))
+        }
+        Kind::PackedUdotAddU8x16ToU32x4 | Kind::PackedSdotAddI8x16ToI32x4 => {
+            let signed = kind == Kind::PackedSdotAddI8x16ToI32x4;
+            let fam = if signed {
+                Fam::PackedSdotAddI8x16ToI32x4
+            } else {
+                Fam::PackedUdotAddU8x16ToU32x4
+            };
+            if physical.identity() != crate::canonical_aarch64_physical_register_model_identity()
+                || alternative.family != fam
+                || alternative.variant > 1
+            {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let r: [u8; 4] = resolve_registers(physical, operands)?
+                .try_into()
+                .map_err(|_| Error::OperandCountMismatch)?;
+            let mem = MemEff::PackedTernary16BytesV1 {
+                a_pointer_operand: 0,
+                b_pointer_operand: 1,
+                c_pointer_operand: 2,
+                destination_pointer_operand: 3,
+            };
+            if alternative.variant == 0 {
+                // DotProd hardware path (`macos_arm64`): udot.4s / sdot.4s
+                let dot_op = if signed {
+                    0x4e80_9400_u32
+                } else {
+                    0x6e80_9400_u32
+                };
+                let words = [
+                    0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [a]
+                    0x3dc0_0001 | (u32::from(r[1]) << 5), // ldr q1, [b]
+                    0x3dc0_0002 | (u32::from(r[2]) << 5), // ldr q2, [acc]
+                    neon_rrr(dot_op, 2, 0, 1),            // udot/sdot.4s v2, v0, v1
+                    0x3d80_0002 | (u32::from(r[3]) << 5), // str q2, [dst]
+                ];
+                Ok(make_encoded(
+                    &words,
+                    operands,
+                    vec![0, 1, 2, 3],
+                    Vec::new(),
+                    &["q0", "q1", "q2"],
+                    mem,
+                    Trap::MayArchitecturalFaultV1,
+                ))
+            } else {
+                // Baseline ARMv8.0-A NEON fallback (`linux_arm64`/`windows_arm64`):
+                // {u,s}mull.8h + {u,s}mull2.8h + 2x {u,s}addlp.4s + addp.4s + add.4s
+                let (mull_lo, mull_hi, addlp) = if signed {
+                    (0x0e20_c000_u32, 0x4e20_c000_u32, 0x4e60_2800_u32)
+                } else {
+                    (0x2e20_c000_u32, 0x6e20_c000_u32, 0x6e60_2800_u32)
+                };
+                let words = [
+                    0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [a]
+                    0x3dc0_0001 | (u32::from(r[1]) << 5), // ldr q1, [b]
+                    0x3dc0_0002 | (u32::from(r[2]) << 5), // ldr q2, [acc]
+                    neon_rrr(mull_lo, 3, 0, 1),           // {u,s}mull.8h  v3, v0, v1
+                    neon_rrr(mull_hi, 4, 0, 1),           // {u,s}mull2.8h v4, v0, v1
+                    neon_rr(addlp, 3, 3),                 // {u,s}addlp.4s v3, v3
+                    neon_rr(addlp, 4, 4),                 // {u,s}addlp.4s v4, v4
+                    neon_rrr(0x4ea0_bc00, 3, 3, 4),       // addp.4s       v3, v3, v4
+                    neon_rrr(0x4ea0_8400, 2, 2, 3),       // add.4s        v2, v2, v3
+                    0x3d80_0002 | (u32::from(r[3]) << 5), // str q2, [dst]
+                ];
+                Ok(make_encoded(
+                    &words,
+                    operands,
+                    vec![0, 1, 2, 3],
+                    Vec::new(),
+                    &["q0", "q1", "q2", "q3", "q4"],
+                    mem,
+                    Trap::MayArchitecturalFaultV1,
+                ))
+            }
         }
         Kind::PackedClmulStepU64x2 => {
             check_alt(physical, alternative, Fam::PackedClmulStepU64x2)?;

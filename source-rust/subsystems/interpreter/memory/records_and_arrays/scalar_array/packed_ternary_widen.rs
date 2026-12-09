@@ -119,6 +119,72 @@ impl TerminalExecution<'_> {
                 )?;
                 self.scalar_array_values.publish(result.place, snapshot)
             }
+            PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4 => {
+                let third_check = |ty| {
+                    terminal_semantics::packed_integer_ternary_array_type(
+                        types.values(),
+                        ty,
+                        op,
+                        PackedArrayRole::ThirdInput,
+                    )
+                };
+                let av: [u64; 16] = self.packed_input_u64_lanes(a, input_check)?;
+                let bv: [u64; 16] = self.packed_input_u64_lanes(b, input_check)?;
+                let cv: [u64; 4] = self.packed_input_u64_lanes(c, third_check)?;
+                let elements = (0..4).map(|lane| {
+                    let base = lane * 4;
+                    let mut sum = (cv[lane] & 0xffff_ffff) as u32;
+                    for k in 0..4 {
+                        let prod = ((av[base + k] & 0xff) as u32) * ((bv[base + k] & 0xff) as u32);
+                        sum = sum.wrapping_add(prod);
+                    }
+                    Ok(TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Unsigned(u128::from(sum)),
+                    })
+                });
+                let snapshot = TerminalScalarArrayValue::collect(
+                    result.structural_type,
+                    Vec::new(),
+                    4,
+                    elements,
+                    self.account.as_ref(),
+                )?;
+                self.scalar_array_values.publish(result.place, snapshot)
+            }
+            PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => {
+                let third_check = |ty| {
+                    terminal_semantics::packed_integer_ternary_array_type(
+                        types.values(),
+                        ty,
+                        op,
+                        PackedArrayRole::ThirdInput,
+                    )
+                };
+                let av: [i64; 16] = self.packed_input_i64_lanes(a, input_check)?;
+                let bv: [i64; 16] = self.packed_input_i64_lanes(b, input_check)?;
+                let cv: [i64; 4] = self.packed_input_i64_lanes(c, third_check)?;
+                let elements = (0..4).map(|lane| {
+                    let base = lane * 4;
+                    let mut sum = cv[lane] as i32;
+                    for k in 0..4 {
+                        let prod = i32::from(av[base + k] as i8) * i32::from(bv[base + k] as i8);
+                        sum = sum.wrapping_add(prod);
+                    }
+                    Ok(TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from(sum)),
+                    })
+                });
+                let snapshot = TerminalScalarArrayValue::collect(
+                    result.structural_type,
+                    Vec::new(),
+                    4,
+                    elements,
+                    self.account.as_ref(),
+                )?;
+                self.scalar_array_values.publish(result.place, snapshot)
+            }
         }
     }
 

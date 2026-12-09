@@ -244,6 +244,16 @@ impl<'t> Program<'t> {
                     semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8,
                 )
             }
+            PackedIntegerPrimitive::UdotAddU8x16ToU32x4 => {
+                crate::body::PackedIntegerOperation::Ternary(
+                    semantic_vocabulary::PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4,
+                )
+            }
+            PackedIntegerPrimitive::SdotAddI8x16ToI32x4 => {
+                crate::body::PackedIntegerOperation::Ternary(
+                    semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4,
+                )
+            }
             PackedIntegerPrimitive::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating {

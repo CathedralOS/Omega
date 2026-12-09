@@ -474,3 +474,26 @@ public machine rotate_elements_right_const<const Count: u64>(
         _ -> shuffle_const::<57u64>(input)
     }
 }
+
+// Unsigned 4-way 8-bit dot-product accumulate into four u32 lanes:
+// lane i accumulates acc[i] +% sum_{k=0..4} ((a[4*i + k] as u32) * (b[4*i + k] as u32)).
+public machine dot_add_u8x16(
+    acc: @|simd|::Lanes<u32, 4>,
+    a: @[u8; 16],
+    b: @[u8; 16]
+) -> |simd|::Lanes<u32, 4> {
+    mutable values: [u32; 4];
+    asm { vudot_add values, a, b, acc.values }
+    |simd|::Lanes { values: values }
+}
+
+// Unsigned 4-way 8-bit dot-product accumulate on Lanes<u8, 16> inputs.
+public machine dot_add_u8x16_lanes(
+    acc: @|simd|::Lanes<u32, 4>,
+    a: @|simd|::Lanes<u8, 16>,
+    b: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u32, 4> {
+    mutable values: [u32; 4];
+    asm { vudot_add values, a.values, b.values, acc.values }
+    |simd|::Lanes { values: values }
+}

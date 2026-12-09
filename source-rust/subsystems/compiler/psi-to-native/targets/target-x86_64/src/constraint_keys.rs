@@ -346,6 +346,12 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             store32_frame: Some(crate::X86_64_STORE32_FRAME),
             packed_load_128_frame: Some(crate::X86_64_PACKED_LOAD_128_FRAME),
             packed_store_128_frame: Some(crate::X86_64_PACKED_STORE_128_FRAME),
+            packed_load_128_frame_pair: None,
+            packed_store_128_frame_pair: None,
+            packed_dot_add_u8x16_to_u32x4: Some(crate::X86_64_PACKED_DOT_ADD_U8X16_TO_U32X4),
+            packed_dot_add_u8x16_to_u32x4_reg: Some(
+                crate::X86_64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG,
+            ),
             load_float64_frame: Some(crate::X86_64_LOAD_FLOAT64_FRAME),
             store_float64_frame: Some(crate::X86_64_STORE_FLOAT64_FRAME),
             packed_load32_indexed: Some(crate::X86_64_PACKED_LOAD32_INDEXED),

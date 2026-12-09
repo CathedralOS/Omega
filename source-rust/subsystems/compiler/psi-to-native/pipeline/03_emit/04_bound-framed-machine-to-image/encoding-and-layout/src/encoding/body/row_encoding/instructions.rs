@@ -90,6 +90,8 @@ pub(super) fn encode_address_routed(
                             | SelectedInstructionKind::Store32Frame { .. }
                             | SelectedInstructionKind::PackedLoad128Frame { .. }
                             | SelectedInstructionKind::PackedStore128Frame { .. }
+                            | SelectedInstructionKind::PackedLoad128FramePair { .. }
+                            | SelectedInstructionKind::PackedStore128FramePair { .. }
                             | SelectedInstructionKind::LoadFloat64Frame { .. }
                             | SelectedInstructionKind::StoreFloat64Frame { .. }
                     ) =>
