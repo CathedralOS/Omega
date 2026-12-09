@@ -30,7 +30,7 @@ use register_model::{
 };
 use selected_instructions::compaction::{EdgeRegister, successor_registers};
 use selected_instructions::{
-    SelectI64Condition, SelectedBlocks, SelectedConstraintKeys, SelectedFunction,
+    SelectI64Condition, SelectedBlockId, SelectedBlocks, SelectedConstraintKeys, SelectedFunction,
     SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
     SelectedValueBinding, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
@@ -616,6 +616,64 @@ fn combine_half_open_range(a: BoundKind, b: BoundKind) -> Option<(u64, u64)> {
     }
 }
 
+fn conditional_fallthrough_block(term: &SelectedTerminator) -> Option<SelectedBlockId> {
+    match term {
+        SelectedTerminator::ConditionalBranch { when_zero, .. } => Some(when_zero.block),
+        SelectedTerminator::ConditionalBranchZero { when_nonzero, .. } => Some(when_nonzero.block),
+        SelectedTerminator::ConditionalBranchU64LessThan { when_not_less, .. }
+        | SelectedTerminator::ConditionalBranchI64LessThan { when_not_less, .. } => {
+            Some(when_not_less.block)
+        }
+        SelectedTerminator::ConditionalBranchU64GreaterOrEqual { when_less, .. }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { when_less, .. } => {
+            Some(when_less.block)
+        }
+        _ => None,
+    }
+}
+
+/// Checks whether rewriting `b1_idx` to fall through to `target_idx` while
+/// deleting `b2_idx` preserves the layout fallthrough invariants checked by
+/// `encoding-and-layout::ordinary::derive_order` (no self-loop, no fallthrough
+/// into `entry_block`, unique fallthrough predecessor per block, and acyclic
+/// fallthrough chains).
+fn can_assign_folded_fallthrough(
+    b1_idx: usize,
+    b2_idx: usize,
+    target_idx: usize,
+    entry_idx: Option<usize>,
+    dead_blocks: &[bool],
+    fallthrough_next: &[Option<usize>],
+    fallthrough_pred_counts: &[usize],
+) -> bool {
+    if target_idx == b1_idx
+        || target_idx == b2_idx
+        || Some(target_idx) == entry_idx
+        || dead_blocks[target_idx]
+    {
+        return false;
+    }
+    let released = usize::from(fallthrough_next[b1_idx] == Some(target_idx))
+        + usize::from(fallthrough_next[b2_idx] == Some(target_idx));
+    if fallthrough_pred_counts[target_idx].saturating_sub(released) != 0 {
+        return false;
+    }
+    let mut cursor = Some(target_idx);
+    for _ in 0..fallthrough_next.len() {
+        let Some(cur) = cursor else {
+            return true;
+        };
+        if cur == b1_idx {
+            return false;
+        }
+        if cur == b2_idx {
+            return true;
+        }
+        cursor = fallthrough_next[cur];
+    }
+    false
+}
+
 fn fold_branch_range_checks(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -652,12 +710,36 @@ fn fold_branch_range_checks(
 
     loop {
         let block_count = function.blocks.len();
+        let mut block_positions: Vec<(SelectedBlockId, usize)> = function
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(idx, block)| (block.id, idx))
+            .collect();
+        if !block_positions.is_sorted_by_key(|(id, _)| *id) {
+            block_positions.sort_unstable_by_key(|(id, _)| *id);
+        }
+        let block_pos = |id: SelectedBlockId| -> Option<usize> {
+            block_positions
+                .binary_search_by_key(&id, |(block_id, _)| *block_id)
+                .ok()
+                .map(|pos| block_positions[pos].1)
+        };
+        let entry_idx = block_pos(function.entry_block);
         let mut pred_counts = vec![0usize; block_count];
-        for block in &function.blocks {
+        let mut fallthrough_next: Vec<Option<usize>> = vec![None; block_count];
+        let mut fallthrough_pred_counts = vec![0usize; block_count];
+        for (idx, block) in function.blocks.iter().enumerate() {
             for succ in terminator_successors(&block.terminator) {
-                if let Some(idx) = function.block_index(succ.block) {
-                    pred_counts[idx] += 1;
+                if let Some(succ_idx) = block_pos(succ.block) {
+                    pred_counts[succ_idx] += 1;
                 }
+            }
+            if let Some(ft_block) = conditional_fallthrough_block(&block.terminator)
+                && let Some(ft_idx) = block_pos(ft_block)
+            {
+                fallthrough_next[idx] = Some(ft_idx);
+                fallthrough_pred_counts[ft_idx] += 1;
             }
         }
 
@@ -705,7 +787,7 @@ fn fold_branch_range_checks(
                 {
                     continue;
                 }
-                let Some(b2_idx) = function.block_index(fall1.block) else {
+                let Some(b2_idx) = block_pos(fall1.block) else {
                     continue;
                 };
                 if b2_idx == b1_idx
@@ -794,10 +876,42 @@ fn fold_branch_range_checks(
                     if !candidate_br_prov.work_settles_only_claimed_sites() {
                         continue;
                     }
-                    let shared_was_taken = shared_is_less_1 ^ v1.prefer_ge;
+                    // Preserve the existing fallthrough chain when choosing branch polarity:
+                    // - `b1 -> shared` keeps `shared` as fallthrough (`shared_is_taken = false`),
+                    // - `b1 -> b2 -> other2` contracts to `b1 -> other2` (`shared_is_taken = true`),
+                    // - `b1 -> b2 -> shared` contracts to `b1 -> shared` (`shared_is_taken = false`).
+                    // Validate against the live fallthrough forest before accepting either polarity.
+                    let shared_was_taken_1 = shared_is_less_1 ^ v1.prefer_ge;
+                    let shared_was_taken_2 = shared_is_less_2 ^ v2.prefer_ge;
+                    let preferred_shared_is_taken = shared_was_taken_1 && shared_was_taken_2;
+                    let Some((shared_was_taken, new_ft_idx)) =
+                        [preferred_shared_is_taken, !preferred_shared_is_taken]
+                            .into_iter()
+                            .find_map(|candidate_shared_is_taken| {
+                                let ft_block = if candidate_shared_is_taken {
+                                    other2.block
+                                } else {
+                                    shared1.block
+                                };
+                                let ft_idx = block_pos(ft_block)?;
+                                can_assign_folded_fallthrough(
+                                    b1_idx,
+                                    b2_idx,
+                                    ft_idx,
+                                    entry_idx,
+                                    &dead_blocks,
+                                    &fallthrough_next,
+                                    &fallthrough_pred_counts,
+                                )
+                                .then_some((candidate_shared_is_taken, ft_idx))
+                            })
+                    else {
+                        continue;
+                    };
                     match_plan = Some((
                         b2_idx,
                         shared_was_taken,
+                        new_ft_idx,
                         lo,
                         width,
                         shared1.clone(),
@@ -815,6 +929,7 @@ fn fold_branch_range_checks(
             let Some((
                 b2_idx,
                 shared_was_taken,
+                new_ft_idx,
                 lo,
                 width,
                 shared_succ,
@@ -888,6 +1003,16 @@ fn fold_branch_range_checks(
                     when_not_less: shared_succ,
                 }
             };
+            if let Some(old_ft1) = fallthrough_next[b1_idx].take() {
+                fallthrough_pred_counts[old_ft1] =
+                    fallthrough_pred_counts[old_ft1].saturating_sub(1);
+            }
+            if let Some(old_ft2) = fallthrough_next[b2_idx].take() {
+                fallthrough_pred_counts[old_ft2] =
+                    fallthrough_pred_counts[old_ft2].saturating_sub(1);
+            }
+            fallthrough_next[b1_idx] = Some(new_ft_idx);
+            fallthrough_pred_counts[new_ft_idx] += 1;
             dead_blocks[b2_idx] = true;
             folded_one = true;
             any_changed = true;

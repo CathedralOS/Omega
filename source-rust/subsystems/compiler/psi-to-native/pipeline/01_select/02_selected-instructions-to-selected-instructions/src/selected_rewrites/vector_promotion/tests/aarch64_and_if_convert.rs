@@ -8809,3 +8809,501 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
         );
     }
 }
+
+#[test]
+fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
+    use selected_instructions::SelectedSuccessor;
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+    };
+
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let assert_valid_fallthrough_forest = |func: &SelectedFunction, context: &str| {
+        let count = func.blocks.len();
+        let mut positions: Vec<_> = func
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(idx, block)| (block.id, idx))
+            .collect();
+        positions.sort_unstable_by_key(|(id, _)| *id);
+        let pos_of = |id: SelectedBlockId| -> Option<usize> {
+            positions
+                .binary_search_by_key(&id, |(block_id, _)| *block_id)
+                .ok()
+                .map(|pos| positions[pos].1)
+        };
+        let entry_idx = pos_of(func.entry_block).expect("entry block must exist");
+        let mut following = vec![None; count];
+        let mut preceding = vec![None; count];
+        for (src, block) in func.blocks.iter().enumerate() {
+            let ft = match &block.terminator {
+                SelectedTerminator::ConditionalBranch { when_zero, .. } => Some(when_zero.block),
+                SelectedTerminator::ConditionalBranchZero { when_nonzero, .. } => {
+                    Some(when_nonzero.block)
+                }
+                SelectedTerminator::ConditionalBranchU64LessThan { when_not_less, .. }
+                | SelectedTerminator::ConditionalBranchI64LessThan { when_not_less, .. } => {
+                    Some(when_not_less.block)
+                }
+                SelectedTerminator::ConditionalBranchU64GreaterOrEqual { when_less, .. }
+                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { when_less, .. } => {
+                    Some(when_less.block)
+                }
+                _ => None,
+            };
+            if let Some(ft_block) = ft {
+                let dst = pos_of(ft_block).expect("fallthrough target must exist");
+                assert_ne!(
+                    dst, src,
+                    "{context}: self-fallthrough on block {:?}",
+                    block.id
+                );
+                assert!(
+                    preceding[dst].replace(src).is_none(),
+                    "{context}: duplicate fallthrough predecessor into block {:?}",
+                    ft_block
+                );
+                following[src] = Some(dst);
+            }
+        }
+        assert!(
+            preceding[entry_idx].is_none(),
+            "{context}: conditional branch falls through into entry block"
+        );
+        let mut visited = vec![false; count];
+        let mut order_len = 0usize;
+        for root in (0..count).filter(|&i| preceding[i].is_none()) {
+            let mut cur = Some(root);
+            while let Some(idx) = cur {
+                assert!(
+                    !std::mem::replace(&mut visited[idx], true),
+                    "{context}: fallthrough cycle through block {:?}",
+                    func.blocks[idx].id
+                );
+                order_len += 1;
+                cur = following[idx];
+            }
+        }
+        assert_eq!(
+            order_len, count,
+            "{context}: fallthrough graph contains an unreachable cycle"
+        );
+    };
+
+    for target in [NativeTarget::windows_x64(), NativeTarget::macos_arm64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+        let cmp_row = env.constraint(keys.compare_i64_immediate).unwrap();
+        let br_row = env.constraint(keys.conditional_branch).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: super::make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let mk_succ = |block: u32, src: u64, edge: u64| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(edge).unwrap()),
+            block: SelectedBlockId(block),
+            source_target: BlockId::new(src).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+        let mk_contracts = |machine: u64| {
+            std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: MachineId::new(machine).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                boundary_settlements: Vec::new(),
+                memory_accesses: Vec::new(),
+                virtual_registers: vec![VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: 0,
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                }],
+                structural_block_parameters: Vec::new(),
+            })
+        };
+
+        // Case 1 (`resolve_val_scalar_ty` shape: `ty > 0 && (ty < 2000 || ty >= 3000)`):
+        // B0 falls through to B4 (`arm2`), B1 falls through to B2, and B2 falls through to B3 (`arm1`)
+        // while branching to B4 (`other2`). Folding B1+B2 must preserve the `B1 -> B3` fallthrough
+        // chain (`ConditionalBranchU64LessThan`) instead of redirecting `B1`'s fallthrough to B4
+        // (which already has B0 as its fallthrough predecessor).
+        let mut shared_ft_func = SelectedFunction {
+            contracts: mk_contracts(30),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![mk_inst(
+                        0,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(1),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_row,
+                        &[VirtualRegisterId(0)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                        instruction: mk_inst(
+                            1,
+                            SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_not_less: mk_succ(1, 2, 1),
+                        when_less: mk_succ(4, 5, 2),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: vec![mk_inst(
+                        2,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(2000),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_row,
+                        &[VirtualRegisterId(0)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                        instruction: mk_inst(
+                            3,
+                            SelectedInstructionKind::ConditionalBranchU64LessThan,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_less: mk_succ(3, 4, 3),
+                        when_not_less: mk_succ(2, 3, 4),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![mk_inst(
+                        4,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(3000),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_row,
+                        &[VirtualRegisterId(0)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                        instruction: mk_inst(
+                            5,
+                            SelectedInstructionKind::ConditionalBranchU64LessThan,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_less: mk_succ(4, 5, 5),
+                        when_not_less: mk_succ(3, 4, 6),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            6,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(0)],
+                        ),
+                        psi_return_edge: EdgeId::new(7).unwrap(),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(4),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            7,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(0)],
+                        ),
+                        psi_return_edge: EdgeId::new(8).unwrap(),
+                    },
+                },
+            ]),
+        };
+        assert_valid_fallthrough_forest(&shared_ft_func, "shared_ft before fold");
+        assert!(
+            super::strength_reduce::fold_range_checks(&mut shared_ft_func, &env, &keys, gpr_class),
+            "{target:?}: shared-fallthrough range check should fold via inverted polarity"
+        );
+        assert_eq!(shared_ft_func.blocks.len(), 4);
+        assert!(
+            matches!(
+                &shared_ft_func.blocks[1].terminator,
+                SelectedTerminator::ConditionalBranchU64LessThan {
+                    when_less,
+                    when_not_less,
+                    ..
+                } if when_less.block == SelectedBlockId(4) && when_not_less.block == SelectedBlockId(3)
+            ),
+            "{target:?}: expected B1 to branch to B4 and fall through to B3, got {:?}",
+            shared_ft_func.blocks[1].terminator
+        );
+        assert_valid_fallthrough_forest(&shared_ft_func, "shared_ft after fold");
+
+        // Case 2 (backedge into entry): B0 -> B1 -> B2 -> B3, where B2 branches back to B0 (`other2`).
+        // Folding B1+B2 must keep B3 as fallthrough (`ConditionalBranchU64LessThan`) so B1 never
+        // falls through into entry block B0 or closes a fallthrough cycle.
+        let mut entry_backedge_func = SelectedFunction {
+            contracts: mk_contracts(31),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![mk_inst(
+                        0,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(1),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_row,
+                        &[VirtualRegisterId(0)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                        instruction: mk_inst(
+                            1,
+                            SelectedInstructionKind::ConditionalBranchU64LessThan,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_less: mk_succ(3, 4, 1),
+                        when_not_less: mk_succ(1, 2, 2),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: vec![mk_inst(
+                        2,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(2000),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_row,
+                        &[VirtualRegisterId(0)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                        instruction: mk_inst(
+                            3,
+                            SelectedInstructionKind::ConditionalBranchU64LessThan,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_less: mk_succ(3, 4, 3),
+                        when_not_less: mk_succ(2, 3, 4),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![mk_inst(
+                        4,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(3000),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_row,
+                        &[VirtualRegisterId(0)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                        instruction: mk_inst(
+                            5,
+                            SelectedInstructionKind::ConditionalBranchU64LessThan,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_less: mk_succ(0, 1, 5),
+                        when_not_less: mk_succ(3, 4, 6),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            6,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(0)],
+                        ),
+                        psi_return_edge: EdgeId::new(7).unwrap(),
+                    },
+                },
+            ]),
+        };
+        assert_valid_fallthrough_forest(&entry_backedge_func, "entry_backedge before fold");
+        assert!(
+            super::strength_reduce::fold_range_checks(
+                &mut entry_backedge_func,
+                &env,
+                &keys,
+                gpr_class
+            ),
+            "{target:?}: entry-backedge range check should fold via inverted polarity"
+        );
+        assert_eq!(entry_backedge_func.blocks.len(), 3);
+        assert!(
+            matches!(
+                &entry_backedge_func.blocks[1].terminator,
+                SelectedTerminator::ConditionalBranchU64LessThan {
+                    when_less,
+                    when_not_less,
+                    ..
+                } if when_less.block == SelectedBlockId(0) && when_not_less.block == SelectedBlockId(3)
+            ),
+            "{target:?}: expected B1 to branch to entry B0 and fall through to B3"
+        );
+        assert_valid_fallthrough_forest(&entry_backedge_func, "entry_backedge after fold");
+
+        // Case 3 (negative guard): if neither successor can legally serve as B1's fallthrough
+        // (`shared` is already claimed by B0, and `other2` is the entry block B0), do not fold.
+        let mut blocked_func = SelectedFunction {
+            contracts: mk_contracts(32),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![mk_inst(
+                        0,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(1),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_row,
+                        &[VirtualRegisterId(0)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                        instruction: mk_inst(
+                            1,
+                            SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_not_less: mk_succ(1, 2, 1),
+                        when_less: mk_succ(3, 4, 2),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: vec![mk_inst(
+                        2,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(2000),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_row,
+                        &[VirtualRegisterId(0)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                        instruction: mk_inst(
+                            3,
+                            SelectedInstructionKind::ConditionalBranchU64LessThan,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_less: mk_succ(3, 4, 3),
+                        when_not_less: mk_succ(2, 3, 4),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![mk_inst(
+                        4,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(3000),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_row,
+                        &[VirtualRegisterId(0)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                        instruction: mk_inst(
+                            5,
+                            SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_not_less: mk_succ(3, 4, 5),
+                        when_less: mk_succ(0, 1, 6),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            6,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(0)],
+                        ),
+                        psi_return_edge: EdgeId::new(7).unwrap(),
+                    },
+                },
+            ]),
+        };
+        assert!(
+            !super::strength_reduce::fold_range_checks(&mut blocked_func, &env, &keys, gpr_class),
+            "{target:?}: fold must be skipped when neither successor can legally be B1's fallthrough"
+        );
+        assert_eq!(blocked_func.blocks.len(), 4);
+    }
+}
