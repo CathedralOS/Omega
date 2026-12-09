@@ -660,14 +660,94 @@ requires st.frame_depth >= 1, st.frame_depth <= |pw_cod|::PSI_MAX_FRAMES termina
     }
     machine do_call(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, oidx: u64) -> |pw_cod|::StepRes
     requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? {
+        let tag: u8 = m.op_tag[oidx];
         let callee_mid: u64 = m.op_arg0[oidx];
         let first_ca: u64 = m.op_arg1[oidx];
         let cnt: u64 = m.op_imm[oidx];
         let dst: u64 = m.op_dst[oidx];
         let cslot: u64 = |pw_cod|::find_machine_slot(m, callee_mid);
-        transition st.frame_depth < |pw_cod|::PSI_MAX_FRAMES && cslot > 0 && cslot < |pw_cod|::PSI_MAX_MACHINES {
-            true -> push_frame(m, st, f, cslot, first_ca, cnt, dst),
+        let bslot: u64 = st.frame_blk[f];
+        let at_end: bool = bslot < |pw_cod|::PSI_MAX_BLKS && st.frame_pc[f] == m.blk_op_count[bslot];
+        let ttag: u8 = match at_end { true -> m.blk_term_tag[bslot], _ -> 0 };
+        let is_tail_pos: bool = at_end && (
+            (ttag == |pw_cod|::P_TERM_RETURN && tag == |pw_cod|::P_OP_CALL && m.blk_term_arg0[bslot] == dst)
+            || (ttag == |pw_cod|::P_TERM_RETURN_UNIT && tag == |pw_cod|::P_OP_CALL_UNIT)
+        );
+        let my_mem_base: u64 = match f > 0 { true -> st.frame_mem_end[f - 1] as u64, _ -> 64 };
+        let can_tail: bool = is_tail_pos && cnt <= 64 && cslot > 0 && cslot < |pw_cod|::PSI_MAX_MACHINES
+            && tail_args_safe(m, st, f, first_ca, cnt, my_mem_base, 0);
+        transition {
+            can_tail -> tail_reuse_frame(m, st, f, cslot, first_ca, cnt),
+            st.frame_depth < |pw_cod|::PSI_MAX_FRAMES && cslot > 0 && cslot < |pw_cod|::PSI_MAX_MACHINES -> push_frame(m, st, f, cslot, first_ca, cnt, dst),
             _ -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 }
+        }
+    }
+    machine tail_args_safe(m: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState, f: u64, first_ca: u64, cnt: u64, my_mem_base: u64, k: u64) -> bool
+    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+        transition k < cnt && k < 64 {
+            true -> step_tas(m, st, f, first_ca, cnt, my_mem_base, k),
+            _ -> true
+        }
+    }
+    machine step_tas(m: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState, f: u64, first_ca: u64, cnt: u64, my_mem_base: u64, k: u64) -> bool
+    requires f < |pw_cod|::PSI_MAX_FRAMES, k < 64 terminates? {
+        transition first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
+            true -> {
+                let vid: u64 = m.call_args[first_ca + k];
+                let is_agg: u8 = |pw_cod|::get_val_agg(st, f, vid);
+                let is_ptr: u8 = |pw_cod|::get_val_ptr(st, f, vid);
+                let av: u64 = |pw_cod|::get_val(st, f, vid);
+                let local_ptr: bool = is_ptr != 0 && av >= my_mem_base;
+                match is_agg != 0 || local_ptr {
+                    true -> false,
+                    _ -> tail_args_safe(m, st, f, first_ca, cnt, my_mem_base, k + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+    machine tail_reuse_frame(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, cslot: u64, first_ca: u64, cnt: u64) -> |pw_cod|::StepRes
+    requires f < |pw_cod|::PSI_MAX_FRAMES, cslot < |pw_cod|::PSI_MAX_MACHINES, cnt <= 64 terminates? {
+        mutable saved_v: [u64; 64];
+        mutable saved_hi: [u64; 64];
+        mutable saved_ptr: [u8; 64];
+        save_args(m, st, f, first_ca, cnt, 0, @mutable saved_v, @mutable saved_hi, @mutable saved_ptr);
+        let fblk: u64 = m.machine_first_blk[cslot];
+        transition m.machine_blk_count[cslot] > 0 && fblk < |pw_cod|::PSI_MAX_BLKS && |pw_evl|::reserve_frame(m, st, cslot, f) {
+            true -> {
+                restore_args(st, f, cnt, 0, @saved_v, @saved_hi, @saved_ptr);
+                st.frame_mid[f] = cslot;
+                st.frame_blk[f] = fblk;
+                st.frame_pc[f] = 0;
+                |pw_cod|::StepRes { status: 0, exit_code: 0 }
+            },
+            _ -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 }
+        }
+        machine save_args(m: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState, f: u64, first_ca: u64, cnt: u64, k: u64, sv: @mutable [u64; 64], shi: @mutable [u64; 64], sp: @mutable [u8; 64])
+        requires f < |pw_cod|::PSI_MAX_FRAMES, cnt <= 64 terminates? {
+            transition k < cnt && k < 64 && first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
+                true -> {
+                    let vid: u64 = m.call_args[first_ca + k];
+                    sv[k] = |pw_cod|::get_val(st, f, vid);
+                    shi[k] = |pw_cod|::get_vec_hi(st, f, vid);
+                    sp[k] = |pw_cod|::get_val_ptr(st, f, vid);
+                    save_args(m, st, f, first_ca, cnt, k + 1, sv, shi, sp)
+                },
+                _ -> {}
+            }
+        }
+        machine restore_args(st: @mutable |pw_cod|::PsiExecState, f: u64, cnt: u64, k: u64, sv: @[u64; 64], shi: @[u64; 64], sp: @[u8; 64])
+        requires f < |pw_cod|::PSI_MAX_FRAMES, cnt <= 64 terminates? {
+            transition k < cnt && k < 64 {
+                true -> {
+                    let param: u64 = |pw_cod|::slot(st.frame_places[f], k + 1, |pw_cod|::PSI_MAX_SLOTS);
+                    match param < |pw_cod|::PSI_MAX_SLOTS { true -> { st.places_hi[param] = shi[k]; }, _ -> {} };
+                    |pw_evl|::set_place(st, f, k + 1, sv[k]);
+                    |pw_cod|::set_place_ptr(st, f, k + 1, sp[k]);
+                    restore_args(st, f, cnt, k + 1, sv, shi, sp)
+                },
+                _ -> {}
+            }
         }
     }
     machine push_frame(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, cslot: u64, first_ca: u64, cnt: u64, dst: u64) -> |pw_cod|::StepRes
@@ -1252,8 +1332,9 @@ public machine psi_exec_step_or_host(m: @|pw_cod|::PsiModule, st: @mutable |pw_c
         let cid: u64 = m.op_arg0[oidx];
         let is_hc: bool = (tag == |pw_cod|::P_OP_CALL || tag == |pw_cod|::P_OP_CALL_UNIT || tag == |pw_cod|::P_OP_BOUND_CALL)
             && cid >= |pw_cod|::HOST_SVC_MIN && cid <= |pw_cod|::HOST_SVC_MAX;
-        transition is_hc {
-            true -> yield_host(st, f, oidx, cid),
+        transition {
+            tag == |pw_cod|::P_OP_IO_CALL -> yield_host(st, f, oidx, |pw_cod|::HOST_SVC_IO_CALL),
+            is_hc -> yield_host(st, f, oidx, cid),
             _ -> run_plain(m, st, f)
         }
     }
@@ -1344,6 +1425,7 @@ public const HOST_SVC_F32_FMA: u64 = |pw_cod|::HOST_SVC_F32_FMA;
 public const HOST_SVC_F64_CLASSIFY: u64 = |pw_cod|::HOST_SVC_F64_CLASSIFY;
 public const HOST_SVC_F64_FMA: u64 = |pw_cod|::HOST_SVC_F64_FMA;
 public const HOST_SVC_FREE_EXTENT: u64 = |pw_cod|::HOST_SVC_FREE_EXTENT;
+public const HOST_SVC_IO_CALL: u64 = |pw_cod|::HOST_SVC_IO_CALL;
 public const HOST_SVC_MAX: u64 = |pw_cod|::HOST_SVC_MAX;
 public const HOST_SVC_MEM_LOAD_U64: u64 = |pw_cod|::HOST_SVC_MEM_LOAD_U64;
 public const HOST_SVC_MEM_LOAD_U8: u64 = |pw_cod|::HOST_SVC_MEM_LOAD_U8;
@@ -1472,6 +1554,9 @@ public const P_OP_GET_TAG: u8 = |pw_cod|::P_OP_GET_TAG;
 public const P_OP_INDEX_READ: u8 = |pw_cod|::P_OP_INDEX_READ;
 public const P_OP_INDEX_WRITE: u8 = |pw_cod|::P_OP_INDEX_WRITE;
 public const P_OP_INT_BIT_OP: u8 = |pw_cod|::P_OP_INT_BIT_OP;
+public const P_OP_IO_CALL: u8 = |pw_cod|::P_OP_IO_CALL;
+public const P_OP_SIMD_PACKED: u8 = |pw_cod|::P_OP_SIMD_PACKED;
+public const P_OP_SIMD_PACKED_MEM: u8 = |pw_cod|::P_OP_SIMD_PACKED_MEM;
 public const P_OP_INT_CAST: u8 = |pw_cod|::P_OP_INT_CAST;
 public const P_OP_INT_CONST: u8 = |pw_cod|::P_OP_INT_CONST;
 public const P_OP_INT_WIDEN: u8 = |pw_cod|::P_OP_INT_WIDEN;

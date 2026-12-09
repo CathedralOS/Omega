@@ -1,8 +1,10 @@
 use {omega}/build/dependency.omg;
+use layout_storage_emit_test.omg as ls_test;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "compiler_psi_to_native" };
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
         location: "../foundation"
     }));
+    _ = builder.tests.group::<|ls_test|::LayoutStorageEmitTests::run, |ls_test|::with_layout_emit_arenas>();
 }

@@ -700,7 +700,7 @@ public machine is_self_tail_at(
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let max_a: u64 = abi_max_reg_args(arch);
         let bty: u16 = |fir|::strip_domains(prog, ir.ret_type);
-        let ok_ret: bool = !|fir|::is_data_type(bty) && bty != |fir|::TY_SLICE && bty != |fir|::TY_ARRAY;
+        let ok_ret: bool = !|fir|::is_data_type(bty) && !|fir|::is_layout_storage_type(bty) && bty != |fir|::TY_SLICE && bty != |fir|::TY_ARRAY;
         let ok_basic: bool = !erased
             && ins.op == |fir|::OP_CALL
             && ins.arg0 == ir.decl_id
@@ -766,9 +766,20 @@ public machine plan_needs_sret(
         transition {
             carrier == |fir|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_arr_sz(prog, decl_id),
             |fir|::is_data_type(carrier) -> read_data_sz(prog, |fir|::data_decl_id(carrier)),
+            |fir|::is_layout_storage_type(carrier) -> read_ls_sz(prog, |fir|::layout_storage_tid(carrier)),
             carrier == |fir|::TY_SLICE -> 16,
             _ -> 0
         }
+    }
+    machine read_ls_sz(prog: @|pops|::ProgramArena, tid: u64) -> u64 terminates? {
+        transition tid > 0 && tid < |arena|::MAX_TYPES {
+            true -> read_ls(prog, tid),
+            _ -> 0
+        }
+    }
+    machine read_ls(prog: @|pops|::ProgramArena, tid: u64) -> u64
+    requires tid < |arena|::MAX_TYPES terminates? {
+        prog.types[tid].byte_size
     }
     machine read_arr_sz(prog: @|pops|::ProgramArena, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {

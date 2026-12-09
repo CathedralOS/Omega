@@ -680,8 +680,8 @@ machine is_sibling_tail_a64(
                 && (ir.ret_type == |fir|::TY_UNIT || ir.ret_type == |fir|::TY_NONE)
                 && (ins.type_id == |fir|::TY_UNIT || ins.type_id == |fir|::TY_NONE));
         let scalar_ret: bool = plan.plan_sret == 0
-            && !|fir|::is_data_type(ins.type_id) && ins.type_id != |fir|::TY_ARRAY && !|fir|::is_simd_type(ins.type_id)
-            && !|fir|::is_data_type(ir.ret_type) && ir.ret_type != |fir|::TY_ARRAY && !|fir|::is_simd_type(ir.ret_type);
+            && !|fir|::is_data_type(ins.type_id) && !|fir|::is_layout_storage_type(ins.type_id) && ins.type_id != |fir|::TY_ARRAY && !|fir|::is_simd_type(ins.type_id)
+            && !|fir|::is_data_type(ir.ret_type) && !|fir|::is_layout_storage_type(ir.ret_type) && ir.ret_type != |fir|::TY_ARRAY && !|fir|::is_simd_type(ir.ret_type);
         let ok_hdr: bool = !nxt_er
             && ins.op == |fir|::OP_CALL
             && nxt.op == |fir|::OP_RETURN
@@ -731,6 +731,7 @@ machine is_sibling_tail_a64(
         let ok_v: bool = !is_local_borrow
             && !|fir|::is_erased_type(prog, ty)
             && !|fir|::is_data_type(ty)
+            && !|fir|::is_layout_storage_type(ty)
             && !|fir|::is_qual_type(ty)
             && !|fir|::is_simd_type(ty)
             && ty != |fir|::TY_ARRAY
@@ -928,7 +929,7 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         ty == |fir|::TY_BORROW || ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_BORROW_WRITE
     }
     machine is_agg_field_ty(ty: u16) -> bool terminates? {
-        |fir|::is_data_type(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE
+        |fir|::is_data_type(ty) || |fir|::is_layout_storage_type(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE
     }
     machine emit_deref_field_read_a64(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, dst_v: u64, borrow_p: u64, f_off: u64, raw_ty: u16, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition dst_v > 0 && dst_v <= ir.val_count && dst_v < 1024
@@ -1043,7 +1044,7 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         }
     }
     machine emit_slice_read_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-        transition inst.imm == 0 && !|fir|::is_data_type(inst.type_id)
+        transition inst.imm == 0 && !|fir|::is_data_type(inst.type_id) && !|fir|::is_layout_storage_type(inst.type_id)
             && inst.arg0 > 0 && inst.arg0 <= ir.place_count && inst.arg0 < 128
             && inst.arg1 > 0 && inst.arg1 <= ir.val_count && inst.arg1 < 1024
             && inst.dst > 0 && inst.dst <= ir.val_count && inst.dst < 1024 {
@@ -1053,7 +1054,7 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         machine do_sr(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, pid: u64, idx_v: u64, dst: u64, ety: u16, out: @mutable |obuf|::OutputBuffer) -> bool
         requires pid > 0, pid < 128 terminates? {
             let elem_ty: u16 = ir.places[pid].elem_type;
-            let stride: u64 = match elem_ty != |fir|::TY_NONE && !|fir|::is_data_type(elem_ty) {
+            let stride: u64 = match elem_ty != |fir|::TY_NONE && !|fir|::is_data_type(elem_ty) && !|fir|::is_layout_storage_type(elem_ty) {
                 true -> |fir|::scalar_byte_size(elem_ty),
                 _ -> |fir|::scalar_byte_size(ety)
             };
@@ -1069,7 +1070,7 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         }
     }
     machine emit_slice_write_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-        transition inst.imm == 0 && !|fir|::is_data_type(inst.type_id)
+        transition inst.imm == 0 && !|fir|::is_data_type(inst.type_id) && !|fir|::is_layout_storage_type(inst.type_id)
             && inst.dst > 0 && inst.dst <= ir.place_count && inst.dst < 128
             && inst.arg0 > 0 && inst.arg0 <= ir.val_count && inst.arg0 < 1024
             && inst.arg1 > 0 && inst.arg1 <= ir.val_count && inst.arg1 < 1024 {
@@ -1079,7 +1080,7 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         machine do_sw(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, pid: u64, idx_v: u64, val_v: u64, ety: u16, out: @mutable |obuf|::OutputBuffer) -> bool
         requires pid > 0, pid < 128 terminates? {
             let elem_ty: u16 = ir.places[pid].elem_type;
-            let stride: u64 = match elem_ty != |fir|::TY_NONE && !|fir|::is_data_type(elem_ty) {
+            let stride: u64 = match elem_ty != |fir|::TY_NONE && !|fir|::is_data_type(elem_ty) && !|fir|::is_layout_storage_type(elem_ty) {
                 true -> |fir|::scalar_byte_size(elem_ty),
                 _ -> |fir|::scalar_byte_size(ety)
             };
@@ -1374,7 +1375,7 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         let is_fp: bool = |ra|::is_scalar_float_type(inst.type_id);
         let is_f64: bool = inst.type_id != |fir|::TY_F32;
         let poff: u32 = |enc|::a64_place_off(ir, inst.arg0);
-        let rty: u16 = match ir.frame_bytes > 0 && !|fir|::is_borrow_type(inst.type_id) && inst.type_id != |fir|::TY_SLICE && inst.type_id != |fir|::TY_ARRAY && !|fir|::is_data_type(inst.type_id) {
+        let rty: u16 = match ir.frame_bytes > 0 && !|fir|::is_borrow_type(inst.type_id) && inst.type_id != |fir|::TY_SLICE && inst.type_id != |fir|::TY_ARRAY && !|fir|::is_data_type(inst.type_id) && !|fir|::is_layout_storage_type(inst.type_id) {
             true -> inst.type_id,
             _ -> |fir|::TY_U64
         };
@@ -1399,7 +1400,7 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         let is_fp: bool = |ra|::is_scalar_float_type(inst.type_id);
         let is_f64: bool = inst.type_id != |fir|::TY_F32;
         let poff: u32 = |enc|::a64_place_off(ir, inst.dst);
-        let wty: u16 = match ir.frame_bytes > 0 && !|fir|::is_borrow_type(inst.type_id) && inst.type_id != |fir|::TY_SLICE && inst.type_id != |fir|::TY_ARRAY && !|fir|::is_data_type(inst.type_id) {
+        let wty: u16 = match ir.frame_bytes > 0 && !|fir|::is_borrow_type(inst.type_id) && inst.type_id != |fir|::TY_SLICE && inst.type_id != |fir|::TY_ARRAY && !|fir|::is_data_type(inst.type_id) && !|fir|::is_layout_storage_type(inst.type_id) {
             true -> inst.type_id,
             _ -> |fir|::TY_U64
         };
@@ -2595,7 +2596,7 @@ public machine emit_arm64_with_ready_plan(
     requires pid < 128, arg_idx < 64 terminates? {
         let poff: u64 = |enc|::a64_place_off(ir, pid) as u64;
         let pty: u16 = ir.places[pid].type_id;
-        let wty: u16 = match ir.frame_bytes > 0 && !|fir|::is_borrow_type(pty) && pty != |fir|::TY_SLICE && pty != |fir|::TY_ARRAY && !|fir|::is_data_type(pty) {
+        let wty: u16 = match ir.frame_bytes > 0 && !|fir|::is_borrow_type(pty) && pty != |fir|::TY_SLICE && pty != |fir|::TY_ARRAY && !|fir|::is_data_type(pty) && !|fir|::is_layout_storage_type(pty) {
             true -> pty,
             _ -> |fir|::TY_U64
         };

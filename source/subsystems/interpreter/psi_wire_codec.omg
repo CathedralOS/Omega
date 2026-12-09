@@ -141,6 +141,9 @@ public const P_OP_OPEN_SOME: u8         = 181;
 public const P_OP_TASK_START: u8        = 182;
 public const P_OP_TASK_CONTROL: u8      = 183;
 public const P_OP_INT_BIT_OP: u8        = 184; // IntegerBitOp (imm: 0=ctz, 1=clz, 2=bswap on u64/u32)
+public const P_OP_IO_CALL: u8           = 185; // Host stream/IO call (OP_IO_CALL)
+public const P_OP_SIMD_PACKED: u8       = 186; // 128-bit checked packed SIMD (OP_SIMD_PACKED)
+public const P_OP_SIMD_PACKED_MEM: u8   = 187; // Memory-backed packed SIMD kernel (OP_SIMD_PACKED_MEM)
 public const P_OP_BYTE_SEQ_PRED: u8     = 104;
 
 // Disjoint high-bit interpreter address namespaces (counts_and_addresses.md):
@@ -393,6 +396,9 @@ public machine is_valid_psi_op_tag(tag: u8) -> bool terminates? {
         182 -> true,  // TaskStart
         183 -> true,  // TaskControl
         184 -> true,  // IntegerBitOp (ctz/clz/bswap)
+        185 -> true,  // IoCall (console/host stream)
+        186 -> true,  // SimdPacked (checked packed SIMD)
+        187 -> true,  // SimdPackedMem
         // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87, 109, 110 and all unknown tags:
         _   -> false
     }
@@ -433,12 +439,12 @@ public machine w_u8(buf: @mutable PsiBuffer, v: u8) -> bool terminates? {
 }
 
 public machine w_u16(buf: @mutable PsiBuffer, v: u16) -> bool terminates? {
-    transition buf.len <= 65534 {
+    transition buf.len <= 131070 {
         true -> do_w(buf, v),
         _ -> fail_w(buf)
     }
     machine do_w(buf: @mutable PsiBuffer, v: u16) -> bool
-    requires buf.len <= 65534 terminates? {
+    requires buf.len <= 131070 terminates? {
         let p: u64 = buf.len;
         buf.bytes[p]     = (v & 255) as u8;
         buf.bytes[p + 1] = ((v >> 8) & 255) as u8;
@@ -453,12 +459,12 @@ public machine w_u16(buf: @mutable PsiBuffer, v: u16) -> bool terminates? {
 }
 
 public machine w_u32(buf: @mutable PsiBuffer, v: u32) -> bool terminates? {
-    transition buf.len <= 65532 {
+    transition buf.len <= 131068 {
         true -> do_w(buf, v),
         _ -> fail_w(buf)
     }
     machine do_w(buf: @mutable PsiBuffer, v: u32) -> bool
-    requires buf.len <= 65532 terminates? {
+    requires buf.len <= 131068 terminates? {
         let p: u64 = buf.len;
         buf.bytes[p]     = (v & 255) as u8;
         buf.bytes[p + 1] = ((v >> 8) & 255) as u8;
@@ -475,12 +481,12 @@ public machine w_u32(buf: @mutable PsiBuffer, v: u32) -> bool terminates? {
 }
 
 public machine w_u64(buf: @mutable PsiBuffer, v: u64) -> bool terminates? {
-    transition buf.len <= 65528 {
+    transition buf.len <= 131064 {
         true -> do_w(buf, v),
         _ -> fail_w(buf)
     }
     machine do_w(buf: @mutable PsiBuffer, v: u64) -> bool
-    requires buf.len <= 65528 terminates? {
+    requires buf.len <= 131064 terminates? {
         let p: u64 = buf.len;
         buf.bytes[p]     = (v & 255) as u8;
         buf.bytes[p + 1] = ((v >> 8) & 255) as u8;
@@ -540,13 +546,13 @@ public machine r_u16(buf: @mutable PsiBuffer) -> ReadU16 terminates? {
     }
     machine check_rem(buf: @mutable PsiBuffer) -> ReadU16
     requires buf.len <= PSI_MAX_BYTES, buf.pos <= buf.len terminates? {
-        transition buf.len - buf.pos >= 2 && buf.pos <= 65534 {
+        transition buf.len - buf.pos >= 2 && buf.pos <= 131070 {
             true -> do_r(buf),
             _ -> fail_r(buf)
         }
     }
     machine do_r(buf: @mutable PsiBuffer) -> ReadU16
-    requires buf.pos <= 65534 terminates? {
+    requires buf.pos <= 131070 terminates? {
         let p: u64 = buf.pos;
         let b0: u16 = buf.bytes[p] as u16;
         let b1: u16 = buf.bytes[p + 1] as u16;
@@ -567,13 +573,13 @@ public machine r_u32(buf: @mutable PsiBuffer) -> ReadU32 terminates? {
     }
     machine check_rem(buf: @mutable PsiBuffer) -> ReadU32
     requires buf.len <= PSI_MAX_BYTES, buf.pos <= buf.len terminates? {
-        transition buf.len - buf.pos >= 4 && buf.pos <= 65532 {
+        transition buf.len - buf.pos >= 4 && buf.pos <= 131068 {
             true -> do_r(buf),
             _ -> fail_r(buf)
         }
     }
     machine do_r(buf: @mutable PsiBuffer) -> ReadU32
-    requires buf.pos <= 65532 terminates? {
+    requires buf.pos <= 131068 terminates? {
         let p: u64 = buf.pos;
         let b0: u32 = buf.bytes[p] as u32;
         let b1: u32 = buf.bytes[p + 1] as u32;
@@ -681,6 +687,7 @@ public machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 terminates? {
         35 -> P_OP_SLICE_LEN,    // OP_SLICE_LEN
         36 -> P_OP_SLICE_READ,   // OP_SLICE_READ
         37 -> P_OP_MAKE_SLICE,   // OP_MAKE_SLICE
+        38 -> P_OP_IO_CALL,      // OP_IO_CALL
         39 -> P_OP_NEG_TRAP,     // OP_NEG_TRAP
         40 -> P_OP_BIT_NOT,      // OP_BIT_NOT
         41 -> P_OP_BIT_XOR,      // OP_BIT_XOR
@@ -722,6 +729,8 @@ public machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 terminates? {
         102 -> P_OP_SIMD_UN,     // OP_SIMD_UNOP
         103 -> P_OP_SIMD_SHUFFLE,// OP_SIMD_SHUFFLE
         104 -> P_OP_SIMD_LANE,   // OP_SIMD_LANE
+        105 -> P_OP_SIMD_PACKED, // OP_SIMD_PACKED
+        106 -> P_OP_SIMD_PACKED_MEM, // OP_SIMD_PACKED_MEM
         87  -> P_OP_STORAGE_ALIGN, // OP_ALIGN_OF_LOC
         110 -> P_OP_SELECT_MACHINE, // OP_SELECT_MACHINE
         111 -> P_OP_CALL_MACHINE,   // OP_CALL_INDIRECT
@@ -748,6 +757,7 @@ public machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 terminates? {
         76  -> P_OP_ATOMIC_FENCE,   // OP_ATOMIC_FENCE (M18)
         77  -> P_OP_BORROW_AT,      // OP_NATIVE_BORROW_AT (M18)
         78  -> P_OP_UPGRADE_MUT,    // OP_NATIVE_UPGRADE_MUT (M18)
+        141 -> P_OP_REGISTER_OBS,   // OP_ASM_INST (checked asm audit/fence; HLT overridden in push_op)
         146 -> P_OP_GDT,            // OP_HW_INSTALL (M18)
         150 -> P_OP_FOREIGN_CALL,   // OP_FOREIGN_CALL (M18)
         156 -> P_OP_ASM_HALT,       // OP_ASM_HALT (M18 -> PSI_OUTCOME_HALTED = 5)
@@ -766,6 +776,9 @@ public machine is_erased_fir_op(op: u8) -> bool terminates? {
         || op == |fir|::OP_CONTENT_CHECK
         || op == |fir|::OP_ENTRY_STACK
         || op == |fir|::OP_CRITICAL_SECTION
+        || op == |fir|::OP_ASM_BEGIN
+        || op == |fir|::OP_ASM_TRANSITION
+        || op == |fir|::OP_ASM_END
         || (op >= |fir|::OP_QUOTIENT_PROJECT && op <= |fir|::OP_LOCK_TRY)
         || op == |fir|::OP_MATH_APP
 }
@@ -794,7 +807,7 @@ public machine ir_val_is_f64(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vi
                 let ins: |fir|::Inst = ir.insts[di];
                 match ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN || ins.op == |fir|::OP_CAST {
                     true -> ir_val_is_f64(prog, ir, ins.arg0, depth + 1),
-                    _ -> match (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && ins.arg0 > 0 && ins.arg0 < 128 {
+                    _ -> match (ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_MOVE && ins.arg1 == |fir|::FIELD_WHOLE)) && ins.arg0 > 0 && ins.arg0 < 128 {
                         true -> strip_ir_domains(prog, ir.places[ins.arg0].type_id) == |fir|::TY_F64,
                         _ -> ins.op == |fir|::OP_CONST_FLOAT && strip_ir_domains(prog, ins.type_id) == |fir|::TY_F64
                     }
@@ -821,7 +834,7 @@ public machine ir_unqual_scalar_ty(prog: @|pops|::ProgramArena, ir: @|fir|::Flat
                 let ins: |fir|::Inst = ir.insts[di];
                 match ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN || ins.op == |fir|::OP_CAST {
                     true -> ir_unqual_scalar_ty(prog, ir, ins.arg0, fallback_ty, depth + 1),
-                    _ -> match (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && ins.arg0 > 0 && ins.arg0 < 128 {
+                    _ -> match (ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_MOVE && ins.arg1 == |fir|::FIELD_WHOLE)) && ins.arg0 > 0 && ins.arg0 < 128 {
                         true -> {
                             let pt: u16 = strip_ir_domains(prog, ir.places[ins.arg0].type_id);
                             match pt > 0 && (pt < |fir|::TY_QUAL_BASE || pt >= |fir|::TY_LAYOUT_BASE) { true -> pt, _ -> fallback_ty }
@@ -1055,7 +1068,7 @@ public machine measure_frame(m: @PsiModule, mid: u64) -> FrameShape requires mid
         let a0: u64 = m.op_arg0[i];
         let a1: u64 = m.op_arg1[i];
         let is_dst_place: bool = tag == 43 || tag == 42 || tag == 170 || tag == 46 || tag == 63
-            || tag == 161 || tag == 167 || tag == 169 || tag == 177 || tag == 179 || tag == 182 || tag == 150;
+            || tag == 161 || tag == 167 || tag == 169 || tag == 177 || tag == 179 || tag == 182 || tag == 150 || tag == 187;
         let is_a0_place: bool = tag == 62 || tag == 47 || tag == 66 || tag == 93 || tag == 69 || tag == 56
             || tag == 160 || tag == 163 || tag == 164 || tag == 165 || tag == 166 || tag == 168
             || tag == 172 || tag == 173 || tag == 176 || tag == 181 || tag == 183 || tag == 146
@@ -1955,7 +1968,8 @@ public const HOST_SVC_MEM_LOAD_U8: u64          = 2016;
 public const HOST_SVC_MEM_STORE_U8: u64         = 2017;
 public const HOST_SVC_MEM_LOAD_U64: u64         = 2018;
 public const HOST_SVC_MEM_STORE_U64: u64        = 2019;
-public const HOST_SVC_MAX: u64                  = 2019;
+public const HOST_SVC_IO_CALL: u64              = 2020;
+public const HOST_SVC_MAX: u64                  = 2020;
 
 public const PSI_STEP_CONTINUE: u8  = 0;
 public const PSI_STEP_HOST_CALL: u8 = 10;

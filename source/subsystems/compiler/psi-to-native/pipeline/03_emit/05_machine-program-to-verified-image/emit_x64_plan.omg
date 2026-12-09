@@ -14,7 +14,7 @@ public machine emit_read(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer,
             true -> (|xops|::emit_xmm0_rbp_movdqu(out, 111, |xops|::place_off(ir, src_p)) && |xops|::emit_xmm0_rbp_movdqu(out, 127, |xops|::val_off(plan, vb, dst_v))),
             _ -> match ty == |fir|::TY_U64 || ty == |fir|::TY_I64 || ty == |fir|::TY_BORROW || ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_U64_WRAP {
                 true -> |xops|::emit_qword_mov2(out, |xops|::place_off(ir, src_p), |xops|::val_off(plan, vb, dst_v)),
-                _ -> match |fir|::is_data_type(ty) || ty == |fir|::TY_ARRAY {
+                _ -> match |xops|::is_record_or_layout(ty) || ty == |fir|::TY_ARRAY {
                     true -> (|xops|::emit_rbp_byte(out, 141, |xops|::place_off(ir, src_p)) && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, dst_v))),
                     _    -> (|xops|::emit_rbp_load_typed(out, |xops|::place_off(ir, src_p), ty) && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, dst_v)))
                 }
@@ -91,7 +91,7 @@ public machine emit_store(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: 
                 true -> (|xops|::emit_xmm0_rbp_movdqu(out, 111, |xops|::val_off(plan, vb, src_v)) && |xops|::emit_xmm0_rbp_movdqu(out, 127, |xops|::place_off(ir, dst_p))),
                 _ -> match ty == |fir|::TY_U64 || ty == |fir|::TY_I64 || ty == |fir|::TY_BORROW || ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_U64_WRAP {
                     true -> |xops|::emit_qword_mov2(out, |xops|::val_off(plan, vb, src_v), |xops|::place_off(ir, dst_p)),
-                    _ -> match |fir|::is_data_type(ty) || ty == |fir|::TY_ARRAY {
+                    _ -> match |xops|::is_record_or_layout(ty) || ty == |fir|::TY_ARRAY {
                         true -> {
                             let ssz: u64 = match ty == |fir|::TY_ARRAY {
                                 true -> |xops|::place_arr_bytes(prog, ir, dst_p),
@@ -123,7 +123,7 @@ public machine emit_field_read(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputB
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, src_p < |fir|::MAX_PLACES terminates? {
         let base: u64 = |xops|::place_off(ir, src_p);
         transition base > f_byte_off {
-            true -> match |fir|::is_data_type(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE {
+            true -> match |xops|::is_record_or_layout(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE {
                 true -> (|xops|::emit_rbp_byte(out, 141, base - f_byte_off) && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, dst_v))),
                 _ -> (|xops|::emit_rbp_load_typed(out, base - f_byte_off, ty) && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, dst_v)))
             },
@@ -142,9 +142,9 @@ public machine emit_field_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
         let base: u64 = |xops|::place_off(ir, dst_p);
         let sdi: u64 = match src_v < |fir|::MAX_VALS { true -> ir.vals[src_v].def_inst, _ -> 0 };
         let is_pk_v: bool = sdi > 0 && sdi < |fir|::MAX_INSTS && ir.insts[sdi].op == |fir|::OP_SIMD_PACKED && (ir.insts[sdi].imm & 255) != 59;
-        let is_agg_f: bool = |fir|::is_data_type(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE;
+        let is_agg_f: bool = |xops|::is_record_or_layout(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE;
         let fsz: u64 = match {
-            |fir|::is_data_type(ty) -> |xops|::type_byte_size(prog, ty),
+            |xops|::is_record_or_layout(ty) -> |xops|::type_byte_size(prog, ty),
             ty == |fir|::TY_SLICE -> 16,
             ty == |fir|::TY_ARRAY -> arr_val_byte_size(prog, ir, src_v),
             _ -> 0
@@ -179,7 +179,7 @@ public machine emit_index_read(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let base: u64 = |xops|::place_off(ir, arr_p);
         let pb: u16 = |fir|::strip_domains(prog, ir.places[arr_p].type_id);
         let is_arr: bool = pb == |fir|::TY_ARRAY;
-        let is_agg: bool = |fir|::is_data_type(ety);
+        let is_agg: bool = |xops|::is_record_or_layout(ety);
         transition imm == 0 && !is_agg {
             true -> do_ir_sib(out, plan, vb, dst_v, base, is_arr, idx_v, ety),
             _ -> do_ir_gen(prog, out, plan, vb, dst_v, base, pb, idx_v, imm, ety, is_agg)
@@ -204,7 +204,7 @@ public machine emit_index_read(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let f_off: u64 = imm & 16777215;
         let raw_stride: u64 = (imm >> 24) & 65535;
         let stride: u64 = match raw_stride > 0 { true -> raw_stride, _ -> |xops|::type_byte_size(prog, ety) };
-        let is_val_place: bool = pb == |fir|::TY_ARRAY || |fir|::is_data_type(pb);
+        let is_val_place: bool = pb == |fir|::TY_ARRAY || |xops|::is_record_or_layout(pb);
         let ok_base: bool = match is_val_place {
             true -> |xops|::emit_rbp_rex_byte(out, 76, 141, 157, base),                  // lea r11, [rbp - base]
             _ -> |xops|::emit_rbp_rex_byte(out, 76, 139, 157, base)                      // mov r11, [rbp - base]
@@ -257,7 +257,7 @@ public machine emit_index_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
         let base: u64 = |xops|::place_off(ir, arr_p);
         let pb: u16 = |fir|::strip_domains(prog, ir.places[arr_p].type_id);
         let is_arr: bool = pb == |fir|::TY_ARRAY;
-        let is_agg: bool = |fir|::is_data_type(ety);
+        let is_agg: bool = |xops|::is_record_or_layout(ety);
         let is_zero_const: bool = val_v < |fir|::MAX_VALS && ir.vals[val_v].kind == |fir|::VAL_CONST_INT;
         transition imm == 0 && !is_agg {
             true -> do_iw_sib(out, plan, vb, base, is_arr, idx_v, val_v, ety),
@@ -283,7 +283,7 @@ public machine emit_index_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
         let f_off: u64 = imm & 16777215;
         let raw_stride: u64 = (imm >> 24) & 65535;
         let stride: u64 = match raw_stride > 0 { true -> raw_stride, _ -> |xops|::type_byte_size(prog, ety) };
-        let is_val_place: bool = pb == |fir|::TY_ARRAY || |fir|::is_data_type(pb);
+        let is_val_place: bool = pb == |fir|::TY_ARRAY || |xops|::is_record_or_layout(pb);
         let ok_base: bool = match is_val_place {
             true -> |xops|::emit_rbp_rex_byte(out, 76, 141, 157, base),                  // lea r11, [rbp - base]
             _ -> |xops|::emit_rbp_rex_byte(out, 76, 139, 157, base)                      // mov r11, [rbp - base]
@@ -327,7 +327,7 @@ public machine is_tail_eligible(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
     let c_stk: u64 = caller_stk_slots(prog, ir, abi, reg_cnt);
-    transition !caller_sret && !callee_sret && !|fir|::is_data_type(|fir|::strip_domains(prog, ins.type_id)) && |fir|::strip_domains(prog, ins.type_id) != |fir|::TY_ARRAY && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS && argc <= 32 && first_a <= 512 && first_a + argc <= 512 {
+    transition !caller_sret && !callee_sret && !|xops|::is_record_or_layout(|fir|::strip_domains(prog, ins.type_id)) && |fir|::strip_domains(prog, ins.type_id) != |fir|::TY_ARRAY && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS && argc <= 32 && first_a <= 512 && first_a + argc <= 512 {
         true -> walk(prog, ir, ins.arg0, first_a, 0, 0, argc, abi, reg_cnt, c_stk),
         _ -> false
     }
@@ -346,7 +346,7 @@ public machine is_tail_eligible(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
         let p: |fir|::Place = ir.places[pid];
         let is_er: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
         let bty: u16 = |fir|::strip_domains(prog, p.type_id);
-        let bad_sysv: bool = |xops|::is_sysv_abi(abi) && (bty == |fir|::TY_SLICE || |fir|::is_data_type(bty));
+        let bad_sysv: bool = |xops|::is_sysv_abi(abi) && (bty == |fir|::TY_SLICE || |xops|::is_record_or_layout(bty));
         transition {
             p.kind != |fir|::PLACE_PARAM || is_er -> walk_cp(prog, ir, abi, reg_cnt, pid + 1, rk, sk),
             bad_sysv -> 0,
@@ -380,7 +380,7 @@ public machine is_tail_eligible(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
         let is_param_slice: bool = abi == |obuf|::ABI_WIN64 && ty == |fir|::TY_SLICE && di > 0 && di < |fir|::MAX_INSTS
             && (ir.insts[di].op == |fir|::OP_READ || ir.insts[di].op == |fir|::OP_MOVE || ir.insts[di].op == |fir|::OP_REBORROW) && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < |fir|::MAX_PLACES
             && ir.places[ir.insts[di].arg0].kind == |fir|::PLACE_PARAM;
-        !is_local_borrow && !|fir|::is_data_type(ty) && !|fir|::is_qual_type(ty) && ty != |fir|::TY_ARRAY && (ty != |fir|::TY_SLICE || is_param_slice)
+        !is_local_borrow && !|xops|::is_record_or_layout(ty) && !|fir|::is_qual_type(ty) && ty != |fir|::TY_ARRAY && (ty != |fir|::TY_SLICE || is_param_slice)
     }
 }
 
@@ -764,7 +764,7 @@ requires pid < |fir|::MAX_PLACES, reg_k <= 64, stk_k <= |xops|::X64_STACK_WORDS 
     transition {
         bty == |fir|::TY_SLICE -> spill_slice(abi, reg_cnt, shadow, off, reg_k, stk_k, out),
         bty == |fir|::TY_ARRAY -> spill_agg_sz(|xops|::place_arr_bytes(prog, ir, pid), abi, reg_cnt, shadow, off, reg_k, stk_k, out),
-        |fir|::is_data_type(bty) -> spill_agg_sz(|xops|::type_byte_size(prog, bty), abi, reg_cnt, shadow, off, reg_k, stk_k, out),
+        |xops|::is_record_or_layout(bty) -> spill_agg_sz(|xops|::type_byte_size(prog, bty), abi, reg_cnt, shadow, off, reg_k, stk_k, out),
         _ -> spill_scalar(bty, abi, reg_cnt, shadow, off, reg_k, stk_k, out)
     }
 
@@ -928,7 +928,7 @@ requires vb <= 16777216, vid < |fir|::MAX_VALS, reg_k <= 64, stk_k <= |xops|::X6
     transition {
         ty == |fir|::TY_SLICE -> pass_slice(abi, reg_cnt, shadow, voff, reg_k, stk_k, out),
         ty == |fir|::TY_ARRAY -> pass_agg_sz(arr_val_byte_size(prog, ir, vid), abi, reg_cnt, shadow, voff, reg_k, stk_k, out),
-        |fir|::is_data_type(ty) -> pass_agg_sz(|xops|::type_byte_size(prog, ty), abi, reg_cnt, shadow, voff, reg_k, stk_k, out),
+        |xops|::is_record_or_layout(ty) -> pass_agg_sz(|xops|::type_byte_size(prog, ty), abi, reg_cnt, shadow, voff, reg_k, stk_k, out),
         _ -> pass_scalar(abi, reg_cnt, shadow, voff, reg_k, stk_k, out)
     }
 
@@ -1036,7 +1036,7 @@ public machine emit_slice_read(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
     }
     machine do_sr(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, slice_p: u64, idx_v: u64, imm: u64, ety: u16) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, idx_v <= |fir|::MAX_VALS, slice_p < |fir|::MAX_PLACES terminates? {
-        let is_agg: bool = |fir|::is_data_type(ety);
+        let is_agg: bool = |xops|::is_record_or_layout(ety);
         transition imm == 0 && !is_agg {
             true -> do_sr_sib(ir, out, plan, vb, dst_v, slice_p, idx_v, ety),
             _ -> do_sr_gen(prog, ir, out, plan, vb, dst_v, slice_p, idx_v, imm, ety, is_agg)
@@ -1045,7 +1045,7 @@ public machine emit_slice_read(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
     machine do_sr_sib(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, slice_p: u64, idx_v: u64, ety: u16) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, idx_v <= |fir|::MAX_VALS, slice_p < |fir|::MAX_PLACES terminates? {
         let elem_ty: u16 = ir.places[slice_p].elem_type;
-        let stride: u64 = match elem_ty != |fir|::TY_NONE && !|fir|::is_data_type(elem_ty) {
+        let stride: u64 = match elem_ty != |fir|::TY_NONE && !|xops|::is_record_or_layout(elem_ty) {
             true -> |fir|::scalar_byte_size(elem_ty),
             _ -> |fir|::scalar_byte_size(ety)
         };
@@ -1111,7 +1111,7 @@ public machine emit_slice_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
     }
     machine do_sw(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, slice_p: u64, idx_v: u64, val_v: u64, imm: u64, ety: u16) -> bool
     requires vb <= 16777216, idx_v <= |fir|::MAX_VALS, val_v <= |fir|::MAX_VALS, slice_p < |fir|::MAX_PLACES terminates? {
-        let is_agg: bool = |fir|::is_data_type(ety);
+        let is_agg: bool = |xops|::is_record_or_layout(ety);
         let is_zero_const: bool = val_v < |fir|::MAX_VALS && ir.vals[val_v].kind == |fir|::VAL_CONST_INT;
         transition imm == 0 && !is_agg {
             true -> do_sw_sib(ir, out, plan, vb, slice_p, idx_v, val_v, ety),
@@ -1121,7 +1121,7 @@ public machine emit_slice_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
     machine do_sw_sib(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, slice_p: u64, idx_v: u64, val_v: u64, ety: u16) -> bool
     requires vb <= 16777216, idx_v <= |fir|::MAX_VALS, val_v <= |fir|::MAX_VALS, slice_p < |fir|::MAX_PLACES terminates? {
         let elem_ty: u16 = ir.places[slice_p].elem_type;
-        let stride: u64 = match elem_ty != |fir|::TY_NONE && !|fir|::is_data_type(elem_ty) {
+        let stride: u64 = match elem_ty != |fir|::TY_NONE && !|xops|::is_record_or_layout(elem_ty) {
             true -> |fir|::scalar_byte_size(elem_ty),
             _ -> |fir|::scalar_byte_size(ety)
         };
@@ -1232,7 +1232,7 @@ public machine count_call_stack_slots(prog: @|pops|::ProgramArena, ir: @|fir|::F
 public machine argument_cursor_after(ty: u16, sz: u64, abi: u8, reg_cnt: u64, rk: u64, sk: u64) -> |xops|::ArgCursor
 requires rk <= 64, sk <= |xops|::X64_STACK_WORDS terminates? {
     let nw: u64 = |xops|::aggregate_stack_words(sz);
-    let is_agg: bool = |fir|::is_data_type(ty) || ty == |fir|::TY_ARRAY;
+    let is_agg: bool = |xops|::is_record_or_layout(ty) || ty == |fir|::TY_ARRAY;
     transition {
         is_agg && (sz == 0 || sz > 16777216) -> |xops|::ArgCursor { ok: false, reg_k: rk, stk_k: sk },
         abi == |obuf|::ABI_WIN64 -> match rk < reg_cnt {
@@ -1703,7 +1703,7 @@ public machine emit_read_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out
         is_fp && pr != |ra|::REG_NONE && vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS -> |xops|::x64_sse_rbp_reg(out, pfx, 17, pr, |xops|::val_off(plan, vb, dst_v)),
         !is_fp && !is_vec && dr != |ra|::REG_NONE && pr != |ra|::REG_NONE -> x64_mov_rr(out, dr, pr),
         !is_fp && !is_vec && pr != |ra|::REG_NONE && vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS -> |xops|::x64_store_rbp_reg(out, pr, |xops|::val_off(plan, vb, dst_v)),
-        !is_fp && !is_vec && dr != |ra|::REG_NONE && src_p > 0 && src_p <= ir.place_count && src_p < |fir|::MAX_PLACES && !|fir|::is_data_type(ty) && ty != |fir|::TY_ARRAY && ty != |fir|::TY_SLICE -> (
+        !is_fp && !is_vec && dr != |ra|::REG_NONE && src_p > 0 && src_p <= ir.place_count && src_p < |fir|::MAX_PLACES && !|xops|::is_record_or_layout(ty) && ty != |fir|::TY_ARRAY && ty != |fir|::TY_SLICE -> (
             |xops|::emit_rbp_load_typed(out, |xops|::place_off(ir, src_p), ty) && x64_mov_rr(out, dr, 0)
         ),
         _ -> emit_read(ir, out, plan, vb, dst_v, src_p, ty)

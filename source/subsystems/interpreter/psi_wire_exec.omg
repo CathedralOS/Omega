@@ -224,15 +224,15 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
         156 -> do_set(st, f, dst, match v0 != 0 && v1 != 0 { true -> 1, _ -> 0 }),
         157 -> do_set(st, f, dst, match v0 != 0 || v1 != 0 { true -> 1, _ -> 0 }),
         158 -> do_neg_trap(st, f, dst, rty, v0, imm),
-        159 -> do_set(st, f, dst, match v0 != 0 { true -> v1, _ -> v2 }),
+        159 -> do_select(st, f, dst, v0, a1, imm),
         160 -> do_index_read(m, st, f, dst, rty, a0, v1, imm),
         161 -> do_index_write(m, st, f, dst, rty, v0, a1, v1, imm),
         162 -> do_make_slice(st, f, dst, a0, a1, imm),
         163 -> do_case_payload(m, st, f, dst, rty, a0, a1, imm),
         164 -> { let addr: u64 = |pw_cod|::place_addr(st, f, a0); do_set_ptr(st, f, dst, |pw_cod|::add_addr(addr, imm & 4294967295), 1) },
         165 -> { let pf: u8 = |pw_cod|::get_place_ptr(st, f, a0); do_set_ptr(st, f, dst, |pw_cod|::add_addr(pv, imm & 4294967295), pf) },
-        166 -> do_deref_field_read(m, st, f, dst, rty, pv, 0),
-        167 -> do_deref_field_write(m, st, f, dst, rty, a0, v0, 0, a1 >> 32),
+        166 -> do_deref_field_read(m, st, f, dst, rty, pv, imm),
+        167 -> do_deref_field_write(m, st, f, dst, rty, a0, v0, imm, a1 >> 32),
         168 -> do_deref_field_read(m, st, f, dst, rty, pv, imm),
         169 -> do_deref_field_write(m, st, f, dst, rty, a0, v0, imm, a1 >> 32),
         170 -> do_make_record(m, st, f, dst, a0, a1),
@@ -254,6 +254,8 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
             true -> do_set(st, f, dst, |fir|::eval_int_bit_op(rty, imm, v0)),
             _ -> false
         },
+        185 -> |fir|::is_stream_write(imm & 255),
+        186 -> do_simd_packed(st, f, dst, a0, a1, imm),
         119 -> { (imm & 255) <= 4 },
         145 -> { v0 >= 64 && v0 < |pw_cod|::PSI_MAX_MEM && do_set_ptr(st, f, dst, v0, 1) },
         146 -> { let pf: u8 = |pw_cod|::get_place_ptr(st, f, a0); do_set_ptr(st, f, dst, pv, pf) },
@@ -267,7 +269,12 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
         151 -> do_simd_shuffle(st, f, dst, rty, a0, a1, v0, v1, imm),
         152 -> do_simd_lane(st, f, dst, rty, a0, v0, v1, imm),
         122 -> false, // EstablishNativeCodeLayout faults in pure Psi (counts_and_addresses.md)
-        123 -> do_set(st, f, dst, |pw_cod|::PSI_ADDR_STORAGE_NS | ((f + 1) << 16) | (a0 & 65535)),
+        123 -> {
+            let is_bor: bool = (imm & 9223372036854775808u64) != 0 || |pw_cod|::get_place_ptr(st, f, a0) != 0;
+            let base: u64 = match is_bor { true -> pv, _ -> |pw_cod|::place_addr(st, f, a0) };
+            let off: u64 = imm & 4294967295u64;
+            do_set(st, f, dst, |pw_cod|::PSI_ADDR_STORAGE_NS | |pw_cod|::add_addr(base, off))
+        },
         138 -> do_select_machine(m, st, f, dst, a0),
         141 -> do_set(st, f, dst, match imm > 0 { true -> imm, _ -> 8 }),
         147 -> do_set(st, f, dst, imm),
@@ -372,21 +379,60 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
         |pw_cod|::set_val_ptr(st, f, dst, ptr_flag);
         true
     }
+    machine snapshot_agg_val(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, src_addr: u64, agg_sz: u64) -> bool
+    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+        let cur_end: u64 = st.frame_mem_end[f] as u64;
+        let aligned_sz: u64 = match agg_sz <= |pw_cod|::PSI_MAX_MEM - 8 { true -> ((agg_sz + 7) / 8) * 8, _ -> |pw_cod|::PSI_MAX_MEM };
+        let can_copy: bool = agg_sz > 0 && agg_sz <= |pw_cod|::PSI_MAX_MEM
+            && src_addr <= |pw_cod|::PSI_MAX_MEM && agg_sz <= |pw_cod|::PSI_MAX_MEM - src_addr
+            && cur_end <= |pw_cod|::PSI_MAX_MEM && aligned_sz <= |pw_cod|::PSI_MAX_MEM - cur_end;
+        let out_addr: u64 = match can_copy {
+            true -> {
+                |pw_cod|::mem_copy_n(st, cur_end, src_addr, agg_sz);
+                st.frame_mem_end[f] = (cur_end + aligned_sz) as u32;
+                cur_end
+            },
+            _ -> src_addr
+        };
+        |pw_cod|::set_val(st, f, dst, out_addr);
+        |pw_cod|::set_val_agg(st, f, dst, 1);
+        |pw_cod|::set_val_agg_size(st, f, dst, agg_sz);
+        true
+    }
+    machine do_select(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, cond: u64, a1: u64, a2: u64) -> bool
+    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+        let pick: u64 = match cond != 0 { true -> a1, _ -> a2 };
+        let src_i: u64 = |pw_cod|::slot(st.frame_values[f], pick, |pw_cod|::PSI_MAX_SLOTS);
+        let dst_i: u64 = |pw_cod|::slot(st.frame_values[f], dst, |pw_cod|::PSI_MAX_SLOTS);
+        let pv_pick: u64 = |pw_cod|::get_val(st, f, pick);
+        transition src_i < |pw_cod|::PSI_MAX_SLOTS && dst_i < |pw_cod|::PSI_MAX_SLOTS {
+            true -> {
+                st.vals[dst_i] = st.vals[src_i];
+                st.vec_hi[dst_i] = st.vec_hi[src_i];
+                st.val_is_agg[dst_i] = st.val_is_agg[src_i];
+                st.val_agg_size[dst_i] = st.val_agg_size[src_i];
+                st.val_width[dst_i] = st.val_width[src_i];
+                st.val_is_ptr[dst_i] = st.val_is_ptr[src_i];
+                true
+            },
+            _ -> do_set(st, f, dst, pv_pick)
+        }
+    }
     machine do_read_p(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, rty: u16, pid: u64, pv: u64, imm: u64) -> bool
     requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
         let is_agg: bool = imm == 64 || |pw_cod|::is_agg_ir_type_id(rty);
-        let out_v: u64 = match is_agg { true -> |pw_cod|::place_addr(st, f, pid), _ -> pv };
         let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
         let psz: u64 = |pw_cod|::place_size(st, f, pid);
         let agg_sz: u64 = match tsz > 0 { true -> tsz, _ -> match psz > 0 { true -> psz, _ -> 16 } };
         let p_ptr: u8 = |pw_cod|::get_place_ptr(st, f, pid);
-        |pw_cod|::set_val(st, f, dst, out_v);
-        match is_agg {
-            true -> {
-                |pw_cod|::set_val_agg(st, f, dst, 1);
-                |pw_cod|::set_val_agg_size(st, f, dst, agg_sz);
-            },
-            _ -> |pw_cod|::set_val_ptr(st, f, dst, p_ptr)
+        let paddr: u64 = |pw_cod|::place_addr(st, f, pid);
+        let _ok: bool = match is_agg {
+            true -> snapshot_agg_val(st, f, dst, paddr, agg_sz),
+            _ -> {
+                |pw_cod|::set_val(st, f, dst, pv);
+                |pw_cod|::set_val_ptr(st, f, dst, p_ptr);
+                true
+            }
         };
         let ph: u64 = |pw_cod|::slot(st.frame_places[f], pid, |pw_cod|::PSI_MAX_SLOTS);
         let phi: u64 = match ph < |pw_cod|::PSI_MAX_SLOTS { true -> st.places_hi[ph], _ -> 0 };
@@ -563,10 +609,7 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
             |pw_cod|::is_agg_ir_type_id(rty) -> {
                 let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
                 let agg_sz: u64 = match tsz > 0 { true -> tsz, _ -> match imm_sz > 0 { true -> imm_sz, _ -> 16 } };
-                |pw_cod|::set_val(st, f, dst, addr);
-                |pw_cod|::set_val_agg(st, f, dst, 1);
-                |pw_cod|::set_val_agg_size(st, f, dst, agg_sz);
-                true
+                snapshot_agg_val(st, f, dst, addr, agg_sz)
             },
             _ -> {
                 let rv: u64 = |pw_cod|::mask_carrier(rty, |pw_cod|::mem_read_le(st, addr, |fir|::scalar_byte_size(rty)));
@@ -587,10 +630,7 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
             |pw_cod|::is_agg_ir_type_id(rty) -> {
                 let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
                 let agg_sz: u64 = match tsz > 0 { true -> tsz, _ -> match imm_sz > 0 { true -> imm_sz, _ -> 16 } };
-                |pw_cod|::set_val(st, f, dst, addr);
-                |pw_cod|::set_val_agg(st, f, dst, 1);
-                |pw_cod|::set_val_agg_size(st, f, dst, agg_sz);
-                true
+                snapshot_agg_val(st, f, dst, addr, agg_sz)
             },
             _ -> {
                 let rv: u64 = |pw_cod|::mask_carrier(rty, |pw_cod|::mem_read_le(st, addr, |fir|::scalar_byte_size(rty)));
@@ -1470,6 +1510,137 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
             let lv: u64 = match sel < n { true -> |pw_cod|::get_lane_128(llo, lhi, sel, eb), _ -> |pw_cod|::get_lane_128(rlo, rhi, sel - n, eb) };
             let u: |pw_cod|::U128 = |pw_cod|::set_lane_128(olo, ohi, i, eb, lv);
             walk_s(llo, lhi, rlo, rhi, u.lo, u.hi, n, eb, packed, i + 1)
+        }
+    }
+    machine do_simd_packed(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, a0: u64, a1: u64, imm: u64) -> bool
+    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+        let pk: u64 = imm & 255;
+        let aux: u64 = imm >> 8;
+        let l: |pw_cod|::U128 = read_128_arg(st, f, a0);
+        let r: |pw_cod|::U128 = read_128_arg(st, f, a1);
+        transition pk {
+            1  -> store_128_res(st, f, dst, lane_bin_16(l, r, 0, 0, 0, 0)),      // VPADDW
+            2  -> store_128_res(st, f, dst, lane_bin_16(l, r, 1, 0, 0, 0)),      // VPSUBW
+            3  -> store_128_res(st, f, dst, lane_bin_8(l, r, 0, 0, 0, 0)),       // VPADDB
+            4  -> store_128_res(st, f, dst, lane_bin_16(l, r, 2, 0, 0, 0)),      // VPMINSW
+            5  -> store_128_res(st, f, dst, lane_bin_16(l, r, 3, 0, 0, 0)),      // VPCMPGTW
+            6  -> store_128_res(st, f, dst, |pw_cod|::U128 { lo: l.lo & r.lo, hi: l.hi & r.hi }),      // VPAND
+            7  -> store_128_res(st, f, dst, |pw_cod|::U128 { lo: (~l.lo) & r.lo, hi: (~l.hi) & r.hi }),// VPANDN
+            8  -> store_128_res(st, f, dst, lane_un_16(l, 1, 0, 0, 0, 0)),       // VPABSW
+            10 -> store_128_res(st, f, dst, lane_bin_16(l, r, 4, 0, 0, 0)),      // VPMULLW
+            12 -> store_128_res(st, f, dst, |pw_cod|::U128 { lo: l.lo | r.lo, hi: l.hi | r.hi }),      // VPOR
+            13 -> store_128_res(st, f, dst, lane_bin_32(l, r, 0, 0, 0, 0)),      // VPADDD_I32
+            21 -> store_128_res(st, f, dst, lane_un_16(l, 0, aux, 0, 0, 0)),     // VPSRAW
+            33 -> store_128_res(st, f, dst, lane_bin_32(l, r, 0, 0, 0, 0)),      // VPADDD
+            59 -> do_set(st, f, dst, movmskb_128(l, 0, 0)),                      // PMOVMSKB
+            _  -> false
+        }
+        machine read_128_arg(st: @|pw_cod|::PsiExecState, f: u64, vid: u64) -> |pw_cod|::U128
+        requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+            let v: u64 = |pw_cod|::get_val(st, f, vid);
+            let is_mem: bool = |pw_cod|::get_val_ptr(st, f, vid) != 0 || |pw_cod|::get_val_agg(st, f, vid) != 0;
+            transition is_mem && v <= |pw_cod|::PSI_MAX_MEM - 16 {
+                true -> |pw_cod|::U128 {
+                    lo: |pw_cod|::mem_read_le(st, v, 8),
+                    hi: |pw_cod|::mem_read_le(st, v + 8, 8)
+                },
+                _ -> |pw_cod|::U128 { lo: v, hi: |pw_cod|::get_vec_hi(st, f, vid) }
+            }
+        }
+        machine store_128_res(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, res: |pw_cod|::U128) -> bool
+        requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+            let addr: u64 = st.frame_mem_end[f] as u64;
+            transition addr <= |pw_cod|::PSI_MAX_MEM - 16 {
+                true -> {
+                    |pw_cod|::mem_write_le(st, addr, 8, res.lo);
+                    |pw_cod|::mem_write_le(st, addr + 8, 8, res.hi);
+                    st.frame_mem_end[f] = (addr + 16) as u32;
+                    |pw_cod|::set_val(st, f, dst, addr);
+                    |pw_cod|::set_val_agg(st, f, dst, 1);
+                    |pw_cod|::set_val_agg_size(st, f, dst, 16);
+                    |pw_cod|::set_vec_hi(st, f, dst, res.hi);
+                    true
+                },
+                _ -> false
+            }
+        }
+        machine lane_bin_16(l: |pw_cod|::U128, r: |pw_cod|::U128, mode: u64, olo: u64, ohi: u64, i: u64) -> |pw_cod|::U128 terminates? {
+            transition i < 8 {
+                true -> {
+                    let lv: u64 = |pw_cod|::get_lane_128(l.lo, l.hi, i, 16) & 65535u64;
+                    let rv: u64 = |pw_cod|::get_lane_128(r.lo, r.hi, i, 16) & 65535u64;
+                    let ls: i64 = match (lv & 32768) != 0 { true -> (lv as i64) - 65536, _ -> lv as i64 };
+                    let rs: i64 = match (rv & 32768) != 0 { true -> (rv as i64) - 65536, _ -> rv as i64 };
+                    let ov: u64 = match mode {
+                        0 -> |pw_cod|::add_w(lv, rv) & 65535u64,
+                        1 -> |pw_cod|::sub_w(lv, rv) & 65535u64,
+                        2 -> match ls < rs { true -> lv, _ -> rv },
+                        3 -> match ls > rs { true -> 65535u64, _ -> 0u64 },
+                        _ -> ((lv * rv) & 65535u64)
+                    };
+                    let u: |pw_cod|::U128 = |pw_cod|::set_lane_128(olo, ohi, i, 16, ov);
+                    lane_bin_16(l, r, mode, u.lo, u.hi, i + 1)
+                },
+                _ -> |pw_cod|::U128 { hi: ohi, lo: olo }
+            }
+        }
+        machine lane_bin_8(l: |pw_cod|::U128, r: |pw_cod|::U128, mode: u64, olo: u64, ohi: u64, i: u64) -> |pw_cod|::U128 terminates? {
+            transition i < 16 {
+                true -> {
+                    let lv: u64 = |pw_cod|::get_lane_128(l.lo, l.hi, i, 8);
+                    let rv: u64 = |pw_cod|::get_lane_128(r.lo, r.hi, i, 8);
+                    let ov: u64 = match mode {
+                        0 -> |pw_cod|::add_w(lv, rv) & 255u64,
+                        _ -> |pw_cod|::sub_w(lv, rv) & 255u64
+                    };
+                    let u: |pw_cod|::U128 = |pw_cod|::set_lane_128(olo, ohi, i, 8, ov);
+                    lane_bin_8(l, r, mode, u.lo, u.hi, i + 1)
+                },
+                _ -> |pw_cod|::U128 { hi: ohi, lo: olo }
+            }
+        }
+        machine lane_bin_32(l: |pw_cod|::U128, r: |pw_cod|::U128, mode: u64, olo: u64, ohi: u64, i: u64) -> |pw_cod|::U128 terminates? {
+            transition i < 4 {
+                true -> {
+                    let lv: u64 = |pw_cod|::get_lane_128(l.lo, l.hi, i, 32);
+                    let rv: u64 = |pw_cod|::get_lane_128(r.lo, r.hi, i, 32);
+                    let ov: u64 = match mode {
+                        0 -> |pw_cod|::add_w(lv, rv) & 4294967295u64,
+                        _ -> |pw_cod|::sub_w(lv, rv) & 4294967295u64
+                    };
+                    let u: |pw_cod|::U128 = |pw_cod|::set_lane_128(olo, ohi, i, 32, ov);
+                    lane_bin_32(l, r, mode, u.lo, u.hi, i + 1)
+                },
+                _ -> |pw_cod|::U128 { hi: ohi, lo: olo }
+            }
+        }
+        machine lane_un_16(l: |pw_cod|::U128, mode: u64, param: u64, olo: u64, ohi: u64, i: u64) -> |pw_cod|::U128 terminates? {
+            transition i < 8 {
+                true -> {
+                    let v16: u64 = |pw_cod|::get_lane_128(l.lo, l.hi, i, 16) & 65535u64;
+                    let s16: i64 = match (v16 & 32768) != 0 { true -> (v16 as i64) - 65536, _ -> v16 as i64 };
+                    let sh: u64 = match param < 16 { true -> param, _ -> 15 };
+                    let sar: u64 = match s16 < 0 {
+                        true -> ((v16 >> sh) | |pw_cod|::shl_w(65535u64, 16 - sh)) & 65535u64,
+                        _ -> (v16 >> sh) & 65535u64
+                    };
+                    let abv: u64 = match s16 < 0 && s16 > -32768 { true -> ((0 - s16) as u64) & 65535u64, _ -> v16 };
+                    let ov: u64 = match mode { 0 -> sar, _ -> abv };
+                    let u: |pw_cod|::U128 = |pw_cod|::set_lane_128(olo, ohi, i, 16, ov);
+                    lane_un_16(l, mode, param, u.lo, u.hi, i + 1)
+                },
+                _ -> |pw_cod|::U128 { hi: ohi, lo: olo }
+            }
+        }
+        machine movmskb_128(l: |pw_cod|::U128, acc: u64, i: u64) -> u64 terminates? {
+            transition i < 16 {
+                true -> {
+                    let b: u64 = |pw_cod|::get_lane_128(l.lo, l.hi, i, 8);
+                    let bit: u64 = match (b & 128) != 0 { true -> |pw_cod|::shl_w(1u64, i), _ -> 0 };
+                    movmskb_128(l, acc | bit, i + 1)
+                },
+                _ -> acc
+            }
         }
     }
     machine do_simd_lane(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, rty: u16, a0: u64, vlo: u64, sv: u64, imm: u64) -> bool

@@ -1,0 +1,164 @@
+// Focused positive and negative unit tests for LayoutStorage aggregate carrier
+// sizing, sret planning, and x86_64/ARM64 emission in `psi-to-native`.
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as cst;
+use representations/regalloc_plan.omg as ra;
+use representations/output_buffer.omg as obuf;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+
+public trait LayoutStorageEmitTests {
+    machine run(
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        out: @mutable |obuf|::OutputBuffer
+    ) crashes? Trap terminates?;
+}
+
+public data LayoutStorageEmitTestFn = machine(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) crashes? Trap terminates?;
+
+public machine with_layout_emit_arenas<const Test: LayoutStorageEmitTestFn>()
+crashes? Trap
+terminates?
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |cst|::CheckState;
+    mutable out: |obuf|::OutputBuffer;
+    Test(@mutable prog, @mutable ir, @mutable cs, @mutable out);
+}
+
+machine require_true(ok: bool) crashes? Trap {
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {}
+    machine fail() crashes? Trap { crash Trap; }
+}
+
+machine register_layout_type(prog: @mutable |pops|::ProgramArena, tid: u64, byte_size: u64, align: u64) -> u16
+requires tid > 0, tid < |arena|::MAX_TYPES terminates? {
+    prog.types[tid].byte_size = byte_size;
+    prog.types[tid].align = align;
+    ((|fir|::TY_LAYOUT_BASE as u64) + tid) as u16
+}
+
+// Positive + negative twin for `is_record_or_layout`, `type_byte_size`, and `plan_needs_sret`.
+machine g1_layout_storage_sret_and_size(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    cs.ok = true;
+    out.ok = true;
+
+    let ls_8: u16 = register_layout_type(prog, 1, 8, 8);
+    let ls_16: u16 = register_layout_type(prog, 2, 16, 8);
+    let ls_24: u16 = register_layout_type(prog, 3, 24, 8);
+    let ls_zero: u16 = register_layout_type(prog, 4, 0, 1);
+
+    let pos_pred: bool = |xops|::is_record_or_layout(ls_8)
+        && |xops|::is_record_or_layout(ls_24)
+        && !|xops|::is_record_or_layout(|fir|::TY_U64)
+        && !|xops|::is_record_or_layout(|fir|::TY_BOOL);
+
+    let pos_sz: bool = |xops|::type_byte_size(prog, ls_8) == 8
+        && |xops|::type_byte_size(prog, ls_16) == 16
+        && |xops|::type_byte_size(prog, ls_24) == 24
+        && |xops|::type_byte_size(prog, ls_zero) == 0;
+
+    // 24B LayoutStorage needs sret on both Win64 (>8B) and SysV (>16B).
+    ir.ret_type = ls_24;
+    let sret_24_win: bool = |ra|::plan_needs_sret(prog, ir, |ra|::ARCH_X64_WIN);
+    let sret_24_sysv: bool = |ra|::plan_needs_sret(prog, ir, |ra|::ARCH_X64_SYSV);
+
+    // 16B LayoutStorage needs sret on Win64 (>8B) but fits in RAX:RDX on SysV (<=16B).
+    ir.ret_type = ls_16;
+    let sret_16_win: bool = |ra|::plan_needs_sret(prog, ir, |ra|::ARCH_X64_WIN);
+    let sret_16_sysv: bool = !|ra|::plan_needs_sret(prog, ir, |ra|::ARCH_X64_SYSV);
+
+    // Negative twin: 8B and 0B LayoutStorage never request sret on either x64 ABI.
+    ir.ret_type = ls_8;
+    let neg_8_win: bool = !|ra|::plan_needs_sret(prog, ir, |ra|::ARCH_X64_WIN);
+    ir.ret_type = ls_zero;
+    let neg_0_win: bool = !|ra|::plan_needs_sret(prog, ir, |ra|::ARCH_X64_WIN);
+
+    require_true(pos_pred && pos_sz && sret_24_win && sret_24_sysv && sret_16_win && sret_16_sysv && neg_8_win && neg_0_win);
+}
+
+// Positive + negative twin for x86_64 (Win64 & SysV) and ARM64 emission of a 24B
+// LayoutStorage copy + return via sret.
+machine g2_layout_storage_x64_and_arm64_emit(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    let ls_24: u16 = register_layout_type(prog, 3, 24, 8);
+
+    prog.decls[10].kind = |arena|::DECL_MACHINE;
+    ir.decl_id = 10;
+    ir.ret_type = ls_24;
+    ir.ok = true;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    cs.err_pos = 0;
+
+    // Param 1: 24B LayoutStorage; Local 2: 24B LayoutStorage.
+    let p_in: u64 = |fir|::push_place_sized(ir, |fir|::Place {
+        kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
+        type_id: ls_24, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
+        byte_offset: 0, check_slot: 1, field_count: 3
+    }, 24, 8, 0);
+    let p_loc: u64 = |fir|::push_place_sized(ir, |fir|::Place {
+        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0,
+        type_id: ls_24, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
+        byte_offset: 0, check_slot: 2, field_count: 3
+    }, 24, 8, 0);
+
+    // v1 = READ p_in (24B); STORE p_loc, v1; v2 = READ p_loc (24B); RETURN v2
+    let v1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: ls_24, def_inst: 1, src_tok: 0 }, 0);
+    let i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: ls_24, dst: v1, arg0: p_in, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: ls_24, dst: p_loc, arg0: v1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v2: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: ls_24, def_inst: 3, src_tok: 0 }, 0);
+    let i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: ls_24, dst: v2, arg0: p_loc, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: ls_24, dst: 0, arg0: v2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let bid: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: i4, term_inst: i4 }, 0);
+
+    let ok_win: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.ok && out.len > 0;
+    let ok_sysv: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0;
+    let ok_a64: bool = |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.ok && out.len > 0;
+
+    // Negative twin: unchecked CheckState must refuse emission on both x64 and ARM64.
+    cs.ok = false;
+    let neg_x64: bool = !|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out);
+    let neg_a64: bool = !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
+
+    require_true(p_in == 1 && p_loc == 2 && i1 == 1 && i2 == 2 && i3 == 3 && i4 == 4 && bid == 1
+        && ok_win && ok_sysv && ok_a64 && neg_x64 && neg_a64);
+}

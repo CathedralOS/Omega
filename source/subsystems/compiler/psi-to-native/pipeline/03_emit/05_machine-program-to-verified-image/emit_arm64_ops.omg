@@ -47,7 +47,7 @@ public machine emit_index_read_a64(prog: @|pops|::ProgramArena, ir: @|fir|::Flat
     machine do_ir(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, dst_v: u64, arr_p: u64, idx_v: u64, imm: u64, raw_ty: u16, out: @mutable |obuf|::OutputBuffer) -> bool
     requires arr_p > 0, arr_p < 128 terminates? {
         let bty: u16 = |fir|::strip_domains(prog, raw_ty);
-        let is_agg: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_ARRAY || bty == |fir|::TY_SLICE;
+        let is_agg: bool = |fir|::is_data_type(bty) || |fir|::is_layout_storage_type(bty) || bty == |fir|::TY_ARRAY || bty == |fir|::TY_SLICE;
         let sz: u64 = |fir|::scalar_byte_size(bty);
         let f_off: u64 = imm & 16777215;
         let raw_stride: u64 = (imm >> 24) & 65535;
@@ -81,7 +81,7 @@ public machine emit_index_write_a64(prog: @|pops|::ProgramArena, ir: @|fir|::Fla
     machine do_iw(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, arr_p: u64, idx_v: u64, val_v: u64, imm: u64, raw_ty: u16, out: @mutable |obuf|::OutputBuffer) -> bool
     requires arr_p > 0, arr_p < 128 terminates? {
         let bty: u16 = |fir|::strip_domains(prog, raw_ty);
-        let is_agg: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_ARRAY || bty == |fir|::TY_SLICE;
+        let is_agg: bool = |fir|::is_data_type(bty) || |fir|::is_layout_storage_type(bty) || bty == |fir|::TY_ARRAY || bty == |fir|::TY_SLICE;
         let sz: u64 = |fir|::scalar_byte_size(bty);
         let f_off: u64 = imm & 16777215;
         let raw_stride: u64 = (imm >> 24) & 65535;
@@ -265,12 +265,13 @@ public machine emit_make_case_a64(prog: @|pops|::ProgramArena, ir: @|fir|::FlatI
     machine store_one(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, poff: u64, pspan: u64, first_a: u64, k: u64, fc: u64, vid: u64, f_off: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires poff <= 24576, pspan <= 24576, k < 128, vid < 1024, f_off <= pspan terminates? {
         let bty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
-        let is_agg: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_ARRAY || bty == |fir|::TY_SLICE;
+        let is_agg: bool = |fir|::is_data_type(bty) || |fir|::is_layout_storage_type(bty) || bty == |fir|::TY_ARRAY || bty == |fir|::TY_SLICE;
         let sz: u64 = |fir|::scalar_byte_size(bty);
         let did: u64 = |fir|::data_decl_id(bty);
         let agg_sz: u64 = match {
             bty == |fir|::TY_SLICE -> 16,
             |fir|::is_data_type(bty) && did > 0 && did < |arena|::MAX_DECLS -> prog.decls[did].byte_size,
+            |fir|::is_layout_storage_type(bty) -> a64_layout_byte_size(prog, |fir|::layout_storage_tid(bty)),
             _ -> 0
         };
         transition {
@@ -353,7 +354,7 @@ public machine emit_case_payload_a64(prog: @|pops|::ProgramArena, ir: @|fir|::Fl
         let pb: u16 = |fir|::strip_domains(prog, ir.places[pid].type_id);
         let bty: u16 = |fir|::strip_domains(prog, raw_ty);
         let is_borrow: bool = pb == |fir|::TY_BORROW || pb == |fir|::TY_BORROW_MUT || pb == |fir|::TY_BORROW_WRITE;
-        let is_agg: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_ARRAY || bty == |fir|::TY_SLICE;
+        let is_agg: bool = |fir|::is_data_type(bty) || |fir|::is_layout_storage_type(bty) || bty == |fir|::TY_ARRAY || bty == |fir|::TY_SLICE;
         let sz: u64 = |fir|::scalar_byte_size(bty);
         let pr: u8 = plan.place_reg[pid];
         let poff: u64 = |enc|::a64_place_off(ir, pid) as u64;
@@ -611,6 +612,11 @@ machine a64_data_byte_size(prog: @|pops|::ProgramArena, did: u64) -> u64 termina
     machine rd_sz(prog: @|pops|::ProgramArena, did: u64) -> u64 requires did < |arena|::MAX_DECLS terminates? { prog.decls[did].byte_size }
 }
 
+machine a64_layout_byte_size(prog: @|pops|::ProgramArena, tid: u64) -> u64 terminates? {
+    transition tid > 0 && tid < |arena|::MAX_TYPES { true -> rd_ls(prog, tid), _ -> 0 }
+    machine rd_ls(prog: @|pops|::ProgramArena, tid: u64) -> u64 requires tid < |arena|::MAX_TYPES terminates? { prog.types[tid].byte_size }
+}
+
 machine a64_place_byte_size(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u64
 requires pid < |fir|::MAX_PLACES terminates? {
     let p: |fir|::Place = ir.places[pid];
@@ -627,7 +633,11 @@ requires pid < |fir|::MAX_PLACES terminates? {
         machine r_ls(prog: @|pops|::ProgramArena, tid: u64) -> u64 requires tid < |arena|::MAX_TYPES terminates? { prog.types[tid].byte_size }
     }
     machine arr_sz(prog: @|pops|::ProgramArena, ety: u16, cnt: u64) -> u64 terminates? {
-        let esz: u64 = match |fir|::is_data_type(ety) { true -> a64_data_byte_size(prog, |fir|::data_decl_id(ety)), _ -> |fir|::scalar_byte_size(ety) };
+        let esz: u64 = match {
+            |fir|::is_data_type(ety) -> a64_data_byte_size(prog, |fir|::data_decl_id(ety)),
+            |fir|::is_layout_storage_type(ety) -> a64_layout_byte_size(prog, |fir|::layout_storage_tid(ety)),
+            _ -> |fir|::scalar_byte_size(ety)
+        };
         transition esz <= 65536 && cnt <= 1024 { true -> (esz * cnt), _ -> 0 }
     }
 }
@@ -735,7 +745,11 @@ public machine emit_make_subslice_a64(prog: @|pops|::ProgramArena, ir: @|fir|::F
         let h_off: u64 = |enc|::a64_place_off(ir, hdr_p) as u64;
         let h_span: u64 = |enc|::a64_place_span(ir, hdr_p);
         let elem_ty: u16 = ir.places[arr_p].elem_type;
-        let stride: u64 = match |fir|::is_data_type(elem_ty) { true -> a64_data_byte_size(prog, |fir|::data_decl_id(elem_ty)), _ -> |fir|::scalar_byte_size(elem_ty) };
+        let stride: u64 = match {
+            |fir|::is_data_type(elem_ty) -> a64_data_byte_size(prog, |fir|::data_decl_id(elem_ty)),
+            |fir|::is_layout_storage_type(elem_ty) -> a64_layout_byte_size(prog, |fir|::layout_storage_tid(elem_ty)),
+            _ -> |fir|::scalar_byte_size(elem_ty)
+        };
         let arr_bt: u16 = |fir|::strip_domains(prog, ir.places[arr_p].type_id);
         let is_arr: bool = arr_bt == |fir|::TY_ARRAY;
         let is_sl: bool = arr_bt == |fir|::TY_SLICE;
