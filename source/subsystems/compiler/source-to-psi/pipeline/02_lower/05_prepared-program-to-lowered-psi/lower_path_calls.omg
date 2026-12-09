@@ -596,9 +596,20 @@ public machine lower_path_call(
             || (|lcor|::span_eq(src, base_s, base_l, "DestructiveRead") && |lcor|::span_eq(src, op_s, op_l, "take"))
             || (|lcor|::span_eq(src, base_s, base_l, "Swappable") && |lcor|::span_eq(src, op_s, op_l, "swap"))
             || (|lcor|::span_eq(src, base_s, base_l, "Accessor") && (|lcor|::span_eq(src, op_s, op_l, "read") || |lcor|::span_eq(src, op_s, op_l, "write") || |lcor|::span_eq(src, op_s, op_l, "take") || |lcor|::span_eq(src, op_s, op_l, "swap")));
-        let tgt: |lcor|::PathCallTarget = match is_acc_tr {
+        let tgt0: |lcor|::PathCallTarget = match is_acc_tr {
             true -> |lcor|::PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false, invoke_bit: 0 },
             _ -> |llfp|::resolve_path_call(src, prog, mono, prov, ir.decl_id, base_s, base_l, op_s, op_l, slot_arg_hash, pos)
+        };
+        let span_diff: u64 = match op_s > base_s { true -> op_s - base_s, _ -> 0 };
+        let tgt: |lcor|::PathCallTarget = match !is_acc_tr && tgt0.kind == 0 && span_diff > 0 && span_diff <= 128 && op_l <= 128 {
+            true -> {
+                let mdid: u64 = |lcor|::lookup_machine_decl(src, prog, ir.decl_id, base_s, span_diff + op_l);
+                match mdid > 0 && mdid < |arena|::MAX_DECLS {
+                    true -> |lcor|::PathCallTarget { kind: 1, callee_id: mdid, contract_id: 0, allow_bnd: false, invoke_bit: 0 },
+                    _ -> tgt0
+                }
+            },
+            _ -> tgt0
         };
         transition {
             is_acc_tr -> |lcal|::lower_layout_acc_tf(src, prog, mono, prov, ts, arg_i, 0, 0, op_s, op_l, pos, base, expected_ty, ir),

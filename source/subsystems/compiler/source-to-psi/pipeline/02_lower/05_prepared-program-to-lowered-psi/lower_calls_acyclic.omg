@@ -1596,25 +1596,48 @@ requires i < 4092 terminates? {
         && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE
         && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT
         && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_LPAREN;
+    let is_q2: bool = !is_q && i < 4087 && |lcor|::tok_kind(ts, i) == |lex|::TOK_PIPE
+        && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE
+        && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT
+        && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 6) == |lex|::TOK_IDENT
+        && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_LPAREN;
     let cur_did: u64 = ir.decl_id;
     let cur_fid: u64 = match cur_did > 0 && cur_did < |arena|::MAX_DECLS { true -> prog.decls[cur_did].file_id, _ -> prog.mods.active_fid };
     let is_ref_q: bool = is_q && is_reflect_alias(src, |lcor|::tok_abs_start(ts, i + 1, base), |lcor|::tok_len(ts, i + 1));
     transition is_ref_q {
         true -> lower_reflect_call(src, prog, ts, i + 6, cur_fid, |lcor|::tok_abs_start(ts, i + 4, base), |lcor|::tok_len(ts, i + 4), pos, base, ir),
-        _ -> lower_normal_ac(src, prog, mono, ts, i, base, expected_ty, ir, pos, len, is_q, cur_did, cur_fid)
+        _ -> lower_normal_ac(src, prog, mono, ts, i, base, expected_ty, ir, pos, len, is_q, is_q2, cur_did, cur_fid)
     }
-    machine lower_normal_ac(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR, pos: u64, len: u64, is_q: bool, cur_did: u64, cur_fid: u64) -> |lcor|::ExprResult
+    machine lookup_q2_machine(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, i: u64, base: u64, cur_fid: u64) -> u64
+    requires i < 4087 terminates? {
+        let qa_s: u64 = |lcor|::tok_abs_start(ts, i + 1, base);
+        let qa_l: u64 = |lcor|::tok_len(ts, i + 1);
+        let t_s: u64 = |lcor|::tok_abs_start(ts, i + 4, base);
+        let op_s: u64 = |lcor|::tok_abs_start(ts, i + 6, base);
+        let op_l: u64 = |lcor|::tok_len(ts, i + 6);
+        let span_diff: u64 = match op_s > t_s { true -> op_s - t_s, _ -> 0 };
+        transition span_diff > 0 && span_diff <= 128 && op_l <= 128 {
+            true -> |lcor|::lookup_qualified_decl(src, prog, cur_fid, qa_s, qa_l, t_s, span_diff + op_l, |arena|::DECL_MACHINE),
+            _ -> 0
+        }
+    }
+    machine lower_normal_ac(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR, pos: u64, len: u64, is_q: bool, is_q2: bool, cur_did: u64, cur_fid: u64) -> |lcor|::ExprResult
     requires i < 4092 terminates? {
-        let raw_cid: u64 = match is_q {
-            true -> |lcor|::lookup_qualified_decl(src, prog, cur_fid, |lcor|::tok_abs_start(ts, i + 1, base), |lcor|::tok_len(ts, i + 1), |lcor|::tok_abs_start(ts, i + 4, base), |lcor|::tok_len(ts, i + 4), |arena|::DECL_MACHINE),
+        let raw_cid: u64 = match {
+            is_q -> |lcor|::lookup_qualified_decl(src, prog, cur_fid, |lcor|::tok_abs_start(ts, i + 1, base), |lcor|::tok_len(ts, i + 1), |lcor|::tok_abs_start(ts, i + 4, base), |lcor|::tok_len(ts, i + 4), |arena|::DECL_MACHINE),
+            is_q2 && i < 4087 -> lookup_q2_machine(src, prog, ts, i, base, cur_fid),
             _ -> |lcor|::lookup_machine_decl(src, prog, cur_did, pos, len)
         };
-        let arg_start: u64 = match is_q { true -> i + 6, _ -> i + 2 };
+        let arg_start: u64 = match {
+            is_q -> i + 6,
+            is_q2 && i < 4087 -> i + 8,
+            _ -> i + 2
+        };
         let cid: u64 = match raw_cid > 0 {
-            true -> resolve_overload_by_args(src, prog, mono, ts, raw_cid, arg_start, cur_fid, is_q, base, ir),
+            true -> resolve_overload_by_args(src, prog, mono, ts, raw_cid, arg_start, cur_fid, is_q || is_q2, base, ir),
             _ -> 0
         };
-        let lp_ok: bool = is_q || |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LPAREN;
+        let lp_ok: bool = is_q || is_q2 || |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LPAREN;
         transition cid > 0 && cid < |arena|::MAX_DECLS && lp_ok {
             true -> collect_args(src, prog, mono, ts, arg_start, cid, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 132, pos)

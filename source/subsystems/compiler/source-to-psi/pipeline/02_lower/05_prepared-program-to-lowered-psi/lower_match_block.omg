@@ -14,6 +14,7 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as 
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_data_init.omg as ldin;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_calls.omg as lcal;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt.omg as lprt;
 
@@ -2438,7 +2439,8 @@ public machine lower_one_match_arm(
             && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 6) == |lex|::TOK_IDENT;
         let is_sum_pat: bool = is_q_sum_pat || (sum_did > 0 && cur < 4090 && k == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT);
         let is_dom_pat: bool = sum_did == 0 && rec_did > 0 && cur < 4090 && k == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_ARROW;
-        let is_rec_pat: bool = rec_did > 0 && cur < 4090 && k == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE;
+        let is_q_rec_pat: bool = rec_did > 0 && cur < 4086 && |ldin|::is_qual_ident_prefix(ts, cur) && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_LBRACE;
+        let is_rec_pat: bool = is_q_rec_pat || (rec_did > 0 && cur < 4090 && k == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE);
         let is_q_const_pat: bool = sum_did == 0 && rec_did == 0 && |lcor|::is_int_type(subj.type_id) && |cpat|::is_qualified_const_pat(ts, cur);
         let is_local_const_pat: bool = sum_did == 0 && rec_did == 0 && |lcor|::is_int_type(subj.type_id) && !is_wild && !is_wild_if && |cpat|::is_local_const_pat(src, prog, ts, cur, base);
         let is_bare_bind: bool = sum_did == 0 && rec_did == 0 && cur < 4093 && k == |lex|::TOK_IDENT && !is_wild && !is_wild_if && !is_local_const_pat && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW;
@@ -2601,10 +2603,16 @@ public machine lower_one_match_arm(
 
     machine lower_rec_arm(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, subj_pid: u64, rec_did: u64, is_deref: bool, res_p: u64, res_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::MatchArmStep
     requires cur < 4090 terminates? {
-        let named_did: u64 = |lcor|::lookup_data_decl(src, prog, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur));
+        let is_q: bool = cur < 4086 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_PIPE;
+        let cur_fid: u64 = match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS { true -> prog.decls[ir.decl_id].file_id, _ -> prog.mods.active_fid };
+        let named_did: u64 = match is_q {
+            true -> |lcor|::lookup_qualified_decl(src, prog, cur_fid, |lcor|::tok_abs_start(ts, cur + 1, base), |lcor|::tok_len(ts, cur + 1), |lcor|::tok_abs_start(ts, cur + 4, base), |lcor|::tok_len(ts, cur + 4), |arena|::DECL_DATA),
+            _ -> |lcor|::lookup_data_decl(src, prog, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur))
+        };
+        let f_start: u64 = match is_q { true -> cur + 6, _ -> cur + 2 };
         let saved_pc: u64 = ir.place_count;
         let after_b: u64 = match named_did == rec_did || (rec_did < |arena|::MAX_DECLS && prog.decls[rec_did].mono_origin_decl == named_did) {
-            true -> |lidx|::bind_rec_pat_fields(src, prog, ts, cur + 2, subj_pid, rec_did, is_deref, base, ir),
+            true -> |lidx|::bind_rec_pat_fields(src, prog, ts, f_start, subj_pid, rec_did, is_deref, base, ir),
             _ -> 0
         };
         transition after_b > 0 && after_b < 4094 && |lcor|::tok_kind(ts, after_b) == |lex|::TOK_ARROW {
@@ -2938,12 +2946,18 @@ machine lower_sum_brace_fields(src: @[u8], prog: @mutable |pops|::ProgramArena, 
     }
 }
 
-// Standalone helper: parse sum variant construction `Sum::V;` or `Sum::V(e1, ...);` or `Sum::V { f: e1, ... };` -> next_tok (0 = fail).
+// Standalone helper: parse sum variant construction `[|alias|::]Sum::V[;|(e1, ...);|{ f: e1, ... };]` -> next_tok (0 = fail).
 public machine lower_sum_init(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, i: u64, pid: u64, did: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
     let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
-    let named_did: u64 = |lcor|::lookup_data_decl(src, prog, pos, |lcor|::tok_len(ts, i));
-    transition i < 4091 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && (named_did == did || (did < |arena|::MAX_DECLS && prog.decls[did].mono_origin_decl == named_did)) && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT {
-        true -> lookup_v(src, prog, mono, prov, ts, i + 2, pid, did, pos, base, ir),
+    let is_q: bool = i < 4087 && |ldin|::is_qual_ident_prefix(ts, i);
+    let cur_fid: u64 = match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS { true -> prog.decls[ir.decl_id].file_id, _ -> prog.mods.active_fid };
+    let named_did: u64 = match is_q && i < 4087 {
+        true -> |lcor|::lookup_qualified_decl(src, prog, cur_fid, |lcor|::tok_abs_start(ts, i + 1, base), |lcor|::tok_len(ts, i + 1), |lcor|::tok_abs_start(ts, i + 4, base), |lcor|::tok_len(ts, i + 4), |arena|::DECL_DATA),
+        _ -> |lcor|::lookup_data_decl(src, prog, pos, |lcor|::tok_len(ts, i))
+    };
+    let head_i: u64 = match is_q && i < 4087 { true -> i + 4, _ -> i };
+    transition head_i < 4091 && (is_q || |lcor|::tok_kind(ts, head_i) == |lex|::TOK_IDENT) && (named_did == did || (did < |arena|::MAX_DECLS && prog.decls[did].mono_origin_decl == named_did)) && |lcor|::tok_kind(ts, head_i + 1) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, head_i + 2) == |lex|::TOK_IDENT {
+        true -> lookup_v(src, prog, mono, prov, ts, head_i + 2, pid, did, pos, base, ir),
         _ -> |lcor|::fail_zero_d(ir, 191, pos)
     }
     machine lookup_v(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, v_i: u64, pid: u64, did: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
@@ -2951,15 +2965,17 @@ public machine lower_sum_init(src: @[u8], prog: @mutable |pops|::ProgramArena, m
         let vi: |lcor|::VariantInfo = |lcor|::find_sum_variant(src, prog, did, |lcor|::tok_abs_start(ts, v_i, base), |lcor|::tok_len(ts, v_i));
         let k_after: u16 = |lcor|::tok_kind(ts, v_i + 1);
         let sum_ty: u16 = match did < |arena|::MAX_DECLS { true -> |fir|::TY_DATA_BASE + (did as u16), _ -> |fir|::TY_NONE };
-        transition {
+        let next_i: u64 = match {
             !vi.found -> |lcor|::fail_zero_d(ir, 191, pos),
+            !|ldin|::check_sum_variant_inhabited(prog, vi, pos, ir) -> 0,
             vi.field_count == 0 && k_after == |lex|::TOK_SEMI -> emit_mc(v_i + 2, pid, vi.tag, pos, ir),
             vi.field_count > 0 && vi.field_count <= 16 && k_after == |lex|::TOK_LPAREN
                 -> lower_sum_paren_fields(src, prog, mono, prov, ts, v_i + 2, pid, vi, pos, base, ir),
             vi.field_count > 0 && vi.field_count <= 16 && k_after == |lex|::TOK_LBRACE
                 -> lower_sum_brace_fields(src, prog, mono, prov, ts, v_i + 2, pid, sum_ty, vi, pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 191, pos)
-        }
+        };
+        match next_i > 0 && |ldin|::emit_data_construction_reqs(src, prog, mono, did, pid, pos, ir) { true -> next_i, _ -> 0 }
     }
     machine emit_mc(next_i: u64, pid: u64, tag: u8, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         let iid: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_MAKE_CASE, type_id: |fir|::TY_U8, dst: pid, arg0: 0, arg1: 0, imm: tag as u64, src_tok: pos }, pos);

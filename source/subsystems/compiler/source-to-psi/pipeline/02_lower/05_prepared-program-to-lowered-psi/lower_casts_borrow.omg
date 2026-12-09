@@ -132,10 +132,11 @@ requires p < |fir|::MAX_PLACES terminates? {
     machine do_ad(src: @[u8], prog: @|pops|::ProgramArena, err_pos: u64, p: u64, did: u64, ir: @mutable |fir|::FlatIR) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let is_sum: bool = (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0;
-        transition !is_sum && prog.decls[did].contract_count > 0 {
+        let own_ok: bool = match !is_sum && prog.decls[did].contract_count > 0 {
             true -> emit_decl_contracts(src, prog, did, |arena|::CONTRACT_REQUIRES, |fir|::OP_ASSUME, did, p, 0, err_pos, ir),
             _ -> true
-        }
+        };
+        own_ok && (is_sum || |lcon|::assume_nested_member_data(src, prog, p, did, err_pos, ir))
     }
 }
 
@@ -1425,6 +1426,12 @@ public machine lower_borrow_arg(src: @[u8], prog: @|pops|::ProgramArena, ts: @|l
         }
     }
     machine lower_pass_through(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, i: u64, want_bty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        transition i < 4092 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET {
+            true -> |lidx|::lower_index_read(src, prog, ts, i, base, want_bty, ir),
+            _ -> lower_pass_ident(src, prog, ts, i, want_bty, base, ir)
+        }
+    }
+    machine lower_pass_ident(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, i: u64, want_bty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
         let is_id: bool = i < |lex|::TOK_LAST && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT;
         let has_as: bool = i < 4093 && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_AS;
         let leaf_exp: u16 = match has_as { true -> |fir|::TY_NONE, _ -> want_bty };
@@ -2814,9 +2821,10 @@ public machine lower_indirect_val_call(
     }
     machine emit_ind(src: @[u8], prog: @|pops|::ProgramArena, f_vid: u64, cdid: u64, first_ca: u64, cnt: u64, next_i: u64, pos: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
     requires cdid < |arena|::MAX_DECLS terminates? {
+        let inv_ok: bool = |lcon|::check_boundary_indirect_invokes(src, prog, f_vid, pos, ir);
         let rty: u16 = match expected_ty != |fir|::TY_NONE { true -> expected_ty, _ -> match prog.callables.ret_ty[cdid] != 0 { true -> prog.callables.ret_ty[cdid], _ -> |fir|::TY_U64 } };
         let imm: u64 = (cdid << 8) | (cnt & 255);
-        let req_ok: bool = emit_decl_contracts(src, prog, cdid, |arena|::CONTRACT_REQUIRES, |fir|::OP_ASSERT_REQ, cdid, first_ca, 0, pos, ir);
+        let req_ok: bool = inv_ok && emit_decl_contracts(src, prog, cdid, |arena|::CONTRACT_REQUIRES, |fir|::OP_ASSERT_REQ, cdid, first_ca, 0, pos, ir);
         let vid: u64 = match req_ok {
             true -> |lcor|::emit_val_inst_local(|fir|::OP_CALL_INDIRECT, rty, f_vid, first_ca, imm, pos, ir),
             _ -> 0

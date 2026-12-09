@@ -1,0 +1,323 @@
+// Data construction contract checks, sum-variant inhabitation guards, and callable-value argument lowering.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/mono.omg as mono;
+use representations/mono_core.omg as mcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
+
+machine walk_has_type_gp(
+    prog: @|pops|::ProgramArena,
+    fg: u64,
+    gc: u64,
+    k: u64
+) -> bool
+    terminates?
+{
+    transition k < gc && fg < |arena|::MAX_GPARAMS && k < |arena|::MAX_GPARAMS - fg {
+        true ->
+            match prog.gparams[fg + k].kind == |arena|::GPARAM_TYPE {
+                true -> true,
+                _ -> walk_has_type_gp(prog, fg, gc, k + 1)
+            },
+        _ -> false
+    }
+}
+
+// True if `did` (or its generic template) declares any type generic parameter (`GPARAM_TYPE`).
+public machine decl_has_type_gparam(
+    prog: @|pops|::ProgramArena,
+    did: u64
+) -> bool
+    terminates?
+{
+    transition did > 0 && did < |arena|::MAX_DECLS {
+        true -> {
+            let orig: u64 = match prog.decls[did].mono_origin_decl > 0 && prog.decls[did].mono_origin_decl < |arena|::MAX_DECLS {
+                true -> prog.decls[did].mono_origin_decl,
+                _ -> did
+            };
+            walk_has_type_gp(prog, prog.decls[orig].first_gparam, prog.decls[orig].gparam_count, 0)
+        },
+        _ -> false
+    }
+}
+
+machine fill_rval_subst(
+    mono: @|mcor|::MonoTable,
+    base_idx: u64,
+    k: u64,
+    sub: @mutable |mcor|::TypeSubst
+)
+    requires base_idx <= 2048
+    terminates?
+{
+    transition k < 16 && base_idx < 2048 - k {
+        true -> {
+            sub.arg_kinds[k] = mono.arg_kinds[base_idx + k];
+            sub.arg_types[k] = mono.arg_types[base_idx + k];
+            sub.arg_consts[k] = mono.arg_consts[base_idx + k];
+            fill_rval_subst(mono, base_idx, k + 1, sub)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Reconstruct the monomorphization TypeSubst for a monomorphized data declaration `did`.
+public machine extract_data_rval_subst(
+    prog: @|pops|::ProgramArena,
+    mono: @|mcor|::MonoTable,
+    did: u64
+) -> |mcor|::TypeSubst
+    terminates?
+{
+    transition did > 0 && did < |arena|::MAX_DECLS {
+        true -> {
+            let d: |ptab|::Decl = prog.decls[did];
+            let mid: u64 = d.mono_id;
+            match d.mono_origin_decl > 0 && mid > 0 && mid < 128 {
+                true -> {
+                    mutable sub: |mcor|::TypeSubst = |mcor|::empty_subst();
+                    sub.template_decl = d.mono_origin_decl;
+                    sub.arg_count = mono.arg_count[mid];
+                    fill_rval_subst(mono, mid * 16, 0, @mutable sub);
+                    sub
+                },
+                _ -> |mcor|::empty_subst()
+            }
+        },
+        _ -> |mcor|::empty_subst()
+    }
+}
+
+// Reject construction of a sum variant marked uninhabited by its type guard (`requires T == ...`).
+public machine check_sum_variant_inhabited(
+    prog: @|pops|::ProgramArena,
+    vi: |lcor|::VariantInfo,
+    pos: u64,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
+    let bad: bool = vi.found && vi.slot > 0 && vi.slot < |arena|::MAX_VARIANTS && prog.variants[vi.slot].uninhabited != 0;
+    transition bad {
+        true -> {
+            _ = |fir|::fail_ir_kind(ir, |arena|::CHK_TYPE_EQ_FAILED, pos);
+            false
+        },
+        _ -> true
+    }
+}
+
+// Emit OP_ASSERT_REQ for a record or sum data declaration's `requires` contracts at construction time.
+// Sum types with type generic parameters rely on `check_sum_variant_inhabited` for type guards.
+public machine emit_data_construction_reqs(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    mono: @|mcor|::MonoTable,
+    did: u64,
+    pid: u64,
+    pos: u64,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
+    transition did > 0 && did < |arena|::MAX_DECLS {
+        true -> {
+            let d: |ptab|::Decl = prog.decls[did];
+            let is_sum: bool = (d.flags & |arena|::FLAG_IS_SUM) != 0;
+            let skip_sum_ty: bool = is_sum && decl_has_type_gparam(prog, did);
+            match d.contract_count > 0 && !skip_sum_ty {
+                true -> {
+                    let sub: |mcor|::TypeSubst = extract_data_rval_subst(prog, mono, did);
+                    |lcon|::emit_decl_contracts_imm_sub(src, prog, did, |arena|::CONTRACT_REQUIRES, |fir|::OP_ASSERT_REQ, 0, did, pid, 0, @sub, pos, ir)
+                },
+                _ -> true
+            }
+        },
+        _ -> true
+    }
+}
+
+// Check if tokens at `i` start `|alias|::Ident` followed by `want_k` (e.g., TOK_LBRACE or TOK_COLON2).
+public machine is_qual_ident_prefix(
+    ts: @|lex|::TokenStream,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition i < 4089 && |lcor|::tok_kind(ts, i) == |lex|::TOK_PIPE {
+        true ->
+            (|lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2
+                && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT),
+        _ -> false
+    }
+}
+
+machine is_path_ident_prefix(
+    ts: @|lex|::TokenStream,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition i < 4092 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT {
+        true -> (|lcor|::tok_kind(ts, i + 1) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT),
+        _ -> false
+    }
+}
+
+machine emit_select_callable(
+    next_i: u64,
+    mdid: u64,
+    pos: u64,
+    expected_ty: u16,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let cdid: u64 = |fir|::callable_decl_id(expected_ty);
+    let vid: u64 = |lcor|::emit_val_inst(|fir|::OP_SELECT_MACHINE, expected_ty, mdid, 0, cdid, pos, ir);
+    transition vid > 0 {
+        true -> |lcor|::ExprResult { val_id: vid, type_id: expected_ty, next_tok: next_i },
+        _ -> |lcor|::err_expr_d(ir, 139, pos)
+    }
+}
+
+machine lower_callable_qual(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    pos: u64,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    requires i < 4090
+    terminates?
+{
+    let cur_fid: u64 = match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS {
+        true -> prog.decls[ir.decl_id].file_id,
+        _ -> prog.mods.active_fid
+    };
+    let mdid: u64 = |lcor|::lookup_qualified_decl(
+        src,
+        prog,
+        cur_fid,
+        |lcor|::tok_abs_start(ts, i + 1, base),
+        |lcor|::tok_len(ts, i + 1),
+        |lcor|::tok_abs_start(ts, i + 4, base),
+        |lcor|::tok_len(ts, i + 4),
+        |arena|::DECL_MACHINE
+    );
+    transition mdid > 0 && mdid < |arena|::MAX_DECLS {
+        true -> emit_select_callable(i + 5, mdid, pos, expected_ty, ir),
+        _ -> |lcor|::err_expr_d(ir, 139, pos)
+    }
+}
+
+machine lower_callable_path(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    pos: u64,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    requires i < 4092
+    terminates?
+{
+    let tgt: |lcor|::PathCallTarget = |llfp|::resolve_path_call(
+        src,
+        prog,
+        mono,
+        prov,
+        ir.decl_id,
+        pos,
+        |lcor|::tok_len(ts, i),
+        |lcor|::tok_abs_start(ts, i + 2, base),
+        |lcor|::tok_len(ts, i + 2),
+        0,
+        pos
+    );
+    transition tgt.kind != 0 && tgt.callee_id > 0 && tgt.callee_id < |arena|::MAX_DECLS {
+        true -> emit_select_callable(i + 3, tgt.callee_id, pos, expected_ty, ir),
+        _ -> |lcor|::err_expr_d(ir, 139, pos)
+    }
+}
+
+machine lower_callable_ident(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    mono: @|mcor|::MonoTable,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    pos: u64,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    requires i < |lex|::TOK_LAST
+    terminates?
+{
+    let len: u64 = |lcor|::tok_len(ts, i);
+    let pid: u64 = |lcor|::lookup_place(src, ir, pos, len);
+    transition pid > 0 && pid < |fir|::MAX_PLACES {
+        true -> {
+            let pty: u16 = ir.places[pid].type_id;
+            let vid: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, pty, pid, 0, 0, pos, ir);
+            match vid > 0 {
+                true -> |lcor|::ExprResult { val_id: vid, type_id: pty, next_tok: i + 1 },
+                _ -> |lcor|::err_expr_d(ir, 139, pos)
+            }
+        },
+        _ -> {
+            let cur_s: |mcor|::TypeSubst = mono.cur_subst;
+            let gidx: u64 = |mono|::find_non_lt_gparam(src, prog, cur_s.template_decl, |arena|::GPARAM_CALLABLE, pos, len);
+            let g_did: u64 = match gidx > 0 && gidx <= 16 && gidx <= (cur_s.arg_count as u64) {
+                true -> cur_s.arg_consts[gidx - 1],
+                _ -> 0
+            };
+            let mdid: u64 = match g_did > 0 {
+                true -> g_did,
+                _ -> |lcor|::lookup_machine_decl(src, prog, ir.decl_id, pos, len)
+            };
+            match mdid > 0 && mdid < |arena|::MAX_DECLS {
+                true -> emit_select_callable(i + 1, mdid, pos, expected_ty, ir),
+                _ -> |lcor|::err_expr_d(ir, 139, pos)
+            }
+        }
+    }
+}
+
+// Lower a callable-typed call argument: local callable place, `|alias|::machine`, `Impl::op`, or `machine`.
+public machine lower_callable_arg_expr(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+    transition {
+        i < 4089 && is_qual_ident_prefix(ts, i) -> lower_callable_qual(src, prog, ts, i, pos, base, expected_ty, ir),
+        i < 4092 && is_path_ident_prefix(ts, i) -> lower_callable_path(src, prog, mono, prov, ts, i, pos, base, expected_ty, ir),
+        i < |lex|::TOK_LAST && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT -> lower_callable_ident(src, prog, mono, ts, i, pos, base, expected_ty, ir),
+        _ -> |lcor|::err_expr_d(ir, 139, pos)
+    }
+}
