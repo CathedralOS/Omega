@@ -639,8 +639,7 @@ impl<'a> BlockCtx<'a> {
                             && can_forward_base
                             && let Some(broadcast_key) = self.packed_keys.broadcast_gpr
                             && let Some(extract_key) = self.keys.packed_to_gpr64
-                            && let Some((g, lane_bytes)) =
-                                block_state::match_gpr_splat_bytes(&bytes)
+                            && let Some((g, lane_bytes)) = self.match_gpr_splat_bytes(&bytes)
                             && lane_bytes < 8
                             && !self.multi_def_vregs.contains(&g)
                             && {
@@ -650,7 +649,7 @@ impl<'a> BlockCtx<'a> {
                                 let slot_len = self.slot_bytes[&slot].len();
                                 !(total_off.is_multiple_of(8)
                                     && peer_off + 8 <= slot_len
-                                    && block_state::match_gpr_splat_bytes(
+                                    && self.match_gpr_splat_bytes(
                                         &self.slot_bytes[&slot][peer_off..peer_off + 8],
                                     ) == Some((g, lane_bytes)))
                             } {
@@ -785,6 +784,25 @@ impl<'a> BlockCtx<'a> {
                             } else {
                                 self.ext_load4_origin.insert(dst, orig);
                             }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::PackedReduceIntReg { .. }
+                | SelectedInstructionKind::PackedMovemaskU8x16Reg
+                | SelectedInstructionKind::PackedMovemaskU32x4Reg
+                | SelectedInstructionKind::PackedMovemaskU64x2Reg => {
+                    if inst.operands.len() == 2 {
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst) {
+                            let mut bytes = [SymByte::Const(0); 8];
+                            for (i, slot_byte) in bytes.iter_mut().enumerate().take(4) {
+                                *slot_byte = SymByte::GprByte {
+                                    vreg: dst,
+                                    byte_index: i as u8,
+                                };
+                            }
+                            self.gpr_bytes.insert(dst, bytes);
                         }
                     }
                     out.push(inst.clone());
@@ -1990,7 +2008,7 @@ impl<'a> BlockCtx<'a> {
                     },
                 );
             } else if self.packed_keys.broadcast_gpr.is_some()
-                && let Some((g, lane_bytes)) = block_state::match_gpr_splat_bytes(&src_bytes[0..4])
+                && let Some((g, lane_bytes)) = self.match_gpr_splat_bytes(&src_bytes[0..4])
                 && !self.multi_def_vregs.contains(&g)
             {
                 self.ext_store_info.insert(
@@ -2025,7 +2043,7 @@ impl<'a> BlockCtx<'a> {
                     },
                 );
             } else if self.packed_keys.broadcast_gpr.is_some()
-                && let Some((g, lane_bytes)) = block_state::match_gpr_splat_bytes(&src_bytes[0..8])
+                && let Some((g, lane_bytes)) = self.match_gpr_splat_bytes(&src_bytes[0..8])
                 && !self.multi_def_vregs.contains(&g)
             {
                 self.ext_store_info.insert(
