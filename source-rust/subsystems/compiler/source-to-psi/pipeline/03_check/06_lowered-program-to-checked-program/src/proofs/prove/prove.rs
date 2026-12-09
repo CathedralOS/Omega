@@ -111,13 +111,13 @@ const STEPS_EXHAUSTED: &str = "the proof search exceeded its step budget";
 /// Maximum recursive nesting of `arithmetic_interval -> land -> prove_direct_subgoal`.
 /// Prevents cyclic or expanding open-term images from looping across `value_equalities`.
 pub(in crate::proofs::prove) const MAX_LANDING_DEPTH: u8 = 2;
-/// A case branch can settle a chain of scalar bounds while its parent is
-/// still proving a goal on that chain. Leave room for a full search frame
-/// (including its arithmetic and certificate helpers) on this worker.
-fn with_search_stack<T>(search: impl FnOnce() -> T) -> T {
-    const HEADROOM: usize = 512 * 1024;
-    stacker::maybe_grow(HEADROOM, worker_budget::WORKER_STACK_BYTES, search)
-}
+/// Maximum recursive proof-search frames per stack segment before continuing
+/// on a fresh `worker_budget::WORKER_STACK_BYTES` (8 MiB) scoped thread:
+/// 24 on an arbitrary caller or 2 MiB test thread, 96 on an 8 MiB budget
+/// worker, and 128 on a dedicated 8 MiB continuation stack.
+const STACK_LIMIT_CALLER: u16 = 24;
+const STACK_LIMIT_WORKER: u16 = 96;
+const STACK_LIMIT_CONTINUATION: u16 = 128;
 
 /// Build the candidate fact's tree with explicit invocation-owned work state.
 /// Opposite-search proof work belongs to its own construction.
@@ -1505,7 +1505,9 @@ impl<'a> Prover<'a> {
             .min(SPECULATIVE_BOUND_CASE_COMBINATIONS);
         self.case_combinations_exhausted = false;
         self.subgoal_case_exhausted = false;
-        let ok = with_search_stack(|| self.prove_entered(goal, false)).is_ok();
+        let ok = self
+            .with_search_stack(|prover| prover.prove_entered(goal, false))
+            .is_ok();
         self.speculative_step_limit = saved_speculative_limit;
         self.activity.exhausted_steps = saved_exhausted;
         self.remaining_steps = saved_remaining_steps;
@@ -1559,10 +1561,51 @@ impl<'a> Prover<'a> {
         u32::try_from(self.step_limit).unwrap_or(u32::MAX)
     }
 
+    /// Run a recursive proof-search step, continuing on a fresh 8 MiB scoped
+    /// thread whenever `activity.stack_depth` reaches the current stack segment's
+    /// frame allowance.
+    pub(in crate::proofs::prove) fn with_search_stack<T: Send>(
+        &mut self,
+        search: impl FnOnce(&mut Self) -> T + Send,
+    ) -> T {
+        let prev_depth = self.activity.stack_depth;
+        let prev_fresh = self.activity.on_fresh_stack;
+        let limit = if prev_fresh {
+            STACK_LIMIT_CONTINUATION
+        } else if worker_budget::on_budget_worker() {
+            STACK_LIMIT_WORKER
+        } else {
+            STACK_LIMIT_CALLER
+        };
+        if prev_depth >= limit {
+            self.activity.stack_depth = 1;
+            self.activity.on_fresh_stack = true;
+            let result = std::thread::scope(|scope| {
+                let handle = std::thread::Builder::new()
+                    .name("omega-proof-stack".to_owned())
+                    .stack_size(worker_budget::WORKER_STACK_BYTES)
+                    .spawn_scoped(scope, || search(self))
+                    .expect("spawn proof search stack continuation");
+                handle.join()
+            });
+            self.activity.stack_depth = prev_depth;
+            self.activity.on_fresh_stack = prev_fresh;
+            return match result {
+                Ok(value) => value,
+                Err(payload) => std::panic::resume_unwind(payload),
+            };
+        }
+
+        self.activity.stack_depth = prev_depth.saturating_add(1);
+        let value = search(self);
+        self.activity.stack_depth = prev_depth;
+        value
+    }
+
     /// A certificate whose conclusion is exactly `goal`: directly, or by a
     /// case split over a disjunctive fact.
     pub(crate) fn prove(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
-        with_search_stack(|| self.prove_entered(goal, true))
+        self.with_search_stack(|prover| prover.prove_entered(goal, true))
     }
 
     fn prove_entered(
@@ -1702,7 +1745,7 @@ impl<'a> Prover<'a> {
 
     fn prove_direct_subgoal(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
         let case_split = std::mem::replace(&mut self.case_split, false);
-        let result = with_search_stack(|| self.prove_entered(goal, false));
+        let result = self.with_search_stack(|prover| prover.prove_entered(goal, false));
         self.case_split = case_split;
         result
     }

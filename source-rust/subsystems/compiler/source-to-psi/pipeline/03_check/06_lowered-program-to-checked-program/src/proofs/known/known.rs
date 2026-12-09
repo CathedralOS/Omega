@@ -30,7 +30,7 @@ use terminal_psi::PrimitiveJudgment;
 
 /// Declaration terms have logical inputs even when they have no executable
 /// producer. The prover borrows their types from the owner supplying them.
-pub(crate) trait ProofValues {
+pub(crate) trait ProofValues: Sync {
     fn count(&self) -> usize;
     fn identity(&self, position: usize) -> Option<ValueId>;
     fn scalar_type(&self, value: ValueId) -> Option<ScalarType>;

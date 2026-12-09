@@ -153,7 +153,9 @@ impl<'a> Prover<'a> {
         direction: Direction,
         preferred: Option<&IntegerMathTerm>,
     ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
-        with_search_stack(|| self.arithmetic_images_entered(term, direction, preferred))
+        self.with_search_stack(|prover| {
+            prover.arithmetic_images_entered(term, direction, preferred)
+        })
     }
 
     fn arithmetic_images_entered(

@@ -313,7 +313,7 @@ impl<'a> Prover<'a> {
 
     fn settle_bound_slot(&mut self, value: ValueId, direction: Direction) -> Option<BoundLiteral> {
         self.set_bound_slot(value, direction, Slot::InProgress(None))?;
-        let best = with_search_stack(|| self.search(value, direction));
+        let best = self.with_search_stack(|prover| prover.search(value, direction));
         let literal = best.as_ref().map(|bound| bound.literal.clone());
         self.set_bound_slot(value, direction, Slot::Done(best))?;
         literal
