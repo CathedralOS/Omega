@@ -151,6 +151,13 @@ impl<'program, 'artifact> TerminalCallableAnalysis<'program, 'artifact> {
     pub fn program(&self) -> &'program crate::TerminalProgram<'artifact> {
         self.program
     }
+
+    /// Pre-initializes the shared `ModuleAnalyses::callable_values` projection
+    /// on the caller's thread (for example, on a `worker_budget` worker before
+    /// spawning cohort test threads).
+    pub fn warm(&self) {
+        self.analyses.warm();
+    }
 }
 
 type CheckResult = Result<TerminalExecutionRequirements, TerminalInterpretError>;
@@ -167,6 +174,8 @@ trait PreparedAnalyses: Send + Sync {
         &self,
         check: &mut dyn FnMut(Result<&ModuleAnalyses<'_>, &TerminalInterpretError>) -> CheckResult,
     ) -> CheckResult;
+
+    fn warm(&self);
 }
 
 impl PreparedAnalyses for PreparedBundle<'_> {
@@ -175,6 +184,12 @@ impl PreparedAnalyses for PreparedBundle<'_> {
         check: &mut dyn FnMut(Result<&ModuleAnalyses<'_>, &TerminalInterpretError>) -> CheckResult,
     ) -> CheckResult {
         check(self.as_ref())
+    }
+
+    fn warm(&self) {
+        if let Ok(analyses) = self.as_ref() {
+            let _ = analyses.callable_values();
+        }
     }
 }
 
@@ -186,6 +201,10 @@ impl PreparedAnalyses for SharedPreparedAnalyses<'_, '_> {
         check: &mut dyn FnMut(Result<&ModuleAnalyses<'_>, &TerminalInterpretError>) -> CheckResult,
     ) -> CheckResult {
         check(Ok(self.0))
+    }
+
+    fn warm(&self) {
+        let _ = self.0.callable_values();
     }
 }
 

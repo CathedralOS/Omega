@@ -112,6 +112,16 @@ impl<'artifact> TerminalProgram<'artifact> {
         crate::engine::capabilities::TerminalCallableAnalysis::new(self, installation.as_ref())
     }
 
+    /// Builds this program's callable projection once for an already-admitted
+    /// installation so repeated checks and instantiations share one
+    /// `ModuleAnalyses` projection instead of rebuilding it per call.
+    pub fn callable_analysis_for_installation(
+        &self,
+        installation: Option<&crate::boundary::effects::TerminalRuntimeSupplies>,
+    ) -> crate::engine::capabilities::TerminalCallableAnalysis<'_, 'artifact> {
+        crate::engine::capabilities::TerminalCallableAnalysis::new(self, installation)
+    }
+
     /// Reuses an existing [`terminal_semantics::ModuleAnalyses`] for this
     /// program's module while binding the installation's provider bodies.
     pub fn callable_analysis_with_shared<'program, 'm>(
@@ -125,6 +135,20 @@ impl<'artifact> TerminalProgram<'artifact> {
             analyses,
             installation.as_ref(),
         )
+    }
+
+    /// Returns a `TerminalProgram` bound to `installation`'s admitted target
+    /// layouts and `scalars`'s geometry so repeated instantiations across
+    /// entries share its lazily prepared VM bytecode, package sites,
+    /// memberships, primitive stores, and claim roster.
+    pub fn with_execution_context(
+        &self,
+        installation: Option<&crate::boundary::effects::TerminalRuntimeSupplies>,
+        scalars: Option<&psi_scalar_applications::AdmittedScalarApplications>,
+    ) -> Self {
+        Self {
+            program: self.execution_program(installation, scalars),
+        }
     }
 
     /// Runs [`Self::execution_requirements`] using a projection from
@@ -141,6 +165,27 @@ impl<'artifact> TerminalProgram<'artifact> {
             installation,
             &[],
             None,
+            Some(analysis),
+        )
+    }
+
+    /// Runs [`Self::execution_requirements_with_private_entry_ram`] while
+    /// reusing a shared [`TerminalCallableAnalysis`] and `self`'s bound
+    /// execution context when its target layouts and scalar geometry match.
+    pub fn execution_requirements_with_private_entry_ram_and_callable_analysis(
+        &self,
+        installation: Option<&crate::boundary::effects::TerminalRuntimeSupplies>,
+        recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
+        scalars: Option<&psi_scalar_applications::AdmittedScalarApplications>,
+        analysis: &crate::engine::capabilities::TerminalCallableAnalysis<'_, '_>,
+    ) -> Result<crate::engine::capabilities::TerminalExecutionRequirements, TerminalInterpretError>
+    {
+        self.program.validate_layout_selection(installation)?;
+        crate::engine::capabilities::check_with_private_entry_ram(
+            &self.execution_program(installation, scalars),
+            installation,
+            recipes,
+            scalars.map(|admission| admission.primary()),
             Some(analysis),
         )
     }
@@ -359,6 +404,23 @@ impl<'artifact> TerminalProgram<'artifact> {
                 AdmittedBoundarySupply::ExternalCompletion,
             )?;
         }
+        Ok(installation)
+    }
+
+    /// Clones an already-admitted `TerminalRuntimeSupplies` for another entry
+    /// machine on the same program, preserving shared `Arc` layouts while
+    /// validating that `entry` resolves on this program.
+    pub fn supplies_for_entry(
+        &self,
+        base: &crate::boundary::effects::TerminalRuntimeSupplies,
+        entry: MachineId,
+    ) -> Result<crate::boundary::effects::TerminalRuntimeSupplies, TerminalInterpretError> {
+        if base.code_identity != self.program.identity {
+            return Err(TerminalInterpretError::ProviderInstallationIdentityMismatch);
+        }
+        let mut installation = base.clone();
+        installation.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+        self.program.resolve_entry(Some(&installation))?;
         Ok(installation)
     }
 
@@ -724,14 +786,29 @@ impl<'artifact> TerminalProgram<'artifact> {
         scalars: Option<&psi_scalar_applications::AdmittedScalarApplications>,
     ) -> std::sync::Arc<AdmittedTerminalProgram<'artifact>> {
         let layouts = installation.and_then(|supplies| supplies.target_layouts.as_ref());
-        if layouts.is_none() && scalars.is_none() {
+        let geometry = scalars.map(|scalars| scalars.geometry());
+        let layouts_match = match (&self.program.target_layouts, layouts) {
+            (None, None) => true,
+            (Some(existing), Some(requested)) => {
+                std::sync::Arc::ptr_eq(existing, requested) || existing == requested
+            }
+            _ => false,
+        };
+        let geometry_match = match (&self.program.scalar_geometry, geometry) {
+            (None, None) => true,
+            (Some(existing), Some(requested)) => {
+                std::sync::Arc::ptr_eq(existing, requested) || existing == requested
+            }
+            _ => false,
+        };
+        if layouts_match && geometry_match {
             return std::sync::Arc::clone(&self.program);
         }
         std::sync::Arc::new(AdmittedTerminalProgram::new(
             self.program.identity.clone(),
             std::sync::Arc::clone(&self.program.catalogs),
             layouts.map(std::sync::Arc::clone),
-            scalars.map(|scalars| std::sync::Arc::clone(scalars.geometry())),
+            geometry.map(std::sync::Arc::clone),
         ))
     }
 

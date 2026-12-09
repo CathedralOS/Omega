@@ -3,7 +3,8 @@
 // numbers are local to their own semantic artifacts, so we filter to layouts
 // matching this root's `TerminalPsiIdentity` without private function indirection.
 
-use crate::embedding::{HostedTerminalProgram, execute_installed, execute_with_image_installation};
+use crate::embedding::{HostedTerminalProgram, execute_installed};
+use crate::execution::execute_installed_with_analysis;
 use crate::{
     CohortTestEntry, TerminalRuntimeError, TerminalRuntimeObservation, TerminalRuntimeRequest,
 };
@@ -84,12 +85,19 @@ fn execute_prepared_with_host(
     layouts: Option<&PreparedNativeImageLayouts>,
     quantum: std::num::NonZeroU64,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    let installation = admit_prepared_installation(&host, layouts)?;
+    execute_installed(host, installation, quantum)
+}
+
+fn admit_prepared_installation(
+    host: &HostedTerminalProgram<'_>,
+    layouts: Option<&PreparedNativeImageLayouts>,
+) -> Result<terminal_interpreter::TerminalRuntimeSupplies, TerminalRuntimeError> {
     let Some(prepared) = layouts else {
-        let installation = host
+        return host
             .program()
             .admit_runtime_supplies(host.supplies())
-            .map_err(TerminalRuntimeError::Requirements)?;
-        return execute_installed(host, installation, quantum);
+            .map_err(TerminalRuntimeError::Requirements);
     };
     let execution_target = host.request().target.or_else(|| {
         host.request()
@@ -109,14 +117,144 @@ fn execute_prepared_with_host(
             "native layout inspection names another artifact or target",
         ));
     }
-    let installation = host
-        .program()
+    host.program()
         .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
             native_code_layouts: Some(&prepared.layouts),
             ..host.supplies()
         })
-        .map_err(TerminalRuntimeError::Requirements)?;
-    execute_with_image_installation(host, &installation, quantum)
+        .map_err(TerminalRuntimeError::Requirements)
+}
+
+/// Reusable cohort host preparation holding the target-bound `TerminalProgram`
+/// and admitted base `TerminalRuntimeSupplies` once for an entire test cohort.
+///
+/// Building this once per cohort avoids re-computing target layouts, VM
+/// bytecode (`CompiledProgram`), `CheckedPackageSites`, and
+/// `ModuleAnalyses::callable_values` for every test entry and prevents
+/// concurrent test workers from holding duplicate ~1+ GiB analysis tables.
+pub struct PreparedCohortHost<'program> {
+    artifact: &'program terminal_codec::CanonicalTerminalArtifact,
+    provisions: Option<&'program published_runtime_input::RuntimeExecutionProvisions>,
+    target: &'program str,
+    x86_flags: Option<terminal_interpreter::TerminalX86FlagsEnvironment>,
+    memory_ordering: Option<terminal_interpreter::TerminalMemoryOrderingEnvironment>,
+    program: terminal_interpreter::TerminalProgram<'program>,
+    base_installation: terminal_interpreter::TerminalRuntimeSupplies,
+}
+
+/// Borrowed cohort execution session sharing one `TerminalCallableAnalysis`
+/// across all entries and worker threads in the cohort.
+pub struct PreparedCohortSession<'host, 'program> {
+    host: &'host PreparedCohortHost<'program>,
+    callable_analysis: terminal_interpreter::TerminalCallableAnalysis<'host, 'program>,
+}
+
+impl<'program> PreparedCohortHost<'program> {
+    pub fn prepare(
+        artifact: &'program terminal_codec::CanonicalTerminalArtifact,
+        target: &'program str,
+        provisions: Option<&'program published_runtime_input::RuntimeExecutionProvisions>,
+        x86_flags: Option<terminal_interpreter::TerminalX86FlagsEnvironment>,
+        memory_ordering: Option<terminal_interpreter::TerminalMemoryOrderingEnvironment>,
+        layouts: Option<&PreparedNativeImageLayouts>,
+        initial_entry: CohortTestEntry,
+    ) -> Result<Self, TerminalRuntimeError> {
+        let probe_request = TerminalRuntimeRequest {
+            entry: None,
+            native_provider: None,
+            native_services: crate::TerminalNativeServiceDelegation::Unprovided,
+            filesystem: crate::TerminalFilesystemDelegation::Unprovided,
+            x86_flags,
+            memory_ordering,
+            artifact,
+            target: Some(target),
+            provisions,
+            provider_proposal: None,
+            work_budget: 0,
+            domain_exit: crate::TerminalDomainExitDelegation::Unprovided,
+            output_limits: None,
+            standard_input: None,
+            clock: None,
+            program_launch: Default::default(),
+            guest_arguments: Vec::new(),
+            containment: None,
+        };
+        let host = HostedTerminalProgram::prepare_cohort_entry(probe_request, initial_entry)?;
+        let base_installation = admit_prepared_installation(&host, layouts)?;
+        let scalar_admission = provisions.and_then(|provisions| provisions.scalar_applications());
+        let program = host
+            .program()
+            .with_execution_context(Some(&base_installation), scalar_admission);
+        Ok(Self {
+            artifact,
+            provisions,
+            target,
+            x86_flags,
+            memory_ordering,
+            program,
+            base_installation,
+        })
+    }
+
+    pub fn session(&self) -> PreparedCohortSession<'_, 'program> {
+        let callable_analysis = self
+            .program
+            .callable_analysis_for_installation(Some(&self.base_installation));
+        PreparedCohortSession {
+            host: self,
+            callable_analysis,
+        }
+    }
+}
+
+impl<'program> PreparedCohortSession<'_, 'program> {
+    /// Pre-warms the shared callable-value projection on the caller's thread
+    /// before spawning cohort worker threads.
+    pub fn warm(&self) {
+        self.callable_analysis.warm();
+    }
+    pub fn execute_entry(
+        &self,
+        request: TerminalRuntimeRequest<'program>,
+        cohort_entry: CohortTestEntry,
+    ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+        if request.containment.is_some()
+            || request.entry.is_some()
+            || !std::ptr::eq(request.artifact, self.host.artifact)
+            || request.target != Some(self.host.target)
+            || request.x86_flags != self.host.x86_flags
+            || request.memory_ordering != self.host.memory_ordering
+            || request.provisions.map(std::ptr::from_ref)
+                != self.host.provisions.map(std::ptr::from_ref)
+            || request.provider_proposal.is_some()
+        {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "cohort execution request disagrees with the prepared cohort session",
+            ));
+        }
+        if cohort_entry.terminal_psi() != self.host.program.terminal_psi()
+            || request
+                .provisions
+                .is_some_and(|provisions| !provisions.private_entry_ram().is_empty())
+        {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "cohort entry names another Terminal artifact or private entry storage",
+            ));
+        }
+        let installation = self
+            .host
+            .program
+            .supplies_for_entry(&self.host.base_installation, cohort_entry.machine())
+            .map_err(TerminalRuntimeError::Requirements)?;
+        execute_installed_with_analysis(
+            &self.host.program,
+            Some(cohort_entry.machine()),
+            request,
+            installation,
+            &self.callable_analysis,
+            std::num::NonZeroU64::MAX,
+        )
+    }
 }
 
 /// Run the portable program with metadata from the optional completed product.
@@ -152,7 +290,7 @@ pub fn execute_sliced(
             ..host.supplies()
         })
         .map_err(TerminalRuntimeError::Requirements)?;
-    execute_with_image_installation(host, &installation, quantum)
+    execute_installed(host, installation, quantum)
 }
 
 fn inspect(
