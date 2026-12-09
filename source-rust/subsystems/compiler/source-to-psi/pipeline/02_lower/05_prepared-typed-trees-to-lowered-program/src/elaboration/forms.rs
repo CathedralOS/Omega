@@ -457,6 +457,13 @@ pub(crate) struct CalleeSummaries {
 }
 
 impl CalleeSummaries {
+    pub(crate) fn without_mutable_stubs(&self) -> Self {
+        Self {
+            rows: self.rows.clone(),
+            mutable_stubs: None,
+        }
+    }
+
     pub(crate) fn insert(&mut self, symbol: SymbolHandle, mut summary: CalleeSummary) {
         match self.rows.get_mut(&symbol) {
             Some(slot @ Some(_)) => {

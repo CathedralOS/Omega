@@ -122,6 +122,7 @@ mod obligations {
 mod reports {
     pub(crate) mod branch_warnings;
     pub(crate) mod describe;
+    pub(crate) mod slow_check;
 }
 
 use calls::{
@@ -221,7 +222,11 @@ impl Default for ProofWorkPolicy {
 }
 
 // Single production entry and publication outputs.
-pub use publication::{AcceptedAdvisories, CheckedPublication, judge_publication};
+pub use publication::{
+    AcceptedAdvisories, CheckedPublication, PublicationRejection, judge_publication,
+    judge_publication_with_retry_info,
+};
+pub use reports::slow_check::with_slow_check_timings;
 
 // Internal checking items exposed only for unit and integration tests.
 #[cfg(any(test, feature = "test-support"))]

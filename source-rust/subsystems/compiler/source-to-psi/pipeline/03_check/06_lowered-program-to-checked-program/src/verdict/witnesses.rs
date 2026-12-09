@@ -53,23 +53,47 @@ fn schedule_witnesses<T: Send>(
             .collect();
     }
     use rayon::prelude::*;
-    // Proof inputs range from two-block adapters to whole traversals. Start the
-    // largest ones first, then restore input order for diagnostics and proof counts.
-    let mut scheduled: Vec<_> = witnesses.into_iter().enumerate().collect();
-    scheduled.sort_by_cached_key(|(_, witness)| {
-        std::cmp::Reverse(witness.as_ref().map_or(0, |e| {
+    // Small adapters run in parallel, but large witnesses (such as unstubbed
+    // whole-closure conformances) already parallelize internally across their
+    // own machines; running large witnesses sequentially avoids multiplying
+    // peak checking memory across concurrent closures.
+    const LARGE_WITNESS_BLOCKS: usize = 500;
+    let witness_blocks = |witness: &Checked<Elaboration>| {
+        witness.as_ref().map_or(0, |e| {
             e.module
                 .machines
                 .iter()
                 .map(|machine| machine.blocks.len())
                 .sum::<usize>()
-        }))
-    });
-    let mut results: Vec<_> = scheduled
-        .into_par_iter()
-        .with_max_len(1)
-        .map(|(index, witness)| (index, examine_one(witness, activity)))
-        .collect();
+        })
+    };
+    let mut small = Vec::new();
+    let mut large = Vec::new();
+    for (index, witness) in witnesses.into_iter().enumerate() {
+        let blocks = witness_blocks(&witness);
+        if blocks >= LARGE_WITNESS_BLOCKS {
+            large.push((index, blocks, witness));
+        } else {
+            small.push((index, blocks, witness));
+        }
+    }
+    small.sort_unstable_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks));
+    let mut results: Vec<_> = if small.len() < 2 {
+        small
+            .into_iter()
+            .map(|(index, _, witness)| (index, examine_one(witness, activity)))
+            .collect()
+    } else {
+        small
+            .into_par_iter()
+            .with_max_len(1)
+            .map(|(index, _, witness)| (index, examine_one(witness, activity)))
+            .collect()
+    };
+    large.sort_unstable_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks));
+    for (index, _, witness) in large {
+        results.push((index, examine_one(witness, activity)));
+    }
     results.sort_unstable_by_key(|(index, _)| *index);
     results
         .into_iter()

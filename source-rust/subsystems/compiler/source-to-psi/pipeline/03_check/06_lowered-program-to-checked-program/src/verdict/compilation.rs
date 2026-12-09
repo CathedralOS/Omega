@@ -19,6 +19,24 @@ pub enum CompilationRefusal {
     Binding(crate::CallableFormationDefect),
 }
 
+/// Whole-compilation verdict list together with the slice of `verdicts`
+/// belonging to conformance witnesses (0-based into `PreparedCompilation::witnesses`).
+pub(crate) struct CompilationJudgment {
+    pub(crate) verdicts: Vec<Result<RouteVerdict, CompilationRefusal>>,
+    pub(crate) witness_start: usize,
+    pub(crate) witness_count: usize,
+}
+
+impl CompilationJudgment {
+    fn non_witness(verdicts: Vec<Result<RouteVerdict, CompilationRefusal>>) -> Self {
+        Self {
+            verdicts,
+            witness_start: 0,
+            witness_count: 0,
+        }
+    }
+}
+
 /// Judges the complete prepared Terminal compilation without consulting typed
 /// source or invoking a preceding stage. Forms are discharged before reuse by
 /// their concrete instances; every demanded conformance still gets a verdict.
@@ -33,14 +51,26 @@ pub fn judge_compilation(
         policy,
         true,
     )
+    .verdicts
 }
 
 /// Judges the complete prepared Terminal compilation under the admitted
 /// root Build proof-work policy.
+#[cfg(any(test, feature = "test-support"))]
 pub fn judge_compilation_with_policy(
     input: terminal_check_tables::compilation::TerminalCompilation,
     policy: crate::ProofWorkPolicy,
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
+    judge_compilation_judgment_with_policy(input, policy).verdicts
+}
+
+/// Judges the complete prepared Terminal compilation and retains the witness
+/// range within `verdicts` so publication can distinguish witness-only failures
+/// from root, form, arrival, or law failures.
+pub(crate) fn judge_compilation_judgment_with_policy(
+    input: terminal_check_tables::compilation::TerminalCompilation,
+    policy: crate::ProofWorkPolicy,
+) -> CompilationJudgment {
     judge_compilation_with_activity_and_policy(
         input,
         &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
@@ -60,6 +90,7 @@ pub(crate) fn judge_compilation_with_activity(
         crate::ProofWorkPolicy::default(),
         true,
     )
+    .verdicts
 }
 
 fn judge_compilation_with_activity_and_policy(
@@ -67,21 +98,23 @@ fn judge_compilation_with_activity_and_policy(
     activity: &mut crate::ProofSearchActivity,
     policy: crate::ProofWorkPolicy,
     retain_all: bool,
-) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
+) -> CompilationJudgment {
     use terminal_check_tables::compilation::TerminalCompilation;
     activity.set_mode(policy.automatic_discharge);
     activity.set_index_expansion_terms(policy.index_expansion_terms);
     let prepared = match input {
         TerminalCompilation::FormationFailures(formations) => {
-            return vec![Ok(reject_formations(formations))];
+            return CompilationJudgment::non_witness(vec![Ok(reject_formations(formations))]);
         }
         TerminalCompilation::FormationDefect(defect) => {
-            return vec![Err(CompilationRefusal::Binding(defect))];
+            return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Binding(
+                defect,
+            ))]);
         }
         TerminalCompilation::Prepared(prepared) => prepared,
     };
     if let Some(verdict) = check_compilation_arrivals(prepared.arrivals, activity) {
-        return vec![verdict];
+        return CompilationJudgment::non_witness(vec![verdict]);
     }
 
     // Judge the compilation-wide laws before checking machines that cite them.
@@ -142,7 +175,9 @@ fn judge_compilation_with_activity_and_policy(
             judge_owing_with_activity(Err(refused), AppliedContracts::Undecided, activity)
         }
     };
-    let mut verdicts = Vec::with_capacity(1 + forms.len() + examined_witnesses.len());
+    let witness_start = 1 + forms.len();
+    let witness_count = examined_witnesses.len();
+    let mut verdicts = Vec::with_capacity(witness_start + witness_count);
     verdicts.push(closure_verdict.map_err(CompilationRefusal::Elaboration));
     append_form_and_witness_verdicts(forms, examined_witnesses, &mut verdicts, &mut further);
     // A proof-only helper requirement grants no field-write precision. It
@@ -150,17 +185,21 @@ fn judge_compilation_with_activity_and_policy(
     // Join the verdicts only after every adapter and the root have been judged.
     if let Some((Ok(RouteVerdict::Accepted(root)), others)) = verdicts.split_first() {
         if !root.elaboration().root_witness_callees.is_empty() {
-            return vec![Err(CompilationRefusal::Elaboration(Refusal::at(
-                RefusalReason::ForeignIdentity,
-                terminal_check_tables::RefusalSite::Program,
-                "the root cannot import its own witness helpers",
-            )))];
+            return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                Refusal::at(
+                    RefusalReason::ForeignIdentity,
+                    terminal_check_tables::RefusalSite::Program,
+                    "the root cannot import its own witness helpers",
+                ),
+            ))]);
         }
         for verdict in others {
             if let Ok(RouteVerdict::Accepted(witness)) = verdict
                 && let Err(refused) = check_root_callees(root.elaboration(), witness.elaboration())
             {
-                return vec![Err(CompilationRefusal::Elaboration(refused))];
+                return CompilationJudgment::non_witness(vec![Err(
+                    CompilationRefusal::Elaboration(refused),
+                )]);
             }
         }
     }
@@ -184,7 +223,11 @@ fn judge_compilation_with_activity_and_policy(
             Err(unproved) => RouteVerdict::UnprovedLaws(unproved),
         }));
     }
-    verdicts
+    CompilationJudgment {
+        verdicts,
+        witness_start,
+        witness_count,
+    }
 }
 
 fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> {

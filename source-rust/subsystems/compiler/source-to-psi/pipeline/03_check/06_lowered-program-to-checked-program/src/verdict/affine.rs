@@ -48,7 +48,9 @@ pub(super) fn check_affine(
     elaboration: &Elaboration,
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     further: &mut Vec<Refusal>,
+    monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Result<(Vec<UnestablishedUse>, crate::VerifiedAffine), Checked<RouteVerdict>> {
+    let _phase = monitor.phase("check_affine");
     let mut affine_unestablished = Vec::new();
     let mut verified_borrow_ends = Vec::new();
     let mut claims = Vec::with_capacity(elaboration.module.machines.len());
@@ -56,7 +58,8 @@ pub(super) fn check_affine(
     // goes on with the next machine, and the first such refusal becomes the
     // verdict with the rest beside it.
     let mut unsupported = Unsupported::default();
-    let reference_ends =
+    let reference_ends = {
+        let _sub = monitor.phase("check_affine/reference_ends");
         terminal_semantics::reference_ends::candidates_in(analyses).map_err(|error| {
             let concerns = error
                 .edge
@@ -88,10 +91,11 @@ pub(super) fn check_affine(
                 located.source_span = Some(span);
             }
             fall_back_or_defect(located)
-        })?;
+        })?
+    };
     // Plans are computed on the workers, then read in machine order: the
     // first deciding refusal and the noted machines are those one pass meets.
-    let plans = plan_affine_machines(analyses, &reference_ends);
+    let plans = plan_affine_machines(analyses, &reference_ends, monitor);
     for (machine, planned) in plans {
         let (unavailable, borrowed_header_ends) = match planned {
             Some(Ok(verified)) => {
@@ -218,11 +222,15 @@ struct VerifiedMachineAffine {
 fn plan_affine_machines(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     reference_ends: &arena::IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
+    monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Vec<(
     MachineId,
     Option<Result<VerifiedMachineAffine, AffineRefusal>>,
 )> {
-    let plan = |machine: MachineId| affine_plan(analyses, machine, reference_ends.get(machine));
+    let plan = |machine: MachineId| {
+        let _guard = monitor.machine("check_affine", machine, 0, 0);
+        affine_plan(analyses, machine, reference_ends.get(machine))
+    };
     let machines = &analyses.module().machines;
     if worker_budget::current_workers() == 1 || machines.len() < 2 {
         let mut plans = Vec::with_capacity(machines.len());

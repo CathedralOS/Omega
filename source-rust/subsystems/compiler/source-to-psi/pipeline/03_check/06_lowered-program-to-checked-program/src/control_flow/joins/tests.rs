@@ -942,3 +942,44 @@ fn disjoint_contradiction_discharges_join_arrival_with_negative_twin() {
         "reachable k > 5 arm with y = 10 must reject result <= 3: {negative:?}"
     );
 }
+
+#[test]
+fn sequential_match_chain_stays_bounded() {
+    let source = r#"
+        machine helper(src: @[u8], s: u64, e: u64) -> u64
+        requires s <= e && e <= src.length
+        terminates? {
+            s
+        }
+        machine helper_bool(src: @[u8], s: u64, e: u64) -> bool
+        requires s <= e && e <= src.length
+        terminates? {
+            true
+        }
+        public machine step_ti_shape(src: @[u8], s: u64, e: u64, steps: u64) -> u64
+        requires s < e && e <= src.length && steps < 32u64
+        terminates? {
+            let op_i: u64 = helper(src, s, e);
+            let has_op: bool = op_i > s && op_i < e - 1u64;
+            let seg_e: u64 = match has_op { true -> op_i, _ -> e };
+            let sr_in: u64 = helper(src, s, seg_e);
+            let s_in: u64 = match sr_in >= s && sr_in <= seg_e { true -> sr_in, _ -> seg_e };
+            let er_in: u64 = helper(src, s_in, seg_e);
+            let e_in: u64 = match er_in >= s_in && er_in <= seg_e { true -> er_in, _ -> s_in };
+            let wrap2: bool = e_in > s_in && e_in <= src.length && e_in - s_in >= 2u64 && src[s_in] == 40u8 && src[e_in - 1u64] == 41u8 && helper_bool(src, s_in, e_in);
+            let ls_r: u64 = match wrap2 && s_in + 1u64 < e_in { true -> helper(src, s_in + 1u64, e_in - 1u64), _ -> s_in };
+            let ls: u64 = match wrap2 && s_in + 1u64 < e_in && ls_r >= s_in + 1u64 && ls_r <= e_in - 1u64 { true -> ls_r, _ -> s_in };
+            let le_r: u64 = match wrap2 && s_in + 1u64 < e_in && ls <= e_in - 1u64 { true -> helper(src, ls, e_in - 1u64), _ -> e_in };
+            let le: u64 = match wrap2 && s_in + 1u64 < e_in && le_r >= ls && le_r <= e_in - 1u64 { true -> le_r, _ -> match wrap2 { true -> ls, _ -> e_in } };
+            let av: u64 = match le > ls && le <= src.length { true -> helper(src, ls, le), _ -> 0u64 };
+            av
+        }
+    "#;
+    let verdicts = judged_with_core(source);
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "step_ti_shape must accept: {verdicts:?}"
+    );
+}

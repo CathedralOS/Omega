@@ -117,7 +117,7 @@ mod unserved;
 pub use compilation::{
     CompilationLowering, DemandedCompilationLowering, DemandedRosterClosureLowering,
     DemandedRosterLowering, LoweredRosterClosure, LoweringRequest, RosterClosureLowering,
-    RosterLowering, lower,
+    RosterConcreteWitnessLowering, RosterLowering, lower,
 };
 
 // Crate-internal orchestration and representation imports.

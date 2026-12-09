@@ -455,3 +455,63 @@ fn bodyless_mutable_slice_callee_preserves_view_extent_while_struct_holder_inval
         "bodyless @mutable Holder callee must invalidate h.buf.length: {neg_verdicts:?}"
     );
 }
+
+#[test]
+fn concrete_witness_retry_unstubs_only_listed_witnesses() {
+    use prepared_typed_trees_to_lowered_program::RosterConcreteWitnessLowering;
+
+    let program = Program::of(
+        "public data Pair { first: u8; second: u8; }
+         trait FillA { machine fill_a(pair: @mutable Pair); }
+         trait FillB { machine fill_b(pair: @mutable Pair); }
+         public machine update(pair: @mutable Pair) { pair.first = 1u8; }
+         ImplA satisfies FillA {
+             machine fill_a(pair: @mutable Pair) { update(@mutable $pair); }
+         }
+         ImplB satisfies FillB {
+             machine fill_b(pair: @mutable Pair) { update(@mutable $pair); }
+         }
+         machine main() {}",
+    );
+    let lowered = prepared_typed_trees_to_lowered_program::lower(RosterConcreteWitnessLowering {
+        owner: program.prepared.clone(),
+        roster: roster(&program),
+        concrete_witnesses: vec![1],
+    })
+    .unwrap();
+    let TerminalCompilation::Prepared(prepared) = lowered.program() else {
+        panic!("expected prepared compilation");
+    };
+    assert_eq!(prepared.witnesses.len(), 2);
+    let update_sym = program.machine_symbol("update");
+    let witness0 = prepared.witnesses[0].as_ref().unwrap();
+    let witness1 = prepared.witnesses[1].as_ref().unwrap();
+    let w0_update = witness0
+        .machines
+        .iter()
+        .find_map(|(id, &sym)| (sym == update_sym).then_some(id))
+        .expect("witness 0 calls update");
+    let w1_update = witness1
+        .machines
+        .iter()
+        .find_map(|(id, &sym)| (sym == update_sym).then_some(id))
+        .expect("witness 1 calls update");
+    assert!(
+        witness0
+            .module
+            .machine(w0_update)
+            .unwrap()
+            .blocks
+            .is_empty(),
+        "passing witness 0 must remain stubbed"
+    );
+    assert!(
+        !witness1
+            .module
+            .machine(w1_update)
+            .unwrap()
+            .blocks
+            .is_empty(),
+        "failing witness 1 must be lowered with concrete update body"
+    );
+}
