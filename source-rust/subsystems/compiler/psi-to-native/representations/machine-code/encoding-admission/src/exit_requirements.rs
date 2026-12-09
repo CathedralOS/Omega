@@ -1717,6 +1717,18 @@ fn validate_non_return_effects(
                 }
         }
         (
+            SelectedInstructionKind::LoadFloat64Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 8, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 8,
+                }
+        }
+        (
             SelectedInstructionKind::Store8Frame { slot, byte_offset },
             MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 1, .. },
             Some(address),
@@ -1762,6 +1774,18 @@ fn validate_non_return_effects(
                     slot,
                     byte_offset,
                     byte_size: 16,
+                }
+        }
+        (
+            SelectedInstructionKind::StoreFloat64Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 8, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 8,
                 }
         }
         (_, MachineEncodedMemoryEffect::NoneV1, _) => !matches!(

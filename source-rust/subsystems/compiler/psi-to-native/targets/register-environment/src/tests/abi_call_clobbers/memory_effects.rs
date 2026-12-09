@@ -79,6 +79,14 @@ fn selected_memory_rules(
             keys.packed_store_128_frame,
             MachineSemanticKind::PackedStore128Frame,
         ),
+        (
+            keys.load_float64_frame,
+            MachineSemanticKind::LoadFloat64Frame,
+        ),
+        (
+            keys.store_float64_frame,
+            MachineSemanticKind::StoreFloat64Frame,
+        ),
         (keys.frame_address, MachineSemanticKind::FrameAddress),
     ]
     .into_iter()

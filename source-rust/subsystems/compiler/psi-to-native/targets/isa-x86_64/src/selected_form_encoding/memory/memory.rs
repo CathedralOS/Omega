@@ -338,6 +338,8 @@ pub fn encode_x86_64_selected_memory_form(
             | Kind::Store32Frame { .. }
             | Kind::PackedLoad128Frame { .. }
             | Kind::PackedStore128Frame { .. }
+            | Kind::LoadFloat64Frame { .. }
+            | Kind::StoreFloat64Frame { .. }
     ) {
         return frame::encode(physical, kind, alternative, operands, displacement, 1);
     }
@@ -401,6 +403,8 @@ pub fn validate_x86_64_selected_memory_form(
             | Kind::Store32Frame { .. }
             | Kind::PackedLoad128Frame { .. }
             | Kind::PackedStore128Frame { .. }
+            | Kind::LoadFloat64Frame { .. }
+            | Kind::StoreFloat64Frame { .. }
     ) {
         return frame::validate(
             physical,

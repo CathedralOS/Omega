@@ -241,6 +241,7 @@ impl SelectedInstructionKind {
             | Self::Store16Frame { .. }
             | Self::Store32Frame { .. }
             | Self::PackedStore128Frame { .. }
+            | Self::StoreFloat64Frame { .. }
             | Self::ReturnScalar
             | Self::ReturnAggregate { .. }
             | Self::ReturnUnit => InstructionEffect {
@@ -448,7 +449,8 @@ impl SelectedInstructionKind {
             | Self::Load16Frame { .. }
             | Self::Load32Frame { .. }
             | Self::Load64Frame { .. }
-            | Self::PackedLoad128Frame { .. } => InstructionEffect {
+            | Self::PackedLoad128Frame { .. }
+            | Self::LoadFloat64Frame { .. } => InstructionEffect {
                 memory: MemoryEffect::Read,
                 may_trap: false,
                 touches_flags: false,
@@ -1132,6 +1134,8 @@ impl SelectedInstructionKind {
             | Self::Store32Frame { .. }
             | Self::PackedLoad128Frame { .. }
             | Self::PackedStore128Frame { .. }
+            | Self::LoadFloat64Frame { .. }
+            | Self::StoreFloat64Frame { .. }
             | Self::FrameAddress { .. }
             | Self::ImageAddress { .. }
             | Self::CallUnit { .. }

@@ -442,6 +442,10 @@ pub const AARCH64_PACKED_LOAD_128_FRAME: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1221);
 pub const AARCH64_PACKED_STORE_128_FRAME: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1222);
+pub const AARCH64_LOAD_FLOAT64_FRAME: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1251);
+pub const AARCH64_STORE_FLOAT64_FRAME: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1252);
 pub const AARCH64_PACKED_MIN_F32X4: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1223);
 pub const AARCH64_PACKED_MAX_F32X4: RegisterConstraintKey =
@@ -727,7 +731,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 407] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 409] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -1135,6 +1139,8 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 407] = 
     AARCH64_PACKED_MOVEMASK_U64X2,
     AARCH64_PACKED_MOVEMASK_U32X4_REG,
     AARCH64_PACKED_MOVEMASK_U64X2_REG,
+    AARCH64_LOAD_FLOAT64_FRAME,
+    AARCH64_STORE_FLOAT64_FRAME,
 ];
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =

@@ -6626,3 +6626,344 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
         );
     }
 }
+
+#[test]
+fn forty_live_scalar_float_scratch_registers_recover_via_direct_float_frame_spills() {
+    const COUNT: u32 = 40;
+    let add_form = selected_instructions::IeeeFloatArithmeticForm {
+        operation: selected_instructions::IeeeFloatArithmeticOperation::Add,
+        format: IeeeFloatFormat::Binary64,
+    };
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let materialize_i64 = keys.materialize_i64;
+        let bits_to_f64 = keys.bits_to_float64.unwrap();
+        let f64_to_bits = keys.float64_to_bits.unwrap();
+        let fadd = keys.scalar_float_binary_reg.unwrap();
+        let frame_address = keys.frame_address.unwrap();
+        let store = keys.store.unwrap();
+
+        let gpr_class = environment.constraint(materialize_i64).unwrap().operands[0].class;
+        let float_class = environment.constraint(fadd).unwrap().operands[0].class;
+        let out_slot = LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        };
+
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let mut registers = Vec::new();
+
+        // Seed register 0 (GPR) -> register 1 (scalar float base in FLOAT64 / VECTOR128).
+        body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(0x3ff0_0000_0000_0000),
+            },
+            materialize_i64,
+            &[0],
+        );
+        registers.push(scratch(0, gpr_class, unsigned(64)));
+        body.push(SelectedInstructionKind::BitsToFloat64, bits_to_f64, &[0, 1]);
+        registers.push(scratch(
+            1,
+            float_class,
+            ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+        ));
+
+        // Define 40 live scalar float InstructionScratch registers simultaneously.
+        let first_val = 2u32;
+        for i in 0..COUNT {
+            let dst = first_val + i;
+            let lhs = if i == 0 { 1 } else { dst - 1 };
+            body.push(
+                SelectedInstructionKind::ScalarFloatBinaryReg { form: add_form },
+                fadd,
+                &[lhs, 1, dst],
+            );
+            registers.push(scratch(
+                dst,
+                float_class,
+                ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+            ));
+        }
+
+        // Keep all 40 live simultaneously by folding them in reverse order into one sum.
+        let mut acc = first_val + COUNT - 1;
+        let mut next_reg = first_val + COUNT;
+        for i in (0..COUNT - 1).rev() {
+            let sum_reg = next_reg;
+            next_reg += 1;
+            body.push(
+                SelectedInstructionKind::ScalarFloatBinaryReg { form: add_form },
+                fadd,
+                &[acc, first_val + i, sum_reg],
+            );
+            registers.push(scratch(
+                sum_reg,
+                float_class,
+                ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+            ));
+            acc = sum_reg;
+        }
+
+        // Convert final sum to bits and store to local slot so nothing is dead.
+        let bits_reg = next_reg;
+        next_reg += 1;
+        body.push(
+            SelectedInstructionKind::Float64ToBits,
+            f64_to_bits,
+            &[acc, bits_reg],
+        );
+        registers.push(scratch(bits_reg, gpr_class, unsigned(64)));
+        let ptr_reg = next_reg;
+        body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(out_slot),
+                byte_offset: 0,
+            },
+            frame_address,
+            &[ptr_reg],
+        );
+        registers.push(scratch(ptr_reg, gpr_class, unsigned(64)));
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            store,
+            &[ptr_reg, bits_reg],
+        );
+
+        let slots = vec![SelectedLocalStorageSlot {
+            id: out_slot,
+            byte_size: 8,
+            alignment: 8,
+        }];
+        let selected = program(&environment, slots, registers, body, Vec::new());
+
+        let initial_err = assign(&environment, &selected).unwrap_err();
+        assert!(
+            matches!(
+                initial_err,
+                RegisterHomeError::NoCompatibleHome { function: 0, .. }
+            ),
+            "{target:?}: expected initial NoCompatibleHome for 40 live floats, got {initial_err:?}"
+        );
+
+        let alloc_keys = environment.allocation_constraint_keys();
+        let availability = materialize_allocator_availability(
+            environment.identity(),
+            environment.target(),
+            environment.physical(),
+            environment.constraints(),
+            environment.reservations(),
+            &alloc_keys,
+            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+        )
+        .unwrap();
+        let liveness = analyze_liveness(&selected).unwrap();
+        let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
+        let legality = analyze_allocation_legality(
+            &ranges,
+            &availability,
+            environment.identity(),
+            environment.physical(),
+            environment.constraints(),
+            environment.reservations(),
+            &alloc_keys,
+        )
+        .unwrap();
+        let initial_facts = selected_instruction_analyses::UnsealedRecoveryFacts::from_validated(
+            &liveness, &ranges, &legality,
+        );
+        let recovered =
+                crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
+                    0,
+                    selected,
+                    initial_facts,
+                    initial_err,
+                    Vec::new(),
+                    &environment,
+                    &availability,
+                    budget(),
+                )
+                .unwrap_or_else(|err| {
+                    panic!("{target:?}: 40 live scalar float scratch registers must recover without NoCompatibleHome, got {err:?}")
+                });
+
+        let func = &recovered.function;
+        let instrs = &func.blocks[0].instructions;
+        let float_stores = instrs
+            .iter()
+            .filter(|inst| matches!(inst.kind, SelectedInstructionKind::StoreFloat64Frame { .. }))
+            .count();
+        let float_loads = instrs
+            .iter()
+            .filter(|inst| matches!(inst.kind, SelectedInstructionKind::LoadFloat64Frame { .. }))
+            .count();
+        assert!(
+            float_stores > 0 && float_loads > 0,
+            "{target:?}: expected direct StoreFloat64Frame/LoadFloat64Frame spills (stores={float_stores}, loads={float_loads})"
+        );
+        // Only the 1 original seed BitsToFloat64 and 1 final Float64ToBits should exist — zero spill bit-conversions.
+        let to_bits_count = instrs
+            .iter()
+            .filter(|inst| matches!(inst.kind, SelectedInstructionKind::Float64ToBits))
+            .count();
+        assert_eq!(
+            to_bits_count, 1,
+            "{target:?}: direct float spilling must not emit Float64ToBits round-trips"
+        );
+        for slot in &func.local_storage_slots {
+            if matches!(slot.id, LocalStorageSlotId::Spill { .. }) {
+                assert_eq!(
+                    (slot.byte_size, slot.alignment),
+                    (8, 8),
+                    "{target:?}: scalar float spill slot must be 8-byte aligned 8-byte storage"
+                );
+            }
+        }
+        crate::allocation::verify_function_register_homes(
+            &recovered.function,
+            &recovered.ranges,
+            &recovered.homes,
+            &environment,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn forty_live_vector128_registers_recover_via_aligned_packed128_frame_spills() {
+    const COUNT: u32 = 40;
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let zero = keys.packed_materialize_zero.unwrap();
+        let store = keys.packed_store_128.unwrap();
+        let frame_address = keys.frame_address.unwrap();
+        let vector_class = environment.constraint(zero).unwrap().operands[0].class;
+        let pointer_class = environment.constraint(frame_address).unwrap().operands[0].class;
+        let array = LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        };
+
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let mut registers = Vec::new();
+        for v in 0..COUNT {
+            body.push(SelectedInstructionKind::PackedMaterializeZero, zero, &[v]);
+            registers.push(scratch(v, vector_class, unsigned(128)));
+        }
+        let ptr = COUNT;
+        body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(array),
+                byte_offset: 0,
+            },
+            frame_address,
+            &[ptr],
+        );
+        registers.push(scratch(ptr, pointer_class, unsigned(64)));
+        for v in (0..COUNT).rev() {
+            body.push(
+                SelectedInstructionKind::PackedStore128 {
+                    byte_offset: 16 * v,
+                },
+                store,
+                &[ptr, v],
+            );
+        }
+        let slots = vec![SelectedLocalStorageSlot {
+            id: array,
+            byte_size: 16 * COUNT,
+            alignment: 16,
+        }];
+        let selected = program(&environment, slots, registers, body, Vec::new());
+
+        let initial_err = assign(&environment, &selected).unwrap_err();
+        assert!(
+            matches!(
+                initial_err,
+                RegisterHomeError::NoCompatibleHome { function: 0, .. }
+            ),
+            "{target:?}: expected initial NoCompatibleHome for 40 live Vector128s, got {initial_err:?}"
+        );
+
+        let alloc_keys = environment.allocation_constraint_keys();
+        let availability = materialize_allocator_availability(
+            environment.identity(),
+            environment.target(),
+            environment.physical(),
+            environment.constraints(),
+            environment.reservations(),
+            &alloc_keys,
+            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+        )
+        .unwrap();
+        let liveness = analyze_liveness(&selected).unwrap();
+        let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
+        let legality = analyze_allocation_legality(
+            &ranges,
+            &availability,
+            environment.identity(),
+            environment.physical(),
+            environment.constraints(),
+            environment.reservations(),
+            &alloc_keys,
+        )
+        .unwrap();
+        let initial_facts = selected_instruction_analyses::UnsealedRecoveryFacts::from_validated(
+            &liveness, &ranges, &legality,
+        );
+        let recovered =
+            crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
+                0,
+                selected,
+                initial_facts,
+                initial_err,
+                Vec::new(),
+                &environment,
+                &availability,
+                budget(),
+            )
+            .unwrap_or_else(|err| {
+                panic!("{target:?}: 40 live Vector128 registers must recover cleanly, got {err:?}")
+            });
+
+        let func = &recovered.function;
+        let instrs = &func.blocks[0].instructions;
+        assert!(
+            instrs.iter().any(|inst| matches!(
+                inst.kind,
+                SelectedInstructionKind::PackedStore128Frame { .. }
+            )) && instrs.iter().any(|inst| matches!(
+                inst.kind,
+                SelectedInstructionKind::PackedLoad128Frame { .. }
+            )),
+            "{target:?}: expected direct PackedStore128Frame/PackedLoad128Frame spills"
+        );
+        for slot in &func.local_storage_slots {
+            if matches!(slot.id, LocalStorageSlotId::Spill { .. }) {
+                assert_eq!(
+                    (slot.byte_size, slot.alignment),
+                    (16, 16),
+                    "{target:?}: Vector128 spill slot must be 16-byte aligned 16-byte storage"
+                );
+            }
+        }
+        crate::allocation::verify_function_register_homes(
+            &recovered.function,
+            &recovered.ranges,
+            &recovered.homes,
+            &environment,
+        )
+        .unwrap();
+    }
+}

@@ -3368,6 +3368,7 @@ fn frame_loads_and_stores_encode_single_sp_offset_word_for_8_16_32_64_128_bits()
     let physical = crate::validated_aarch64_physical_register_model();
     let x0 = physical.model().view_named("x0").expect("x0").id;
     let x1 = physical.model().view_named("x1").expect("x1").id;
+    let d0 = physical.model().view_named("d0").expect("d0").id;
     let q0 = physical.model().view_named("q0").expect("q0").id;
     let slot = FrameStorageSlotId::Local(LocalStorageSlotId::Structural {
         operation: OperationId::new(104).unwrap(),
@@ -3445,6 +3446,26 @@ fn frame_loads_and_stores_encode_single_sp_offset_word_for_8_16_32_64_128_bits()
             vec![x0, x1],
             36,
             0xb900_0000_u32 | ((36 / 4) << 10) | (31 << 5),
+        ),
+        (
+            Kind::LoadFloat64Frame {
+                slot,
+                byte_offset: 40,
+            },
+            Fam::LoadFloat64Frame,
+            vec![d0, x1],
+            40,
+            0xfd40_0000_u32 | ((40 / 8) << 10) | (31 << 5),
+        ),
+        (
+            Kind::StoreFloat64Frame {
+                slot,
+                byte_offset: 48,
+            },
+            Fam::StoreFloat64Frame,
+            vec![d0, x1],
+            48,
+            0xfd00_0000_u32 | ((48 / 8) << 10) | (31 << 5),
         ),
         (
             Kind::PackedLoad128Frame {

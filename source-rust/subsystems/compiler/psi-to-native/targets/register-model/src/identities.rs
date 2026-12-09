@@ -414,6 +414,8 @@ pub fn target_register_environment_identity(
         selected_keys.store32_frame,
         selected_keys.packed_load_128_frame,
         selected_keys.packed_store_128_frame,
+        selected_keys.load_float64_frame,
+        selected_keys.store_float64_frame,
         selected_keys.packed_load32_indexed,
         selected_keys.packed_store32_indexed,
         selected_keys.multiply_add_i64,

@@ -139,6 +139,7 @@ fn is_redundant_immediate_spill_store(
     let (candidate_load, expected_def) = if matches!(
         last.kind,
         selected_instructions::SelectedInstructionKind::CopyI64
+            | selected_instructions::SelectedInstructionKind::CopyFloat64
     ) && last.operands.len() == 2
         && last.operands[0].access == RegisterOperandAccess::Use
         && last.operands[1].access == RegisterOperandAccess::Def
@@ -155,6 +156,9 @@ fn is_redundant_immediate_spill_store(
     matches!(
         candidate_load.kind,
         selected_instructions::SelectedInstructionKind::Load64Frame {
+            slot: selected_instructions::FrameStorageSlotId::Local(load_slot),
+            byte_offset: 0,
+        } | selected_instructions::SelectedInstructionKind::LoadFloat64Frame {
             slot: selected_instructions::FrameStorageSlotId::Local(load_slot),
             byte_offset: 0,
         } | selected_instructions::SelectedInstructionKind::PackedLoad128Frame {

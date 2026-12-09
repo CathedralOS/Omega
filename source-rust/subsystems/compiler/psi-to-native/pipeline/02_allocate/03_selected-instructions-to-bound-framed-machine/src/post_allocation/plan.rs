@@ -495,11 +495,13 @@ fn build_instruction(
             byte_offset,
             byte_size: 4,
         }),
-        Kind::Load64Frame { slot, byte_offset } => Some(Address::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 8,
-        }),
+        Kind::Load64Frame { slot, byte_offset } | Kind::LoadFloat64Frame { slot, byte_offset } => {
+            Some(Address::LoadFrame {
+                slot,
+                byte_offset,
+                byte_size: 8,
+            })
+        }
         Kind::PackedLoad128Frame { slot, byte_offset } => Some(Address::LoadFrame {
             slot,
             byte_offset,
@@ -519,6 +521,11 @@ fn build_instruction(
             slot,
             byte_offset,
             byte_size: 4,
+        }),
+        Kind::StoreFloat64Frame { slot, byte_offset } => Some(Address::StoreFrame {
+            slot,
+            byte_offset,
+            byte_size: 8,
         }),
         Kind::PackedStore128Frame { slot, byte_offset } => Some(Address::StoreFrame {
             slot,

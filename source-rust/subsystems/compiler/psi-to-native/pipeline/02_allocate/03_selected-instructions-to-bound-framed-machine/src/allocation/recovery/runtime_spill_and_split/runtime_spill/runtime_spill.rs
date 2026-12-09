@@ -69,6 +69,74 @@ pub(crate) enum VictimLineage {
     Scratch,
 }
 
+/// Whether `inst` produces a scalar floating-point value (32-bit or 64-bit)
+/// rather than a 128/256-bit packed vector. Used so `InstructionScratch`
+/// scalar-float registers (e.g. from `ieee_float_arithmetic`,
+/// `scalar_float_promotion`, or `call_inlining` parallel-copy temps) spill
+/// cleanly through an 8-byte slot while mis-typed packed vector scratch remains
+/// refused.
+pub(crate) fn is_scalar_float_scratch_def(
+    function: &SelectedFunction,
+    inst: &selected_instructions::SelectedInstruction,
+) -> bool {
+    match inst.kind {
+        SelectedInstructionKind::ScalarFloatBinaryReg { .. }
+        | SelectedInstructionKind::ScalarFloatUnaryReg { .. }
+        | SelectedInstructionKind::NearestIeeeFloatArithmetic { .. }
+        | SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
+        | SelectedInstructionKind::CopyFloat64
+        | SelectedInstructionKind::CopyI64
+        | SelectedInstructionKind::BitsToFloat32
+        | SelectedInstructionKind::BitsToFloat64
+        | SelectedInstructionKind::Vector128ToFloat64
+        | SelectedInstructionKind::Float64ToVector128
+        | SelectedInstructionKind::PackedFromGpr64ZeroExtend
+        | SelectedInstructionKind::LoadFloat64Frame { .. }
+        | SelectedInstructionKind::Load64Frame { .. }
+        | SelectedInstructionKind::Load32Frame { .. }
+        | SelectedInstructionKind::Load64 { .. }
+        | SelectedInstructionKind::Load32 { .. }
+        | SelectedInstructionKind::CallScalar { .. }
+        | SelectedInstructionKind::NormalizedForeignCall { .. } => true,
+        SelectedInstructionKind::PackedCopy128Reg => inst
+            .operands
+            .first()
+            .and_then(|op| function.virtual_register(op.virtual_register))
+            .is_some_and(|src| {
+                matches!(
+                    src.scalar_type,
+                    semantic_vocabulary::ScalarType::IeeeFloat(_)
+                )
+            }),
+        _ => false,
+    }
+}
+
+/// Whether every allocatable view of `class` fits within a 64-bit word
+/// (e.g. `GPR64`, AArch64 `FLOAT64`, AArch64 `FLOAT32`), guaranteeing that an
+/// 8-byte spill can never truncate a wider 128/256-bit vector register.
+pub(crate) fn class_fits_word(
+    environment: &ValidatedTargetRegisterEnvironment,
+    class: RegisterClassId,
+) -> bool {
+    let physical = environment.physical().model();
+    physical
+        .classes
+        .iter()
+        .find(|row| row.id == class)
+        .is_some_and(|row| {
+            !row.views.is_empty()
+                && row.views.iter().all(|view_id| {
+                    physical
+                        .views
+                        .get(usize::from(view_id.0))
+                        .is_some_and(|view| {
+                            view.id == *view_id && (!view.allocatable || view.bits <= 64)
+                        })
+                })
+        })
+}
+
 /// How a spill moves its value between its register and its stack slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpillWidth {

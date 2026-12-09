@@ -1405,7 +1405,7 @@ impl LiveFloatRegisters {
 fn alloc_vec_scratch(
     state: &mut Builder<'_>,
     vec128_class: RegisterClassId,
-    _scalar_type: ClosedScalarType,
+    scalar_type: ClosedScalarType,
     operand: u16,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let id = VirtualRegisterId(
@@ -1422,17 +1422,15 @@ fn alloc_vec_scratch(
             .try_into()
             .map_err(|_| SelectedInstructionError::custody())?,
     );
-    // `vec128_class` registers are whole 128-bit vector registers; typing the
-    // scratch as `u128` (matching vector promotion) allows runtime spill to
-    // save and restore all 16 bytes when live across a call (e.g., System V
-    // AMD64 where all XMM registers are caller-saved).
-    let vec128_type = semantic_vocabulary::ScalarType::Integer(
-        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 128)
-            .map_err(|_| SelectedInstructionError::custody())?,
-    );
+    // Preserve the actual IEEE float scalar type (`f32`/`f64`) rather than
+    // mistyping the scratch as `u128`: on AArch64 `vec128_class` is `FLOAT64`
+    // (64-bit `d0..d31`), and on x86-64 it is `VECTOR128` (`xmm0..xmm15`).
+    // Typing scalar float scratch as `IeeeFloat(_)` lets `runtime_spill` spill
+    // and reload directly through an 8-byte float spill slot (`str d`/`ldr d`
+    // or `vmovsd`) on both architectures.
     state.registers.push(VirtualRegister {
         id,
-        scalar_type: vec128_type,
+        scalar_type: scalar_type.as_checking(),
         class: vec128_class,
         origin: VirtualRegisterOrigin::InstructionScratch {
             instruction,

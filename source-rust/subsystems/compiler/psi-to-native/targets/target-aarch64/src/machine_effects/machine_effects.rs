@@ -235,6 +235,7 @@ fn declaration(
                 | MachineSemanticKind::Store8Frame
                 | MachineSemanticKind::Store16Frame
                 | MachineSemanticKind::Store32Frame
+                | MachineSemanticKind::StoreFloat64Frame
                 | MachineSemanticKind::PackedStore128Frame
         ) {
             MachineMemoryEffect::WriteFrameStorageV1
@@ -244,6 +245,7 @@ fn declaration(
                 | MachineSemanticKind::Load16Frame
                 | MachineSemanticKind::Load32Frame
                 | MachineSemanticKind::Load64Frame
+                | MachineSemanticKind::LoadFloat64Frame
                 | MachineSemanticKind::PackedLoad128Frame
         ) {
             MachineMemoryEffect::ReadFrameStorageV1
@@ -458,6 +460,8 @@ fn declaration(
                 | MachineSemanticKind::Store8Frame
                 | MachineSemanticKind::Store16Frame
                 | MachineSemanticKind::Store32Frame
+                | MachineSemanticKind::LoadFloat64Frame
+                | MachineSemanticKind::StoreFloat64Frame
                 | MachineSemanticKind::PackedLoad128Frame
                 | MachineSemanticKind::PackedStore128Frame
                 | MachineSemanticKind::Store
@@ -837,12 +841,13 @@ fn encoded_effects(
         | S::Store8Frame
         | S::Store16Frame
         | S::Store32Frame
+        | S::StoreFloat64Frame
         | S::PackedStore128Frame => {
             let byte_count = match semantic {
                 S::Store8Frame => 1,
                 S::Store16Frame => 2,
                 S::Store32Frame => 4,
-                S::Store64 => 8,
+                S::Store64 | S::StoreFloat64Frame => 8,
                 S::PackedStore128Frame => 16,
                 _ => unreachable!(),
             };
@@ -861,12 +866,14 @@ fn encoded_effects(
         | S::Load16Frame
         | S::Load32Frame
         | S::Load64Frame
+        | S::LoadFloat64Frame
         | S::PackedLoad128Frame => {
             let (byte_count, writes) = match semantic {
                 S::Load8Frame => (1, vec![0]),
                 S::Load16Frame => (2, vec![0]),
                 S::Load32Frame => (4, vec![0]),
                 S::Load64Frame => (8, vec![0]),
+                S::LoadFloat64Frame => (8, vec![0, 1]),
                 S::PackedLoad128Frame => (16, vec![0, 1]),
                 _ => unreachable!(),
             };
@@ -1735,6 +1742,8 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::Store8Frame
         | MachineSemanticKind::Store16Frame
         | MachineSemanticKind::Store32Frame
+        | MachineSemanticKind::LoadFloat64Frame
+        | MachineSemanticKind::StoreFloat64Frame
         | MachineSemanticKind::PackedLoad128Frame
         | MachineSemanticKind::PackedStore128Frame => MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 4,

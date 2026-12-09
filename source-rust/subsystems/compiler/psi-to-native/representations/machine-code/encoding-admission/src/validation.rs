@@ -207,6 +207,8 @@ pub fn validate_row(
         | SelectedInstructionKind::Store32Frame { .. }
         | SelectedInstructionKind::PackedLoad128Frame { .. }
         | SelectedInstructionKind::PackedStore128Frame { .. }
+        | SelectedInstructionKind::LoadFloat64Frame { .. }
+        | SelectedInstructionKind::StoreFloat64Frame { .. }
         | SelectedInstructionKind::FrameAddress { .. }) => {
             let address = row.address().ok_or(Error::ArtifactMismatch)?;
             if !admits_address_operation(kind, address.symbolic) {
@@ -248,6 +250,8 @@ pub fn validate_row(
                         | SelectedInstructionKind::Store32Frame { .. }
                         | SelectedInstructionKind::PackedLoad128Frame { .. }
                         | SelectedInstructionKind::PackedStore128Frame { .. }
+                        | SelectedInstructionKind::LoadFloat64Frame { .. }
+                        | SelectedInstructionKind::StoreFloat64Frame { .. }
                 ) {
                     isa_aarch64::validate_aarch64_selected_frame_form(
                         physical,
@@ -304,6 +308,8 @@ pub fn validate_row(
                         | SelectedInstructionKind::Store32Frame { .. }
                         | SelectedInstructionKind::PackedLoad128Frame { .. }
                         | SelectedInstructionKind::PackedStore128Frame { .. }
+                        | SelectedInstructionKind::LoadFloat64Frame { .. }
+                        | SelectedInstructionKind::StoreFloat64Frame { .. }
                 ) {
                     isa_x86_64::validate_x86_64_selected_frame_form(
                         physical,
@@ -489,10 +495,12 @@ pub fn admits_address_operation(
         | (Kind::Load16Frame { .. }, Operation::LoadFrame { byte_size: 2, .. })
         | (Kind::Load32Frame { .. }, Operation::LoadFrame { byte_size: 4, .. })
         | (Kind::Load64Frame { .. }, Operation::LoadFrame { byte_size: 8, .. })
+        | (Kind::LoadFloat64Frame { .. }, Operation::LoadFrame { byte_size: 8, .. })
         | (Kind::PackedLoad128Frame { .. }, Operation::LoadFrame { byte_size: 16, .. })
         | (Kind::Store8Frame { .. }, Operation::StoreFrame { byte_size: 1, .. })
         | (Kind::Store16Frame { .. }, Operation::StoreFrame { byte_size: 2, .. })
         | (Kind::Store32Frame { .. }, Operation::StoreFrame { byte_size: 4, .. })
+        | (Kind::StoreFloat64Frame { .. }, Operation::StoreFrame { byte_size: 8, .. })
         | (Kind::PackedStore128Frame { .. }, Operation::StoreFrame { byte_size: 16, .. })
         | (Kind::FrameAddress { .. }, Operation::FrameAddress { .. }) => true,
         (

@@ -43,23 +43,31 @@ pub(super) fn is_recovery_candidate(
         | VirtualRegisterOrigin::StructuralObservation { .. }
         | VirtualRegisterOrigin::AbiTransport { .. } => true,
         VirtualRegisterOrigin::InstructionScratch { instruction, .. } => {
+            let def_inst = body
+                .blocks
+                .instruction_block(instruction)
+                .and_then(|block| {
+                    let index = body.blocks.instruction_index_in_block(block, instruction)?;
+                    body.blocks[block].instructions.get(index)
+                });
             register
                 .scalar_type
                 .as_integer()
                 .is_some_and(|integer| matches!(integer.bits(), Some(8 | 16 | 32 | 64 | 128 | 256)))
-                || body
-                    .blocks
-                    .instruction_block(instruction)
-                    .and_then(|block| {
-                        let index = body.blocks.instruction_index_in_block(block, instruction)?;
-                        body.blocks[block].instructions.get(index)
-                    })
-                    .is_some_and(|definition| {
-                        matches!(
-                            definition.kind,
-                            selected_instructions::SelectedInstructionKind::FrameAddress { .. }
-                        )
-                    })
+                || (matches!(
+                    register.scalar_type,
+                    semantic_vocabulary::ScalarType::IeeeFloat(_)
+                ) && def_inst.is_some_and(|inst| {
+                    crate::allocation::rewrites::runtime_spill::is_scalar_float_scratch_def(
+                        body, inst,
+                    )
+                }))
+                || def_inst.is_some_and(|inst| {
+                    matches!(
+                        inst.kind,
+                        selected_instructions::SelectedInstructionKind::FrameAddress { .. }
+                    )
+                })
                 || body.is_entry_register(register)
         }
         _ => body.is_entry_register(register),

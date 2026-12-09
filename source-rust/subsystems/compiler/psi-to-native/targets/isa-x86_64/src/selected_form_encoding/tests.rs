@@ -2052,6 +2052,27 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             -16,
             &[0x4c, 0x89, 0x4c, 0x24, 0xf0],
         ),
+        // Scalar 64-bit float frame loads and stores: VEX AVX vmovsd.
+        (
+            Kind::LoadFloat64Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::LoadFloat64Frame,
+            &["xmm0", "rax"],
+            0,
+            &[0xc5, 0xfb, 0x10, 0x04, 0x24],
+        ),
+        (
+            Kind::StoreFloat64Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::StoreFloat64Frame,
+            &["xmm8", "rax"],
+            32,
+            &[0xc5, 0x7b, 0x11, 0x44, 0x24, 0x20],
+        ),
         // Packed 128-bit frame loads and stores: VEX AVX vmovups.
         (
             Kind::PackedLoad128Frame {
@@ -2108,6 +2129,22 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             },
             Family::Store64,
             &["rax", "r12"],
+        ),
+        (
+            Kind::LoadFloat64Frame {
+                slot: local,
+                byte_offset: 16,
+            },
+            Family::LoadFloat64Frame,
+            &["xmm8", "r13"],
+        ),
+        (
+            Kind::StoreFloat64Frame {
+                slot: local,
+                byte_offset: 16,
+            },
+            Family::StoreFloat64Frame,
+            &["xmm8", "r13"],
         ),
         (
             Kind::PackedLoad128Frame {
