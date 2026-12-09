@@ -20,6 +20,7 @@ pub(crate) struct Emission<'state> {
     pub(crate) environment: &'state register_environment::ValidatedTargetRegisterEnvironment,
     pub(crate) constraints: &'state SelectedSelectionConstraints,
     pub(crate) catalog: &'state PreparedRegisterConstraintCatalog,
+    pub(crate) allow_vector128_copy: bool,
 }
 
 impl Emission<'_> {

@@ -295,3 +295,59 @@ fn wasm_state_plan_identity_and_address_value_shapes() {
         assert_eq!(bytes, expected, "{regime:?}");
     }
 }
+
+#[test]
+fn state_plan_opportunistic_vector_permission_matches_entry_contract() {
+    let base = StatePlan {
+        initial_regime: MachineRegime::X86Long64,
+        interrupted_state: MachineStateSet::new([
+            MachineState::GeneralRegisters,
+            MachineState::Flags,
+            MachineState::InstructionPointer,
+            MachineState::StackPointer,
+        ]),
+        saved_state: MachineStateSet::new([
+            MachineState::GeneralRegisters,
+            MachineState::Flags,
+            MachineState::InstructionPointer,
+            MachineState::StackPointer,
+        ]),
+        restored_state: MachineStateSet::new([
+            MachineState::GeneralRegisters,
+            MachineState::Flags,
+            MachineState::InstructionPointer,
+            MachineState::StackPointer,
+        ]),
+        permitted_transitive_use: MachineStateSet::new([
+            MachineState::GeneralRegisters,
+            MachineState::Flags,
+            MachineState::InstructionPointer,
+            MachineState::StackPointer,
+        ]),
+        stack: EntryStack::Interrupted,
+        preemption: Preemption::Masked,
+    };
+    let vector = MachineStateSet::new([MachineState::VectorRegisters]);
+
+    // Vector registers neither permitted nor restored.
+    assert!(!base.permits_opportunistic_vector_registers());
+
+    // Vector registers interrupted and permitted, but not restored: still forbidden.
+    let mut unsaved_interrupted = base.clone();
+    unsaved_interrupted.interrupted_state = unsaved_interrupted.interrupted_state.union(vector);
+    unsaved_interrupted.permitted_transitive_use =
+        unsaved_interrupted.permitted_transitive_use.union(vector);
+    assert!(!unsaved_interrupted.permits_opportunistic_vector_registers());
+
+    // Vector registers interrupted, permitted, and restored: allowed.
+    let mut restored_interrupted = unsaved_interrupted.clone();
+    restored_interrupted.restored_state = restored_interrupted.restored_state.union(vector);
+    assert!(restored_interrupted.permits_opportunistic_vector_registers());
+
+    // Vector registers permitted and not part of interrupted state: allowed.
+    let mut permitted_uninterrupted = base;
+    permitted_uninterrupted.permitted_transitive_use = permitted_uninterrupted
+        .permitted_transitive_use
+        .union(vector);
+    assert!(permitted_uninterrupted.permits_opportunistic_vector_registers());
+}

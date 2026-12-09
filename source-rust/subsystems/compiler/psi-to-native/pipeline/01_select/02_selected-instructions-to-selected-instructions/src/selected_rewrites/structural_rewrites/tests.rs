@@ -1446,4 +1446,35 @@ fn baseline_simd_inlines_packed_leaf_and_promotes_to_vector_registers_with_empty
             .unwrap();
         assert_eq!(validate_structural_rewrites(&run), Ok(()));
     }
+
+    // When the entry contract forbids opportunistic vector registers (for
+    // example an interrupt handler that does not save/restore XMM), neither
+    // baseline SIMD normalization nor SelectedPackedVectorPromotion may
+    // promote instructions, and replay validation stays deterministic.
+    let mut restricted = program(NativeTarget::linux_x64(), raw_functions);
+    let restricted_plan = Arc::make_mut(&mut restricted.plan);
+    restricted_plan.contracts = Arc::new(
+        (*restricted_plan.contracts)
+            .clone()
+            .with_opportunistic_vector_registers(false),
+    );
+    let before_restricted = Arc::clone(&restricted.plan);
+    crate::selected_rewrites::call_inlining::normalize_baseline_simd(
+        &mut restricted,
+        &environment,
+        &selections(&[]),
+    )
+    .unwrap();
+    assert!(Arc::ptr_eq(&before_restricted, &restricted.plan));
+    let promo_sel = selections(&[Optimization::SelectedPackedVectorPromotion]);
+    let run = run_structural_rewrites(
+        &restricted,
+        custody(&environment, &restricted),
+        &environment,
+        &promo_sel,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(**run.output(), *before_restricted);
+    assert_eq!(validate_structural_rewrites(&run), Ok(()));
 }

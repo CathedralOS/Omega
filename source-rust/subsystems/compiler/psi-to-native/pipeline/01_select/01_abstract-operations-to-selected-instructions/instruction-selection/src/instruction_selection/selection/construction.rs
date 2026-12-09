@@ -111,7 +111,8 @@ pub(crate) fn build_plan(
                 target.publication.clone(),
                 target.execution.clone(),
             )
-            .map_err(SelectedInstructionError::custody_because)?,
+            .map_err(SelectedInstructionError::custody_because)?
+            .with_opportunistic_vector_registers(legalized.allow_vector128_copy),
         ),
         psi: target.psi,
         work_schedule: target.work_schedule,

@@ -39,6 +39,7 @@ pub(crate) struct BoundExecutionPlan<'input> {
     installations: &'input BoundInstallations,
     pub(crate) remainder_mask: bool,
     pub(crate) scaled_loads: bool,
+    pub(crate) allow_vector128_copy: bool,
 }
 
 impl<'input> BoundExecutionPlan<'input> {
@@ -69,6 +70,7 @@ impl<'input> BoundExecutionPlan<'input> {
             installations,
             remainder_mask: false,
             scaled_loads: false,
+            allow_vector128_copy: true,
         })
     }
 

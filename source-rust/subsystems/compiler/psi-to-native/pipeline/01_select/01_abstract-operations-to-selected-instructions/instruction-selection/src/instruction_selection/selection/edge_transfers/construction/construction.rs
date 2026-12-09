@@ -23,6 +23,7 @@ pub(crate) fn prepare(
     catalog: &PreparedRegisterConstraintCatalog,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     mut edge_work: Vec<super::EdgeWork>,
+    allow_vector128_copy: bool,
 ) -> Result<(), SelectedInstructionError> {
     let source_count = function.blocks.len();
     let mut next_instruction = instruction_count(function)
@@ -281,6 +282,7 @@ pub(crate) fn prepare(
                     environment,
                     constraints,
                     catalog,
+                    allow_vector128_copy,
                 };
                 if !direct_descriptors {
                     descriptors = super::descriptors::snapshot(
@@ -307,6 +309,7 @@ pub(crate) fn prepare(
                     environment,
                     constraints,
                     catalog,
+                    allow_vector128_copy,
                 };
                 if direct_descriptors {
                     super::descriptors::store_direct(
@@ -1372,6 +1375,7 @@ mod tests {
                 catalog,
                 &environment,
                 Vec::new(),
+                true,
             )
             .expect("edge transfer preparation succeeds");
 

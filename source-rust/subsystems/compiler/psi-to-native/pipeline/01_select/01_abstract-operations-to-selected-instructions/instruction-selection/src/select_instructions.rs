@@ -43,6 +43,7 @@ pub fn select_instructions(
         .selections()
         .contains(optimization_core::Optimization::UnsignedPowerOfTwoRemainderMask);
     bound.scaled_loads = true;
+    bound.allow_vector128_copy = installations.permits_opportunistic_vector_registers();
     let selected = instruction_selection::select_bound_instructions(&bound, &register_environment)
         .map_err(OptimizedSelectionPipelineError::Selection)?;
     let custody = selected::selection_custody_core(&program, &register_environment, &bound);

@@ -6,10 +6,11 @@ use selected_instructions::{
 use semantic_vocabulary::{BlockId, EdgeId};
 use target::NativeTarget;
 
-fn emitted(
+fn emitted_with_vector_policy(
     target: NativeTarget,
     byte_size: u32,
     source_offset: u32,
+    allow_vector128_copy: bool,
 ) -> (
     Vec<selected_instructions::SelectedInstruction>,
     Vec<SelectedMemoryAccess>,
@@ -79,6 +80,7 @@ fn emitted(
         environment: &environment,
         constraints: &constraints,
         catalog,
+        allow_vector128_copy,
     };
     let snapshots = snapshot(&mut emission, &mut slots, std::slice::from_ref(&binding)).unwrap();
     let capture_end = emission.instructions.len();
@@ -108,6 +110,43 @@ fn emitted(
         }
     );
     (instructions, memory, registers, slots)
+}
+
+fn emitted(
+    target: NativeTarget,
+    byte_size: u32,
+    source_offset: u32,
+) -> (
+    Vec<selected_instructions::SelectedInstruction>,
+    Vec<SelectedMemoryAccess>,
+    Vec<VirtualRegister>,
+    Vec<SelectedLocalStorageSlot>,
+) {
+    emitted_with_vector_policy(target, byte_size, source_offset, true)
+}
+
+#[test]
+fn edge_copy_forbidding_vector128_falls_back_to_scalar_chunks() {
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        for (size, scalar_chunks) in [(32, 4), (40, 5), (64, 8)] {
+            let (instructions, memory, _, _) = emitted_with_vector_policy(target, size, 0, false);
+            assert_eq!(instructions.len(), 2 + 4 * scalar_chunks);
+            assert!(!instructions.iter().any(|instruction| matches!(
+                instruction.kind,
+                SelectedInstructionKind::PackedLoad128 { .. }
+                    | SelectedInstructionKind::PackedStore128 { .. }
+            )));
+            let reads: Vec<_> = memory
+                .iter()
+                .filter(|access| access.role == SelectedMemoryAccessRole::ReadPlace)
+                .collect();
+            assert_eq!(reads.len(), scalar_chunks);
+            assert_eq!(
+                reads.iter().map(|access| access.byte_count).sum::<u32>(),
+                size
+            );
+        }
+    }
 }
 
 #[test]

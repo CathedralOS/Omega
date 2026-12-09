@@ -62,7 +62,8 @@ pub(crate) fn copy(
             provenance,
         );
     }
-    let vector128_keys = (byte_size >= extent_copy::VECTOR128_MIN_BYTES
+    let vector128_keys = (builder.allow_vector128_copy
+        && byte_size >= extent_copy::VECTOR128_MIN_BYTES
         && builder.environment.target().architecture == target::Architecture::Aarch64)
         .then(|| {
             Some((

@@ -731,6 +731,19 @@ pub struct StatePlan {
     pub preemption: Preemption,
 }
 
+impl StatePlan {
+    /// Whether compiler-synthesized vector instructions (such as 128-bit
+    /// aggregate copies or packed vector promotion) may run in a body governed
+    /// by this entry state contract without violating its permitted-use or
+    /// interrupted-state preservation bounds.
+    pub fn permits_opportunistic_vector_registers(&self) -> bool {
+        let vector = MachineStateSet::new([MachineState::VectorRegisters]);
+        self.permitted_transitive_use.contains_all(vector)
+            && (!self.interrupted_state.contains_all(vector)
+                || self.restored_state.contains_all(vector))
+    }
+}
+
 pub fn encode_state_plan_identity(bytes: &mut Vec<u8>, state: &StatePlan) {
     match state.initial_regime {
         MachineRegime::X86Long64 => bytes.push(1),
