@@ -12,7 +12,6 @@ path = "src/lower_abstract_body.rs"
 test-support = []
 
 [dependencies]
-rayon = "1.11"
 worker-budget = { path = "../../../../../foundation/worker-budget" }
 native-body-plan = { path = "../../../../representations/target-operations/body-plan" }
 operation-evidence = { path = "../../../../representations/operation-evidence" }

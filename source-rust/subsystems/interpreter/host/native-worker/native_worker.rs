@@ -199,7 +199,7 @@ impl Worker {
         let export = cursor.text()?;
         let bytes = cursor.bytes()?;
         let digest = cursor.bytes()?;
-        if wire::crypto::blake3::hash(bytes).as_bytes().as_slice() != digest {
+        if ::wire::crypto::blake3::hash(bytes).as_bytes().as_slice() != digest {
             return Err(invalid(
                 "native adapter bytes differ from their admitted digest",
             ));

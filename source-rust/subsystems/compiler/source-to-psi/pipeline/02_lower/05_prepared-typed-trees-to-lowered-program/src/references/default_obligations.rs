@@ -42,7 +42,7 @@ pub(crate) fn install(
     parallel: bool,
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     let defaults = if parallel && module.machines.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         module
             .machines
             .par_iter()
@@ -251,7 +251,7 @@ pub(crate) fn install(
                 machine.id == table_id && machine.id == source_id
             });
     if parallel && aligned && module.machines.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         let work: Vec<_> = module
             .machines
             .iter()

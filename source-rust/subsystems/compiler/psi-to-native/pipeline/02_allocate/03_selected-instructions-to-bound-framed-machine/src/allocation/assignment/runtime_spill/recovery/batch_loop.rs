@@ -82,7 +82,7 @@ pub(super) fn recover_before_legality(
     let recovered_sites: Vec<
         Result<SingleFunctionNoCandidateRecovered, RuntimeSpillAllocationError>,
     > = if worker_budget::current_workers() > 1 && sites.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         let jobs: Vec<_> = sites
             .into_iter()
             .map(|site| {
@@ -265,7 +265,7 @@ fn recover_over_unsealed(
         }
         let initial_results: Vec<_> =
             if worker_budget::current_workers() > 1 && pending_indices.len() >= 2 {
-                use rayon::prelude::*;
+                use worker_budget::prelude::*;
                 let mut jobs: Vec<(usize, usize)> = pending_indices
                     .into_iter()
                     .map(|idx| (idx, range_functions[idx].virtual_registers.len()))
@@ -328,7 +328,7 @@ fn recover_over_unsealed(
             usize,
             Result<SingleFunctionRecovered, RuntimeSpillAllocationError>,
         )> = if worker_budget::current_workers() > 1 && failing.len() >= 2 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             failing.sort_unstable_by(|a, b| {
                 let a_len = range_functions[a.0].virtual_registers.len();
                 let b_len = range_functions[b.0].virtual_registers.len();

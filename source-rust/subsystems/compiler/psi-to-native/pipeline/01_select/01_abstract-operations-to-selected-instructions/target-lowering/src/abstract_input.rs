@@ -572,7 +572,7 @@ fn source_checked_obligation_facts(
 
     let per_function: Vec<Vec<AcceptedObligationFact>> =
         if worker_budget::current_workers() > 1 && unit.functions.len() >= 2 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             unit.functions
                 .par_iter()
                 .map(process_function)

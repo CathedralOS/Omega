@@ -157,7 +157,7 @@ pub(crate) fn install(
             })
             .collect();
         let planned = if parallel && active.len() >= 2 && worker_budget::current_workers() > 1 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             active.sort_unstable_by(|&a, &b| {
                 (module.machines[b].blocks.len(), a).cmp(&(module.machines[a].blocks.len(), b))
             });

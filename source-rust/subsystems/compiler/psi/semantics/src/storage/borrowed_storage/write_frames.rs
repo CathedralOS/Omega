@@ -280,7 +280,7 @@ fn derive_write_frames(
 
     #[allow(clippy::too_many_arguments)]
     fn run_scc_chain<'scope>(
-        scope: &rayon::Scope<'scope>,
+        scope: &worker_budget::Scope<'scope>,
         start_scc: usize,
         module: &'scope terminal_psi::TerminalModule,
         include: &'scope (dyn Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
@@ -393,7 +393,7 @@ fn derive_write_frames(
     let remaining_ref: &[_] = &remaining;
     let scc_results_ref: &[_] = &scc_results;
 
-    rayon::scope(|scope| {
+    worker_budget::scope(|scope| {
         for scc_id in initial_ready {
             scope.spawn(move |s| {
                 run_scc_chain(
@@ -454,7 +454,7 @@ fn write_frame_rows(
         )
     };
     let mut rows: Vec<_> = if worker_budget::current_workers() > 1 && roster.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         roster
             .par_iter()
             .with_min_len(8)

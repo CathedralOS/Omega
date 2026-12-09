@@ -52,7 +52,7 @@ fn schedule_witnesses<T: Send>(
             })
             .collect();
     }
-    use rayon::prelude::*;
+    use worker_budget::prelude::*;
     // Small adapters run in parallel, but large witnesses (such as unstubbed
     // whole-closure conformances) already parallelize internally across their
     // own machines; running large witnesses sequentially avoids multiplying
@@ -450,7 +450,7 @@ pub(super) fn examine_generic_forms(
     // Start the largest generic forms first across one work-stealing pass so
     // heavy templates overlap instead of stalling behind batch barriers, then
     // restore declaration order for budget accounting, refusals, and verdicts.
-    use rayon::prelude::*;
+    use worker_budget::prelude::*;
     let mut scheduled: Vec<_> = forms.into_iter().enumerate().collect();
     scheduled.sort_by_cached_key(|(_, form)| {
         std::cmp::Reverse(form.forms.as_ref().map_or(0, |forms| {

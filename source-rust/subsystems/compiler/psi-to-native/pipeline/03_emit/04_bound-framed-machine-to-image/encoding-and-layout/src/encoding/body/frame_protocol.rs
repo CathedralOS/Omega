@@ -40,7 +40,7 @@ pub(crate) fn encode_target_frame_protocols<Origin>(
         Ok::<_, TargetFrameProtocolEncodingError>((machine, encoded))
     };
     let encoded_functions = if worker_budget::current_workers() > 1 && recipes.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         recipes
             .into_par_iter()
             .map(encode_one)

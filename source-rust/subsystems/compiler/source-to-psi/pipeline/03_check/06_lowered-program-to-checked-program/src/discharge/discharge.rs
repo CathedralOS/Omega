@@ -509,7 +509,7 @@ impl Discharge {
         };
 
         if worker_budget::current_workers() > 1 && work.len() >= 4 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             work.into_par_iter().map(build_seal).collect()
         } else {
             work.into_iter().map(build_seal).collect()

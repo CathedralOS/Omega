@@ -107,7 +107,7 @@ fn part_advisories(parts: &[AcceptedProgram<'_>]) -> Vec<Vec<Diagnostic>> {
     if worker_budget::current_workers() == 1 || parts.len() < 2 {
         return parts.iter().map(AcceptedProgram::advisories).collect();
     }
-    use rayon::prelude::*;
+    use worker_budget::prelude::*;
     // Indexed collection keeps part order, which `aggregate` relies on.
     parts
         .par_iter()

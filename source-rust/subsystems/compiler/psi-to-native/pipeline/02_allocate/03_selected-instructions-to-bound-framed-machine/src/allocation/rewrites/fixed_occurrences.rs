@@ -184,7 +184,7 @@ pub fn materialize_selected_fixed_occurrences(
         };
     let updates: Vec<Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError>> =
         if function_count > 1 && worker_budget::current_workers() > 1 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             (0..function_count)
                 .into_par_iter()
                 .map(process_function)

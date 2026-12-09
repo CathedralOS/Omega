@@ -247,7 +247,7 @@ impl<'machine> Analysis<'machine> {
             entry_queries.sort_unstable_by_key(|(idx, _)| *idx);
             entry_queries.dedup_by_key(|(idx, _)| *idx);
             if entry_queries.len() >= 2 {
-                use rayon::prelude::*;
+                use worker_budget::prelude::*;
                 let context = self.context;
                 let graph = self.graph;
                 let tables = self.tables;

@@ -317,7 +317,7 @@ fn project<'a, 'f>(
         Ok(((function.machine, body), initializers))
     };
     let projected = if worker_budget::current_workers() > 1 && functions.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         functions
             .par_iter()
             .zip(graph.par_iter())

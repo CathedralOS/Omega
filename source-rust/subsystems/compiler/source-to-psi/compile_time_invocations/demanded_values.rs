@@ -15,8 +15,8 @@
 //! computation starts from, and how to evaluate it and store the result.
 //! [`settle_in_demand_order`] treats every value alike from there.
 
-use rayon::prelude::*;
 use std::sync::Arc;
+use worker_budget::prelude::*;
 
 use declaration_scope::PackageDeclarationScope;
 use diagnostics::{Diagnostic, DriverRefusalKind};

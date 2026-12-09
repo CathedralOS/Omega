@@ -379,7 +379,7 @@ impl ComputationDependencyRows {
     pub fn of(program: &TypedTrees) -> Self {
         let workers = worker_budget::current_workers();
         let (mut rows, mut descriptions_only) = if workers > 1 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             let sidecars = MachineSidecarIndex::default();
             let mut counter = ComputationDependencies {
                 unit_range: Some(0..0),

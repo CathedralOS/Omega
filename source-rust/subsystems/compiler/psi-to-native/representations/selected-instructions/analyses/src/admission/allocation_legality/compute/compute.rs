@@ -57,7 +57,7 @@ pub(crate) fn compute_terminal_allocation_legality(
         .map(std::sync::Arc::new)
     };
     let functions = if worker_budget::current_workers() > 1 && ranges.plan().functions.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         ranges
             .plan()
             .functions

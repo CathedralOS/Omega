@@ -9,7 +9,7 @@
   retaining canonical Terminal identity.
 */
 use abstract_operations::AbstractOperationPlan;
-use rayon::prelude::*;
+use worker_budget::prelude::*;
 mod error;
 type StructuralLiteral<'a> = (
     &'a terminal_psi::StructuralPlaceDeclaration,

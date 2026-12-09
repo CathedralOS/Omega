@@ -114,7 +114,7 @@ fn derive_frame_layout(
         )
     };
     let functions = if worker_budget::current_workers() > 1 && machine_plan.functions.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         machine_plan
             .functions
             .par_iter()

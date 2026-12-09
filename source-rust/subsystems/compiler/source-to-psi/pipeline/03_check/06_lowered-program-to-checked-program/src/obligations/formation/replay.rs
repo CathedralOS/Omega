@@ -330,7 +330,7 @@ pub fn prepare_replay_collecting<'source>(
             })
     };
     let structures = if worker_budget::current_workers() > 1 && tables.len() > 1 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         let rows: Vec<_> = (0..tables.len())
             .into_par_iter()
             .map(|slot| {

@@ -570,7 +570,7 @@ fn project_callable_values<'m>(
         Ok((machine.id, body))
     };
     let mut bodies = if worker_budget::current_workers() > 1 && module.machines.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         module
             .machines
             .par_iter()

@@ -1,10 +1,10 @@
 //! Fixed-point arrival checking and weakening for inferred and declared join predicates.
 
-use rayon::prelude::*;
 use semantic_vocabulary::{BlockId, ObligationId, Proposition};
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::Justification;
 use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
+use worker_budget::prelude::*;
 
 const PARALLEL_JOIN_THRESHOLD: usize = 4;
 

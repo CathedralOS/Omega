@@ -103,7 +103,7 @@ pub(crate) fn plan_target_frame_protocols(
         })
     };
     let functions = if worker_budget::current_workers() > 1 && frame.plan().functions.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         frame
             .plan()
             .functions

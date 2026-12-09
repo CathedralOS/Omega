@@ -256,7 +256,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     let count = module.machines.len();
     let (advance, remaining_dirty): (Vec<Option<Plan>>, &[usize]) =
         if parallel && count >= 2 && worker_budget::current_workers() > 1 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             let (planned, next_carried): (Vec<(usize, Plan)>, Option<ReusableModuleAnalyses>) = {
                 let module = &*module;
                 let walks =
@@ -526,7 +526,7 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
             let walks =
                 ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty_slots);
             let planned = if wave.len() >= 2 {
-                use rayon::prelude::*;
+                use worker_budget::prelude::*;
                 let mut jobs: Vec<(usize, usize)> = wave.into_iter().enumerate().collect();
                 jobs.sort_unstable_by(|&(a_ord, a_idx), &(b_ord, b_idx)| {
                     (module.machines[b_idx].blocks.len(), a_ord)
@@ -632,7 +632,7 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
                 let walks =
                     ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty_slots);
                 let refreshed = if need_plan.len() >= 2 {
-                    use rayon::prelude::*;
+                    use worker_budget::prelude::*;
                     need_plan
                         .into_par_iter()
                         .with_max_len(1)
@@ -773,7 +773,7 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                         &dirty_slots,
                     );
                     let refreshed = if stale.len() >= 2 {
-                        use rayon::prelude::*;
+                        use worker_budget::prelude::*;
                         stale
                             .into_par_iter()
                             .with_max_len(1)

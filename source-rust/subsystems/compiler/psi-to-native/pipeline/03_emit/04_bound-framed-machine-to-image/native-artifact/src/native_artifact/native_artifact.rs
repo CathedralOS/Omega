@@ -372,7 +372,7 @@ impl CohortImageInput {
 
         let worker_count = worker_budget::current_workers().max(1);
         if entries.len() >= 2 && worker_count > 1 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             let emit_one = |index: usize,
                             entry_id: semantic_vocabulary::MachineId,
                             hosted_entry: Option<image_emission::EncodedHostedProgramEntry>|

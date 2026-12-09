@@ -2756,7 +2756,7 @@ fn validate_collecting(
     }
     let ctx = &ctx;
     if worker_budget::current_workers() > 1 && work.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         let results: Vec<Judged<()>> = work
             .into_par_iter()
             .with_max_len(1)

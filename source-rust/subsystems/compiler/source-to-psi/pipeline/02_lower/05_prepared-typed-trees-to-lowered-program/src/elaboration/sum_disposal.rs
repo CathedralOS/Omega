@@ -137,7 +137,7 @@ pub(crate) fn expand_unmatched_sums(
             let module = &*module;
             let walks = ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty);
             let found = if parallel && walks_of_machine == 0 && machine_count - machine_index >= 2 {
-                use rayon::prelude::*;
+                use worker_budget::prelude::*;
                 let candidates: Vec<usize> = (machine_index..machine_count)
                     .filter(|&index| eligible[index])
                     .collect();

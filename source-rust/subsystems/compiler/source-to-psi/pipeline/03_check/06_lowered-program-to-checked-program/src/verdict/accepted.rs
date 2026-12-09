@@ -156,7 +156,7 @@ impl<'program> AcceptedProgram<'program> {
         if worker_budget::current_workers() == 1 || machines.len() < 2 {
             return machines.into_iter().filter_map(search).collect();
         }
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         // Indexed collection keeps machine order; one machine per job keeps
         // the few expensive machines stealable.
         let searched: Vec<_> = machines

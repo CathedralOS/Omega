@@ -99,7 +99,7 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
             })
         };
     let functions = if worker_budget::current_workers() > 1 && source.functions.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         (0..source.functions.len())
             .into_par_iter()
             .map(|index| compute_one(&source.functions[index]))

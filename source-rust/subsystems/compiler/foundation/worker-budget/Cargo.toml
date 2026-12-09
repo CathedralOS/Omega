@@ -7,6 +7,3 @@ version.workspace = true
 [lib]
 name = "worker_budget"
 path = "worker_budget.rs"
-
-[dependencies]
-rayon = "1.10"

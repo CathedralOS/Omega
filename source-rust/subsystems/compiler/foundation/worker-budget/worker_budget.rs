@@ -1,25 +1,33 @@
 /*
     One worker budget per compiler invocation.
 
-    Parsing and native completion used to choose their own workers: parsing
-    kept a process-global Rayon pool sized to every logical core, and native
-    completion spawned up to four more threads of its own. Neither knew about
-    the other, so an invocation's active workers were bounded only per stage.
-    `ExecutionBudget` is the single owner of those workers. The CLI creates one
-    and runs the invocation inside it; every stage that wants parallelism asks
-    the budget it is already running on, so nested work (a native job that
-    parses) reuses the same workers through Rayon work stealing instead of
-    starting another pool. Workers get an 8 MiB stack, the size of an ordinary
-    main thread on Linux and macOS, instead of Rayon's 2 MiB default.
-
-    Source and native compilation share the invocation's worker budget.
+    `ExecutionBudget` owns a fixed pool of OS worker threads (`omega-worker-N`),
+    each with an 8 MiB stack (`WORKER_STACK_BYTES`). The CLI creates one budget
+    and runs the invocation inside it with `ExecutionBudget::run`; every stage
+    that wants parallelism uses `worker_budget::{join, scope, spawn}` or
+    `worker_budget::prelude::*`, sharing the same workers via cooperative
+    helping so nested parallel work never deadlocks and never exceeds the
+    invocation's worker cap.
 */
 
-#![forbid(unsafe_code)]
-
-thread_local! {
-    static ON_BUDGET_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+pub mod parallel;
+pub mod prelude {
+    pub use crate::parallel::{
+        FromParallelIterator, IndexedParallelIterator, IntoParallelIterator,
+        IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator, ParallelSlice,
+        ParallelSliceMut,
+    };
 }
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::fmt;
+use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 /// Initial stack reserved for each compiler worker.
 pub const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
@@ -34,70 +42,270 @@ fn default_host_workers(available: usize) -> usize {
     available.clamp(1, DEFAULT_MAX_WORKERS)
 }
 
+fn configured_host_workers() -> usize {
+    if let Ok(raw) = std::env::var("RAYON_NUM_THREADS")
+        && let Ok(parsed) = raw.trim().parse::<usize>()
+        && parsed > 0
+    {
+        return parsed;
+    }
+    let available = thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(1);
+    default_host_workers(available)
+}
+
+thread_local! {
+    static CURRENT_POOL: RefCell<Option<Arc<PoolState>>> = const { RefCell::new(None) };
+}
+
+/// Error returned when the host OS refuses to spawn a worker thread.
+#[derive(Debug)]
+pub struct WorkerPoolBuildError(std::io::Error);
+
+impl fmt::Display for WorkerPoolBuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "failed to spawn compiler worker thread: {}", self.0)
+    }
+}
+
+impl std::error::Error for WorkerPoolBuildError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+pub(crate) struct Task {
+    run: unsafe fn(*mut ()),
+    data: *mut (),
+}
+
+// SAFETY: `Task` is only created from `Send` closures or `Sync` scoped descriptors
+// whose lifetimes are synchronized by a completion barrier before return.
+unsafe impl Send for Task {}
+
+impl Task {
+    #[inline]
+    fn execute(self) {
+        // SAFETY: Creator guarantees `data` is valid for this single execution.
+        unsafe { (self.run)(self.data) };
+    }
+}
+
+struct QueueState {
+    queue: VecDeque<Task>,
+    shutdown: bool,
+}
+
+pub(crate) struct PoolState {
+    workers: usize,
+    state: Mutex<QueueState>,
+    cv: Condvar,
+}
+
+impl PoolState {
+    fn new(workers: usize) -> Self {
+        Self {
+            workers,
+            state: Mutex::new(QueueState {
+                queue: VecDeque::with_capacity(workers * 4),
+                shutdown: false,
+            }),
+            cv: Condvar::new(),
+        }
+    }
+
+    fn push_one(&self, task: Task) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.queue.push_back(task);
+        drop(guard);
+        self.cv.notify_one();
+    }
+
+    pub(crate) fn push_many(&self, count: usize, mut make_task: impl FnMut() -> Task) {
+        if count == 0 {
+            return;
+        }
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        for _ in 0..count {
+            guard.queue.push_back(make_task());
+        }
+        drop(guard);
+        if count == 1 {
+            self.cv.notify_one();
+        } else {
+            self.cv.notify_all();
+        }
+    }
+
+    pub(crate) fn try_pop(&self) -> Option<Task> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        // LIFO for cooperative helping keeps hot nested work cache-local.
+        guard.queue.pop_back()
+    }
+
+    fn pop_or_wait(&self) -> Option<Task> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(task) = guard.queue.pop_front() {
+                return Some(task);
+            }
+            if guard.shutdown {
+                return None;
+            }
+            guard = self.cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    pub(crate) fn worker_count(&self) -> usize {
+        self.workers
+    }
+}
+
+pub(crate) fn current_pool() -> Option<Arc<PoolState>> {
+    CURRENT_POOL.with(|cell| cell.borrow().clone())
+}
+
 /// The invocation's fixed set of compiler workers.
 pub struct ExecutionBudget {
-    pool: rayon::ThreadPool,
+    pool: Arc<PoolState>,
+    handles: Vec<JoinHandle<()>>,
 }
 
 impl ExecutionBudget {
     /// The host's default budget: `RAYON_NUM_THREADS` when explicitly set,
     /// otherwise the logical CPUs this process may run on capped at
     /// `DEFAULT_MAX_WORKERS`.
-    pub fn for_host() -> Result<Self, rayon::ThreadPoolBuildError> {
-        let mut builder = rayon::ThreadPoolBuilder::new();
-        if std::env::var_os("RAYON_NUM_THREADS").is_none() {
-            let available = std::thread::available_parallelism()
-                .map(std::num::NonZeroUsize::get)
-                .unwrap_or(1);
-            builder = builder.num_threads(default_host_workers(available));
-        }
-        Self::build(builder)
+    pub fn for_host() -> Result<Self, WorkerPoolBuildError> {
+        Self::with_workers(configured_host_workers())
     }
 
     /// A budget of exactly `workers` threads (at least one).
-    pub fn with_workers(workers: usize) -> Result<Self, rayon::ThreadPoolBuildError> {
-        Self::build(rayon::ThreadPoolBuilder::new().num_threads(workers.max(1)))
-    }
-
-    fn build(builder: rayon::ThreadPoolBuilder) -> Result<Self, rayon::ThreadPoolBuildError> {
-        builder
-            .thread_name(|index| format!("omega-worker-{index}"))
-            .stack_size(WORKER_STACK_BYTES)
-            .start_handler(|_| ON_BUDGET_WORKER.set(true))
-            .build()
-            .map(|pool| Self { pool })
+    pub fn with_workers(workers: usize) -> Result<Self, WorkerPoolBuildError> {
+        let workers = workers.max(1);
+        let pool = Arc::new(PoolState::new(workers));
+        let mut handles: Vec<JoinHandle<()>> = Vec::with_capacity(workers);
+        for index in 0..workers {
+            let worker_pool = Arc::clone(&pool);
+            let handle = thread::Builder::new()
+                .name(format!("omega-worker-{index}"))
+                .stack_size(WORKER_STACK_BYTES)
+                .spawn(move || {
+                    CURRENT_POOL.with(|cell| {
+                        *cell.borrow_mut() = Some(Arc::clone(&worker_pool));
+                    });
+                    while let Some(task) = worker_pool.pop_or_wait() {
+                        task.execute();
+                    }
+                    CURRENT_POOL.with(|cell| {
+                        *cell.borrow_mut() = None;
+                    });
+                })
+                .map_err(|err| {
+                    let mut guard = pool.state.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.shutdown = true;
+                    drop(guard);
+                    pool.cv.notify_all();
+                    for h in handles.drain(..) {
+                        let _ = h.join();
+                    }
+                    WorkerPoolBuildError(err)
+                })?;
+            handles.push(handle);
+        }
+        Ok(Self { pool, handles })
     }
 
     pub fn workers(&self) -> usize {
-        self.pool.current_num_threads()
+        self.pool.workers
     }
 
     /// Run `operation` on one of this budget's workers; parallel work it
     /// starts shares the same workers.
-    pub fn run<Output: Send>(&self, operation: impl FnOnce() -> Output + Send) -> Output {
-        self.pool.install(operation)
+    pub fn run<F, Output>(&self, operation: F) -> Output
+    where
+        F: FnOnce() -> Output + Send,
+        Output: Send,
+    {
+        let on_this_pool = CURRENT_POOL.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &self.pool))
+        });
+        if on_this_pool {
+            return operation();
+        }
+
+        struct RunLatch<F, Output> {
+            operation: Mutex<Option<F>>,
+            result: Mutex<Option<thread::Result<Output>>>,
+            cv: Condvar,
+        }
+
+        unsafe fn run_trampoline<F: FnOnce() -> Output + Send, Output: Send>(ptr: *mut ()) {
+            // SAFETY: Caller waits on `latch.cv` until `result` is stored and lock released.
+            let latch = unsafe { &*ptr.cast::<RunLatch<F, Output>>() };
+            let op = latch
+                .operation
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .expect("run latch executed once");
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(op));
+            let mut result = latch.result.lock().unwrap_or_else(|e| e.into_inner());
+            *result = Some(outcome);
+            latch.cv.notify_one();
+        }
+
+        let latch = RunLatch {
+            operation: Mutex::new(Some(operation)),
+            result: Mutex::new(None),
+            cv: Condvar::new(),
+        };
+        let ptr = (&raw const latch).cast_mut().cast::<()>();
+        self.pool.push_one(Task {
+            run: run_trampoline::<F, Output>,
+            data: ptr,
+        });
+
+        let mut result = latch.result.lock().unwrap_or_else(|e| e.into_inner());
+        while result.is_none() {
+            result = latch.cv.wait(result).unwrap_or_else(|e| e.into_inner());
+        }
+        match result.take().expect("run latch populated") {
+            Ok(value) => value,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    }
+}
+
+impl Drop for ExecutionBudget {
+    fn drop(&mut self) {
+        {
+            let mut guard = self.pool.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.shutdown = true;
+        }
+        self.pool.cv.notify_all();
+        for handle in self.handles.drain(..) {
+            let _ = handle.join();
+        }
     }
 }
 
 /// Whether the current thread is a worker of some invocation budget.
 pub fn on_budget_worker() -> bool {
-    ON_BUDGET_WORKER.get()
+    CURRENT_POOL.with(|cell| cell.borrow().is_some())
 }
 
 /// Workers in the budget the current thread runs on; one outside a budget.
 pub fn current_workers() -> usize {
-    if on_budget_worker() {
-        rayon::current_num_threads()
-    } else {
-        1
-    }
+    CURRENT_POOL.with(|cell| cell.borrow().as_ref().map_or(1, |pool| pool.workers))
 }
 
-/// Run `operation` where Rayon parallelism lands on an invocation budget.
+/// Run `operation` where parallel work lands on an invocation budget.
 ///
 /// On a budget worker this runs inline. Elsewhere it runs on a temporary
-/// single-worker budget, so parallel iterators inside never reach Rayon's
-/// global pool, which ignores the invocation's worker bound.
+/// single-worker budget with an 8 MiB worker stack.
 pub fn within_budget<Output: Send>(operation: impl FnOnce() -> Output + Send) -> Output {
     if on_budget_worker() {
         return operation();
@@ -108,10 +316,386 @@ pub fn within_budget<Output: Send>(operation: impl FnOnce() -> Output + Send) ->
     }
 }
 
+/// Spawn a detached `'static` task onto the current budget's worker pool.
+/// Outside a budget, spawns a single helper thread with `WORKER_STACK_BYTES`.
+pub fn spawn<F>(op: F)
+where
+    F: FnOnce() + Send + 'static,
+{
+    if let Some(pool) = current_pool() {
+        unsafe fn run_boxed<F: FnOnce() + Send + 'static>(ptr: *mut ()) {
+            // SAFETY: Allocated via `Box::into_raw` below and executed once.
+            let func = unsafe { Box::from_raw(ptr.cast::<F>()) };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(func));
+        }
+        let data = Box::into_raw(Box::new(op)).cast::<()>();
+        pool.push_one(Task {
+            run: run_boxed::<F>,
+            data,
+        });
+    } else {
+        let _ = thread::Builder::new()
+            .name("omega-detached-worker".to_owned())
+            .stack_size(WORKER_STACK_BYTES)
+            .spawn(op);
+    }
+}
+
+/// Run two closures potentially in parallel on the current budget's workers.
+pub fn join<A, B, RA, RB>(oper_a: A, oper_b: B) -> (RA, RB)
+where
+    A: FnOnce() -> RA + Send,
+    B: FnOnce() -> RB + Send,
+    RA: Send,
+    RB: Send,
+{
+    let Some(pool) = current_pool().filter(|pool| pool.workers > 1) else {
+        return (oper_a(), oper_b());
+    };
+
+    // Heap-owned handle so if the caller reclaims `oper_b` before any worker
+    // pops the queued task, the stale queued task sees `None` and never touches
+    // caller stack memory.
+    struct JoinSlot {
+        job_ptr: Mutex<Option<*mut ()>>,
+        done: AtomicBool,
+        done_mu: Mutex<()>,
+        done_cv: Condvar,
+    }
+    // SAFETY: The raw pointer points to a `JoinJob<B, RB>` whose fields are `Send`/`Sync`
+    // and is only dereferenced while `done` has not yet been signaled.
+    unsafe impl Send for JoinSlot {}
+    unsafe impl Sync for JoinSlot {}
+
+    struct JoinJob<B, RB> {
+        oper_b: Option<B>,
+        result_b: Option<thread::Result<RB>>,
+    }
+
+    unsafe fn run_b_task<B: FnOnce() -> RB + Send, RB: Send>(slot_ptr: *mut ()) {
+        // SAFETY: Allocated via `Arc::into_raw` below; consumed once here.
+        let slot = unsafe { Arc::from_raw(slot_ptr.cast::<JoinSlot>()) };
+        let Some(job_ptr) = slot
+            .job_ptr
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        else {
+            return;
+        };
+        // SAFETY: We exclusively claimed `job_ptr`; caller will block on `slot.done`
+        // and acquire `slot.done_mu` before returning or dropping `job`.
+        let job = unsafe { &mut *job_ptr.cast::<JoinJob<B, RB>>() };
+        let b = job.oper_b.take().expect("join right closure available");
+        job.result_b = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(b)));
+        slot.done.store(true, Ordering::Release);
+        let _guard = slot.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+        slot.done_cv.notify_one();
+    }
+
+    let mut job = JoinJob {
+        oper_b: Some(oper_b),
+        result_b: None,
+    };
+    let slot = Arc::new(JoinSlot {
+        job_ptr: Mutex::new(Some((&raw mut job).cast::<()>())),
+        done: AtomicBool::new(false),
+        done_mu: Mutex::new(()),
+        done_cv: Condvar::new(),
+    });
+    let worker_slot = Arc::into_raw(Arc::clone(&slot)).cast_mut().cast::<()>();
+    pool.push_one(Task {
+        run: run_b_task::<B, RB>,
+        data: worker_slot,
+    });
+
+    let res_a = std::panic::catch_unwind(std::panic::AssertUnwindSafe(oper_a));
+
+    let reclaimed = slot
+        .job_ptr
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    let res_b = if reclaimed.is_some() {
+        // Reclaimed before any worker touched `job`; run `oper_b` directly.
+        let b = job.oper_b.take().expect("join right closure available");
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(b))
+    } else {
+        // Another worker claimed `job`; cooperatively help until it completes.
+        while !slot.done.load(Ordering::Acquire) {
+            if let Some(task) = pool.try_pop() {
+                task.execute();
+            } else {
+                let guard = slot.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+                if !slot.done.load(Ordering::Acquire) {
+                    let _ = slot.done_cv.wait_timeout(guard, Duration::from_micros(50));
+                }
+            }
+        }
+        let _guard = slot.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+        job.result_b.take().expect("join right result populated")
+    };
+
+    match (res_a, res_b) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(pa), _) => std::panic::resume_unwind(pa),
+        (_, Err(pb)) => std::panic::resume_unwind(pb),
+    }
+}
+
+/// Scoped task spawner for DAG-shaped parallel work on the current budget.
+pub struct Scope<'scope> {
+    state: *const ScopeState,
+    _marker: PhantomData<fn(&'scope ()) -> &'scope ()>,
+}
+
+// SAFETY: `Scope` holds an immutable pointer to a `Sync` `ScopeState` whose
+// lifetime covers the entire `scope()` call.
+unsafe impl Sync for Scope<'_> {}
+unsafe impl Send for Scope<'_> {}
+
+struct ScopeState {
+    pool: Option<Arc<PoolState>>,
+    pending: AtomicUsize,
+    panic: Mutex<Option<Box<dyn Any + Send>>>,
+    done_mu: Mutex<()>,
+    done_cv: Condvar,
+    local_queue: Mutex<VecDeque<Task>>,
+}
+
+impl ScopeState {
+    fn record_panic(&self, payload: Box<dyn Any + Send>) {
+        let mut slot = self.panic.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = Some(payload);
+        }
+    }
+
+    fn finish_one(&self) {
+        if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
+            let _guard = self.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+            self.done_cv.notify_one();
+        }
+    }
+}
+
+impl<'scope> Scope<'scope> {
+    /// Spawn a task that borrows data alive for at least `'scope`.
+    pub fn spawn<F>(&self, body: F)
+    where
+        F: FnOnce(&Scope<'scope>) + Send + 'scope,
+    {
+        struct ScopeJob<F> {
+            state: *const ScopeState,
+            body: F,
+        }
+
+        unsafe fn run_scope_job<'scope, F: FnOnce(&Scope<'scope>) + Send + 'scope>(ptr: *mut ()) {
+            // SAFETY: Allocated with `Box::into_raw` below and executed once before `scope()` returns.
+            let job = unsafe { Box::from_raw(ptr.cast::<ScopeJob<F>>()) };
+            let state = unsafe { &*job.state };
+            let scope = Scope {
+                state: job.state,
+                _marker: PhantomData,
+            };
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                (job.body)(&scope);
+            }));
+            if let Err(payload) = res {
+                state.record_panic(payload);
+            }
+            state.finish_one();
+        }
+
+        // SAFETY: `self.state` lives until `scope()` waits for `pending == 0`.
+        let state = unsafe { &*self.state };
+        state.pending.fetch_add(1, Ordering::AcqRel);
+        let data = Box::into_raw(Box::new(ScopeJob {
+            state: self.state,
+            body,
+        }))
+        .cast::<()>();
+        let task = Task {
+            run: run_scope_job::<'scope, F>,
+            data,
+        };
+        if let Some(pool) = state.pool.as_ref() {
+            pool.push_one(task);
+        } else {
+            state
+                .local_queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push_back(task);
+        }
+    }
+}
+
+/// Create a fork-join scope on the current budget's workers. All tasks spawned
+/// inside `op` (and recursively inside those tasks) complete before `scope` returns.
+pub fn scope<'scope, OP, R>(op: OP) -> R
+where
+    OP: FnOnce(&Scope<'scope>) -> R + Send,
+    R: Send,
+{
+    let pool = current_pool().filter(|p| p.workers > 1);
+    let state = ScopeState {
+        pool,
+        pending: AtomicUsize::new(0),
+        panic: Mutex::new(None),
+        done_mu: Mutex::new(()),
+        done_cv: Condvar::new(),
+        local_queue: Mutex::new(VecDeque::new()),
+    };
+    let scope_handle = Scope {
+        state: &raw const state,
+        _marker: PhantomData,
+    };
+
+    let body_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| op(&scope_handle)));
+
+    if let Some(pool) = state.pool.as_ref() {
+        while state.pending.load(Ordering::Acquire) > 0 {
+            if let Some(task) = pool.try_pop() {
+                task.execute();
+            } else {
+                let guard = state.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+                if state.pending.load(Ordering::Acquire) > 0 {
+                    let _ = state.done_cv.wait_timeout(guard, Duration::from_micros(50));
+                }
+            }
+        }
+        let _guard = state.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+    } else {
+        loop {
+            let next = state
+                .local_queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pop_front();
+            match next {
+                Some(task) => task.execute(),
+                None => break,
+            }
+        }
+    }
+
+    if let Err(payload) = body_res {
+        std::panic::resume_unwind(payload);
+    }
+    if let Some(payload) = state.panic.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        std::panic::resume_unwind(payload);
+    }
+    body_res.expect("body succeeded")
+}
+
+/// Execute `len` indexed work items in chunks of `step` across the current
+/// budget's workers using dynamic work claiming and cooperative helping.
+pub(crate) fn execute_indexed<W>(len: usize, step: usize, run_worker: W)
+where
+    W: Fn(&AtomicUsize, usize, usize) + Sync,
+{
+    if len == 0 {
+        return;
+    }
+    let step = step.max(1);
+    let Some(pool) = current_pool().filter(|p| p.workers > 1) else {
+        let next = AtomicUsize::new(0);
+        run_worker(&next, len, step);
+        return;
+    };
+    let total_chunks = len.div_ceil(step);
+    if total_chunks <= 1 {
+        let next = AtomicUsize::new(0);
+        run_worker(&next, len, step);
+        return;
+    }
+
+    struct BatchShared<'a, W> {
+        next_idx: AtomicUsize,
+        len: usize,
+        step: usize,
+        remaining_helpers: AtomicUsize,
+        panic: Mutex<Option<Box<dyn Any + Send>>>,
+        done_mu: Mutex<()>,
+        done_cv: Condvar,
+        run_worker: &'a W,
+    }
+
+    unsafe fn run_helper<W: Fn(&AtomicUsize, usize, usize) + Sync>(ptr: *mut ()) {
+        // SAFETY: Caller blocks until `remaining_helpers == 0` and acquires `done_mu`.
+        let shared = unsafe { &*ptr.cast::<BatchShared<'_, W>>() };
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            (shared.run_worker)(&shared.next_idx, shared.len, shared.step);
+        }));
+        if let Err(payload) = res {
+            let mut slot = shared.panic.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(payload);
+            }
+            shared.next_idx.store(shared.len, Ordering::Relaxed);
+        }
+        if shared.remaining_helpers.fetch_sub(1, Ordering::AcqRel) == 1 {
+            let _guard = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+            shared.done_cv.notify_one();
+        }
+    }
+
+    let helpers = total_chunks.min(pool.worker_count()) - 1;
+    let shared = BatchShared {
+        next_idx: AtomicUsize::new(0),
+        len,
+        step,
+        remaining_helpers: AtomicUsize::new(helpers),
+        panic: Mutex::new(None),
+        done_mu: Mutex::new(()),
+        done_cv: Condvar::new(),
+        run_worker: &run_worker,
+    };
+    let ptr = (&raw const shared).cast_mut().cast::<()>();
+    pool.push_many(helpers, || Task {
+        run: run_helper::<W>,
+        data: ptr,
+    });
+
+    let caller_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_worker(&shared.next_idx, len, step);
+    }));
+    if caller_res.is_err() {
+        shared.next_idx.store(len, Ordering::Relaxed);
+    }
+
+    while shared.remaining_helpers.load(Ordering::Acquire) > 0 {
+        if let Some(task) = pool.try_pop() {
+            task.execute();
+        } else {
+            let guard = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+            if shared.remaining_helpers.load(Ordering::Acquire) > 0 {
+                let _ = shared
+                    .done_cv
+                    .wait_timeout(guard, Duration::from_micros(50));
+            }
+        }
+    }
+    let _guard = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+
+    if let Err(payload) = caller_res {
+        std::panic::resume_unwind(payload);
+    }
+    if let Some(payload) = shared
+        .panic
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+    {
+        std::panic::resume_unwind(payload);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::prelude::*;
     use super::*;
-    use rayon::prelude::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
@@ -125,7 +709,6 @@ mod tests {
             (0..64)
                 .into_par_iter()
                 .map(|_| {
-                    // Nested parallelism reuses the same workers.
                     within_budget(|| {
                         let running = active.fetch_add(1, Ordering::SeqCst) + 1;
                         peak.fetch_max(running, Ordering::SeqCst);
@@ -141,6 +724,46 @@ mod tests {
             name.as_deref()
                 .is_some_and(|name| name.starts_with("omega-worker-"))
         }));
+    }
+
+    #[test]
+    fn nested_parallelism_join_and_scope_complete_without_deadlock() {
+        let budget = ExecutionBudget::with_workers(4).unwrap();
+        let total: usize = budget.run(|| {
+            let (left, right) = join(
+                || {
+                    (0..32usize)
+                        .into_par_iter()
+                        .map(|i| {
+                            (0..16usize)
+                                .into_par_iter()
+                                .map(|j| i * 16 + j)
+                                .collect::<Vec<_>>()
+                                .into_iter()
+                                .sum::<usize>()
+                        })
+                        .sum::<usize>()
+                },
+                || {
+                    let sum = AtomicUsize::new(0);
+                    let sum_ref = &sum;
+                    scope(|s| {
+                        for k in 0..16usize {
+                            s.spawn(move |inner| {
+                                inner.spawn(move |_| {
+                                    sum_ref.fetch_add(k, Ordering::Relaxed);
+                                });
+                            });
+                        }
+                    });
+                    sum.load(Ordering::Relaxed)
+                },
+            );
+            left + right
+        });
+        let expected_left: usize = (0..512).sum();
+        let expected_right: usize = (0..16).sum();
+        assert_eq!(total, expected_left + expected_right);
     }
 
     // Recursing through 6 MiB must fit on the worker's initial stack.
@@ -178,5 +801,25 @@ mod tests {
         let (on_worker, workers) = within_budget(|| (on_budget_worker(), current_workers()));
         assert!(on_worker);
         assert_eq!(workers, 1);
+    }
+
+    #[test]
+    fn try_collect_and_map_init_preserve_order_and_errors() {
+        let budget = ExecutionBudget::with_workers(4).unwrap();
+        budget.run(|| {
+            let data: Vec<usize> = (0..100).collect();
+            let doubled: Vec<usize> = data
+                .par_iter()
+                .with_max_len(1)
+                .map_init(|| 2usize, |factor, &x| x * *factor)
+                .collect();
+            assert_eq!(doubled, (0..100).map(|x| x * 2).collect::<Vec<_>>());
+
+            let err: Result<Vec<usize>, usize> = (0..50usize)
+                .into_par_iter()
+                .map(|x| if x == 17 || x == 33 { Err(x) } else { Ok(x) })
+                .collect();
+            assert_eq!(err, Err(17));
+        });
     }
 }

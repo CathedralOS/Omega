@@ -60,7 +60,6 @@ numerics = { path = "../foundation/numerics" }
 language-core = { path = "../foundation/language-core" }
 terminal-semantics = { path = "../psi/semantics" }
 typed-trees = { path = "../source-to-psi/representations/typed-trees" }
-rayon = "1.11"
 worker-budget = { path = "../foundation/worker-budget" }
 
 [dev-dependencies]

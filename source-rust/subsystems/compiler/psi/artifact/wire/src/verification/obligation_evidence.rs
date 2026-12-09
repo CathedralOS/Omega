@@ -305,7 +305,7 @@ fn encode_operation_evidence_into(
     writer.len("operation evidence seals", evidence.seals.len())?;
     let workers = worker_budget::current_workers();
     if workers > 1 && evidence.seals.len() >= 16 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         for batch in evidence.seals.chunks(BATCH_SEALS) {
             let ranges = weighted_seal_ranges(batch, workers);
             let chunks: Vec<Vec<u8>> = ranges
@@ -503,7 +503,7 @@ impl EvidenceSeals {
 
     fn clone_retained_seals(&self, selected: &[MachineId]) -> Vec<ObligationEvidenceSeal> {
         if self.seals.len() >= 16 && worker_budget::current_workers() > 1 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             self.seals
                 .par_iter()
                 .filter(|seal| selected.binary_search(&seal.machine).is_ok())
@@ -1009,7 +1009,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         };
         let mut machines: Vec<_> =
             if selected_machines.len() > 1 && worker_budget::current_workers() > 1 {
-                use rayon::prelude::*;
+                use worker_budget::prelude::*;
                 selected_machines.into_par_iter().map(build).collect()
             } else {
                 selected_machines.into_iter().map(build).collect()
@@ -1034,7 +1034,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         {
             return;
         }
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         let results = self
             .seals
             .par_iter()
@@ -1099,7 +1099,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         let workers = worker_budget::current_workers();
         let prechecked_intact: Option<Vec<Result<bool, CodecError>>> =
             if !already_intact && seals.len() >= 16 && workers > 1 {
-                use rayon::prelude::*;
+                use worker_budget::prelude::*;
                 let ranges = weighted_seal_ranges(seals, workers);
                 let chunk_results: Vec<Vec<Result<bool, CodecError>>> = ranges
                     .into_par_iter()
@@ -1187,7 +1187,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             best_error
         };
         let first_error = if groups.len() > 1 && worker_budget::current_workers() > 1 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             groups
                 .into_par_iter()
                 .filter_map(validate_group)
@@ -1227,7 +1227,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             self.validate_at(position, site).map(|_| ())
         };
         if self.seals.len() >= 64 && worker_budget::current_workers() > 1 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             if let Some(error) = self
                 .seals
                 .par_iter()

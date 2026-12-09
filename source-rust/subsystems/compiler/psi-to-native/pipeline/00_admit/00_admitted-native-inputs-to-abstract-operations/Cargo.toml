@@ -54,7 +54,6 @@ terminal-psi = { path = "../../../../psi" }
 terminal-semantics = { path = "../../../../psi/semantics" }
 terminal-work = { path = "../../../../psi/semantics/work" }
 wire = { path = "../../../../../../foundation/wire" }
-rayon = "1.11"
 worker-budget = { path = "../../../../foundation/worker-budget" }
 native-behavior-exclusions = { path = "../../../verification/behavior-exclusions" }
 psi-entry-memory = { path = "../../../../psi/execution-inputs/entry-memory" }

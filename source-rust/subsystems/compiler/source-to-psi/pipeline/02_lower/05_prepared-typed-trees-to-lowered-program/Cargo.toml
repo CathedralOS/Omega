@@ -43,4 +43,3 @@ access-vocabulary = { path = "../../../../psi/access/policies" }
 layout-plans = { path = "../../../../psi/layouts/geometry" }
 artifacts = { path = "../../../../foundation/measurements" }
 worker-budget = { path = "../../../../foundation/worker-budget" }
-rayon = "1.11"

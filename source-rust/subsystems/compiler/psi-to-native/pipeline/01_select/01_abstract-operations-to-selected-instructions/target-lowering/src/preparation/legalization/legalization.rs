@@ -137,7 +137,7 @@ fn function_abis(
         Ok(abi)
     };
     let mut abis: Vec<_> = if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         target
             .functions
             .par_iter()

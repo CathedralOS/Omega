@@ -5,8 +5,8 @@ use super::outgoing_operations::{
 };
 use diagnostics::Diagnostic;
 use package_compilation::build_declarations::BuildDeclaration;
-use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use target::TargetProfile;
+use worker_budget::prelude::*;
 
 /// A single source judgment, the Build rows checked for every output, and each
 /// requested deployment's own provider and entry result.

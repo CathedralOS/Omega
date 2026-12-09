@@ -11,7 +11,6 @@ path = "src/resolve_layout.rs"
 test-support = []
 
 [dependencies]
-rayon = "1.11"
 worker-budget = { path = "../../../../../foundation/worker-budget" }
 optimization-core = { path = "../../../../representations/optimization-records" }
 diagnostics = { path = "../../../../../../../foundation/diagnostics" }
