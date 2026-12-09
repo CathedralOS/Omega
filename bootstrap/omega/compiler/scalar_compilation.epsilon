@@ -2713,10 +2713,10 @@ machine OmegaScalarCompiler::check_value(
             (self.prove_bound(source, state_index, before, base, 0,
                 omega_subword_ceiling(omega_unsigned_width(expected)) - amount,
                 self.value_guard.condition, self.value_guard.truth) == 1)) ||
-            ((amount == 1) && ((self.formal_successor_bound(source, state_index, before, base) == 1) ||
-                ((expected == 64) && ((self.guard_implies(OmegaGuardGoal::U64BelowMax(state_index, before, base),
-                    self.value_guard.condition, self.value_guard.truth) == 1) ||
-                    (self.strict_sum_below_max(source, state_index, before, base) == 1))))) {
+            ((amount >= 1) && (self.formal_offset_bound(source, state_index, before, base, amount) == 1)) ||
+            ((amount == 1) && (expected == 64) && ((self.guard_implies(OmegaGuardGoal::U64BelowMax(state_index, before, base),
+                self.value_guard.condition, self.value_guard.truth) == 1) ||
+                (self.strict_sum_below_max(source, state_index, before, base) == 1))) {
             true -> retain(OmegaCheckedValueKind::ExactAddition, self.parser.expressions[expression].payload0)
             _ -> unsupported(row.operator_start)
         }

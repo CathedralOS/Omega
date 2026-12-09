@@ -470,7 +470,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
             OmegaEntryBoundKind::VariableSum{limit, relation} -> variable(index, bound, argument, limit, relation)
             OmegaEntryBoundKind::SliceExtent{term, relation, width} -> proved_order(index, self.prove_slice_term(source, state_index, before,
-                term, argument, relation, width, first_argument, count, target, guard, truth, stable_only))
+                term, argument, bound.offset, relation, width, first_argument, count, target, guard, truth, stable_only))
             OmegaEntryBoundKind::Equation{term} -> proved_order(index,
                 self.prove_equation(state_index, term, argument, first_argument, count, target, stable_only))
             OmegaEntryBoundKind::SumCeiling -> sum(index, bound, argument)

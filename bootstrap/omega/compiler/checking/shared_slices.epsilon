@@ -564,11 +564,11 @@ machine OmegaScalarCompiler::parameter_order(
 // An unsigned value strictly below another value of its own type, including
 // the u64 length of a slice, can increase by one without exceeding that type.
 // The entry promise survives only while both places retain their values.
-machine OmegaScalarCompiler::formal_successor_bound(
-    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
+machine OmegaScalarCompiler::formal_offset_bound(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, amount: i32
 ) -> i32 {
     let index: i32 = self.unsigned_formal(source, state_index, before, expression, 1);
-    transition (index >= 0) && (self.preserve_entry_place(state_index, before, index, 0) == 1) {
+    transition (amount >= 1) && (index >= 0) && (self.preserve_entry_place(state_index, before, index, 0) == 1) {
         true -> next(index, 0)
         _ -> return 0
     }
@@ -581,12 +581,13 @@ machine OmegaScalarCompiler::formal_successor_bound(
     machine bound(index: i32, cursor: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::StrictOrder -> pair(index, cursor, row)
-            OmegaEntryBoundKind::SliceExtent{term, order, width} -> extent(index, cursor, term, order, width)
+            OmegaEntryBoundKind::SliceExtent{term, order, width} -> extent(index, cursor, row, term, order, width)
             _ -> next(index, cursor + 1)
         }
     }
-    machine extent(index: i32, cursor: i32, term: i32, order: OmegaSumRelation, width: i32) {
-        transition (width == 64) && (omega_integer_policy_carrier(self.parameter_types[index]) == 64) {
+    machine extent(index: i32, cursor: i32, row: OmegaEntryBound, term: i32, order: OmegaSumRelation, width: i32) {
+        transition (width == 64) && (omega_integer_policy_carrier(self.parameter_types[index]) == 64) &&
+            (self.preserve_entry_place(state_index, before, row.root, row.offset) == 1) {
             true -> extent_add(index, cursor, self.equation_terms[term], order)
             _ -> next(index, cursor + 1)
         }
@@ -598,10 +599,8 @@ machine OmegaScalarCompiler::formal_successor_bound(
         }
     }
     machine extent_pair(index: i32, cursor: i32, a: i32, b: i32, order: OmegaSumRelation) {
-        transition ((self.term_slot(a) == index) && ((omega_sum_entails(order, OmegaSumRelation::Strict) == 1) ||
-                (self.term_positive_entry(source, state_index, before, b) == 1))) ||
-            ((self.term_slot(b) == index) && ((omega_sum_entails(order, OmegaSumRelation::Strict) == 1) ||
-                (self.term_positive_entry(source, state_index, before, a) == 1))) {
+        transition ((self.term_slot(a) == index) && (self.extent_addend_covers(source, state_index, before, b, order, amount) == 1)) ||
+            ((self.term_slot(b) == index) && (self.extent_addend_covers(source, state_index, before, a, order, amount) == 1)) {
             true -> return 1
             _ -> next(index, cursor + 1)
         }
@@ -609,11 +608,28 @@ machine OmegaScalarCompiler::formal_successor_bound(
     machine pair(index: i32, cursor: i32, row: OmegaEntryBound) {
         // A u32 index can equal u32::MAX while its widened value is
         // below a larger slice's u64 length. Its u32 successor can overflow.
-        transition (row.root == index) && (row.offset == 0) && ((row.right_field >= 0) || (row.right_offset != 8) ||
+        transition (amount == 1) && (row.root == index) && (row.offset == 0) && ((row.right_field >= 0) || (row.right_offset != 8) ||
             (omega_integer_policy_carrier(self.parameter_types[index]) == 64)) &&
             (self.preserve_entry_place(state_index, before, row.right, row.right_offset) == 1) {
             true -> return 1
             _ -> next(index, cursor + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::extent_addend_covers(
+    @mutable self, source: @[u8], state_index: i32, before: i32, term: i32, order: OmegaSumRelation, amount: i32
+) -> i32 {
+    transition amount == 1 {
+        true -> return (omega_sum_entails(order, OmegaSumRelation::Strict) == 1) ||
+            (self.term_positive_entry(source, state_index, before, term) == 1)
+        _ -> constant()
+    }
+    machine constant() {
+        transition self.equation_terms[term] {
+            OmegaEquationTerm::Constant{limit} -> return (amount <= limit) ||
+                ((omega_sum_entails(order, OmegaSumRelation::Strict) == 1) && (limit < 2147483647) && (amount <= limit + 1))
+            _ -> return 0
         }
     }
 }
@@ -759,7 +775,8 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
             (self.checked_field_upper(source, state_index, before, left, right, guard, truth, strict) == 1) ||
             (self.checked_place_order(a, b, guard, truth, need_strict) == 1) ||
             (self.sum_implies_scalar_order(state_index, left, right, strict, guard, truth) == 1) ||
-            (self.derived_scalar_order(source, state_index, before, left, right, guard, truth, strict) == 1);
+            (self.derived_scalar_order(source, state_index, before, left, right, guard, truth, strict) == 1) ||
+            ((rcell >= 0) && (self.slice_term_proves_order(source, state_index, before, rcell, roff, left, need_strict) == 1));
     }
 }
 

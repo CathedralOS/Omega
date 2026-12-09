@@ -8,7 +8,7 @@ data OmegaGuardGoal {
     case SumCeiling(left: i32, right: i32, low: i32, high: i32);
     case SumCeilingAt(left: i32, left_offset: i32, right: i32, right_offset: i32, low: i32, high: i32);
     case TermCeiling(state: i32, term: i32, bindings: OmegaEquationBindings, maximum: i32);
-    case SliceTerm(state: i32, term: i32, slice: i32, bindings: OmegaEquationBindings, width: i32, strength: i32);
+    case SliceTerm(state: i32, term: i32, slice: i32, slice_offset: i32, bindings: OmegaEquationBindings, width: i32, strength: i32);
     case VariableSum(state: i32, a: i32, b: i32, limit: i32, reverse: i32, strength: i32);
     case OrderedCells(left: i32, left_offset: i32, right: i32, right_offset: i32, strength: i32);
     case PlaceOrder(left: i32, left_offset: i32, left_field: i32, right: i32, right_offset: i32, right_field: i32, strictness: i32);
@@ -237,8 +237,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
         OmegaGuardGoal::TermCeiling{state, term, bindings, maximum} ->
             return (self.literal_below_ceiling(other, maximum, 0, strict) == 1) &&
                 (self.match_equation_term(state, term, OmegaEquationValue::Checked(subject), bindings) == 1)
-        OmegaGuardGoal::SliceTerm{state, term, slice, bindings, width, strength} ->
-            return (strict >= strength) && (self.guard_slice_term(state, term, slice, bindings, width, subject, other) == 1)
+        OmegaGuardGoal::SliceTerm{state, term, slice, slice_offset, bindings, width, strength} ->
+            return (strict >= strength) && (self.guard_slice_term(state, term, slice, slice_offset, bindings, width, subject, other) == 1)
         OmegaGuardGoal::VariableSum{state, a, b, limit, reverse, strength} ->
             return (strict >= strength) && (self.guard_variable_sum(state, a, b, limit, reverse, subject, other) == 1)
         OmegaGuardGoal::OrderedCells{left, left_offset, right, right_offset, strength} ->
