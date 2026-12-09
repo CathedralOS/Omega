@@ -180,6 +180,8 @@ fn fixture_controls(
                     MachineAlternativeFamily::ConditionalBranchI64LessThan => isa_x86_64::encode_x86_64_selected_i64_less_than_branch_form(physical, key, 0),
                     MachineAlternativeFamily::ConditionalBranchU64GreaterOrEqual => isa_x86_64::encode_x86_64_selected_u64_greater_or_equal_branch_form(physical, key, 0),
                     MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual => isa_x86_64::encode_x86_64_selected_i64_greater_or_equal_branch_form(physical, key, 0),
+                    MachineAlternativeFamily::ConditionalBranchU64LessOrEqual => isa_x86_64::encode_x86_64_selected_u64_less_or_equal_branch_form(physical, key, 0),
+                    MachineAlternativeFamily::ConditionalBranchU64GreaterThan => isa_x86_64::encode_x86_64_selected_u64_greater_than_branch_form(physical, key, 0),
                     _ => panic!("fixture requires a conditional branch"),
                 };
                 if !matches!(key.family, MachineAlternativeFamily::ConditionalBranchNonZero | MachineAlternativeFamily::ConditionalBranchZero) { key.variant = 0; }
@@ -499,6 +501,18 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
             0x7c,
             0x8c,
         ),
+        (
+            FunctionFragmentConditionalBranchPredicate::U64LessOrEqualV1,
+            MachineAlternativeFamily::ConditionalBranchU64LessOrEqual,
+            0x76,
+            0x86,
+        ),
+        (
+            FunctionFragmentConditionalBranchPredicate::U64GreaterThanV1,
+            MachineAlternativeFamily::ConditionalBranchU64GreaterThan,
+            0x77,
+            0x87,
+        ),
     ] {
         for (padding, expected_width, semantic) in [
             (126, 6, true),
@@ -554,6 +568,20 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
                 }
                 FunctionFragmentConditionalBranchPredicate::I64GreaterOrEqualV1 => {
                     isa_x86_64::encode_x86_64_selected_i64_greater_or_equal_branch_form(
+                        physical,
+                        alternative,
+                        padding + 1,
+                    )
+                }
+                FunctionFragmentConditionalBranchPredicate::U64LessOrEqualV1 => {
+                    isa_x86_64::encode_x86_64_selected_u64_less_or_equal_branch_form(
+                        physical,
+                        alternative,
+                        padding + 1,
+                    )
+                }
+                FunctionFragmentConditionalBranchPredicate::U64GreaterThanV1 => {
+                    isa_x86_64::encode_x86_64_selected_u64_greater_than_branch_form(
                         physical,
                         alternative,
                         padding + 1,

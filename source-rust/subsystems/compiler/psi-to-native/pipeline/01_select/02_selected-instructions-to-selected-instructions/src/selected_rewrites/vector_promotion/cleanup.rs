@@ -107,6 +107,8 @@ pub(super) fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstr
         | SelectedTerminator::ConditionalBranchI64LessThan { instruction, .. }
         | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { instruction, .. }
         | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { instruction, .. }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual { instruction, .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan { instruction, .. }
         | SelectedTerminator::Return { instruction, .. }
         | SelectedTerminator::TailCall { instruction, .. } => &mut instruction.provenance,
     }
@@ -150,6 +152,8 @@ pub(super) fn fold_boolean_branches(
                 | SelectedTerminator::ConditionalBranchI64LessThan { .. }
                 | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
                 | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
         );
         let mut remove_indices = Vec::new();
         for idx in (0..block.instructions.len()).rev() {
@@ -225,6 +229,14 @@ pub(super) fn fold_boolean_branches(
             }
             | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
                 when_less: when_zero,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                when_greater: when_zero,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan {
+                when_less_or_equal: when_zero,
                 ..
             } => Some(when_zero.block),
             SelectedTerminator::Jump { .. }
@@ -348,6 +360,8 @@ pub(super) fn fold_boolean_branches(
                     | SelectedTerminator::ConditionalBranchI64LessThan { .. }
                     | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
                     | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
                     | SelectedTerminator::Jump { .. }
                     | SelectedTerminator::EliminateEmpty { .. }
                     | SelectedTerminator::InvokeNoNormal { .. }

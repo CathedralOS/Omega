@@ -50,6 +50,8 @@ pub(crate) fn encode(
         Kind::ConditionalBranchI64LessThan => Family::ConditionalBranchI64LessThan,
         Kind::ConditionalBranchU64GreaterOrEqual => Family::ConditionalBranchU64GreaterOrEqual,
         Kind::ConditionalBranchI64GreaterOrEqual => Family::ConditionalBranchI64GreaterOrEqual,
+        Kind::ConditionalBranchU64LessOrEqual => Family::ConditionalBranchU64LessOrEqual,
+        Kind::ConditionalBranchU64GreaterThan => Family::ConditionalBranchU64GreaterThan,
         _ => return Err(Error::ArtifactMismatch),
     };
     if key.family != family {
@@ -94,6 +96,16 @@ pub(crate) fn encode(
                     }
                     Kind::ConditionalBranchI64GreaterOrEqual => {
                         isa_x86_64::encode_x86_64_selected_i64_greater_or_equal_branch_form(
+                            physical, key, 0,
+                        )
+                    }
+                    Kind::ConditionalBranchU64LessOrEqual => {
+                        isa_x86_64::encode_x86_64_selected_u64_less_or_equal_branch_form(
+                            physical, key, 0,
+                        )
+                    }
+                    Kind::ConditionalBranchU64GreaterThan => {
+                        isa_x86_64::encode_x86_64_selected_u64_greater_than_branch_form(
                             physical, key, 0,
                         )
                     }

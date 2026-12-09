@@ -104,6 +104,16 @@ pub(crate) fn validate(
                             physical, key, 0, &row.bytes,
                         )
                     }
+                    Kind::ConditionalBranchU64LessOrEqual => {
+                        isa_x86_64::validate_x86_64_selected_u64_less_or_equal_branch_form(
+                            physical, key, 0, &row.bytes,
+                        )
+                    }
+                    Kind::ConditionalBranchU64GreaterThan => {
+                        isa_x86_64::validate_x86_64_selected_u64_greater_than_branch_form(
+                            physical, key, 0, &row.bytes,
+                        )
+                    }
                     _ => return Err(Error::ArtifactMismatch),
                 }
                 .map_err(Error::X86_64)?;
@@ -172,6 +182,12 @@ pub(crate) fn validate(
                                 }
                                 Kind::ConditionalBranchI64GreaterOrEqual => {
                                     Family::ConditionalBranchI64GreaterOrEqual
+                                }
+                                Kind::ConditionalBranchU64LessOrEqual => {
+                                    Family::ConditionalBranchU64LessOrEqual
+                                }
+                                Kind::ConditionalBranchU64GreaterThan => {
+                                    Family::ConditionalBranchU64GreaterThan
                                 }
                                 _ => return Err(Error::ArtifactMismatch),
                             };

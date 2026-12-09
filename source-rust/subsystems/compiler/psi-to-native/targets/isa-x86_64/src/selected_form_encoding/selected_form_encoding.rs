@@ -30,6 +30,8 @@ pub use branch_forms::{
     encode_x86_64_selected_short_nonzero_branch_form,
     encode_x86_64_selected_short_zero_branch_form,
     encode_x86_64_selected_u64_greater_or_equal_branch_form,
+    encode_x86_64_selected_u64_greater_than_branch_form,
+    encode_x86_64_selected_u64_less_or_equal_branch_form,
     encode_x86_64_selected_u64_less_than_branch_form, encode_x86_64_selected_zero_branch_form,
     validate_x86_64_selected_i64_greater_or_equal_branch_form,
     validate_x86_64_selected_i64_less_than_branch_form,
@@ -37,6 +39,8 @@ pub use branch_forms::{
     validate_x86_64_selected_short_nonzero_branch_form,
     validate_x86_64_selected_short_zero_branch_form,
     validate_x86_64_selected_u64_greater_or_equal_branch_form,
+    validate_x86_64_selected_u64_greater_than_branch_form,
+    validate_x86_64_selected_u64_less_or_equal_branch_form,
     validate_x86_64_selected_u64_less_than_branch_form, validate_x86_64_selected_zero_branch_form,
 };
 pub use emit::X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET;

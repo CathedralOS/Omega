@@ -24,6 +24,16 @@ pub(super) fn successors(
             when_less,
             ..
         ) => [Some(when_not_less), Some(when_less)],
+        SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            when_less_or_equal,
+            when_greater,
+            ..
+        } => [Some(when_less_or_equal), Some(when_greater)],
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            when_greater,
+            when_less_or_equal,
+            ..
+        } => [Some(when_greater), Some(when_less_or_equal)],
         SelectedTerminator::Jump { successor, .. } => [Some(successor), None],
         selected_instructions::terminator_no_successor_pattern!(..) => [None, None],
     };

@@ -60,6 +60,8 @@ pub(crate) fn prepare(
                 | SelectedTerminator::ConditionalBranchZero { .. }
                 | selected_instructions::conditional_branch_less_pair_pattern!(..)
                 | selected_instructions::conditional_branch_greater_or_equal_pair_pattern!(..)
+                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
         );
         for (position, successor) in terminator_successors_mut(&mut source.terminator)
             .into_iter()
@@ -750,6 +752,20 @@ fn maybe_invert_branch_for_fallthrough(
         } if instruction.kind == SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual => {
             Some((taken, fallthrough))
         }
+        SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            instruction,
+            when_less_or_equal: taken,
+            when_greater: fallthrough,
+        } if instruction.kind == SelectedInstructionKind::ConditionalBranchU64LessOrEqual => {
+            Some((taken, fallthrough))
+        }
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            instruction,
+            when_greater: taken,
+            when_less_or_equal: fallthrough,
+        } if instruction.kind == SelectedInstructionKind::ConditionalBranchU64GreaterThan => {
+            Some((taken, fallthrough))
+        }
         _ => None,
     };
     let Some((taken, fallthrough)) = pair else {
@@ -865,6 +881,30 @@ fn maybe_invert_branch_for_fallthrough(
                 instruction,
                 when_less,
                 when_not_less,
+            }
+        }
+        SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            mut instruction,
+            when_less_or_equal,
+            when_greater,
+        } => {
+            instruction.kind = SelectedInstructionKind::ConditionalBranchU64GreaterThan;
+            SelectedTerminator::ConditionalBranchU64GreaterThan {
+                instruction,
+                when_greater,
+                when_less_or_equal,
+            }
+        }
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            mut instruction,
+            when_greater,
+            when_less_or_equal,
+        } => {
+            instruction.kind = SelectedInstructionKind::ConditionalBranchU64LessOrEqual;
+            SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                instruction,
+                when_less_or_equal,
+                when_greater,
             }
         }
         _ => unreachable!(),

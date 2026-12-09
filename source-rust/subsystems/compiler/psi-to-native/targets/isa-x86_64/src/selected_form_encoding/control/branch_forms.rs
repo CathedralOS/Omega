@@ -49,6 +49,18 @@ const I64_GE: BranchSpec = BranchSpec {
     cc: 0xd,
     variants: 2,
 };
+const U64_LE: BranchSpec = BranchSpec {
+    family: Family::ConditionalBranchU64LessOrEqual,
+    kind: Kind::ConditionalBranchU64LessOrEqual,
+    cc: 0x6,
+    variants: 2,
+};
+const U64_GT: BranchSpec = BranchSpec {
+    family: Family::ConditionalBranchU64GreaterThan,
+    kind: Kind::ConditionalBranchU64GreaterThan,
+    cc: 0x7,
+    variants: 2,
+};
 
 #[derive(Clone, Copy)]
 enum Width {
@@ -254,4 +266,38 @@ pub fn validate_x86_64_selected_i64_greater_or_equal_branch_form(
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     validate(p, a, I64_GE, Width::Variant, disp, bytes)
+}
+
+pub fn encode_x86_64_selected_u64_less_or_equal_branch_form(
+    p: &ValidatedPhysicalRegisterModel,
+    a: MachineAlternativeKey,
+    disp: i64,
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    encode(p, a, U64_LE, Width::Variant, disp)
+}
+
+pub fn validate_x86_64_selected_u64_less_or_equal_branch_form(
+    p: &ValidatedPhysicalRegisterModel,
+    a: MachineAlternativeKey,
+    disp: i64,
+    bytes: &[u8],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    validate(p, a, U64_LE, Width::Variant, disp, bytes)
+}
+
+pub fn encode_x86_64_selected_u64_greater_than_branch_form(
+    p: &ValidatedPhysicalRegisterModel,
+    a: MachineAlternativeKey,
+    disp: i64,
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    encode(p, a, U64_GT, Width::Variant, disp)
+}
+
+pub fn validate_x86_64_selected_u64_greater_than_branch_form(
+    p: &ValidatedPhysicalRegisterModel,
+    a: MachineAlternativeKey,
+    disp: i64,
+    bytes: &[u8],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    validate(p, a, U64_GT, Width::Variant, disp, bytes)
 }

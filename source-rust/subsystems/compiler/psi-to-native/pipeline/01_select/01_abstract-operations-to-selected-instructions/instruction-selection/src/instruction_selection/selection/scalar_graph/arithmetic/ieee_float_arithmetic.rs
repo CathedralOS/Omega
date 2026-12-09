@@ -1573,7 +1573,9 @@ pub(crate) fn fusable_branch_compare(
     match (target.architecture, cmp) {
         (
             target::Architecture::X86_64,
-            semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual
+            semantic_vocabulary::IeeeFloatComparisonOperation::Less
+            | semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual
+            | semantic_vocabulary::IeeeFloatComparisonOperation::Greater
             | semantic_vocabulary::IeeeFloatComparisonOperation::GreaterOrEqual,
         ) => Some((realization.format, cmp)),
         (
@@ -1581,7 +1583,9 @@ pub(crate) fn fusable_branch_compare(
             semantic_vocabulary::IeeeFloatComparisonOperation::Equal
             | semantic_vocabulary::IeeeFloatComparisonOperation::NotEqual
             | semantic_vocabulary::IeeeFloatComparisonOperation::Less
-            | semantic_vocabulary::IeeeFloatComparisonOperation::Greater,
+            | semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual
+            | semantic_vocabulary::IeeeFloatComparisonOperation::Greater
+            | semantic_vocabulary::IeeeFloatComparisonOperation::GreaterOrEqual,
         ) => Some((realization.format, cmp)),
         _ => None,
     }
@@ -1620,10 +1624,16 @@ pub(crate) fn emit_branch_compare(
     let lhs = ensure_vec_operand(values[0], operand, reg_keys, state)?;
     let rhs = ensure_vec_operand(values[1], operand, reg_keys, state)?;
     let swap_operands = match state.environment.target().architecture {
-        target::Architecture::X86_64 => {
-            cmp == semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual
-        }
-        _ => cmp == semantic_vocabulary::IeeeFloatComparisonOperation::Greater,
+        target::Architecture::X86_64 => matches!(
+            cmp,
+            semantic_vocabulary::IeeeFloatComparisonOperation::Less
+                | semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual
+        ),
+        _ => matches!(
+            cmp,
+            semantic_vocabulary::IeeeFloatComparisonOperation::Greater
+                | semantic_vocabulary::IeeeFloatComparisonOperation::GreaterOrEqual
+        ),
     };
     let operands = if swap_operands {
         [rhs, lhs]

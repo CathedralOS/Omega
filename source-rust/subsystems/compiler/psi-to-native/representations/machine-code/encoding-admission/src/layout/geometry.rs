@@ -410,6 +410,8 @@ fn widening_candidate(instruction: &EncodedLayoutRow, row: &SelectedFormEncoding
             | EncodedLayoutOperation::ConditionalBranchI64LessThan
             | EncodedLayoutOperation::ConditionalBranchU64GreaterOrEqual
             | EncodedLayoutOperation::ConditionalBranchI64GreaterOrEqual
+            | EncodedLayoutOperation::ConditionalBranchU64LessOrEqual
+            | EncodedLayoutOperation::ConditionalBranchU64GreaterThan
     ) && matches!(
         row.machine_disposition,
         SelectedFormMachineDisposition::RetainedV1
@@ -599,6 +601,26 @@ pub fn conditional_branch_descriptor(
             when_taken: when_not_less,
             when_fallthrough: when_less,
         }),
+        EncodedLayoutTerminator::ConditionalBranchU64LessOrEqual {
+            instruction,
+            when_less_or_equal,
+            when_greater,
+        } => Some(ConditionalBranchDescriptor {
+            predicate: ResolvedConditionalBranchPredicate::U64LessOrEqualV1,
+            terminator: instruction,
+            when_taken: when_less_or_equal,
+            when_fallthrough: when_greater,
+        }),
+        EncodedLayoutTerminator::ConditionalBranchU64GreaterThan {
+            instruction,
+            when_greater,
+            when_less_or_equal,
+        } => Some(ConditionalBranchDescriptor {
+            predicate: ResolvedConditionalBranchPredicate::U64GreaterThanV1,
+            terminator: instruction,
+            when_taken: when_greater,
+            when_fallthrough: when_less_or_equal,
+        }),
         EncodedLayoutTerminator::Jump { .. }
         | EncodedLayoutTerminator::Stop { .. }
         | EncodedLayoutTerminator::Return { .. } => None,
@@ -632,6 +654,12 @@ pub const fn conditional_branch_family(
         }
         ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => {
             MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual
+        }
+        ResolvedConditionalBranchPredicate::U64LessOrEqualV1 => {
+            MachineAlternativeFamily::ConditionalBranchU64LessOrEqual
+        }
+        ResolvedConditionalBranchPredicate::U64GreaterThanV1 => {
+            MachineAlternativeFamily::ConditionalBranchU64GreaterThan
         }
     }
 }

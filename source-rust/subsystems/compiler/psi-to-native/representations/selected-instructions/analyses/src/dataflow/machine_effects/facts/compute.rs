@@ -598,6 +598,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual => {
             MachineSemanticKind::ConditionalBranchI64GreaterOrEqual
         }
+        SelectedInstructionKind::ConditionalBranchU64LessOrEqual => {
+            MachineSemanticKind::ConditionalBranchU64LessOrEqual
+        }
+        SelectedInstructionKind::ConditionalBranchU64GreaterThan => {
+            MachineSemanticKind::ConditionalBranchU64GreaterThan
+        }
         SelectedInstructionKind::Jump => MachineSemanticKind::Jump,
         SelectedInstructionKind::ReturnScalar => MachineSemanticKind::ReturnScalar,
         SelectedInstructionKind::Crash => MachineSemanticKind::Crash,

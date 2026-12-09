@@ -309,6 +309,24 @@ fn control_provenance(
             when_taken: Box::new(successor_provenance(when_not_less)),
             when_fallthrough: Box::new(successor_provenance(when_less)),
         },
+        SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            instruction: branch,
+            when_less_or_equal,
+            when_greater,
+        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+            predicate: FunctionFragmentConditionalBranchPredicate::U64LessOrEqualV1,
+            when_taken: Box::new(successor_provenance(when_less_or_equal)),
+            when_fallthrough: Box::new(successor_provenance(when_greater)),
+        },
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            instruction: branch,
+            when_greater,
+            when_less_or_equal,
+        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+            predicate: FunctionFragmentConditionalBranchPredicate::U64GreaterThanV1,
+            when_taken: Box::new(successor_provenance(when_greater)),
+            when_fallthrough: Box::new(successor_provenance(when_less_or_equal)),
+        },
         SelectedTerminator::HostedExitProcess {
             instruction: exited,
             completion_edge,
@@ -583,6 +601,24 @@ fn check_control_provenance(
             instruction,
             Predicate::I64GreaterOrEqualV1,
             (when_not_less, when_less),
+        ),
+        SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            instruction,
+            when_less_or_equal,
+            when_greater,
+        } => (
+            instruction,
+            Predicate::U64LessOrEqualV1,
+            (when_less_or_equal, when_greater),
+        ),
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            instruction,
+            when_greater,
+            when_less_or_equal,
+        } => (
+            instruction,
+            Predicate::U64GreaterThanV1,
+            (when_greater, when_less_or_equal),
         ),
         SelectedTerminator::HostedExitProcess {
             instruction: terminal,

@@ -786,6 +786,30 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
             &[0x5400_0043, 0x1403_ffff][..],
         ),
         (
+            Fam::ConditionalBranchU64LessOrEqual,
+            -8,
+            Aarch64ConditionalBranchForm::CanonicalWordV1,
+            &[0x54ff_ffc9][..],
+        ),
+        (
+            Fam::ConditionalBranchU64GreaterThan,
+            12,
+            Aarch64ConditionalBranchForm::CanonicalWordV1,
+            &[0x5400_0068][..],
+        ),
+        (
+            Fam::ConditionalBranchU64LessOrEqual,
+            1 << 20,
+            Aarch64ConditionalBranchForm::WidenedPairV1,
+            &[0x5400_0048, 0x1403_ffff][..],
+        ),
+        (
+            Fam::ConditionalBranchU64GreaterThan,
+            1 << 20,
+            Aarch64ConditionalBranchForm::WidenedPairV1,
+            &[0x5400_0049, 0x1403_ffff][..],
+        ),
+        (
             Fam::ConditionalBranchNonZero,
             1 << 20,
             Aarch64ConditionalBranchForm::WidenedPairV1,

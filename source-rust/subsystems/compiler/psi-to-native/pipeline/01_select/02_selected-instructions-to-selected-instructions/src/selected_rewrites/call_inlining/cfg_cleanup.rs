@@ -392,6 +392,14 @@ fn conditional_fallthrough(terminator: &SelectedTerminator) -> Option<SelectedBl
         | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
             when_less: when_zero,
             ..
+        }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            when_greater: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan {
+            when_less_or_equal: when_zero,
+            ..
         } => Some(when_zero.block),
         SelectedTerminator::Jump { .. }
         | SelectedTerminator::EliminateEmpty { .. }
@@ -526,6 +534,8 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
                     | SelectedTerminator::ConditionalBranchI64LessThan { .. }
                     | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
                     | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
             );
             let succs = terminator_successors_mut(&mut block.terminator);
             let total_succs = succs.len();
@@ -758,6 +768,8 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
                             | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
                             | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
                     );
                     let b2_term_is_semantic = (b2_term_is_jump_or_branch
                         || matches!(
@@ -855,6 +867,12 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                         | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
                             instruction,
                             ..
+                        }
+                        | SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                            instruction, ..
+                        }
+                        | SelectedTerminator::ConditionalBranchU64GreaterThan {
+                            instruction, ..
                         } => &mut instruction.provenance,
                         SelectedTerminator::EliminateEmpty { .. }
                         | SelectedTerminator::InvokeNoNormal { .. }

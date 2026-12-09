@@ -809,6 +809,8 @@ fn check_inline_eligibility(
             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
             | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
             | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
             | SelectedTerminator::OperationTrap { .. } => {}
             SelectedTerminator::Crash { .. }
             | SelectedTerminator::PrivilegeExit { .. }
@@ -1575,6 +1577,8 @@ fn apply_inline(
             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
             | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
             | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
             | SelectedTerminator::EliminateEmpty { .. }
             | SelectedTerminator::InvokeNoNormal { .. }
             | SelectedTerminator::OperationInvokeNoNormal { .. }

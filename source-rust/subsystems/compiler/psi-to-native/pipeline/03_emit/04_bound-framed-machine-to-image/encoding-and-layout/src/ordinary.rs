@@ -137,6 +137,19 @@ pub(crate) fn derive_order(
                 count_edge(when_less);
                 count_edge(when_not_less);
             }
+            EncodedLayoutTerminator::ConditionalBranchU64LessOrEqual {
+                when_less_or_equal,
+                when_greater,
+                ..
+            }
+            | EncodedLayoutTerminator::ConditionalBranchU64GreaterThan {
+                when_greater,
+                when_less_or_equal,
+                ..
+            } => {
+                count_edge(when_less_or_equal);
+                count_edge(when_greater);
+            }
         }
     }
     let mut chain_head: Vec<usize> = (0..count).collect();

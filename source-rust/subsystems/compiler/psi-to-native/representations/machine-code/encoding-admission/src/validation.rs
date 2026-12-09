@@ -368,6 +368,8 @@ pub fn validate_row(
         | SelectedInstructionKind::ConditionalBranchI64LessThan
         | SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
         | SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
+        | SelectedInstructionKind::ConditionalBranchU64LessOrEqual
+        | SelectedInstructionKind::ConditionalBranchU64GreaterThan
         | SelectedInstructionKind::Jump => {
             let SelectedFormEncodingState::DeferredControl {
                 reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,

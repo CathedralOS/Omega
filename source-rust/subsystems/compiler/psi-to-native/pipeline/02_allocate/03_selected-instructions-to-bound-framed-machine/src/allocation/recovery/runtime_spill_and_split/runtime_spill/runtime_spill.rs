@@ -332,6 +332,16 @@ pub(crate) fn control(
             when_less,
             ..
         ) => (instruction, [Some(when_not_less), Some(when_less)]),
+        SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            instruction,
+            when_less_or_equal,
+            when_greater,
+        } => (instruction, [Some(when_less_or_equal), Some(when_greater)]),
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            instruction,
+            when_greater,
+            when_less_or_equal,
+        } => (instruction, [Some(when_greater), Some(when_less_or_equal)]),
     }
 }
 
@@ -380,5 +390,15 @@ pub(crate) fn control_successors_mut(
             when_less,
             ..
         ) => [Some(when_not_less), Some(when_less)],
+        SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            when_less_or_equal,
+            when_greater,
+            ..
+        } => [Some(when_less_or_equal), Some(when_greater)],
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            when_greater,
+            when_less_or_equal,
+            ..
+        } => [Some(when_greater), Some(when_less_or_equal)],
     }
 }

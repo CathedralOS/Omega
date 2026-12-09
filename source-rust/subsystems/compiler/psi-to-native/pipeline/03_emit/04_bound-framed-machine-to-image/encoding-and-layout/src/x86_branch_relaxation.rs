@@ -151,6 +151,12 @@ fn inspect_production_branch(
         ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => {
             MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual
         }
+        ResolvedConditionalBranchPredicate::U64LessOrEqualV1 => {
+            MachineAlternativeFamily::ConditionalBranchU64LessOrEqual
+        }
+        ResolvedConditionalBranchPredicate::U64GreaterThanV1 => {
+            MachineAlternativeFamily::ConditionalBranchU64GreaterThan
+        }
         ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
         | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
             return Err(OptimizedX86BranchRelaxationError::X86_64(

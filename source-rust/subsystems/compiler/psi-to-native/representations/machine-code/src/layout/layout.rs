@@ -108,6 +108,8 @@ pub enum ResolvedConditionalBranchPredicate {
     I64LessThanV1,
     U64GreaterOrEqualV1,
     I64GreaterOrEqualV1,
+    U64LessOrEqualV1,
+    U64GreaterThanV1,
 }
 
 impl ResolvedConditionalBranchPredicate {
@@ -121,6 +123,8 @@ impl ResolvedConditionalBranchPredicate {
             Self::I64GreaterOrEqualV1 => 5,
             Self::BranchIfNonZeroI64V1 => 6,
             Self::BranchIfZeroI64V1 => 7,
+            Self::U64LessOrEqualV1 => 8,
+            Self::U64GreaterThanV1 => 9,
         }
     }
 }

@@ -421,6 +421,16 @@ fn terminator_successors_mut(terminator: &mut SelectedTerminator) -> Vec<&mut Se
             when_less,
             ..
         ) => vec![when_not_less, when_less],
+        SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            when_less_or_equal,
+            when_greater,
+            ..
+        } => vec![when_less_or_equal, when_greater],
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            when_greater,
+            when_less_or_equal,
+            ..
+        } => vec![when_greater, when_less_or_equal],
         selected_instructions::terminator_no_successor_pattern!(..) => Vec::new(),
     }
 }

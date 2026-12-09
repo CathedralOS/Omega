@@ -652,6 +652,8 @@ fn declaration(
                 | MachineSemanticKind::ConditionalBranchI64LessThan
                 | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
                 | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual
+                | MachineSemanticKind::ConditionalBranchU64LessOrEqual
+                | MachineSemanticKind::ConditionalBranchU64GreaterThan
                 | MachineSemanticKind::ReturnScalar
                 | MachineSemanticKind::Jump
                 | MachineSemanticKind::ReturnUnit
@@ -1056,7 +1058,9 @@ fn encoded_effects(
         | S::ConditionalBranchU64LessThan
         | S::ConditionalBranchI64LessThan
         | S::ConditionalBranchU64GreaterOrEqual
-        | S::ConditionalBranchI64GreaterOrEqual => {
+        | S::ConditionalBranchI64GreaterOrEqual
+        | S::ConditionalBranchU64LessOrEqual
+        | S::ConditionalBranchU64GreaterThan => {
             let mut effects = plain(vec![], vec![]);
             effects.implicit_unit_uses = units("pc")?;
             if semantic != S::Jump {
@@ -2217,7 +2221,9 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         | MachineSemanticKind::ConditionalBranchU64LessThan
         | MachineSemanticKind::ConditionalBranchI64LessThan
         | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
-        | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual => {
+        | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual
+        | MachineSemanticKind::ConditionalBranchU64LessOrEqual
+        | MachineSemanticKind::ConditionalBranchU64GreaterThan => {
             MachineSizeKnowledge::EncoderResolved {
                 minimum_bytes: 4,
                 maximum_bytes: Some(8),

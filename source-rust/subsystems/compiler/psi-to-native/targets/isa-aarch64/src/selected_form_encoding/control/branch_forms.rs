@@ -45,6 +45,12 @@ fn arm(
         Fam::ConditionalBranchI64GreaterOrEqual => {
             Ok((enc::GE, enc::LT, Kind::ConditionalBranchI64GreaterOrEqual))
         }
+        Fam::ConditionalBranchU64LessOrEqual => {
+            Ok((enc::LS, enc::HI, Kind::ConditionalBranchU64LessOrEqual))
+        }
+        Fam::ConditionalBranchU64GreaterThan => {
+            Ok((enc::HI, enc::LS, Kind::ConditionalBranchU64GreaterThan))
+        }
         _ => Err(Error::AlternativeMismatch),
     }
 }

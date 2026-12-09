@@ -1677,6 +1677,109 @@ fn conditional_branch_zero_encodes_je_near_and_short_forms() {
 }
 
 #[test]
+fn conditional_branch_u64_less_or_equal_and_greater_than_encode_jbe_and_ja() {
+    let p = phys();
+
+    let le_near_key = Key {
+        family: Family::ConditionalBranchU64LessOrEqual,
+        variant: 0,
+    };
+    let le_short_key = Key {
+        family: Family::ConditionalBranchU64LessOrEqual,
+        variant: 1,
+    };
+    let le_near =
+        encode_x86_64_selected_u64_less_or_equal_branch_form(p, le_near_key, 0x1234).unwrap();
+    assert_eq!(le_near.bytes(), &[0x0f, 0x86, 0x34, 0x12, 0x00, 0x00]);
+    assert_eq!(
+        validate_x86_64_selected_u64_less_or_equal_branch_form(
+            p,
+            le_near_key,
+            0x1234,
+            le_near.bytes(),
+        )
+        .unwrap(),
+        le_near
+    );
+    let le_short =
+        encode_x86_64_selected_u64_less_or_equal_branch_form(p, le_short_key, 16).unwrap();
+    assert_eq!(le_short.bytes(), &[0x76, 0x10]);
+    assert_eq!(
+        validate_x86_64_selected_u64_less_or_equal_branch_form(
+            p,
+            le_short_key,
+            16,
+            le_short.bytes(),
+        )
+        .unwrap(),
+        le_short
+    );
+    // Negative: `ja` opcode must not validate as `ConditionalBranchU64LessOrEqual`.
+    assert!(
+        validate_x86_64_selected_u64_less_or_equal_branch_form(
+            p,
+            le_near_key,
+            0x1234,
+            &[0x0f, 0x87, 0x34, 0x12, 0, 0],
+        )
+        .is_err()
+    );
+    assert!(
+        validate_x86_64_selected_u64_less_or_equal_branch_form(p, le_short_key, 16, &[0x77, 0x10])
+            .is_err()
+    );
+
+    let gt_near_key = Key {
+        family: Family::ConditionalBranchU64GreaterThan,
+        variant: 0,
+    };
+    let gt_short_key = Key {
+        family: Family::ConditionalBranchU64GreaterThan,
+        variant: 1,
+    };
+    let gt_near =
+        encode_x86_64_selected_u64_greater_than_branch_form(p, gt_near_key, 0x1234).unwrap();
+    assert_eq!(gt_near.bytes(), &[0x0f, 0x87, 0x34, 0x12, 0x00, 0x00]);
+    assert_eq!(
+        validate_x86_64_selected_u64_greater_than_branch_form(
+            p,
+            gt_near_key,
+            0x1234,
+            gt_near.bytes(),
+        )
+        .unwrap(),
+        gt_near
+    );
+    let gt_short =
+        encode_x86_64_selected_u64_greater_than_branch_form(p, gt_short_key, -16).unwrap();
+    assert_eq!(gt_short.bytes(), &[0x77, 0xf0]);
+    assert_eq!(
+        validate_x86_64_selected_u64_greater_than_branch_form(
+            p,
+            gt_short_key,
+            -16,
+            gt_short.bytes(),
+        )
+        .unwrap(),
+        gt_short
+    );
+    // Negative: `jbe` opcode must not validate as `ConditionalBranchU64GreaterThan`.
+    assert!(
+        validate_x86_64_selected_u64_greater_than_branch_form(
+            p,
+            gt_near_key,
+            0x1234,
+            &[0x0f, 0x86, 0x34, 0x12, 0, 0],
+        )
+        .is_err()
+    );
+    assert!(
+        validate_x86_64_selected_u64_greater_than_branch_form(p, gt_short_key, -16, &[0x76, 0xf0])
+            .is_err()
+    );
+}
+
+#[test]
 fn add_shifted_left_i64_encodes_scaled_lea_and_rejects_out_of_range() {
     let p = phys();
     let k = Key {

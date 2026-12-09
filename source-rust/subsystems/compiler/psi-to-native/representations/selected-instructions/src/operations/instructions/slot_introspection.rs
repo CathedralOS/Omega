@@ -545,6 +545,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::ConditionalBranchI64LessThan
         | SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
         | SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
+        | SelectedInstructionKind::ConditionalBranchU64LessOrEqual
+        | SelectedInstructionKind::ConditionalBranchU64GreaterThan
         | SelectedInstructionKind::Jump
         | SelectedInstructionKind::ReturnScalar
         | SelectedInstructionKind::ReturnAggregate { .. }
