@@ -10,14 +10,13 @@ path = "program.rs"
 [dependencies]
 bounded-process = { path = "../../../../../../foundation/bounded-process" }
 platform-custody = { path = "../../../../../../foundation/filesystem" }
-serde = { version = "1", features = ["derive"] }
+wire = { path = "../../../../../../foundation/wire" }
 blake3 = "1.8.7"
 
 # Only the Linux namespace supervisor writes its request and status files;
 # Windows confines launches in a Job Object with a private scratch directory.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
-serde_json = "1"
 
 [[test]]
 name = "confined"

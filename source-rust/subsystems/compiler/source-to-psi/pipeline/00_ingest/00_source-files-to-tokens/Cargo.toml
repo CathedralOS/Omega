@@ -13,7 +13,6 @@ path = "src/lexer.rs"
 [dependencies]
 source-files = { path = "../../../representations/source-files" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
-memchr = "2"
 source-text = { path = "../../../../../../foundation/source-text" }
 tokens = { path = "../../../representations/tokens" }
 

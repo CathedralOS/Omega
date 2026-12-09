@@ -101,7 +101,7 @@ impl<'source> ByteScanner<'source> {
                 // Leave the line feed for the next whitespace token.
                 self.offset += 1;
                 let rest = &self.bytes()[self.offset..];
-                self.offset += memchr::memchr(b'\n', rest).unwrap_or(rest.len());
+                self.offset += find_byte(b'\n', rest).unwrap_or(rest.len());
                 TokenKind::Comment(CommentKind::Line)
             }
             b'/' if self.peek() == Some(b'*') => {
@@ -142,7 +142,7 @@ impl<'source> ByteScanner<'source> {
 
     fn scan_block_comment(&mut self, start: usize) -> Result<(), LexError> {
         let mut depth = 1usize;
-        while let Some(distance) = memchr::memchr2(b'/', b'*', &self.bytes()[self.offset..]) {
+        while let Some(distance) = find_byte2(b'/', b'*', &self.bytes()[self.offset..]) {
             self.offset += distance;
             let delimiter = self.bytes()[self.offset];
             self.offset += 1;
@@ -175,6 +175,57 @@ impl<'source> ByteScanner<'source> {
         }
         (self.bytes().get(end) == Some(&b'"')).then_some(end + 1)
     }
+}
+
+// One bit per byte lets LLVM lower 16-byte delimiter scans directly to packed
+// SIMD comparisons (`vpcmpeqb` + `vpmovmskb` / NEON) without `unsafe`.
+pub(crate) fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
+    let (blocks, tail) = bytes.as_chunks::<16>();
+    for (index, block) in blocks.iter().enumerate() {
+        let mut mask = 0u16;
+        for (lane, &byte) in block.iter().enumerate() {
+            mask |= u16::from(byte == needle) << lane;
+        }
+        if mask != 0 {
+            return Some(index * 16 + mask.trailing_zeros() as usize);
+        }
+    }
+    let base = bytes.len() - tail.len();
+    tail.iter().position(|&b| b == needle).map(|i| base + i)
+}
+
+pub(crate) fn find_byte2(a: u8, b: u8, bytes: &[u8]) -> Option<usize> {
+    let (blocks, tail) = bytes.as_chunks::<16>();
+    for (index, block) in blocks.iter().enumerate() {
+        let mut mask = 0u16;
+        for (lane, &byte) in block.iter().enumerate() {
+            mask |= u16::from((byte == a) | (byte == b)) << lane;
+        }
+        if mask != 0 {
+            return Some(index * 16 + mask.trailing_zeros() as usize);
+        }
+    }
+    let base = bytes.len() - tail.len();
+    tail.iter()
+        .position(|&byte| (byte == a) | (byte == b))
+        .map(|i| base + i)
+}
+
+pub(crate) fn find_byte4(a: u8, b: u8, c: u8, d: u8, bytes: &[u8]) -> Option<usize> {
+    let (blocks, tail) = bytes.as_chunks::<16>();
+    for (index, block) in blocks.iter().enumerate() {
+        let mut mask = 0u16;
+        for (lane, &byte) in block.iter().enumerate() {
+            mask |= u16::from((byte == a) | (byte == b) | (byte == c) | (byte == d)) << lane;
+        }
+        if mask != 0 {
+            return Some(index * 16 + mask.trailing_zeros() as usize);
+        }
+    }
+    let base = bytes.len() - tail.len();
+    tail.iter()
+        .position(|&byte| (byte == a) | (byte == b) | (byte == c) | (byte == d))
+        .map(|i| base + i)
 }
 
 // One bit per byte lets LLVM check a full block with packed comparisons.

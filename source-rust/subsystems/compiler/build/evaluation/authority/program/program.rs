@@ -1,7 +1,6 @@
 //! Bind the reviewed program image before a Build runs. A launch receives
 //! only copied inputs and returns observations for its requested output paths.
 use bounded_process::PrivateFilesystemFiles;
-use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
     io::{self, Read},
@@ -10,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+mod ipc_codec;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]
@@ -21,7 +21,7 @@ const WORKER: &str = "--omega-private-program-worker";
 #[derive(Clone, Debug)]
 pub struct ReviewedProgram(Arc<[u8]>);
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum RunStatus {
     Exited(u32),
     StartFailed,

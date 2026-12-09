@@ -27,8 +27,5 @@ build-model = { path = "../../../model" }
 target = { path = "../../../../psi-to-native/targets/target" }
 wire = { path = "../../../../../../foundation/wire" }
 
-[target.'cfg(unix)'.dependencies]
-nix = { version = "0.27", features = ["user"] }
-
 [target.'cfg(windows)'.dependencies]
 cap-primitives = "4.0.3"

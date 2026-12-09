@@ -260,7 +260,6 @@ dependencies = [
  "cap-std",
  "diagnostics",
  "language-core",
- "nix",
  "platform-custody",
  "record-storage",
  "semantic-vocabulary",
@@ -299,8 +298,7 @@ dependencies = [
  "bounded-process",
  "libc",
  "platform-custody",
- "serde",
- "serde_json",
+ "wire",
 ]
 
 [[package]]
@@ -346,12 +344,6 @@ dependencies = [
  "language-core",
  "source-provenance",
 ]
-
-[[package]]
-name = "bytes"
-version = "1.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "calling-conventions"
@@ -827,7 +819,6 @@ name = "image"
 version = "0.1.0"
 dependencies = [
  "arena",
- "bytes",
  "calling-conventions",
  "diagnostics",
  "image",
@@ -2915,7 +2906,6 @@ name = "source-lexer"
 version = "0.1.0"
 dependencies = [
  "diagnostics",
- "memchr",
  "source-files",
  "source-text",
  "tokens",

@@ -1,3 +1,6 @@
+use super::ipc_codec::{
+    SupervisorRequest, decode_request, decode_status, encode_request, encode_status,
+};
 use super::{PRIVATE_BYTES, RunOutput, RunStatus, WORKER};
 use bounded_process::{
     BoundedCaptureBudget, BoundedCaptureLimits, BoundedProcessChild, BoundedProcessInput,
@@ -5,7 +8,6 @@ use bounded_process::{
     PrivateFilesystemOutputs, run_bounded_process,
 };
 use platform_custody::temporary_directory::TemporaryDirectory;
-use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -16,15 +18,6 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-
-#[derive(Deserialize, Serialize)]
-struct Request {
-    arguments: Vec<String>,
-    inputs: Vec<Vec<u8>>,
-    outputs: Vec<Vec<u8>>,
-    observation_socket: i32,
-    admission_probe: bool,
-}
 
 /// The first Linux backend can seal a self-contained native image. Refuse an
 /// image demanding an external loader until its runtime files can be bound too.
@@ -105,7 +98,7 @@ pub(super) fn run(
     fs::write(dir.join("image"), image)?;
     fs::set_permissions(dir.join("image"), fs::Permissions::from_mode(0o500))?;
     let (observation, sender) = PrivateFilesystemOutputs::channel(files.outputs.clone())?;
-    let request = Request {
+    let request = SupervisorRequest {
         observation_socket: sender.as_raw_fd(),
         admission_probe,
         arguments: arguments.iter().map(|text| (*text).to_owned()).collect(),
@@ -119,8 +112,7 @@ pub(super) fn run(
             .ok_or_else(|| io::Error::other("program inputs exceed their capture budget"))?;
         fs::write(dir.join(format!("in-{index}")), bytes)?;
     }
-    let descriptor = fs::File::create(dir.join("request"))?;
-    serde_json::to_writer(descriptor, &request)?;
+    fs::write(dir.join("request"), encode_request(&request))?;
     // The host trust base supplies util-linux. After this succeeds the
     // trusted worker is init of the private PID namespace and owns its tree.
     let mut command = Command::new("/usr/bin/unshare");
@@ -184,7 +176,7 @@ pub(super) fn run(
             String::from_utf8_lossy(&result.stderr)
         )));
     }
-    let status = serde_json::from_reader(fs::File::open(dir.join("status"))?)?;
+    let status = decode_status(&fs::read(dir.join("status"))?)?;
     // Linux destroys every process in the namespace when its init exits.
     // The only remaining reference to the private mount is the observation.
     let outputs = if status == RunStatus::StartFailed {
@@ -207,7 +199,7 @@ pub(super) fn supervise(dir: &Path) -> io::Result<()> {
     if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    let request: Request = serde_json::from_reader(fs::File::open(dir.join("request"))?)?;
+    let request = decode_request(&fs::read(dir.join("request"))?)?;
     let mut initial = BTreeMap::new();
     for (i, name) in request.inputs.into_iter().enumerate() {
         initial.insert(name, Arc::from(fs::read(dir.join(format!("in-{i}")))?));
@@ -261,6 +253,6 @@ pub(super) fn supervise(dir: &Path) -> io::Result<()> {
         let socket = unsafe { BorrowedFd::borrow_raw(request.observation_socket) };
         observations.forward_root(&socket)?;
     }
-    serde_json::to_writer(fs::File::create(dir.join("status"))?, &outcome)?;
+    fs::write(dir.join("status"), encode_status(&outcome))?;
     Ok(())
 }
