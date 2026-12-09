@@ -784,7 +784,11 @@ pub(crate) fn strength_reduce_constant_multiplies(
                     let is_rem =
                         matches!(inst.kind, SelectedInstructionKind::ExactRemainderU64 { .. });
                     let (magic, shift, add) = magic_unsigned_u64(c);
-                    let prov = inst.provenance.clone();
+                    // Only the final instruction keeps `inst.provenance` (including work
+                    // settlements); intermediate steps clear work so work is settled once
+                    // and AArch64 shifted-ALU fusion never merges duplicate work sites.
+                    let mut prov = inst.provenance.clone();
+                    prov.clear_work();
 
                     // 1. Materialize magic multiplier constant.
                     let mat_id = next_instruction_id(&mut next_inst);
@@ -1031,7 +1035,11 @@ pub(crate) fn strength_reduce_constant_multiplies(
                     && !row_clobbers_beyond(mulrow, &inst.clobbers)
                     && !row_clobbers_beyond(add_row, &inst.clobbers)
                 {
-                    let prov = inst.provenance.clone();
+                    // Only the final instruction keeps `inst.provenance` (including work
+                    // settlements); intermediate steps clear work so work is settled once
+                    // and AArch64 shifted-ALU fusion never merges duplicate work sites.
+                    let mut prov = inst.provenance.clone();
+                    prov.clear_work();
                     let q_vreg = if c.is_power_of_two() {
                         let k = c.trailing_zeros() as u8;
                         // sign = lhs >>s 63

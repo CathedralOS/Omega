@@ -63,22 +63,10 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     protected_foreign_sites.sort_unstable();
     protected_foreign_sites.dedup();
 
-    // Protect instructions belonging to NormalizedForeignCall operations and
-    // primitive-local establishment pairs referenced by `SelectedMemoryAccessRole::AddressLocal`.
-    let mut protected_foreign_ops: Vec<semantic_vocabulary::OperationId> = function
-        .blocks
-        .iter()
-        .flat_map(|b| b.instructions.iter())
-        .filter(|inst| {
-            matches!(
-                inst.kind,
-                SelectedInstructionKind::NormalizedForeignCall { .. }
-            )
-        })
-        .flat_map(|inst| inst.provenance.operations.iter().copied())
-        .collect();
-    protected_foreign_ops.sort_unstable();
-    protected_foreign_ops.dedup();
+    // Protect instructions belonging to NormalizedForeignCall operations
+    // (including pinned scalar-argument producers) and primitive-local
+    // establishment pairs referenced by `SelectedMemoryAccessRole::AddressLocal`.
+    let protected_foreign_ops = super::cleanup::collect_protected_foreign_ops(function);
 
     let has_calls = !function.calls.is_empty();
     let mut protected_address_ops: Vec<semantic_vocabulary::OperationId> = if has_calls {

@@ -9732,6 +9732,47 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
             srem10.blocks[0].instructions.last().unwrap().kind,
             SelectedInstructionKind::WrappingSubtractI64
         );
+
+        // Multi-instruction div/rem expansion must settle work once (only on the
+        // final instruction) so AArch64 shifted-ALU fusion never produces
+        // duplicate WorkSettlement sites (`WorkProvenanceMismatch`).
+        let work_op = semantic_vocabulary::OperationId::new(16).unwrap();
+        let attach_work = |f: &mut SelectedFunction| {
+            let last = f.blocks[0].instructions.last_mut().unwrap();
+            last.provenance = SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![work_op],
+                    work: vec![operation_evidence::provenance::WorkSettlement {
+                        site: operation_evidence::provenance::PsiProvenance::Operation(work_op),
+                        units: 1,
+                    }],
+                    ..Default::default()
+                },
+            );
+        };
+        for mut f in [build_signed_fn(true, 1024), build_fn(true, 10)] {
+            attach_work(&mut f);
+            assert!(super::strength_reduce::strength_reduce_constant_multiplies(
+                &mut f, &env, &keys, gpr_class
+            ));
+            super::strength_reduce::fuse_shifted_alu_and_adds(&mut f, &env, &keys, gpr_class);
+            let total_work: usize = f.blocks[0]
+                .instructions
+                .iter()
+                .map(|inst| inst.provenance.work.len())
+                .sum();
+            assert_eq!(
+                total_work, 1,
+                "{target:?}: div/rem expansion must keep exactly one work settlement"
+            );
+            assert!(
+                f.blocks[0]
+                    .instructions
+                    .iter()
+                    .all(|inst| inst.provenance.work_settles_only_claimed_sites()),
+                "{target:?}: every expanded/fused instruction must satisfy work_settles_only_claimed_sites"
+            );
+        }
     }
 }
 

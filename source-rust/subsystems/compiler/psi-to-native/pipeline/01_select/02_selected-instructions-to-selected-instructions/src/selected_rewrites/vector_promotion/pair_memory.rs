@@ -663,22 +663,10 @@ pub(super) fn pair_aarch64_loads_and_stores(
         return false;
     }
 
-    // Protect NormalizedForeignCall operations, AddressLocal operations,
-    // StructuralObservation instructions, and foreign-call AbiTransport registers.
-    let mut protected_foreign_ops: Vec<semantic_vocabulary::OperationId> = function
-        .blocks
-        .iter()
-        .flat_map(|b| b.instructions.iter())
-        .filter(|inst| {
-            matches!(
-                inst.kind,
-                SelectedInstructionKind::NormalizedForeignCall { .. }
-            )
-        })
-        .flat_map(|inst| inst.provenance.operations.iter().copied())
-        .collect();
-    protected_foreign_ops.sort_unstable();
-    protected_foreign_ops.dedup();
+    // Protect NormalizedForeignCall operations (including pinned scalar-argument
+    // producers), AddressLocal operations, StructuralObservation instructions,
+    // and foreign-call AbiTransport registers.
+    let protected_foreign_ops = super::cleanup::collect_protected_foreign_ops(function);
 
     let mut protected_address_ops: Vec<semantic_vocabulary::OperationId> =
         if !function.calls.is_empty() {
