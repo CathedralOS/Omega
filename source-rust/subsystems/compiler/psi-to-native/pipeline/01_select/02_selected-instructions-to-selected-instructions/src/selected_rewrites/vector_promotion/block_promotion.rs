@@ -286,7 +286,19 @@ impl<'a> BlockCtx<'a> {
                     if inst.operands.len() == 2 {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        self.record_bitwise_and_mask(src, dst, (*mask as i64) as u64);
+                        self.record_bitwise_and_mask(src, dst, *mask);
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::BitwiseOrI64Immediate { mask } => {
+                    if inst.operands.len() == 2 {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst) {
+                            let src_bytes = self.gpr_bytes_or_symbolic(src);
+                            let mask_bytes = mask.to_le_bytes().map(SymByte::Const);
+                            self.record_bitwise_or_bytes(src_bytes, mask_bytes, dst);
+                        }
                     }
                     out.push(inst.clone());
                 }

@@ -1954,22 +1954,31 @@ pub(super) fn eliminate_redundant_sign_extends(
                 Some((inst.operands[1].virtual_register, None, Some(32)))
             }
             SelectedInstructionKind::BitwiseAndI64Immediate { mask }
-                if inst.operands.len() == 2 && mask >= 0 =>
+                if inst.operands.len() == 2 =>
             {
                 let dst = inst.operands[1].virtual_register;
-                let m = mask as u64;
-                let cb = (64 - m.leading_zeros()) as u8;
+                let cb = (64 - mask.leading_zeros()) as u8;
                 Some((dst, Some(cb), Some((cb + 1).min(64))))
             }
-            SelectedInstructionKind::BitwiseXorI64Immediate { mask }
-                if inst.operands.len() == 2 && mask >= 0 =>
+            SelectedInstructionKind::BitwiseOrI64Immediate { mask }
+            | SelectedInstructionKind::BitwiseXorI64Immediate { mask }
+                if inst.operands.len() == 2 =>
             {
                 let src = inst.operands[0].virtual_register;
                 let dst = inst.operands[1].virtual_register;
                 let src_cb = get_cb(src)?;
-                let m_cb = (64 - (mask as u64).leading_zeros()) as u8;
+                let m_cb = (64 - mask.leading_zeros()) as u8;
                 let cb = src_cb.max(m_cb);
                 Some((dst, Some(cb), Some((cb + 1).min(64))))
+            }
+            SelectedInstructionKind::ExtractBitsU64 { shift, width }
+                if inst.operands.len() == 2
+                    && shift >= 1
+                    && width >= 1
+                    && u16::from(shift) + u16::from(width) <= 64 =>
+            {
+                let dst = inst.operands[1].virtual_register;
+                Some((dst, Some(width), Some((width + 1).min(64))))
             }
             SelectedInstructionKind::ShiftRightU64Immediate { shift }
                 if inst.operands.len() == 2 && shift <= 63 =>

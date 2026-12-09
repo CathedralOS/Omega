@@ -998,14 +998,21 @@ pub enum SelectedInstructionKind {
     BitwiseAndI64Mask {
         width: u8,
     },
+    ExtractBitsU64 {
+        shift: u8,
+        width: u8,
+    },
     WrappingAddI64Immediate {
         offset: i32,
     },
     BitwiseAndI64Immediate {
-        mask: i32,
+        mask: u64,
+    },
+    BitwiseOrI64Immediate {
+        mask: u64,
     },
     BitwiseXorI64Immediate {
-        mask: i32,
+        mask: u64,
     },
     ConditionalBranchNonZero,
     ConditionalBranchZero,
@@ -1649,6 +1656,148 @@ pub fn aarch64_scalar_float_immediate_encoding(
             Some(Aarch64ScalarFloatImmediate::FmovImm8(
                 (a << 7) | (b << 6) | (cd << 4) | efgh,
             ))
+        }
+    }
+}
+
+/// Encodes `val` as the 13-bit `(N << 12) | (immr << 6) | imms` field of an
+/// ARMv8-A 64-bit logical immediate instruction (`AND`/`ORR`/`EOR Xd, Xn, #imm`),
+/// returning `None` when `val` is not a valid repeating bitmask immediate.
+pub fn aarch64_logical_immediate_encoding(mut val: u64) -> Option<u32> {
+    if val == 0 || val == u64::MAX {
+        return None;
+    }
+    let mut size: u32 = 64;
+    while size > 2 {
+        let half = size / 2;
+        let half_mask = (1u64 << half) - 1;
+        if (val & half_mask) == ((val >> half) & half_mask) {
+            size = half;
+            val &= half_mask;
+        } else {
+            break;
+        }
+    }
+    let elem_mask = if size == 64 {
+        u64::MAX
+    } else {
+        (1u64 << size) - 1
+    };
+    let elem = val & elem_mask;
+    if elem == 0 || elem == elem_mask {
+        return None;
+    }
+    let ones = elem.count_ones();
+    let (shift_right, rot) = if (elem & 1) == 0 {
+        let tz = elem.trailing_zeros();
+        (tz, elem >> tz)
+    } else {
+        let inv = (!elem) & elem_mask;
+        let start = size - (inv.leading_zeros() - (64 - size));
+        let start = if start == size { 0 } else { start };
+        let rot = if start == 0 {
+            elem
+        } else {
+            ((elem >> start) | (elem << (size - start))) & elem_mask
+        };
+        (start, rot)
+    };
+    let expected = if ones == 64 {
+        u64::MAX
+    } else {
+        (1u64 << ones) - 1
+    };
+    if rot != expected {
+        return None;
+    }
+    let n = u32::from(size == 64);
+    let immr = (size - shift_right) % size;
+    let imms = ((!(size * 2 - 1)) & 0x3f) | (ones - 1);
+    Some((n << 12) | (immr << 6) | imms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::aarch64_logical_immediate_encoding;
+
+    /// Reference ARMv8-A `DecodeBitMasks(N, imms, immr, true)` for 64-bit logical immediates.
+    fn decode_bit_masks_64(imm13: u32) -> Option<u64> {
+        let n = (imm13 >> 12) & 1;
+        let immr = (imm13 >> 6) & 0x3f;
+        let imms = imm13 & 0x3f;
+        let not_imms = (!imms) & 0x3f;
+        let combined = (n << 6) | not_imms;
+        if combined == 0 {
+            return None;
+        }
+        let len = 31 - combined.leading_zeros();
+        if len < 1 {
+            return None;
+        }
+        let levels = (1u32 << len) - 1;
+        if (imms & levels) == levels {
+            return None;
+        }
+        let esize = 1u32 << len;
+        let s = imms & levels;
+        let r = immr & levels;
+        let welem = if s + 1 == 64 {
+            u64::MAX
+        } else {
+            (1u64 << (s + 1)) - 1
+        };
+        let elem_mask = if esize == 64 {
+            u64::MAX
+        } else {
+            (1u64 << esize) - 1
+        };
+        let rotated = if r == 0 {
+            welem
+        } else {
+            ((welem >> r) | (welem << (esize - r))) & elem_mask
+        };
+        let mut out = 0u64;
+        let mut shift = 0u32;
+        while shift < 64 {
+            out |= rotated << shift;
+            shift += esize;
+        }
+        Some(out)
+    }
+
+    #[test]
+    fn aarch64_logical_immediate_round_trips_all_valid_encodings() {
+        let mut unique = Vec::new();
+        for imm13 in 0u32..8192 {
+            if let Some(decoded) = decode_bit_masks_64(imm13) {
+                unique.push(decoded);
+                let encoded = aarch64_logical_immediate_encoding(decoded)
+                    .unwrap_or_else(|| panic!("expected encoding for {decoded:#018x}"));
+                assert_eq!(
+                    decode_bit_masks_64(encoded),
+                    Some(decoded),
+                    "round-trip mismatch for {decoded:#018x} (imm13={encoded:#x})"
+                );
+            }
+        }
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), 5334);
+
+        for invalid in [
+            0u64,
+            u64::MAX,
+            0xa5,
+            0x5a,
+            0x101,
+            0x0102_0304_0506_0708,
+            0x8000_0000_0000_0002,
+        ] {
+            assert_eq!(
+                aarch64_logical_immediate_encoding(invalid),
+                None,
+                "invalid mask {invalid:#018x} must not encode"
+            );
         }
     }
 }

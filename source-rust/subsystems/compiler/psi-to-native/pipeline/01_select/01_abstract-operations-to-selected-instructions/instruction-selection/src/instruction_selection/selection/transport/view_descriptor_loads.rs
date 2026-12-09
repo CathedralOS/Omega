@@ -1887,6 +1887,9 @@ enum PureExpr {
     BitOr(VirtualRegisterId, VirtualRegisterId),
     BitXor(VirtualRegisterId, VirtualRegisterId),
     BitAndMask(VirtualRegisterId, u8),
+    BitAndImm(VirtualRegisterId, u64),
+    BitOrImm(VirtualRegisterId, u64),
+    BitXorImm(VirtualRegisterId, u64),
     ZeroExtendU8(VirtualRegisterId),
     ZeroExtendU16(VirtualRegisterId),
     ZeroExtendU32(VirtualRegisterId),
@@ -2168,6 +2171,30 @@ fn pure_expr_of(
             let src = resolve(&inst.operands[0])?;
             let dst = def(&inst.operands[1])?;
             Some((PureExpr::BitAndMask(src, width), dst))
+        }
+        SelectedInstructionKind::BitwiseAndI64Immediate { mask } => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            Some((PureExpr::BitAndImm(src, mask), dst))
+        }
+        SelectedInstructionKind::BitwiseOrI64Immediate { mask } => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            Some((PureExpr::BitOrImm(src, mask), dst))
+        }
+        SelectedInstructionKind::BitwiseXorI64Immediate { mask } => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            Some((PureExpr::BitXorImm(src, mask), dst))
         }
         SelectedInstructionKind::ZeroExtendU8 => {
             if inst.operands.len() != 2 {

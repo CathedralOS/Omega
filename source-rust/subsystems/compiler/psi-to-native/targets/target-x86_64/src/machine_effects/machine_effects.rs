@@ -497,6 +497,7 @@ fn encoded_effects(
         | Semantic::RotateRightI64Immediate
         | Semantic::BitwiseAndI64Mask
         | Semantic::BitwiseAndI64Immediate
+        | Semantic::BitwiseOrI64Immediate
         | Semantic::BitwiseXorI64Immediate => clobber_flags(vec![0], vec![1]),
         Semantic::MaterializeI64 if variant == 1 => clobber_flags(vec![], vec![0]),
         Semantic::MaterializeI64 | Semantic::ImageAddress | Semantic::PackedMaterializeZero => {
@@ -812,6 +813,7 @@ fn encoded_effects(
         | Semantic::BranchIfZeroI64
         | Semantic::MultiplyAddI64
         | Semantic::ShiftedAluI64
+        | Semantic::ExtractBitsU64
         | Semantic::ConditionalCompareI64
         | Semantic::ConditionalCompareI64Immediate
         | memory::declared_semantics!() => {
@@ -1087,6 +1089,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::RotateRightI64Immediate => crate::encoder_resolved(4, Some(7)),
         Semantic::BitwiseAndI64Mask
         | Semantic::BitwiseAndI64Immediate
+        | Semantic::BitwiseOrI64Immediate
         | Semantic::BitwiseXorI64Immediate => crate::encoder_resolved(4, Some(10)),
         Semantic::ConditionalBranchNonZero
         | Semantic::ConditionalBranchZero
@@ -1125,6 +1128,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::BranchIfZeroI64
         | Semantic::MultiplyAddI64
         | Semantic::ShiftedAluI64
+        | Semantic::ExtractBitsU64
         | Semantic::ConditionalCompareI64
         | Semantic::ConditionalCompareI64Immediate
         | memory::declared_semantics!() => {

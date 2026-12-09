@@ -3936,3 +3936,84 @@ fn packed_i16x8_mla_mls_and_uaddl_encode_exact_neon_words() {
         );
     }
 }
+
+#[test]
+fn logical_immediates_and_extract_bits_encode_validate_and_reject_invalid() {
+    let p = crate::validated_aarch64_physical_register_model();
+    let ops = vs(p, &["x1", "x2"]);
+    let key = |family| MachineAlternativeKey { family, variant: 0 };
+
+    // and x2, x1, #0x3c (N=1, immr=62, imms=3 -> imm13=0x1f83 -> 0x927e_0c22)
+    // orr x2, x1, #1 (N=1, immr=0, imms=0 -> imm13=0x1000 -> 0xb240_0022)
+    // eor x2, x1, #0x8000_0000_0000_0000 (N=1, immr=1, imms=0 -> imm13=0x1040 -> 0xd241_0022)
+    // ubfx x2, x1, #10, #10 (immr=10, imms=19 -> 0xd34a_4c22)
+    for (kind, fam, expected) in [
+        (
+            Kind::BitwiseAndI64Immediate { mask: 0x3c },
+            Fam::BitwiseAndI64Immediate,
+            0x927e_0c22_u32,
+        ),
+        (
+            Kind::BitwiseOrI64Immediate { mask: 1 },
+            Fam::BitwiseOrI64Immediate,
+            0xb240_0022_u32,
+        ),
+        (
+            Kind::BitwiseXorI64Immediate {
+                mask: 0x8000_0000_0000_0000,
+            },
+            Fam::BitwiseXorI64Immediate,
+            0xd241_0022_u32,
+        ),
+        (
+            Kind::ExtractBitsU64 {
+                shift: 10,
+                width: 10,
+            },
+            Fam::ExtractBitsU64,
+            0xd34a_4c22_u32,
+        ),
+        (
+            Kind::ExtractBitsU64 { shift: 2, width: 2 },
+            Fam::ExtractBitsU64,
+            0xd342_0c22_u32,
+        ),
+    ] {
+        let encoded = encode_aarch64_selected_form(p, kind, key(fam), &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected.to_le_bytes());
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, key(fam), &ops, encoded.bytes())
+                .unwrap(),
+            encoded
+        );
+    }
+
+    // Reject unencodable logical immediates and out-of-range bitfield extracts.
+    for (kind, fam) in [
+        (
+            Kind::BitwiseAndI64Immediate { mask: 0 },
+            Fam::BitwiseAndI64Immediate,
+        ),
+        (
+            Kind::BitwiseOrI64Immediate { mask: 0xa5 },
+            Fam::BitwiseOrI64Immediate,
+        ),
+        (
+            Kind::BitwiseXorI64Immediate { mask: u64::MAX },
+            Fam::BitwiseXorI64Immediate,
+        ),
+        (
+            Kind::ExtractBitsU64 { shift: 0, width: 8 },
+            Fam::ExtractBitsU64,
+        ),
+        (
+            Kind::ExtractBitsU64 {
+                shift: 60,
+                width: 8,
+            },
+            Fam::ExtractBitsU64,
+        ),
+    ] {
+        assert!(encode_aarch64_selected_form(p, kind, key(fam), &ops).is_err());
+    }
+}

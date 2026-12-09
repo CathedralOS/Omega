@@ -454,8 +454,31 @@ impl<'a> Expressions<'a> {
                 self.input(row, 0)?,
                 Expr::constant((1u64 << *width) - 1),
             ),
+            Kind::ExtractBitsU64 { shift, width }
+                if *shift >= 1 && *width >= 1 && u16::from(*shift) + u16::from(*width) <= 64 =>
+            {
+                let shifted = Expr::binary(
+                    Binary::Right,
+                    self.input(row, 0)?,
+                    Expr::constant(u64::from(*shift)),
+                );
+                if *width == 64 {
+                    shifted
+                } else {
+                    Expr::binary(Binary::And, shifted, Expr::constant((1u64 << *width) - 1))
+                }
+            }
+            Kind::BitwiseAndI64Immediate { mask } => {
+                Expr::binary(Binary::And, self.input(row, 0)?, Expr::constant(*mask))
+            }
             Kind::BitwiseOrI64 => self.binary(row, Binary::Or)?,
+            Kind::BitwiseOrI64Immediate { mask } => {
+                Expr::binary(Binary::Or, self.input(row, 0)?, Expr::constant(*mask))
+            }
             Kind::BitwiseXorI64 => self.binary(row, Binary::Xor)?,
+            Kind::BitwiseXorI64Immediate { mask } => {
+                Expr::binary(Binary::Xor, self.input(row, 0)?, Expr::constant(*mask))
+            }
             Kind::WrappingShiftLeftI64 => self.binary(row, Binary::Left)?,
             Kind::ShiftLeftI64Immediate { shift } if (1..=63).contains(shift) => Expr::binary(
                 Binary::Left,

@@ -1674,6 +1674,9 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     if !is_untied_row(add_row, 3) {
         return false;
     }
+    let ext_row = environment
+        .constraint(keys.extend_integer_word)
+        .filter(|row| is_untied_row(row, 2));
 
     let (is_gpr64, defs, mut uses, pinned_or_tied) =
         collect_vreg_gpr_and_uses(function, gpr64_class);
@@ -1703,6 +1706,157 @@ pub(crate) fn fuse_shifted_alu_and_adds(
         let mut block_changed = false;
 
         for k in 1..len {
+            if is_aarch64 && let Some(erow) = ext_row {
+                let mask_match = {
+                    let inst = &block.instructions[k];
+                    let width = match inst.kind {
+                        SelectedInstructionKind::BitwiseAndI64Mask { width }
+                            if (1..=63).contains(&width) =>
+                        {
+                            Some(width)
+                        }
+                        SelectedInstructionKind::ZeroExtendU8 => Some(8),
+                        SelectedInstructionKind::ZeroExtendU16 => Some(16),
+                        SelectedInstructionKind::ZeroExtendU32 => Some(32),
+                        SelectedInstructionKind::BitwiseAndI64Immediate { mask }
+                            if mask > 0 && mask < u64::MAX && (mask & (mask + 1)) == 0 =>
+                        {
+                            Some((mask + 1).trailing_zeros() as u8)
+                        }
+                        _ => None,
+                    };
+                    if let Some(width) = width
+                        && inst.operands.len() == 2
+                        && mem_inst_ids.binary_search(&inst.id).is_err()
+                        && !row_clobbers_beyond(erow, &inst.clobbers)
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                        && inst
+                            .operands
+                            .iter()
+                            .all(|op| op.fixed_view.is_none() && op.tied_to.is_none())
+                        && is_gpr64
+                            .get(inst.operands[0].virtual_register.0 as usize)
+                            .copied()
+                            .unwrap_or(false)
+                        && is_gpr64
+                            .get(inst.operands[1].virtual_register.0 as usize)
+                            .copied()
+                            .unwrap_or(false)
+                    {
+                        Some((width, inst.operands[0], inst.operands[1]))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((width, sh_op, dst_op)) = mask_match {
+                    let sh_reg = sh_op.virtual_register;
+                    let sh_idx = sh_reg.0 as usize;
+                    if sh_idx < vreg_count
+                        && defs[sh_idx] == 1
+                        && uses[sh_idx] == 1
+                        && !pinned_or_tied[sh_idx]
+                    {
+                        let mut found: Option<(usize, u8, SelectedOperand, bool)> = None;
+                        for p in (0..k).rev() {
+                            if deleted[p] {
+                                continue;
+                            }
+                            let inst = &block.instructions[p];
+                            if inst.operands.len() == 2
+                                && inst.operands[1].access == RegisterOperandAccess::Def
+                                && inst.operands[1].virtual_register == sh_reg
+                            {
+                                if let SelectedInstructionKind::ShiftRightU64Immediate { shift } =
+                                    inst.kind
+                                    && shift >= 1
+                                    && u16::from(shift) + u16::from(width) <= 64
+                                    && inst.implicit_uses.is_empty()
+                                    && inst.implicit_defs.is_empty()
+                                    && inst.provenance.edges.is_empty()
+                                    && inst.operands[0].access == RegisterOperandAccess::Use
+                                    && inst.operands[0].fixed_view.is_none()
+                                    && inst.operands[0].tied_to.is_none()
+                                    && inst.operands[1].fixed_view.is_none()
+                                    && inst.operands[1].tied_to.is_none()
+                                    && is_gpr64
+                                        .get(inst.operands[0].virtual_register.0 as usize)
+                                        .copied()
+                                        .unwrap_or(false)
+                                    && mem_inst_ids.binary_search(&inst.id).is_err()
+                                {
+                                    let has_work_or_obl = !inst.provenance.work.is_empty()
+                                        || !inst.provenance.obligations.is_empty();
+                                    found = Some((p, shift, inst.operands[0], has_work_or_obl));
+                                }
+                                break;
+                            }
+                        }
+                        if let Some((sh_pos, shift, src_op, sh_has_work_or_obl)) = found {
+                            let settlement_blocked = has_settlements
+                                && settlement_positions.iter().any(|&(blk, idx)| {
+                                    blk == block.id
+                                        && (idx == sh_pos
+                                            || (sh_has_work_or_obl && idx > sh_pos && idx <= k))
+                                });
+                            if !settlement_blocked {
+                                let src_reg = src_op.virtual_register;
+                                let mut blocked = false;
+                                for m in (sh_pos + 1)..k {
+                                    if deleted[m] {
+                                        continue;
+                                    }
+                                    let mid = &block.instructions[m];
+                                    if mid.operands.iter().any(|op| {
+                                        matches!(
+                                            op.access,
+                                            RegisterOperandAccess::Def
+                                                | RegisterOperandAccess::UseDef
+                                        ) && op.virtual_register == src_reg
+                                    }) {
+                                        blocked = true;
+                                        break;
+                                    }
+                                    if sh_has_work_or_obl
+                                        && (mid.kind.call_target().is_some()
+                                            || matches!(
+                                                mid.kind,
+                                                SelectedInstructionKind::NormalizedForeignCall { .. }
+                                                    | SelectedInstructionKind::AtomicFence
+                                                    | SelectedInstructionKind::Crash
+                                            ))
+                                    {
+                                        blocked = true;
+                                        break;
+                                    }
+                                }
+                                if !blocked {
+                                    let sh_prov =
+                                        std::mem::take(&mut block.instructions[sh_pos].provenance);
+                                    let dst_inst = &mut block.instructions[k];
+                                    dst_inst.kind =
+                                        SelectedInstructionKind::ExtractBitsU64 { shift, width };
+                                    dst_inst.constraint = keys.extend_integer_word;
+                                    dst_inst.operands = make_operands(
+                                        erow,
+                                        &[src_op.virtual_register, dst_op.virtual_register],
+                                    );
+                                    dst_inst.implicit_uses = erow.implicit_uses.clone();
+                                    dst_inst.implicit_defs = erow.implicit_defs.clone();
+                                    dst_inst.clobbers = erow.clobbers.clone();
+                                    merge_provenance_into(&mut dst_inst.provenance, sh_prov);
+                                    deleted[sh_pos] = true;
+                                    uses[sh_idx] = 0;
+                                    block_changed = true;
+                                    any_fused = true;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             let (target_kind_spec, o0, o1, dst_op) = {
                 let inst = &block.instructions[k];
                 if inst.operands.len() != 3

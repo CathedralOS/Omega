@@ -140,6 +140,59 @@ fn bitwise_and_mask_width_respects_target_immediate_limits() {
 }
 
 #[test]
+fn bitwise_logical_immediate_supported_respects_target_limits() {
+    assert!(bitwise_logical_immediate_supported(
+        1,
+        target::Architecture::Aarch64
+    ));
+    assert!(bitwise_logical_immediate_supported(
+        0x3c,
+        target::Architecture::Aarch64
+    ));
+    assert!(bitwise_logical_immediate_supported(
+        0x8000_0000_0000_0000,
+        target::Architecture::Aarch64
+    ));
+    assert!(bitwise_logical_immediate_supported(
+        0x00ff_00ff_00ff_00ff,
+        target::Architecture::Aarch64
+    ));
+    assert!(!bitwise_logical_immediate_supported(
+        0,
+        target::Architecture::Aarch64
+    ));
+    assert!(!bitwise_logical_immediate_supported(
+        u64::MAX,
+        target::Architecture::Aarch64
+    ));
+    assert!(!bitwise_logical_immediate_supported(
+        0xa5,
+        target::Architecture::Aarch64
+    ));
+
+    assert!(bitwise_logical_immediate_supported(
+        1,
+        target::Architecture::X86_64
+    ));
+    assert!(bitwise_logical_immediate_supported(
+        0xa5,
+        target::Architecture::X86_64
+    ));
+    assert!(bitwise_logical_immediate_supported(
+        u64::MAX,
+        target::Architecture::X86_64
+    ));
+    assert!(!bitwise_logical_immediate_supported(
+        0x8000_0000_0000_0000,
+        target::Architecture::X86_64
+    ));
+    assert!(!bitwise_logical_immediate_supported(
+        0x00ff_00ff_00ff_00ff,
+        target::Architecture::X86_64
+    ));
+}
+
+#[test]
 fn decode_shift_constant_handles_wrapping_and_exact_bounds() {
     let wrap_left = LegalizedScalarInstructionKind::WrappingShiftLeft {
         value: ValueId::new(1).unwrap(),

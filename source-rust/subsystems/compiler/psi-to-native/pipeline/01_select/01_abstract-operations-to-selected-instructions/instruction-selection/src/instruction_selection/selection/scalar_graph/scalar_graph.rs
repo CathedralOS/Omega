@@ -87,6 +87,10 @@ impl ValueSequence<'_, '_> {
                 | SelectedInstructionKind::ShiftRightI64Immediate { .. }
                 | SelectedInstructionKind::RotateRightI64Immediate { .. }
                 | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+                | SelectedInstructionKind::ExtractBitsU64 { .. }
+                | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
+                | SelectedInstructionKind::BitwiseOrI64Immediate { .. }
+                | SelectedInstructionKind::BitwiseXorI64Immediate { .. }
         ) {
             self.state.constraints.keys.extend_integer_word
         } else {
