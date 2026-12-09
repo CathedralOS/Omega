@@ -515,10 +515,12 @@ pub fn result_value(
     let cursor = instance
         .observation_cursor(TerminalObservationRoot::Result)
         .map_err(|error| format!("Terminal result contents: {error:?}"))?;
+    let mut walker = cursor.direct_walker(structural_type);
     read_structural(
         instance.program(),
         owner,
         &cursor,
+        walker.as_mut(),
         structural_type,
         &mut Vec::new(),
         opaque_inputs,
@@ -540,17 +542,25 @@ pub fn field_value(
         .map_err(|error| format!("Terminal result contents: {error:?}"))?;
     let mut path = vec![Path::Field(field.id)];
     match field.field_type {
-        StructuralFieldType::Structural(child) => {
-            read_structural(instance.program(), owner, &cursor, child, &mut path, &[])
-        }
+        StructuralFieldType::Structural(child) => read_structural(
+            instance.program(),
+            owner,
+            &cursor,
+            None,
+            child,
+            &mut path,
+            &[],
+        ),
         _ => read_leaf(instance.program(), owner, &cursor, &path),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_structural(
     program: &TerminalProgram<'_>,
     owner: &terminal_codec::ClosedTypeCatalog,
     cursor: &terminal_interpreter::TerminalStorageCursor<'_, '_>,
+    mut walker: Option<&mut terminal_interpreter::TerminalStorageWalker<'_, '_>>,
     structural_type: StructuralTypeId,
     path: &mut Vec<Path>,
     opaque_inputs: &[(
@@ -594,24 +604,50 @@ fn read_structural(
             }
             Ok(BuildTimeValue::Struct {
                 type_name: type_name.to_owned(),
-                fields: read_fields(program, owner, cursor, fields, path, opaque_inputs)?,
+                fields: read_fields(
+                    program,
+                    owner,
+                    cursor,
+                    walker,
+                    fields,
+                    path,
+                    opaque_inputs,
+                    None,
+                )?,
             })
         }
         StructuralTypeShape::Sum { cases } => {
-            let observed = cursor
-                .observe(path)
-                .map_err(|error| format!("Terminal result tag: {error:?}"))?;
-            let TerminalStorageObservationValue::Storage(TerminalStorageContents::Case(selected)) =
-                observed
-            else {
-                return Err("Terminal result has no active case".into());
+            let selected = if let Some(walker) = walker.as_deref() {
+                walker
+                    .observe_sum_case(structural_type)
+                    .map_err(|error| format!("Terminal result tag: {error:?}"))?
+            } else {
+                let observed = cursor
+                    .observe(path)
+                    .map_err(|error| format!("Terminal result tag: {error:?}"))?;
+                let TerminalStorageObservationValue::Storage(TerminalStorageContents::Case(
+                    selected,
+                )) = observed
+                else {
+                    return Err("Terminal result has no active case".into());
+                };
+                selected
             };
             let case = cases
                 .iter()
                 .find(|case| case.id == selected)
                 .ok_or("Terminal result case is outside its declaration")?;
             path.push(Path::Case(selected));
-            let payload = read_fields(program, owner, cursor, &case.fields, path, opaque_inputs);
+            let payload = read_fields(
+                program,
+                owner,
+                cursor,
+                walker,
+                &case.fields,
+                path,
+                opaque_inputs,
+                Some(selected),
+            );
             path.pop();
             Ok(BuildTimeValue::Case {
                 variant: label(program, case.identity)?.to_owned(),
@@ -633,11 +669,13 @@ fn read_structural(
                 let element_cursor = cursor
                     .descend_element(path, ordinal)
                     .map_err(|error| format!("Terminal result element {ordinal}: {error:?}"))?;
+                let mut element_walker = element_cursor.direct_walker(*element);
                 element_path.clear();
                 let result = read_structural(
                     program,
                     owner,
                     &element_cursor,
+                    element_walker.as_mut(),
                     *element,
                     &mut element_path,
                     opaque_inputs,
@@ -656,7 +694,21 @@ fn read_structural(
             let mut elements = Vec::new();
             for ordinal in 0..length {
                 path.push(Path::FixedIndex(ordinal));
-                let result = read_structural(program, owner, cursor, *element, path, opaque_inputs);
+                if let Some(walker) = walker.as_deref_mut() {
+                    walker.push_index(ordinal);
+                }
+                let result = read_structural(
+                    program,
+                    owner,
+                    cursor,
+                    walker.as_deref_mut(),
+                    *element,
+                    path,
+                    opaque_inputs,
+                );
+                if let Some(walker) = walker.as_deref_mut() {
+                    walker.pop();
+                }
                 path.pop();
                 elements
                     .push(result.map_err(|reason| {
@@ -665,23 +717,41 @@ fn read_structural(
             }
             Ok(BuildTimeValue::Array(elements))
         }
-        StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_) => {
+        StructuralTypeShape::PrimitiveScalar(scalar) => {
+            if let Some(walker) = walker.as_deref()
+                && let Some(observed) = walker.observe_primitive_scalar(declaration, *scalar)
+            {
+                return match observed
+                    .map_err(|error| format!("Terminal result contents: {error:?}"))?
+                {
+                    TerminalStorageContents::Scalar { value, .. } => {
+                        scalar_result_with_catalog(owner, program, value)
+                    }
+                    _ => {
+                        Err("Terminal result leaf is outside the compiler-owned vocabulary".into())
+                    }
+                };
+            }
             read_leaf(program, owner, cursor, path)
         }
+        StructuralTypeShape::ByteSequence(_) => read_leaf(program, owner, cursor, path),
         _ => Err("internal compiler error: Psi result has no plain value representation".into()),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_fields(
     program: &TerminalProgram<'_>,
     owner: &terminal_codec::ClosedTypeCatalog,
     cursor: &terminal_interpreter::TerminalStorageCursor<'_, '_>,
+    mut walker: Option<&mut terminal_interpreter::TerminalStorageWalker<'_, '_>>,
     fields: &[StructuralFieldDeclaration],
     path: &mut Vec<Path>,
     opaque_inputs: &[(
         &terminal_interpreter::TerminalStructuralValue,
         &BuildTimeValue,
     )],
+    payload_case: Option<semantic_vocabulary::StructuralCaseId>,
 ) -> Result<Vec<(String, BuildTimeValue)>, String> {
     let mut values = Vec::with_capacity(fields.len());
     for field in fields {
@@ -691,7 +761,43 @@ fn read_fields(
         path.push(Path::Field(field.id));
         let value = match field.field_type {
             StructuralFieldType::Structural(child) => {
-                read_structural(program, owner, cursor, child, path, opaque_inputs)
+                if let Some(walker) = walker.as_deref_mut() {
+                    if let Some(case) = payload_case {
+                        walker.push_case(case);
+                    }
+                    walker.push_field(field.identity);
+                }
+                let result = read_structural(
+                    program,
+                    owner,
+                    cursor,
+                    walker.as_deref_mut(),
+                    child,
+                    path,
+                    opaque_inputs,
+                );
+                if let Some(walker) = walker.as_deref_mut() {
+                    walker.pop();
+                    if payload_case.is_some() {
+                        walker.pop();
+                    }
+                }
+                result
+            }
+            _ if field.field_type.scalar_type().is_some() && walker.is_some() => {
+                match walker
+                    .as_deref()
+                    .expect("checked Some above")
+                    .observe_scalar_field(fields, field, payload_case.is_some())
+                    .map_err(|error| format!("Terminal result contents: {error:?}"))?
+                {
+                    TerminalStorageContents::Scalar { value, .. } => {
+                        scalar_result_with_catalog(owner, program, value)
+                    }
+                    _ => {
+                        Err("Terminal result leaf is outside the compiler-owned vocabulary".into())
+                    }
+                }
             }
             _ => read_leaf(program, owner, cursor, path),
         };

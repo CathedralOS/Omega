@@ -496,3 +496,278 @@ fn entry_and_result_observe_typed_storage_and_reject_unknown_coordinates() {
         );
     }
 }
+
+#[test]
+fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fields() {
+    let mut program = empty_program();
+    let module = std::sync::Arc::get_mut(&mut program)
+        .unwrap()
+        .fixture_module_mut();
+    let mut identities = module.identities.clone().into_builder();
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let elem_ty = StructuralTypeId::new(1).unwrap();
+    let array_ty = StructuralTypeId::new(2).unwrap();
+    let sum_ty = StructuralTypeId::new(3).unwrap();
+    let root_ty = StructuralTypeId::new(4).unwrap();
+    let active_case = StructuralCaseId::new(1).unwrap();
+    let payload_field_id = StructuralFieldId::new(1).unwrap();
+    let count_field_id = StructuralFieldId::new(1).unwrap();
+    let items_field_id = StructuralFieldId::new(2).unwrap();
+    let state_field_id = StructuralFieldId::new(3).unwrap();
+    let count_name = identities.intern("count");
+    let items_name = identities.intern("items");
+    let state_name = identities.intern("state");
+    let payload_name = identities.intern("tag");
+
+    let count_field = StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        inline_carrier: None,
+        id: count_field_id,
+        identity: count_name,
+        relevance: terminal_psi::BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Scalar(u64_scalar),
+        storage: None,
+    };
+    let items_field = StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        inline_carrier: None,
+        id: items_field_id,
+        identity: items_name,
+        relevance: terminal_psi::BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Structural(array_ty),
+        storage: None,
+    };
+    let state_field = StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        inline_carrier: None,
+        id: state_field_id,
+        identity: state_name,
+        relevance: terminal_psi::BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Structural(sum_ty),
+        storage: None,
+    };
+    let payload_field = StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        inline_carrier: None,
+        id: payload_field_id,
+        identity: payload_name,
+        relevance: terminal_psi::BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Scalar(u64_scalar),
+        storage: None,
+    };
+    let root_fields = vec![count_field.clone(), items_field, state_field];
+    let payload_fields = vec![payload_field.clone()];
+
+    for decl in [
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: elem_ty,
+            identity: identities.intern("elem_u64"),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(u64_scalar),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: array_ty,
+            identity: identities.intern("elem_array"),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::FixedArray {
+                element: elem_ty,
+                length: terminal_psi::ArrayExtent::Literal(3),
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: sum_ty,
+            identity: identities.intern("sum_state"),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Sum {
+                cases: vec![terminal_psi::StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: active_case,
+                    identity: identities.intern("Active"),
+                    fields: payload_fields.clone(),
+                }],
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: root_ty,
+            identity: identities.intern("root_record"),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: root_fields.clone(),
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+    ] {
+        module.types.structural_types.push(decl);
+    }
+    module.identities = identities.build();
+    let place = PlaceId::new(1).unwrap();
+    let machine = &mut module.machines[0];
+    machine.parameter_order = vec![BoundaryParameterKind::Structural];
+    machine.structural_parameters = vec![StructuralParameterDeclaration {
+        place,
+        position: 0,
+        structural_type: root_ty,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        access: StructuralAccess::SharedBorrow,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    }];
+    machine.result = TerminalMachineResult::Structural(StructuralResultDeclaration {
+        place,
+        structural_type: root_ty,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        reference_sources: Vec::new(),
+    });
+    machine.blocks[0].terminator = Terminator::ReturnStructural {
+        edge: EdgeId::new(1).unwrap(),
+        source: place,
+        returned_claims: Vec::new(),
+        cleanup_actions: Vec::new(),
+    };
+
+    let program = publish_fixture(&program);
+    let execution = TerminalExecution::start_with_program(
+        program.program.clone(),
+        &[],
+        crate::TerminalStructuralInputs {
+            arguments: &[TerminalStructuralValue::minted(7, root_ty, Vec::new())],
+            zero_initialized_arguments: &[0],
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    let mut instance = TerminalInstance::new(program, execution, Vec::new());
+    instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(100))
+        .unwrap();
+
+    let cursor = instance
+        .observation_cursor(TerminalObservationRoot::Result)
+        .unwrap();
+    assert!(cursor.direct_walker(elem_ty).is_none());
+    let mut walker = cursor.direct_walker(root_ty).expect("eligible root walker");
+
+    assert_eq!(
+        TerminalStorageObservationValue::Storage(
+            walker
+                .observe_scalar_field(&root_fields, &count_field, false)
+                .unwrap()
+        ),
+        cursor.observe(&[Path::Field(count_field_id)]).unwrap()
+    );
+
+    walker.push_field(state_name);
+    assert_eq!(walker.observe_sum_case(sum_ty).unwrap(), active_case);
+    assert!(walker.observe_sum_case(root_ty).is_err());
+    assert_eq!(
+        TerminalStorageObservationValue::Storage(
+            walker
+                .observe_scalar_field(&payload_fields, &payload_field, true)
+                .unwrap()
+        ),
+        cursor
+            .observe(&[
+                Path::Field(state_field_id),
+                Path::Case(active_case),
+                Path::Field(payload_field_id),
+            ])
+            .unwrap()
+    );
+    walker.pop();
+
+    let elem_decl = instance.program().structural_type(elem_ty).unwrap();
+    walker.push_field(items_name);
+    for idx in 0..3 {
+        walker.push_index(idx);
+        assert_eq!(
+            TerminalStorageObservationValue::Storage(
+                walker
+                    .observe_primitive_scalar(elem_decl, u64_scalar)
+                    .unwrap()
+                    .unwrap()
+            ),
+            cursor
+                .observe(&[Path::Field(items_field_id), Path::FixedIndex(idx)])
+                .unwrap()
+        );
+        walker.pop();
+    }
+    walker.pop();
+
+    let atomic_field = StructuralFieldDeclaration {
+        field_type: StructuralFieldType::Atomic(u64_scalar),
+        ..count_field.clone()
+    };
+    assert_eq!(
+        walker
+            .observe_scalar_field(std::slice::from_ref(&atomic_field), &atomic_field, false)
+            .unwrap_err(),
+        TerminalStorageObservationError::UnknownPath
+    );
+    let erased_field = StructuralFieldDeclaration {
+        relevance: terminal_psi::BindingRelevance::Erased,
+        ..count_field.clone()
+    };
+    assert_eq!(
+        walker
+            .observe_scalar_field(std::slice::from_ref(&erased_field), &erased_field, false)
+            .unwrap_err(),
+        TerminalStorageObservationError::UnknownPath
+    );
+    let fragmented_field = StructuralFieldDeclaration {
+        storage: Some(AuthoredFieldStorage::Fragmented(
+            semantic_vocabulary::AuthoredBitFragments::new(Vec::new()),
+        )),
+        ..count_field.clone()
+    };
+    assert!(
+        walker
+            .observe_scalar_field(
+                std::slice::from_ref(&fragmented_field),
+                &fragmented_field,
+                false
+            )
+            .is_err()
+    );
+}

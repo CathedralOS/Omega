@@ -398,9 +398,14 @@ fn collect(
             // empty records. Validate that schema once instead of
             // expanding absent storage. Erased obligations remain
             // explicit even when no executable leaf is stored.
-            if let Ok(plan) = crate::boundary::values::AggregatePlan::new(declaration, |identity| {
-                execution.structural_types().get(&identity)
-            }) && plan.count()? == 0
+            // A single-path selection visits at most one element and does not
+            // consult `requires_erased_establishment`, so skip building a plan.
+            if selected_path.is_none()
+                && let Ok(plan) =
+                    crate::boundary::values::AggregatePlan::new(declaration, |identity| {
+                        execution.structural_types().get(&identity)
+                    })
+                && plan.count()? == 0
             {
                 leaves.requires_erased_establishment |= plan.requires_erased_establishment();
                 return Ok(());

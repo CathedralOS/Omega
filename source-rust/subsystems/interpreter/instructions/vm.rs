@@ -186,19 +186,23 @@ impl CompiledMachine {
 
 #[derive(Debug)]
 pub(crate) struct CompiledProgram {
-    pub(crate) machines: Vec<CompiledMachine>,
+    /// Lazily compiled per-machine bytecode, indexed in `module.machines` order.
+    machines: Vec<std::sync::OnceLock<CompiledMachine>>,
     /// Dense lookup from `MachineId::get() - 1` -> index in `machines` (u32::MAX if absent).
     dense_machine_map: Vec<u32>,
+    /// Sorted fallback map for machine IDs above the dense table cap.
+    overflow_machine_map: Vec<(MachineId, usize)>,
+    /// Precomputed pure-scalar eligibility for each machine in `module.machines` order.
+    pure_scalar_flags: Vec<bool>,
 }
 
 impl CompiledProgram {
     pub(crate) fn compile(program: &AdmittedTerminalProgram<'_>) -> Self {
         let module = &*program.catalogs;
-        let types = program.structural_types();
-        let package_sites = program.package_sites().ok();
 
-        // Build dense MachineId -> machine_idx table.
+        // Build dense MachineId -> machine_idx table, plus sorted overflow for large IDs.
         let mut max_mid: u64 = 0;
+        let mut overflow_machine_map = Vec::new();
         for m in &module.machines {
             if m.id.get() <= 65_536 {
                 max_mid = max_mid.max(m.id.get());
@@ -210,10 +214,12 @@ impl CompiledProgram {
                 && pos < dense_machine_map.len()
             {
                 dense_machine_map[pos] = idx as u32;
+            } else {
+                overflow_machine_map.push((m.id, idx));
             }
         }
+        overflow_machine_map.sort_unstable_by_key(|&(id, _)| id);
 
-        // First pass: determine which machines are pure scalar.
         let pure_scalar_flags: Vec<bool> = module
             .machines
             .iter()
@@ -232,121 +238,149 @@ impl CompiledProgram {
             })
             .collect();
 
-        let lookup_machine = |id: MachineId| -> Option<usize> {
-            let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;
-            if let Some(&idx) = dense_machine_map.get(pos)
-                && idx != u32::MAX
-            {
-                return Some(idx as usize);
-            }
-            module.machines.iter().position(|m| m.id == id)
+        let machines = (0..module.machines.len())
+            .map(|_| std::sync::OnceLock::new())
+            .collect();
+
+        Self {
+            machines,
+            dense_machine_map,
+            overflow_machine_map,
+            pure_scalar_flags,
+        }
+    }
+
+    /// Returns the compiled representation of `module.machines[idx]`,
+    /// compiling it on first execution so short invocations (such as
+    /// calling policies or layout policies) never compile unvisited machines.
+    pub(crate) fn machine(
+        &self,
+        program: &AdmittedTerminalProgram<'_>,
+        idx: usize,
+    ) -> &CompiledMachine {
+        self.machines[idx].get_or_init(|| self.compile_machine(program, idx))
+    }
+
+    fn compile_machine(
+        &self,
+        program: &AdmittedTerminalProgram<'_>,
+        idx: usize,
+    ) -> CompiledMachine {
+        let module = &*program.catalogs;
+        let machine = &module.machines[idx];
+        let types = program.structural_types();
+        let needs_package_sites = machine.blocks.iter().any(|block| {
+            block.operations.iter().any(|op| {
+                matches!(
+                    &op.kind,
+                    OperationKind::StructuralScalarFieldStore { path, .. } if path.is_empty()
+                )
+            })
+        });
+        let package_sites = if needs_package_sites {
+            program.package_sites().ok()
+        } else {
+            None
         };
+        let lookup_machine = |id: MachineId| -> Option<usize> { self.machine_index(id) };
 
-        let mut compiled_machines = Vec::with_capacity(module.machines.len());
-        for machine in &module.machines {
-            let dominators = terminal_semantics::control_graph::dominators(machine);
+        let dominators = terminal_semantics::control_graph::dominators(machine);
 
-            // Precompute per-block metadata.
-            let mut block_scalar_params: Vec<Box<[(usize, ScalarType)]>> =
-                Vec::with_capacity(machine.blocks.len());
-            let mut block_scalar_params_dense = Vec::with_capacity(machine.blocks.len());
-            let mut block_retires_structural = Vec::with_capacity(machine.blocks.len());
-
-            for block in &machine.blocks {
-                let mut sp = Vec::with_capacity(block.parameters.len());
-                let mut all_dense = true;
-                for p in &block.parameters {
-                    if let Some(slot) = ScalarSlots::dense_index(p.id) {
-                        sp.push((slot, p.scalar_type));
-                    } else {
-                        all_dense = false;
-                    }
+        // Precompute per-block metadata once so the dominance check avoids
+        // rescanning operations for every block pair.
+        let mut block_scalar_params: Vec<Box<[(usize, ScalarType)]>> =
+            Vec::with_capacity(machine.blocks.len());
+        let mut block_scalar_params_dense = Vec::with_capacity(machine.blocks.len());
+        let mut block_has_structural_ops = Vec::with_capacity(machine.blocks.len());
+        for block in &machine.blocks {
+            let mut sp = Vec::with_capacity(block.parameters.len());
+            let mut all_dense = true;
+            for p in &block.parameters {
+                if let Some(slot) = ScalarSlots::dense_index(p.id) {
+                    sp.push((slot, p.scalar_type));
+                } else {
+                    all_dense = false;
                 }
-                block_scalar_params.push(sp.into_boxed_slice());
-                block_scalar_params_dense.push(all_dense);
+            }
+            block_scalar_params.push(sp.into_boxed_slice());
+            block_scalar_params_dense.push(all_dense);
+            block_has_structural_ops.push(
+                block
+                    .operations
+                    .iter()
+                    .any(|op| op.result.structural().is_some()),
+            );
+        }
 
-                let mut retires = false;
-                for other in &machine.blocks {
-                    if other.id == block.id {
-                        if other
-                            .operations
-                            .iter()
-                            .any(|op| op.result.structural().is_some())
-                        {
-                            retires = true;
-                            break;
-                        }
-                    } else if !dominators.dominates(other.id, block.id)
+        let mut block_retires_structural = Vec::with_capacity(machine.blocks.len());
+        for (block_idx, block) in machine.blocks.iter().enumerate() {
+            let mut retires = block_has_structural_ops[block_idx];
+            if !retires {
+                for (other_idx, other) in machine.blocks.iter().enumerate() {
+                    if other_idx != block_idx
                         && (!other.structural_parameters.is_empty()
-                            || other
-                                .operations
-                                .iter()
-                                .any(|op| op.result.structural().is_some()))
+                            || block_has_structural_ops[other_idx])
+                        && !dominators.dominates(other.id, block.id)
                     {
                         retires = true;
                         break;
                     }
                 }
-                block_retires_structural.push(retires);
             }
-
-            let find_block_idx = |id: BlockId| -> Option<usize> {
-                let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;
-                if machine.blocks.get(pos).is_some_and(|b| b.id == id) {
-                    return Some(pos);
-                }
-                machine.blocks.iter().position(|b| b.id == id)
-            };
-
-            let mut compiled_blocks = Vec::with_capacity(machine.blocks.len());
-            for block in &machine.blocks {
-                let ops = block
-                    .operations
-                    .iter()
-                    .map(|op| {
-                        compile_op(
-                            op,
-                            machine,
-                            module,
-                            &types,
-                            package_sites,
-                            &pure_scalar_flags,
-                            &lookup_machine,
-                        )
-                    })
-                    .collect();
-
-                let terminator = compile_terminator(
-                    &block.terminator,
-                    machine,
-                    &types,
-                    &find_block_idx,
-                    &block_scalar_params,
-                    &block_scalar_params_dense,
-                    &block_retires_structural,
-                );
-
-                compiled_blocks.push(CompiledBlock { ops, terminator });
-            }
-
-            let scalar_params = machine
-                .parameters
-                .iter()
-                .filter_map(|p| Some((ScalarSlots::dense_index(p.id)?, p.scalar_type)))
-                .collect::<Vec<_>>()
-                .into_boxed_slice();
-
-            compiled_machines.push(CompiledMachine {
-                id: machine.id,
-                entry_block_id: machine.entry,
-                blocks: compiled_blocks,
-                scalar_params,
-            });
+            block_retires_structural.push(retires);
         }
 
-        Self {
-            machines: compiled_machines,
-            dense_machine_map,
+        let find_block_idx = |id: BlockId| -> Option<usize> {
+            let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;
+            if machine.blocks.get(pos).is_some_and(|b| b.id == id) {
+                return Some(pos);
+            }
+            machine.blocks.iter().position(|b| b.id == id)
+        };
+
+        let mut compiled_blocks = Vec::with_capacity(machine.blocks.len());
+        for block in &machine.blocks {
+            let ops = block
+                .operations
+                .iter()
+                .map(|op| {
+                    compile_op(
+                        op,
+                        machine,
+                        module,
+                        &types,
+                        package_sites,
+                        &self.pure_scalar_flags,
+                        &lookup_machine,
+                    )
+                })
+                .collect();
+
+            let terminator = compile_terminator(
+                &block.terminator,
+                machine,
+                &types,
+                &find_block_idx,
+                &block_scalar_params,
+                &block_scalar_params_dense,
+                &block_retires_structural,
+            );
+
+            compiled_blocks.push(CompiledBlock { ops, terminator });
+        }
+
+        let scalar_params = machine
+            .parameters
+            .iter()
+            .filter_map(|p| Some((ScalarSlots::dense_index(p.id)?, p.scalar_type)))
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+
+        CompiledMachine {
+            id: machine.id,
+            entry_block_id: machine.entry,
+            blocks: compiled_blocks,
+            scalar_params,
         }
     }
 
@@ -358,7 +392,10 @@ impl CompiledProgram {
         {
             return Some(idx as usize);
         }
-        self.machines.iter().position(|m| m.id == id)
+        self.overflow_machine_map
+            .binary_search_by_key(&id, |&(candidate, _)| candidate)
+            .ok()
+            .map(|position| self.overflow_machine_map[position].1)
     }
 }
 
@@ -1249,7 +1286,7 @@ impl TerminalExecution<'_> {
                 {
                     return Ok(None);
                 }
-                let callee = &compiled_program.machines[*callee_idx];
+                let callee = compiled_program.machine(&self.program, *callee_idx);
                 if args.len() != callee.scalar_params.len() {
                     return Ok(None);
                 }
@@ -1740,5 +1777,46 @@ mod tests {
                 value: IntegerValue::Unsigned(42),
             })
         );
+    }
+
+    #[test]
+    fn lazy_vm_compilation_compiles_only_visited_machines_and_handles_overflow_ids() {
+        let mut program = empty_program();
+        let module = std::sync::Arc::get_mut(&mut program)
+            .unwrap()
+            .fixture_module_mut();
+        let overflow_id = MachineId::new(70_000).unwrap();
+        let mut second: TerminalMachine = module.machines[0].clone();
+        second.id = overflow_id;
+        second.contract.result = TerminalMachineResult::Unit;
+        second.blocks = vec![Block {
+            id: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: Vec::new(),
+            terminator: Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+            assembly_exit: None,
+        }];
+        module.machines.push(second);
+
+        let compiled = CompiledProgram::compile(&program);
+        assert!(compiled.machines.iter().all(|slot| slot.get().is_none()));
+        assert_eq!(compiled.machine_index(MachineId::new(1).unwrap()), Some(0));
+        assert_eq!(compiled.machine_index(overflow_id), Some(1));
+        assert_eq!(compiled.machine_index(MachineId::new(2).unwrap()), None);
+        assert_eq!(
+            compiled.machine_index(MachineId::new(70_001).unwrap()),
+            None
+        );
+
+        let visited = compiled.machine(&program, 1);
+        assert_eq!(visited.id, overflow_id);
+        assert!(compiled.machines[0].get().is_none());
+        assert!(compiled.machines[1].get().is_some());
     }
 }
