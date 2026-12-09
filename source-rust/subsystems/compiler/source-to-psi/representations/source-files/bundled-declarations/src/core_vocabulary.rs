@@ -31,6 +31,7 @@ mod tests {
         let services = FilesystemService::ALL
             .into_iter()
             .map(Core::FilesystemService)
+            .chain(NetworkService::ALL.into_iter().map(Core::NetworkService))
             .chain([
                 Core::UnsafeService,
                 Core::UnsafeAtom(UnsafeAtom::RawMemoryRead),

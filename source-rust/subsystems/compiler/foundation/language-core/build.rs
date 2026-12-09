@@ -16,6 +16,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         ("FLOAT_OPERATIONS", &["float", "float_operations.omg"]),
         ("LAYOUT", &["memory", "layout.omg"]),
+        ("NETWORK_AUTHORITY", &["authority", "network_authority.omg"]),
         ("NUMERIC_POLICY", &["numeric", "numeric_policy.omg"]),
         ("PROCESS_AUTHORITY", &["authority", "process_authority.omg"]),
         ("PROCESS_EXIT", &["process", "process_exit.omg"]),

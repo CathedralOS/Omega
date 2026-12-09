@@ -101,6 +101,7 @@ macro_rules! define_files {
                     Self::CoreFilesystemAuthority => Some(&core_revision::FILESYSTEM_AUTHORITY),
                     Self::CoreFloatOperations => Some(&core_revision::FLOAT_OPERATIONS),
                     Self::CoreLayout => Some(&core_revision::LAYOUT),
+                    Self::CoreNetworkAuthority => Some(&core_revision::NETWORK_AUTHORITY),
                     Self::CoreNumericPolicy => Some(&core_revision::NUMERIC_POLICY),
                     Self::CoreProcessAuthority => Some(&core_revision::PROCESS_AUTHORITY),
                     Self::CoreProcessExit => Some(&core_revision::PROCESS_EXIT),
