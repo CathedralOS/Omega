@@ -276,6 +276,12 @@ machine OmegaScalarCompiler::guard_slice_term(@mutable self, state: i32, term: i
     }
 }
 
+machine OmegaScalarCompiler::guard_slice_term_subject(@mutable self, state: i32, term: i32,
+    bindings: OmegaEquationBindings, width: i32, subject: i32) -> i32 {
+    let expression: i32 = self.extent_index_value(subject, width);
+    return (expression >= 0) && (self.match_equation_term(state, term, OmegaEquationValue::Checked(expression), bindings) == 1);
+}
+
 machine OmegaScalarCompiler::slice_length_operand(@mutable self, expression: i32, slot: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Place -> return (self.place_roots[expression] == slot) &&
