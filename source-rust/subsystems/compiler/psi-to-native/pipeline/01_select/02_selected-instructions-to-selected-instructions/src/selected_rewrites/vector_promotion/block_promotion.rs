@@ -1331,6 +1331,10 @@ impl<'a> BlockCtx<'a> {
                                     &[raw, dst],
                                     SelectedInstructionProvenance::default(),
                                 )?;
+                                // `inst.id` now defines `raw` (keeping memory-access provenance
+                                // on the load), while `ext_inst.id` defines `dst`. Rehome `dst`'s
+                                // origin so downstream spill derivation locates `dst`'s true def.
+                                self.rehomed_origins.push((dst, inst.id, ext_inst.id, 1));
                                 out.push(ext_inst);
                             } else {
                                 out.push(SelectedInstruction {

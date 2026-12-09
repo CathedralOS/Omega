@@ -12,7 +12,7 @@
 */
 
 use crate::CopyAffinity;
-use crate::SelectedInstructionKind::{Load64, MaterializeI64};
+use crate::SelectedInstructionKind::Load64;
 use crate::SelectedStructuralTransport::ScalarReference;
 use crate::{
     SelectedBlock, SelectedInstruction, SelectedInstructionId, SelectedTerminator,
@@ -424,7 +424,7 @@ impl BlockEntry {
                     }
                     _ => {}
                 }
-                if matches!(instruction.kind, MaterializeI64 { .. })
+                if instruction.kind.is_pure_constant_rematerialization()
                     && let [operand] = instruction.operands.as_slice()
                     && operand.access == register_model::RegisterOperandAccess::Def
                 {

@@ -366,16 +366,28 @@ pub(crate) fn apply_runtime_spills_batch(
                         instructions.extend(sequence);
                     }
                 }
+                // Share one unpinned reload per spilled victim across terminator
+                // operands and all outgoing successor edges of the block. Emitting
+                // separate reloads per outgoing edge makes both reload registers
+                // live at the terminator and interfere whenever the two successors
+                // later merge into one `SameHomeComponent` (`UnsupportedEdgeTransfer`).
+                let mut end_of_block_shared: Vec<Option<VirtualRegisterId>> =
+                    vec![None; batch.len()];
                 let mut end_of_block_reload =
-                    |s_idx: usize| -> Result<VirtualRegisterId, RuntimeSpillError> {
+                    |s_idx: usize, share: bool| -> Result<VirtualRegisterId, RuntimeSpillError> {
                         let (register, admitted) = &batch[s_idx];
                         let mut unshared = None;
+                        let reload_slot = if share {
+                            &mut end_of_block_shared[s_idx]
+                        } else {
+                            &mut unshared
+                        };
                         reload_for_use(
                             admitted,
                             admitted.assignment.end_of_block_slot(block_index),
                             *register,
-                            false,
-                            &mut unshared,
+                            share,
+                            reload_slot,
                             virtual_registers,
                             &mut instructions,
                             &mut next_instruction,
@@ -389,7 +401,8 @@ pub(crate) fn apply_runtime_spills_batch(
                     if let Some(&s_idx) = victim_to_spill.get(operand.virtual_register.0 as usize)
                         && s_idx != u32::MAX
                     {
-                        operand.virtual_register = end_of_block_reload(s_idx as usize)?;
+                        operand.virtual_register =
+                            end_of_block_reload(s_idx as usize, operand.fixed_view.is_none())?;
                     }
                 }
                 for successor in super::control_successors_mut(&mut terminator)
@@ -402,7 +415,7 @@ pub(crate) fn apply_runtime_spills_batch(
                             && let Some(&s_idx) = victim_to_spill.get(argument.0 as usize)
                             && s_idx != u32::MAX
                         {
-                            *argument = end_of_block_reload(s_idx as usize)?;
+                            *argument = end_of_block_reload(s_idx as usize, true)?;
                         }
                     }
                     for binding in &mut successor.structural_bindings {
@@ -413,7 +426,7 @@ pub(crate) fn apply_runtime_spills_batch(
                             && let Some(&s_idx) = victim_to_spill.get(reg.0 as usize)
                             && s_idx != u32::MAX
                         {
-                            let reloaded = end_of_block_reload(s_idx as usize)?;
+                            let reloaded = end_of_block_reload(s_idx as usize, true)?;
                             *base = selected_instructions::SelectedAddressBase::Register(reloaded);
                         }
                     }
@@ -424,7 +437,7 @@ pub(crate) fn apply_runtime_spills_batch(
                                 && let Some(&s_idx) = victim_to_spill.get(argument.0 as usize)
                                 && s_idx != u32::MAX
                             {
-                                *argument = end_of_block_reload(s_idx as usize)?;
+                                *argument = end_of_block_reload(s_idx as usize, true)?;
                             }
                         }
                     }
@@ -881,36 +894,48 @@ pub(crate) fn apply_runtime_spill(
                     } else {
                         instructions.extend(old_iter);
                     }
-                    let mut unshared = None;
-                    let mut end_of_block_reload = |register: VirtualRegisterId| {
-                        let load_slot = admitted.assignment.end_of_block_slot(block_index);
-                        let before_len = instructions.len();
-                        let reloaded = reload_for_use(
-                            &admitted,
-                            load_slot,
-                            register,
-                            false,
-                            &mut unshared,
-                            virtual_registers,
-                            &mut instructions,
-                            &mut next_instruction,
-                            &mut next_register,
-                        )?;
-                        if load_slot != private_slot && instructions.len() > before_len {
-                            reused_reloads
-                                .entry(load_slot)
-                                .or_default()
-                                .push((block_index, instructions[before_len].id));
-                        }
-                        Ok(reloaded)
-                    };
+                    // Share one unpinned end-of-block reload across terminator operands
+                    // and all outgoing successor edges of this block so multi-successor
+                    // branches feeding a common `SameHomeComponent` diamond never create
+                    // two interfering reload registers live at the terminator.
+                    let mut end_of_block_shared = None;
+                    let mut end_of_block_reload =
+                        |register: VirtualRegisterId, share: bool| {
+                            let load_slot = admitted.assignment.end_of_block_slot(block_index);
+                            let before_len = instructions.len();
+                            let mut unshared = None;
+                            let reload_slot = if share {
+                                &mut end_of_block_shared
+                            } else {
+                                &mut unshared
+                            };
+                            let reloaded = reload_for_use(
+                                &admitted,
+                                load_slot,
+                                register,
+                                share,
+                                reload_slot,
+                                virtual_registers,
+                                &mut instructions,
+                                &mut next_instruction,
+                                &mut next_register,
+                            )?;
+                            if load_slot != private_slot && instructions.len() > before_len {
+                                reused_reloads
+                                    .entry(load_slot)
+                                    .or_default()
+                                    .push((block_index, instructions[before_len].id));
+                            }
+                            Ok(reloaded)
+                        };
                     for operand in &mut super::control_mut(&mut terminator).operands {
                         if operand.virtual_register != register
                             || operand.access != RegisterOperandAccess::Use
                         {
                             continue;
                         }
-                        operand.virtual_register = end_of_block_reload(register)?;
+                        operand.virtual_register =
+                            end_of_block_reload(register, operand.fixed_view.is_none())?;
                     }
                     for successor in super::control_successors_mut(&mut terminator)
                         .into_iter()
@@ -952,7 +977,7 @@ pub(crate) fn apply_runtime_spill(
                             {
                                 continue;
                             }
-                            let reloaded = end_of_block_reload(register)?;
+                            let reloaded = end_of_block_reload(register, true)?;
                             let SelectedValueTransport::Registers { argument, .. } =
                                 &mut binding.transport
                             else {
@@ -969,7 +994,7 @@ pub(crate) fn apply_runtime_spill(
                                         register,
                                     )
                             {
-                                let reloaded = end_of_block_reload(register)?;
+                                let reloaded = end_of_block_reload(register, true)?;
                                 *base = selected_instructions::SelectedAddressBase::Register(
                                     reloaded,
                                 );
@@ -1005,7 +1030,7 @@ pub(crate) fn apply_runtime_spill(
                                 return Err(RuntimeSpillError::SourceMismatch);
                             };
                             let reloaded = if pending.dedicated_reload {
-                                end_of_block_reload(register)?
+                                end_of_block_reload(register, true)?
                             } else {
                                 pending
                                     .loads
@@ -1034,7 +1059,7 @@ pub(crate) fn apply_runtime_spill(
                                 {
                                     continue;
                                 }
-                                let reloaded = end_of_block_reload(register)?;
+                                let reloaded = end_of_block_reload(register, true)?;
                                 let SelectedCasePayloadTransport::Registers { argument, .. } =
                                     &mut payload.transport
                                 else {
@@ -1052,15 +1077,7 @@ pub(crate) fn apply_runtime_spill(
                         remap(boundary_settlements, &boundaries, &positions, block_id)
                             .ok_or(RuntimeSpillError::SourceMismatch)?;
                     }
-                    push_position(&mut boundaries, has_settlements, instructions.len())
-                    .ok_or(RuntimeSpillError::IdentityOverflow)?;
-                push_position(&mut positions, has_settlements, instructions.len())
-                    .ok_or(RuntimeSpillError::IdentityOverflow)?;
-                if has_settlements {
-                    remap(boundary_settlements, &boundaries, &positions, block_id)
-                        .ok_or(RuntimeSpillError::SourceMismatch)?;
-                }
-                blocks.replace_block_contents(block_index, instructions, terminator);
+                    blocks.replace_block_contents(block_index, instructions, terminator);
                 }
                 Ok(())
             },

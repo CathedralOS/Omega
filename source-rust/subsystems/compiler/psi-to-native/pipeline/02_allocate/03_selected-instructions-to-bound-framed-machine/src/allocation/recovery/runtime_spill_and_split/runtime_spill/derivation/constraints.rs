@@ -1,5 +1,7 @@
 //! Target spill-instruction constraint verification and clobber/cost derivation.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::super::{BitsConversion, RuntimeSpillError, SpillWidth, slot};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
@@ -7,7 +9,93 @@ use register_model::{
 };
 use selected_instructions::VirtualRegister;
 
+/// Exhaustive transfer contract for spilling and reloading a virtual register
+/// across `(TargetArch × RegisterClass × SpillWidth)`. Every allocatable
+/// register class on x86-64 (`GPR64`, scalar `Float32`/`Float64` in `VECTOR128`,
+/// packed `VECTOR128`, packed `VECTOR256`) and AArch64 (`GPR64`, `FLOAT32`,
+/// `FLOAT64`, `VECTOR128`) resolves to one explicit variant with zero wildcard
+/// catch-alls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpillTransferKind {
+    /// 64-bit general-purpose word via direct stack-relative `Load64Frame` / `Store64`.
+    GprWordDirectFrame,
+    /// 64-bit general-purpose word via `FrameAddress` + `Load64` reload and `Store64` store.
+    GprWordIndirectLoad,
+    /// 32-bit or 64-bit IEEE float via direct stack-relative `LoadFloat64Frame` / `StoreFloat64Frame`.
+    FloatWordDirectFrame,
+    /// 32-bit or 64-bit IEEE float converted through a GPR carrier (`*ToBits`/`BitsTo*`)
+    /// and direct `Load64Frame` / `Store64`.
+    FloatWordCarrierDirectFrame,
+    /// 32-bit or 64-bit IEEE float converted through a GPR carrier with indirect `Load64` reload.
+    FloatWordCarrierIndirectLoad,
+    /// 128-bit vector via direct stack-relative `PackedLoad128Frame` / `PackedStore128Frame`.
+    Packed128DirectFrame,
+    /// 128-bit vector via `FrameAddress` + `PackedLoad128` / `PackedStore128`.
+    Packed128Indirect,
+    /// 256-bit vector (x86-64 AVX2 `ymm`) via `FrameAddress` + `PackedLoad256` / `PackedStore256`.
+    Packed256Indirect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SpillSlotDescriptor {
+    pub byte_size: u32,
+    pub alignment: u16,
+    pub direct_frame_load: bool,
+    pub direct_frame_store: bool,
+    pub direct_float_frame: bool,
+}
+
+impl SpillTransferKind {
+    pub(crate) const fn descriptor(self) -> SpillSlotDescriptor {
+        match self {
+            Self::GprWordDirectFrame | Self::FloatWordCarrierDirectFrame => SpillSlotDescriptor {
+                byte_size: 8,
+                alignment: 8,
+                direct_frame_load: true,
+                direct_frame_store: true,
+                direct_float_frame: false,
+            },
+            Self::GprWordIndirectLoad | Self::FloatWordCarrierIndirectLoad => SpillSlotDescriptor {
+                byte_size: 8,
+                alignment: 8,
+                direct_frame_load: false,
+                direct_frame_store: true,
+                direct_float_frame: false,
+            },
+            Self::FloatWordDirectFrame => SpillSlotDescriptor {
+                byte_size: 8,
+                alignment: 8,
+                direct_frame_load: true,
+                direct_frame_store: true,
+                direct_float_frame: true,
+            },
+            Self::Packed128DirectFrame => SpillSlotDescriptor {
+                byte_size: 16,
+                alignment: 16,
+                direct_frame_load: true,
+                direct_frame_store: true,
+                direct_float_frame: false,
+            },
+            Self::Packed128Indirect => SpillSlotDescriptor {
+                byte_size: 16,
+                alignment: 16,
+                direct_frame_load: false,
+                direct_frame_store: false,
+                direct_float_frame: false,
+            },
+            Self::Packed256Indirect => SpillSlotDescriptor {
+                byte_size: 32,
+                alignment: 32,
+                direct_frame_load: false,
+                direct_frame_store: false,
+                direct_float_frame: false,
+            },
+        }
+    }
+}
+
 pub(super) struct SpillAccessConstraints<'source> {
+    pub transfer_kind: SpillTransferKind,
     pub address: &'source RegisterInstructionConstraint,
     pub load: &'source RegisterInstructionConstraint,
     pub store: &'source RegisterInstructionConstraint,
@@ -63,7 +151,7 @@ pub(super) fn verify_spill_constraints<'source>(
             {
                 Some((load_key, store_key))
             }
-            _ => None,
+            (Some(_), Some(_)) | (Some(_), None) | (None, Some(_)) | (None, None) => None,
         }
     } else {
         None
@@ -98,12 +186,12 @@ pub(super) fn verify_spill_constraints<'source>(
                     keys.packed_store_128_frame.is_some(),
                     false,
                 ),
-                _ => return Err(RuntimeSpillError::UnsupportedValue),
+                (None, _) | (_, None) => return Err(RuntimeSpillError::UnsupportedValue),
             },
             // A target without 256-bit packed moves cannot spill a 256-bit packed vector.
             SpillWidth::Packed256 => match (keys.packed_load_256, keys.packed_store_256) {
                 (Some(load), Some(store)) => (load, store, false, false, false),
-                _ => return Err(RuntimeSpillError::UnsupportedValue),
+                (None, _) | (_, None) => return Err(RuntimeSpillError::UnsupportedValue),
             },
         };
     let load = environment
@@ -116,6 +204,36 @@ pub(super) fn verify_spill_constraints<'source>(
         || direct_packed_load
         || direct_float_frame;
     let direct_frame_store = !packed || direct_packed_store || direct_float_frame;
+    let transfer_kind = match width {
+        SpillWidth::Word => {
+            if direct_float_frame {
+                SpillTransferKind::FloatWordDirectFrame
+            } else if victim.class == carrier_class {
+                if direct_frame_load {
+                    SpillTransferKind::GprWordDirectFrame
+                } else {
+                    SpillTransferKind::GprWordIndirectLoad
+                }
+            } else if direct_frame_load {
+                SpillTransferKind::FloatWordCarrierDirectFrame
+            } else {
+                SpillTransferKind::FloatWordCarrierIndirectLoad
+            }
+        }
+        SpillWidth::Packed128 => {
+            if direct_packed_load && direct_packed_store {
+                SpillTransferKind::Packed128DirectFrame
+            } else {
+                SpillTransferKind::Packed128Indirect
+            }
+        }
+        SpillWidth::Packed256 => SpillTransferKind::Packed256Indirect,
+    };
+    let descriptor = transfer_kind.descriptor();
+    debug_assert_eq!(
+        (descriptor.byte_size, descriptor.alignment),
+        width.slot_shape()
+    );
     if direct_frame_load {
         if load.implicit_uses != address.implicit_uses {
             return Err(RuntimeSpillError::ConstraintMismatch);
@@ -237,8 +355,12 @@ pub(super) fn verify_spill_constraints<'source>(
     // overaligned slots (`Packed256`, alignment 32) emit alignment arithmetic
     // that clobbers `condition_flags`.
     let abi_stack_alignment_bytes = 16u16;
-    let x86_alignment_is_one = environment.target().architecture == target::Architecture::X86_64
-        && width.slot_shape().1 <= abi_stack_alignment_bytes;
+    let x86_alignment_is_one = match environment.target().architecture {
+        target::Architecture::X86_64 => descriptor.alignment <= abi_stack_alignment_bytes,
+        target::Architecture::Aarch64
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => false,
+    };
     let condition_flags_units: &[RegisterUnitId] = if x86_alignment_is_one {
         environment
             .physical()
@@ -298,6 +420,7 @@ pub(super) fn verify_spill_constraints<'source>(
     };
     let has_access_clobbers = !reload_clobbers.is_empty() || !store_clobbers.is_empty();
     Ok(SpillAccessConstraints {
+        transfer_kind,
         address,
         load,
         store,

@@ -1283,12 +1283,41 @@ public machine a64_fmov_rr(out: @mutable |obuf|::OutputBuffer, is_f64: bool, rd:
     }
 }
 
+public machine a64_ldr_x_sp(rt: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    transition {
+        (off & 7) == 0 && off <= 32760 -> emit_word(out, enc_ldr_uimm(rt, REG_SP, off)),
+        _ -> (a64_add_sp_off(REG_X16, off, out) && emit_word(out, enc_ldr_uimm(rt, REG_X16, 0)))
+    }
+}
+
+public machine a64_str_x_sp(rt: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    let base: u32 = match rt == REG_X16 { true -> REG_X17, _ -> REG_X16 };
+    transition {
+        (off & 7) == 0 && off <= 32760 -> emit_word(out, enc_str_uimm(rt, REG_SP, off)),
+        _ -> (a64_add_sp_off(base, off, out) && emit_word(out, enc_str_uimm(rt, base, 0)))
+    }
+}
+
+public machine a64_ldr_d_sp(vt: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    transition {
+        (off & 7) == 0 && off <= 32760 -> emit_word(out, enc_ldr_d_uimm(vt, REG_SP, off)),
+        _ -> (a64_add_sp_off(REG_X16, off, out) && emit_word(out, enc_ldr_d_uimm(vt, REG_X16, 0)))
+    }
+}
+
+public machine a64_str_d_sp(vt: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    transition {
+        (off & 7) == 0 && off <= 32760 -> emit_word(out, enc_str_d_uimm(vt, REG_SP, off)),
+        _ -> (a64_add_sp_off(REG_X16, off, out) && emit_word(out, enc_str_d_uimm(vt, REG_X16, 0)))
+    }
+}
+
 public machine a64_load_val_gpr(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, vid: u64, dst_r: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition {
         vr != |ra|::REG_NONE -> a64_mov_rr(out, dst_r, vr as u32),
         |ra|::is_const_imm(plan, vid) -> emit_mov_imm64(out, dst_r, |ra|::val_const_bits(ir, plan, vid)),
-        _ -> emit_word(out, enc_ldr_uimm(dst_r, REG_SP, val_off(plan, pc, vid)))
+        _ -> a64_ldr_x_sp(dst_r, val_off(plan, pc, vid), out)
     }
 }
 
@@ -1296,7 +1325,7 @@ public machine a64_store_gpr_val(plan: @|ra|::RegAllocPlan, pc: u64, src_r: u32,
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition vr != |ra|::REG_NONE {
         true -> a64_mov_rr(out, vr as u32, src_r),
-        _ -> emit_word(out, enc_str_uimm(src_r, REG_SP, val_off(plan, pc, vid)))
+        _ -> a64_str_x_sp(src_r, val_off(plan, pc, vid), out)
     }
 }
 
@@ -1304,7 +1333,7 @@ public machine a64_load_val_fp(plan: @|ra|::RegAllocPlan, pc: u64, vid: u64, dst
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition vr != |ra|::REG_NONE {
         true -> a64_fmov_rr(out, is_f64, dst_v, vr as u32),
-        _ -> emit_word(out, enc_ldr_d_uimm(dst_v, REG_SP, val_off(plan, pc, vid)))
+        _ -> a64_ldr_d_sp(dst_v, val_off(plan, pc, vid), out)
     }
 }
 
@@ -1312,7 +1341,7 @@ public machine a64_store_fp_val(plan: @|ra|::RegAllocPlan, pc: u64, src_v: u32, 
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition vr != |ra|::REG_NONE {
         true -> a64_fmov_rr(out, is_f64, vr as u32, src_v),
-        _ -> emit_word(out, enc_str_d_uimm(src_v, REG_SP, val_off(plan, pc, vid)))
+        _ -> a64_str_d_sp(src_v, val_off(plan, pc, vid), out)
     }
 }
 
@@ -1320,6 +1349,7 @@ public machine a64_ldr_pair_sp(rt1: u32, rt2: u32, off: u32, out: @mutable |obuf
     transition {
         off <= 504 && (off & 7) == 0 -> emit_word(out, enc_ldp_uimm(rt1, rt2, REG_SP, off)),
         off <= 32752 && (off & 7) == 0 -> (emit_word(out, enc_ldr_uimm(rt1, REG_SP, off)) && emit_word(out, enc_ldr_uimm(rt2, REG_SP, off + 8))),
+        (off & 7) == 0 -> (a64_add_sp_off(REG_X16, off, out) && emit_word(out, enc_ldp_uimm(rt1, rt2, REG_X16, 0))),
         _ -> false
     }
 }
@@ -1328,6 +1358,8 @@ public machine a64_str_pair_sp(rt1: u32, rt2: u32, off: u32, out: @mutable |obuf
     transition {
         off <= 504 && (off & 7) == 0 -> emit_word(out, enc_stp_uimm(rt1, rt2, REG_SP, off)),
         off <= 32752 && (off & 7) == 0 -> (emit_word(out, enc_str_uimm(rt1, REG_SP, off)) && emit_word(out, enc_str_uimm(rt2, REG_SP, off + 8))),
+        (off & 7) == 0 && rt1 != REG_X16 && rt2 != REG_X16 -> (a64_add_sp_off(REG_X16, off, out) && emit_word(out, enc_stp_uimm(rt1, rt2, REG_X16, 0))),
+        (off & 7) == 0 && rt1 != REG_X17 && rt2 != REG_X17 -> (a64_add_sp_off(REG_X17, off, out) && emit_word(out, enc_stp_uimm(rt1, rt2, REG_X17, 0))),
         _ -> false
     }
 }

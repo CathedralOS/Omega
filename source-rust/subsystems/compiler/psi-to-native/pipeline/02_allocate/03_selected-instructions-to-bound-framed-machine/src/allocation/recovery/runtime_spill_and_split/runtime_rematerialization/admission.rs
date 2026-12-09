@@ -1,10 +1,12 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use operation_evidence::provenance::ValueDefinitionSite;
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{
-    FrameStorageSlotId, LocalStorageSlotId, SelectedCasePayloadTransport, SelectedFunction,
-    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    FrameStorageSlotId, LocalStorageSlotId, RematerializationClass, SelectedCasePayloadTransport,
+    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
     SelectedStructuralTransport, SelectedValueTransport, VirtualRegister, VirtualRegisterId,
     VirtualRegisterOrigin,
@@ -214,7 +216,15 @@ fn admit_inner<'source>(
             place,
             byte_offset,
         } => (instruction, Lineage::AbiTransport { place, byte_offset }),
-        _ => return Err(RuntimeRematerializationError::UnsupportedValue),
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::EntryParameter { .. }
+        | VirtualRegisterOrigin::BlockParameter { .. } => {
+            return Err(RuntimeRematerializationError::UnsupportedValue);
+        }
     };
     if victim.entry_fixed_view.is_some() {
         return Err(RuntimeRematerializationError::UnsupportedValue);
@@ -232,42 +242,72 @@ fn admit_inner<'source>(
     let mut initializer = None;
     let abi_stack_alignment_bytes = 16u16;
     let mut frame_address_alignment_is_one = false;
-    let row_key = match defined_instruction.kind {
-        SelectedInstructionKind::MaterializeI64 { .. } => {
+    let valid_pure_lineage = || match lineage {
+        Lineage::Value(_) => matches!(
+            victim.definition_site,
+            None | Some(ValueDefinitionSite::FunctionParameter(_))
+                | Some(ValueDefinitionSite::BlockParameter { .. })
+                | Some(ValueDefinitionSite::Node { .. })
+        ),
+        Lineage::AbiTransport { .. } | Lineage::Scratch => victim.definition_site.is_none(),
+    };
+    let has_memory_access = || match batch_ctx {
+        Some(ctx) => !ctx.accesses_for_instruction(definition).is_empty(),
+        None => function
+            .memory_accesses
+            .iter()
+            .any(|access| access.instruction == definition),
+    };
+    let remat_class = defined_instruction.kind.rematerialization_class();
+    let is_pure_constant = defined_instruction
+        .kind
+        .is_pure_constant_rematerialization();
+    let row_key = match remat_class {
+        RematerializationClass::MaterializeI64 => {
             let scalar_payload = match victim.scalar_type {
                 ScalarType::Callable(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_) => true,
                 ScalarType::Integer(integer) => {
                     !integer.is_address() && matches!(integer.bits(), Some(1..=64))
                 }
             };
-            let valid_lineage = match lineage {
-                Lineage::Value(_) => matches!(
-                    victim.definition_site,
-                    None | Some(ValueDefinitionSite::FunctionParameter(_))
-                        | Some(ValueDefinitionSite::BlockParameter { .. })
-                        | Some(ValueDefinitionSite::Node { .. })
-                ),
-                Lineage::AbiTransport { .. } | Lineage::Scratch => victim.definition_site.is_none(),
-            };
-            if !valid_lineage
+            if !valid_pure_lineage()
                 || !scalar_payload
                 || !function.blocks.has_materialize_definition(register)
-                || match batch_ctx {
-                    Some(ctx) => !ctx.accesses_for_instruction(definition).is_empty(),
-                    None => function
-                        .memory_accesses
-                        .iter()
-                        .any(|access| access.instruction == definition),
-                }
+                || has_memory_access()
             {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
             keys.materialize_i64
         }
-        SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(slot),
-            byte_offset,
-        } if !matches!(slot, LocalStorageSlotId::Spill { .. }) => {
+        RematerializationClass::MaterializeScalarFloatImmediate => {
+            if !valid_pure_lineage()
+                || !matches!(victim.scalar_type, ScalarType::IeeeFloat(_))
+                || !function.blocks.has_materialize_definition(register)
+                || has_memory_access()
+            {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            keys.materialize_scalar_float_immediate
+                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+        }
+        RematerializationClass::PackedMaterializeZero => {
+            if !valid_pure_lineage()
+                || !function.blocks.has_materialize_definition(register)
+                || has_memory_access()
+            {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            keys.packed_materialize_zero
+                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+        }
+        RematerializationClass::LocalFrameAddress => {
+            let SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset,
+            } = defined_instruction.kind
+            else {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            };
             frame_address_alignment_is_one = function
                 .contracts
                 .local_storage_slots
@@ -342,7 +382,10 @@ fn admit_inner<'source>(
                         }
                         initializer = Some(write.instruction);
                     }
-                    _ => return Err(RuntimeRematerializationError::UnsupportedValue),
+                    SelectedMemoryAccessOrigin::Operation(_)
+                    | SelectedMemoryAccessOrigin::Edge(_) => {
+                        return Err(RuntimeRematerializationError::UnsupportedValue);
+                    }
                 }
                 Ok(())
             };
@@ -362,7 +405,9 @@ fn admit_inner<'source>(
             keys.frame_address
                 .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
         }
-        _ => return Err(RuntimeRematerializationError::UnsupportedValue),
+        RematerializationClass::None => {
+            return Err(RuntimeRematerializationError::UnsupportedValue);
+        }
     };
     if local_batch && initializer.is_none() {
         return Err(RuntimeRematerializationError::UnsupportedValue);
@@ -384,8 +429,7 @@ fn admit_inner<'source>(
     if !row.implicit_defs.is_empty()
         || !reads_only_fixed_units
         || (local_batch && row.implicit_uses.iter().any(|u| row.clobbers.contains(u)))
-        || (row_key == keys.materialize_i64
-            && (!row.implicit_uses.is_empty() || !row.clobbers.is_empty()))
+        || (is_pure_constant && (!row.implicit_uses.is_empty() || !row.clobbers.is_empty()))
         || row_operand.access != RegisterOperandAccess::Def
         || row_operand.class != victim.class
         || row_operand.fixed_view.is_some()
@@ -471,7 +515,11 @@ fn admit_inner<'source>(
                         .checked_add(1)
                         .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
                 }
-                _ => return Err(RuntimeRematerializationError::UnsupportedUse),
+                RegisterOperandAccess::Use
+                | RegisterOperandAccess::Def
+                | RegisterOperandAccess::UseDef => {
+                    return Err(RuntimeRematerializationError::UnsupportedUse);
+                }
             }
         }
         let mut retains_edge_address = false;
@@ -560,7 +608,8 @@ fn admit_inner<'source>(
                         {
                             return Err(RuntimeRematerializationError::UnsupportedUse);
                         }
-                        _ => {}
+                        SelectedCasePayloadTransport::Unmaterialized { .. }
+                        | SelectedCasePayloadTransport::Unused => {}
                     }
                 }
             }
@@ -623,7 +672,11 @@ fn admit_inner<'source>(
                                 .checked_add(1)
                                 .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
                         }
-                        _ => return Err(RuntimeRematerializationError::UnsupportedUse),
+                        RegisterOperandAccess::Def
+                        | RegisterOperandAccess::Use
+                        | RegisterOperandAccess::UseDef => {
+                            return Err(RuntimeRematerializationError::UnsupportedUse);
+                        }
                     }
                 }
             }
@@ -666,7 +719,15 @@ fn admit_inner<'source>(
         crate::allocation::RuntimeSpillError::SourceMismatch => {
             RuntimeRematerializationError::SourceMismatch
         }
-        _ => RuntimeRematerializationError::UnsupportedUse,
+        crate::allocation::RuntimeSpillError::UnsupportedValue
+        | crate::allocation::RuntimeSpillError::UnsupportedControlFlow
+        | crate::allocation::RuntimeSpillError::UnsupportedUse
+        | crate::allocation::RuntimeSpillError::ConstraintMismatch
+        | crate::allocation::RuntimeSpillError::WorkBudgetExceeded
+        | crate::allocation::RuntimeSpillError::IdentityOverflow
+        | crate::allocation::RuntimeSpillError::ClobberedSpillReload => {
+            RuntimeRematerializationError::UnsupportedUse
+        }
     };
     require_dominated_uses(
         dominance,
@@ -711,7 +772,7 @@ fn admit_inner<'source>(
         lineage,
         kind: defined_instruction.kind,
         provenance: match lineage {
-            Lineage::Value(source_value) if row_key == keys.materialize_i64 => {
+            Lineage::Value(source_value) if is_pure_constant => {
                 SelectedInstructionProvenance::from_data(
                     selected_instructions::SelectedInstructionProvenanceData {
                         values: vec![source_value],
@@ -719,10 +780,14 @@ fn admit_inner<'source>(
                     },
                 )
             }
-            _ if initializer.is_some() => {
+            Lineage::Value(_) | Lineage::Scratch | Lineage::AbiTransport { .. }
+                if initializer.is_some() =>
+            {
                 SelectedInstructionProvenance::from_data(Default::default())
             }
-            _ => defined_instruction.provenance.clone(),
+            Lineage::Value(_) | Lineage::Scratch | Lineage::AbiTransport { .. } => {
+                defined_instruction.provenance.clone()
+            }
         },
         first_instruction,
         first_register,

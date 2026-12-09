@@ -1,9 +1,14 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedInstruction, SelectedInstructionId,
     SelectedInstructionKind, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
 };
 
-use super::{RuntimeSpillDerivation, RuntimeSpillError, SpillWidth, VictimLineage};
+use super::{
+    RuntimeSpillDerivation, RuntimeSpillError, SpillWidth, VictimLineage,
+    derivation::SpillTransferKind,
+};
 
 /// The origin of a register a spill sequence defines at `instruction`,
 /// operand `operand`: it restates the victim's Psi value or place, or, for
@@ -344,11 +349,21 @@ pub(crate) fn store(
             )),
             store: crate::allocation::rewrites::instruction(
                 store_instruction,
-                match admitted.width {
-                    SpillWidth::Packed256 => {
+                match admitted.transfer_kind {
+                    SpillTransferKind::Packed256Indirect => {
                         SelectedInstructionKind::PackedStore256 { byte_offset: 0 }
                     }
-                    _ => SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                    SpillTransferKind::Packed128Indirect
+                    | SpillTransferKind::Packed128DirectFrame => {
+                        SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
+                    }
+                    SpillTransferKind::GprWordDirectFrame
+                    | SpillTransferKind::GprWordIndirectLoad
+                    | SpillTransferKind::FloatWordDirectFrame
+                    | SpillTransferKind::FloatWordCarrierDirectFrame
+                    | SpillTransferKind::FloatWordCarrierIndirectLoad => {
+                        unreachable!("word spill does not take packed store branch")
+                    }
                 },
                 admitted.store,
                 &[address_register, stored],

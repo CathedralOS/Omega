@@ -15,13 +15,14 @@ use selection::{
     FunctionRoster, admissible_rematerialization_indexed, admissible_split_indexed,
     select_cold_headroom_candidates, select_roster_candidate, step_dominance,
 };
+use single_function::SingleFunctionNoCandidateRecovered;
 #[cfg(test)]
-pub(crate) use single_function::recover_single_function;
+pub(crate) use single_function::{
+    SingleFunctionRecovered, recover_single_function, recover_single_function_no_candidate_views,
+};
 #[cfg(not(test))]
-use single_function::recover_single_function;
 use single_function::{
-    SingleFunctionNoCandidateRecovered, SingleFunctionRecovered,
-    recover_single_function_no_candidate_views,
+    SingleFunctionRecovered, recover_single_function, recover_single_function_no_candidate_views,
 };
 
 use super::{

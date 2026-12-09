@@ -4215,3 +4215,238 @@ fn coalesces_eight_16bit_shifted_alu_stores_into_packed_store128() {
         );
     }
 }
+
+#[test]
+fn signed_narrow_load_promotion_rehomes_result_origin_to_sign_extend() {
+    for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let fa_key = keys.frame_address.unwrap();
+        let fa_row = env.constraint(fa_key).unwrap();
+        let store_key = keys.store.unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let load32_key = keys.load32.unwrap();
+        let load32_row = env.constraint(load32_key).unwrap();
+        let copy_row = env.constraint(keys.copy_i64).unwrap();
+        let ret_key = keys.return_unit;
+        let gpr = fa_row.operands[0].class;
+
+        let local_slot = LocalStorageSlotId::Inlined {
+            call_site: 1,
+            slot_index: 2,
+        };
+        let p_ext = VirtualRegisterId(0);
+        let p_slot = VirtualRegisterId(1);
+        let r_raw_val = VirtualRegisterId(2);
+        let r_loaded = VirtualRegisterId(3);
+        let r_ext = VirtualRegisterId(4);
+        let r_dst = VirtualRegisterId(5);
+
+        let i32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+        let vregs = vec![
+            VirtualRegister {
+                id: p_ext,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: p_slot,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: r_raw_val,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(1),
+                    source_value: ValueId::new(2).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: r_loaded,
+                scalar_type: i32_ty,
+                class: gpr,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(3),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: r_ext,
+                scalar_type: i32_ty,
+                class: gpr,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(4),
+                    source_value: ValueId::new(4).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: r_dst,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(5),
+                    source_value: ValueId::new(5).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+
+        // Store 4 bytes to an inlined local slot, then load 32-bit + SignExtendI32.
+        // When `block_promotion` splits a signed narrow load into `Load32(inst.id -> raw)`
+        // + `SignExtendI32(ext_inst.id -> dst)`, `dst.origin.instruction` MUST be rehomed
+        // to `ext_inst.id` so `runtime_spill` locates `dst`'s actual defining instruction.
+        let insts = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(local_slot),
+                    byte_offset: 0,
+                },
+                constraint: fa_key,
+                operands: vec![op_from(fa_row, 0, p_slot)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::Load32 { byte_offset: 0 },
+                constraint: load32_key,
+                operands: vec![
+                    op_from(load32_row, 0, p_ext),
+                    op_from(load32_row, 1, r_raw_val),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 4,
+                },
+                constraint: store_key,
+                operands: vec![
+                    op_from(store_row, 0, p_slot),
+                    op_from(store_row, 1, r_raw_val),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: SelectedInstructionKind::Load32 { byte_offset: 0 },
+                constraint: load32_key,
+                operands: vec![
+                    op_from(load32_row, 0, p_slot),
+                    op_from(load32_row, 1, r_loaded),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(4),
+                kind: SelectedInstructionKind::SignExtendI32,
+                constraint: keys.copy_i64,
+                operands: vec![op_from(copy_row, 0, r_loaded), op_from(copy_row, 1, r_ext)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(5),
+                kind: SelectedInstructionKind::CopyI64,
+                constraint: keys.copy_i64,
+                operands: vec![op_from(copy_row, 0, r_ext), op_from(copy_row, 1, r_dst)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(6),
+                kind: SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                constraint: store_key,
+                operands: vec![op_from(store_row, 0, p_ext), op_from(store_row, 1, r_dst)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+
+        let mut func = base_function(
+            vec![SelectedLocalStorageSlot {
+                id: local_slot,
+                byte_size: 16,
+                alignment: 8,
+            }],
+            vregs,
+            insts,
+            SelectedInstructionId(7),
+            ret_key,
+        );
+        promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+        // Every referenced instruction-defined VirtualRegister must have its
+        // `origin.origin_instruction()` actually define that register.
+        for vreg in &func.virtual_registers {
+            let Some(origin_inst_id) = vreg.origin.origin_instruction() else {
+                continue;
+            };
+            let is_used_or_def = func.blocks.iter().any(|b| {
+                b.instructions
+                    .iter()
+                    .any(|i| i.operands.iter().any(|o| o.virtual_register == vreg.id))
+            });
+            if !is_used_or_def {
+                continue;
+            }
+            let defines_vreg = func.blocks.iter().any(|b| {
+                b.instructions.iter().any(|i| {
+                    i.id == origin_inst_id
+                        && i.operands
+                            .iter()
+                            .any(|o| o.virtual_register == vreg.id && o.access.writes())
+                })
+            });
+            assert!(
+                defines_vreg,
+                "{target:?}: vreg {:?} has origin {:?}, which does not define it",
+                vreg.id, vreg.origin
+            );
+        }
+    }
+}
