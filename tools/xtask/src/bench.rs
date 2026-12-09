@@ -5,6 +5,9 @@
 //! Subcommands:
 //! - `cargo xtask bench suite [options]`    — run `suite/v1` via `tools/bench/build.omg`
 //! - `cargo xtask bench runtime [options]`  — build kernels, stage `rust_lexer`, run `runtime/v1`
+//! - `cargo xtask bench diff [options]`     — stage-by-stage diff of two `suite/v1` TSVs
+//! - `cargo xtask bench runtime-diff ...`   — kernel-by-kernel diff of two `runtime/v1` TSVs
+//! - `cargo xtask bench gate [options]`     — fail non-zero on compile wall, peak RSS, or scaling regressions
 //! - `cargo xtask bench collect [options]`  — compute SHA-256 in Rust, run `collect-dashboard`, validate JSON
 //! - `cargo xtask bench all [options]`      — run `suite`, `runtime`, optional `collect`, and `validate`
 //! - `cargo xtask bench validate [options]` — validate `wiki/benchmarks/data/*.json` and dashboard JS
@@ -16,6 +19,8 @@ use std::process::{Command, Stdio};
 
 #[path = "bench_apps.rs"]
 mod bench_apps;
+#[path = "bench_gate.rs"]
+mod bench_gate;
 
 use serde_json::Value;
 
@@ -38,12 +43,15 @@ fn usage() -> &'static str {
 usage: cargo xtask bench <subcommand> [options]
 
 subcommands:
-  suite      Run compiler throughput benchmarks (suite/v1) via tools/bench/build.omg
-  apps       Run real-application compiler benchmarks (omega_self_host, omega_prism, squalr)
-  runtime    Build frozen kernels, stage rust_lexer if present, and run runtime/v1
-  collect    Compute binary SHA-256 natively, update dashboard JSON, and validate
-  all        Run suite -> runtime -> optional collect -> validate in one command
-  validate   Validate wiki/benchmarks/data/index.json, host JSONs, and dashboard JS
+  suite         Run compiler throughput benchmarks (suite/v1) via tools/bench/build.omg
+  apps          Run real-application compiler benchmarks (omega_self_host, omega_prism, squalr)
+  runtime       Build frozen kernels, stage rust_lexer if present, and run runtime/v1
+  diff          Stage-by-stage diff of two suite/v1 TSV files via tools/bench/build.omg
+  runtime-diff  Kernel-by-kernel diff of two runtime/v1 TSV files via tools/bench/build.omg
+  gate          Fail non-zero on compile wall-time, peak-RSS, or scaling regressions
+  collect       Compute binary SHA-256 natively, update dashboard JSON, and validate
+  all           Run suite -> runtime -> optional collect -> validate in one command
+  validate      Validate wiki/benchmarks/data/index.json, host JSONs, and dashboard JS
 
 common options:
   --omega <path>          Path to omega binary (default: target/release/omega[.exe])
@@ -74,7 +82,13 @@ common options:
   --use-local-head        Use local sibling checkout HEAD instead of pinned SHA (apps)
   --list                  List registered real-app benchmarks and exit (apps)
   --data-dir <dir>        Directory to validate (default: wiki/benchmarks/data)
-  --skip-js-check         Skip deno/node syntax check of wiki/benchmarks/benchmarks.js"
+  --skip-js-check         Skip deno/node syntax check of wiki/benchmarks/benchmarks.js
+  --baseline <path>       Baseline TSV or host JSON for `diff`, `runtime-diff`, or `gate`
+  --candidate <path>      Candidate TSV or host JSON for `diff`, `runtime-diff`, or `gate` (gate runs `suite` if omitted)
+  --max-wall-pct <pct>    Max allowed compile wall regression % for `gate` (default: 15.0)
+  --max-rss-pct <pct>     Max allowed peak RSS regression % for `gate` (default: 20.0)
+  --min-wall-ms <ms>      Minimum wall ms before wall % gate applies (default: 5.0)
+  --allow-superlinear     Do not fail `gate` on 16x/1x superlinear scaling regressions"
 }
 
 #[derive(Debug, Default)]
@@ -111,6 +125,12 @@ struct BenchArgs {
     list_only: bool,
     data_dir: Option<PathBuf>,
     skip_js_check: bool,
+    baseline: Option<PathBuf>,
+    candidate: Option<PathBuf>,
+    max_wall_pct: Option<f64>,
+    max_rss_pct: Option<f64>,
+    min_wall_ms: Option<f64>,
+    allow_superlinear: bool,
 }
 
 fn parse_args(args: &[String]) -> Result<BenchArgs, String> {
@@ -172,7 +192,9 @@ fn parse_args(args: &[String]) -> Result<BenchArgs, String> {
                     .split_once('=')
                     .ok_or_else(|| format!("--app-dir expects `<id>=<path>`, got `{raw}`"))?;
                 if id.is_empty() || path.is_empty() {
-                    return Err(format!("--app-dir expects non-empty `<id>=<path>`, got `{raw}`"));
+                    return Err(format!(
+                        "--app-dir expects non-empty `<id>=<path>`, got `{raw}`"
+                    ));
                 }
                 parsed.app_dirs.insert(id.to_owned(), PathBuf::from(path));
             }
@@ -180,6 +202,18 @@ fn parse_args(args: &[String]) -> Result<BenchArgs, String> {
             "--list" => parsed.list_only = true,
             "--data-dir" => parsed.data_dir = Some(PathBuf::from(next(&mut i, flag)?)),
             "--skip-js-check" => parsed.skip_js_check = true,
+            "--baseline" => parsed.baseline = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--candidate" => parsed.candidate = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--max-wall-pct" => {
+                parsed.max_wall_pct = Some(parse_non_neg_f64(&next(&mut i, flag)?, flag)?)
+            }
+            "--max-rss-pct" => {
+                parsed.max_rss_pct = Some(parse_non_neg_f64(&next(&mut i, flag)?, flag)?)
+            }
+            "--min-wall-ms" => {
+                parsed.min_wall_ms = Some(parse_non_neg_f64(&next(&mut i, flag)?, flag)?)
+            }
+            "--allow-superlinear" => parsed.allow_superlinear = true,
             other => return Err(format!("unknown flag `{other}`")),
         }
         i += 1;
@@ -199,6 +233,16 @@ fn parse_range(raw: &str, flag: &str, lo: u64, hi: u64) -> Result<u64, String> {
     Ok(val)
 }
 
+fn parse_non_neg_f64(raw: &str, flag: &str) -> Result<f64, String> {
+    let val = raw
+        .parse::<f64>()
+        .map_err(|_| format!("{flag}: `{raw}` is not a finite non-negative number"))?;
+    if !val.is_finite() || val < 0.0 {
+        return Err(format!("{flag}: `{val}` must be finite and >= 0"));
+    }
+    Ok(val)
+}
+
 pub fn run(args: &[String]) -> Result<(), u8> {
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
         println!("{}", usage());
@@ -214,6 +258,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         "suite" => run_suite(&root, &parsed).map(|_| ()),
         "apps" => run_apps(&root, &parsed).map(|_| ()),
         "runtime" => run_runtime(&root, &parsed).map(|_| ()),
+        "diff" => run_bench_diff(&root, &parsed, "diff"),
+        "runtime-diff" => run_bench_diff(&root, &parsed, "runtime-diff"),
+        "gate" => run_gate(&root, &parsed),
         "collect" => run_collect(&root, &parsed),
         "all" => run_all(&root, &parsed),
         "validate" => run_validate(&root, &parsed),
@@ -351,9 +398,9 @@ fn run_status(cmd: &mut Command, label: &str) -> Result<(), String> {
 fn host_artifact_store_base() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        return std::env::var_os("LOCALAPPDATA")
+        std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
-            .filter(|path| path.is_absolute());
+            .filter(|path| path.is_absolute())
     }
     #[cfg(target_os = "macos")]
     {
@@ -673,6 +720,100 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
 
     run_status(&mut cmd, "tools/bench runtime/v1")?;
     Ok(tsv_host)
+}
+
+fn run_bench_diff(root: &Path, args: &BenchArgs, subcmd: &str) -> Result<(), String> {
+    let omega = resolve_omega(root, args.omega.as_deref())?;
+    let base_raw = args
+        .baseline
+        .as_deref()
+        .ok_or_else(|| format!("{subcmd} requires --baseline <tsv>"))?;
+    let cand_raw = args
+        .candidate
+        .as_deref()
+        .ok_or_else(|| format!("{subcmd} requires --candidate <tsv>"))?;
+
+    let base_abs = resolve_path(root, base_raw)
+        .canonicalize()
+        .map_err(|e| format!("baseline {}: {e}", base_raw.display()))?;
+    let cand_abs = resolve_path(root, cand_raw)
+        .canonicalize()
+        .map_err(|e| format!("candidate {}: {e}", cand_raw.display()))?;
+    let base_dir = base_abs.parent().ok_or("baseline has no parent dir")?;
+    let cand_dir = cand_abs.parent().ok_or("candidate has no parent dir")?;
+    let base_name = base_abs
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("non-UTF-8 baseline filename")?;
+    let cand_name = cand_abs
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("non-UTF-8 candidate filename")?;
+
+    let mut cmd = Command::new(&omega);
+    cmd.current_dir(root)
+        .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+        .args([
+            "run",
+            "--psi-work-budget",
+            PSI_WORK_BUDGET,
+            "--run-directories-readonly",
+            &mount_spec(base_dir, "/base"),
+            "--run-directories-readonly",
+            &mount_spec(cand_dir, "/cand"),
+        ])
+        .arg(root.join("tools/bench/build.omg"))
+        .args([
+            "--",
+            subcmd,
+            &format!("/base/{base_name}"),
+            &format!("/cand/{cand_name}"),
+        ]);
+    run_status(&mut cmd, &format!("tools/bench {subcmd}"))
+}
+
+fn run_gate(root: &Path, args: &BenchArgs) -> Result<(), String> {
+    let baseline_path = resolve_path(
+        root,
+        args.baseline
+            .as_deref()
+            .ok_or("gate requires --baseline <tsv-or-host-json>")?,
+    );
+    let profile = args.profile.as_deref().unwrap_or("omega-in-rust");
+    let baseline = bench_gate::load_metrics(&baseline_path, profile)?;
+
+    let candidate_path = match &args.candidate {
+        Some(path) => resolve_path(root, path),
+        None => run_suite(root, args)?,
+    };
+    let candidate = bench_gate::load_metrics(&candidate_path, profile)?;
+
+    let defaults = bench_gate::GateConfig::default();
+    let cfg = bench_gate::GateConfig {
+        max_wall_pct: args.max_wall_pct.unwrap_or(defaults.max_wall_pct),
+        max_rss_pct: args.max_rss_pct.unwrap_or(defaults.max_rss_pct),
+        min_wall_ms: args.min_wall_ms.unwrap_or(defaults.min_wall_ms),
+        check_scaling: !args.allow_superlinear,
+        max_scaling_ratio: defaults.max_scaling_ratio,
+        only: args.only.clone(),
+    };
+    let report = bench_gate::evaluate_gate(&baseline, &candidate, &cfg)?;
+    print!("{}", report.table);
+    if report.failures.is_empty() {
+        println!(
+            "bench gate: PASS ({} workload(s) within +{:.1}% wall, +{:.1}% RSS)",
+            report.compared_count, cfg.max_wall_pct, cfg.max_rss_pct
+        );
+        Ok(())
+    } else {
+        for f in &report.failures {
+            eprintln!("bench gate: FAIL: {f}");
+        }
+        Err(format!(
+            "{} regression(s) exceeded gate ceilings",
+            report.failures.len()
+        ))
+    }
 }
 
 fn run_collect(root: &Path, args: &BenchArgs) -> Result<(), String> {

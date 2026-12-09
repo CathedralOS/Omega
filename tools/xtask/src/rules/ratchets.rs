@@ -99,15 +99,43 @@ fn is_test_filename(name: &str) -> bool {
         || name.ends_with("_tests.omg")
 }
 
-fn is_product_path(root: &Path, path: &Path) -> bool {
+pub(super) fn is_product_path(root: &Path, path: &Path) -> bool {
     let Ok(rel) = path.strip_prefix(root) else {
         return false;
     };
-    let has_test_dir = rel
-        .components()
-        .any(|c| matches!(c.as_os_str().to_str(), Some("tests" | "benches")));
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    is_product_rel_path(&rel.to_string_lossy().replace('\\', "/"))
+}
+
+pub(crate) fn is_product_rel_path(rel: &str) -> bool {
+    let has_test_dir = rel.split('/').any(|c| matches!(c, "tests" | "benches"));
+    let name = rel.rsplit('/').next().unwrap_or(rel);
     !has_test_dir && !is_test_filename(name)
+}
+
+/// 1-based inclusive line ranges of `#[cfg(test)] mod ... { ... }` blocks in `text`.
+pub(crate) fn test_module_line_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let bytes = text.as_bytes();
+    let mut offset = 0usize;
+    while let Some((rel_start, rel_open_after)) = find_test_module(&text[offset..]) {
+        let start = offset + rel_start;
+        let open_after = offset + rel_open_after;
+        let mut depth = 1i32;
+        let mut pos = open_after;
+        while depth > 0 && pos < bytes.len() {
+            match bytes[pos] {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => {}
+            }
+            pos += 1;
+        }
+        let start_line = text[..start].bytes().filter(|&b| b == b'\n').count() + 1;
+        let end_line = text[..pos].bytes().filter(|&b| b == b'\n').count() + 1;
+        ranges.push((start_line, end_line));
+        offset = pos;
+    }
+    ranges
 }
 
 fn product_rust_files(root: &Path, directories: &[&str]) -> Result<Vec<PathBuf>, String> {
@@ -1026,6 +1054,45 @@ pub(super) fn format_ratchet_file(spec: &RatchetSpec, counts: &BTreeMap<String, 
         lines.push(format!("{count} {path}"));
     }
     lines.join("\n") + "\n"
+}
+
+/// Reject PRs that raise a ratchet baseline ceiling relative to `base`.
+/// Rename-safe: moving a file under `git diff -M` preserves its prior ceiling.
+pub(super) fn ratchet_baseline_increase_violations(
+    spec: &RatchetSpec,
+    base: &BTreeMap<String, usize>,
+    head: &BTreeMap<String, usize>,
+    renames: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let mut violations = Vec::new();
+    let default_base = match spec.mode {
+        RatchetMode::Exact => 0,
+        RatchetMode::Ceiling { default_limit } => default_limit,
+    };
+    for (path, &head_allowed) in head {
+        let base_allowed = base
+            .get(path)
+            .copied()
+            .or_else(|| renames.get(path).and_then(|old| base.get(old).copied()))
+            .unwrap_or(default_base);
+        if head_allowed > base_allowed {
+            violations.push(format!(
+                "{}: ceiling increased for `{path}` from {base_allowed} to {head_allowed} relative to base; ratchet baselines may only stay flat or move down",
+                spec.baseline
+            ));
+        }
+    }
+    if matches!(spec.mode, RatchetMode::Exact) {
+        let base_total: usize = base.values().sum();
+        let head_total: usize = head.values().sum();
+        if head_total > base_total && violations.is_empty() {
+            violations.push(format!(
+                "{}: total ratchet ceiling increased from {base_total} to {head_total} relative to base; ratchet baselines may only stay flat or move down",
+                spec.baseline
+            ));
+        }
+    }
+    violations
 }
 
 pub(super) fn ratchet_violations(
