@@ -1265,21 +1265,28 @@ pub(crate) fn transport<'locations>(
     if !before.cases.has_case_info() && base.cases.is_empty() && !has_copyable_case_types {
         return Some(base.cases.clone());
     }
-    let reads = transfer.reads();
-    let position = transfer.position();
-    let writes = definitions
-        .and_then(|known| written_locations(replay, machine, before, known, position, reads));
     let mut derivations = derivations.peekable();
-    if derivations.peek().is_none() && writes.as_ref().is_some_and(|writes| writes.is_empty()) {
+    let position = transfer.position();
+    if base.cases.is_empty() && derivations.peek().is_none() {
         return Some(base.cases.clone());
     }
-    let survival = Survival::new(storage, writes.as_deref());
-    let keep_copy = |subject: &DescriptorLocation| {
-        survival.keeps(storage, subject, DescriptorLocation::overlaps)
-    };
+    let mut computed_writes: Option<Option<std::borrow::Cow<'_, [DescriptorLocation]>>> = None;
     let mut cases = if base.cases.is_empty() {
         None
     } else {
+        let reads = transfer.reads();
+        let writes = computed_writes.get_or_insert_with(|| {
+            definitions.and_then(|known| {
+                written_locations(replay, machine, before, known, position, reads)
+            })
+        });
+        if derivations.peek().is_none() && writes.as_ref().is_some_and(|writes| writes.is_empty()) {
+            return Some(base.cases.clone());
+        }
+        let survival = Survival::new(storage, writes.as_deref());
+        let keep_copy = |subject: &DescriptorLocation| {
+            survival.keeps(storage, subject, DescriptorLocation::overlaps)
+        };
         // Calls carry a conservative mutation ceiling for their arguments. It can
         // leave a privately held tag intact even when their referents are unknown.
         // The result and every consumed or replaced place still retire their facts,
@@ -1594,6 +1601,16 @@ pub(crate) fn transport<'locations>(
             }
         }
         if !copies.is_empty() {
+            let same_cases = Arc::ptr_eq(&before.cases, &base.cases);
+            let survival = same_cases.then(|| {
+                let reads = transfer.reads();
+                let writes = computed_writes.get_or_insert_with(|| {
+                    definitions.and_then(|known| {
+                        written_locations(replay, machine, before, known, position, reads)
+                    })
+                });
+                Survival::new(storage, writes.as_deref())
+            });
             let mut captured = BTreeMap::<
                 DescriptorLocation,
                 (BTreeSet<DescriptorLocation>, BTreeSet<DescriptorLocation>),
@@ -1607,7 +1624,11 @@ pub(crate) fn transport<'locations>(
             for (_, (old_members, receivers)) in captured {
                 let members: BTreeSet<_> = old_members
                     .into_iter()
-                    .filter(|source| Arc::ptr_eq(&before.cases, &base.cases) && keep_copy(source))
+                    .filter(|source| {
+                        survival.as_ref().is_some_and(|survival| {
+                            survival.keeps(storage, source, DescriptorLocation::overlaps)
+                        })
+                    })
                     .chain(receivers)
                     .collect();
                 if members.len() >= 2 {

@@ -5,19 +5,19 @@ use super::*;
 impl<'a> Replay<'a> {
     pub(crate) fn initial(&self, machine: &DescriptorMachine) -> Option<State> {
         let mut independent_vec = Vec::with_capacity(machine.places.len());
-        let mut place_independent: Vec<Option<bool>> = Vec::with_capacity(machine.places.len());
+        let mut place_info: Vec<(StructuralTypeId, Option<bool>)> =
+            Vec::with_capacity(machine.places.len());
         for row in &machine.places {
             let ty = *machine.place_types.get(&row.place)?;
-            let definition = machine.place_definition(row.place)?;
             let direct_fields = self.type_index.find(ty).is_some_and(|decl| {
                 !matches!(decl.shape, StructuralTypeShape::Reference { .. })
                     && !self.is_descriptor(ty)
             });
-            if definition.has_independent_storage() {
+            if row.definition.has_independent_storage() {
                 independent_vec.push((row.place, direct_fields));
-                place_independent.push(Some(direct_fields));
+                place_info.push((ty, Some(direct_fields)));
             } else {
-                place_independent.push(None);
+                place_info.push((ty, None));
             }
         }
         let independent: Arc<[(PlaceId, bool)]> = independent_vec.into();
@@ -28,15 +28,15 @@ impl<'a> Replay<'a> {
         let mut places_strictly_sorted = true;
         let mut prev_place: Option<PlaceId> = None;
 
-        for (row, root_indep) in machine.places.iter().zip(place_independent) {
+        for (row, (structural_type, root_indep)) in machine.places.iter().zip(place_info) {
             if prev_place.is_some_and(|prev| prev >= row.place) {
                 places_strictly_sorted = false;
             }
             prev_place = Some(row.place);
-            let template = self.slot_kind.entry_inventory_template_indexed(
+            let template = self.slot_kind.entry_inventory_template_for_place_indexed(
                 &self.type_index,
-                machine,
-                row.place,
+                structural_type,
+                &row.definition,
             )?;
             let mut whole = Arc::clone(&none);
             let sorted_non_empty = &template.sorted_non_empty;
@@ -439,7 +439,7 @@ impl<'a> Replay<'a> {
             let state = prepared.state_at(&source.at)?;
             (
                 state,
-                Some((machine, prepared.before.as_ref())),
+                Some((machine, HistoryStates::Map(prepared.before.as_ref()))),
                 Some(prepared.pruned_before.as_ref()),
             )
         };
@@ -1606,7 +1606,7 @@ impl<'a> Replay<'a> {
         position: DescriptorPosition,
         edge: Option<semantic_vocabulary::EdgeId>,
         mut current: State,
-        history: &States,
+        history: HistoryStates<'_>,
         history_fallback: Option<&States>,
         depth: usize,
         case_storage: &super::super::case_flow::Storage,
@@ -1643,10 +1643,10 @@ impl<'a> Replay<'a> {
             previous = Some(action_ordinal);
             snapshots.insert((position, call.owner), current.clone());
             let reads = match history_fallback {
-                Some(fallback) => {
-                    DescriptorReadDepth::at_with_fallback(machine, &current, history, fallback)
-                }
-                None => DescriptorReadDepth::at(machine, &current, Some(history)),
+                Some(fallback) => DescriptorReadDepth::at_history_with_fallback(
+                    machine, &current, history, fallback,
+                ),
+                None => DescriptorReadDepth::at_history(machine, &current, Some(history)),
             };
             let mut after = current.clone();
             self.apply_invocation(

@@ -190,7 +190,7 @@ impl<'types> ZeroedDeclarations<'types> for &StructuralTypeIndex<'types> {
     }
 
     fn scalar_array_leaf_shape(self, root: StructuralTypeId) -> Option<(ScalarType, u64)> {
-        crate::scalar_array_leaf_shape(self.types().iter(), root)
+        crate::scalars::scalar_array::scalar_array_leaf_shape_indexed(self, root)
     }
 }
 
@@ -738,15 +738,146 @@ pub(crate) fn zeroed_sum_selections_indexed(
     Some(selections.selections)
 }
 
+/// Summary of unrolled zeroed-storage traversal for one declaration when no
+/// per-leaf paths are needed: `(visited_cells, leaf_count, has_sum_selection)`.
+fn zeroed_sum_summary(
+    index: &StructuralTypeIndex<'_>,
+    current: StructuralTypeId,
+    measured: &mut [Option<Option<(usize, usize, bool)>>],
+) -> Option<(usize, usize, bool)> {
+    let pos = index.position(current)?;
+    if let Some(entry) = measured[pos] {
+        return entry;
+    }
+    let result = (|| {
+        let declaration = index.get(pos);
+        let mut cells = usize::from(!matches!(
+            declaration.shape,
+            StructuralTypeShape::PrimitiveScalar(_)
+        ));
+        let mut leaves = 0usize;
+        let mut has_selection = false;
+        if let Some(fields) = declaration.shape.direct_fields() {
+            for field in fields {
+                if established_field_identity(field).is_some() {
+                    return None;
+                }
+                if let Some(member) = field.field_type.as_structural() {
+                    let (mc, ml, ms) = zeroed_sum_summary(index, member, measured)?;
+                    cells = cells.checked_add(mc)?;
+                    leaves = leaves.checked_add(ml)?;
+                    has_selection |= ms;
+                } else if zeroed_byte_field(field) || zeroed_field_scalar(field).is_some() {
+                    leaves = leaves.checked_add(1)?;
+                } else {
+                    return None;
+                }
+                if cells > MAX_ZEROED_LEAVES || leaves > MAX_ZEROED_LEAVES {
+                    return None;
+                }
+            }
+        }
+        match &declaration.shape {
+            StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::ElementView {
+                access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+                ..
+            }
+            | StructuralTypeShape::PrimitiveScalar(_) => {
+                leaves = leaves.checked_add(1)?;
+            }
+            StructuralTypeShape::FixedArray { .. }
+                if index
+                    .scalar_array_leaf_shape(current)
+                    .is_some_and(|(_, count)| count == 0) =>
+            {
+                leaves = leaves.checked_add(1)?;
+            }
+            StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(length),
+            } if *length != 0 && is_byte_element(index, *element) => {
+                leaves = leaves.checked_add(1)?;
+            }
+            StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(length),
+            } => {
+                let extent = usize::try_from(*length).ok()?;
+                if extent > MAX_ZEROED_LEAVES {
+                    return None;
+                }
+                if extent > 0 {
+                    let (ec, el, es) = zeroed_sum_summary(index, *element, measured)?;
+                    cells = cells.checked_add(extent.checked_mul(ec)?)?;
+                    leaves = leaves.checked_add(extent.checked_mul(el)?)?;
+                    has_selection |= es;
+                }
+            }
+            StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {
+                let (selected, _) = declaration.shape.zero_case()?;
+                has_selection = true;
+                leaves = leaves.checked_add(1)?;
+                for field in &selected.fields {
+                    if let Some(member) = field.field_type.as_structural() {
+                        let (mc, ml, ms) = zeroed_sum_summary(index, member, measured)?;
+                        cells = cells.checked_add(mc)?;
+                        leaves = leaves.checked_add(ml)?;
+                        has_selection |= ms;
+                    } else if zeroed_byte_field(field) || zeroed_field_scalar(field).is_some() {
+                        leaves = leaves.checked_add(1)?;
+                    } else {
+                        return None;
+                    }
+                    if cells > MAX_ZEROED_LEAVES || leaves > MAX_ZEROED_LEAVES {
+                        return None;
+                    }
+                }
+            }
+            StructuralTypeShape::Record { .. } => {}
+            _ => return None,
+        }
+        (cells <= MAX_ZEROED_LEAVES && leaves <= MAX_ZEROED_LEAVES).then_some((
+            cells,
+            leaves,
+            has_selection,
+        ))
+    })();
+    measured[pos] = Some(result);
+    result
+}
+
 /// Whether `EstablishZeroedStructural` on `root` is valid and establishes at
-/// least one nested sum case. Avoids allocating per-element selection paths.
+/// least one nested sum case. Avoids allocating per-element selection paths and
+/// computes fixed-array counts without unrolling identical elements.
 pub(crate) fn has_zeroed_sum_selections_indexed(
     index: &StructuralTypeIndex<'_>,
     root: StructuralTypeId,
 ) -> bool {
-    let mut presence = ZeroedSumPresence::default();
-    walk_zeroed_leaves(index, root, &[], false, None, &mut presence).is_some()
-        && presence.has_selection
+    if !zeroed_declaration_graph(index, root, false, false, &|_| true, &|_| true) {
+        return false;
+    }
+    let mut measured = vec![None; index.len()];
+    let Some((cells, leaves, has_selection)) = zeroed_sum_summary(index, root, &mut measured)
+    else {
+        return false;
+    };
+    if !has_selection {
+        return false;
+    }
+    // Near the unrolled worklist bound, fall back to the exact walk to preserve
+    // identical `leaves + pending <= MAX_ZEROED_LEAVES` cutoff behavior.
+    const EXACT_BOUND_MARGIN: usize = 1024;
+    if cells > MAX_ZEROED_LEAVES - EXACT_BOUND_MARGIN
+        || leaves > MAX_ZEROED_LEAVES - EXACT_BOUND_MARGIN
+    {
+        let mut presence = ZeroedSumPresence::default();
+        return walk_zeroed_leaves(index, root, &[], false, None, &mut presence).is_some()
+            && presence.has_selection;
+    }
+    true
 }
 
 /// Judge the actual default bytes of each selected carrier. A byte view
