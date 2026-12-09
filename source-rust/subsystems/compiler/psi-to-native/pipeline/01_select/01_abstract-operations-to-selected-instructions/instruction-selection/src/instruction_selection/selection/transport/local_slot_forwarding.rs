@@ -581,6 +581,10 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                             .unwrap_or(true);
                     let needs_return_fixed = dst_return_fixed_uses > 0;
                     if can_forward
+                        && !crate::instruction_selection::selection::view_descriptor_loads::belongs_to_normalized_foreign_call(
+                            ctx.function,
+                            inst,
+                        )
                         && let Some(entry) = stored.iter().copied().find(|entry| {
                             entry.slot == slot
                                 && entry.offset == total_off
@@ -1791,6 +1795,9 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty()
                 && !has_protected_origin[inst.id.0 as usize]
+                && !crate::instruction_selection::selection::view_descriptor_loads::belongs_to_normalized_foreign_call(
+                    function, inst,
+                )
                 && inst.provenance.edges.is_empty()
                 && (can_merge_prov
                     || (inst.provenance.operations.is_empty()
@@ -1838,10 +1845,17 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
                 !deleted[inst.id.0 as usize]
                     && is_provenance_host_instruction(inst.kind)
                     && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
+                    && !crate::instruction_selection::selection::view_descriptor_loads::belongs_to_normalized_foreign_call(
+                        function, inst,
+                    )
             });
         let can_merge_prov = term_accepts_prov || has_host_inst;
         for inst in block.instructions.iter().rev() {
-            if deleted[inst.id.0 as usize] {
+            if deleted[inst.id.0 as usize]
+                || crate::instruction_selection::selection::view_descriptor_loads::belongs_to_normalized_foreign_call(
+                    function, inst,
+                )
+            {
                 continue;
             }
             let def_reg = match inst.kind {
@@ -1909,6 +1923,10 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
     }
 
     flush_merged_terminator_provenance(function, merged_term_prov);
+    let foreign_call_ops =
+        crate::instruction_selection::selection::view_descriptor_loads::collect_foreign_call_operations(
+            function,
+        );
     for (block_idx, extra_opt) in merged_host_prov.into_iter().enumerate() {
         let Some(extra) = extra_opt else {
             continue;
@@ -1919,6 +1937,9 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
             .find(|inst| {
                 !deleted[inst.id.0 as usize]
                     && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
+                    && !foreign_call_ops
+                        .iter()
+                        .any(|op| inst.provenance.operations.contains(op))
             })
         {
             let mut data = host.provenance.clone().into_data();

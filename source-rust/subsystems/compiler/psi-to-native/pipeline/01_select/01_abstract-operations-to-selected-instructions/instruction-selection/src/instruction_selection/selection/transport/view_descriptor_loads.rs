@@ -61,6 +61,73 @@ use terminal_psi::{ByteSequenceCarrier, StructuralTypeShape};
 
 type DescriptorWordKey = (PlaceId, Option<LocalStorageSlotId>, u32);
 
+/// Collect every `OperationId` pinned by a `NormalizedForeignCall` in
+/// `function`: the call's own invocation operation (return transport /
+/// normalization) and each scalar argument's `defining_operation` whose exact
+/// producer Stage 09 (`foreign_call_plans`) validates.
+pub(crate) fn collect_foreign_call_operations(
+    function: &SelectedFunction,
+) -> Vec<semantic_vocabulary::OperationId> {
+    use target_vocabulary::TargetUnitScalarArgumentSource as Src;
+    let mut ops = Vec::new();
+    for record in &function.normalized_foreign_calls {
+        if let Some(op) = record.invocation_site.operation() {
+            ops.push(op);
+        }
+        for arg in &record.call.scalar_arguments {
+            let op = match arg.source {
+                Src::Home(home) => Some(home.defining_operation),
+                Src::IntegerImmediate {
+                    defining_operation, ..
+                }
+                | Src::BooleanImmediate {
+                    defining_operation, ..
+                }
+                | Src::IeeeFloatImmediate {
+                    defining_operation, ..
+                } => Some(defining_operation),
+                Src::BlockParameter(_) | Src::Parameter { .. } => None,
+            };
+            if let Some(op) = op {
+                ops.push(op);
+            }
+        }
+    }
+    ops
+}
+
+/// Whether `inst` carries provenance for any `NormalizedForeignCall` or its
+/// pinned scalar argument producers in `function`.
+pub(crate) fn belongs_to_normalized_foreign_call(
+    function: &SelectedFunction,
+    inst: &SelectedInstruction,
+) -> bool {
+    use target_vocabulary::TargetUnitScalarArgumentSource as Src;
+    !function.normalized_foreign_calls.is_empty()
+        && function.normalized_foreign_calls.iter().any(|record| {
+            record
+                .invocation_site
+                .operation()
+                .is_some_and(|op| inst.provenance.operations.contains(&op))
+                || record.call.scalar_arguments.iter().any(|arg| {
+                    let op = match arg.source {
+                        Src::Home(home) => Some(home.defining_operation),
+                        Src::IntegerImmediate {
+                            defining_operation, ..
+                        }
+                        | Src::BooleanImmediate {
+                            defining_operation, ..
+                        }
+                        | Src::IeeeFloatImmediate {
+                            defining_operation, ..
+                        } => Some(defining_operation),
+                        Src::BlockParameter(_) | Src::Parameter { .. } => None,
+                    };
+                    op.is_some_and(|op| inst.provenance.operations.contains(&op))
+                })
+        })
+}
+
 pub(crate) fn cleanup(function: &mut SelectedFunction) {
     if function.blocks.is_empty() {
         return;
@@ -182,17 +249,20 @@ pub(crate) fn cleanup(function: &mut SelectedFunction) {
                 let can_delete = match inst.kind {
                     SelectedInstructionKind::Load64 {
                         byte_offset: offset @ (0 | 8),
-                    } => is_any_view_descriptor_read(
-                        &function.memory_accesses,
-                        inst_accesses.of(inst.id),
-                        &view_places,
-                        offset,
-                    ),
+                    } => {
+                        is_any_view_descriptor_read(
+                            &function.memory_accesses,
+                            inst_accesses.of(inst.id),
+                            &view_places,
+                            offset,
+                        ) && !belongs_to_normalized_foreign_call(function, inst)
+                    }
                     SelectedInstructionKind::CopyI64 => {
                         inst_accesses.of(inst.id).is_empty()
                             && inst.provenance.work.is_empty()
                             && inst.provenance.obligations.is_empty()
                             && inst.provenance.edges.is_empty()
+                            && !belongs_to_normalized_foreign_call(function, inst)
                     }
                     _ => false,
                 };
@@ -1105,6 +1175,7 @@ fn reuse_in_block(
                 let key = (place, slot_opt, offset);
                 if let Some(&(_, existing)) = available_words.iter().find(|&&(k, _)| k == key)
                     && same_register_class(function, existing, dst)
+                    && !belongs_to_normalized_foreign_call(function, inst)
                 {
                     substitutions[dst.0 as usize] = Some(existing);
                     *any_substituted = true;
@@ -2383,6 +2454,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
             }
 
             if ctx.inst_accesses.of(inst.id).is_empty()
+                && !belongs_to_normalized_foreign_call(ctx.function, inst)
                 && let Some((expr, dst)) = pure_expr_of(inst, ctx.usage, ctx.substitutions)
                 && ctx.usage.is_ssa_value(dst)
                 && !is_entry_fixed(ctx.function, dst)

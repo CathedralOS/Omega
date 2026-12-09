@@ -174,7 +174,13 @@ pub(crate) fn admit<'source>(
     {
         return Err(CopyRemovalError::ConstraintMismatch);
     }
-    if function.call(copy).is_some() || function.memory_access(copy).is_some() {
+    if function.call(copy).is_some()
+        || function.memory_access(copy).is_some()
+        || crate::selected_rewrites::rewrites::belongs_to_normalized_foreign_call(
+            function,
+            copy_instruction,
+        )
+    {
         return Err(CopyRemovalError::UnsupportedInstruction);
     }
     if function

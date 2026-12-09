@@ -134,6 +134,9 @@ pub(crate) fn admit<'source>(
     } = site;
     let block = &function.blocks[block_index];
     let consumer = &block.instructions[consumer_index];
+    if crate::selected_rewrites::rewrites::belongs_to_normalized_foreign_call(function, consumer) {
+        return Err(AddressFoldError::UnsupportedInstruction);
+    }
     let (scale, second_access) =
         consumer_shape(consumer.kind).ok_or(AddressFoldError::UnsupportedInstruction)?;
     let Some((pointer_operand, second_operand)) = carrier_pair(consumer, second_access) else {
