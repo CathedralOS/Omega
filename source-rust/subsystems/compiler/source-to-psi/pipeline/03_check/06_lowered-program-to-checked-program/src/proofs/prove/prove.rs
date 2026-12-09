@@ -727,6 +727,8 @@ pub(crate) struct Prover<'a> {
     branch: bool,
     /// The budget the last top-level goal was given.
     step_limit: usize,
+    /// Optional reduced step budget for speculative bound probes (`literal_bounds`).
+    speculative_step_limit: Option<usize>,
     /// A theorem's sum subjects, bound to their declarations, so that a goal
     /// may conclude one is in one of its cases. Empty outside a theorem.
     data_subjects: &'a [proof_admission::DataSubject],
@@ -1187,6 +1189,14 @@ fn ex_falso(absurd: ProofNode, goal: &Proposition) -> ProofNode {
     )
 }
 
+/// Maximum steps and case combinations for a speculative `literal_bounds`
+/// probe during join-argument inference. Genuine disjunction-guarded bounds
+/// close via unit propagation well within this budget; capping speculative
+/// probes prevents unprovable join arguments from burning seconds or
+/// exhausting the enclosing machine's obligation step allowance.
+const SPECULATIVE_BOUND_STEP_BUDGET: usize = 4_096;
+const SPECULATIVE_BOUND_CASE_COMBINATIONS: usize = 16;
+
 impl<'a> Prover<'a> {
     pub(crate) fn new(
         context: &'a PropositionContext,
@@ -1318,6 +1328,7 @@ impl<'a> Prover<'a> {
             steps_exhausted: false,
             branch: is_branch,
             step_limit: PROOF_STEP_BUDGET,
+            speculative_step_limit: None,
             data_subjects: &[],
         }
     }
@@ -1412,13 +1423,10 @@ impl<'a> Prover<'a> {
                 .collect();
             let mut prove_lower = |candidate: IntegerValue| -> bool {
                 ScalarTerm::integer(integer, candidate).is_ok_and(|literal| {
-                    with_search_stack(|| {
-                        self.prove_entered(
-                            &Proposition::LessOrEqual(literal, subject.clone()),
-                            false,
-                        )
-                    })
-                    .is_ok()
+                    self.prove_speculative_bound(&Proposition::LessOrEqual(
+                        literal,
+                        subject.clone(),
+                    ))
                 })
             };
             if let Some(&weakest) = lower_candidates.first()
@@ -1457,13 +1465,10 @@ impl<'a> Prover<'a> {
                 .collect();
             let mut prove_upper = |candidate: IntegerValue| -> bool {
                 ScalarTerm::integer(integer, candidate).is_ok_and(|literal| {
-                    with_search_stack(|| {
-                        self.prove_entered(
-                            &Proposition::LessOrEqual(subject.clone(), literal),
-                            false,
-                        )
-                    })
-                    .is_ok()
+                    self.prove_speculative_bound(&Proposition::LessOrEqual(
+                        subject.clone(),
+                        literal,
+                    ))
                 })
             };
             if let Some(&weakest) = upper_candidates.last()
@@ -1483,6 +1488,33 @@ impl<'a> Prover<'a> {
             }
         }
         (lower, upper)
+    }
+
+    fn prove_speculative_bound(&mut self, goal: &Proposition) -> bool {
+        let saved_exhausted = self.activity.exhausted_steps;
+        let saved_remaining_steps = self.remaining_steps;
+        let saved_steps_exhausted = self.steps_exhausted;
+        let saved_step_limit = self.step_limit;
+        let saved_case_budget = self.remaining_case_combinations;
+        let saved_case_exhausted = self.case_combinations_exhausted;
+        let saved_subgoal_case_exhausted = self.subgoal_case_exhausted;
+        let saved_speculative_limit = self.speculative_step_limit;
+        self.speculative_step_limit = Some(SPECULATIVE_BOUND_STEP_BUDGET);
+        self.remaining_case_combinations = self
+            .remaining_case_combinations
+            .min(SPECULATIVE_BOUND_CASE_COMBINATIONS);
+        self.case_combinations_exhausted = false;
+        self.subgoal_case_exhausted = false;
+        let ok = with_search_stack(|| self.prove_entered(goal, false)).is_ok();
+        self.speculative_step_limit = saved_speculative_limit;
+        self.activity.exhausted_steps = saved_exhausted;
+        self.remaining_steps = saved_remaining_steps;
+        self.steps_exhausted = saved_steps_exhausted;
+        self.step_limit = saved_step_limit;
+        self.remaining_case_combinations = saved_case_budget;
+        self.case_combinations_exhausted = saved_case_exhausted;
+        self.subgoal_case_exhausted = saved_subgoal_case_exhausted;
+        ok
     }
 
     /// Returns a constant `k < extent` when `value` is pinned to `k` by its
@@ -1547,11 +1579,12 @@ impl<'a> Prover<'a> {
             return Err("recursive goal under unchanged premises");
         }
         let top_level = !self.branch && self.active_goals.is_empty();
-        let budget = if self.activity.exhausted_steps < EXHAUSTED_SCOPE_ALLOWANCE {
+        let default_budget = if self.activity.exhausted_steps < EXHAUSTED_SCOPE_ALLOWANCE {
             PROOF_STEP_BUDGET
         } else {
             EXHAUSTED_SCOPE_STEP_BUDGET
         };
+        let budget = self.speculative_step_limit.unwrap_or(default_budget);
         if top_level {
             self.remaining_steps = budget;
             self.steps_exhausted = false;

@@ -17,6 +17,16 @@ pub(super) fn lower_roster(
     lower_roster_demanded(roster, typed, None)
 }
 
+pub(super) fn lower_roster_concrete_witnesses(
+    roster: SourceCompilationRoster,
+    typed: PreparedTypedTrees,
+    concrete_witnesses: &[usize],
+) -> Result<LoweredSourcePublication, Vec<Diagnostic>> {
+    Ok(lower_roster_closure_demanded(roster, &typed, None)?.finish(
+        crate::compilation::MutableStubMode::Except(concrete_witnesses),
+    ))
+}
+
 pub(super) fn lower_roster_demanded(
     roster: SourceCompilationRoster,
     typed: PreparedTypedTrees,
@@ -105,16 +115,19 @@ impl<'source> LoweredRosterClosure<'source> {
     /// result to its source and roster. This is the lowered program
     /// [`crate::RosterLowering`] produces for the same roster.
     pub fn complete(self) -> LoweredSourcePublication {
-        self.finish(false)
+        self.finish(crate::compilation::MutableStubMode::None)
     }
 
     /// The Product driver can retry this roster with concrete mutable callees
     /// when the conservative requirement lacks facts the witness needs.
     pub fn complete_with_mutable_stubs(self) -> LoweredSourcePublication {
-        self.finish(true)
+        self.finish(crate::compilation::MutableStubMode::All)
     }
 
-    fn finish(self, allow_mutable_stubs: bool) -> LoweredSourcePublication {
+    fn finish(
+        self,
+        mutable_stubs: crate::compilation::MutableStubMode<'_>,
+    ) -> LoweredSourcePublication {
         let publication = terminal_codec::TerminalPublication::Portable;
         let purpose = if self.roster.inspection_root.is_some() {
             terminal_check_tables::RootPurpose::Inspection
@@ -124,7 +137,7 @@ impl<'source> LoweredRosterClosure<'source> {
         crate::compilation::bind_source(
             self.owner.clone(),
             publication,
-            self.prepared.complete(purpose, allow_mutable_stubs),
+            self.prepared.complete(purpose, mutable_stubs),
             Some(self.roster),
         )
     }

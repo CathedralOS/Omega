@@ -8,6 +8,7 @@ use checked_program_to_psi::AcceptedTerminalSource;
 use diagnostics::{Diagnostic, DiagnosticStage};
 use lowered_program_to_checked_program::{
     AcceptedAdvisories, CheckedPublication, ProofWorkPolicy, judge_publication,
+    judge_publication_with_retry_info, with_slow_check_timings,
 };
 use lowered_source_publication::source_roster::SourceCompilationRoster;
 use lowered_source_publication::{
@@ -16,7 +17,8 @@ use lowered_source_publication::{
 use optimization::PsiOptimizationSelections;
 use prepared_source::PreparedTypedTrees;
 use prepared_typed_trees_to_lowered_program::{
-    CompilationLowering, LoweredRosterClosure, RosterClosureLowering, RosterLowering, lower,
+    CompilationLowering, LoweredRosterClosure, RosterClosureLowering,
+    RosterConcreteWitnessLowering, RosterLowering, lower,
 };
 use typed_trees_to_prepared_typed_trees as preparation;
 
@@ -282,10 +284,15 @@ fn judge_selected_source(
     let lowered_instructions = timings
         .is_enabled()
         .then(|| lowered.program().lowered_instruction_count());
+    let slow_check = timings.is_enabled();
     timings
         .record_result_counted(
             stages::CHECK,
-            || judge_publication(lowered, optimizations, ProofWorkPolicy::default()),
+            || {
+                with_slow_check_timings(slow_check, || {
+                    judge_publication(lowered, optimizations, ProofWorkPolicy::default())
+                })
+            },
             |result| {
                 let input = lowered_instructions.unwrap_or(0);
                 match result {
@@ -415,6 +422,41 @@ impl SourcePublication {
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))
     }
 
+    fn lower_product_concrete_witnesses(
+        source: PreparedTypedTrees,
+        roster: SourceCompilationRoster,
+        concrete_witnesses: Vec<usize>,
+        timings: &mut CompileTimings,
+    ) -> Result<LoweredSourcePublication, Vec<Diagnostic>> {
+        let prepared_bodies = timings
+            .is_enabled()
+            .then(|| source.trees().machines().len() as u64);
+        timings
+            .record_result_counted(
+                stages::LOWER,
+                || {
+                    lower(RosterConcreteWitnessLowering {
+                        owner: source,
+                        roster,
+                        concrete_witnesses,
+                    })
+                },
+                |result| {
+                    let input = prepared_bodies.unwrap_or(0);
+                    match result {
+                        Ok(lowered) => BoundaryCounts::new(
+                            input,
+                            "prepared_bodies",
+                            lowered.program().lowered_instruction_count(),
+                            "lowered_instructions",
+                        ),
+                        Err(_) => BoundaryCounts::input(input, "prepared_bodies"),
+                    }
+                },
+            )
+            .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))
+    }
+
     /// Lower only the closure of `roster`, for provider settlement to read
     /// before the driver decides to keep it (`complete_lowering`).
     pub fn lower_closure<'source>(
@@ -496,15 +538,18 @@ impl SourcePublication {
         let lowered_instructions = timings
             .is_enabled()
             .then(|| program.lowered_instruction_count());
+        let slow_check = timings.is_enabled();
         let (judgment, advisories) = timings
             .record_result_counted(
                 stages::CHECK,
                 || {
-                    judge_publication(
-                        CheckOnlyLowering { program },
-                        PsiOptimizationSelections::default(),
-                        policy,
-                    )
+                    with_slow_check_timings(slow_check, || {
+                        judge_publication(
+                            CheckOnlyLowering { program },
+                            PsiOptimizationSelections::default(),
+                            policy,
+                        )
+                    })
                 },
                 |result| {
                     let input = lowered_instructions.unwrap_or(0);
@@ -539,9 +584,14 @@ impl SourcePublication {
         let lowered_instructions = timings
             .is_enabled()
             .then(|| lowered.program().lowered_instruction_count());
-        let mut result = timings.record_result_counted(
+        let slow_check = timings.is_enabled();
+        let initial = timings.record_result_counted(
             stages::CHECK,
-            || judge_publication(lowered, optimizations, policy),
+            || {
+                with_slow_check_timings(slow_check, || {
+                    judge_publication_with_retry_info(lowered, optimizations, policy)
+                })
+            },
             |result| {
                 let input = lowered_instructions.unwrap_or(0);
                 match result {
@@ -555,30 +605,47 @@ impl SourcePublication {
                 }
             },
         );
-        if result.is_err()
-            && let Some((source, roster, selections)) = retry
-        {
-            let precise = Self::lower_product(source, roster, timings)?;
-            let precise_instructions = timings
-                .is_enabled()
-                .then(|| precise.program().lowered_instruction_count());
-            result = timings.record_result_counted(
-                stages::CHECK,
-                || judge_publication(precise, selections, policy),
-                |result| {
-                    let input = precise_instructions.unwrap_or(0);
-                    match result {
-                        Ok((judgment, _)) => BoundaryCounts::new(
-                            input,
-                            "lowered_instructions",
-                            judgment.checked_instruction_count(),
-                            "checked_instructions",
-                        ),
-                        Err(_) => BoundaryCounts::input(input, "lowered_instructions"),
-                    }
-                },
-            );
-        }
+        // Conservative mutable stubs affect only conformance witnesses. Never
+        // re-lower concrete witnesses when the root closure, generic forms,
+        // arrivals, or mathematical laws failed; retry only the witnesses that
+        // actually failed.
+        let result = match initial {
+            Ok(accepted) => Ok(accepted),
+            Err(rejection) => match (rejection.failing_witnesses, retry) {
+                (Some(failing_witnesses), Some((source, roster, selections))) => {
+                    let precise = Self::lower_product_concrete_witnesses(
+                        source,
+                        roster,
+                        failing_witnesses,
+                        timings,
+                    )?;
+                    let precise_instructions = timings
+                        .is_enabled()
+                        .then(|| precise.program().lowered_instruction_count());
+                    timings.record_result_counted(
+                        stages::CHECK,
+                        || {
+                            with_slow_check_timings(slow_check, || {
+                                judge_publication(precise, selections, policy)
+                            })
+                        },
+                        |result| {
+                            let input = precise_instructions.unwrap_or(0);
+                            match result {
+                                Ok((judgment, _)) => BoundaryCounts::new(
+                                    input,
+                                    "lowered_instructions",
+                                    judgment.checked_instruction_count(),
+                                    "checked_instructions",
+                                ),
+                                Err(_) => BoundaryCounts::input(input, "lowered_instructions"),
+                            }
+                        },
+                    )
+                }
+                _ => Err(rejection.diagnostics),
+            },
+        };
         let (judgment, advisories) =
             result.map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
         let checked_instructions = timings

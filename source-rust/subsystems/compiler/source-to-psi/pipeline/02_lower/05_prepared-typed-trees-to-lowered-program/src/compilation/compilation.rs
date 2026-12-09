@@ -44,6 +44,15 @@ pub struct RosterLowering {
     pub roster: SourceCompilationRoster,
 }
 
+/// Lower a Product roster with conservative mutable callee stubs kept on every
+/// conformance witness except `concrete_witnesses` (0-based witness indices).
+/// Unstubbed witnesses are lowered sequentially to keep peak memory bounded.
+pub struct RosterConcreteWitnessLowering {
+    pub owner: PreparedTypedTrees,
+    pub roster: SourceCompilationRoster,
+    pub concrete_witnesses: Vec<usize>,
+}
+
 /// Lower only a Product roster's closure so provider resolution can inspect
 /// it before deciding whether to complete or retry.
 pub struct RosterClosureLowering<'source> {
@@ -95,6 +104,19 @@ impl LoweringRequest for RosterLowering {
     }
 }
 
+impl sealed::Sealed for RosterConcreteWitnessLowering {}
+impl LoweringRequest for RosterConcreteWitnessLowering {
+    type Output = LoweredSourcePublication;
+
+    fn lower(self) -> Result<Self::Output, Vec<Diagnostic>> {
+        source_roster::lower_roster_concrete_witnesses(
+            self.roster,
+            self.owner,
+            &self.concrete_witnesses,
+        )
+    }
+}
+
 impl sealed::Sealed for RosterClosureLowering<'_> {}
 impl<'source> LoweringRequest for RosterClosureLowering<'source> {
     type Output = LoweredRosterClosure<'source>;
@@ -115,7 +137,7 @@ impl LoweringRequest for DemandedCompilationLowering<'_> {
             self.publication,
             Some(self.demanded),
         )?
-        .complete(RootPurpose::Execution, false);
+        .complete(RootPurpose::Execution, MutableStubMode::None);
         Ok(bind_source(self.owner, self.publication, prepared, None))
     }
 }
@@ -185,7 +207,8 @@ pub fn prepare_compilation(
     compilation: Compilation<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Result<LoweredCompilationWithSource, Vec<Diagnostic>> {
-    Ok(prepare_closure(typed, compilation, publication)?.complete(RootPurpose::Execution, false))
+    Ok(prepare_closure(typed, compilation, publication)?
+        .complete(RootPurpose::Execution, MutableStubMode::None))
 }
 
 /// A compilation lowered through its closure: generic forms are prepared and
@@ -325,6 +348,16 @@ struct ReadClosure<'source> {
     selected_boundary_providers: arena::HandleKeyMap<(u32, u32), Option<SymbolHandle>>,
 }
 
+pub(crate) enum MutableStubMode<'a> {
+    /// Lower every witness with concrete mutable callees (sequentially).
+    None,
+    /// Stub eligible mutable callees in every witness.
+    All,
+    /// Stub eligible mutable callees in every witness except the listed 0-based
+    /// witness indices (and any transitive witnesses they discover).
+    Except(&'a [usize]),
+}
+
 impl<'source> PreparedClosure<'source> {
     /// Returns the lowered closure if bound shapes succeeded and reading passed.
     pub(crate) fn closure(&self) -> Option<&crate::Elaboration> {
@@ -339,7 +372,7 @@ impl<'source> PreparedClosure<'source> {
     pub(crate) fn complete(
         self,
         root_purpose: RootPurpose,
-        allow_mutable_stubs: bool,
+        mutable_stubs: MutableStubMode<'_>,
     ) -> LoweredCompilationWithSource {
         let read = match self.reading {
             ClosureReading::Unformed(program) => {
@@ -366,7 +399,8 @@ impl<'source> PreparedClosure<'source> {
             mut callee_summaries,
             selected_boundary_providers,
         } = read;
-        callee_summaries.mutable_stubs = allow_mutable_stubs.then(Default::default);
+        let use_any_mutable_stubs = !matches!(mutable_stubs, MutableStubMode::None);
+        callee_summaries.mutable_stubs = use_any_mutable_stubs.then(Default::default);
         let typed = self.typed;
         let (subjects, purpose) = &self.roots;
         // Read recursive data declarations separately into a single kernel signature.
@@ -386,6 +420,7 @@ impl<'source> PreparedClosure<'source> {
                         &mut rows,
                         &template_contracts,
                         &callee_summaries,
+                        mutable_stubs,
                         &selected_boundary_providers,
                         &captures,
                         *purpose,
@@ -407,6 +442,7 @@ impl<'source> PreparedClosure<'source> {
                     &mut rows,
                     &template_contracts,
                     &callee_summaries,
+                    mutable_stubs,
                     &selected_boundary_providers,
                     &captures,
                     *purpose,
@@ -880,19 +916,31 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
 }
 
 /// Prepares conformance proofs for every row and any rows they discover, in
-/// parallel waves, appending each source form to `source`.
+/// waves, appending each source form to `source`. Stubbed rows run in parallel;
+/// concrete (unstubbed) rows run sequentially so full transitive closures are
+/// never materialized concurrently in memory.
 #[allow(clippy::too_many_arguments)]
 fn prepare_witnesses<'source>(
     typed: &'source TypedTrees,
     rows: &mut Vec<WitnessRow<'source>>,
     template_contracts: &crate::declare::TemplateCommitments,
     callee_summaries: &crate::CalleeSummaries,
+    mutable_stubs: MutableStubMode<'_>,
     selected_boundary_providers: &arena::HandleKeyMap<(u32, u32), Option<SymbolHandle>>,
     captures: &crate::SharedReading,
     purpose: source_provenance::DependencyScope,
     subjects: &[Option<semantic_vocabulary::PackageKeyIdentity>],
     source: &mut crate::SourceCorrespondence,
 ) -> Vec<terminal_check_tables::Checked<crate::Elaboration>> {
+    let concrete_summaries = matches!(mutable_stubs, MutableStubMode::Except(_))
+        .then(|| callee_summaries.without_mutable_stubs());
+    let mut row_is_concrete: Vec<bool> = (0..rows.len())
+        .map(|index| match mutable_stubs {
+            MutableStubMode::None => true,
+            MutableStubMode::All => false,
+            MutableStubMode::Except(concrete) => concrete.contains(&index),
+        })
+        .collect();
     let mut witnesses = Vec::new();
     let mut next = 0;
     while next < rows.len() {
@@ -904,7 +952,8 @@ fn prepare_witnesses<'source>(
                 Vec<semantic_vocabulary::ScalarTerm>,
                 SymbolHandle,
                 Option<&_>,
-            )| {
+            ),
+             summaries: &crate::CalleeSummaries| {
                 let mut prepared = crate::prepare_witness(
                     typed,
                     *declaring_trait,
@@ -916,7 +965,7 @@ fn prepare_witnesses<'source>(
                         captures: captures.clone(),
                         purpose,
                         outcome_subjects: Some(subjects),
-                        callee_summaries: Some(callee_summaries),
+                        callee_summaries: Some(summaries),
                         selected_boundary_providers: Some(selected_boundary_providers),
                         parallel_machines: false,
                     },
@@ -935,17 +984,61 @@ fn prepare_witnesses<'source>(
                     .finalize_check_form()
                     .map(|prepared| (prepared.source, prepared.program))
             };
-        let wave_results: Vec<_> = if worker_budget::current_workers() == 1 || wave_end - next < 2 {
-            rows[next..wave_end].iter().map(prepare_one).collect()
+        let wave_len = wave_end - next;
+        let has_concrete = row_is_concrete[next..wave_end].iter().any(|&c| c);
+        let wave_results: Vec<_> = if !has_concrete {
+            if worker_budget::current_workers() == 1 || wave_len < 2 {
+                rows[next..wave_end]
+                    .iter()
+                    .map(|row| prepare_one(row, callee_summaries))
+                    .collect()
+            } else {
+                use rayon::prelude::*;
+                rows[next..wave_end]
+                    .par_iter()
+                    .with_max_len(1)
+                    .map(|row| prepare_one(row, callee_summaries))
+                    .collect()
+            }
         } else {
-            use rayon::prelude::*;
-            rows[next..wave_end]
-                .par_iter()
-                .with_max_len(1)
-                .map(prepare_one)
+            let concrete_ref = concrete_summaries.as_ref().unwrap_or(callee_summaries);
+            let mut stubbed_indices = Vec::new();
+            let mut concrete_indices = Vec::new();
+            for offset in 0..wave_len {
+                if row_is_concrete[next + offset] {
+                    concrete_indices.push(offset);
+                } else {
+                    stubbed_indices.push(offset);
+                }
+            }
+            let mut ordered: Vec<Option<_>> = (0..wave_len).map(|_| None).collect();
+            let stubbed_results: Vec<_> =
+                if worker_budget::current_workers() == 1 || stubbed_indices.len() < 2 {
+                    stubbed_indices
+                        .into_iter()
+                        .map(|offset| (offset, prepare_one(&rows[next + offset], callee_summaries)))
+                        .collect()
+                } else {
+                    use rayon::prelude::*;
+                    stubbed_indices
+                        .into_par_iter()
+                        .with_max_len(1)
+                        .map(|offset| (offset, prepare_one(&rows[next + offset], callee_summaries)))
+                        .collect()
+                };
+            for (offset, result) in stubbed_results {
+                ordered[offset] = Some(result);
+            }
+            for offset in concrete_indices {
+                ordered[offset] = Some(prepare_one(&rows[next + offset], concrete_ref));
+            }
+            ordered
+                .into_iter()
+                .map(|slot| slot.expect("every wave row prepared"))
                 .collect()
         };
-        for prepared in wave_results {
+        for (offset, prepared) in wave_results.into_iter().enumerate() {
+            let parent_concrete = row_is_concrete[next + offset];
             let mut witness = match prepared {
                 Ok((witness_source, program)) => {
                     source.forms.push(Some(witness_source));
@@ -967,6 +1060,7 @@ fn prepare_witnesses<'source>(
                     );
                     if !rows.contains(&row) {
                         rows.push(row);
+                        row_is_concrete.push(parent_concrete);
                     }
                 }
             }

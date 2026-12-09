@@ -117,14 +117,21 @@ pub fn prepare_replay<'source>(
     elaboration: &'source mut terminal_check_tables::program::Elaboration,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<ReplayScope<'source>> {
-    prepare_replay_collecting(elaboration, activity, &mut Vec::new())
+    prepare_replay_collecting(
+        elaboration,
+        activity,
+        &mut Vec::new(),
+        &crate::reports::slow_check::SlowCheckMonitor::disabled(),
+    )
 }
 
 pub fn prepare_replay_collecting<'source>(
     elaboration: &'source mut terminal_check_tables::program::Elaboration,
     activity: &mut crate::ProofSearchActivity,
     further: &mut Vec<Refusal>,
+    monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Checked<ReplayScope<'source>> {
+    let _phase = monitor.phase("prepare_replay");
     crate::nominal_calls::validate(elaboration)?;
     crate::theorems::validate_parameters(&elaboration.module)?;
     crate::theorems::finalize_citations(&mut elaboration.module, activity)?;
@@ -151,11 +158,13 @@ pub fn prepare_replay_collecting<'source>(
     let formation_result = elaboration.with_provisional_provider_candidates(|elaboration| {
         // The structural judgment below reads the membership facts this scalar
         // judgment proves for the same unedited module and bodies.
-        let memberships =
+        let memberships = {
+            let _sub = monitor.phase("prepare_replay/scalar_qualifications");
             terminal_semantics::scalar_qualifications::validate_for_bodies_keeping_memberships(
                 &elaboration.module,
                 &bodies,
-            );
+            )
+        };
         let structural_result = memberships.map(|memberships| {
             (
                 memberships,
@@ -249,19 +258,25 @@ pub fn prepare_replay_collecting<'source>(
         // A record formal, result or field in a domain is a contract of the
         // lowered form, judged here before anything is inferred from it.
         use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships_all;
-        let generic_shape_result = validate_generic_shape_with_memberships_all(
-            &memberships,
-            &elaboration.static_reach_parameters,
-            &elaboration.witness_boundary_conformances,
-            &elaboration.private_helpers,
-        );
+        let generic_shape_result = {
+            let _sub = monitor.phase("prepare_replay/structural_qualifications");
+            validate_generic_shape_with_memberships_all(
+                &memberships,
+                &elaboration.static_reach_parameters,
+                &elaboration.witness_boundary_conformances,
+                &elaboration.private_helpers,
+            )
+        };
         drop(memberships);
         match generic_shape_result {
-            Ok(()) => Ok(module(
-                &elaboration.module,
-                &elaboration.predicate_sources,
-                activity,
-            )),
+            Ok(()) => {
+                let _sub = monitor.phase("prepare_replay/formation_module");
+                Ok(module(
+                    &elaboration.module,
+                    &elaboration.predicate_sources,
+                    activity,
+                ))
+            }
             Err(errors) => Err(Ok(errors)),
         }
     });
@@ -287,22 +302,26 @@ pub fn prepare_replay_collecting<'source>(
     // writes. Check every published frame before summaries or knowledge can
     // use it. Low-level proof reconstruction still states a conditional
     // judgment; this whole-module route owns admission of those premises.
-    terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module).map_err(
-        |error| {
-            Refusal::at(
-                RefusalReason::ForeignIdentity,
-                error
-                    .machine
-                    .map_or(terminal_check_tables::RefusalSite::Program, Into::into),
-                error.detail,
-            )
-        },
-    )?;
+    {
+        let _sub = monitor.phase("prepare_replay/write_frames");
+        terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module).map_err(
+            |error| {
+                Refusal::at(
+                    RefusalReason::ForeignIdentity,
+                    error
+                        .machine
+                        .map_or(terminal_check_tables::RefusalSite::Program, Into::into),
+                    error.detail,
+                )
+            },
+        )?;
+    }
     // Every later stage can add logical requirements or guarantees. The
     // instructions, storage paths, descriptor signatures and write frames
     // used to locate a read or write are already fixed here.
     let tables = &elaboration.tables.machines;
     let form = |id, tables: &terminal_check_tables::MachineTables| {
+        let _guard = monitor.machine("machine_structure", id, tables.obligations.len(), 0);
         let machine = crate::terminal_machine(&elaboration.module.machines, id, id)?;
         crate::MachineStructure::new(machine, tables, &elaboration.module.types.structural_types)
             .map(|structure| crate::FormedMachine {

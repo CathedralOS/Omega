@@ -53,6 +53,7 @@ pub(super) fn machine(
     retention: DischargeRetention,
     allow_nested_parallel: bool,
     activity: &mut ProofSearchActivity,
+    monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineDischarge> {
     let module = formed.source();
     terminal_machine(&module.machines, id, id)?;
@@ -64,6 +65,7 @@ pub(super) fn machine(
             "knowledge rows already present",
         ));
     }
+    monitor.set_subphase("prepare_machine", 0);
     let (prepared, mut discharge) = with_prepared_machine(
         formed,
         owned_formed,
@@ -88,6 +90,7 @@ pub(super) fn machine(
                 retention,
                 allow_nested_parallel,
                 activity,
+                monitor,
             )
         },
     )?;
@@ -116,6 +119,7 @@ fn check_prepared_machine(
     retention: DischargeRetention,
     allow_nested_parallel: bool,
     activity: &mut ProofSearchActivity,
+    monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineDischarge> {
     fn keep_certificate(
         retention: DischargeRetention,
@@ -143,11 +147,13 @@ fn check_prepared_machine(
     let mut decided: Vec<Option<Checked<Discharged>>> =
         (0..tables.obligations.len()).map(|_| None).collect();
     let (module, id) = (prepared.module, prepared.id);
+    monitor.set_subphase("membership_tests", tables.knowledge.len());
     for (index, verdict) in membership_tests::judge(analyses, id, prepared.graph, tables)? {
         decided[index] = Some(verdict);
     }
     // Check declared block invariants and inferred join predicates on every arrival
     // before using them downstream (`fact_validity.md`).
+    monitor.set_subphase("check_joins", tables.knowledge.len());
     let mut counterexamples = Vec::new();
     let _weakened_joins = prepared.check_joins(
         tables,
@@ -157,6 +163,7 @@ fn check_prepared_machine(
         law_instances,
         activity,
     )?;
+    monitor.set_subphase("loans", tables.knowledge.len());
     if matches!(retention, DischargeRetention::ReleaseCertificates { .. }) {
         for slot in &mut decided {
             if matches!(slot, Some(Ok(Discharged::Certificate(_)))) {
@@ -279,6 +286,7 @@ fn check_prepared_machine(
         ObligationId,
         terminal_semantics::TargetScalarRange,
     )> = Vec::new();
+    monitor.set_subphase("obligations", tables.knowledge.len());
     for (index, (obligation, row)) in tables.obligations.iter().enumerate() {
         if decided[index].is_some() {
             continue;
@@ -845,6 +853,7 @@ fn check_prepared_machine(
             )
         },
     )?;
+    monitor.set_subphase("storage_checks", tables.knowledge.len());
     for (created_at, captured, operation_id, maybe_goal) in
         storage.proof_gated_boolean_view_goals(references, tables)?
     {

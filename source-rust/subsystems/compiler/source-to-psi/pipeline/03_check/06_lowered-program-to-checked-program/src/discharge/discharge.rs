@@ -847,7 +847,14 @@ pub(crate) fn prepare_discharge<'l>(
     identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
     activity: &mut ProofSearchActivity,
 ) -> Checked<PreparedDischarge<'l>> {
-    prepare_discharge_collecting(elaboration, laws, identities, activity, &mut Vec::new())
+    prepare_discharge_collecting(
+        elaboration,
+        laws,
+        identities,
+        activity,
+        &mut Vec::new(),
+        &crate::reports::slow_check::SlowCheckMonitor::disabled(),
+    )
 }
 
 pub(crate) fn prepare_discharge_collecting<'l>(
@@ -856,7 +863,9 @@ pub(crate) fn prepare_discharge_collecting<'l>(
     identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
     activity: &mut ProofSearchActivity,
     further: &mut Vec<Refusal>,
+    monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Checked<PreparedDischarge<'l>> {
+    let _phase = monitor.phase("prepare_discharge");
     crate::static_contracts::forward_binder_suppliers(elaboration);
     for boundary in &elaboration.module.interfaces.boundary_machines {
         terminal_semantics::closed_conformances::validate_boundary_result_lifetimes(
@@ -904,10 +913,13 @@ pub(crate) fn prepare_discharge_collecting<'l>(
                 detail,
             )
         })?;
-    let mut scope = prepare_replay_collecting(elaboration, activity, further)?;
+    let mut scope = prepare_replay_collecting(elaboration, activity, further, monitor)?;
     let elaboration = scope.source();
     minted::width_questions_are_minted(elaboration)?;
-    operational::judge(elaboration)?;
+    {
+        let _sub = monitor.phase("prepare_discharge/operational");
+        operational::judge(elaboration)?;
+    }
     terminal_semantics::nominal_cleanup::validate_normal_returns(&elaboration.module).map_err(
         |detail| {
             let reason = if detail.contains("is not served") {
@@ -942,13 +954,19 @@ pub(crate) fn prepare_discharge_collecting<'l>(
         .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity"));
     let inhabitation = prepare_inhabitation(&elaboration.module, diagnostic)?;
     let unreached = Unreached::new(elaboration);
-    crate::effects::crashes::eliminate_impossible_undeclared_routes(
-        &mut scope,
-        &unreached,
-        &inhabitation,
-        activity,
-    )?;
-    scope.finalize_callable_refinements(activity)?;
+    {
+        let _sub = monitor.phase("prepare_discharge/crashes");
+        crate::effects::crashes::eliminate_impossible_undeclared_routes(
+            &mut scope,
+            &unreached,
+            &inhabitation,
+            activity,
+        )?;
+    }
+    {
+        let _sub = monitor.phase("prepare_discharge/finalize_refinements");
+        scope.finalize_callable_refinements(activity)?;
+    }
     let mut law_instances = scope
         .source()
         .static_schemas
@@ -996,7 +1014,9 @@ pub(crate) fn finish_discharge<'m>(
     analyses: &'m terminal_semantics::ModuleAnalyses<'_>,
     retention: DischargeRetention,
     activity: &mut ProofSearchActivity,
+    monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Checked<Discharge> {
+    let _phase = monitor.phase("finish_discharge");
     let PreparedDischarge {
         structures,
         inhabitation,
@@ -1106,6 +1126,7 @@ pub(crate) fn finish_discharge<'m>(
                 ends.binary_search_by_key(&id, |(machine, _)| *machine)
                     .map_or(&[][..], |position| ends[position].1.as_slice())
             });
+            let mut guard = monitor.machine("finish_discharge", id, tables.obligations.len(), 0);
             let mut result = machine(
                 formed,
                 owned_formed,
@@ -1127,7 +1148,10 @@ pub(crate) fn finish_discharge<'m>(
                 retention,
                 !parallel_machine_batch,
                 activity,
+                &mut guard,
             )?;
+            guard.record_final_counts(tables.obligations.len(), tables.knowledge.len());
+            guard.set_subphase("seals", tables.knowledge.len());
             let mut machine_seals = Vec::new();
             if let DischargeRetention::ReleaseCertificates { seal_operations } = retention {
                 let all_ok = result.verdicts.values().all(Result::is_ok)
@@ -1224,6 +1248,7 @@ pub(crate) fn discharge_inner(
             &analyses,
             DischargeRetention::RetainAll,
             activity,
+            &crate::reports::slow_check::SlowCheckMonitor::disabled(),
         )
     })?;
     publish_rankings(&mut elaboration.module, &discharged.machines)?;

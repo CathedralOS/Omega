@@ -152,12 +152,18 @@ pub(super) fn examine_with_retention(
             "implementation rows without their refinement witnesses",
         )));
     }
+    let monitor = crate::reports::slow_check::ClosureMonitor::start(&elaboration);
+    let _phase = monitor.handle().phase("pre_checks");
     crate::generic_storage::declared(&elaboration).map_err(fall_back_or_defect)?;
     crate::nominal_calls::validate(&elaboration).map_err(fall_back_or_defect)?;
     crate::static_reach::validate(&elaboration).map_err(fall_back_or_defect)?;
     crate::effects::fx_control::validate(&elaboration).map_err(fall_back_or_defect)?;
     crate::effects::gs_regime::validate(&elaboration).map_err(fall_back_or_defect)?;
-    crate::owned_cleanup::materialize(&mut elaboration).map_err(fall_back_or_defect)?;
+    drop(_phase);
+    {
+        let _phase = monitor.handle().phase("owned_cleanup");
+        crate::owned_cleanup::materialize(&mut elaboration).map_err(fall_back_or_defect)?;
+    }
     let mut replay_extra = Vec::new();
     let mut prepared = match crate::prepare_discharge_collecting(
         &mut elaboration,
@@ -165,6 +171,7 @@ pub(super) fn examine_with_retention(
         identities,
         activity,
         &mut replay_extra,
+        monitor.handle(),
     ) {
         Ok(prepared) => prepared,
         Err(refused) => {
@@ -173,7 +180,8 @@ pub(super) fn examine_with_retention(
                     let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
                         .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
                         .map_err(|error| no_shared_analyses(elaboration, error))?;
-                    let (unavailable, _) = check_affine(elaboration, &analyses, further)?;
+                    let (unavailable, _) =
+                        check_affine(elaboration, &analyses, further, monitor.handle())?;
                     Ok(unavailable)
                 },
             )?;
@@ -191,10 +199,14 @@ pub(super) fn examine_with_retention(
     // reuse unchanged descriptor rows, call fences, and callee summaries.
     let (affine_unestablished, finished) = elaboration.with_provisional_provider_candidates(
         |elaboration| -> Result<_, Checked<RouteVerdict>> {
-            let analyses = prepared
-                .take_analyses(&elaboration.module, &elaboration.nominal_calls)
-                .map_err(|error| no_shared_analyses(elaboration, error))?;
-            let (affine_unestablished, verified) = check_affine(elaboration, &analyses, further)?;
+            let analyses = {
+                let _phase = monitor.handle().phase("build_analyses");
+                prepared
+                    .take_analyses(&elaboration.module, &elaboration.nominal_calls)
+                    .map_err(|error| no_shared_analyses(elaboration, error))?
+            };
+            let (affine_unestablished, verified) =
+                check_affine(elaboration, &analyses, further, monitor.handle())?;
             let finished = crate::finish_discharge(
                 crate::ElaborationView {
                     module: &elaboration.module,
@@ -210,11 +222,13 @@ pub(super) fn examine_with_retention(
                 &analyses,
                 retention,
                 activity,
+                monitor.handle(),
             );
             Ok((affine_unestablished, finished))
         },
     )?;
     match finished.and_then(|discharged| {
+        let _phase = monitor.handle().phase("publish_rankings");
         crate::publish_rankings(&mut elaboration.module, &discharged.machines)?;
         Ok(discharged)
     }) {

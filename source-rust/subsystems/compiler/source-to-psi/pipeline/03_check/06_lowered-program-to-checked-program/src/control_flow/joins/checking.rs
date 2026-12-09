@@ -378,7 +378,7 @@ pub(crate) fn check<'a>(
                     let mut knowledge = pool.checkout();
                     let mut outcomes = Vec::with_capacity(group.len());
                     for item in group {
-                        let mut local_activity = crate::ProofSearchActivity::default();
+                        let mut local_activity = activity.continuation();
                         let mut local_counterexamples = Vec::new();
                         let verdict = item.formed.and_then(|goal| {
                             crate::decide_indexed_with_arrivals(
