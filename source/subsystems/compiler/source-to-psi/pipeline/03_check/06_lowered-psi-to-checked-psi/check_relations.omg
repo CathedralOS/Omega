@@ -769,10 +769,63 @@ machine chk_sub_pair(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a: u64, b: u64)
     }
 }
 
+// Exact non-wrapping multiplication monotonicity (IntegerMultiplyOrder):
+// if `0 <= f && x <= y`, then `f * x <= f * y` (any factor order), and
+// if `0 <= x0 <= x1 && 0 <= y0 <= y1`, then `x0 * y0 <= x1 * y1`.
+machine chk_mul_order(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a: u64, b: u64) -> bool terminates? {
+    let ca: u64 = canon_read_val(ir, cs, a);
+    let cb: u64 = canon_read_val(ir, cs, b);
+    transition ca > 0 && ca < 1024 && cb > 0 && cb < 1024 {
+        true -> chk_defs(ir, cs, ca, cb),
+        _ -> false
+    }
+    machine chk_defs(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ca: u64, cb: u64) -> bool
+    requires ca < 1024, cb < 1024 terminates? {
+        let da: u64 = ir.vals[ca].def_inst;
+        let db: u64 = ir.vals[cb].def_inst;
+        transition da > 0 && da < 1024 && db > 0 && db < 1024 {
+            true -> chk_ins(ir, cs, ir.insts[da], ir.insts[db]),
+            _ -> false
+        }
+    }
+    machine is_exact_mul(ins: |fir|::Inst) -> bool terminates? {
+        (ins.op == |fir|::OP_MUL_TRAP && ins.imm != |fir|::ARITH_WRAP && ins.imm != |fir|::ARITH_SAT)
+            || (ins.op == |fir|::OP_MATH_BINOP && ins.imm == |fir|::MATH_OP_MUL)
+    }
+    machine mul_cmp_le(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, x: u64, y: u64) -> bool terminates? {
+        let bnd_ok: bool = x > 0 && x < 1024 && y > 0 && y < 1024
+            && cs.val_known[x] == 1 && cs.val_known[y] == 1
+            && |cint|::sm_le(|cint|::SmInt { neg: cs.val_hi_neg[x], mag: cs.val_hi[x] }, |cint|::SmInt { neg: cs.val_lo_neg[y], mag: cs.val_lo[y] });
+        bnd_ok
+            || same_val_cs(ir, cs, x, y)
+            || has_rel_le_direct(ir, cs, x, y)
+            || db_prove_diff(ir, cs, x, y, |cint|::SmInt { neg: 0, mag: 0 })
+    }
+    machine chk_ins(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ia: |fir|::Inst, ib: |fir|::Inst) -> bool terminates? {
+        let x0: u64 = ia.arg0;
+        let y0: u64 = ia.arg1;
+        let x1: u64 = ib.arg0;
+        let y1: u64 = ib.arg1;
+        let ok_ops: bool = is_exact_mul(ia) && is_exact_mul(ib)
+            && x0 > 0 && x0 < 1024 && y0 > 0 && y0 < 1024
+            && x1 > 0 && x1 < 1024 && y1 > 0 && y1 < 1024;
+        let nn_x0: bool = |cint|::val_lo_ge(cs, x0, 0);
+        let nn_y0: bool = |cint|::val_lo_ge(cs, y0, 0);
+        let sh_ok: bool = (nn_x0 && same_val_cs(ir, cs, x0, x1) && mul_cmp_le(ir, cs, y0, y1))
+            || (nn_x0 && same_val_cs(ir, cs, x0, y1) && mul_cmp_le(ir, cs, y0, x1))
+            || (nn_y0 && same_val_cs(ir, cs, y0, x1) && mul_cmp_le(ir, cs, x0, y1))
+            || (nn_y0 && same_val_cs(ir, cs, y0, y1) && mul_cmp_le(ir, cs, x0, x1));
+        let gen_ok: bool = nn_x0 && nn_y0 && ((mul_cmp_le(ir, cs, x0, x1) && mul_cmp_le(ir, cs, y0, y1))
+            || (mul_cmp_le(ir, cs, x0, y1) && mul_cmp_le(ir, cs, y0, x1)));
+        ok_ops && (sh_ok || gen_ok)
+    }
+}
+
 public machine has_rel_le(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a: u64, b: u64) -> bool terminates? {
     has_rel_le_fast(ir, cs, a, b)
         || db_prove_diff(ir, cs, a, b, |cint|::SmInt { neg: 0, mag: 0 })
         || chk_sub_pair(ir, cs, a, b)
+        || chk_mul_order(ir, cs, a, b)
 }
 
 public machine record_sum_hi(a: u64, b: u64, hi_val: u64, cs: @mutable |cst|::CheckState) terminates? {

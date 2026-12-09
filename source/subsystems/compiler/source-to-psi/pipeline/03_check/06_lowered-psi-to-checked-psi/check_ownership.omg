@@ -1698,14 +1698,17 @@ public machine expire_nll_loans(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
         match kind != (|fir|::ACCESS_SHARED as u8) && (plid == 0 || rfidx < 65535) {
             true -> {
                 match rfidx < 65535 {
-                    true -> match cs.loan_field_written[lid] != 0 {
+                    true -> match cs.loan_field_written[lid] == 1 {
                         true -> invalidate_place_keys(ir, root, cs),
                         _ -> {
                             invalidate_root_field_facts_p(prog, ir, root, rfidx, cs);
                             invalidate_place_keys(ir, root, cs);
                         }
                     },
-                    _ -> invalidate_root_facts_p(prog, ir, root, cs)
+                    _ -> match cs.loan_field_written[lid] == 2 {
+                        true -> invalidate_place_keys(ir, root, cs),
+                        _ -> invalidate_root_facts_p(prog, ir, root, cs)
+                    }
                 };
                 match root > 0 && root < 128 && (cs.loan_root_is_recast[lid] != 0 || rfidx < 65535) && root_has_data_inv(prog, ir, root) {
                     true -> {
@@ -2055,7 +2058,7 @@ public machine bind_read_place(ir: @|fir|::FlatIR, vid: u64, cs: @mutable |cst|:
     machine step_hold(ir: @|fir|::FlatIR, vid: u64, sl: u64, max_p: u64, cs: @mutable |cst|::CheckState)
     requires vid < |fir|::MAX_VALS, sl < |fir|::MAX_PLACES terminates? {
         match cs.place_live[sl] == 1 && cs.place_val[sl] == vid {
-            true -> update_pv(vid, sl, cs),
+            true -> update_pv(ir, vid, sl, cs),
             _ -> {}
         };
         transition { _ -> sync_holding_slots(ir, vid, sl + 1, max_p, cs) }
@@ -2185,7 +2188,7 @@ public machine bind_read_place(ir: @|fir|::FlatIR, vid: u64, cs: @mutable |cst|:
         let p: |fir|::Place = ir.places[pid];
         let stale_mut: bool = p.mutable_flag != 0 && prev_pv > 0 && prev_pv < 1024 && prev_pv != vid && ir.vals[prev_pv].def_inst > ir.vals[vid].def_inst;
         match !stale_mut {
-            true -> update_pv(vid, slot, cs),
+            true -> update_pv(ir, vid, slot, cs),
             _ -> {}
         };
         // If tightening an immutable local initialized from a shared-borrow field read (`let cl = ts.ctx_len`),
@@ -2214,28 +2217,68 @@ public machine bind_read_place(ir: @|fir|::FlatIR, vid: u64, cs: @mutable |cst|:
             && bf < ir.places[bpid].field_count && bf < 128;
         transition is_imm_df && bpid < 128 && bf < 128 {
             true -> {
-                tighten_val_pair(vid, pv, cs);
+                tighten_val_pair(ir, vid, pv, cs);
                 upd_df_slot(ir, vid, bpid, bf, cs);
             },
             _ -> {}
         }
     }
-    machine tighten_val_pair(vid: u64, pv: u64, cs: @mutable |cst|::CheckState)
+    machine tighten_val_pair(ir: @|fir|::FlatIR, vid: u64, pv: u64, cs: @mutable |cst|::CheckState)
     requires vid < |fir|::MAX_VALS, pv < 1024 terminates? {
+        let vty: u16 = ir.vals[vid].type_id;
+        let is_flt: bool = vty == |fir|::TY_F32 || vty == |fir|::TY_F64;
+        let is_f64: bool = vty == |fir|::TY_F64;
         match cs.val_known[pv] == 1 {
-            true -> {
-                let p_lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[pv], mag: cs.val_lo[pv] };
-                let p_hi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[pv], mag: cs.val_hi[pv] };
-                let v_lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[vid], mag: cs.val_lo[vid] };
-                let v_hi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] };
-                let n_lo: |cint|::SmInt = |cint|::sm_max(p_lo, v_lo);
-                let n_hi: |cint|::SmInt = |cint|::sm_min(p_hi, v_hi);
-                |cint|::tb_log_val(cs, pv);
-                cs.val_lo_neg[pv] = n_lo.neg;
-                cs.val_lo[pv] = n_lo.mag;
-                cs.val_hi_neg[pv] = n_hi.neg;
-                cs.val_hi[pv] = n_hi.mag;
-                cs.blk_dead = match !|cint|::sm_le(n_lo, n_hi) { true -> 1, _ -> cs.blk_dead };
+            true -> match is_flt {
+                true -> {
+                    let h_lo_p: bool = cs.val_lo_neg[pv] == 1;
+                    let h_lo_v: bool = cs.val_lo_neg[vid] == 1;
+                    let h_hi_p: bool = cs.val_hi_neg[pv] == 1;
+                    let h_hi_v: bool = cs.val_hi_neg[vid] == 1;
+                    let n_ln: u8 = match h_lo_p || h_lo_v { true -> 1, _ -> 0 };
+                    let n_hn: u8 = match h_hi_p || h_hi_v { true -> 1, _ -> 0 };
+                    let n_lo: u64 = match {
+                        h_lo_p && h_lo_v -> |cint|::flt_bits_max(cs.val_lo[pv], cs.val_lo[vid], is_f64),
+                        h_lo_p -> cs.val_lo[pv],
+                        h_lo_v -> cs.val_lo[vid],
+                        _ -> 0
+                    };
+                    let n_hi: u64 = match {
+                        h_hi_p && h_hi_v -> |cint|::flt_bits_min(cs.val_hi[pv], cs.val_hi[vid], is_f64),
+                        h_hi_p -> cs.val_hi[pv],
+                        h_hi_v -> cs.val_hi[vid],
+                        _ -> 0
+                    };
+                    match (cs.val_flt_flags[pv] & |cst|::FLT_KNOWN_CONST) == 0 {
+                        true -> {
+                            |cint|::tb_log_val(cs, pv);
+                            cs.val_lo_neg[pv] = n_ln;
+                            cs.val_lo[pv] = n_lo;
+                            cs.val_hi_neg[pv] = n_hn;
+                            cs.val_hi[pv] = n_hi;
+                            cs.val_flt_flags[pv] = cs.val_flt_flags[pv] | (cs.val_flt_flags[vid] & (|cst|::FLT_KNOWN_FINITE | |cst|::FLT_KNOWN_NONZERO));
+                            match n_ln == 1 && n_hn == 1 && |cint|::flt_bits_lt(n_hi, n_lo, is_f64) {
+                                true -> { cs.blk_dead = 1; },
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {
+                    let p_lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[pv], mag: cs.val_lo[pv] };
+                    let p_hi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[pv], mag: cs.val_hi[pv] };
+                    let v_lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[vid], mag: cs.val_lo[vid] };
+                    let v_hi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] };
+                    let n_lo: |cint|::SmInt = |cint|::sm_max(p_lo, v_lo);
+                    let n_hi: |cint|::SmInt = |cint|::sm_min(p_hi, v_hi);
+                    |cint|::tb_log_val(cs, pv);
+                    cs.val_lo_neg[pv] = n_lo.neg;
+                    cs.val_lo[pv] = n_lo.mag;
+                    cs.val_hi_neg[pv] = n_hi.neg;
+                    cs.val_hi[pv] = n_hi.mag;
+                    cs.blk_dead = match !|cint|::sm_le(n_lo, n_hi) { true -> 1, _ -> cs.blk_dead };
+                }
             },
             _ -> {}
         };
@@ -2246,11 +2289,73 @@ public machine bind_read_place(ir: @|fir|::FlatIR, vid: u64, cs: @mutable |cst|:
         let raw_fc: u64 = ir.places[pid].field_count;
         let max_f: u64 = match raw_fc > 16 || (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) != 0 { true -> 1, _ -> raw_fc };
         transition base > 0 && base < 128 && f_idx < max_f && base + f_idx < 128 {
-            true -> update_pv(vid, base + f_idx, cs),
+            true -> update_pv(ir, vid, base + f_idx, cs),
             _ -> {}
         }
     }
-    machine update_pv(vid: u64, slot: u64, cs: @mutable |cst|::CheckState)
+    machine update_pv(ir: @|fir|::FlatIR, vid: u64, slot: u64, cs: @mutable |cst|::CheckState)
+    requires vid < |fir|::MAX_VALS, slot < |fir|::MAX_PLACES terminates? {
+        let vty: u16 = ir.vals[vid].type_id;
+        let is_flt: bool = vty == |fir|::TY_F32 || vty == |fir|::TY_F64;
+        transition is_flt {
+            true -> update_pv_flt(ir, vid, slot, vty == |fir|::TY_F64, cs),
+            _ -> update_pv_int(vid, slot, cs)
+        }
+    }
+    machine update_pv_flt(ir: @|fir|::FlatIR, vid: u64, slot: u64, is_f64: bool, cs: @mutable |cst|::CheckState)
+    requires vid < |fir|::MAX_VALS, slot < |fir|::MAX_PLACES terminates? {
+        let h_lo_p: bool = cs.place_lo_neg[slot] == 1;
+        let h_lo_v: bool = cs.val_lo_neg[vid] == 1;
+        let h_hi_p: bool = cs.place_hi_neg[slot] == 1;
+        let h_hi_v: bool = cs.val_hi_neg[vid] == 1;
+        let n_ln: u8 = match h_lo_p || h_lo_v { true -> 1, _ -> 0 };
+        let n_hn: u8 = match h_hi_p || h_hi_v { true -> 1, _ -> 0 };
+        let n_lo: u64 = match {
+            h_lo_p && h_lo_v -> |cint|::flt_bits_max(cs.place_lo[slot], cs.val_lo[vid], is_f64),
+            h_lo_p -> cs.place_lo[slot],
+            h_lo_v -> cs.val_lo[vid],
+            _ -> 0
+        };
+        let n_hi: u64 = match {
+            h_hi_p && h_hi_v -> |cint|::flt_bits_min(cs.place_hi[slot], cs.val_hi[vid], is_f64),
+            h_hi_p -> cs.place_hi[slot],
+            h_hi_v -> cs.val_hi[vid],
+            _ -> 0
+        };
+        let old_pv: u64 = cs.place_val[slot];
+        |cint|::tb_log_place(cs, slot);
+        match old_pv == 0 {
+            true -> { cs.place_val[slot] = vid; },
+            _ -> {}
+        };
+        cs.place_lo_neg[slot] = n_ln;
+        cs.place_lo[slot] = n_lo;
+        cs.place_hi_neg[slot] = n_hn;
+        cs.place_hi[slot] = n_hi;
+        match (cs.val_flt_flags[vid] & |cst|::FLT_KNOWN_CONST) == 0 {
+            true -> {
+                |cint|::tb_log_val(cs, vid);
+                cs.val_lo_neg[vid] = n_ln;
+                cs.val_lo[vid] = n_lo;
+                cs.val_hi_neg[vid] = n_hn;
+                cs.val_hi[vid] = n_hi;
+                match n_ln == 1 && n_hn == 1 && |cint|::flt_is_finite(n_lo, is_f64) && |cint|::flt_is_finite(n_hi, is_f64) {
+                    true -> { cs.val_flt_flags[vid] = cs.val_flt_flags[vid] | |cst|::FLT_KNOWN_FINITE; },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+        match n_ln == 1 && n_hn == 1 && |cint|::flt_bits_lt(n_hi, n_lo, is_f64) {
+            true -> { cs.blk_dead = 1; },
+            _ -> {}
+        };
+        match old_pv > 0 && old_pv < 1024 && old_pv != vid {
+            true -> tighten_val_pair(ir, vid, old_pv, cs),
+            _ -> {}
+        };
+    }
+    machine update_pv_int(vid: u64, slot: u64, cs: @mutable |cst|::CheckState)
     requires vid < |fir|::MAX_VALS, slot < |fir|::MAX_PLACES terminates? {
         let p_lo: |cint|::SmInt = |cint|::SmInt { neg: cs.place_lo_neg[slot], mag: cs.place_lo[slot] };
         let p_hi: |cint|::SmInt = |cint|::SmInt { neg: cs.place_hi_neg[slot], mag: cs.place_hi[slot] };

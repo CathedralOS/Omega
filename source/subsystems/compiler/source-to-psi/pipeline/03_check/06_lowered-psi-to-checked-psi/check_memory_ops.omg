@@ -866,7 +866,10 @@ public machine check_recast_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
         cs.val_recast_def[dst] = match keep_def { true -> 1, _ -> 0 };
         cs.val_recast_init_mask[dst] = 0;
         match is_mut && lid > 0 && (lid as u64) < 32 {
-            true -> { cs.loan_root_is_recast[lid as u64] = 1; },
+            true -> {
+                cs.loan_root_is_recast[lid as u64] = 1;
+                cs.loan_field_written[lid as u64] = 3;
+            },
             _ -> {}
         };
         match di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_MAKE_SUBSLICE {
@@ -1217,10 +1220,21 @@ public machine check_fneg_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
     }
     machine write_n(dst: u64, a0: u64, sbit: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS terminates? {
-        cs.val_lo[dst] = cs.val_lo[a0] ^ sbit;
-        cs.val_hi[dst] = cs.val_hi[a0] ^ sbit;
-        cs.val_lo_neg[dst] = 0;
-        cs.val_hi_neg[dst] = 0;
+        let has_bnd: bool = cs.val_lo_neg[a0] == 1 || cs.val_hi_neg[a0] == 1;
+        match has_bnd {
+            true -> {
+                cs.val_lo[dst] = match cs.val_hi_neg[a0] == 1 { true -> (cs.val_hi[a0] ^ sbit), _ -> 0 };
+                cs.val_hi[dst] = match cs.val_lo_neg[a0] == 1 { true -> (cs.val_lo[a0] ^ sbit), _ -> 0 };
+                cs.val_lo_neg[dst] = cs.val_hi_neg[a0];
+                cs.val_hi_neg[dst] = cs.val_lo_neg[a0];
+            },
+            _ -> {
+                cs.val_lo[dst] = cs.val_lo[a0] ^ sbit;
+                cs.val_hi[dst] = cs.val_hi[a0] ^ sbit;
+                cs.val_lo_neg[dst] = 0;
+                cs.val_hi_neg[dst] = 0;
+            }
+        };
         cs.val_flt_flags[dst] = cs.val_flt_flags[a0];
         cs.val_known[dst] = 1;
         true
@@ -1252,7 +1266,7 @@ public machine check_ffma_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
     }
 }
 
-// Check OP_FCMP (95): Soundness rule â€” NEVER fold `!(a < b) => a >= b` or `x == x => true`!
+// Check OP_FCMP (95): Soundness rule — NEVER fold `!(a < b) => a >= b` or `x == x => true` without proven non-NaN!
 public machine check_fcmp_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
     transition ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && ins.imm <= 5 {
         true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
@@ -1262,10 +1276,66 @@ public machine check_fcmp_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
     requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS, a1 < |fir|::MAX_VALS terminates? {
         let lt: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
         let rt: u16 = |fir|::strip_domains(prog, ir.vals[a1].type_id);
+        let is_f64: bool = lt == |fir|::TY_F64;
+        let f0: u8 = cs.val_flt_flags[a0];
+        let f1: u8 = cs.val_flt_flags[a1];
+        let any_nan: bool = (f0 & |cst|::FLT_KNOWN_NAN) != 0 || (f1 & |cst|::FLT_KNOWN_NAN) != 0;
+        let h_lo0: bool = |cint|::val_has_flt_lo(cs, a0);
+        let h_hi0: bool = |cint|::val_has_flt_hi(cs, a0);
+        let h_lo1: bool = |cint|::val_has_flt_lo(cs, a1);
+        let h_hi1: bool = |cint|::val_has_flt_hi(cs, a1);
+        let lo0: u64 = cs.val_lo[a0];
+        let hi0: u64 = cs.val_hi[a0];
+        let lo1: u64 = cs.val_lo[a1];
+        let hi1: u64 = cs.val_hi[a1];
+        let nn0: bool = (f0 & (|cst|::FLT_KNOWN_FINITE | |cst|::FLT_KNOWN_INF)) != 0 || h_lo0 || h_hi0;
+        let nn1: bool = (f1 & (|cst|::FLT_KNOWN_FINITE | |cst|::FLT_KNOWN_INF)) != 0 || h_lo1 || h_hi1;
+        let rp0: u64 = |cint|::val_read_place(ir, a0);
+        let rp1: u64 = |cint|::val_read_place(ir, a1);
+        let same_imm_p: bool = rp0 > 0 && rp0 == rp1 && rp0 < |fir|::MAX_PLACES && ir.places[rp0].mutable_flag == 0;
+        let same_nn: bool = (a0 == a1 || same_imm_p) && nn0 && nn1;
+        let both_exact_eq: bool = h_lo0 && h_hi0 && h_lo1 && h_hi1
+            && |cint|::flt_bits_eq(lo0, hi0, is_f64)
+            && |cint|::flt_bits_eq(lo1, hi1, is_f64)
+            && |cint|::flt_bits_eq(lo0, lo1, is_f64);
+        let lt_01: bool = h_hi0 && h_lo1 && |cint|::flt_bits_lt(hi0, lo1, is_f64);
+        let le_01: bool = h_hi0 && h_lo1 && |cint|::flt_bits_le(hi0, lo1, is_f64);
+        let lt_10: bool = h_hi1 && h_lo0 && |cint|::flt_bits_lt(hi1, lo0, is_f64);
+        let le_10: bool = h_hi1 && h_lo0 && |cint|::flt_bits_le(hi1, lo0, is_f64);
+        let op: u64 = ins.imm;
+        let always_t: bool = match any_nan {
+            true -> op == |fir|::FCMP_NEQ,
+            _ -> match op {
+                0 -> both_exact_eq || same_nn,
+                1 -> lt_01 || lt_10,
+                2 -> lt_01,
+                3 -> le_01 || same_nn,
+                4 -> lt_10,
+                5 -> le_10 || same_nn,
+                _ -> false
+            }
+        };
+        let always_f: bool = match always_t {
+            true -> false,
+            _ -> match any_nan {
+                true -> op != |fir|::FCMP_NEQ,
+                _ -> match op {
+                    0 -> lt_01 || lt_10,
+                    1 -> both_exact_eq || same_nn,
+                    2 -> le_10 || same_nn,
+                    3 -> lt_10,
+                    4 -> le_01 || same_nn,
+                    5 -> lt_01,
+                    _ -> false
+                }
+            }
+        };
+        let blo: u64 = match always_t { true -> 1, _ -> 0 };
+        let bhi: u64 = match always_f { true -> 0, _ -> 1 };
         transition {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             !|fir|::is_float_type(lt) || lt != rt -> |cint|::reject(cs, |cst|::CHK_FLOAT_TYPE_MISMATCH, idx, ins.src_tok),
-            _ -> |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: 0 }, |cint|::SmInt { neg: 0, mag: 1 }, cs)
+            _ -> |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: blo }, |cint|::SmInt { neg: 0, mag: bhi }, cs)
         }
     }
 }
@@ -1323,9 +1393,12 @@ public machine check_fcvt_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
     }
     machine chk_f2i(dst: u64, a0: u64, src_ty: u16, dst_ty: u16, pol: u64, sflags: u8, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS terminates? {
+        let is_f64: bool = src_ty == |fir|::TY_F64;
         let is_fin: bool = (sflags & |cst|::FLT_KNOWN_FINITE) != 0;
         let is_const: bool = (sflags & |cst|::FLT_KNOWN_CONST) != 0;
-        let in_rng: bool = is_const && float_const_in_int_range(cs.val_lo[a0], src_ty == |fir|::TY_F64, dst_ty);
+        let has_rng: bool = |cint|::val_has_flt_lo(cs, a0) && |cint|::val_has_flt_hi(cs, a0);
+        let in_rng: bool = (is_const && float_const_in_int_range(cs.val_lo[a0], is_f64, dst_ty))
+            || (has_rng && float_const_in_int_range(cs.val_lo[a0], is_f64, dst_ty) && float_const_in_int_range(cs.val_hi[a0], is_f64, dst_ty));
         transition {
             !|fir|::is_float_type(src_ty) || |fir|::int_bit_width(dst_ty) == 0 -> |cint|::reject(cs, |cst|::CHK_FLOAT_TYPE_MISMATCH, idx, pos),
             pol == |fir|::ARITH_SAT -> |cint|::set_val_bounds(dst, |cint|::carrier_min(dst_ty), |cint|::carrier_max_sm(dst_ty), cs),

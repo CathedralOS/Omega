@@ -830,7 +830,7 @@ requires slot < 16 terminates? {
 
     machine finish_merge(ir: @|fir|::FlatIR, bv: u64, br: u64, rcnt: u64, rle_cnt: u64, new_lc: u64, max_v: u64, cs: @mutable |cst|::CheckState) -> bool
     requires bv <= 15360, br <= 480 terminates? {
-        match max_v > 0 { true -> merge_v(bv, cs, max_v, 1), _ -> {} };
+        match max_v > 0 { true -> merge_v(ir, bv, cs, max_v, 1), _ -> {} };
         match new_lc > 0 { true -> merge_l(br, cs, new_lc, 1), _ -> {} };
         match rcnt > 0 { true -> merge_r(ir, br, rcnt, cs, 0), _ -> {} };
         match rle_cnt > 0 { true -> merge_rle(ir, br, rle_cnt, cs, 0), _ -> {} };
@@ -1060,12 +1060,25 @@ requires slot < 16 terminates? {
     requires bp <= 1920, bv <= 15360, idx < 2048, i < 128 terminates? {
         let pf: u8 = cs.cfg.place_flags[idx];
         let both_live: bool = (pf & 1) == 1 && cs.place_live[i] == 1;
+        let d_pv: u64 = cs.cfg.place_val[idx] as u64;
+        let i_pv: u64 = cs.place_val[i];
+        let p_ty_i: u16 = match i <= ir.place_count { true -> ir.places[i].type_id, _ -> |fir|::TY_NONE };
+        let pv_ty: u16 = match i_pv > 0 && i_pv < |fir|::MAX_VALS {
+            true -> ir.vals[i_pv].type_id,
+            _ -> match d_pv > 0 && d_pv < |fir|::MAX_VALS { true -> ir.vals[d_pv].type_id, _ -> |fir|::TY_NONE }
+        };
+        let is_flt_p: bool = p_ty_i == |fir|::TY_F32 || p_ty_i == |fir|::TY_F64 || pv_ty == |fir|::TY_F32 || pv_ty == |fir|::TY_F64;
+        let is_f64_p: bool = p_ty_i == |fir|::TY_F64 || pv_ty == |fir|::TY_F64;
         let d_lo: |cint|::SmInt = |cint|::SmInt { neg: (pf >> 1) & 1, mag: cs.cfg.place_lo[idx] };
         let i_lo: |cint|::SmInt = |cint|::SmInt { neg: cs.place_lo_neg[i], mag: cs.place_lo[i] };
         let d_hi: |cint|::SmInt = |cint|::SmInt { neg: (pf >> 2) & 1, mag: cs.cfg.place_hi[idx] };
         let i_hi: |cint|::SmInt = |cint|::SmInt { neg: cs.place_hi_neg[i], mag: cs.place_hi[i] };
         let min_lo: |cint|::SmInt = |cint|::sm_min(d_lo, i_lo);
         let max_hi: |cint|::SmInt = |cint|::sm_max(d_hi, i_hi);
+        let flt_ln: u8 = d_lo.neg & i_lo.neg;
+        let flt_hn: u8 = d_hi.neg & i_hi.neg;
+        let flt_lo_m: u64 = match flt_ln == 1 { true -> |cint|::flt_bits_min(d_lo.mag, i_lo.mag, is_f64_p), _ -> 0 };
+        let flt_hi_m: u64 = match flt_hn == 1 { true -> |cint|::flt_bits_max(d_hi.mag, i_hi.mag, is_f64_p), _ -> 0 };
         let merged_init: u64 = cs.cfg.place_init_mask[idx] & cs.place_init_mask[i];
         let all_m: u64 = |cown|::all_fields_mask(ir, i);
         let old_ps: u8 = (pf >> 4) & 3;
@@ -1077,8 +1090,8 @@ requires slot < 16 terminates? {
             }
         };
         let new_live: u8 = match both_live { true -> 1, _ -> 0 };
-        let new_ln: u8 = match both_live { true -> min_lo.neg, _ -> 0 };
-        let new_hn: u8 = match both_live { true -> max_hi.neg, _ -> 0 };
+        let new_ln: u8 = match both_live { true -> match is_flt_p { true -> flt_ln, _ -> min_lo.neg }, _ -> 0 };
+        let new_hn: u8 = match both_live { true -> match is_flt_p { true -> flt_hn, _ -> max_hi.neg }, _ -> 0 };
         let merged_un: u8 = match (((pf >> 3) & 1) | (cs.place_unest[i] & 1)) != 0 { true -> 8u8, _ -> 0u8 };
         let merged_ru: u8 = match (((cs.cfg.place_flags[idx] >> 6) & 1) | (cs.place_recast_uninit[i] & 1)) != 0 { true -> 64u8, _ -> 0u8 };
         let merged_io: u8 = match (((pf >> 7) & 1) | (cs.place_inv_open[i] & 1)) != 0 { true -> 128u8, _ -> 0u8 };
@@ -1097,11 +1110,9 @@ requires slot < 16 terminates? {
         cs.cfg.place_key[idx] = match same_pk { true -> cs.place_key[i], _ -> |cown|::fresh_val_key(cs) };
         let same_ak: bool = both_live && cs.cfg.place_agg_key[idx] != 0 && cs.cfg.place_agg_key[idx] == cs.place_agg_key[i];
         cs.cfg.place_agg_key[idx] = match same_ak { true -> cs.place_agg_key[i], _ -> |cown|::fresh_val_key(cs) };
-        let d_pv: u64 = cs.cfg.place_val[idx] as u64;
-        let i_pv: u64 = cs.place_val[i];
         cs.cfg.place_val[idx] = match both_live && d_pv == i_pv { true -> cs.cfg.place_val[idx], _ -> 0 };
-        cs.cfg.place_lo[idx] = match both_live { true -> min_lo.mag, _ -> 0 };
-        cs.cfg.place_hi[idx] = match both_live { true -> max_hi.mag, _ -> 0 };
+        cs.cfg.place_lo[idx] = match both_live { true -> match is_flt_p { true -> flt_lo_m, _ -> min_lo.mag }, _ -> 0 };
+        cs.cfg.place_hi[idx] = match both_live { true -> match is_flt_p { true -> flt_hi_m, _ -> max_hi.mag }, _ -> 0 };
         let lhs: u64 = cs.cfg.place_case[idx].mask;
         let rhs: u64 = cs.place_case[i].mask;
         cs.cfg.place_case[idx].mask = match lhs != 0 && rhs != 0 { true -> lhs | rhs, false -> 0 };
@@ -1182,15 +1193,15 @@ requires slot < 16 terminates? {
         transition { _ -> merge_l(bl, cs, lc, i + 1) }
     }
 
-    machine merge_v(bv: u64, cs: @mutable |cst|::CheckState, max_v: u64, i: u64)
+    machine merge_v(ir: @|fir|::FlatIR, bv: u64, cs: @mutable |cst|::CheckState, max_v: u64, i: u64)
     requires bv <= 15360 terminates? {
         transition {
-            i <= 1020 && i + 3 <= max_v -> step_v4(bv, cs, max_v, i),
-            i <= max_v && i < 1024 -> step_v(bv, cs, max_v, i),
+            i <= 1020 && i + 3 <= max_v -> step_v4(ir, bv, cs, max_v, i),
+            i <= max_v && i < 1024 -> step_v(ir, bv, cs, max_v, i),
             _ -> {}
         }
     }
-    machine step_v4(bv: u64, cs: @mutable |cst|::CheckState, max_v: u64, i: u64)
+    machine step_v4(ir: @|fir|::FlatIR, bv: u64, cs: @mutable |cst|::CheckState, max_v: u64, i: u64)
     requires bv <= 15360, i <= 1020 terminates? {
         let i0: u64 = bv + i;
         let i1: u64 = i0 + 1;
@@ -1201,34 +1212,34 @@ requires slot < 16 terminates? {
         let vf2: u8 = cs.cfg.val_flags[i2];
         let vf3: u8 = cs.cfg.val_flags[i3];
         match (vf0 & 1) == 1 && cs.val_known[i] == 1 {
-            true -> merge_known_v(i0, vf0, cs, i),
+            true -> merge_known_v(ir, i0, vf0, cs, i),
             _ -> match vf0 != 0 { true -> { cs.cfg.val_flags[i0] = 0; }, _ -> {} }
         };
         match (vf1 & 1) == 1 && cs.val_known[i + 1] == 1 {
-            true -> merge_known_v(i1, vf1, cs, i + 1),
+            true -> merge_known_v(ir, i1, vf1, cs, i + 1),
             _ -> match vf1 != 0 { true -> { cs.cfg.val_flags[i1] = 0; }, _ -> {} }
         };
         match (vf2 & 1) == 1 && cs.val_known[i + 2] == 1 {
-            true -> merge_known_v(i2, vf2, cs, i + 2),
+            true -> merge_known_v(ir, i2, vf2, cs, i + 2),
             _ -> match vf2 != 0 { true -> { cs.cfg.val_flags[i2] = 0; }, _ -> {} }
         };
         match (vf3 & 1) == 1 && cs.val_known[i + 3] == 1 {
-            true -> merge_known_v(i3, vf3, cs, i + 3),
+            true -> merge_known_v(ir, i3, vf3, cs, i + 3),
             _ -> match vf3 != 0 { true -> { cs.cfg.val_flags[i3] = 0; }, _ -> {} }
         };
-        transition { _ -> merge_v(bv, cs, max_v, i + 4) }
+        transition { _ -> merge_v(ir, bv, cs, max_v, i + 4) }
     }
-    machine step_v(bv: u64, cs: @mutable |cst|::CheckState, max_v: u64, i: u64)
+    machine step_v(ir: @|fir|::FlatIR, bv: u64, cs: @mutable |cst|::CheckState, max_v: u64, i: u64)
     requires bv <= 15360, i < 1024 terminates? {
         let idx: u64 = bv + i;
         let vf: u8 = cs.cfg.val_flags[idx];
         match (vf & 1) == 1 && cs.val_known[i] == 1 {
-            true -> merge_known_v(idx, vf, cs, i),
+            true -> merge_known_v(ir, idx, vf, cs, i),
             _ -> match vf != 0 { true -> { cs.cfg.val_flags[idx] = 0; }, _ -> {} }
         };
-        transition { _ -> merge_v(bv, cs, max_v, i + 1) }
+        transition { _ -> merge_v(ir, bv, cs, max_v, i + 1) }
     }
-    machine merge_known_v(idx: u64, vf: u8, cs: @mutable |cst|::CheckState, i: u64)
+    machine merge_known_v(ir: @|fir|::FlatIR, idx: u64, vf: u8, cs: @mutable |cst|::CheckState, i: u64)
     requires idx < 16384, i < 1024 terminates? {
         let d_ln: u8 = (vf >> 1) & 1;
         let d_hn: u8 = (vf >> 2) & 1;
@@ -1239,11 +1250,31 @@ requires slot < 16 terminates? {
         let d_hm: u64 = cs.cfg.val_hi[idx];
         let i_hm: u64 = cs.val_hi[i];
         let d_ff: u8 = (vf >> 3) & 15;
-        let m_ff: u8 = d_ff & (cs.val_flt_flags[i] & 15);
-        transition d_ln == i_ln && d_hn == i_hn && d_lm == i_lm && d_hm == i_hm && d_ff == m_ff {
-            true -> {},
+        let i_ff: u8 = cs.val_flt_flags[i] & 15;
+        let m_ff: u8 = d_ff & i_ff;
+        let vty: u16 = ir.vals[i].type_id;
+        let is_flt_v: bool = vty == |fir|::TY_F32 || vty == |fir|::TY_F64;
+        transition {
+            d_ln == i_ln && d_hn == i_hn && d_lm == i_lm && d_hm == i_hm && d_ff == m_ff -> {},
+            is_flt_v -> write_mv_flt(cs, idx, vty == |fir|::TY_F64, d_ln, d_lm, d_ff, i_ln, i_lm, i_ff, d_hn, d_hm, i_hn, i_hm, m_ff),
             _ -> write_mv(cs, idx, d_ln, d_lm, i_ln, i_lm, d_hn, d_hm, i_hn, i_hm, m_ff)
         }
+    }
+    machine write_mv_flt(cs: @mutable |cst|::CheckState, idx: u64, is_f64: bool, d_ln: u8, d_lm: u64, d_ff: u8, i_ln: u8, i_lm: u64, i_ff: u8, d_hn: u8, d_hm: u64, i_hn: u8, i_hm: u64, m_ff: u8)
+    requires idx < 16384 terminates? {
+        let d_hlo: bool = d_ln == 1 || ((d_ff & |cst|::FLT_KNOWN_CONST) != 0 && (d_ff & |cst|::FLT_KNOWN_NAN) == 0);
+        let i_hlo: bool = i_ln == 1 || ((i_ff & |cst|::FLT_KNOWN_CONST) != 0 && (i_ff & |cst|::FLT_KNOWN_NAN) == 0);
+        let d_hhi: bool = d_hn == 1 || ((d_ff & |cst|::FLT_KNOWN_CONST) != 0 && (d_ff & |cst|::FLT_KNOWN_NAN) == 0);
+        let i_hhi: bool = i_hn == 1 || ((i_ff & |cst|::FLT_KNOWN_CONST) != 0 && (i_ff & |cst|::FLT_KNOWN_NAN) == 0);
+        let same_c: bool = (m_ff & |cst|::FLT_KNOWN_CONST) != 0 && d_ln == 0 && i_ln == 0 && d_hn == 0 && i_hn == 0 && d_lm == i_lm && d_hm == i_hm;
+        let o_ff: u8 = match same_c { true -> m_ff, _ -> (m_ff & (~|cst|::FLT_KNOWN_CONST)) };
+        let o_ln: u8 = match !same_c && d_hlo && i_hlo { true -> 1, _ -> 0 };
+        let o_hn: u8 = match !same_c && d_hhi && i_hhi { true -> 1, _ -> 0 };
+        let o_lo: u64 = match same_c { true -> d_lm, _ -> match o_ln == 1 { true -> |cint|::flt_bits_min(d_lm, i_lm, is_f64), _ -> 0 } };
+        let o_hi: u64 = match same_c { true -> d_hm, _ -> match o_hn == 1 { true -> |cint|::flt_bits_max(d_hm, i_hm, is_f64), _ -> 0 } };
+        cs.cfg.val_flags[idx] = 1 | ((o_ln & 1) << 1) | ((o_hn & 1) << 2) | ((o_ff & 15) << 3);
+        cs.cfg.val_lo[idx] = o_lo;
+        cs.cfg.val_hi[idx] = o_hi;
     }
     machine write_mv(cs: @mutable |cst|::CheckState, idx: u64, d_ln: u8, d_lm: u64, i_ln: u8, i_lm: u64, d_hn: u8, d_hm: u64, i_hn: u8, i_hm: u64, m_ff: u8)
     requires idx < 16384 terminates? {

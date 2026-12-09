@@ -3070,6 +3070,61 @@ machine test_check_sub_pair_monotonicity(ts: @mutable |lex|::TokenStream, prog: 
     ok_pos && ok_neg
 }
 
+machine test_check_wave5_pr1(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
+    // 1. Linear crash abandonment (#6): crashes Trap abandons linear value; normal exit rejects.
+    let lin_pos: @[u8] = "data Ticket [linear] { id: u32; } machine rel(t: Ticket) { let Ticket { id as _ } = move t; } machine f(t: Ticket, ok: bool) crashes? Trap { transition ok { true -> fin(t), false -> die() } machine fin(x: Ticket) { rel(x); } machine die() crashes Trap { crash Trap; } }";
+    let ok_1p: bool = compile_and_check_mono(lin_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let lin_neg: @[u8] = "data Ticket [linear] { id: u32; } machine f(t: Ticket, ok: bool) crashes? Trap { transition ok { true -> fin(t), false -> die() } machine fin(x: Ticket) {} machine die() crashes Trap { crash Trap; } }";
+    let ok_1n: bool = !compile_and_check_mono(lin_neg, ts, prog, mono, ir, cs) && !cs.ok && cs.err_kind == |cst|::CHK_LINEAR_UNCONSUMED;
+
+    // 2. Integer multiply order (#20): 0 <= a && b <= c => a * b <= a * c, and backward rel_le hi propagation.
+    let mul_pos: @[u8] = "machine g(a: i32, b: i32, c: i32) -> i32 requires a >= 0 && a <= 100 && b >= 0 && c >= b && c <= 100 ensures result >= 0 { (a * c) - (a * b) }";
+    let ok_2p: bool = compile_and_check_mono(mul_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let mul_neg: @[u8] = "machine g(a: i32, b: i32, c: i32) -> i32 requires a >= -100 && a <= 100 && b >= 0 && c >= b && c <= 100 ensures result >= 0 { (a * c) - (a * b) }";
+    let ok_2n: bool = !compile_and_check_mono(mul_neg, ts, prog, mono, ir, cs) && !cs.ok;
+
+    // 3. Borrow referent propagation across suspension (#7): shared borrow sees referent bounds; mutating referent conflicts.
+    let br_pos: @[u8] = "machine park(v: @u32) -> u32 requires $v < 100 suspends? { $v + 1 } machine main() -> u32 suspends? { let x: u32 = 41; let r: @u32 = @x; suspends? park(r) }";
+    let ok_3p: bool = compile_and_check_mono(br_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let br_neg: @[u8] = "machine park() suspends? {} machine main() -> u32 suspends? { mutable x: u32 = 41; let r: @u32 = @x; suspends? park(); x = 99; $r }";
+    let ok_3n: bool = !compile_and_check_mono(br_neg, ts, prog, mono, ir, cs) && !cs.ok;
+
+    // 4. Bitwise known-bits (&, |): tight lower and upper bounds on nonneg intervals.
+    let bw_pos: @[u8] = "machine f(x: i64, y: u64) -> u64 requires x >= 112 && x <= 127 && y >= 16 && y <= 31 ensures result >= 96 && result <= 126 { ((x & 63) as u64) + (y | 32) }";
+    let ok_4p: bool = compile_and_check_mono(bw_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let bw_neg: @[u8] = "machine f(x: i64) -> i64 requires x >= 112 && x <= 127 ensures result >= 49 { x & 63 }";
+    let ok_4n: bool = !compile_and_check_mono(bw_neg, ts, prog, mono, ir, cs) && !cs.ok;
+
+    // 5. Modulo residue and symbolic % width < width.
+    let mod_pos: @[u8] = "machine f(n: u64) -> u64 requires n <= 1000 ensures result == 0 { (4 * n) % 4 } machine idx(xs: @[u32], k: u64) -> u32 requires xs.length > 0 { let w: u64 = xs.length; xs[k % w] }";
+    let ok_5p: bool = compile_and_check_mono(mod_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let mod_neg: @[u8] = "machine f(n: u64) -> u64 requires n <= 1000 ensures result == 0 { (4 * n + 1) % 4 }";
+    let ok_5n: bool = !compile_and_check_mono(mod_neg, ts, prog, mono, ir, cs) && !cs.ok;
+
+    // 6. Sound IEEE 754 float intervals (ordered guard proves subrange + finite f2i; !(x < 0.0) does NOT prove x >= 0.0 due to NaN).
+    let flt_pos: @[u8] = "machine admit(v: f64) -> f64 requires v >= 0.0 { v } machine fwd(v: f64) -> i32 { transition v >= 0.0 && v <= 100.0 { true -> { let b: f64 = v; _ = admit(b); b as i32 }, _ -> 0i32 } }";
+    let ok_6p: bool = compile_and_check_mono(flt_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let flt_neg: @[u8] = "machine admit(v: f64) -> f64 requires v >= 0.0 { v } machine bad(v: f64) -> f64 { transition !(v < 0.0) { true -> admit(v), _ -> 0.0 } }";
+    let ok_6n: bool = !compile_and_check_mono(flt_neg, ts, prog, mono, ir, cs) && !cs.ok;
+
+    // 7. Mutable borrow field writeback preserves untouched sibling field bounds.
+    let mbf_pos: @[u8] = "data C [copy] { used: u64; limit: u64; } machine main() -> u64 ensures result == 50 { mutable c: C = C { used: 10, limit: 100 }; let r: @mutable C = @mutable c; r.used = 50; c.limit - c.used }";
+    let ok_7p: bool = compile_and_check_mono(mbf_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let mbf_neg: @[u8] = "data C [copy] { used: u64; limit: u64; } machine main() -> u64 { mutable c: C = C { used: 10, limit: 100 }; let r: @mutable C = @mutable c; r.used = 200; c.limit - c.used }";
+    let ok_7n: bool = !compile_and_check_mono(mbf_neg, ts, prog, mono, ir, cs) && !cs.ok;
+
+    match {
+        !ok_1p -> 111, !ok_1n -> 112,
+        !ok_2p -> 113, !ok_2n -> 114,
+        !ok_3p -> 115, !ok_3n -> 116,
+        !ok_4p -> 117, !ok_4n -> 118,
+        !ok_5p -> 119, !ok_5n -> 120,
+        !ok_6p -> 121, !ok_6n -> 122,
+        !ok_7p -> 123, !ok_7n -> 124,
+        _ -> 0
+    }
+}
+
 public machine run_shard_2_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     let ok_base: bool = test_check_track_a_soundness_and_plans(ts, prog, mono, ir, cs);
     let ok_r3: bool = test_check_track_a_r3_remediation(ts, prog, mono, ir, cs);
@@ -3078,6 +3133,7 @@ public machine run_shard_2_diag(ts: @mutable |lex|::TokenStream, prog: @mutable 
     let ok_r4z: bool = test_check_track_a_r4_zii(ts, prog, mono, ir, cs);
     let ok_r4ar: bool = test_check_track_a_r4_arr_recast(ts, prog, mono, ir, cs);
     let ok_subp: bool = test_check_sub_pair_monotonicity(ts, prog, mono, ir, cs);
+    let r_w5: u64 = test_check_wave5_pr1(ts, prog, mono, ir, cs);
     match {
         !ok_base || !ok_r3 -> 105,
         !ok_r4d -> 106,
@@ -3085,6 +3141,7 @@ public machine run_shard_2_diag(ts: @mutable |lex|::TokenStream, prog: @mutable 
         !ok_r4z -> 108,
         !ok_r4ar -> 109,
         !ok_subp -> 110,
+        r_w5 != 0 -> r_w5,
         _ -> run_m10_termination(ts, prog, mono, ir, cs)
     }
 }
