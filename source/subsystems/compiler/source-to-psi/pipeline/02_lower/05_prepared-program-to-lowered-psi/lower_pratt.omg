@@ -1220,7 +1220,8 @@ requires i < 4088 terminates? {
             _ -> |lcor|::err_expr_d(ir, 167, pos)
         }
         machine emit_mmq(src: @[u8], prog: @|pops|::ProgramArena, ms: u64, ml: u64, next_i: u64, is_addr: bool, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
-            let mdid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, ms, ml);
+            let eff_ml: u64 = strip_mmq_generics(src, ms, ml);
+            let mdid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, ms, eff_ml);
             let is_proof: bool = mdid > 0 && mdid < |arena|::MAX_DECLS && (prog.decl_proof_flags[mdid] & (|arena|::FLAG_IS_THEOREM | |arena|::FLAG_IS_AXIOM)) != 0;
             let op: u8 = match is_addr { true -> |fir|::OP_MACHINE_ADDR, _ -> |fir|::OP_CODE_LAYOUT };
             let rty: u16 = match is_addr { true -> |fir|::TY_ADDRESS, _ -> |fir|::TY_CODE_LAYOUT };
@@ -1228,6 +1229,22 @@ requires i < 4088 terminates? {
                 mdid == 0 || mdid >= |arena|::MAX_DECLS -> |lcor|::err_expr_d(ir, 167, pos),
                 is_proof -> fail_mmq(|arena|::CHK_ADDR_PROOF_ONLY, pos, ir),
                 _ -> push_mmq(op, rty, mdid, next_i, pos, ir)
+            }
+            machine strip_mmq_generics(src: @[u8], s: u64, l: u64) -> u64 terminates? {
+                let end_p: u64 = match s <= src.length && l <= src.length - s { true -> s + l, _ -> src.length };
+                let lt_p: u64 = find_lt_mmq(src, s, end_p);
+                let t0: u64 = |lcor|::trim_span_ws_end(src, s, lt_p);
+                let t1: u64 = match t0 >= 2 && t0 - 2 >= s && t0 <= src.length && src[t0 - 1] == 58 && src[t0 - 2] == 58 {
+                    true -> |lcor|::trim_span_ws_end(src, s, t0 - 2),
+                    _ -> t0
+                };
+                match t1 > s { true -> t1 - s, _ -> l }
+            }
+            machine find_lt_mmq(src: @[u8], cur: u64, end_p: u64) -> u64 terminates? {
+                transition cur < end_p && cur < src.length {
+                    true -> match src[cur] == 60 { true -> cur, _ -> find_lt_mmq(src, cur + 1, end_p) },
+                    _ -> end_p
+                }
             }
         }
         machine push_mmq(op: u8, rty: u16, mdid: u64, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
@@ -1357,9 +1374,18 @@ requires i < 4088 terminates? {
 
     machine lower_tf_call(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, arg_i: u64, pos: u64, len: u64, args_s: u64, args_e: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
         let tpl_id: u64 = |lcor|::lookup_machine_decl(src, prog, ir.decl_id, pos, len);
-        transition tpl_id > 0 && tpl_id < |arena|::MAX_DECLS {
-            true -> inst_tf_call(src, prog, mono, prov, ts, arg_i, tpl_id, args_s, args_e, pos, base, expected_ty, ir),
+        let cpid: u64 = match tpl_id == 0 { true -> |lcor|::lookup_place(src, ir, pos, len), _ -> 0 };
+        transition {
+            tpl_id > 0 && tpl_id < |arena|::MAX_DECLS -> inst_tf_call(src, prog, mono, prov, ts, arg_i, tpl_id, args_s, args_e, pos, base, expected_ty, ir),
+            cpid > 0 && cpid < 128 && |fir|::is_callable_type(ir.places[cpid].type_id)
+                -> lower_indirect_tf_place(src, prog, ts, arg_i, cpid, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 167, pos)
+        }
+        machine lower_indirect_tf_place(src: @[u8], prog: @mutable |pops|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, cpid: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
+        requires cpid < 128 terminates? {
+            let cty: u16 = ir.places[cpid].type_id;
+            let f_vid: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, cty, cpid, 0, 0, pos, ir);
+            |lcst|::lower_indirect_val_call(src, prog, ts, arg_i, f_vid, cty, pos, base, expected_ty, ir)
         }
     }
 
@@ -1860,7 +1886,10 @@ public machine lower_simple_atom(src: @[u8], prog: @mutable |pops|::ProgramArena
                         true -> lower_path_tf_call(src, prog, mono, prov, ts, i, base, expected_ty, ir),
                         _ -> match i < 4092 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |lcor|::is_sum_decl(prog, |lcor|::lookup_data_decl(src, prog, |lcor|::tok_abs_start(ts, i, base), |lcor|::tok_len(ts, i))) {
                             true -> |lcal|::lower_inline_sum_case(src, prog, mono, prov, ts, i, base, expected_ty, ir),
-                            _ -> ident_leaf_or_const(src, prog, mono, ts, i, base, expected_ty, ir)
+                            _ -> match i < 4092 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |fir|::is_callable_type(expected_ty) {
+                                true -> lower_path_fn_ref(src, prog, mono, prov, ts, i, base, expected_ty, ir),
+                                _ -> ident_leaf_or_const(src, prog, mono, ts, i, base, expected_ty, ir)
+                            }
                         }
                     }
                 }
@@ -2012,6 +2041,23 @@ public machine lower_simple_atom(src: @[u8], prog: @mutable |pops|::ProgramArena
         transition vid > 0 && (expected_ty == |fir|::TY_NONE || exp_b == f_b) {
             true -> |lcor|::ExprResult { val_id: vid, type_id: fi.type_id, next_tok: res.next_tok + 2 },
             _ -> |lcor|::err_expr_d(ir, 170, f_pos)
+        }
+    }
+    machine lower_path_fn_ref(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
+    requires i < 4092 terminates? {
+        let base_s: u64 = |lcor|::tok_abs_start(ts, i, base);
+        let base_l: u64 = |lcor|::tok_len(ts, i);
+        let op_s: u64 = |lcor|::tok_abs_start(ts, i + 2, base);
+        let op_l: u64 = |lcor|::tok_len(ts, i + 2);
+        let tgt: |lcor|::PathCallTarget = |llfp|::resolve_path_call(src, prog, mono, prov, ir.decl_id, base_s, base_l, op_s, op_l, 0, base_s);
+        let cdid: u64 = |fir|::callable_decl_id(expected_ty);
+        let vid: u64 = match tgt.kind == 1 && tgt.callee_id > 0 && tgt.callee_id < |arena|::MAX_DECLS {
+            true -> |lcor|::emit_val_inst_local(|fir|::OP_SELECT_MACHINE, expected_ty, tgt.callee_id, 0, cdid, base_s, ir),
+            _ -> 0
+        };
+        transition vid > 0 {
+            true -> |lcor|::ExprResult { val_id: vid, type_id: expected_ty, next_tok: i + 3 },
+            _ -> |lcor|::err_expr_d(ir, 170, base_s)
         }
     }
     machine ident_leaf_or_const(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {

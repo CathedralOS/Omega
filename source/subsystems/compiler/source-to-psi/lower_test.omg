@@ -818,10 +818,58 @@ machine lower_mono_runtime_val_aliases_and_impl_regions(ts: @mutable |lex|::Toke
     require_true(test_mono_runtime_val_aliases_and_impl_regions(ts, prog, mono, ir));
 }
 
+machine test_layouts_and_foreign_contracts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+    // Positive 1: `size_of::<T>()` and `align_of::<T>()` inside `ensures` contracts.
+    let p_geom: [u8; 153] = "data Row [copy] { a: u64; b: u32; } machine geom() -> u64 ensures result == size_of::<Row>() + align_of::<Row>() { size_of::<Row>() + align_of::<Row>() }";
+    let ok_geom: bool = |index|::scan_file(@p_geom[..], ts, prog)
+        && lower_plain(@p_geom[..], prog, mono, 2, ts, ir) && ir.ok;
+
+    // Positive 2: sum payload field `self.payload` inside `data Packet requires ...`.
+    let p_sum: [u8; 127] = "data Packet [copy] requires self.payload == 1 { case A(payload: u64); case B(payload: u64); } machine f(p: Packet) -> u64 { 0 }";
+    let ok_sum: bool = |index|::scan_file(@p_sum[..], ts, prog)
+        && lower_plain(@p_sum[..], prog, mono, 2, ts, ir) && ir.ok;
+
+    // Positive 3: nested SCC helper inherits parent `terminates by` ranking measure.
+    let p_rank: [u8; 154] = "machine count(n: u64) -> u64 terminates by n { transition n == 0 { true -> 0, _ -> step(n) } machine step(n: u64) -> u64 requires n > 0 { count(n - 1) } }";
+    let ok_rank: bool = |index|::scan_file(@p_rank[..], ts, prog)
+        && lower_plain(@p_rank[..], prog, mono, 1, ts, ir) && ir.ok
+        && lower_plain(@p_rank[..], prog, mono, 2, ts, ir) && ir.ok;
+
+    // Positive 4: executable record domain membership `r in Rec::Pos`.
+    let p_dom: [u8; 112] = "data Rec [copy] { v: u64; } domain Rec::Pos requires self.v > 0; machine ok_in(r: Rec) -> bool { r in Rec::Pos }";
+    let ok_dom: bool = |index|::scan_file(@p_dom[..], ts, prog)
+        && lower_plain(@p_dom[..], prog, mono, 3, ts, ir) && ir.ok;
+
+    // Positive 5: `code_layout::<sel<u64, 7>>()` strips generic args before decl lookup.
+    let p_cl: [u8; 114] = "machine sel<T, const N: u64>(x: T) -> T { x } machine main() { let l: CodeLayout = code_layout::<sel<u64, 7>>(); }";
+    let ok_cl: bool = |index|::scan_file(@p_cl[..], ts, prog)
+        && lower_plain(@p_cl[..], prog, mono, 2, ts, ir) && ir.ok;
+
+    // Negative twin 1: unknown domain in `in` expression is rejected.
+    let n_dom: [u8; 54] = "machine neg_dom(x: u64) -> bool { x in MissingDomain }";
+    let ok_neg: bool = |index|::scan_file(@n_dom[..], ts, prog)
+        && !lower_plain(@n_dom[..], prog, mono, 1, ts, ir) && !ir.ok;
+
+    // Negative twin 2: semantic const depending on late native `code_layout` metadata is rejected.
+    let n_cl_const: [u8; 122] = "machine w() -> bool { let l: CodeLayout = code_layout::<w>(); true } const BAD: bool = w(); machine main() -> bool { BAD }";
+    let ok_neg_cl: bool = |index|::scan_file(@n_cl_const[..], ts, prog)
+        && !lower_plain(@n_cl_const[..], prog, mono, 3, ts, ir) && !ir.ok;
+
+    ok_geom && ok_sum && ok_rank && ok_dom && ok_cl && ok_neg && ok_neg_cl
+}
+
 machine lower_checked_asm_cfg_and_twins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
 {
     require_true(test_checked_asm_cfg_and_twins(ts, prog, mono, ir));
+}
+
+machine lower_layouts_and_foreign_contracts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_layouts_and_foreign_contracts(ts, prog, mono, ir));
 }

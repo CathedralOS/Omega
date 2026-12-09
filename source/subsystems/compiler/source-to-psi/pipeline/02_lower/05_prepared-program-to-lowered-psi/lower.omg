@@ -943,6 +943,106 @@ machine lower_machine_core(
     }
 }
 
+machine lp_span_has_open_ident(src: @[u8], s: u64, l: u64) -> bool terminates? {
+    transition s <= src.length && l <= src.length - s {
+        true -> walk(src, s, s + l),
+        _ -> false
+    }
+    machine walk(src: @[u8], i: u64, e: u64) -> bool
+    requires e <= src.length terminates? {
+        transition i < e {
+            true -> {
+                let b: u8 = src[i];
+                let is_id: bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 39;
+                let is_num_suf: bool = (b == 117 || b == 105) && i > 0 && src[i - 1] >= 48 && src[i - 1] <= 57;
+                transition is_id && !is_num_suf { true -> true, _ -> walk(src, i + 1, e) }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine lp_span_has_arith_op(src: @[u8], s: u64, l: u64) -> bool terminates? {
+    transition s <= src.length && l <= src.length - s {
+        true -> walk(src, s, s + l),
+        _ -> false
+    }
+    machine walk(src: @[u8], i: u64, e: u64) -> bool
+    requires e <= src.length terminates? {
+        transition i < e {
+            true -> {
+                let b: u8 = src[i];
+                transition b == 43 || b == 45 || b == 42 || b == 47 { true -> true, _ -> walk(src, i + 1, e) }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine lp_enclosing_has_requires(prog: @|pops|::ProgramArena, pos: u64) -> bool terminates? {
+    walk(prog, pos, 1)
+    machine walk(prog: @|pops|::ProgramArena, pos: u64, d: u64) -> bool terminates? {
+        transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
+            true -> {
+                let dd: |ptab|::Decl = prog.decls[d];
+                let inside: bool = dd.kind == |arena|::DECL_MACHINE && dd.body_len > 0
+                    && pos >= dd.body_start && dd.body_start <= 1000000000 && dd.body_len <= 1000000000
+                    && pos < dd.body_start + dd.body_len;
+                transition inside && (dd.req_count > 0 || dd.contract_count > 0) {
+                    true -> true,
+                    _ -> walk(prog, pos, d + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine lp_seed_open_const_subst(prog: @|pops|::ProgramArena, sat_did: u64, out_s: @mutable |mcor|::TypeSubst)
+requires sat_did < |arena|::MAX_DECLS terminates? {
+    let n: u64 = |mcor|::count_non_lt_gparams(prog, sat_did);
+    out_s.template_decl = sat_did;
+    out_s.arg_count = match n <= 16 { true -> (n as u8), _ -> 0 };
+    fill(out_s, 0, n)
+    machine fill(out_s: @mutable |mcor|::TypeSubst, k: u64, n: u64) terminates? {
+        transition k < n && k < 16 {
+            true -> { out_s.arg_kinds[k] = |arena|::GPARAM_CONST; out_s.arg_types[k] = |fir|::TY_U64; out_s.arg_consts[k] = 0; fill(out_s, k + 1, n) },
+            _ -> {}
+        }
+    }
+}
+
+machine resolve_lp_entry(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, sat_did: u64, raw_fn: u64, pa_s: u64, pa_l: u64, sub: @mutable |mcor|::TypeSubst) -> u64 terminates? {
+    let cur_s: |mcor|::TypeSubst = |mono|::empty_subst();
+    let pa_valid: bool = pa_l > 0 && pa_s <= src.length && pa_l <= src.length - pa_s && sat_did > 0 && sat_did < |arena|::MAX_DECLS;
+    let saved_mok: bool = mono.ok;
+    let saved_mec: u8 = mono.err_code;
+    let saved_mep: u64 = mono.err_pos;
+    let ok_g: bool = match pa_valid {
+        true -> |mono|::parse_explicit_gargs(src, prog, mono, sat_did, pa_s, pa_s + pa_l, @cur_s, 0, sub),
+        _ -> (pa_l == 0)
+    };
+    let is_open: bool = pa_valid && !ok_g && lp_span_has_open_ident(src, pa_s, pa_l);
+    let bad_arith: bool = is_open && lp_span_has_arith_op(src, pa_s, pa_l) && !lp_enclosing_has_requires(prog, pa_s);
+    let use_open: bool = is_open && !bad_arith;
+    match use_open && sat_did < |arena|::MAX_DECLS {
+        true -> {
+            mono.ok = saved_mok;
+            mono.err_code = saved_mec;
+            mono.err_pos = saved_mep;
+            lp_seed_open_const_subst(prog, sat_did, sub);
+        },
+        _ -> {}
+    };
+    let eff_ok: bool = ok_g || use_open;
+    transition {
+        bad_arith -> 0,
+        eff_ok && pa_l > 0 && raw_fn > 0 && raw_fn < |arena|::MAX_DECLS && prog.decls[raw_fn].gparam_count > 0
+            -> |mono|::instantiate_decl(src, prog, mono, raw_fn, sub, 1),
+        _ -> raw_fn
+    }
+}
+
 machine ensure_pending_plans(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -1113,17 +1213,8 @@ machine ensure_pending_plans(
         let pa_s: u64 = prog.layout_plans.plan_policy_arg_s[p];
         let pa_l: u64 = prog.layout_plans.plan_policy_arg_l[p];
         mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
-        let cur_s: |mcor|::TypeSubst = |mono|::empty_subst();
-        let pa_valid: bool = pa_l > 0 && pa_s <= src.length && pa_l <= src.length - pa_s && sat_did > 0 && sat_did < |arena|::MAX_DECLS;
-        let ok_g: bool = match pa_valid {
-            true -> |mono|::parse_explicit_gargs(src, prog, mono, sat_did, pa_s, pa_s + pa_l, @cur_s, 0, @mutable sub),
-            _ -> (pa_l == 0)
-        };
-        let entry_did: u64 = match ok_g && pa_l > 0 && raw_fn > 0 && raw_fn < |arena|::MAX_DECLS && prog.decls[raw_fn].gparam_count > 0 {
-            true -> |mono|::instantiate_decl(src, prog, mono, raw_fn, @sub, 1),
-            _ -> raw_fn
-        };
-        let fn_sub: |mcor|::TypeSubst = match pa_l > 0 { true -> sub, _ -> |mono|::empty_subst() };
+        let entry_did: u64 = resolve_lp_entry(src, prog, mono, sat_did, raw_fn, pa_s, pa_l, @mutable sub);
+        let fn_sub: |mcor|::TypeSubst = match pa_l > 0 && entry_did > 0 { true -> sub, _ -> |mono|::empty_subst() };
         let lfc_err: u64 = match entry_did > 0 && entry_did < |arena|::MAX_DECLS {
             true -> lower_fn_and_callees(src, prog, mono, prov, ts, pool, tmp_ir, entry_did, @fn_sub),
             _ -> (150 + p)
@@ -1158,7 +1249,11 @@ machine ensure_pending_plans(
     }
     machine run_one_ap(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @mutable |lex|::TokenStream, pool: @mutable |peval|::EvalIrPool, tmp_ir: @mutable |fir|::FlatIR, b: u64, sat_did: u64) -> u64
     requires b >= 4, b < 64 terminates? {
-        let is_gen_sat: bool = sat_did > 0 && sat_did < |arena|::MAX_DECLS && prog.decls[sat_did].gparam_count > 0;
+        let is_gen_sat: bool = sat_did > 0 && sat_did < |arena|::MAX_DECLS && (
+            prog.decls[sat_did].gparam_count > 0
+            || |lcor|::span_eq(src, prog.decls[sat_did].name_start, prog.decls[sat_did].name_len, "IssuedBy")
+            || |lcor|::span_eq(src, prog.decls[sat_did].name_start, prog.decls[sat_did].name_len, "IssuedByAny")
+        );
         transition is_gen_sat {
             true -> match eval_generic_issued_access(src, prog, ts, b) { true -> 0, _ -> (200 + b) },
             _ -> run_nongeneric_ap(src, prog, mono, prov, ts, pool, tmp_ir, b, sat_did)

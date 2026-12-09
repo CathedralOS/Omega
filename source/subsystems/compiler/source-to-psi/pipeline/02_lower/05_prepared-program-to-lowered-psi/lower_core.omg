@@ -136,6 +136,44 @@ public machine lookup_qualified_decl(src: @[u8], prog: @|pops|::ProgramArena, cu
     |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, alias_s, alias_l, name_s, name_l, want_kind)
 }
 
+machine resolve_omega_special_ty(src: @[u8], prog: @|pops|::ProgramArena, did: u64, qn: |ptab|::QualNameSpan, cdid: u64) -> u16 terminates? {
+    transition {
+        did > 0 && did < |arena|::MAX_DECLS -> chk_omega_decl(src, prog, did),
+        cdid != 0 -> 0,
+        !qn.is_qual -> chk_name(src, qn.name_s, qn.name_l),
+        _ -> chk_math_qual(src, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l)
+    }
+    machine chk_omega_decl(src: @[u8], prog: @|pops|::ProgramArena, did: u64) -> u16
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        transition d.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[d.file_id] == |arena|::PKG_OMEGA {
+            true -> chk_name(src, d.name_start, d.name_len),
+            _ -> 0
+        }
+    }
+    machine chk_name(src: @[u8], s: u64, l: u64) -> u16 terminates? {
+        transition {
+            span_eq(src, s, l, "FieldInfo") -> |fir|::TY_FIELD_INFO,
+            span_eq(src, s, l, "CallableInfo") -> |fir|::TY_CALLABLE_INFO,
+            span_eq(src, s, l, "ParameterInfo") -> |fir|::TY_PARAM_INFO,
+            span_eq(src, s, l, "TypeKey") -> |fir|::TY_TYPE_KEY,
+            span_eq(src, s, l, "CodeLayout") -> |fir|::TY_CODE_LAYOUT,
+            span_eq(src, s, l, "Nat") -> |fir|::TY_NAT,
+            span_eq(src, s, l, "Int") -> |fir|::TY_INT,
+            span_eq(src, s, l, "Rat") -> |fir|::TY_RAT,
+            _ -> 0
+        }
+    }
+    machine chk_math_qual(src: @[u8], a_s: u64, a_l: u64, n_s: u64, n_l: u64) -> u16 terminates? {
+        transition {
+            span_eq(src, a_s, a_l, "nat") && span_eq(src, n_s, n_l, "Nat") -> |fir|::TY_NAT,
+            span_eq(src, a_s, a_l, "int") && span_eq(src, n_s, n_l, "Int") -> |fir|::TY_INT,
+            span_eq(src, a_s, a_l, "rat") && span_eq(src, n_s, n_l, "Rat") -> |fir|::TY_RAT,
+            _ -> 0
+        }
+    }
+}
+
 public machine resolve_base_type_in_file(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, start: u64, len: u64) -> u16 terminates? {
     let b: u16 = resolve_builtin_type(src, start, len);
     transition b != |fir|::TY_NONE {
@@ -168,10 +206,7 @@ public machine resolve_base_type_in_file(src: @[u8], prog: @|pops|::ProgramArena
             true -> raw_cdid,
             _ -> 0
         };
-        let omega_desc_ty: u16 = match did > 0 && did < |arena|::MAX_DECLS {
-            true -> omega_m16_desc_decl(src, prog, did),
-            _ -> match !qn.is_qual && cdid == 0 { true -> m16_desc_name_ty(src, qn.name_s, qn.name_l), _ -> 0 }
-        };
+        let omega_desc_ty: u16 = resolve_omega_special_ty(src, prog, did, qn, cdid);
         transition {
             omega_desc_ty != 0 -> omega_desc_ty,
             did > 0 && did < |arena|::MAX_DECLS -> match |mono|::is_omega_never_decl(src, prog, did) {
@@ -180,29 +215,6 @@ public machine resolve_base_type_in_file(src: @[u8], prog: @|pops|::ProgramArena
             },
             cdid > 0 && cdid < |arena|::MAX_DECLS -> (|fir|::TY_CALLABLE_BASE + (cdid as u16)),
             _ -> |fir|::TY_NONE
-        }
-        machine m16_desc_name_ty(src: @[u8], s: u64, l: u64) -> u16 terminates? {
-            let k_fi: [u8; 9] = "FieldInfo";
-            let k_ci: [u8; 12] = "CallableInfo";
-            let k_pi: [u8; 13] = "ParameterInfo";
-            let k_tk: [u8; 7] = "TypeKey";
-            let k_cl: [u8; 10] = "CodeLayout";
-            transition {
-                span_eq(src, s, l, @k_fi[..]) -> |fir|::TY_FIELD_INFO,
-                span_eq(src, s, l, @k_ci[..]) -> |fir|::TY_CALLABLE_INFO,
-                span_eq(src, s, l, @k_pi[..]) -> |fir|::TY_PARAM_INFO,
-                span_eq(src, s, l, @k_tk[..]) -> |fir|::TY_TYPE_KEY,
-                span_eq(src, s, l, @k_cl[..]) -> |fir|::TY_CODE_LAYOUT,
-                _ -> 0
-            }
-        }
-        machine omega_m16_desc_decl(src: @[u8], prog: @|pops|::ProgramArena, did: u64) -> u16
-        requires did < |arena|::MAX_DECLS terminates? {
-            let d: |ptab|::Decl = prog.decls[did];
-            transition d.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[d.file_id] == |arena|::PKG_OMEGA {
-                true -> m16_desc_name_ty(src, d.name_start, d.name_len),
-                _ -> 0
-            }
         }
         machine find_lt_span(src: @[u8], s: u64, e: u64) -> u64 terminates? {
             walk(src, s, e)
@@ -359,7 +371,32 @@ public data FieldInfo [copy] {
 
 // Count scalar leaf slots in one data decl (flat 1-level nested data support, acyclic).
 // Resolve a type span via Pass 1.5 mono under a given TypeSubst (returns ParamTypeInfo).
+machine match_qual_math_ty(src: @[u8], start: u64, len: u64) -> u16 terminates? {
+    transition {
+        span_eq(src, start, len, "|nat|::Nat") -> |fir|::TY_NAT,
+        span_eq(src, start, len, "|int|::Int") -> |fir|::TY_INT,
+        span_eq(src, start, len, "|rat|::Rat") -> |fir|::TY_RAT,
+        _ -> |fir|::TY_NONE
+    }
+}
+
 public machine resolve_type_subst(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    start: u64,
+    len: u64,
+    subst: @|mcor|::TypeSubst,
+    depth: u64
+) -> ParamTypeInfo terminates? {
+    let mty: u16 = match_qual_math_ty(src, start, len);
+    transition mty != |fir|::TY_NONE {
+        true -> ParamTypeInfo { type_id: mty, elem_type: 0, is_mut: 0 },
+        _ -> resolve_type_subst_inner(src, prog, mono, start, len, subst, depth)
+    }
+}
+
+machine resolve_type_subst_inner(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,

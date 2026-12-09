@@ -198,6 +198,22 @@ machine lower_one_rank_comp(
     }
 }
 
+machine effective_rank_owner(prog: @|pops|::ProgramArena, did: u64) -> u64
+requires did < |arena|::MAX_DECLS
+ensures result < |arena|::MAX_DECLS terminates? {
+    walk(prog, did, prog.term.scc_id[did], 0)
+    machine walk(prog: @|pops|::ProgramArena, cur: u64, scc: u16, d: u64) -> u64
+    requires cur < |arena|::MAX_DECLS
+    ensures result < |arena|::MAX_DECLS terminates? {
+        let pd: u64 = prog.decls[cur].parent_decl;
+        transition {
+            prog.term.rank_arity[cur] > 0 -> cur,
+            d < 4 && scc != 0 && pd > 0 && pd < |arena|::MAX_DECLS && prog.term.scc_id[pd] == scc -> walk(prog, pd, scc, d + 1),
+            _ -> cur
+        }
+    }
+}
+
 public machine emit_entry_rank_capture(src: @[u8], prog: @|pops|::ProgramArena, decl_id: u64, err_pos: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     transition prog.term.dirty != 0 && decl_id > 0 && decl_id < |arena|::MAX_DECLS {
         true -> check_m(src, prog, decl_id, err_pos, ir),
@@ -205,10 +221,11 @@ public machine emit_entry_rank_capture(src: @[u8], prog: @|pops|::ProgramArena, 
     }
     machine check_m(src: @[u8], prog: @|pops|::ProgramArena, decl_id: u64, err_pos: u64, ir: @mutable |fir|::FlatIR) -> bool
     requires decl_id < |arena|::MAX_DECLS terminates? {
-        let has_m: bool = (prog.term.has_terminates[decl_id] & |arena|::TERM_HAS_MEASURE) != 0;
-        let arity: u64 = prog.term.rank_arity[decl_id] as u64;
-        let first_rc: u64 = prog.term.rank_comp_first[decl_id] as u64;
-        let view: u8 = prog.term.rank_view[decl_id];
+        let owner: u64 = effective_rank_owner(prog, decl_id);
+        let has_m: bool = (prog.term.has_terminates[owner] & |arena|::TERM_HAS_MEASURE) != 0;
+        let arity: u64 = prog.term.rank_arity[owner] as u64;
+        let first_rc: u64 = prog.term.rank_comp_first[owner] as u64;
+        let view: u8 = prog.term.rank_view[owner];
         transition has_m && arity > 0 && arity <= 4 && first_rc > 0 && first_rc < |arena|::MAX_RANK_COMPS && first_rc + arity <= |arena|::MAX_RANK_COMPS {
             true -> run_cap(src, prog, first_rc, arity, view, err_pos, ir),
             _ -> true
@@ -279,13 +296,15 @@ public machine emit_call_rank_check(
     }
     machine check_scc(src: @[u8], prog: @|pops|::ProgramArena, cur_did: u64, callee_id: u64, first_ca: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool
     requires cur_did < |arena|::MAX_DECLS, callee_id < |arena|::MAX_DECLS terminates? {
-        let same_scc: bool = (prog.term.has_terminates[cur_did] & |arena|::TERM_PROMISED) != 0
+        let cur_owner: u64 = effective_rank_owner(prog, cur_did);
+        let cal_owner: u64 = effective_rank_owner(prog, callee_id);
+        let same_scc: bool = (prog.term.has_terminates[cur_owner] & |arena|::TERM_PROMISED) != 0
             && prog.term.in_cycle[cur_did] != 0
             && prog.term.scc_id[cur_did] != 0
             && prog.term.scc_id[callee_id] == prog.term.scc_id[cur_did];
-        let arity: u64 = prog.term.rank_arity[callee_id] as u64;
-        let first_rc: u64 = prog.term.rank_comp_first[callee_id] as u64;
-        let view: u8 = prog.term.rank_view[callee_id];
+        let arity: u64 = prog.term.rank_arity[cal_owner] as u64;
+        let first_rc: u64 = prog.term.rank_comp_first[cal_owner] as u64;
+        let view: u8 = prog.term.rank_view[cal_owner];
         let eid: u64 = match same_scc { true -> |arena|::lookup_call_edge(@prog.term, cur_did, callee_id), _ -> 0 };
         transition same_scc {
             true -> match arity > 0 && arity <= 4 && first_rc > 0 && first_rc < |arena|::MAX_RANK_COMPS && first_rc + arity <= |arena|::MAX_RANK_COMPS && eid > 0 && eid < |arena|::MAX_CALL_EDGES {
