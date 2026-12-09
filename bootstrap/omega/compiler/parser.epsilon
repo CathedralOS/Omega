@@ -7447,8 +7447,25 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine match_block_position(frame: OmegaMatchExpressionFrame) {
         transition frame.position {
-            OmegaMatchPosition::Value -> incomplete_root()
+            OmegaMatchPosition::Value -> value_match_block_position(frame)
             _ -> select_statement_arm(frame)
+        }
+    }
+    machine value_match_block_position(frame: OmegaMatchExpressionFrame) {
+        transition frame.consumer {
+            OmegaExpressionConsumer::LocalDataInitialValue -> value_match_block_empty(frame)
+            _ -> incomplete_root()
+        }
+    }
+    machine value_match_block_empty(frame: OmegaMatchExpressionFrame) {
+        let depth: i32 = self.suspended_expression_frame_count - 1;
+        transition (self.parsing_const == 0) && (depth >= 0) &&
+            (self.suspended_expression_frames[depth].values == 0) &&
+            (self.suspended_expression_frames[depth].operators == 0) &&
+            (self.suspended_expression_frames[depth].groups == 0) &&
+            (self.suspended_expression_frames[depth].prefixes == 0) {
+            true -> select_statement_arm(frame)
+            _ -> incomplete_root()
         }
     }
     // Both a plain arm and the tail of a block contribute a result at the join.
@@ -7628,8 +7645,33 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.cursor = self.scan.next_cursor;
         transition frame.position {
             OmegaMatchPosition::OtherwiseValue -> restore_parent_match()
+            OmegaMatchPosition::Value -> finish_value_block_match(frame)
             _ -> restore_match_statement()
         }
+    }
+    machine finish_value_block_match(frame: OmegaMatchExpressionFrame) {
+        transition self.expression_count < 16384 {
+            true -> retain_value_block_match(frame, self.expression_count)
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
+        }
+    }
+    machine retain_value_block_match(frame: OmegaMatchExpressionFrame, index: i32) {
+        let value: OmegaExpressionSyntax = self.expressions[index];
+        value.kind = OmegaExpressionKind::JoinedMatchValue;
+        value.path_kind = OmegaPathExpressionKind::Name;
+        value.payload0 = frame.block_test;
+        value.payload1 = -1;
+        value.payload2 = -1;
+        value.payload3 = frame.start;
+        value.payload4 = self.scan.token_end;
+        value.payload5 = 0;
+        self.expressions[index] = value;
+        self.expression_count = index + 1;
+        self.expression_result = index;
+        self.expression_result_start = frame.start;
+        self.expression_end = self.scan.token_end;
+        self.suspended_continuation = 3;
+        transition true { true -> restore_suspended_frame() }
     }
     machine restore_parent_match() {
         self.statements[self.statement_count - 1].kind = OmegaStatementKind::ArmJoin;

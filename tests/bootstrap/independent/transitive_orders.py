@@ -862,6 +862,97 @@ def slice_sum_ceiling_and_scalar_upper_cases():
     )
 
 
+def block_let_match_and_literal_slice_extent_cases():
+    pos_block_match_and_extent = (
+        b"data State { a: u8; b: u64; }\n"
+        b"machine check_pair(buf: @[u8], p: u64) -> u8\n"
+        b"requires p <= buf.length, p <= 2560, 64 <= buf.length - p terminates? {\n"
+        b"    let off: u64 = p + 63;\n"
+        b"    buf[off]\n"
+        b"}\n"
+        b"machine run(flag: bool, s: @mutable State, buf: @[u8], p: u64) -> u8 terminates? {\n"
+        b"    let ok: bool = match flag {\n"
+        b"        true -> { s.a = 1; true },\n"
+        b"        _ -> {\n"
+        b"            s.a = 2;\n"
+        b"            s.b == 9\n"
+        b"        }\n"
+        b"    };\n"
+        b"    let v: u64 = match flag {\n"
+        b"        true -> 10,\n"
+        b"        _ -> { s.b = 3; 20 }\n"
+        b"    };\n"
+        b"    transition p <= buf.length && p <= 2560 && 64 <= buf.length - p {\n"
+        b"        true -> {\n"
+        b"            let b: u8 = check_pair(buf, p);\n"
+        b"            let bonus: u8 = match ok {\n"
+        b"                true -> { s.a = 3; 2 },\n"
+        b"                _ -> { s.a = 9; 0 }\n"
+        b"            };\n"
+        b"            match s.a == 3 && s.b == 9 && v == 10 && b == 120 && bonus == 2 { true -> 42, _ -> 7 }\n"
+        b"        },\n"
+        b"        _ -> 1\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 terminates? {\n"
+        b"    mutable s: State;\n"
+        b"    s.b = 9;\n"
+        b"    mutable buf: [u8; 64];\n"
+        b"    buf[63] = 120;\n"
+        b"    run(true, @mutable s, @buf[..], 0)\n"
+        b"}\n"
+    )
+    neg_missing_value = (
+        b"data State { a: u8; }\n"
+        b"machine bad(flag: bool, s: @mutable State) -> u8 {\n"
+        b"    let ok: bool = match flag { true -> { s.a = 1; }, _ -> { s.a = 2; false } };\n"
+        b"    match ok { true -> 1, _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable s: State; bad(true, @mutable s) }\n"
+    )
+    neg_wrong_type = (
+        b"data State { a: u8; }\n"
+        b"machine bad(flag: bool, s: @mutable State) -> u8 {\n"
+        b"    let ok: bool = match flag { true -> { s.a = 1; 5 }, _ -> { s.a = 2; false } };\n"
+        b"    match ok { true -> 1, _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable s: State; bad(true, @mutable s) }\n"
+    )
+    neg_compound_expr = (
+        b"data State { a: u8; }\n"
+        b"machine bad(flag: bool, s: @mutable State) -> u64 {\n"
+        b"    let x: u64 = match flag { true -> { s.a = 1; 1 }, _ -> { s.a = 2; 2 } } + 3;\n"
+        b"    x\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable s: State; _ = bad(true, @mutable s); 0 }\n"
+    )
+    neg_compound_unit_arms = (
+        b"data State { a: u8; }\n"
+        b"machine bad(flag: bool, s: @mutable State) -> u64 {\n"
+        b"    let x: u64 = match flag { true -> { s.a = 1; }, _ -> { s.a = 2; } } + 3;\n"
+        b"    x\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable s: State; _ = bad(true, @mutable s); 0 }\n"
+    )
+    neg_literal_extent_unguarded = (
+        b"machine need(buf: @[u8], p: u64) -> u8 requires p <= buf.length, 64 <= buf.length - p { 0 }\n"
+        b"machine bad(buf: @[u8], p: u64) -> u8 requires p <= buf.length { need(buf, p) }\n"
+        b"machine main() -> u8 { mutable b: [u8; 8]; bad(@b[..], 0) }\n"
+    )
+    return (
+        [
+            ("block-armed-let-match-and-literal-slice-extent", encode([("app", 1)], [], [(0, pos_block_match_and_extent)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("block-armed-let-match-missing-value-refused", encode([("app", 1)], [], [(0, neg_missing_value)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("block-armed-let-match-wrong-type-refused", encode([("app", 1)], [], [(0, neg_wrong_type)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("block-armed-let-match-compound-expr-refused", encode([("app", 1)], [], [(0, neg_compound_expr)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("block-armed-let-match-compound-unit-refused", encode([("app", 1)], [], [(0, neg_compound_unit_arms)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("literal-slice-extent-diff-unguarded-refused", encode([("app", 1)], [], [(0, neg_literal_extent_unguarded)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -889,4 +980,7 @@ if __name__ == "__main__":
     sum_scalar_pos, sum_scalar_neg = slice_sum_ceiling_and_scalar_upper_cases()
     programs.extend(sum_scalar_pos)
     refusals.extend(sum_scalar_neg)
+    block_pos, block_neg = block_let_match_and_literal_slice_extent_cases()
+    programs.extend(block_pos)
+    refusals.extend(block_neg)
     run_cases(__doc__, programs, refusals)

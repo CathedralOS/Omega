@@ -43,6 +43,7 @@ data OmegaCheckedValueKind {
     case NullarySumComparison;
     case MatchExpr;
     case CaseMatch;
+    case JoinedMatchValue;
     case IoIntrinsic;
     case WordOperation;
 }
@@ -1871,8 +1872,35 @@ machine OmegaScalarCompiler::check_value(
         OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
         OmegaExpressionKind::CaseMatch -> return self.check_case_match(source, owner, state_index, before, expression, expected, row)
         OmegaExpressionKind::Match -> match_expr(row)
+        OmegaExpressionKind::JoinedMatchValue -> joined_match_value(row)
         _ -> constant()
     }
+    }
+    machine joined_match_value(row: OmegaExpressionSyntax) {
+        let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
+        transition (before > 0) && (expected > 0) && (expected != 2) &&
+            (self.type_copy(source, expected) == 1) && (self.type_size(source, expected) == 8) {
+            true -> joined_match_prev(row, self.parser.statements[base + before - 1], self.parser.statements[base + before])
+            _ -> unsupported(row.payload3)
+        }
+    }
+    machine joined_match_prev(row: OmegaExpressionSyntax, prev: OmegaStatementSyntax, cur: OmegaStatementSyntax) {
+        transition prev.kind {
+            OmegaStatementKind::MatchEnd -> joined_match_cur(row, prev.item_index, cur)
+            _ -> unsupported(row.payload3)
+        }
+    }
+    machine joined_match_cur(row: OmegaExpressionSyntax, test: i32, cur: OmegaStatementSyntax) {
+        transition cur.kind {
+            OmegaStatementKind::LocalData -> joined_match_local(row, test, self.parser.local_data_statements[cur.item_index])
+            _ -> unsupported(row.payload3)
+        }
+    }
+    machine joined_match_local(row: OmegaExpressionSyntax, test: i32, local: OmegaLocalDataStatementSyntax) {
+        transition (test == row.payload0) && (local.has_initial_value == 1) && (local.initial_value == expression) {
+            true -> retain(OmegaCheckedValueKind::JoinedMatchValue, test)
+            _ -> unsupported(row.payload3)
+        }
     }
     machine callable(kind: i32, start: i32) {
         transition (kind == 0) || (kind == 1) ||
@@ -3605,6 +3633,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
             self.parser.binary_expressions[self.value_payloads[expression]])
         OmegaCheckedValueKind::CaseMatch -> return self.emit_case_match(expression)
         OmegaCheckedValueKind::MatchExpr -> return self.emit_match_expr(expression)
+        OmegaCheckedValueKind::JoinedMatchValue -> return 1
         OmegaCheckedValueKind::IoIntrinsic -> return self.emit_io_intrinsic(self.value_payloads[expression])
         OmegaCheckedValueKind::WordOperation -> return self.emit_word_operation(expression)
         _ -> return self.tape.fail_internal(expression)
