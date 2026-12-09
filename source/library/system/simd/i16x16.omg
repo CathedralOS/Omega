@@ -127,3 +127,54 @@ public machine unpack_high_words_in_lanes(
     asm { vpunpckhwd_i16x16 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
+
+// Per-128-bit-lane interleave of low two 32-bit pairs (4 bytes each) from each half.
+public machine unpack_low_dwords_in_lanes(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpunpckldq_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Per-128-bit-lane interleave of high two 32-bit pairs (4 bytes each) from each half.
+public machine unpack_high_dwords_in_lanes(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpunpckhdq_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Per-128-bit-lane interleave of low 64-bit halves (4x i16) from each 128-bit lane.
+public machine unpack_low_qwords_in_lanes(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpunpcklqdq_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Per-128-bit-lane interleave of high 64-bit halves (4x i16) from each 128-bit lane.
+public machine unpack_high_qwords_in_lanes(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpunpckhqdq_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Per-128-bit-lane unsigned saturating narrow into u8x32 without cross-lane permute:
+// [sat_u8(left[0..8]), sat_u8(right[0..8]), sat_u8(left[8..16]), sat_u8(right[8..16])].
+public machine narrow_pair_in_lanes_u8x32_saturating(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<u8, 32> {
+    mutable values: [u8; 32];
+    asm { vpackuswb_in_lanes_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}

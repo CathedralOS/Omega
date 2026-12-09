@@ -199,10 +199,15 @@ pub enum PackedIntegerPrimitive {
     PackI32x8PairInLanesToI16x16Saturating,
     UdotAddU8x16ToU32x4,
     SdotAddI8x16ToI32x4,
+    UnpackLowDoublewordsInLanesI16x16,
+    UnpackHighDoublewordsInLanesI16x16,
+    UnpackLowQuadwordsInLanesI16x16,
+    UnpackHighQuadwordsInLanesI16x16,
+    NarrowPairInLanesI16x16ToU8x32Saturating,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 196] = [
+    pub const ALL: [Self; 201] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -399,6 +404,11 @@ impl PackedIntegerPrimitive {
         Self::PackI32x8PairInLanesToI16x16Saturating,
         Self::UdotAddU8x16ToU32x4,
         Self::SdotAddI8x16ToI32x4,
+        Self::UnpackLowDoublewordsInLanesI16x16,
+        Self::UnpackHighDoublewordsInLanesI16x16,
+        Self::UnpackLowQuadwordsInLanesI16x16,
+        Self::UnpackHighQuadwordsInLanesI16x16,
+        Self::NarrowPairInLanesI16x16ToU8x32Saturating,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -604,6 +614,11 @@ impl PackedIntegerPrimitive {
             Self::PackI32x8PairInLanesToI16x16Saturating => "vpackssdw_in_lanes_i32x8",
             Self::UdotAddU8x16ToU32x4 => "vudot_add",
             Self::SdotAddI8x16ToI32x4 => "vsdot_add",
+            Self::UnpackLowDoublewordsInLanesI16x16 => "vpunpckldq_i16x16",
+            Self::UnpackHighDoublewordsInLanesI16x16 => "vpunpckhdq_i16x16",
+            Self::UnpackLowQuadwordsInLanesI16x16 => "vpunpcklqdq_i16x16",
+            Self::UnpackHighQuadwordsInLanesI16x16 => "vpunpckhqdq_i16x16",
+            Self::NarrowPairInLanesI16x16ToU8x32Saturating => "vpackuswb_in_lanes_i16x16",
         }
     }
 
@@ -751,7 +766,12 @@ impl PackedIntegerPrimitive {
             | Self::EqualU8x32
             | Self::UnpackLowWordsInLanesI16x16
             | Self::UnpackHighWordsInLanesI16x16
-            | Self::PackI32x8PairInLanesToI16x16Saturating => 2,
+            | Self::PackI32x8PairInLanesToI16x16Saturating
+            | Self::UnpackLowDoublewordsInLanesI16x16
+            | Self::UnpackHighDoublewordsInLanesI16x16
+            | Self::UnpackLowQuadwordsInLanesI16x16
+            | Self::UnpackHighQuadwordsInLanesI16x16
+            | Self::NarrowPairInLanesI16x16ToU8x32Saturating => 2,
             Self::FmaF32x4
             | Self::FmaF32x8
             | Self::FmaF64x2

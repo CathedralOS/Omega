@@ -345,6 +345,11 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             UnpackLowWordsInLanesI16x16 => writer.u8(108),
             UnpackHighWordsInLanesI16x16 => writer.u8(109),
             PackI32x8PairInLanesToI16x16Saturating => writer.u8(110),
+            UnpackLowDoublewordsInLanesI16x16 => writer.u8(111),
+            UnpackHighDoublewordsInLanesI16x16 => writer.u8(112),
+            UnpackLowQuadwordsInLanesI16x16 => writer.u8(113),
+            UnpackHighQuadwordsInLanesI16x16 => writer.u8(114),
+            NarrowPairInLanesI16x16ToU8x32Saturating => writer.u8(115),
         }
         Ok(())
     }
@@ -480,6 +485,11 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             108 => UnpackLowWordsInLanesI16x16,
             109 => UnpackHighWordsInLanesI16x16,
             110 => PackI32x8PairInLanesToI16x16Saturating,
+            111 => UnpackLowDoublewordsInLanesI16x16,
+            112 => UnpackHighDoublewordsInLanesI16x16,
+            113 => UnpackLowQuadwordsInLanesI16x16,
+            114 => UnpackHighQuadwordsInLanesI16x16,
+            115 => NarrowPairInLanesI16x16ToU8x32Saturating,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }

@@ -45,6 +45,11 @@ pub(super) fn is_vec256_instruction(kind: &SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedUnpackLowWordsI16x16Reg
             | SelectedInstructionKind::PackedUnpackHighWordsI16x16Reg
             | SelectedInstructionKind::PackedPackInLanesI32x8ToI16x16Reg
+            | SelectedInstructionKind::PackedUnpackLowDoublewordsI16x16Reg
+            | SelectedInstructionKind::PackedUnpackHighDoublewordsI16x16Reg
+            | SelectedInstructionKind::PackedUnpackLowQuadwordsI16x16Reg
+            | SelectedInstructionKind::PackedUnpackHighQuadwordsI16x16Reg
+            | SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
     )
 }
 

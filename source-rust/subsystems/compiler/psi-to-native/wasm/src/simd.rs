@@ -1143,6 +1143,67 @@ pub fn emit_packed_integer_binary(
                 out,
             );
         }
+        PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16 => {
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(left_ptr),
+                    v128_load(off),
+                    Instruction::LocalGet(right_ptr),
+                    v128_load(off),
+                    i8x16_shuffle([0, 1, 2, 3, 16, 17, 18, 19, 4, 5, 6, 7, 20, 21, 22, 23]),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16 => {
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(left_ptr),
+                    v128_load(off),
+                    Instruction::LocalGet(right_ptr),
+                    v128_load(off),
+                    i8x16_shuffle([8, 9, 10, 11, 24, 25, 26, 27, 12, 13, 14, 15, 28, 29, 30, 31]),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16 => {
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(left_ptr),
+                    v128_load(off),
+                    Instruction::LocalGet(right_ptr),
+                    v128_load(off),
+                    i8x16_shuffle([0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16 => {
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(left_ptr),
+                    v128_load(off),
+                    Instruction::LocalGet(right_ptr),
+                    v128_load(off),
+                    i8x16_shuffle([8, 9, 10, 11, 12, 13, 14, 15, 24, 25, 26, 27, 28, 29, 30, 31]),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating => {
+            emit_256_binop(
+                left_ptr,
+                right_ptr,
+                dst_ptr,
+                SUBOP_I8X16_NARROW_I16X8_U,
+                out,
+            );
+        }
         PackedIntegerBinaryOperation::SaturatingAddI8x16 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD_SAT_S, out);
         }

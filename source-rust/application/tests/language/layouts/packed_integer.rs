@@ -7202,10 +7202,15 @@ public machine main() crashes? Trap terminates? {
     let umax: |simd|::Lanes<u8, 32> = |u8x32|::max(@ua, @ub);
     let ueq: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(@ua, @ub);
 
-    // Per-128-bit-lane i16x16 word unpacks and in-lane i32x8->i16x16 saturating pack.
+    // Per-128-bit-lane i16x16 unpacks and in-lane saturating packs.
     let ulo: |simd|::Lanes<i16, 16> = |i16x16|::unpack_low_words_in_lanes(@a16, @b16);
     let uhi: |simd|::Lanes<i16, 16> = |i16x16|::unpack_high_words_in_lanes(@a16, @b16);
+    let udlo: |simd|::Lanes<i16, 16> = |i16x16|::unpack_low_dwords_in_lanes(@a16, @b16);
+    let udhi: |simd|::Lanes<i16, 16> = |i16x16|::unpack_high_dwords_in_lanes(@a16, @b16);
+    let uqlo: |simd|::Lanes<i16, 16> = |i16x16|::unpack_low_qwords_in_lanes(@a16, @b16);
+    let uqhi: |simd|::Lanes<i16, 16> = |i16x16|::unpack_high_qwords_in_lanes(@a16, @b16);
     let pin: |simd|::Lanes<i16, 16> = |i32x8|::pack_pair_in_lanes_i16x16_saturating(@a32, @b32);
+    let nin: |simd|::Lanes<u8, 32> = |i16x16|::narrow_pair_in_lanes_u8x32_saturating(@p_lo, @p_hi);
 
     let ok_16: bool =
         add16.values[0] == 15i16 && add16.values[2] == -25536i16
@@ -7280,7 +7285,28 @@ public machine main() crashes? Trap terminates? {
         && pin.values[0] == 100i16 && pin.values[3] == -32768i16
         && pin.values[4] == 25i16 && pin.values[7] == 10000i16
         && pin.values[8] == 1000i16 && pin.values[11] == -32768i16
-        && pin.values[12] == 3i16 && pin.values[15] == -2i16;
+        && pin.values[12] == 3i16 && pin.values[15] == -2i16
+        && udlo.values[0] == a16.values[0] && udlo.values[2] == b16.values[0]
+        && udlo.values[4] == a16.values[2] && udlo.values[6] == b16.values[2]
+        && udlo.values[8] == a16.values[8] && udlo.values[10] == b16.values[8]
+        && udlo.values[14] == b16.values[10]
+        && udhi.values[0] == a16.values[4] && udhi.values[2] == b16.values[4]
+        && udhi.values[4] == a16.values[6] && udhi.values[6] == b16.values[6]
+        && udhi.values[8] == a16.values[12] && udhi.values[10] == b16.values[12]
+        && udhi.values[15] == b16.values[15]
+        && uqlo.values[0] == a16.values[0] && uqlo.values[3] == a16.values[3]
+        && uqlo.values[4] == b16.values[0] && uqlo.values[7] == b16.values[3]
+        && uqlo.values[8] == a16.values[8] && uqlo.values[12] == b16.values[8]
+        && uqlo.values[15] == b16.values[11]
+        && uqhi.values[0] == a16.values[4] && uqhi.values[3] == a16.values[7]
+        && uqhi.values[4] == b16.values[4] && uqhi.values[7] == b16.values[7]
+        && uqhi.values[8] == a16.values[12] && uqhi.values[12] == b16.values[12]
+        && uqhi.values[15] == b16.values[15]
+        && nin.values[0] == 0u8 && nin.values[3] == 255u8
+        && nin.values[8] == 90u8 && nin.values[15] == 160u8
+        && nin.values[16] == 10u8 && nin.values[23] == 80u8
+        && nin.values[24] == 0u8 && nin.values[25] == 255u8
+        && nin.values[31] == 250u8;
 
     transition ok_16 && ok_madd && ok_32 && ok_pack && ok_narrow && ok_widen && ok_u8x32 && ok_in_lanes {
         true -> done(),

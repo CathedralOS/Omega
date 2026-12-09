@@ -198,6 +198,38 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (1, 1, false, 0x62) => (
+                        Self::VpunpckldqYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x6a) => (
+                        Self::VpunpckhdqYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x6c) => (
+                        Self::VpunpcklqdqYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x6d) => (
+                        Self::VpunpckhqdqYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (1, 1, false, 0xf9) => (
                         Self::VpsubwYmm {
                             destination_ymm: reg,

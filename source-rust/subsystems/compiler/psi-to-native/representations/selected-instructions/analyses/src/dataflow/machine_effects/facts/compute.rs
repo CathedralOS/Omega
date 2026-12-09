@@ -1226,6 +1226,21 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedPackInLanesI32x8ToI16x16Reg => {
             MachineSemanticKind::PackedPackInLanesI32x8ToI16x16Reg
         }
+        SelectedInstructionKind::PackedUnpackLowDoublewordsI16x16Reg => {
+            MachineSemanticKind::PackedUnpackLowDoublewordsI16x16Reg
+        }
+        SelectedInstructionKind::PackedUnpackHighDoublewordsI16x16Reg => {
+            MachineSemanticKind::PackedUnpackHighDoublewordsI16x16Reg
+        }
+        SelectedInstructionKind::PackedUnpackLowQuadwordsI16x16Reg => {
+            MachineSemanticKind::PackedUnpackLowQuadwordsI16x16Reg
+        }
+        SelectedInstructionKind::PackedUnpackHighQuadwordsI16x16Reg => {
+            MachineSemanticKind::PackedUnpackHighQuadwordsI16x16Reg
+        }
+        SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg => {
+            MachineSemanticKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
+        }
         SelectedInstructionKind::PackedConcatU8x8Reg => MachineSemanticKind::PackedConcatU8x8Reg,
         SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg => {
             MachineSemanticKind::PackedWidenAddU8x8ToI16x8Reg

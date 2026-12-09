@@ -141,11 +141,17 @@ pub fn packed_integer_array_type<'types>(
             WrappingAddI16x16
             | WrappingSubI16x16
             | UnpackLowWordsInLanesI16x16
-            | UnpackHighWordsInLanesI16x16,
+            | UnpackHighWordsInLanesI16x16
+            | UnpackLowDoublewordsInLanesI16x16
+            | UnpackHighDoublewordsInLanesI16x16
+            | UnpackLowQuadwordsInLanesI16x16
+            | UnpackHighQuadwordsInLanesI16x16,
             _,
         )
         | (
-            MulAddWordsI16x16ToI32x8 | NarrowPairI16x16ToU8x32Saturating,
+            MulAddWordsI16x16ToI32x8
+            | NarrowPairI16x16ToU8x32Saturating
+            | NarrowPairInLanesI16x16ToU8x32Saturating,
             PackedArrayRole::Input | PackedArrayRole::RightInput,
         )
         | (
@@ -158,7 +164,10 @@ pub fn packed_integer_array_type<'types>(
             PackI32x8PairToI16x16Saturating | PackI32x8PairInLanesToI16x16Saturating,
             PackedArrayRole::Input | PackedArrayRole::RightInput,
         ) => (IntegerSign::Signed, 32, 8),
-        (NarrowPairI16x16ToU8x32Saturating, PackedArrayRole::Result)
+        (
+            NarrowPairI16x16ToU8x32Saturating | NarrowPairInLanesI16x16ToU8x32Saturating,
+            PackedArrayRole::Result,
+        )
         | (
             WrappingAddU8x32 | WrappingSubU8x32 | BitXorU8x32 | BitAndU8x32 | BitOrU8x32 | MinU8x32
             | MaxU8x32 | EqualU8x32,

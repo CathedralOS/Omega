@@ -1035,6 +1035,26 @@ pub enum Instruction {
         left_ymm: u8,
         right_ymm: u8,
     },
+    VpunpckldqYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpunpckhdqYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpunpcklqdqYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpunpckhqdqYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
 }
 
 mod sse;

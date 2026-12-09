@@ -1074,9 +1074,14 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::WrappingSubI16x16
             | PackedIntegerPrimitive::MulAddWordsI16x16ToI32x8
             | PackedIntegerPrimitive::NarrowPairI16x16ToU8x32Saturating
+            | PackedIntegerPrimitive::NarrowPairInLanesI16x16ToU8x32Saturating
             | PackedIntegerPrimitive::ShiftRightI16x16
             | PackedIntegerPrimitive::UnpackLowWordsInLanesI16x16
-            | PackedIntegerPrimitive::UnpackHighWordsInLanesI16x16 => (i16_atom, 16),
+            | PackedIntegerPrimitive::UnpackHighWordsInLanesI16x16
+            | PackedIntegerPrimitive::UnpackLowDoublewordsInLanesI16x16
+            | PackedIntegerPrimitive::UnpackHighDoublewordsInLanesI16x16
+            | PackedIntegerPrimitive::UnpackLowQuadwordsInLanesI16x16
+            | PackedIntegerPrimitive::UnpackHighQuadwordsInLanesI16x16 => (i16_atom, 16),
             PackedIntegerPrimitive::WrappingAddI32x8
             | PackedIntegerPrimitive::WrappingSubI32x8
             | PackedIntegerPrimitive::WrappingMulI32x8
@@ -1130,6 +1135,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::Interleave4U8x16 => (u8_atom, 64),
             PackedIntegerPrimitive::Interleave4U8x8
             | PackedIntegerPrimitive::NarrowPairI16x16ToU8x32Saturating
+            | PackedIntegerPrimitive::NarrowPairInLanesI16x16ToU8x32Saturating
             | PackedIntegerPrimitive::WrappingAddU8x32
             | PackedIntegerPrimitive::WrappingSubU8x32
             | PackedIntegerPrimitive::BitXorU8x32
@@ -1201,6 +1207,10 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::PackI32x8PairInLanesToI16x16Saturating
             | PackedIntegerPrimitive::UnpackLowWordsInLanesI16x16
             | PackedIntegerPrimitive::UnpackHighWordsInLanesI16x16
+            | PackedIntegerPrimitive::UnpackLowDoublewordsInLanesI16x16
+            | PackedIntegerPrimitive::UnpackHighDoublewordsInLanesI16x16
+            | PackedIntegerPrimitive::UnpackLowQuadwordsInLanesI16x16
+            | PackedIntegerPrimitive::UnpackHighQuadwordsInLanesI16x16
             | PackedIntegerPrimitive::ShiftRightI16x16
             | PackedIntegerPrimitive::WidenU8x16ToI16x16 => (i16_atom, 16),
             PackedIntegerPrimitive::MulAddWordsI16x16ToI32x8

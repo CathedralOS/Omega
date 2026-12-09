@@ -2821,6 +2821,11 @@ fn packed_binary_lanes(
         | UnpackLowWordsInLanesI16x16
         | UnpackHighWordsInLanesI16x16
         | PackI32x8PairInLanesToI16x16Saturating
+        | UnpackLowDoublewordsInLanesI16x16
+        | UnpackHighDoublewordsInLanesI16x16
+        | UnpackLowQuadwordsInLanesI16x16
+        | UnpackHighQuadwordsInLanesI16x16
+        | NarrowPairInLanesI16x16ToU8x32Saturating
         | MulAddWordsToI32x4
         | CmpEqU64x2
         | CmpGtI64x2

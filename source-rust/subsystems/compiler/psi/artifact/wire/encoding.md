@@ -1371,8 +1371,12 @@ bitwise XOR over `u8x32` (102), bitwise AND over `u8x32` (103), bitwise OR over
 `u8x32` (104), lane-wise unsigned minimum over `u8x32` (105), lane-wise unsigned
 maximum over `u8x32` (106), lane-wise byte equality mask over `u8x32` (107),
 per-128-bit-lane low word interleave over `i16x16` (108), per-128-bit-lane high
-word interleave over `i16x16` (109), or per-128-bit-lane saturating pair pack
-from `i32x8` to `i16x16` (110).
+word interleave over `i16x16` (109), per-128-bit-lane saturating pair pack
+from `i32x8` to `i16x16` (110), per-128-bit-lane low doubleword interleave over
+`i16x16` (111), per-128-bit-lane high doubleword interleave over `i16x16` (112),
+per-128-bit-lane low quadword interleave over `i16x16` (113), per-128-bit-lane
+high quadword interleave over `i16x16` (114), or per-128-bit-lane saturating
+pair narrow from `i16x16` to `u8x32` (115).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte

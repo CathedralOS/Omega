@@ -29,7 +29,12 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::EqualU8x32
                 | Bin::UnpackLowWordsInLanesI16x16
                 | Bin::UnpackHighWordsInLanesI16x16
-                | Bin::PackI32x8PairInLanesToI16x16Saturating,
+                | Bin::PackI32x8PairInLanesToI16x16Saturating
+                | Bin::UnpackLowDoublewordsInLanesI16x16
+                | Bin::UnpackHighDoublewordsInLanesI16x16
+                | Bin::UnpackLowQuadwordsInLanesI16x16
+                | Bin::UnpackHighQuadwordsInLanesI16x16
+                | Bin::NarrowPairInLanesI16x16ToU8x32Saturating,
             ..
         } | LegalizedScalarInstructionKind::PackedIntegerUnary {
             operation: Un::ShiftRightArithmeticI16x16 { .. }
@@ -270,6 +275,26 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedPackInLanesI32x8ToI16x16Reg,
                         MachineSemanticKind::PackedPackInLanesI32x8ToI16x16Reg,
                     ),
+                    Bin::UnpackLowDoublewordsInLanesI16x16 => (
+                        SelectedInstructionKind::PackedUnpackLowDoublewordsI16x16Reg,
+                        MachineSemanticKind::PackedUnpackLowDoublewordsI16x16Reg,
+                    ),
+                    Bin::UnpackHighDoublewordsInLanesI16x16 => (
+                        SelectedInstructionKind::PackedUnpackHighDoublewordsI16x16Reg,
+                        MachineSemanticKind::PackedUnpackHighDoublewordsI16x16Reg,
+                    ),
+                    Bin::UnpackLowQuadwordsInLanesI16x16 => (
+                        SelectedInstructionKind::PackedUnpackLowQuadwordsI16x16Reg,
+                        MachineSemanticKind::PackedUnpackLowQuadwordsI16x16Reg,
+                    ),
+                    Bin::UnpackHighQuadwordsInLanesI16x16 => (
+                        SelectedInstructionKind::PackedUnpackHighQuadwordsI16x16Reg,
+                        MachineSemanticKind::PackedUnpackHighQuadwordsI16x16Reg,
+                    ),
+                    Bin::NarrowPairInLanesI16x16ToU8x32Saturating => (
+                        SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg,
+                        MachineSemanticKind::PackedNarrowPairInLanesI16x16ToU8x32Reg,
+                    ),
                     _ => unreachable!(),
                 };
                 let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
@@ -428,7 +453,12 @@ pub(super) fn emit_int256(
             | Bin::EqualU8x32
             | Bin::UnpackLowWordsInLanesI16x16
             | Bin::UnpackHighWordsInLanesI16x16
-            | Bin::PackI32x8PairInLanesToI16x16Saturating => {
+            | Bin::PackI32x8PairInLanesToI16x16Saturating
+            | Bin::UnpackLowDoublewordsInLanesI16x16
+            | Bin::UnpackHighDoublewordsInLanesI16x16
+            | Bin::UnpackLowQuadwordsInLanesI16x16
+            | Bin::UnpackHighQuadwordsInLanesI16x16
+            | Bin::NarrowPairInLanesI16x16ToU8x32Saturating => {
                 let (reg_kind, sem) = match operation {
                     Bin::WrappingAddI16x16 => (
                         SelectedInstructionKind::PackedAddI16x8Reg,
@@ -501,6 +531,34 @@ pub(super) fn emit_int256(
                     Bin::PackI32x8PairInLanesToI16x16Saturating => (
                         SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
                         MachineSemanticKind::PackedPackI32x4PairToI16x8SaturatingReg,
+                    ),
+                    Bin::UnpackLowDoublewordsInLanesI16x16 => (
+                        SelectedInstructionKind::PackedShuffleI16x8Reg {
+                            lanes: [0, 1, 8, 9, 2, 3, 10, 11],
+                        },
+                        MachineSemanticKind::PackedShuffleI16x8Reg,
+                    ),
+                    Bin::UnpackHighDoublewordsInLanesI16x16 => (
+                        SelectedInstructionKind::PackedShuffleI16x8Reg {
+                            lanes: [4, 5, 12, 13, 6, 7, 14, 15],
+                        },
+                        MachineSemanticKind::PackedShuffleI16x8Reg,
+                    ),
+                    Bin::UnpackLowQuadwordsInLanesI16x16 => (
+                        SelectedInstructionKind::PackedShuffleI16x8Reg {
+                            lanes: [0, 1, 2, 3, 8, 9, 10, 11],
+                        },
+                        MachineSemanticKind::PackedShuffleI16x8Reg,
+                    ),
+                    Bin::UnpackHighQuadwordsInLanesI16x16 => (
+                        SelectedInstructionKind::PackedShuffleI16x8Reg {
+                            lanes: [4, 5, 6, 7, 12, 13, 14, 15],
+                        },
+                        MachineSemanticKind::PackedShuffleI16x8Reg,
+                    ),
+                    Bin::NarrowPairInLanesI16x16ToU8x32Saturating => (
+                        SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg,
+                        MachineSemanticKind::PackedNarrowPairI16x8ToU8x16SaturatingReg,
                     ),
                     _ => unreachable!(),
                 };

@@ -408,6 +408,11 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedUnpackLowWordsI16x16Reg
         | SelectedInstructionKind::PackedUnpackHighWordsI16x16Reg
         | SelectedInstructionKind::PackedPackInLanesI32x8ToI16x16Reg
+        | SelectedInstructionKind::PackedUnpackLowDoublewordsI16x16Reg
+        | SelectedInstructionKind::PackedUnpackHighDoublewordsI16x16Reg
+        | SelectedInstructionKind::PackedUnpackLowQuadwordsI16x16Reg
+        | SelectedInstructionKind::PackedUnpackHighQuadwordsI16x16Reg
+        | SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
         | SelectedInstructionKind::PackedConcatU8x8Reg
         | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
         | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg

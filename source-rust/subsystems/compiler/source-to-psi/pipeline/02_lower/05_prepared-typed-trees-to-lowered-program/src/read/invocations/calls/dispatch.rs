@@ -364,6 +364,31 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating,
                 )
             }
+            PackedIntegerPrimitive::UnpackLowDoublewordsInLanesI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighDoublewordsInLanesI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16,
+                )
+            }
+            PackedIntegerPrimitive::UnpackLowQuadwordsInLanesI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighQuadwordsInLanesI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16,
+                )
+            }
+            PackedIntegerPrimitive::NarrowPairInLanesI16x16ToU8x32Saturating => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating,
+                )
+            }
             PackedIntegerPrimitive::BitOrU8x16 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitOrU8x16,
             ),

@@ -670,7 +670,12 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::EqualU8x32
                 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16
                 | PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16
-                | PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating => {
+                | PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating
+                | PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16
+                | PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16
+                | PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16
+                | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating => {
                     unreachable!("handled by emit_int256")
                 }
             };
@@ -2536,7 +2541,12 @@ fn packed_consumer_admits_vector(
                 | PackedIntegerBinaryOperation::EqualU8x32
                 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16
                 | PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16
-                | PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating => {
+                | PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating
+                | PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16
+                | PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16
+                | PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16
+                | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating => {
                     return false;
                 }
             };
