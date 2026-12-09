@@ -874,6 +874,17 @@ pub fn emit_packed_integer_binary(
         PackedIntegerBinaryOperation::AvgU8x16 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_AVGR_U, out);
         }
+        PackedIntegerBinaryOperation::AvgU8x8 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load64_zero(0),
+                Instruction::LocalGet(right_ptr),
+                v128_load64_zero(0),
+                simd_op(SUBOP_I8X16_AVGR_U),
+                v128_store64_lane(0, 0),
+            ]);
+        }
         PackedIntegerBinaryOperation::SaturatingAddI8x16 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD_SAT_S, out);
         }

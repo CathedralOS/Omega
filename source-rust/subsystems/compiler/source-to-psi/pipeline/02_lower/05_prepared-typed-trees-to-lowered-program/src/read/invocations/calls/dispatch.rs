@@ -718,6 +718,9 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::AvgU8x16 => {
                 crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::AvgU8x16)
             }
+            PackedIntegerPrimitive::AvgU8x8 => {
+                crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::AvgU8x8)
+            }
             PackedIntegerPrimitive::AvgU16x8 => {
                 crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::AvgU16x8)
             }

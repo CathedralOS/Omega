@@ -1339,6 +1339,7 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::MinU32x4
                 | PackedIntegerBinaryOperation::MaxU32x4
                 | PackedIntegerBinaryOperation::AvgU8x16
+                | PackedIntegerBinaryOperation::AvgU8x8
                 | PackedIntegerBinaryOperation::CmpEqU64x2
                 | PackedIntegerBinaryOperation::CmpGtI64x2),
             left,
@@ -1449,6 +1450,17 @@ impl TerminalExecution<'_> {
                     let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
                     let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
                     (0..16)
+                        .map(|i| {
+                            u64::from(
+                                ((u16::from(l[i] as u8) + u16::from(r[i] as u8) + 1) >> 1) as u8,
+                            )
+                        })
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::AvgU8x8 => {
+                    let l: [u64; 8] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 8] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..8)
                         .map(|i| {
                             u64::from(
                                 ((u16::from(l[i] as u8) + u16::from(r[i] as u8) + 1) >> 1) as u8,
@@ -2751,6 +2763,7 @@ fn packed_binary_lanes(
         | MinU32x4
         | MaxU32x4
         | AvgU8x16
+        | AvgU8x8
         | MulAddWordsToI32x4
         | CmpEqU64x2
         | CmpGtI64x2

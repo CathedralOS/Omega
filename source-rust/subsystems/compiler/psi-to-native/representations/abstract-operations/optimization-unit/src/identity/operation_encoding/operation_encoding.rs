@@ -381,6 +381,7 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::BitOrI8x16 => bytes.u8(84),
         semantic_vocabulary::PackedIntegerBinaryOperation::BitXorI8x16 => bytes.u8(85),
         semantic_vocabulary::PackedIntegerBinaryOperation::BitAndNotU8x16 => bytes.u8(86),
+        semantic_vocabulary::PackedIntegerBinaryOperation::AvgU8x8 => bytes.u8(87),
     }
 );
 field!(

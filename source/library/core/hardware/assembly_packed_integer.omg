@@ -548,6 +548,11 @@ public machine vpavgb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 
 reaches none
 ;
 
+// 8-lane 8-bit unsigned rounding average: (left[i] + right[i] + 1) >> 1.
+public machine vpavgb_u8x8<'left, 'right>(left: @'left [u8; 8], right: @'right [u8; 8]) -> [u8; 8]
+reaches none
+;
+
 // 16-bit unsigned rounding average (encoded in i16 lanes): (left[i] + right[i] + 1) >> 1.
 public machine vpavgw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
 reaches none

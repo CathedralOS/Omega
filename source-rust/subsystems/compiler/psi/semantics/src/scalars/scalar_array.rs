@@ -43,7 +43,7 @@ pub fn packed_integer_array_type<'types>(
         | (ConcatU8x8 | NarrowPairI16x8ToU8x16Saturating, PackedArrayRole::Result) => {
             (IntegerSign::Unsigned, 8, 16)
         }
-        (ConcatU8x8, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
+        (ConcatU8x8, PackedArrayRole::Input | PackedArrayRole::RightInput) | (AvgU8x8, _) => {
             (IntegerSign::Unsigned, 8, 8)
         }
         (

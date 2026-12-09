@@ -961,7 +961,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::AlignRightBytesU8x16
             | PackedIntegerPrimitive::MovemaskU8x16
             | PackedIntegerPrimitive::LoadLeU32x4 => (u8_atom, 16),
-            PackedIntegerPrimitive::ConcatU8x8 => (u8_atom, 8),
+            PackedIntegerPrimitive::ConcatU8x8 | PackedIntegerPrimitive::AvgU8x8 => (u8_atom, 8),
             PackedIntegerPrimitive::Deinterleave3U8x16
             | PackedIntegerPrimitive::Interleave3U8x16 => (u8_atom, 48),
             PackedIntegerPrimitive::Deinterleave4U8x16
@@ -1178,7 +1178,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitAndNotI8x16
             | PackedIntegerPrimitive::BitOrI8x16
             | PackedIntegerPrimitive::BitXorI8x16 => (i8_atom, 16),
-            PackedIntegerPrimitive::NarrowI16x8ToU8x8Saturating => (u8_atom, 8),
+            PackedIntegerPrimitive::NarrowI16x8ToU8x8Saturating
+            | PackedIntegerPrimitive::AvgU8x8 => (u8_atom, 8),
             PackedIntegerPrimitive::NarrowI16x8ToU8x4Saturating => (u8_atom, 4),
             PackedIntegerPrimitive::NarrowI32x4ToI16x4Saturating => (i16_atom, 4),
             _ => (i16_atom, 8),

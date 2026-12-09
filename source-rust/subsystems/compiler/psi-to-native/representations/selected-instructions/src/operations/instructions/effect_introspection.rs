@@ -470,6 +470,19 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
             },
+            Self::ImageAddress {
+                reference: crate::SelectedImageAddressReference::ByteLiteral { .. },
+            } => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: false,
+                pure_scalar_dce: true,
+                pure_packed_dce: false,
+                licm_hoistable: true,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+            },
             Self::NearestIeeeFloatArithmetic { .. }
             | Self::VZeroUpper
             | Self::ImageAddress { .. }

@@ -198,6 +198,7 @@ pub const fn packed_primitive_features(
         | P::SaturatingAddU16x8
         | P::SaturatingSubU16x8
         | P::AvgU8x16
+        | P::AvgU8x8
         | P::AvgU16x8
         | P::MulHighU16x8
         | P::MulAddWordsToI32x4 => SimdTargetFeatureRequirement {

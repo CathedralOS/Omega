@@ -77,6 +77,8 @@ pub(crate) fn is_pooled_scalar_array(
     matches!(
         instruction.kind,
         LegalizedScalarInstructionKind::EstablishScalarArray { .. }
+            | LegalizedScalarInstructionKind::EstablishRecord { .. }
+            | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
     ) && publication.is_some_and(|pub_fn| pub_fn.byte_literal(instruction.operation).is_some())
 }
 

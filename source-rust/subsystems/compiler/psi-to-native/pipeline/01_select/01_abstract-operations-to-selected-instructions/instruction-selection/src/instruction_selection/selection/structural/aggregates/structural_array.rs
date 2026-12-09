@@ -19,6 +19,38 @@ pub(crate) fn establish(
     else {
         return Err(super::super::invalid());
     };
+    if let Some(literal) = builder
+        .publication
+        .and_then(|publication| publication.byte_literal(row.operation))
+    {
+        let byte_size =
+            usize::try_from(shape.byte_size).map_err(|_| SelectedInstructionError::custody())?;
+        if literal.place != result.place
+            || literal.bytes.len() != byte_size
+            || usize::from(literal.alignment) < usize::from(shape.alignment)
+        {
+            return Err(SelectedInstructionError::custody());
+        }
+        let pointer = super::super::transport_register(builder, result.place, 0)?;
+        let key = builder
+            .constraints
+            .keys
+            .byte_literal_image_address
+            .ok_or_else(SelectedInstructionError::custody)?;
+        builder.emit(
+            selected_instructions::SelectedInstructionKind::ImageAddress {
+                reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
+                    operation: row.operation,
+                    place: result.place,
+                },
+            },
+            key,
+            &[pointer],
+            super::super::provenance(row),
+        )?;
+        builder.transport.pointers.push((result.place, pointer));
+        return Ok(());
+    }
     let mut covered = Vec::with_capacity(elements.len() + usize::from(input.live_length.is_some()));
     if input.live_length.is_some() && shape.byte_size >= 8 {
         covered.push((0, 8));
