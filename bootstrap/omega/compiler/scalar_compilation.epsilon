@@ -9168,7 +9168,7 @@ machine OmegaScalarCompiler::guard_bound(@mutable self, root: i32, offset: i32, 
 
 machine OmegaScalarCompiler::guard_bound_pair(
     @mutable self, root: i32, offset: i32, minimum: i32, maximum: i32,
-    subject: i32, other: i32, strict: i32, scope: i32, scope_truth: i32, depth: i32, use_active: i32
+    subject: i32, other: i32, strict: i32, scope: i32, scope_truth: i32, depth: i32, use_active: i32, stable_only: i32
 ) -> i32 {
     // Normal form: subject < other (strict = 1) or subject <= other.
     transition self.guard_place(subject, root, offset) {
@@ -9222,7 +9222,7 @@ machine OmegaScalarCompiler::guard_bound_pair(
     machine upper_transitive() {
         transition (depth > 0) && (minimum <= 0) && (maximum >= 0) &&
             (omega_unsigned_width(self.cell_types[49152 + subject]) > 0) {
-            true -> return self.transitive_guard_interval(other, maximum, strict, scope, scope_truth, use_active)
+            true -> return self.transitive_guard_interval(other, maximum, strict, scope, scope_truth, use_active, stable_only)
             _ -> return 0
         }
     }

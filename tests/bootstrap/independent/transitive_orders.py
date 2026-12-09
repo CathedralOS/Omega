@@ -241,6 +241,84 @@ def transitive_guard_and_nested_match_cases():
     )
 
 
+def mixed_boolean_local_guard_cases():
+    # 5. Immutable boolean locals initialized from mixed mutable/immutable
+    #    predicates retain their pure stable conjuncts across calls and
+    #    mutations while refusing volatile conjuncts, mutable flags, and
+    #    disjunctions.
+    pos_mixed_call = (
+        b"data Graph { limit: u64; slots: [u8; 4]; }\n"
+        b"machine add(g: @mutable Graph, idx: u64) -> u8 {\n"
+        b"    let valid: bool = g.limit > 0 && idx < 4;\n"
+        b"    transition valid { true -> write_slot(g, idx), _ -> 7 }\n"
+        b"    machine write_slot(g: @mutable Graph, idx: u64) -> u8 requires idx < 4 {\n"
+        b"        g.slots[idx] = 42;\n"
+        b"        g.slots[idx]\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable g: Graph; g.limit = 1; add(@mutable g, 2) }\n"
+    )
+    pos_mixed_block = (
+        b"data Graph { limit: u64; slots: [u8; 4]; }\n"
+        b"machine read_after_write(g: @mutable Graph, idx: u64) -> u8 {\n"
+        b"    let valid: bool = g.limit > 0 && idx < 4;\n"
+        b"    transition valid {\n"
+        b"        true -> { g.limit = 0; g.slots[idx] },\n"
+        b"        _ -> 7\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable g: Graph; g.limit = 1; g.slots[3] = 42; read_after_write(@mutable g, 3) }\n"
+    )
+    pos_false_disj = (
+        b"data Graph { limit: u64; slots: [u8; 4]; }\n"
+        b"machine check_neg(g: @mutable Graph, idx: u64) -> u8 {\n"
+        b"    let bad: bool = g.limit == 0 || idx >= 4;\n"
+        b"    transition bad { true -> 7, _ -> pick(g, idx) }\n"
+        b"    machine pick(g: @mutable Graph, idx: u64) -> u8 requires idx < 4 { g.slots[idx] }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable g: Graph; g.limit = 1; g.slots[1] = 42; check_neg(@mutable g, 1) }\n"
+    )
+    neg_volatile = (
+        b"data Graph { limit: u64; }\n"
+        b"machine bad(g: @mutable Graph, idx: u64) -> u64 {\n"
+        b"    let valid: bool = g.limit > 0 && idx < 4;\n"
+        b"    g.limit = 0;\n"
+        b"    transition valid { true -> g.limit - 1, _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable g: Graph; g.limit = 2; match bad(@mutable g, 1) == 0 { true -> 42, _ -> 7 } }\n"
+    )
+    neg_mut_flag = (
+        b"data Graph { limit: u64; slots: [u8; 4]; }\n"
+        b"machine bad(g: @mutable Graph, idx: u64) -> u8 {\n"
+        b"    mutable valid: bool = g.limit > 0 && idx < 4;\n"
+        b"    transition valid { true -> pick(g, idx), _ -> 7 }\n"
+        b"    machine pick(g: @mutable Graph, idx: u64) -> u8 requires idx < 4 { g.slots[idx] }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable g: Graph; g.limit = 1; bad(@mutable g, 1) }\n"
+    )
+    neg_disj = (
+        b"data Graph { limit: u64; slots: [u8; 4]; }\n"
+        b"machine bad(g: @mutable Graph, idx: u64) -> u8 {\n"
+        b"    let valid: bool = g.limit > 0 || idx < 4;\n"
+        b"    transition valid { true -> pick(g, idx), _ -> 7 }\n"
+        b"    machine pick(g: @mutable Graph, idx: u64) -> u8 requires idx < 4 { g.slots[idx] }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable g: Graph; g.limit = 1; bad(@mutable g, 1) }\n"
+    )
+    return (
+        [
+            ("mixed-bool-local-call-guard", encode([("app", 1)], [], [(0, pos_mixed_call)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("mixed-bool-local-block-mutation-guard", encode([("app", 1)], [], [(0, pos_mixed_block)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("mixed-bool-local-false-disjunction", encode([("app", 1)], [], [(0, pos_false_disj)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("mixed-bool-local-volatile-conjunct-refused", encode([("app", 1)], [], [(0, neg_volatile)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mixed-bool-local-mutable-flag-refused", encode([("app", 1)], [], [(0, neg_mut_flag)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mixed-bool-local-disjunction-refused", encode([("app", 1)], [], [(0, neg_disj)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -250,4 +328,7 @@ if __name__ == "__main__":
     extra_pos, extra_neg = transitive_guard_and_nested_match_cases()
     programs.extend(extra_pos)
     refusals.extend(extra_neg)
+    mixed_pos, mixed_neg = mixed_boolean_local_guard_cases()
+    programs.extend(mixed_pos)
+    refusals.extend(mixed_neg)
     run_cases(__doc__, programs, refusals)
