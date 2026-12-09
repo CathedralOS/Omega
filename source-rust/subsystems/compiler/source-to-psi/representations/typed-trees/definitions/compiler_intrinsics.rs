@@ -963,7 +963,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::WidenAddHighU8x16ToI16x8
             | PackedIntegerPrimitive::WidenU8x16ToI16x16
             | PackedIntegerPrimitive::MovemaskU8x16
-            | PackedIntegerPrimitive::LoadLeU32x4 => (u8_atom, 16),
+            | PackedIntegerPrimitive::LoadLeU32x4
+            | PackedIntegerPrimitive::UdotAddU8x16ToU32x4 => (u8_atom, 16),
             PackedIntegerPrimitive::ConcatU8x8
             | PackedIntegerPrimitive::AvgU8x8
             | PackedIntegerPrimitive::WidenAddU8x8ToI16x8
@@ -1062,7 +1063,8 @@ fn packed_integer_header(
             PackedIntegerPrimitive::BitAndI8x16
             | PackedIntegerPrimitive::BitAndNotI8x16
             | PackedIntegerPrimitive::BitOrI8x16
-            | PackedIntegerPrimitive::BitXorI8x16 => (i8_atom, 16),
+            | PackedIntegerPrimitive::BitXorI8x16
+            | PackedIntegerPrimitive::SdotAddI8x16ToI32x4 => (i8_atom, 16),
             PackedIntegerPrimitive::WidenU8x8ToI16x8 => (u8_atom, 8),
             PackedIntegerPrimitive::WidenU8x4ToI16x8
             | PackedIntegerPrimitive::WidenDupU8x4ToI16x8 => (u8_atom, 4),
@@ -1138,6 +1140,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::EqualU8x32 => (u8_atom, 32),
             PackedIntegerPrimitive::WrappingAddU32x4
             | PackedIntegerPrimitive::UdotU8x16ToU32x4
+            | PackedIntegerPrimitive::UdotAddU8x16ToU32x4
             | PackedIntegerPrimitive::LoadLeU32x4
             | PackedIntegerPrimitive::ShiftLeftU32x4
             | PackedIntegerPrimitive::ShiftRightLogicalU32x4
@@ -1229,7 +1232,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitOrI32x4
             | PackedIntegerPrimitive::BitXorI32x4
             | PackedIntegerPrimitive::ShiftLeftI32x4
-            | PackedIntegerPrimitive::ShiftRightLogicalI32x4 => (i32_atom, 4),
+            | PackedIntegerPrimitive::ShiftRightLogicalI32x4
+            | PackedIntegerPrimitive::SdotAddI8x16ToI32x4 => (i32_atom, 4),
             PackedIntegerPrimitive::BitAndU16x8
             | PackedIntegerPrimitive::BitAndNotU16x8
             | PackedIntegerPrimitive::BitOrU16x8
@@ -1277,6 +1281,8 @@ fn packed_integer_header(
             let (expected_atom, expected_lanes) = match (primitive, ordinal) {
                 (PackedIntegerPrimitive::BitSelectF32x4, 0) => (u32_atom, 4),
                 (PackedIntegerPrimitive::WidenMulAddU8x8ToU16x8, 2) => (u16_atom, 8),
+                (PackedIntegerPrimitive::UdotAddU8x16ToU32x4, 2) => (u32_atom, 4),
+                (PackedIntegerPrimitive::SdotAddI8x16ToI32x4, 2) => (i32_atom, 4),
                 _ => (input, input_lanes),
             };
             lane_array(*referee, expected_atom, expected_lanes)

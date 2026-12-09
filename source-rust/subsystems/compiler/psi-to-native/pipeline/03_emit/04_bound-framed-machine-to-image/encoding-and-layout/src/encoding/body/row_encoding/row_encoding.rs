@@ -184,6 +184,8 @@ fn route_of(kind: SelectedInstructionKind) -> RowRoute {
         | Kind::Store32Frame { .. }
         | Kind::PackedLoad128Frame { .. }
         | Kind::PackedStore128Frame { .. }
+        | Kind::PackedLoad128FramePair { .. }
+        | Kind::PackedStore128FramePair { .. }
         | Kind::LoadFloat64Frame { .. }
         | Kind::StoreFloat64Frame { .. }
         | Kind::FrameAddress { .. } => RowRoute::ResolvedAddress {

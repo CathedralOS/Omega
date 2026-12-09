@@ -2312,3 +2312,301 @@ pub(super) fn eliminate_redundant_sign_extends(
     }
     changed
 }
+
+/// Pair adjacent AArch64 16-byte stack-frame SIMD loads and stores sharing a
+/// frame slot at consecutive 16-byte offsets (`off` and `off + 16`) into
+/// single 32-byte `ldp q` / `stp q` instructions.
+pub(super) fn pair_aarch64_packed_128_frame_transfers(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) -> Vec<(SelectedInstructionId, (bool, SelectedInstructionId))> {
+    let mut mem_remap_entries = Vec::new();
+    if environment.physical().model().architecture != target::Architecture::Aarch64 {
+        return mem_remap_entries;
+    }
+    let load_frame_pair_key = keys.packed_load_128_frame_pair;
+    let store_frame_pair_key = keys.packed_store_128_frame_pair;
+    let load_frame_pair_row = load_frame_pair_key.and_then(|k| environment.constraint(k));
+    let store_frame_pair_row = store_frame_pair_key.and_then(|k| environment.constraint(k));
+    if load_frame_pair_row.is_none() && store_frame_pair_row.is_none() {
+        return mem_remap_entries;
+    }
+
+    const MAX_PAIR_WINDOW: usize = 12;
+
+    let touches_vreg = |inst: &SelectedInstruction, vreg: VirtualRegisterId| -> bool {
+        inst.operands.iter().any(|op| op.virtual_register == vreg)
+    };
+    let defines_vreg = |inst: &SelectedInstruction, vreg: VirtualRegisterId| -> bool {
+        inst.operands.iter().any(|op| {
+            op.virtual_register == vreg
+                && matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                )
+        })
+    };
+    let merge_provenance = |dst: &mut SelectedInstructionProvenance,
+                            src: &SelectedInstructionProvenance| {
+        for op in &src.operations {
+            if !dst.operations.contains(op) {
+                dst.operations.push(*op);
+            }
+        }
+        for v in &src.values {
+            if !dst.values.contains(v) {
+                dst.values.push(*v);
+            }
+        }
+        for ob in &src.obligations {
+            if !dst.obligations.contains(ob) {
+                dst.obligations.push(*ob);
+            }
+        }
+        for w in &src.work {
+            if !dst.work.contains(w) {
+                dst.work.push(*w);
+            }
+        }
+        for e in &src.edges {
+            if !dst.edges.contains(e) {
+                dst.edges.push(*e);
+            }
+        }
+    };
+
+    let mut any_changed = false;
+    let mut vreg_rebinds: Vec<(
+        VirtualRegisterId,
+        SelectedInstructionId,
+        SelectedInstructionId,
+        u16,
+    )> = Vec::new();
+    for block in &mut function.blocks {
+        let len = block.instructions.len();
+        if len < 2 {
+            continue;
+        }
+        let mut consumed = vec![false; len];
+        let mut removed = vec![false; len];
+        let mut block_changed = false;
+
+        for i in 0..len {
+            if consumed[i] || removed[i] || !block.instructions[i].provenance.edges.is_empty() {
+                continue;
+            }
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Read-only peephole recognizer for adjacent PackedLoad128Frame/PackedStore128Frame pairs.
+            match block.instructions[i].kind {
+                SelectedInstructionKind::PackedLoad128Frame {
+                    slot: slot0,
+                    byte_offset: o0,
+                } if block.instructions[i].operands.len() == 2 => {
+                    let (Some(key), Some(row)) = (load_frame_pair_key, load_frame_pair_row) else {
+                        continue;
+                    };
+                    let dst0 = block.instructions[i].operands[0].virtual_register;
+                    let scratch0 = block.instructions[i].operands[1].virtual_register;
+                    let limit = (i + 1 + MAX_PAIR_WINDOW).min(len);
+                    for j in (i + 1)..limit {
+                        if consumed[j] || removed[j] {
+                            continue;
+                        }
+                        if let SelectedInstructionKind::PackedLoad128Frame {
+                            slot: slot1,
+                            byte_offset: o1,
+                        } = block.instructions[j].kind
+                            && block.instructions[j].operands.len() == 2
+                            && block.instructions[j].provenance.edges.is_empty()
+                            && slot1 == slot0
+                        {
+                            let dst1 = block.instructions[j].operands[0].virtual_register;
+                            let pair = if o1 == o0.saturating_add(16) {
+                                Some((o0, dst0, dst1))
+                            } else if o0 == o1.saturating_add(16) {
+                                Some((o1, dst1, dst0))
+                            } else {
+                                None
+                            };
+                            if let Some((low, t0, t1)) = pair
+                                && dst0 != dst1
+                                && (i + 1..j).all(|k| {
+                                    if removed[k] {
+                                        return true;
+                                    }
+                                    let mid = &block.instructions[k];
+                                    let eff = mid.kind.effect();
+                                    matches!(
+                                        eff.memory,
+                                        selected_instructions::MemoryEffect::None
+                                            | selected_instructions::MemoryEffect::Read
+                                    ) && !eff.may_trap
+                                        && !touches_vreg(mid, dst1)
+                                })
+                            {
+                                let kept_id = block.instructions[i].id;
+                                let removed_id = block.instructions[j].id;
+                                let removed_prov = block.instructions[j].provenance.clone();
+                                let inst_i = &mut block.instructions[i];
+                                inst_i.kind = SelectedInstructionKind::PackedLoad128FramePair {
+                                    slot: slot0,
+                                    byte_offset: low,
+                                };
+                                inst_i.constraint = key;
+                                inst_i.operands = make_operands(row, &[t0, t1, scratch0]);
+                                inst_i.implicit_uses = row.implicit_uses.clone();
+                                inst_i.implicit_defs = row.implicit_defs.clone();
+                                inst_i.clobbers = row.clobbers.clone();
+                                merge_provenance(&mut inst_i.provenance, &removed_prov);
+                                mem_remap_entries.push((removed_id, (true, kept_id)));
+                                vreg_rebinds.push((t0, removed_id, kept_id, 0));
+                                vreg_rebinds.push((t1, removed_id, kept_id, 1));
+                                vreg_rebinds.push((scratch0, removed_id, kept_id, 2));
+                                consumed[i] = true;
+                                consumed[j] = true;
+                                removed[j] = true;
+                                block_changed = true;
+                                break;
+                            }
+                        }
+                        let eff = block.instructions[j].kind.effect();
+                        if !matches!(
+                            eff.memory,
+                            selected_instructions::MemoryEffect::None
+                                | selected_instructions::MemoryEffect::Read
+                        ) || eff.may_trap
+                        {
+                            break;
+                        }
+                    }
+                }
+                SelectedInstructionKind::PackedStore128Frame {
+                    slot: slot0,
+                    byte_offset: o0,
+                } if block.instructions[i].operands.len() == 2 => {
+                    let (Some(key), Some(row)) = (store_frame_pair_key, store_frame_pair_row)
+                    else {
+                        continue;
+                    };
+                    let src0 = block.instructions[i].operands[0].virtual_register;
+                    let limit = (i + 1 + MAX_PAIR_WINDOW).min(len);
+                    for j in (i + 1)..limit {
+                        if consumed[j] || removed[j] {
+                            continue;
+                        }
+                        if let SelectedInstructionKind::PackedStore128Frame {
+                            slot: slot1,
+                            byte_offset: o1,
+                        } = block.instructions[j].kind
+                            && block.instructions[j].operands.len() == 2
+                            && block.instructions[j].provenance.edges.is_empty()
+                            && slot1 == slot0
+                        {
+                            let src1 = block.instructions[j].operands[0].virtual_register;
+                            let scratch1 = block.instructions[j].operands[1].virtual_register;
+                            let pair = if o1 == o0.saturating_add(16) {
+                                Some((o0, src0, src1))
+                            } else if o0 == o1.saturating_add(16) {
+                                Some((o1, src1, src0))
+                            } else {
+                                None
+                            };
+                            if let Some((low, s0, s1)) = pair
+                                && (i + 1..j).all(|k| {
+                                    if removed[k] {
+                                        return true;
+                                    }
+                                    let mid = &block.instructions[k];
+                                    let eff = mid.kind.effect();
+                                    eff.memory == selected_instructions::MemoryEffect::None
+                                        && !eff.may_trap
+                                        && !defines_vreg(mid, src0)
+                                })
+                            {
+                                let kept_id = block.instructions[j].id;
+                                let removed_id = block.instructions[i].id;
+                                let removed_prov = block.instructions[i].provenance.clone();
+                                let inst_j = &mut block.instructions[j];
+                                inst_j.kind = SelectedInstructionKind::PackedStore128FramePair {
+                                    slot: slot0,
+                                    byte_offset: low,
+                                };
+                                inst_j.constraint = key;
+                                inst_j.operands = make_operands(row, &[s0, s1, scratch1]);
+                                inst_j.implicit_uses = row.implicit_uses.clone();
+                                inst_j.implicit_defs = row.implicit_defs.clone();
+                                inst_j.clobbers = row.clobbers.clone();
+                                merge_provenance(&mut inst_j.provenance, &removed_prov);
+                                mem_remap_entries.push((removed_id, (false, kept_id)));
+                                vreg_rebinds.push((scratch1, removed_id, kept_id, 2));
+                                consumed[i] = true;
+                                consumed[j] = true;
+                                removed[i] = true;
+                                block_changed = true;
+                                break;
+                            }
+                        }
+                        let eff = block.instructions[j].kind.effect();
+                        if eff.memory != selected_instructions::MemoryEffect::None
+                            || eff.may_trap
+                            || defines_vreg(&block.instructions[j], src0)
+                        {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if block_changed {
+            let mut idx = 0usize;
+            block.instructions.retain(|_| {
+                let keep = !removed[idx];
+                idx += 1;
+                keep
+            });
+            any_changed = true;
+        }
+    }
+    if !vreg_rebinds.is_empty() {
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        for (vreg_id, removed_id, kept_id, new_operand) in vreg_rebinds {
+            if let Some(reg) = contracts
+                .virtual_registers
+                .iter_mut()
+                .find(|r| r.id == vreg_id)
+            {
+                match &mut reg.origin {
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction,
+                        operand,
+                    } if *instruction == removed_id || *instruction == kept_id => {
+                        *instruction = kept_id;
+                        *operand = new_operand;
+                    }
+                    VirtualRegisterOrigin::InstructionResult { instruction, .. }
+                    | VirtualRegisterOrigin::AbiTransport { instruction, .. }
+                    | VirtualRegisterOrigin::SpillAddress { instruction, .. }
+                        if *instruction == removed_id =>
+                    {
+                        *instruction = kept_id;
+                    }
+                    VirtualRegisterOrigin::InstructionScratch { .. }
+                    | VirtualRegisterOrigin::InstructionResult { .. }
+                    | VirtualRegisterOrigin::AbiTransport { .. }
+                    | VirtualRegisterOrigin::SpillAddress { .. }
+                    | VirtualRegisterOrigin::ActivationOwner
+                    | VirtualRegisterOrigin::EntryParameter { .. }
+                    | VirtualRegisterOrigin::StructuralParameter { .. }
+                    | VirtualRegisterOrigin::BlockParameter { .. }
+                    | VirtualRegisterOrigin::StructuralObservation { .. }
+                    | VirtualRegisterOrigin::ScalarAbiAddress { .. } => {}
+                }
+            }
+        }
+    }
+    let _ = any_changed;
+    mem_remap_entries
+}

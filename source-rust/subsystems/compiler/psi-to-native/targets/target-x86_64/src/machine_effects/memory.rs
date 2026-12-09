@@ -111,6 +111,8 @@ macro_rules! declared_semantics {
             | Semantic::PackedFmaF64x2
             | Semantic::PackedBitSelectF32x4
             | Semantic::PackedTableLookup2U8x16
+            | Semantic::PackedUdotAddU8x16ToU32x4
+            | Semantic::PackedSdotAddI8x16ToI32x4
             | Semantic::PackedAbsDiffI16x8
             | Semantic::PackedMulHighRoundScaleI16x8
             | Semantic::PackedMulI16x8
@@ -399,7 +401,9 @@ pub(super) fn declaration(
                 crate::encoder_resolved(15, Some(22))
             },
         ),
-        Semantic::PackedTableLookup2U8x16 => (
+        Semantic::PackedTableLookup2U8x16
+        | Semantic::PackedUdotAddU8x16ToU32x4
+        | Semantic::PackedSdotAddI8x16ToI32x4 => (
             MachineMemoryEffect::PackedTernary16BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1, 2, 3],
@@ -410,7 +414,11 @@ pub(super) fn declaration(
                 c_pointer_operand: 2,
                 destination_pointer_operand: 3,
             },
-            crate::encoder_resolved(96, Some(140)),
+            match semantic {
+                Semantic::PackedTableLookup2U8x16 => crate::encoder_resolved(96, Some(140)),
+                Semantic::PackedUdotAddU8x16ToU32x4 => crate::encoder_resolved(64, Some(100)),
+                _ => crate::encoder_resolved(80, Some(124)),
+            },
         ),
         Semantic::PackedFmaF32x4 | Semantic::PackedFmaF64x2 | Semantic::PackedBitSelectF32x4 => (
             MachineMemoryEffect::PackedTernary16BytesV1,

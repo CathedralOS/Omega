@@ -651,7 +651,10 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = units("rax");
             effects
         }
-        Semantic::PackedClmulXorU64x2Reg | Semantic::PackedTableLookup2U8x16Reg => {
+        Semantic::PackedClmulXorU64x2Reg
+        | Semantic::PackedTableLookup2U8x16Reg
+        | Semantic::PackedUdotAddU8x16ToU32x4Reg
+        | Semantic::PackedSdotAddI8x16ToI32x4Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
             effects.implicit_unit_clobbers =
                 units_of(&["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"]);
@@ -849,6 +852,8 @@ fn encoded_effects(
         | Semantic::Store64Pair
         | Semantic::PackedLoad128Pair
         | Semantic::PackedStore128Pair
+        | Semantic::PackedLoad128FramePair
+        | Semantic::PackedStore128FramePair
         | memory::declared_semantics!() => {
             return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
@@ -1031,6 +1036,8 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedBitSelectI16x8Reg => crate::encoder_resolved(12, Some(15)),
         Semantic::PackedClmulXorU64x2Reg => crate::encoder_resolved(20, Some(22)),
         Semantic::PackedTableLookup2U8x16Reg => crate::encoder_resolved(80, Some(120)),
+        Semantic::PackedUdotAddU8x16ToU32x4Reg => crate::encoder_resolved(48, Some(72)),
+        Semantic::PackedSdotAddI8x16ToI32x4Reg => crate::encoder_resolved(64, Some(96)),
         Semantic::PackedShuffleGeneralI16x8Reg => crate::encoder_resolved(84, Some(101)),
         Semantic::PackedMulI16x8Reg
         | Semantic::PackedBitOrU8x16Reg
@@ -1200,6 +1207,8 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::Store64Pair
         | Semantic::PackedLoad128Pair
         | Semantic::PackedStore128Pair
+        | Semantic::PackedLoad128FramePair
+        | Semantic::PackedStore128FramePair
         | memory::declared_semantics!() => {
             unreachable!("semantics with a dedicated declaration have no generic size")
         }

@@ -4400,3 +4400,202 @@ fn load_and_store_pair_forms_encode_and_reject_invalid_operands() {
         .is_err()
     );
 }
+
+#[test]
+fn aarch64_paired_128_loads_stores_and_dot_add_encode_validate_and_reject_invalid() {
+    let p = phys();
+
+    // ldp q0, q1, [x2, #32] -> 0xad41_0440
+    let ops_ldp = vs(p, &["x2", "q0", "q1"]);
+    let enc_ldp = encode_aarch64_selected_form(
+        p,
+        Kind::PackedLoad128Pair { byte_offset: 32 },
+        key(Fam::PackedLoad128Pair),
+        &ops_ldp,
+    )
+    .unwrap();
+    assert_eq!(enc_ldp.bytes(), &0xad41_0440_u32.to_le_bytes());
+    rejects_every_bit_flip(
+        p,
+        Kind::PackedLoad128Pair { byte_offset: 32 },
+        key(Fam::PackedLoad128Pair),
+        &ops_ldp,
+        enc_ldp.bytes(),
+    );
+
+    // ldp q0, q0 (duplicate destinations) is CONSTRAINED UNPREDICTABLE -> must fail.
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedLoad128Pair { byte_offset: 0 },
+            key(Fam::PackedLoad128Pair),
+            &vs(p, &["x2", "q0", "q0"]),
+        )
+        .is_err()
+    );
+    // Out-of-range or unaligned offsets -> must fail.
+    for bad in [8u32, 1024] {
+        assert!(
+            encode_aarch64_selected_form(
+                p,
+                Kind::PackedLoad128Pair { byte_offset: bad },
+                key(Fam::PackedLoad128Pair),
+                &ops_ldp,
+            )
+            .is_err()
+        );
+    }
+
+    // stp q0, q0, [x2, #32] (duplicate source is legal for bulk zero-init!) -> 0xad01_0040
+    let ops_stp_same = vs(p, &["x2", "q0", "q0"]);
+    let enc_stp_same = encode_aarch64_selected_form(
+        p,
+        Kind::PackedStore128Pair { byte_offset: 32 },
+        key(Fam::PackedStore128Pair),
+        &ops_stp_same,
+    )
+    .unwrap();
+    assert_eq!(enc_stp_same.bytes(), &0xad01_0040_u32.to_le_bytes());
+    rejects_every_bit_flip(
+        p,
+        Kind::PackedStore128Pair { byte_offset: 32 },
+        key(Fam::PackedStore128Pair),
+        &ops_stp_same,
+        enc_stp_same.bytes(),
+    );
+
+    // Frame-relative ldp/stp q against sp: fast imm7 path (off=64) and out-of-range fallback (off=2048).
+    let slot = FrameStorageSlotId::Local(LocalStorageSlotId::Structural {
+        operation: OperationId::new(104).unwrap(),
+        place: PlaceId::new(102).unwrap(),
+    });
+    let frame_load_ops = vs(p, &["q0", "q1", "x9"]);
+    let enc_frame_ldp = encode_aarch64_selected_frame_form(
+        p,
+        Kind::PackedLoad128FramePair {
+            slot,
+            byte_offset: 0,
+        },
+        key(Fam::PackedLoad128FramePair),
+        &frame_load_ops,
+        64,
+        1,
+    )
+    .unwrap();
+    assert_eq!(enc_frame_ldp.bytes().len(), 4);
+    assert_eq!(enc_frame_ldp.bytes(), &0xad42_07e0_u32.to_le_bytes());
+
+    let enc_frame_ldp_far = encode_aarch64_selected_frame_form(
+        p,
+        Kind::PackedLoad128FramePair {
+            slot,
+            byte_offset: 0,
+        },
+        key(Fam::PackedLoad128FramePair),
+        &frame_load_ops,
+        2048,
+        1,
+    )
+    .unwrap();
+    assert!(enc_frame_ldp_far.bytes().len() > 4);
+
+    let frame_store_ops = vs(p, &["q0", "q0", "x9"]);
+    let enc_frame_stp = encode_aarch64_selected_frame_form(
+        p,
+        Kind::PackedStore128FramePair {
+            slot,
+            byte_offset: 0,
+        },
+        key(Fam::PackedStore128FramePair),
+        &frame_store_ops,
+        32,
+        1,
+    )
+    .unwrap();
+    assert_eq!(enc_frame_stp.bytes(), &0xad01_03e0_u32.to_le_bytes());
+
+    // udot.4s v0, v1, v2 (variant 0 DotProd, tied dst == acc: single 4-byte instruction 0x6e82_9420)
+    let ops_dot_tied = vs(p, &["q1", "q2", "q0", "q0"]);
+    let enc_udot_tied = encode_aarch64_selected_form(
+        p,
+        Kind::PackedUdotAddU8x16ToU32x4Reg,
+        key(Fam::PackedUdotAddU8x16ToU32x4Reg),
+        &ops_dot_tied,
+    )
+    .unwrap();
+    assert_eq!(enc_udot_tied.bytes(), &0x6e82_9420_u32.to_le_bytes());
+    rejects_every_bit_flip(
+        p,
+        Kind::PackedUdotAddU8x16ToU32x4Reg,
+        key(Fam::PackedUdotAddU8x16ToU32x4Reg),
+        &ops_dot_tied,
+        enc_udot_tied.bytes(),
+    );
+
+    // sdot.4s v0, v1, v2 (variant 0 DotProd, tied dst == acc: single 4-byte instruction 0x4e82_9420)
+    let enc_sdot_tied = encode_aarch64_selected_form(
+        p,
+        Kind::PackedSdotAddI8x16ToI32x4Reg,
+        key(Fam::PackedSdotAddI8x16ToI32x4Reg),
+        &ops_dot_tied,
+    )
+    .unwrap();
+    assert_eq!(enc_sdot_tied.bytes(), &0x4e82_9420_u32.to_le_bytes());
+    rejects_every_bit_flip(
+        p,
+        Kind::PackedSdotAddI8x16ToI32x4Reg,
+        key(Fam::PackedSdotAddI8x16ToI32x4Reg),
+        &ops_dot_tied,
+        enc_sdot_tied.bytes(),
+    );
+
+    // Variant 1 (baseline ARMv8.0-A NEON fallback): 6 instructions (24 bytes), aliased dst == a safe.
+    for (kind, family) in [
+        (
+            Kind::PackedUdotAddU8x16ToU32x4Reg,
+            Fam::PackedUdotAddU8x16ToU32x4Reg,
+        ),
+        (
+            Kind::PackedSdotAddI8x16ToI32x4Reg,
+            Fam::PackedSdotAddI8x16ToI32x4Reg,
+        ),
+    ] {
+        let neon_key = MachineAlternativeKey { family, variant: 1 };
+        for reg_names in [
+            &["q1", "q2", "q0", "q0"][..],
+            &["q1", "q2", "q3", "q1"][..],
+            &["q0", "q0", "q0", "q0"][..],
+        ] {
+            let ops = vs(p, reg_names);
+            let enc = encode_aarch64_selected_form(p, kind, neon_key, &ops).unwrap();
+            assert_eq!(enc.bytes().len(), 24);
+            assert_eq!(
+                validate_aarch64_selected_form_encoding(p, kind, neon_key, &ops, enc.bytes())
+                    .unwrap(),
+                enc
+            );
+        }
+    }
+
+    // Memory-form dot-add across both DotProd (variant 0) and baseline NEON (variant 1).
+    let mem_ops = vs(p, &["x0", "x1", "x2", "x3"]);
+    for (kind, family) in [
+        (
+            Kind::PackedUdotAddU8x16ToU32x4,
+            Fam::PackedUdotAddU8x16ToU32x4,
+        ),
+        (
+            Kind::PackedSdotAddI8x16ToI32x4,
+            Fam::PackedSdotAddI8x16ToI32x4,
+        ),
+    ] {
+        for variant in [0u32, 1u32] {
+            let k = MachineAlternativeKey { family, variant };
+            let enc = encode_aarch64_selected_form(p, kind, k, &mem_ops).unwrap();
+            assert_eq!(
+                validate_aarch64_selected_form_encoding(p, kind, k, &mem_ops, enc.bytes()).unwrap(),
+                enc
+            );
+        }
+    }
+}

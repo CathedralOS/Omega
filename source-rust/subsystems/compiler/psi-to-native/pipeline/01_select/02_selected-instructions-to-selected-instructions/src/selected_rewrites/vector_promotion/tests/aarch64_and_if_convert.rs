@@ -11045,3 +11045,230 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
         }
     }
 }
+
+#[test]
+fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard_guards() {
+    use selected_instructions::{
+        FrameStorageSlotId, LocalStorageSlotId, SelectedBlockOrigin, SelectedBlocks,
+    };
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let ld_key = keys.packed_load_128.unwrap();
+    let st_key = keys.packed_store_128.unwrap();
+    let fld_key = keys.packed_load_128_frame.unwrap();
+    let fst_key = keys.packed_store_128_frame.unwrap();
+    let ld_row = env.constraint(ld_key).unwrap();
+    let st_row = env.constraint(st_key).unwrap();
+    let fld_row = env.constraint(fld_key).unwrap();
+    let fst_row = env.constraint(fst_key).unwrap();
+    let ret_row = env.constraint(keys.return_unit).unwrap();
+    let gpr_class = ld_row.operands[0].class;
+    let vec_class = ld_row.operands[1].class;
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let vec_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   key: register_model::RegisterConstraintKey,
+                   row: &register_model::RegisterInstructionConstraint,
+                   ops: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: super::make_operands(row, ops),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let mk_vreg = |id: u32, class, scalar_type| VirtualRegister {
+        id: VirtualRegisterId(id),
+        class,
+        scalar_type,
+        origin: VirtualRegisterOrigin::EntryParameter {
+            source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            parameter_index: id as usize,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+
+    let slot = FrameStorageSlotId::Local(LocalStorageSlotId::Structural {
+        operation: OperationId::new(1).unwrap(),
+        place: PlaceId::new(1).unwrap(),
+    });
+
+    // Positive:
+    // 0, 1: reverse consecutive loads [base, #32] -> v1, [base, #16] -> v2 => ldp v2, v1, [base, #16]
+    // 2, 3: consecutive same-source stores [base, #0] <- v1, [base, #16] <- v1 => stp v1, v1, [base, #0]
+    // 4, 5: consecutive frame stores [slot, #0] <- v1, [slot, #16] <- v2 => frame stp v1, v2, [slot, #0]
+    // 6, 7: non-consecutive loads [base, #64] -> v3, [base, #96] -> v4 => NOT paired
+    // 8, 9: consecutive frame loads [slot, #0] -> v3, [slot, #16] -> v4 => frame ldp v3, v4, [slot, #0]
+    let mut func = SelectedFunction {
+        contracts: std::sync::Arc::new(SelectedFunctionContracts {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            boundary_settlements: Vec::new(),
+            memory_accesses: Vec::new(),
+            virtual_registers: vec![
+                mk_vreg(0, gpr_class, u64_ty),
+                mk_vreg(1, vec_class, vec_ty),
+                mk_vreg(2, vec_class, vec_ty),
+                mk_vreg(3, vec_class, vec_ty),
+                mk_vreg(4, vec_class, vec_ty),
+                mk_vreg(5, gpr_class, u64_ty),
+                mk_vreg(6, gpr_class, u64_ty),
+            ],
+            structural_block_parameters: Vec::new(),
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: SelectedBlocks::from(vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                mk_inst(
+                    0,
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: 32 },
+                    ld_key,
+                    ld_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                ),
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
+                    ld_key,
+                    ld_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(2)],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                    st_key,
+                    st_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                ),
+                mk_inst(
+                    3,
+                    SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
+                    st_key,
+                    st_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                ),
+                mk_inst(
+                    4,
+                    SelectedInstructionKind::PackedStore128Frame {
+                        slot,
+                        byte_offset: 0,
+                    },
+                    fst_key,
+                    fst_row,
+                    &[VirtualRegisterId(1), VirtualRegisterId(5)],
+                ),
+                mk_inst(
+                    5,
+                    SelectedInstructionKind::PackedStore128Frame {
+                        slot,
+                        byte_offset: 16,
+                    },
+                    fst_key,
+                    fst_row,
+                    &[VirtualRegisterId(2), VirtualRegisterId(6)],
+                ),
+                mk_inst(
+                    6,
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: 64 },
+                    ld_key,
+                    ld_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(3)],
+                ),
+                mk_inst(
+                    7,
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: 96 },
+                    ld_key,
+                    ld_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(4)],
+                ),
+                mk_inst(
+                    8,
+                    SelectedInstructionKind::PackedLoad128Frame {
+                        slot,
+                        byte_offset: 0,
+                    },
+                    fld_key,
+                    fld_row,
+                    &[VirtualRegisterId(3), VirtualRegisterId(5)],
+                ),
+                mk_inst(
+                    9,
+                    SelectedInstructionKind::PackedLoad128Frame {
+                        slot,
+                        byte_offset: 16,
+                    },
+                    fld_key,
+                    fld_row,
+                    &[VirtualRegisterId(4), VirtualRegisterId(6)],
+                ),
+            ],
+            terminator: SelectedTerminator::Return {
+                instruction: mk_inst(
+                    10,
+                    SelectedInstructionKind::ReturnUnit,
+                    keys.return_unit,
+                    ret_row,
+                    &[],
+                ),
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        }]),
+    };
+
+    super::pair_memory::pair_aarch64_loads_and_stores(&mut func, &env, &keys);
+    let mem_remap = super::cleanup::pair_aarch64_packed_128_frame_transfers(&mut func, &env, &keys);
+    let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            SelectedInstructionKind::PackedLoad128Pair { byte_offset: 16 },
+            SelectedInstructionKind::PackedStore128Pair { byte_offset: 0 },
+            SelectedInstructionKind::PackedStore128FramePair {
+                slot,
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 64 },
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 96 },
+            SelectedInstructionKind::PackedLoad128FramePair {
+                slot,
+                byte_offset: 0,
+            },
+        ]
+    );
+    // Reversed load offsets [base, #32]->v1 then [base, #16]->v2 must map v2 to low lane (op1) and v1 to high lane (op2).
+    assert_eq!(
+        func.blocks[0].instructions[0].operands[1].virtual_register,
+        VirtualRegisterId(2)
+    );
+    assert_eq!(
+        func.blocks[0].instructions[0].operands[2].virtual_register,
+        VirtualRegisterId(1)
+    );
+    // Same-source store pair keeps both vector operands as v1.
+    assert_eq!(
+        func.blocks[0].instructions[1].operands[1].virtual_register,
+        VirtualRegisterId(1)
+    );
+    assert_eq!(
+        func.blocks[0].instructions[1].operands[2].virtual_register,
+        VirtualRegisterId(1)
+    );
+    assert_eq!(mem_remap.len(), 2);
+}

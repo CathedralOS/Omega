@@ -207,6 +207,8 @@ pub fn validate_row(
         | SelectedInstructionKind::Store32Frame { .. }
         | SelectedInstructionKind::PackedLoad128Frame { .. }
         | SelectedInstructionKind::PackedStore128Frame { .. }
+        | SelectedInstructionKind::PackedLoad128FramePair { .. }
+        | SelectedInstructionKind::PackedStore128FramePair { .. }
         | SelectedInstructionKind::LoadFloat64Frame { .. }
         | SelectedInstructionKind::StoreFloat64Frame { .. }
         | SelectedInstructionKind::FrameAddress { .. }) => {
@@ -250,6 +252,8 @@ pub fn validate_row(
                         | SelectedInstructionKind::Store32Frame { .. }
                         | SelectedInstructionKind::PackedLoad128Frame { .. }
                         | SelectedInstructionKind::PackedStore128Frame { .. }
+                        | SelectedInstructionKind::PackedLoad128FramePair { .. }
+                        | SelectedInstructionKind::PackedStore128FramePair { .. }
                         | SelectedInstructionKind::LoadFloat64Frame { .. }
                         | SelectedInstructionKind::StoreFloat64Frame { .. }
                 ) {
@@ -497,11 +501,13 @@ pub fn admits_address_operation(
         | (Kind::Load64Frame { .. }, Operation::LoadFrame { byte_size: 8, .. })
         | (Kind::LoadFloat64Frame { .. }, Operation::LoadFrame { byte_size: 8, .. })
         | (Kind::PackedLoad128Frame { .. }, Operation::LoadFrame { byte_size: 16, .. })
+        | (Kind::PackedLoad128FramePair { .. }, Operation::LoadFrame { byte_size: 32, .. })
         | (Kind::Store8Frame { .. }, Operation::StoreFrame { byte_size: 1, .. })
         | (Kind::Store16Frame { .. }, Operation::StoreFrame { byte_size: 2, .. })
         | (Kind::Store32Frame { .. }, Operation::StoreFrame { byte_size: 4, .. })
         | (Kind::StoreFloat64Frame { .. }, Operation::StoreFrame { byte_size: 8, .. })
         | (Kind::PackedStore128Frame { .. }, Operation::StoreFrame { byte_size: 16, .. })
+        | (Kind::PackedStore128FramePair { .. }, Operation::StoreFrame { byte_size: 32, .. })
         | (Kind::FrameAddress { .. }, Operation::FrameAddress { .. }) => true,
         (
             Kind::LoadIndexed {

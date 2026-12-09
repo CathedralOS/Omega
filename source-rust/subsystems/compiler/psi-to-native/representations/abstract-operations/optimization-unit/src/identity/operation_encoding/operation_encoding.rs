@@ -496,6 +496,8 @@ field!(
         semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8 => bytes.u8(1),
         semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8 => bytes.u8(2),
         semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8 => bytes.u8(3),
+        semantic_vocabulary::PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4 => bytes.u8(4),
+        semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => bytes.u8(5),
     }
 );
 field!(

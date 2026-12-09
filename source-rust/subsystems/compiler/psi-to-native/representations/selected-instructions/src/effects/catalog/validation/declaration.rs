@@ -247,7 +247,9 @@ pub(super) fn validate_declaration_header(
         MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedFmaF64x2
         | MachineSemanticKind::PackedBitSelectF32x4
-        | MachineSemanticKind::PackedTableLookup2U8x16 => {
+        | MachineSemanticKind::PackedTableLookup2U8x16
+        | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
+        | MachineSemanticKind::PackedSdotAddI8x16ToI32x4 => {
             crate::MachineMemoryEffect::PackedTernary16BytesV1
         }
         MachineSemanticKind::PackedShiftRightArithmeticI16x8
@@ -355,6 +357,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::Store16Frame
         | MachineSemanticKind::Store32Frame
         | MachineSemanticKind::PackedStore128Frame
+        | MachineSemanticKind::PackedStore128FramePair
         | MachineSemanticKind::StoreFloat64Frame
         | MachineSemanticKind::SaveFloatingControl => {
             crate::MachineMemoryEffect::WriteFrameStorageV1
@@ -364,6 +367,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::Load32Frame
         | MachineSemanticKind::Load64Frame
         | MachineSemanticKind::PackedLoad128Frame
+        | MachineSemanticKind::PackedLoad128FramePair
         | MachineSemanticKind::LoadFloat64Frame
         | MachineSemanticKind::RestoreFloatingControl => ReadFrameStorageV1,
         MachineSemanticKind::Store
@@ -547,6 +551,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
         | MachineSemanticKind::PackedLoad128
         | MachineSemanticKind::PackedStore128
+        | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
+        | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
         | MachineSemanticKind::PackedLoad256
         | MachineSemanticKind::PackedStore256
         | MachineSemanticKind::PackedLoad64ZeroExtend
@@ -605,6 +611,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::Store32Frame
         | MachineSemanticKind::PackedLoad128Frame
         | MachineSemanticKind::PackedStore128Frame
+        | MachineSemanticKind::PackedLoad128FramePair
+        | MachineSemanticKind::PackedStore128FramePair
         | MachineSemanticKind::LoadFloat64Frame
         | MachineSemanticKind::StoreFloat64Frame
         | MachineSemanticKind::SaveFloatingControl

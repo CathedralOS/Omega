@@ -230,6 +230,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
         | SelectedInstructionKind::PackedLoad128 { .. }
         | SelectedInstructionKind::PackedStore128 { .. }
+        | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4
+        | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4
         | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
         | SelectedInstructionKind::PackedStore64 { .. }
         | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
@@ -411,6 +413,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
         | SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
         | SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+        | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
+        | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
         | SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
         | SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
         | SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
@@ -581,6 +585,13 @@ impl SelectedInstructionKind {
                     access: FrameSlotAccessKind::Load { byte_width: 16 },
                 }))
             }
+            Self::PackedLoad128FramePair { slot, byte_offset } => {
+                Some(InstructionSlotRef::Frame(FrameSlotAccess {
+                    slot,
+                    byte_offset,
+                    access: FrameSlotAccessKind::Load { byte_width: 32 },
+                }))
+            }
             Self::LoadFloat64Frame { slot, byte_offset } => {
                 Some(InstructionSlotRef::Frame(FrameSlotAccess {
                     slot,
@@ -621,6 +632,13 @@ impl SelectedInstructionKind {
                     slot,
                     byte_offset,
                     access: FrameSlotAccessKind::Store { byte_width: 16 },
+                }))
+            }
+            Self::PackedStore128FramePair { slot, byte_offset } => {
+                Some(InstructionSlotRef::Frame(FrameSlotAccess {
+                    slot,
+                    byte_offset,
+                    access: FrameSlotAccessKind::Store { byte_width: 32 },
                 }))
             }
             Self::StoreFloat64Frame { slot, byte_offset } => {
@@ -689,6 +707,11 @@ impl SelectedInstructionKind {
                 byte_offset,
                 FrameSlotAccessKind::Load { byte_width: 16 },
             ),
+            Self::PackedLoad128FramePair { slot, byte_offset } => visit_frame(
+                slot,
+                byte_offset,
+                FrameSlotAccessKind::Load { byte_width: 32 },
+            ),
             Self::LoadFloat64Frame { slot, byte_offset } => visit_frame(
                 slot,
                 byte_offset,
@@ -718,6 +741,11 @@ impl SelectedInstructionKind {
                 slot,
                 byte_offset,
                 FrameSlotAccessKind::Store { byte_width: 16 },
+            ),
+            Self::PackedStore128FramePair { slot, byte_offset } => visit_frame(
+                slot,
+                byte_offset,
+                FrameSlotAccessKind::Store { byte_width: 32 },
             ),
             Self::StoreFloat64Frame { slot, byte_offset } => visit_frame(
                 slot,
@@ -770,6 +798,11 @@ impl SelectedInstructionKind {
                 byte_offset,
                 FrameSlotAccessKind::Load { byte_width: 16 },
             )),
+            Self::PackedLoad128FramePair { slot, byte_offset } => Some((
+                slot,
+                byte_offset,
+                FrameSlotAccessKind::Load { byte_width: 32 },
+            )),
             Self::LoadFloat64Frame { slot, byte_offset } => Some((
                 slot,
                 byte_offset,
@@ -799,6 +832,11 @@ impl SelectedInstructionKind {
                 slot,
                 byte_offset,
                 FrameSlotAccessKind::Store { byte_width: 16 },
+            )),
+            Self::PackedStore128FramePair { slot, byte_offset } => Some((
+                slot,
+                byte_offset,
+                FrameSlotAccessKind::Store { byte_width: 32 },
             )),
             Self::StoreFloat64Frame { slot, byte_offset } => Some((
                 slot,

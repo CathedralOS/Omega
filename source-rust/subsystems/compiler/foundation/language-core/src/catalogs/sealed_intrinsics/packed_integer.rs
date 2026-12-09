@@ -197,10 +197,12 @@ pub enum PackedIntegerPrimitive {
     UnpackLowWordsInLanesI16x16,
     UnpackHighWordsInLanesI16x16,
     PackI32x8PairInLanesToI16x16Saturating,
+    UdotAddU8x16ToU32x4,
+    SdotAddI8x16ToI32x4,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 194] = [
+    pub const ALL: [Self; 196] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -395,6 +397,8 @@ impl PackedIntegerPrimitive {
         Self::UnpackLowWordsInLanesI16x16,
         Self::UnpackHighWordsInLanesI16x16,
         Self::PackI32x8PairInLanesToI16x16Saturating,
+        Self::UdotAddU8x16ToU32x4,
+        Self::SdotAddI8x16ToI32x4,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -598,6 +602,8 @@ impl PackedIntegerPrimitive {
             Self::UnpackLowWordsInLanesI16x16 => "vpunpcklwd_i16x16",
             Self::UnpackHighWordsInLanesI16x16 => "vpunpckhwd_i16x16",
             Self::PackI32x8PairInLanesToI16x16Saturating => "vpackssdw_in_lanes_i32x8",
+            Self::UdotAddU8x16ToU32x4 => "vudot_add",
+            Self::SdotAddI8x16ToI32x4 => "vsdot_add",
         }
     }
 
@@ -753,7 +759,9 @@ impl PackedIntegerPrimitive {
             | Self::BitSelectF32x4
             | Self::MulAddI16x8
             | Self::MulSubI16x8
-            | Self::WidenMulAddU8x8ToU16x8 => 3,
+            | Self::WidenMulAddU8x8ToU16x8
+            | Self::UdotAddU8x16ToU32x4
+            | Self::SdotAddI8x16ToI32x4 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating

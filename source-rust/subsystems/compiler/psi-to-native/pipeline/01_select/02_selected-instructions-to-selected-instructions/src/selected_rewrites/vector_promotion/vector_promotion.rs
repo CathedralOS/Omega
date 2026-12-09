@@ -2392,7 +2392,23 @@ fn promote_function(
         ) | strength_reduce::fuse_shifted_alu_and_adds(function, environment, keys, gpr64_class)
             | strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
     let cse_addr = address_cse::cse_same_block_address_offsets_and_immediates(function);
-    if folded_addr || folded_mem_alu || strength_reduced || cse_addr {
+    let mut post_fold = folded_addr | folded_mem_alu | strength_reduced | cse_addr;
+    if cse_addr || strength_reduced {
+        post_fold |= address_mode_fold::fold_load_store_addressing_modes(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            &collect_multi_def_vregs(function),
+        );
+    }
+    for (old_id, entry) in
+        cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, keys)
+    {
+        post_addr_mem_remap.entry(old_id).or_default().push(entry);
+        post_fold = true;
+    }
+    if post_fold {
         let post_fold_multi_def = collect_multi_def_vregs(function);
         cleanup::eliminate_redundant_sign_extends(
             function,
@@ -2556,6 +2572,12 @@ pub(crate) fn normalize_baseline_addressing(
             &post_addr_multi_def,
             &mut mem_remap,
         ) {
+            changed = true;
+        }
+        for (old_id, entry) in
+            cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, &keys)
+        {
+            mem_remap.entry(old_id).or_default().push(entry);
             changed = true;
         }
         if changed {

@@ -310,6 +310,18 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
             b: operand.clone(),
             c: operand.clone(),
         },
+        OperationKind::PackedIntegerTernary {
+            operation: semantic_vocabulary::PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4,
+            a: operand.clone(),
+            b: operand.clone(),
+            c: operand.clone(),
+        },
+        OperationKind::PackedIntegerTernary {
+            operation: semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4,
+            a: operand.clone(),
+            b: operand.clone(),
+            c: operand.clone(),
+        },
         OperationKind::PackedFloatTernary {
             operation: semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2,
             a: operand.clone(),

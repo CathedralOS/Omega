@@ -543,3 +543,26 @@ public machine rotate_elements_right_const<const Count: u64>(
     let rotated: |simd|::Lanes<u32, 4> = |u32x4|::rotate_elements_right_const::<Count>(@bits);
     from_u32x4(@rotated)
 }
+
+// Signed 4-way 8-bit dot-product accumulate into four i32 lanes:
+// lane i accumulates acc[i] +% sum_{k=0..4} ((a[4*i + k] as i32) * (b[4*i + k] as i32)).
+public machine dot_add_i8x16(
+    acc: @|simd|::Lanes<i32, 4>,
+    a: @[i8; 16],
+    b: @[i8; 16]
+) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vsdot_add values, a, b, acc.values }
+    |simd|::Lanes { values: values }
+}
+
+// Signed 4-way 8-bit dot-product accumulate on Lanes<i8, 16> inputs.
+public machine dot_add_i8x16_lanes(
+    acc: @|simd|::Lanes<i32, 4>,
+    a: @|simd|::Lanes<i8, 16>,
+    b: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vsdot_add values, a.values, b.values, acc.values }
+    |simd|::Lanes { values: values }
+}

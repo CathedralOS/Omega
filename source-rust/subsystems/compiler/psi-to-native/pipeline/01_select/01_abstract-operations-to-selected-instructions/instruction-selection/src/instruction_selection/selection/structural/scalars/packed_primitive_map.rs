@@ -233,6 +233,12 @@ pub(super) fn packed_instruction_primitive(
                 semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8 => {
                     P::WidenMulAddU8x8ToU16x8
                 }
+                semantic_vocabulary::PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4 => {
+                    P::UdotAddU8x16ToU32x4
+                }
+                semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => {
+                    P::SdotAddI8x16ToI32x4
+                }
             })
         }
         LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {

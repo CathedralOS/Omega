@@ -356,6 +356,90 @@ pub fn encode_aarch64_selected_frame_form(
                 ),
             });
         }
+        Kind::PackedLoad128FramePair { slot, byte_offset }
+        | Kind::PackedStore128FramePair { slot, byte_offset } => {
+            let is_load = matches!(kind, Kind::PackedLoad128FramePair { .. });
+            if matches!(slot, FrameStorageSlotId::ActivationBase)
+                || (!is_load && matches!(slot, FrameStorageSlotId::Incoming { .. }))
+            {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let (family, pair_op) = if is_load {
+                (Fam::PackedLoad128FramePair, 0xad40_0000_u32)
+            } else {
+                (Fam::PackedStore128FramePair, 0xad00_0000_u32)
+            };
+            if alternative != (MachineAlternativeKey { family, variant: 0 }) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let &[vec0_id, vec1_id, scratch_id] = operands else {
+                return Err(Error::EncodedFormMismatch);
+            };
+            let vec0 = resolve_vec_reg(physical, vec0_id)?;
+            let vec1 = resolve_vec_reg(physical, vec1_id)?;
+            if is_load && vec0 == vec1 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let [scratch]: [u8; 1] = resolve_registers(physical, &[scratch_id])?
+                .try_into()
+                .map_err(|_| Error::EncodedFormMismatch)?;
+            let pair_word = |rn: u8, off: u32| -> u32 {
+                let imm7 = (off / 16) & 0x7f;
+                pair_op
+                    | (imm7 << 15)
+                    | (u32::from(vec1) << 10)
+                    | (u32::from(rn) << 5)
+                    | u32::from(vec0)
+            };
+            let words = if alignment_bytes != 1 {
+                let mut w = aligned_frame_address_words(
+                    scratch,
+                    displacement,
+                    alignment_bytes,
+                    byte_offset,
+                )
+                .ok_or(Error::EncodedFormMismatch)?;
+                w.push(pair_word(scratch, 0));
+                w
+            } else if displacement.is_multiple_of(16) && displacement <= 1008 {
+                vec![pair_word(31, displacement)]
+            } else {
+                let mut w = address_words(scratch, 31, u64::from(displacement));
+                w.push(pair_word(scratch, 0));
+                w
+            };
+            let sp = physical.model().view_named("sp").expect("canonical sp");
+            let (reads, writes, mem) = if is_load {
+                (
+                    vec![],
+                    vec![0, 1, 2],
+                    MemEff::ReadFrameStorageV1 {
+                        stack_pointer: sp.id,
+                        byte_count: 32,
+                    },
+                )
+            } else {
+                (
+                    vec![0, 1],
+                    vec![2],
+                    MemEff::WriteFrameStorageV1 {
+                        stack_pointer: sp.id,
+                        byte_count: 32,
+                    },
+                )
+            };
+            return Ok(Encoded {
+                bytes: enc::to_bytes(&words),
+                footprint: mem_footprint(
+                    operands,
+                    reads,
+                    writes,
+                    sp.units.clone(),
+                    mem,
+                    Trap::MayArchitecturalFaultV1,
+                ),
+            });
+        }
         _ => {}
     }
     let store = matches!(kind, Kind::Store64 { .. });
@@ -523,7 +607,9 @@ pub fn encode_aarch64_selected_memory_form(
         | Kind::Store16Frame { .. }
         | Kind::Store32Frame { .. }
         | Kind::PackedLoad128Frame { .. }
-        | Kind::PackedStore128Frame { .. } => {
+        | Kind::PackedStore128Frame { .. }
+        | Kind::PackedLoad128FramePair { .. }
+        | Kind::PackedStore128FramePair { .. } => {
             encode_aarch64_selected_frame_form(physical, kind, alternative, operands, disp, 1)
         }
         Kind::Load8Indexed | Kind::Load16Indexed | Kind::Load32Indexed | Kind::Load64Indexed => {

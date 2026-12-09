@@ -2435,4 +2435,127 @@ mod tests {
             Some(v2)
         );
     }
+
+    #[test]
+    fn aarch64_udot_and_sdot_add_coalesce_accumulator_and_avoid_source_aliasing() {
+        let env = baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
+        let vec_class = env.physical().model().view_named("q0").unwrap().class;
+        let views = &env.physical().model().class(vec_class).unwrap().views;
+        let (v0, v1, v2) = (views[0], views[1], views[2]);
+        let all_mask = (1u128 << v0.0) | (1u128 << v1.0) | (1u128 << v2.0);
+        let leg: Vec<_> = (0..8)
+            .map(|id| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(id),
+                class: vec_class,
+                spans: Vec::new(),
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect();
+        let masks = [all_mask; 8];
+        let domains = setup_domains(&leg, &masks);
+        let domain_of: Vec<u32> = (0..8).collect();
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: Vec::new(),
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: vec![VirtualInterference {
+                lower: VirtualRegisterId(6),
+                higher: VirtualRegisterId(7),
+            }]
+            .into(),
+        };
+        let selected = synthetic_selected_function(vec![
+            synthetic_inst(
+                0,
+                selected_instructions::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg,
+                vec_class,
+                &[0, 1, 2],
+                3,
+            ),
+            synthetic_inst(
+                1,
+                selected_instructions::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg,
+                vec_class,
+                &[4, 5, 6],
+                7,
+            ),
+        ]);
+        let affinities =
+            PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let consecutive =
+            PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
+        let conflicts = PreparedConflicts::new(
+            0,
+            &domains,
+            &domain_of,
+            &ranges,
+            env.physical(),
+            &affinities,
+        )
+        .unwrap();
+        let two_address = PreparedTwoAddressPreferences::new(
+            env.physical().model().architecture,
+            domains.len(),
+            &domain_of,
+            Some(&selected),
+            &conflicts,
+        );
+        let viable: Vec<Vec<RegisterViewId>> = domains
+            .iter()
+            .map(AllocationDomain::materialize_candidates)
+            .collect();
+        let assigned_partner_mask = [0u128; 8];
+        let homes = [
+            Some(v0),
+            Some(v1),
+            Some(v2),
+            None,
+            Some(v0),
+            Some(v1),
+            None,
+            None,
+        ];
+        let active = [false, false, false, false, false, false, true, false];
+
+        // udot_add: `dst` (3) coalesces with `acc` (`v2`).
+        assert_eq!(
+            preferred_view_mask(
+                3,
+                &domains,
+                &masks,
+                &active,
+                &homes,
+                &assigned_partner_mask,
+                &affinities,
+                &two_address,
+                &consecutive,
+                &conflicts,
+                env.physical(),
+            ),
+            Some(v2)
+        );
+        // sdot_add: `acc` (6) interferes with `dst` (7); `dst` avoids `a`/`b` (`v0`/`v1`) and picks `v2`.
+        assert_eq!(
+            preferred_view(
+                7,
+                &domains,
+                &viable,
+                &active,
+                &homes,
+                &affinities,
+                &two_address,
+                &consecutive,
+                &conflicts,
+                env.physical(),
+            ),
+            Some(v2)
+        );
+    }
 }

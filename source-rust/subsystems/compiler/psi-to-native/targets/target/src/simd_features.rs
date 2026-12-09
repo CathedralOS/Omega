@@ -210,6 +210,8 @@ pub const fn packed_primitive_features(
         | P::MulSubI16x8
         | P::WidenMulU8x8ToU16x8
         | P::WidenMulAddU8x8ToU16x8
+        | P::UdotAddU8x16ToU32x4
+        | P::SdotAddI8x16ToI32x4
         | P::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating => {
             SimdTargetFeatureRequirement {
                 x86_64: sse2,

@@ -504,6 +504,14 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedLoad128 => return self.rows.packed_load_128,
             MachineSemanticKind::PackedStore128 => return self.rows.packed_store_128,
+            MachineSemanticKind::PackedUdotAddU8x16ToU32x4
+            | MachineSemanticKind::PackedSdotAddI8x16ToI32x4 => {
+                return self.rows.packed_dot_add_u8x16_to_u32x4;
+            }
+            MachineSemanticKind::PackedUdotAddU8x16ToU32x4Reg
+            | MachineSemanticKind::PackedSdotAddI8x16ToI32x4Reg => {
+                return self.rows.packed_dot_add_u8x16_to_u32x4_reg;
+            }
             MachineSemanticKind::PackedLoad64ZeroExtend => {
                 return self.rows.packed_load_64_zero_extend;
             }
@@ -659,6 +667,12 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::Store32Frame => return self.rows.store32_frame,
             MachineSemanticKind::PackedLoad128Frame => return self.rows.packed_load_128_frame,
             MachineSemanticKind::PackedStore128Frame => return self.rows.packed_store_128_frame,
+            MachineSemanticKind::PackedLoad128FramePair => {
+                return self.rows.packed_load_128_frame_pair;
+            }
+            MachineSemanticKind::PackedStore128FramePair => {
+                return self.rows.packed_store_128_frame_pair;
+            }
             MachineSemanticKind::LoadFloat64Frame => return self.rows.load_float64_frame,
             MachineSemanticKind::StoreFloat64Frame => return self.rows.store_float64_frame,
             MachineSemanticKind::MultiplyAddI64 => return self.rows.multiply_add_i64,

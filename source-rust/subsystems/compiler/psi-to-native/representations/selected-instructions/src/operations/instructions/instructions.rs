@@ -508,6 +508,8 @@ pub enum SelectedInstructionKind {
     PackedStore128 {
         byte_offset: u32,
     },
+    PackedUdotAddU8x16ToU32x4,
+    PackedSdotAddI8x16ToI32x4,
     PackedLoad64ZeroExtend {
         byte_offset: u32,
     },
@@ -754,6 +756,8 @@ pub enum SelectedInstructionKind {
     PackedWidenAddHighU8x16ToI16x8Reg,
     PackedWidenMulU8x8ToU16x8Reg,
     PackedWidenMulAddU8x8ToU16x8Reg,
+    PackedUdotAddU8x16ToU32x4Reg,
+    PackedSdotAddI8x16ToI32x4Reg,
     PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg {
         count: u8,
     },
@@ -897,6 +901,14 @@ pub enum SelectedInstructionKind {
         byte_offset: u32,
     },
     PackedStore128Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    PackedLoad128FramePair {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    PackedStore128FramePair {
         slot: crate::FrameStorageSlotId,
         byte_offset: u32,
     },
@@ -1339,6 +1351,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
             | $crate::SelectedInstructionKind::PackedLoad128 { .. }
             | $crate::SelectedInstructionKind::PackedStore128 { .. }
+            | $crate::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4
+            | $crate::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4
             | $crate::SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
             | $crate::SelectedInstructionKind::PackedStore64 { .. }
             | $crate::SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
@@ -1532,6 +1546,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
             | $crate::SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
             | $crate::SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+            | $crate::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
+            | $crate::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | $crate::SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
@@ -1574,6 +1590,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::Store32Frame { .. }
             | $crate::SelectedInstructionKind::PackedLoad128Frame { .. }
             | $crate::SelectedInstructionKind::PackedStore128Frame { .. }
+            | $crate::SelectedInstructionKind::PackedLoad128FramePair { .. }
+            | $crate::SelectedInstructionKind::PackedStore128FramePair { .. }
             | $crate::SelectedInstructionKind::LoadFloat64Frame { .. }
             | $crate::SelectedInstructionKind::StoreFloat64Frame { .. }
             | $crate::SelectedInstructionKind::HostedExitProcessI32

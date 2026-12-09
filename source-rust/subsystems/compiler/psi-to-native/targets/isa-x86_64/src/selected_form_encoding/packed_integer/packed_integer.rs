@@ -1234,6 +1234,217 @@ fn spec(
             spec.clobbers = CLOBBERS;
             Ok(spec)
         }
+        Kind::PackedUdotAddU8x16ToU32x4
+        | Kind::PackedSdotAddI8x16ToI32x4
+        | Kind::PackedUdotAddU8x16ToU32x4Reg
+        | Kind::PackedSdotAddI8x16ToI32x4Reg => {
+            const CLOBBERS: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+            let signed = matches!(
+                kind,
+                Kind::PackedSdotAddI8x16ToI32x4 | Kind::PackedSdotAddI8x16ToI32x4Reg
+            );
+            // Pure baseline SSE2 (+ VEX) 4-lane byte dot-product accumulate:
+            // Requires 3 scratch XMM registers `[t0, t1, t2]` disjoint from `{a, b, acc}`.
+            let emit_dot_add =
+                |ops: &mut Vec<Insn>, a: u8, b: u8, acc: u8, d: u8, [t0, t1, t2]: [u8; 3]| {
+                    ops.push(Insn::Vpxor {
+                        destination_xmm: t0,
+                        left_xmm: t0,
+                        right_xmm: t0,
+                    });
+                    if signed {
+                        // Sign-extend low 8 i8 -> i16 via unpack with zero in low byte + arithmetic >> 8.
+                        ops.extend([
+                            Insn::Vpunpcklbw {
+                                destination_xmm: t1,
+                                left_xmm: t0,
+                                right_xmm: a,
+                            },
+                            Insn::VpsrawImm {
+                                destination_xmm: t1,
+                                source_xmm: t1,
+                                count: 8,
+                            },
+                            Insn::Vpunpcklbw {
+                                destination_xmm: t2,
+                                left_xmm: t0,
+                                right_xmm: b,
+                            },
+                            Insn::VpsrawImm {
+                                destination_xmm: t2,
+                                source_xmm: t2,
+                                count: 8,
+                            },
+                            Insn::Vpmaddwd {
+                                destination_xmm: t1,
+                                left_xmm: t1,
+                                right_xmm: t2,
+                            },
+                            Insn::Vpunpckhbw {
+                                destination_xmm: t2,
+                                left_xmm: t0,
+                                right_xmm: a,
+                            },
+                            Insn::VpsrawImm {
+                                destination_xmm: t2,
+                                source_xmm: t2,
+                                count: 8,
+                            },
+                            Insn::Vpunpckhbw {
+                                destination_xmm: t0,
+                                left_xmm: t0,
+                                right_xmm: b,
+                            },
+                            Insn::VpsrawImm {
+                                destination_xmm: t0,
+                                source_xmm: t0,
+                                count: 8,
+                            },
+                            Insn::Vpmaddwd {
+                                destination_xmm: t2,
+                                left_xmm: t2,
+                                right_xmm: t0,
+                            },
+                        ]);
+                    } else {
+                        // Zero-extend low/high 8 u8 -> u16 via unpack with zero in high byte.
+                        ops.extend([
+                            Insn::Vpunpcklbw {
+                                destination_xmm: t1,
+                                left_xmm: a,
+                                right_xmm: t0,
+                            },
+                            Insn::Vpunpcklbw {
+                                destination_xmm: t2,
+                                left_xmm: b,
+                                right_xmm: t0,
+                            },
+                            Insn::Vpmaddwd {
+                                destination_xmm: t1,
+                                left_xmm: t1,
+                                right_xmm: t2,
+                            },
+                            Insn::Vpunpckhbw {
+                                destination_xmm: t2,
+                                left_xmm: a,
+                                right_xmm: t0,
+                            },
+                            Insn::Vpunpckhbw {
+                                destination_xmm: t0,
+                                left_xmm: b,
+                                right_xmm: t0,
+                            },
+                            Insn::Vpmaddwd {
+                                destination_xmm: t2,
+                                left_xmm: t2,
+                                right_xmm: t0,
+                            },
+                        ]);
+                    }
+                    // Horizontally add adjacent 32-bit pairs in (t1=lo, t2=hi) -> 4x32-bit dot, then + acc:
+                    // t0 = [lo0, hi0, lo1, hi1], t2 = [lo2, hi2, lo3, hi3]
+                    // t1 = [lo0, lo2, hi0, hi2], t2 = [lo1, lo3, hi1, hi3]
+                    ops.extend([
+                        Insn::Vpunpckldq {
+                            destination_xmm: t0,
+                            left_xmm: t1,
+                            right_xmm: t2,
+                        },
+                        Insn::Vpunpckhdq {
+                            destination_xmm: t2,
+                            left_xmm: t1,
+                            right_xmm: t2,
+                        },
+                        Insn::Vpunpckldq {
+                            destination_xmm: t1,
+                            left_xmm: t0,
+                            right_xmm: t2,
+                        },
+                        Insn::Vpunpckhdq {
+                            destination_xmm: t2,
+                            left_xmm: t0,
+                            right_xmm: t2,
+                        },
+                        Insn::Vpaddd {
+                            destination_xmm: t1,
+                            left_xmm: t1,
+                            right_xmm: t2,
+                        },
+                        Insn::Vpaddd {
+                            destination_xmm: d,
+                            left_xmm: acc,
+                            right_xmm: t1,
+                        },
+                    ]);
+                };
+            if matches!(
+                kind,
+                Kind::PackedUdotAddU8x16ToU32x4 | Kind::PackedSdotAddI8x16ToI32x4
+            ) {
+                let family = if signed {
+                    Family::PackedSdotAddI8x16ToI32x4
+                } else {
+                    Family::PackedUdotAddU8x16ToU32x4
+                };
+                let [a, b, acc, dst] = loop_regs::<4>(physical, alternative, family, operands, 4)?;
+                let mut ops = Vec::with_capacity(21);
+                ops.extend([
+                    Insn::VmovdquLoad {
+                        destination_xmm: 3,
+                        base: a,
+                        disp: 0,
+                    },
+                    Insn::VmovdquLoad {
+                        destination_xmm: 4,
+                        base: b,
+                        disp: 0,
+                    },
+                    Insn::VmovdquLoad {
+                        destination_xmm: 5,
+                        base: acc,
+                        disp: 0,
+                    },
+                ]);
+                emit_dot_add(&mut ops, 3, 4, 5, 0, [0, 1, 2]);
+                ops.push(Insn::VmovdquStore {
+                    source_xmm: 0,
+                    base: dst,
+                    disp: 0,
+                });
+                const TERNARY_MEM: MemEff = MemEff::PackedTernary16BytesV1 {
+                    a_pointer_operand: 0,
+                    b_pointer_operand: 1,
+                    c_pointer_operand: 2,
+                    destination_pointer_operand: 3,
+                };
+                return Ok(mem_spec(ops, operands, CLOBBERS, TERNARY_MEM));
+            }
+            let family = if signed {
+                Family::PackedSdotAddI8x16ToI32x4Reg
+            } else {
+                Family::PackedUdotAddU8x16ToU32x4Reg
+            };
+            check_alt(physical, alternative, family)?;
+            let &[a_id, b_id, acc_id, d_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (a, b, acc, d) = (
+                resolve_xmm(physical, a_id)?,
+                resolve_xmm(physical, b_id)?,
+                resolve_xmm(physical, acc_id)?,
+                resolve_xmm(physical, d_id)?,
+            );
+            let mut free = (0_u8..6).filter(|&x| x != a && x != b && x != acc);
+            let scratch = [(); 3].map(|_| {
+                free.next()
+                    .expect("six candidates minus at most three inputs")
+            });
+            let mut ops = Vec::with_capacity(17);
+            emit_dot_add(&mut ops, a, b, acc, d, scratch);
+            let mut spec = pure_spec(ops, operands, 3);
+            spec.clobbers = CLOBBERS;
+            Ok(spec)
+        }
         Kind::PackedTblU8x16 => {
             let [table, indices, dst] =
                 loop_regs::<3>(physical, alternative, Family::PackedTblU8x16, operands, 3)?;

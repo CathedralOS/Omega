@@ -905,6 +905,90 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
+        Kind::PackedUdotAddU8x16ToU32x4Reg | Kind::PackedSdotAddI8x16ToI32x4Reg => {
+            let signed = kind == Kind::PackedSdotAddI8x16ToI32x4Reg;
+            let fam = if signed {
+                Fam::PackedSdotAddI8x16ToI32x4Reg
+            } else {
+                Fam::PackedUdotAddU8x16ToU32x4Reg
+            };
+            if physical.identity() != crate::canonical_aarch64_physical_register_model_identity()
+                || alternative.family != fam
+                || alternative.variant > 1
+            {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let &[a_id, b_id, c_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let a = resolve_vec(physical, a_id)?;
+            let b = resolve_vec(physical, b_id)?;
+            let c = resolve_vec(physical, c_id)?;
+            let d = resolve_vec(physical, dst_id)?;
+            if alternative.variant == 0 {
+                // DotProd hardware path (`macos_arm64`): udot.4s / sdot.4s
+                let acc_op = if signed {
+                    0x4e80_9400_u32
+                } else {
+                    0x6e80_9400_u32
+                };
+                let words: Vec<u32> = if d == c {
+                    vec![neon_rrr(acc_op, d, a, b)]
+                } else if d != a && d != b {
+                    vec![
+                        neon_rrr(0x4ea0_1c00, d, c, c), // mov.16b vd, vc
+                        neon_rrr(acc_op, d, a, b),
+                    ]
+                } else {
+                    vec![
+                        neon_rrr(0x4ea0_1c00, 31, c, c), // mov.16b v31, vc
+                        neon_rrr(acc_op, 31, a, b),
+                        neon_rrr(0x4ea0_1c00, d, 31, 31), // mov.16b vd, v31
+                    ]
+                };
+                Ok(make_encoded(
+                    &words,
+                    operands,
+                    vec![0, 1, 2],
+                    vec![3],
+                    &["q31"],
+                    MemEff::NoneV1,
+                    Trap::NeverV1,
+                ))
+            } else {
+                // Baseline ARMv8.0-A NEON fallback (`linux_arm64`/`windows_arm64`):
+                // Pick two scratch registers from q27..=q31 disjoint from {a, b, c}.
+                let mut free = (27_u8..=31).filter(|&q| q != a && q != b && q != c);
+                let t0 = free
+                    .next()
+                    .expect("five scratch candidates minus at most three inputs");
+                let t1 = free
+                    .next()
+                    .expect("five scratch candidates minus at most three inputs");
+                let (mull_lo, mull_hi, addlp) = if signed {
+                    (0x0e20_c000_u32, 0x4e20_c000_u32, 0x4e60_2800_u32)
+                } else {
+                    (0x2e20_c000_u32, 0x6e20_c000_u32, 0x6e60_2800_u32)
+                };
+                let words = [
+                    neon_rrr(mull_lo, t0, a, b),       // {u,s}mull.8h  vt0, va, vb
+                    neon_rrr(mull_hi, t1, a, b),       // {u,s}mull2.8h vt1, va, vb
+                    neon_rr(addlp, t0, t0),            // {u,s}addlp.4s vt0, vt0
+                    neon_rr(addlp, t1, t1),            // {u,s}addlp.4s vt1, vt1
+                    neon_rrr(0x4ea0_bc00, t0, t0, t1), // addp.4s      vt0, vt0, vt1
+                    neon_rrr(0x4ea0_8400, d, c, t0),   // add.4s        vd, vc, vt0
+                ];
+                Ok(make_encoded(
+                    &words,
+                    operands,
+                    vec![0, 1, 2],
+                    vec![3],
+                    &["q27", "q28", "q29", "q30", "q31"],
+                    MemEff::NoneV1,
+                    Trap::NeverV1,
+                ))
+            }
+        }
         Kind::PackedBitSelectF32x4Reg => {
             check_alt(physical, alternative, Fam::PackedBitSelectF32x4Reg)?;
             let &[m_id, t_id, f_id, dst_id] = operands else {

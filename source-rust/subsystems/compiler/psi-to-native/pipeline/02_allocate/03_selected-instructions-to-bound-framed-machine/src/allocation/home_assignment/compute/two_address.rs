@@ -128,6 +128,8 @@ impl PreparedTwoAddressPreferences {
                         SelectedInstructionKind::PackedMulAddI16x8Reg
                         | SelectedInstructionKind::PackedMulSubI16x8Reg
                         | SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+                        | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
+                        | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
                         | SelectedInstructionKind::PackedMulAddI32x4Reg
                         | SelectedInstructionKind::PackedFmaF32x4Reg
                         | SelectedInstructionKind::PackedFmaF64x2Reg => {

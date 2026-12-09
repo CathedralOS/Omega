@@ -683,6 +683,7 @@ pub fn aarch64_register_constraint_catalog(
         AARCH64_PACKED_BIT_SELECT_F32X4,
         AARCH64_PACKED_FMA_F64X2,
         AARCH64_PACKED_TABLE_LOOKUP_2_U8X16,
+        crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4,
     ] {
         constraints.push(RegisterInstructionConstraint {
             id: RegisterConstraintId(0),
@@ -1778,6 +1779,45 @@ pub fn aarch64_register_constraint_catalog(
     });
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),
+        key: crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_NEON,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, GPR64),
+            allocatable(1, RegisterOperandAccess::Use, GPR64),
+            allocatable(2, RegisterOperandAccess::Use, GPR64),
+            allocatable(3, RegisterOperandAccess::Use, GPR64),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: units(&["q0", "q1", "q2", "q3", "q4"]),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(2, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(3, RegisterOperandAccess::Def, VECTOR128),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: units(&["q31"]),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG_NEON,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(2, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(3, RegisterOperandAccess::Def, VECTOR128),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: units(&["q27", "q28", "q29", "q30", "q31"]),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
         key: AARCH64_PACKED_DEINTERLEAVE4_U8X16_MEM_TO_REGS,
         operands: vec![
             allocatable(0, RegisterOperandAccess::Use, GPR64),
@@ -2044,6 +2084,24 @@ pub fn aarch64_register_constraint_catalog(
         vec![
             allocatable(0, RegisterOperandAccess::Use, VECTOR128),
             allocatable(1, RegisterOperandAccess::Def, GPR64),
+        ],
+    ));
+    constraints.push(sp_use_row(
+        RegisterConstraintId(0),
+        crate::AARCH64_PACKED_LOAD_128_FRAME_PAIR,
+        vec![
+            allocatable(0, RegisterOperandAccess::Def, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Def, VECTOR128),
+            allocatable(2, RegisterOperandAccess::Def, GPR64),
+        ],
+    ));
+    constraints.push(sp_use_row(
+        RegisterConstraintId(0),
+        crate::AARCH64_PACKED_STORE_128_FRAME_PAIR,
+        vec![
+            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(2, RegisterOperandAccess::Def, GPR64),
         ],
     ));
     constraints.push(sp_use_row(

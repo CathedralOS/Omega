@@ -507,6 +507,11 @@ fn build_instruction(
             byte_offset,
             byte_size: 16,
         }),
+        Kind::PackedLoad128FramePair { slot, byte_offset } => Some(Address::LoadFrame {
+            slot,
+            byte_offset,
+            byte_size: 32,
+        }),
         Kind::Store8Frame { slot, byte_offset } => Some(Address::StoreFrame {
             slot,
             byte_offset,
@@ -531,6 +536,11 @@ fn build_instruction(
             slot,
             byte_offset,
             byte_size: 16,
+        }),
+        Kind::PackedStore128FramePair { slot, byte_offset } => Some(Address::StoreFrame {
+            slot,
+            byte_offset,
+            byte_size: 32,
         }),
         Kind::FrameAddress { slot, byte_offset } => {
             Some(Address::FrameAddress { slot, byte_offset })

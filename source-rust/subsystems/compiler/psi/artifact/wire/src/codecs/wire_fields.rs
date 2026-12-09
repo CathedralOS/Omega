@@ -886,6 +886,8 @@ impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedInteger
             MulAddI16x8 => writer.u8(1),
             MulSubI16x8 => writer.u8(2),
             WidenMulAddU8x8ToU16x8 => writer.u8(3),
+            UdotAddU8x16ToU32x4 => writer.u8(4),
+            SdotAddI8x16ToI32x4 => writer.u8(5),
         }
         Ok(())
     }
@@ -898,6 +900,8 @@ impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedInteger
             1 => MulAddI16x8,
             2 => MulSubI16x8,
             3 => WidenMulAddU8x8ToU16x8,
+            4 => UdotAddU8x16ToU32x4,
+            5 => SdotAddI8x16ToI32x4,
             tag => {
                 return Err(CodecError::InvalidTag("PackedIntegerTernaryOperation", tag));
             }
