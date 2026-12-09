@@ -308,6 +308,17 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedUdotAddU8x16ToU32x4Reg
             | Kind::PackedSdotAddI8x16ToI32x4Reg
             | Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
+            | Kind::PackedCmpGeU16x8Reg
+            | Kind::PackedCmpGtU16x8Reg
+            | Kind::PackedSubHalvingU16x8Reg
+            | Kind::PackedShiftLanesI16x8Reg
+            | Kind::PackedShiftLanesU16x8Reg
+            | Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+            | Kind::PackedAbsF32x4Reg
+            | Kind::PackedAbsF64x2Reg
+            | Kind::PackedNegF64x2Reg
+            | Kind::PackedReduceIntReg { .. }
+            | Kind::PackedReduceFloatReg { .. }
             | Kind::PackedShuffleGeneralI16x8Reg { .. }
             | Kind::PackedDeinterleave3U8x16MemToRegs
             | Kind::PackedInterleave3U8x16RegsToMem
@@ -1772,6 +1783,12 @@ fn append_shuffle_u32x4(words: &mut Vec<u32>, d: u8, s: u8, control: u8) {
     if lanes[0] == lanes[1] && lanes[1] == lanes[2] && lanes[2] == lanes[3] {
         // dup vd.4s, vs.s[lane]
         words.push(0x4e04_0400 | (u32::from(lanes[0]) << 19) | (s32 << 5) | d32);
+    } else if control == 0x44 {
+        // dup vd.2d, vs.d[0]
+        words.push(0x4e08_0400 | (s32 << 5) | d32);
+    } else if control == 0xee {
+        // dup vd.2d, vs.d[1]
+        words.push(0x4e18_0400 | (s32 << 5) | d32);
     } else if control == 0xe4 {
         // mov vd.16b, vs.16b
         words.push(neon_rrr(0x4ea0_1c00, d, s, s));

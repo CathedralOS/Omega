@@ -7669,3 +7669,472 @@ public machine main() crashes? Trap {
         );
     }
 }
+
+#[test]
+fn wave_z2_simd_seal_and_av1_u16x8_primitives_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/mask.omg as mask;
+use {system}/simd/u8x8.omg as u8x8;
+use {system}/simd/u8x16.omg as u8x16;
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/u16x8.omg as u16x8;
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/u32x4.omg as u32x4;
+use {system}/simd/f32x4.omg as f32x4;
+use {system}/simd/f64x2.omg as f64x2;
+
+// 1. u8x16::from_slice / store_slice -> ldr q / str q (zero scalar ldrb/strb)
+machine copy_u8x16_xor(
+    src: @[u8],
+    dst: @mutable [u8],
+    off: u64,
+    key: @|simd|::Lanes<u8, 16>
+)
+requires src.length >= 32u64 && dst.length >= 32u64 && off <= 16u64 {
+    let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, off);
+    let x: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@v, key);
+    |u8x16|::store_slice(dst, off, @x);
+}
+
+// 2. Dynamic splats: f32x4 (dup.4s), f64x2 (dup.2d), u8x8 (dup.8b) — zero STLF stack stores
+machine dynamic_splat_f32_f64_u8(
+    sf32: f32,
+    sf64: f64,
+    su8: u8,
+    a32: @|simd|::Lanes<f32, 4>,
+    a64: @|simd|::Lanes<f64, 2>,
+    a8: @|simd|::Lanes<u8, 8>,
+    out32: @mutable [f32; 4],
+    out64: @mutable [f64; 2],
+    out8: @mutable [u8; 8]
+) {
+    let vf32: |simd|::Lanes<f32, 4> = |f32x4|::splat(sf32);
+    let r32: |simd|::Lanes<f32, 4> = |f32x4|::add(a32, @vf32);
+    |f32x4|::store(out32, @r32);
+
+    let vf64: |simd|::Lanes<f64, 2> = |f64x2|::splat(sf64);
+    let r64: |simd|::Lanes<f64, 2> = |f64x2|::mul(a64, @vf64);
+    |f64x2|::store(out64, @r64);
+
+    let vu8: |simd|::Lanes<u8, 8> = |u8x8|::splat(su8);
+    let r8: |simd|::Lanes<u8, 8> = |u8x8|::avg(a8, @vu8);
+    |u8x8|::store(out8, @r8);
+}
+
+// 3. Hardware reductions + FP abs/neg + mask bsl/any/all
+machine reduce_and_mask_kernel(
+    b16: @|simd|::Lanes<u8, 16>,
+    w16: @|simd|::Lanes<i16, 8>,
+    d32: @|simd|::Lanes<i32, 4>,
+    f32v: @|simd|::Lanes<f32, 4>,
+    f64v: @|simd|::Lanes<f64, 2>,
+    out_i16: @mutable [i16; 8],
+    out_i32: @mutable [i32; 4]
+) -> i64 {
+    let r_u8_sum: u8 = |u8x16|::reduce_sum(b16);
+    let r_u8_min: u8 = |u8x16|::reduce_min(b16);
+    let r_u8_max: u8 = |u8x16|::reduce_max(b16);
+    let r_i16_sum: i16 = |i16x8|::reduce_sum(w16);
+    let r_i16_min: i16 = |i16x8|::reduce_min(w16);
+    let r_i16_max: i16 = |i16x8|::reduce_max(w16);
+    let r_i32_sum: i32 = |i32x4|::reduce_sum(d32);
+    let r_i32_min: i32 = |i32x4|::reduce_min(d32);
+    let r_i32_max: i32 = |i32x4|::reduce_max(d32);
+
+    let af32: |simd|::Lanes<f32, 4> = |f32x4|::abs(f32v);
+    let rf32: f32 = |f32x4|::reduce_sum(@af32) + |f32x4|::reduce_min(f32v) + |f32x4|::reduce_max(f32v);
+    let af64: |simd|::Lanes<f64, 2> = |f64x2|::abs(f64v);
+    let nf64: |simd|::Lanes<f64, 2> = |f64x2|::neg(@af64);
+    let rf64: f64 = |f64x2|::reduce_sum(@nf64) + |f64x2|::reduce_min(f64v) + |f64x2|::reduce_max(f64v);
+
+    let zero16: |simd|::Lanes<i16, 8> = |i16x8|::splat(0i16);
+    let m16: |mask|::Mask<u16, 8> = |i16x8|::cmp_gt(w16, @zero16);
+    let neg16: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_neg(w16);
+    let sel16: |simd|::Lanes<i16, 8> = |mask|::select_i16x8(@m16, w16, @neg16);
+    |i16x8|::store(out_i16, @sel16);
+
+    let zero32: |simd|::Lanes<i32, 4> = |i32x4|::splat(0i32);
+    let m32: |mask|::Mask<u32, 4> = |i32x4|::cmp_gt(d32, @zero32);
+    let neg32: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_neg(d32);
+    let sel32: |simd|::Lanes<i32, 4> = |mask|::select_i32x4(@m32, d32, @neg32);
+    |i32x4|::store(out_i32, @sel32);
+
+    let any16: i64 = match |mask|::any_u16x8(@m16) { true -> 1i64, false -> 0i64 };
+    let all16: i64 = match |mask|::all_u16x8(@m16) { true -> 1i64, false -> 0i64 };
+    let f_ok: i64 = match rf32 == 14.0f32 && rf64 == -6.0f64 { true -> 100i64, false -> 0i64 };
+
+    (r_u8_sum as i64) + (r_u8_min as i64) + (r_u8_max as i64)
+        + (r_i16_sum as i64) + (r_i16_min as i64) + (r_i16_max as i64)
+        + (r_i32_sum as i64) + (r_i32_min as i64) + (r_i32_max as i64)
+        + any16 + all16 * 10i64 + f_ok
+}
+
+// 4. AV1 dav1d-style MSAC update + CDEF narrowing kernel:
+//    cmhs.8h + cmhi.8h + uhsub.8h + uqsub.8h + umulh + ushl.8h + sshl.8h + sqrshrun.8b
+machine av1_msac_and_cdef_kernel(
+    cdf: @|simd|::Lanes<u16, 8>,
+    thresh: @|simd|::Lanes<u16, 8>,
+    shifts: @|simd|::Lanes<i16, 8>,
+    coeff: @|simd|::Lanes<i16, 8>,
+    out_u16: @mutable [u16; 8],
+    out_i16: @mutable [i16; 8],
+    out_u8: @mutable [u8; 8]
+) -> u64 {
+    let m_ge: |mask|::Mask<u16, 8> = |u16x8|::cmp_ge(cdf, thresh);
+    let m_gt: |mask|::Mask<u16, 8> = |u16x8|::cmp_gt(cdf, thresh);
+    let hsub: |simd|::Lanes<u16, 8> = |u16x8|::sub_halving(cdf, thresh);
+    let usub: |simd|::Lanes<u16, 8> = |u16x8|::saturating_sub(cdf, thresh);
+    let mulh: |simd|::Lanes<u16, 8> = |u16x8|::mul_high(cdf, thresh);
+    let ushl: |simd|::Lanes<u16, 8> = |u16x8|::shift_lanes(@usub, shifts);
+    let sshl: |simd|::Lanes<i16, 8> = |i16x8|::shift_lanes(coeff, shifts);
+    let narrow: [u8; 8] = |i16x8|::shift_right_round_narrow_u8x8::<4u64>(@sshl);
+
+    let blended: |simd|::Lanes<u16, 8> = |mask|::select_u16x8(@m_ge, @hsub, @mulh);
+    let combined: |simd|::Lanes<u16, 8> = |u16x8|::wrapping_add(@blended, @ushl);
+    |u16x8|::store(out_u16, @combined);
+    |i16x8|::store(out_i16, @sshl);
+    $out_u8 = narrow;
+    ((|mask|::to_bitmask_u16x8(@m_ge) & 255u64) << 8u64) | (|mask|::to_bitmask_u16x8(@m_gt) & 255u64)
+}
+
+public machine main() crashes? Trap {
+    // 1. u8x16 from_slice / store_slice
+    let src_bytes: [u8; 32] = [
+        0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8,
+        8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8,
+        16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8,
+        24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8
+    ];
+    mutable dst_bytes: [u8; 32] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    let xor_key: |simd|::Lanes<u8, 16> = |u8x16|::splat(0x5Au8);
+    copy_u8x16_xor(@src_bytes[..], @mutable dst_bytes[..], 5u64, @xor_key);
+    let ok_slice: bool =
+        dst_bytes[5] == (5u8 ^ 0x5Au8)
+        && dst_bytes[20] == (20u8 ^ 0x5Au8)
+        && dst_bytes[4] == 0u8
+        && dst_bytes[21] == 0u8;
+
+    // 2. Dynamic splats (f32x4, f64x2, u8x8)
+    let a32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[1.0f32, 2.0f32, 3.0f32, 4.0f32]);
+    let a64: |simd|::Lanes<f64, 2> = |f64x2|::load(@[2.5f64, -4.0f64]);
+    let a8: |simd|::Lanes<u8, 8> = |u8x8|::load(@[10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8, 80u8]);
+    mutable out32: [f32; 4] = [0.0f32, 0.0f32, 0.0f32, 0.0f32];
+    mutable out64: [f64; 2] = [0.0f64, 0.0f64];
+    mutable out8: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    dynamic_splat_f32_f64_u8(
+        2.5f32,
+        -2.0f64,
+        11u8,
+        @a32,
+        @a64,
+        @a8,
+        @mutable out32,
+        @mutable out64,
+        @mutable out8
+    );
+    let ok_splat: bool =
+        out32[0] == 3.5f32 && out32[3] == 6.5f32
+        && out64[0] == -5.0f64 && out64[1] == 8.0f64
+        && out8[0] == 11u8 && out8[7] == 46u8;
+
+    // 3. Hardware reductions + FP abs/neg + mask bsl/any/all
+    let b16: |simd|::Lanes<u8, 16> = |u8x16|::load(@[
+        10u8, 2u8, 30u8, 4u8, 5u8, 6u8, 7u8, 8u8,
+        9u8, 1u8, 11u8, 12u8, 13u8, 14u8, 15u8, 50u8
+    ]);
+    // u8: sum = 197, min = 1, max = 50 -> 248
+    let w16: |simd|::Lanes<i16, 8> = |i16x8|::load(@[-50i16, 10i16, -20i16, 30i16, 5i16, -5i16, 100i16, -10i16]);
+    // i16: sum = 60, min = -50, max = 100 -> 110
+    let d32: |simd|::Lanes<i32, 4> = |i32x4|::load(@[-1000i32, 500i32, 2000i32, -250i32]);
+    // i32: sum = 1250, min = -1000, max = 2000 -> 2250
+    // f32: abs([-3, 1, -4, 2]) sum = 10, min = -4, max = 2 -> rf32 = 8? Wait: 10 + (-4) + 2 = 8.0; let's use [-2, 1, -3, 6]: abs sum = 12, min = -3, max = 6 -> 15? Let's use [-2, 1, 3, 4]: abs sum = 10, min = -2, max = 4 -> 12. Let's use [-2, 2, 4, 4]: abs sum = 12, min = -2, max = 4 -> 14.0!
+    let f32v: |simd|::Lanes<f32, 4> = |f32x4|::load(@[-2.0f32, 2.0f32, 4.0f32, 4.0f32]);
+    // f64: [-4, 2]: abs=[4,2], neg=[-4,-2], sum=-6, min=-4, max=2 -> -6 + (-4) + 2 = -8; use [-2, 2]: neg=[-2,-2], sum=-4, min=-2, max=2 -> -4; use [-3, 3]: neg=[-3,-3], sum=-6, min=-3, max=3 -> -6.0!
+    let f64v: |simd|::Lanes<f64, 2> = |f64x2|::load(@[-3.0f64, 3.0f64]);
+    mutable sel_i16: [i16; 8] = [0i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16];
+    mutable sel_i32: [i32; 4] = [0i32, 0i32, 0i32, 0i32];
+    let red_total: i64 = reduce_and_mask_kernel(
+        @b16,
+        @w16,
+        @d32,
+        @f32v,
+        @f64v,
+        @mutable sel_i16,
+        @mutable sel_i32
+    );
+    // expected red_total: 248 + 110 + 2250 + 1 + 0 + 100 = 2709
+    let u16v: |simd|::Lanes<u16, 8> = |u16x8|::load(@[40000u16, 100u16, 65000u16, 5u16, 1000u16, 200u16, 300u16, 400u16]);
+    let u32v: |simd|::Lanes<u32, 4> = |u32x4|::load(@[4000000000u32, 10u32, 3000000000u32, 500u32]);
+    let ok_reduce: bool =
+        red_total == 2709i64
+        && sel_i16[0] == 50i16 && sel_i16[1] == 10i16 && sel_i16[6] == 100i16
+        && sel_i32[0] == 1000i32 && sel_i32[2] == 2000i32
+        && |u16x8|::reduce_min(@u16v) == 5u16
+        && |u16x8|::reduce_max(@u16v) == 65000u16
+        && |u16x8|::reduce_sum(@u16v) == 41469u16
+        && |u32x4|::reduce_min(@u32v) == 10u32
+        && |u32x4|::reduce_max(@u32v) == 4000000000u32
+        && |u32x4|::reduce_sum(@u32v) == 2705033214u32;
+
+    // 4. le_bytes round-trips (i16x8, u16x8, i32x4, u32x4, f32x4, f64x2)
+    mutable buf16: [u8; 32] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    |i16x8|::store_le_bytes(@mutable buf16[..], 4u64, @w16);
+    let w16_rt: |simd|::Lanes<i16, 8> = |i16x8|::from_le_bytes(@buf16[..], 4u64);
+    |u16x8|::store_le_bytes(@mutable buf16[..], 2u64, @u16v);
+    let u16_rt: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@buf16[..], 2u64);
+    |i32x4|::store_le_bytes(@mutable buf16[..], 8u64, @d32);
+    let d32_rt: |simd|::Lanes<i32, 4> = |i32x4|::from_le_bytes(@buf16[..], 8u64);
+    |u32x4|::store_slice_le(@mutable buf16[..], 6u64, @u32v);
+    let u32_rt: |simd|::Lanes<u32, 4> = |u32x4|::from_slice_le(@buf16[..], 6u64);
+    |f32x4|::store_le_bytes(@mutable buf16[..], 4u64, @f32v);
+    let f32_rt: |simd|::Lanes<f32, 4> = |f32x4|::from_le_bytes(@buf16[..], 4u64);
+    |f64x2|::store_le_bytes(@mutable buf16[..], 8u64, @f64v);
+    let f64_rt: |simd|::Lanes<f64, 2> = |f64x2|::from_le_bytes(@buf16[..], 8u64);
+    let ok_bytes: bool =
+        w16_rt.values[0] == -50i16 && w16_rt.values[6] == 100i16
+        && u16_rt.values[0] == 40000u16 && u16_rt.values[2] == 65000u16
+        && d32_rt.values[0] == -1000i32 && d32_rt.values[2] == 2000i32
+        && u32_rt.values[0] == 4000000000u32 && u32_rt.values[2] == 3000000000u32
+        && f32_rt.values[0] == -2.0f32 && f32_rt.values[3] == 4.0f32
+        && f64_rt.values[0] == -3.0f64 && f64_rt.values[1] == 3.0f64;
+
+    // 5. AV1 MSAC + CDEF kernel: cmhs, cmhi, uhsub, uqsub, umulh, ushl, sshl, sqrshrun
+    let cdf: |simd|::Lanes<u16, 8> = |u16x8|::load(@[
+        32768u16, 20000u16, 10000u16, 65535u16, 0u16, 40000u16, 100u16, 12345u16
+    ]);
+    let thresh: |simd|::Lanes<u16, 8> = |u16x8|::load(@[
+        32768u16, 15000u16, 20000u16, 0u16, 65535u16, 50000u16, 100u16, 1000u16
+    ]);
+    // m_ge bits: 0(eq),1(gt),3(gt),6(eq),7(gt) = 0b1100_1011 = 203
+    // m_gt bits: 1,3,7 = 0b1000_1010 = 138
+    // uhsub:
+    //   0: (32768-32768)>>1 = 0
+    //   1: (20000-15000)>>1 = 2500
+    //   2: (10000-20000)>>1 = -5000 -> u16 60536
+    //   3: (65535-0)>>1 = 32767
+    //   4: (0-65535)>>1 = -32768 -> u16 32768
+    //   5: (40000-50000)>>1 = -5000 -> u16 60536
+    //   6: (100-100)>>1 = 0
+    //   7: (12345-1000)>>1 = 5672
+    // uqsub: [0, 5000, 0, 65535, 0, 0, 0, 11345]
+    // mulh:
+    //   2: (10000*20000)>>16 = 3051
+    //   4: 0
+    //   5: (40000*50000)>>16 = 30517
+    let shifts: |simd|::Lanes<i16, 8> = |i16x8|::load(@[0i16, -2i16, 3i16, -8i16, -16i16, 16i16, 2i16, -3i16]);
+    // ushl(uqsub, shifts):
+    //   0: 0
+    //   1: 5000 >> 2 = 1250
+    //   2: 0
+    //   3: 65535 >> 8 = 255
+    //   4..6: 0
+    //   7: 11345 >> 3 = 1418
+    // blended (m_ge ? hsub : mulh):
+    //   [0, 2500, 3051, 32767, 0, 30517, 0, 5672]
+    // combined (blended + ushl):
+    //   [0, 3750, 3051, 33022, 0, 30517, 0, 7090]
+    let coeff: |simd|::Lanes<i16, 8> = |i16x8|::load(@[
+        -100i16, 4000i16, 500i16, -2048i16, -500i16, 123i16, 2000i16, 16384i16
+    ]);
+    // sshl(coeff, shifts):
+    //   0 (0): -100
+    //   1 (-2): 4000 >> 2 = 1000
+    //   2 (+3): 500 << 3 = 4000
+    //   3 (-8): -2048 >> 8 = -8
+    //   4 (-16): -500 >> 16 = -1 (arithmetic!)
+    //   5 (+16): 0
+    //   6 (+2): 2000 << 2 = 8000
+    //   7 (-3): 16384 >> 3 = 2048
+    // sqrshrun::<4>(sshl) = clamp((x + 8) >> 4, 0, 255):
+    //   0: (-100+8)>>4 = -6 -> 0
+    //   1: (1000+8)>>4 = 63
+    //   2: (4000+8)>>4 = 250
+    //   3: (-8+8)>>4 = 0
+    //   4: (-1+8)>>4 = 0
+    //   5: (0+8)>>4 = 0
+    //   6: (8000+8)>>4 = 500 -> 255 (saturate!)
+    //   7: (2048+8)>>4 = 128
+    mutable av1_u16: [u16; 8] = [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16];
+    mutable av1_i16: [i16; 8] = [0i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16];
+    mutable av1_u8: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let masks: u64 = av1_msac_and_cdef_kernel(
+        @cdf,
+        @thresh,
+        @shifts,
+        @coeff,
+        @mutable av1_u16,
+        @mutable av1_i16,
+        @mutable av1_u8
+    );
+    let ok_av1: bool =
+        masks == ((203u64 << 8u64) | 138u64)
+        && av1_u16[0] == 0u16 && av1_u16[1] == 3750u16 && av1_u16[2] == 3051u16
+        && av1_u16[3] == 33022u16 && av1_u16[4] == 0u16 && av1_u16[5] == 30517u16
+        && av1_u16[6] == 0u16 && av1_u16[7] == 7090u16
+        && av1_i16[0] == -100i16 && av1_i16[1] == 1000i16 && av1_i16[2] == 4000i16
+        && av1_i16[3] == -8i16 && av1_i16[4] == -1i16 && av1_i16[5] == 0i16
+        && av1_i16[6] == 8000i16 && av1_i16[7] == 2048i16
+        && av1_u8[0] == 0u8 && av1_u8[1] == 63u8 && av1_u8[2] == 250u8 && av1_u8[3] == 0u8
+        && av1_u8[4] == 0u8 && av1_u8[5] == 0u8 && av1_u8[6] == 255u8 && av1_u8[7] == 128u8;
+
+    transition ok_slice && ok_splat && ok_reduce && ok_bytes && ok_av1 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    // 1. Psi interpreter exit 0 on default selection.
+    assert_silent_return_under_each_selection(source);
+
+    // 2. Full 6-target native matrix build with --every-validator!
+    let scratch = selected_project_source(
+        source,
+        &[
+            "SelectedAcyclicCallInlining",
+            "SelectedPackedVectorPromotion",
+        ],
+    );
+    let build = scratch.path().join("build.omg");
+    let base = fs::read_to_string(&build).unwrap();
+    for target in [
+        "linux_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "macos_x86_64",
+        "windows_x86_64",
+        "windows_arm64",
+    ] {
+        let build_source = base
+            .lines()
+            .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&build, build_source).unwrap();
+        let out_dir = scratch.path().join(format!("out-{target}"));
+        let (output, report) = observations::run(
+            &scratch,
+            &[
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir.to_str().unwrap(),
+            ],
+            &["build.omg"],
+        );
+        assert!(output.status.success(), "{target} build failed: {report}");
+    }
+
+    // 3. Execute macos_arm64 binary and pin exact NEON disassembly!
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos_arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 native run failed: {run:?}"
+        );
+        let disasm = std::process::Command::new("otool")
+            .args(["-tV"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        let mut saw_copy_xor = false;
+        let mut saw_dynamic_splats = false;
+        let mut saw_reduce_and_mask = false;
+        let mut saw_av1_kernel = false;
+        for section in text.split("\n_omega_terminal_machine_").skip(1) {
+            if section.contains("eor.16b")
+                && section.contains("ldr\tq")
+                && section.contains("str\tq")
+            {
+                saw_copy_xor = true;
+                assert!(
+                    !section.contains("ldrb\t") && !section.contains("strb\t"),
+                    "u8x16::from_slice/store_slice must emit 0 ldrb/strb:\n{section}"
+                );
+            }
+            if section.contains("dup.4s")
+                && section.contains("dup.2d")
+                && section.contains("dup.8b")
+            {
+                saw_dynamic_splats = true;
+                assert!(
+                    !section.contains("strb\t") && !section.contains("sp"),
+                    "dynamic f32x4/f64x2/u8x8 splats must emit 0 scalar STLF stack stores or stack frame:\n{section}"
+                );
+            }
+            if section.contains("sminv.8h")
+                && section.contains("addv.4s")
+                && section.contains("fabs.4s")
+            {
+                saw_reduce_and_mask = true;
+                assert!(
+                    section.contains("bsl.16b"),
+                    "mask select_i16x8/select_i32x4 must fuse to bsl.16b:\n{section}"
+                );
+                assert!(
+                    section.contains("fabs.2d") && section.contains("fneg.2d"),
+                    "expected fabs.2d and fneg.2d:\n{section}"
+                );
+                assert!(
+                    section.contains("faddp")
+                        && section.contains("fminnmv")
+                        && section.contains("fmaxnmv"),
+                    "expected faddp/fminnmv/fmaxnmv float reductions:\n{section}"
+                );
+                assert!(
+                    section.contains("smaxv.8h"),
+                    "expected smaxv.8h for mask::all_u16x8/reduce_max:\n{section}"
+                );
+            }
+            if section.contains("cmhs.8h") && section.contains("uhsub.8h") {
+                saw_av1_kernel = true;
+                for insn in [
+                    "cmhi.8h",
+                    "uqsub.8h",
+                    "umull.4s",
+                    "umull2.4s",
+                    "uzp2.8h",
+                    "ushl.8h",
+                    "sshl.8h",
+                    "sqrshrun.8b",
+                    "bsl.16b",
+                ] {
+                    assert!(
+                        section.contains(insn),
+                        "AV1 kernel missing expected NEON instruction `{insn}`:\n{section}"
+                    );
+                }
+            }
+        }
+        assert!(saw_copy_xor, "missing copy_u8x16_xor NEON section:\n{text}");
+        assert!(
+            saw_dynamic_splats,
+            "missing dynamic_splat_f32_f64_u8 (dup.4s + dup.2d + dup.8b) NEON section:\n{text}"
+        );
+        assert!(
+            saw_reduce_and_mask,
+            "missing reduce_and_mask_kernel NEON section:\n{text}"
+        );
+        assert!(
+            saw_av1_kernel,
+            "missing av1_msac_and_cdef_kernel NEON section:\n{text}"
+        );
+    }
+}

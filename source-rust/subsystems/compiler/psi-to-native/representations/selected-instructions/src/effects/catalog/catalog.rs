@@ -446,6 +446,17 @@ machine_semantic_kinds! {
     { fixed PackedUdotAddU8x16ToU32x4Reg },
     { fixed PackedSdotAddI8x16ToI32x4Reg },
     { fixed PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg },
+    { fixed PackedCmpGeU16x8Reg },
+    { fixed PackedCmpGtU16x8Reg },
+    { fixed PackedSubHalvingU16x8Reg },
+    { fixed PackedShiftLanesI16x8Reg },
+    { fixed PackedShiftLanesU16x8Reg },
+    { fixed PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg },
+    { fixed PackedAbsF32x4Reg },
+    { fixed PackedAbsF64x2Reg },
+    { fixed PackedNegF64x2Reg },
+    { fixed PackedReduceIntReg },
+    { fixed PackedReduceFloatReg },
     { fixed PackedShuffleGeneralI16x8Reg },
     { fixed PackedDeinterleave3U8x16MemToRegs },
     { fixed PackedInterleave3U8x16RegsToMem },
@@ -1073,6 +1084,17 @@ pub enum MachineAlternativeFamily {
     PackedUdotAddU8x16ToU32x4Reg,
     PackedSdotAddI8x16ToI32x4Reg,
     PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg,
+    PackedCmpGeU16x8Reg,
+    PackedCmpGtU16x8Reg,
+    PackedSubHalvingU16x8Reg,
+    PackedShiftLanesI16x8Reg,
+    PackedShiftLanesU16x8Reg,
+    PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
+    PackedAbsF32x4Reg,
+    PackedAbsF64x2Reg,
+    PackedNegF64x2Reg,
+    PackedReduceIntReg,
+    PackedReduceFloatReg,
     PackedShuffleGeneralI16x8Reg,
     PackedDeinterleave3U8x16MemToRegs,
     PackedInterleave3U8x16RegsToMem,
@@ -1686,6 +1708,19 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg => {
                 Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg
             }
+            MachineSemanticKind::PackedCmpGeU16x8Reg => Self::PackedCmpGeU16x8Reg,
+            MachineSemanticKind::PackedCmpGtU16x8Reg => Self::PackedCmpGtU16x8Reg,
+            MachineSemanticKind::PackedSubHalvingU16x8Reg => Self::PackedSubHalvingU16x8Reg,
+            MachineSemanticKind::PackedShiftLanesI16x8Reg => Self::PackedShiftLanesI16x8Reg,
+            MachineSemanticKind::PackedShiftLanesU16x8Reg => Self::PackedShiftLanesU16x8Reg,
+            MachineSemanticKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg => {
+                Self::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
+            }
+            MachineSemanticKind::PackedAbsF32x4Reg => Self::PackedAbsF32x4Reg,
+            MachineSemanticKind::PackedAbsF64x2Reg => Self::PackedAbsF64x2Reg,
+            MachineSemanticKind::PackedNegF64x2Reg => Self::PackedNegF64x2Reg,
+            MachineSemanticKind::PackedReduceIntReg => Self::PackedReduceIntReg,
+            MachineSemanticKind::PackedReduceFloatReg => Self::PackedReduceFloatReg,
             MachineSemanticKind::PackedShuffleGeneralI16x8Reg => Self::PackedShuffleGeneralI16x8Reg,
             MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs => {
                 Self::PackedDeinterleave3U8x16MemToRegs

@@ -18,4 +18,20 @@ fn bundled_classification_matches_row_paths() {
             Some(row.intrinsic)
         );
     }
+    for primitive in PackedIntegerPrimitive::ALL {
+        let intrinsic =
+            SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(primitive));
+        assert_eq!(
+            SealedIntrinsicCatalog::classify_bundled(
+                BundledFile::CoreAssemblyPackedInteger,
+                primitive.mnemonic(),
+            ),
+            Some(intrinsic)
+        );
+        let decl = SealedIntrinsicCatalog::exact_declaration(intrinsic)
+            .expect("packed integer primitive must have an exact declaration");
+        assert_eq!(decl.file, Path::new("hardware/assembly_packed_integer.omg"));
+        assert_eq!(decl.declaration, primitive.mnemonic());
+        assert_eq!(decl.source, BundledFile::CoreAssemblyPackedInteger);
+    }
 }

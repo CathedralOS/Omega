@@ -215,6 +215,11 @@ impl<'t> Program<'t> {
         let same_inputs = inputs < 2
             || (matches!(
                 primitive,
+                language_core::sealed_intrinsics::PackedIntegerPrimitive::ShiftLanesU16x8
+            ) && signature.parameters.len() == 2
+                && signature.result.as_ref() == Some(&signature.parameters[0]))
+            || (matches!(
+                primitive,
                 language_core::sealed_intrinsics::PackedIntegerPrimitive::BitSelectF32x4
             ) && signature.parameters.len() == 3
                 && signature.parameters[1] == signature.parameters[2])
@@ -390,6 +395,11 @@ impl<'t> Program<'t> {
                     .iter()
                     .all(|param| matches!(param, ValueType::Record(..)));
             let same_inputs = inputs < 2
+                || (matches!(
+                    primitive,
+                    language_core::sealed_intrinsics::PackedIntegerPrimitive::ShiftLanesU16x8
+                ) && inputs == 2
+                    && signature.result.as_ref() == Some(&signature.parameters[0]))
                 || (matches!(
                     primitive,
                     language_core::sealed_intrinsics::PackedIntegerPrimitive::BitSelectF32x4

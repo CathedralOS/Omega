@@ -17,6 +17,9 @@ pub(crate) mod bindings;
 pub(crate) mod initialization;
 pub(crate) mod loans;
 mod packed_ternary_widen;
+use packed_ternary_widen::{
+    ieee_max_num_f32, ieee_max_num_f64, ieee_min_num_f32, ieee_min_num_f64,
+};
 pub(crate) mod storage;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -780,6 +783,9 @@ impl TerminalExecution<'_> {
             )?;
             return self.scalar_array_values.publish(result.place, snapshot);
         }
+        if let Some(outcome) = self.try_execute_packed_wave_z2_float(result, &operation.kind) {
+            return outcome;
+        }
         if let OperationKind::PackedFloatUnary {
             operation: op @ PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating,
             source,
@@ -1122,7 +1128,20 @@ impl TerminalExecution<'_> {
                         out
                     }
                     PackedFloatUnaryOperation::SqrtF64x2
-                    | PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating => unreachable!(),
+                    | PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating
+                    | PackedFloatUnaryOperation::AbsF32x4
+                    | PackedFloatUnaryOperation::AbsF64x2
+                    | PackedFloatUnaryOperation::NegF64x2
+                    | PackedFloatUnaryOperation::HsumF32x4
+                    | PackedFloatUnaryOperation::HminF32x4
+                    | PackedFloatUnaryOperation::HmaxF32x4
+                    | PackedFloatUnaryOperation::HsumF64x2
+                    | PackedFloatUnaryOperation::HminF64x2
+                    | PackedFloatUnaryOperation::HmaxF64x2
+                    | PackedFloatUnaryOperation::LoadLeF32x4
+                    | PackedFloatUnaryOperation::StoreLeF32x4
+                    | PackedFloatUnaryOperation::LoadLeF64x2
+                    | PackedFloatUnaryOperation::StoreLeF64x2 => unreachable!(),
                 }
             }
             OperationKind::PackedFloatTernary {
@@ -1276,6 +1295,9 @@ impl TerminalExecution<'_> {
             return self.execute_packed_integer_ternary(result, *op, a, b, c);
         }
         if let Some(outcome) = self.try_execute_packed_int256(result, &operation.kind) {
+            return outcome;
+        }
+        if let Some(outcome) = self.try_execute_packed_wave_z2_integer(result, &operation.kind) {
             return outcome;
         }
         let types = self.structural_types();
@@ -2831,7 +2853,12 @@ fn packed_binary_lanes(
         | CmpGtI64x2
         | PackI32x4PairToI16x8Saturating
         | ConcatU8x8
-        | NarrowPairI16x8ToU8x16Saturating => {
+        | NarrowPairI16x8ToU8x16Saturating
+        | CmpGeU16x8
+        | CmpGtU16x8
+        | SubHalvingU16x8
+        | ShiftLanesI16x8
+        | ShiftLanesU16x8 => {
             return Err(malformed());
         }
     })
@@ -2915,86 +2942,31 @@ fn packed_unary_lanes(
         | ShiftLeftBytesU8x16 { .. }
         | ShiftRightBytesU8x16 { .. }
         | ShuffleU32x4 { .. }
-        | LoadLeU32x4 => return Err(malformed()),
+        | LoadLeU32x4
+        | RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
+        | ReduceAddU8x16
+        | ReduceMinU8x16
+        | ReduceMaxU8x16
+        | ReduceAddI16x8
+        | ReduceMinI16x8
+        | ReduceMaxI16x8
+        | ReduceMinU16x8
+        | ReduceMaxU16x8
+        | ReduceAddI32x4
+        | ReduceMinI32x4
+        | ReduceMaxI32x4
+        | ReduceMinU32x4
+        | ReduceMaxU32x4
+        | LoadLeI16x8
+        | StoreLeI16x8
+        | LoadLeU16x8
+        | StoreLeU16x8
+        | LoadLeI32x4
+        | StoreLeI32x4
+        | StoreLeU32x4
+        | CastU16x8ToI16x8
+        | CastI16x8ToU16x8
+        | CastU32x4ToI32x4
+        | CastI32x4ToU32x4 => return Err(malformed()),
     })
-}
-
-/// IEEE 754 `minNum` with deterministic signed-zero ordering (`-0.0 < +0.0`),
-/// matching AArch64 `fminnm.4s` and the x86-64 `vminps` + NaN/zero fixup.
-fn ieee_min_num_f32(a: f32, b: f32) -> f32 {
-    if a.is_nan() {
-        b
-    } else if b.is_nan() {
-        a
-    } else if a == 0.0 && b == 0.0 {
-        if a.is_sign_negative() || b.is_sign_negative() {
-            -0.0_f32
-        } else {
-            0.0_f32
-        }
-    } else if a < b {
-        a
-    } else {
-        b
-    }
-}
-
-/// IEEE 754 `maxNum` with deterministic signed-zero ordering (`+0.0 > -0.0`),
-/// matching AArch64 `fmaxnm.4s` and the x86-64 `vmaxps` + NaN/zero fixup.
-fn ieee_max_num_f32(a: f32, b: f32) -> f32 {
-    if a.is_nan() {
-        b
-    } else if b.is_nan() {
-        a
-    } else if a == 0.0 && b == 0.0 {
-        if a.is_sign_positive() || b.is_sign_positive() {
-            0.0_f32
-        } else {
-            -0.0_f32
-        }
-    } else if a > b {
-        a
-    } else {
-        b
-    }
-}
-
-/// IEEE 754 `minNum` with deterministic signed-zero ordering (`-0.0 < +0.0`),
-/// matching AArch64 `fminnm.2d` and the x86-64 `vminpd` + NaN/zero fixup.
-fn ieee_min_num_f64(a: f64, b: f64) -> f64 {
-    if a.is_nan() {
-        b
-    } else if b.is_nan() {
-        a
-    } else if a == 0.0 && b == 0.0 {
-        if a.is_sign_negative() || b.is_sign_negative() {
-            -0.0_f64
-        } else {
-            0.0_f64
-        }
-    } else if a < b {
-        a
-    } else {
-        b
-    }
-}
-
-/// IEEE 754 `maxNum` with deterministic signed-zero ordering (`+0.0 > -0.0`),
-/// matching AArch64 `fmaxnm.2d` and the x86-64 `vmaxpd` + NaN/zero fixup.
-fn ieee_max_num_f64(a: f64, b: f64) -> f64 {
-    if a.is_nan() {
-        b
-    } else if b.is_nan() {
-        a
-    } else if a == 0.0 && b == 0.0 {
-        if a.is_sign_positive() || b.is_sign_positive() {
-            0.0_f64
-        } else {
-            -0.0_f64
-        }
-    } else if a > b {
-        a
-    } else {
-        b
-    }
 }

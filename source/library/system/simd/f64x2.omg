@@ -1,31 +1,7 @@
-use {omega}/language/core/float/float.omg as flt;
 use simd/mask.omg as mask;
 use simd/simd.omg as simd;
-use simd/u64x2.omg as u64x2;
 
 // Portable 2-lane IEEE-754 binary64 SIMD operations.
-
-machine abs_f64(value: f64) -> f64 {
-    |flt|::from_bits(|flt|::to_bits(value) & 9223372036854775807u64)
-}
-
-machine neg_f64(value: f64) -> f64 {
-    |flt|::from_bits(|flt|::to_bits(value) ^ 9223372036854775808u64)
-}
-
-machine min_f64(a: f64, b: f64) -> f64 {
-    transition a < b {
-        true -> (a),
-        false -> (b)
-    }
-}
-
-machine max_f64(a: f64, b: f64) -> f64 {
-    transition a > b {
-        true -> (a),
-        false -> (b)
-    }
-}
 
 public machine load(source: @[f64; 2]) -> |simd|::Lanes<f64, 2> {
     |simd|::Lanes { values: $source }
@@ -39,15 +15,16 @@ public machine splat(value: f64) -> |simd|::Lanes<f64, 2> {
     |simd|::Lanes { values: [value, value] }
 }
 
+machine load_le_bytes_array(raw: @[u8; 16]) -> |simd|::Lanes<f64, 2> {
+    mutable values: [f64; 2];
+    asm { vload_le_f64x2 values, raw }
+    |simd|::Lanes { values: values }
+}
+
 public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<f64, 2>
 requires source.length >= 16u64 && offset <= source.length - 16u64 {
-    let bits: |simd|::Lanes<u64, 2> = |u64x2|::from_le_bytes(source, offset);
-    |simd|::Lanes {
-        values: [
-            |flt|::from_bits(bits.values[0]),
-            |flt|::from_bits(bits.values[1])
-        ]
-    }
+    let raw: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
+    load_le_bytes_array(raw)
 }
 
 public machine store_le_bytes(
@@ -56,23 +33,16 @@ public machine store_le_bytes(
     value: @|simd|::Lanes<f64, 2>
 )
 requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
-    let bits: |simd|::Lanes<u64, 2> = |simd|::Lanes {
-        values: [
-            |flt|::to_bits(value.values[0]),
-            |flt|::to_bits(value.values[1])
-        ]
-    };
-    |u64x2|::store_le_bytes(destination, offset, @bits);
+    let raw: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
+    mutable encoded: [u8; 16];
+    asm { vstore_le_f64x2 encoded, value.values }
+    $raw = encoded;
 }
 
 public machine to_le_bytes(input: @|simd|::Lanes<f64, 2>) -> |simd|::Lanes<u8, 16> {
-    let bits: |simd|::Lanes<u64, 2> = |simd|::Lanes {
-        values: [
-            |flt|::to_bits(input.values[0]),
-            |flt|::to_bits(input.values[1])
-        ]
-    };
-    |u64x2|::to_le_bytes(@bits)
+    mutable values: [u8; 16];
+    asm { vstore_le_f64x2 values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine add(
@@ -128,15 +98,15 @@ public machine fma(
 }
 
 public machine neg(input: @|simd|::Lanes<f64, 2>) -> |simd|::Lanes<f64, 2> {
-    |simd|::Lanes {
-        values: [neg_f64(input.values[0]), neg_f64(input.values[1])]
-    }
+    mutable values: [f64; 2];
+    asm { vnegpd values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine abs(input: @|simd|::Lanes<f64, 2>) -> |simd|::Lanes<f64, 2> {
-    |simd|::Lanes {
-        values: [abs_f64(input.values[0]), abs_f64(input.values[1])]
-    }
+    mutable values: [f64; 2];
+    asm { vabspd values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine min(
@@ -275,13 +245,19 @@ public machine rotate_elements_right(
 }
 
 public machine reduce_sum(input: @|simd|::Lanes<f64, 2>) -> f64 {
-    input.values[0] + input.values[1]
+    mutable out: [f64; 1];
+    asm { hsum_f64x2 out, input.values }
+    out[0]
 }
 
 public machine reduce_min(input: @|simd|::Lanes<f64, 2>) -> f64 {
-    min_f64(input.values[0], input.values[1])
+    mutable out: [f64; 1];
+    asm { hmin_f64x2 out, input.values }
+    out[0]
 }
 
 public machine reduce_max(input: @|simd|::Lanes<f64, 2>) -> f64 {
-    max_f64(input.values[0], input.values[1])
+    mutable out: [f64; 1];
+    asm { hmax_f64x2 out, input.values }
+    out[0]
 }

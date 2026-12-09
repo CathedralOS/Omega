@@ -1329,45 +1329,100 @@ impl<'a> BlockCtx<'a> {
                     ),
                     _ => unreachable!(),
                 };
-                let (id, v) = if matches!(inst.kind, SelectedInstructionKind::PackedBitXorU64x2)
-                    && let Some(xor_key) = self.packed_keys.clmul_xor_u64x2_reg
-                    && let Some((ca, cb, xm)) = self
-                        .clmul_origin
-                        .get(&inputs[0])
-                        .map(|&(a, b)| (a, b, inputs[1]))
-                        .or_else(|| {
-                            self.clmul_origin
-                                .get(&inputs[1])
-                                .map(|&(a, b)| (a, b, inputs[0]))
-                        }) {
-                    self.emit_def_inst(
-                        out,
-                        SelectedInstructionKind::PackedClmulXorU64x2Reg,
-                        xor_key,
-                        &[ca, cb, xm],
-                        true,
-                        inst.provenance.clone(),
-                    )?
+                // Self-OR (`v | v`, emitted by zero-cost `vload_le_*`/`vstore_le_*`/`vcast_*`)
+                // folds directly to `inputs[0]` with zero register instructions.
+                if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedBitOrU32x4
+                        | SelectedInstructionKind::PackedBitOrU8x16
+                ) && inputs[0] == inputs[1]
+                    && is_pure_provenance(&inst.provenance)
+                {
+                    (None, inputs[0])
                 } else {
-                    let (id, v) = self.emit_def_inst(
-                        out,
-                        reg_kind,
-                        reg_key,
-                        &[inputs[0], inputs[1]],
-                        true,
-                        inst.provenance.clone(),
-                    )?;
-                    if matches!(inst.kind, SelectedInstructionKind::PackedClmulStepU64x2) {
-                        self.clmul_origin.insert(v, (inputs[0], inputs[1]));
-                    } else if matches!(inst.kind, SelectedInstructionKind::PackedBitAndI16x8) {
-                        self.bit_and_origin.insert(v, (inputs[0], inputs[1]));
-                    } else if matches!(inst.kind, SelectedInstructionKind::PackedBitAndNotI16x8) {
-                        self.bit_andnot_origin.insert(v, (inputs[0], inputs[1]));
-                    }
-                    (id, v)
-                };
-                self.vec_high8_zero.insert(v, false);
-                (Some(id), v)
+                    let fused_bsl = if matches!(
+                        inst.kind,
+                        SelectedInstructionKind::PackedBitOrU32x4
+                            | SelectedInstructionKind::PackedBitOrU8x16
+                    ) {
+                        self.packed_keys.bit_select_i16x8_reg.and_then(|bsl_key| {
+                            let match_pair =
+                                |and_v: VirtualRegisterId, andn_v: VirtualRegisterId| {
+                                    let &(a, b) = self.bit_and_origin.get(&and_v)?;
+                                    let &(mask, if_false) = self.bit_andnot_origin.get(&andn_v)?;
+                                    if a == mask {
+                                        Some((bsl_key, mask, b, if_false))
+                                    } else if b == mask {
+                                        Some((bsl_key, mask, a, if_false))
+                                    } else {
+                                        None
+                                    }
+                                };
+                            match_pair(inputs[0], inputs[1])
+                                .or_else(|| match_pair(inputs[1], inputs[0]))
+                        })
+                    } else {
+                        None
+                    };
+                    let (id, v) = if let Some((bsl_key, mask, if_true, if_false)) = fused_bsl {
+                        self.emit_def_inst(
+                            out,
+                            SelectedInstructionKind::PackedBitSelectI16x8Reg,
+                            bsl_key,
+                            &[mask, if_true, if_false],
+                            true,
+                            inst.provenance.clone(),
+                        )?
+                    } else if matches!(inst.kind, SelectedInstructionKind::PackedBitXorU64x2)
+                        && let Some(xor_key) = self.packed_keys.clmul_xor_u64x2_reg
+                        && let Some((ca, cb, xm)) = self
+                            .clmul_origin
+                            .get(&inputs[0])
+                            .map(|&(a, b)| (a, b, inputs[1]))
+                            .or_else(|| {
+                                self.clmul_origin
+                                    .get(&inputs[1])
+                                    .map(|&(a, b)| (a, b, inputs[0]))
+                            })
+                    {
+                        self.emit_def_inst(
+                            out,
+                            SelectedInstructionKind::PackedClmulXorU64x2Reg,
+                            xor_key,
+                            &[ca, cb, xm],
+                            true,
+                            inst.provenance.clone(),
+                        )?
+                    } else {
+                        let (id, v) = self.emit_def_inst(
+                            out,
+                            reg_kind,
+                            reg_key,
+                            &[inputs[0], inputs[1]],
+                            true,
+                            inst.provenance.clone(),
+                        )?;
+                        if matches!(inst.kind, SelectedInstructionKind::PackedClmulStepU64x2) {
+                            self.clmul_origin.insert(v, (inputs[0], inputs[1]));
+                        } else if matches!(
+                            inst.kind,
+                            SelectedInstructionKind::PackedBitAndI16x8
+                                | SelectedInstructionKind::PackedBitAndU32x4
+                                | SelectedInstructionKind::PackedBitAndU8x16
+                        ) {
+                            self.bit_and_origin.insert(v, (inputs[0], inputs[1]));
+                        } else if matches!(
+                            inst.kind,
+                            SelectedInstructionKind::PackedBitAndNotI16x8
+                                | SelectedInstructionKind::PackedBitAndNotU32x4
+                        ) {
+                            self.bit_andnot_origin.insert(v, (inputs[0], inputs[1]));
+                        }
+                        (id, v)
+                    };
+                    self.vec_high8_zero.insert(v, false);
+                    (Some(id), v)
+                }
             }
             SelectedInstructionKind::PackedFmaF32x4
             | SelectedInstructionKind::PackedFmaF64x2

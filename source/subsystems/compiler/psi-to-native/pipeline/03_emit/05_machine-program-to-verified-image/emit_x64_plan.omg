@@ -2679,7 +2679,7 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             _ -> (shape != 4)
         };
         let ok_core: bool = ok2 && emit_pk_x64_core(out, pk, aux);
-        ok_core && match pk == 59 || pk == 149 || pk == 150 {
+        ok_core && match pk == 59 || pk == 149 || pk == 150 || (pk >= 162 && pk <= 174) {
             true -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst)),      // movemask: mov [dst], rax (zero-extended eax)
             _ -> |xops|::emit_sse_rbp(out, 243, 127, |xops|::val_off(plan, vb, ins.dst))      // movdqu [dst], xmm0
         }
@@ -2856,7 +2856,7 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             153 -> match aux == 0 { true -> (|xops|::emit_sse2_rr(out, 117, 201) && |xops|::emit_sse2_sh_imm(out, 113, 241, 8u8) && |xops|::emit_sse2_rr(out, 221, 193) && |xops|::emit_sse2_rr(out, 249, 193) && |xops|::emit_sse2_rr(out, 103, 192)), false -> (aux <= 8 && |xops|::emit_sse2_rr(out, 117, 201) && |xops|::emit_sse2_sh_imm(out, 113, 209, 15u8) && match aux > 1 { true -> |xops|::emit_sse2_sh_imm(out, 113, 241, (aux - 1) as u8), false -> true } && |xops|::emit_sse2_rr(out, 221, 193) && |xops|::emit_sse2_sh_imm(out, 113, 208, aux as u8) && |xops|::emit_sse2_rr(out, 103, 192)) }, // vuqrshrn_u16x8: saturating rounding shift right narrow u16x8 -> u8x8
             154 -> (|xops|::emit_sse2_rr(out, 111, 234) && emit_pk_x64_udot(out) && |xops|::emit_sse2_rr(out, 254, 197)), // vudot_add: save acc in xmm5 + pure SSE2 udot + paddd xmm0, xmm5
             155 -> (|xops|::emit_sse2_rr(out, 111, 216) && |xops|::emit_sse2_rr(out, 96, 216) && |xops|::emit_sse2_sh_imm(out, 113, 227, 8u8) && |xops|::emit_sse2_rr(out, 111, 225) && |xops|::emit_sse2_rr(out, 96, 225) && |xops|::emit_sse2_sh_imm(out, 113, 228, 8u8) && |xops|::emit_sse2_rr(out, 245, 220) && |xops|::emit_sse2_rr(out, 104, 192) && |xops|::emit_sse2_sh_imm(out, 113, 224, 8u8) && |xops|::emit_sse2_rr(out, 104, 201) && |xops|::emit_sse2_sh_imm(out, 113, 225, 8u8) && |xops|::emit_sse2_rr(out, 245, 193) && |xops|::emit_sse2_rr(out, 111, 203) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 198) && |xops|::push_u8(out, 216) && |xops|::push_u8(out, 136) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 198) && |xops|::push_u8(out, 200) && |xops|::push_u8(out, 221) && |xops|::emit_sse2_rr(out, 254, 217) && |xops|::emit_sse2_rr(out, 254, 218) && |xops|::emit_sse2_rr(out, 111, 195)), // vsdot_add: pure SSE2 signed 4-way byte dot-product + acc
-            _ -> false
+            _ -> |xops|::emit_pk_x64_wave_z2(out, pk, aux)
         }
     }
     machine emit_pk_x64_cvttps2dq(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {

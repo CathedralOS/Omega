@@ -1263,6 +1263,29 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg {
             ..
         } => MachineSemanticKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg,
+        SelectedInstructionKind::PackedCmpGeU16x8Reg => MachineSemanticKind::PackedCmpGeU16x8Reg,
+        SelectedInstructionKind::PackedCmpGtU16x8Reg => MachineSemanticKind::PackedCmpGtU16x8Reg,
+        SelectedInstructionKind::PackedSubHalvingU16x8Reg => {
+            MachineSemanticKind::PackedSubHalvingU16x8Reg
+        }
+        SelectedInstructionKind::PackedShiftLanesI16x8Reg => {
+            MachineSemanticKind::PackedShiftLanesI16x8Reg
+        }
+        SelectedInstructionKind::PackedShiftLanesU16x8Reg => {
+            MachineSemanticKind::PackedShiftLanesU16x8Reg
+        }
+        SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+            ..
+        } => MachineSemanticKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
+        SelectedInstructionKind::PackedAbsF32x4Reg => MachineSemanticKind::PackedAbsF32x4Reg,
+        SelectedInstructionKind::PackedAbsF64x2Reg => MachineSemanticKind::PackedAbsF64x2Reg,
+        SelectedInstructionKind::PackedNegF64x2Reg => MachineSemanticKind::PackedNegF64x2Reg,
+        SelectedInstructionKind::PackedReduceIntReg { .. } => {
+            MachineSemanticKind::PackedReduceIntReg
+        }
+        SelectedInstructionKind::PackedReduceFloatReg { .. } => {
+            MachineSemanticKind::PackedReduceFloatReg
+        }
         SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. } => {
             MachineSemanticKind::PackedShuffleGeneralI16x8Reg
         }

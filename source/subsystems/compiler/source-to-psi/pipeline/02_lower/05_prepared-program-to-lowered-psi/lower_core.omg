@@ -1910,6 +1910,49 @@ public machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminat
     let m151: [u8; 14] = "vuqrshrn_u16x8";
     let m152: [u8; 9]  = "vudot_add";
     let m153: [u8; 9]  = "vsdot_add";
+    let m154: [u8; 9]  = "vpcmpgeuw";
+    let m155: [u8; 9]  = "vpcmpgtuw";
+    let m156: [u8; 7]  = "vuhsubw";
+    let m157: [u8; 6]  = "vsshlw";
+    let m158: [u8; 6]  = "vushlw";
+    let m159: [u8; 15] = "vsqrshrun_i16x8";
+    let m160: [u8; 11] = "vaddv_u8x16";
+    let m161: [u8; 12] = "vuminv_u8x16";
+    let m162: [u8; 12] = "vumaxv_u8x16";
+    let m163: [u8; 11] = "vaddv_i16x8";
+    let m164: [u8; 12] = "vsminv_i16x8";
+    let m165: [u8; 12] = "vsmaxv_i16x8";
+    let m166: [u8; 12] = "vuminv_u16x8";
+    let m167: [u8; 12] = "vumaxv_u16x8";
+    let m168: [u8; 11] = "vaddv_i32x4";
+    let m169: [u8; 12] = "vsminv_i32x4";
+    let m170: [u8; 12] = "vsmaxv_i32x4";
+    let m171: [u8; 12] = "vuminv_u32x4";
+    let m172: [u8; 12] = "vumaxv_u32x4";
+    let m173: [u8; 6]  = "vabsps";
+    let m174: [u8; 6]  = "vabspd";
+    let m175: [u8; 6]  = "vnegpd";
+    let m176: [u8; 10] = "hsum_f32x4";
+    let m177: [u8; 10] = "hmin_f32x4";
+    let m178: [u8; 10] = "hmax_f32x4";
+    let m179: [u8; 10] = "hsum_f64x2";
+    let m180: [u8; 10] = "hmin_f64x2";
+    let m181: [u8; 10] = "hmax_f64x2";
+    let m182: [u8; 14] = "vload_le_i16x8";
+    let m183: [u8; 15] = "vstore_le_i16x8";
+    let m184: [u8; 14] = "vload_le_u16x8";
+    let m185: [u8; 15] = "vstore_le_u16x8";
+    let m186: [u8; 14] = "vload_le_i32x4";
+    let m187: [u8; 15] = "vstore_le_i32x4";
+    let m188: [u8; 15] = "vstore_le_u32x4";
+    let m189: [u8; 14] = "vload_le_f32x4";
+    let m190: [u8; 15] = "vstore_le_f32x4";
+    let m191: [u8; 14] = "vload_le_f64x2";
+    let m192: [u8; 15] = "vstore_le_f64x2";
+    let m193: [u8; 20] = "vcast_u16x8_to_i16x8";
+    let m194: [u8; 20] = "vcast_i16x8_to_u16x8";
+    let m195: [u8; 20] = "vcast_u32x4_to_i32x4";
+    let m196: [u8; 20] = "vcast_i32x4_to_u32x4";
     transition {
         span_eq(src, s, l, @m36[..]) -> |fir|::SIMD_PK_VCLMUL_STEP,
         span_eq(src, s, l, @m37[..]) -> |fir|::SIMD_PK_VADDPS,
@@ -2024,6 +2067,38 @@ public machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminat
         span_eq(src, s, l, @m151[..]) -> |fir|::SIMD_PK_VUQRSHRN_U16X8,
         span_eq(src, s, l, @m152[..]) -> |fir|::SIMD_PK_VUDOT_ADD,
         span_eq(src, s, l, @m153[..]) -> |fir|::SIMD_PK_VSDOT_ADD,
+        span_eq(src, s, l, @m154[..]) -> |fir|::SIMD_PK_VPCMPGEUW,
+        span_eq(src, s, l, @m155[..]) -> |fir|::SIMD_PK_VPCMPGTUW,
+        span_eq(src, s, l, @m156[..]) -> |fir|::SIMD_PK_VUHSUBW,
+        span_eq(src, s, l, @m157[..]) -> |fir|::SIMD_PK_VSSHLW,
+        span_eq(src, s, l, @m158[..]) -> |fir|::SIMD_PK_VUSHLW,
+        span_eq(src, s, l, @m159[..]) -> |fir|::SIMD_PK_VSQRSHRUN_I16X8,
+        span_eq(src, s, l, @m160[..]) -> |fir|::SIMD_PK_VADDV_U8X16,
+        span_eq(src, s, l, @m161[..]) -> |fir|::SIMD_PK_VUMINV_U8X16,
+        span_eq(src, s, l, @m162[..]) -> |fir|::SIMD_PK_VUMAXV_U8X16,
+        span_eq(src, s, l, @m163[..]) -> |fir|::SIMD_PK_VADDV_I16X8,
+        span_eq(src, s, l, @m164[..]) -> |fir|::SIMD_PK_VSMINV_I16X8,
+        span_eq(src, s, l, @m165[..]) -> |fir|::SIMD_PK_VSMAXV_I16X8,
+        span_eq(src, s, l, @m166[..]) -> |fir|::SIMD_PK_VUMINV_U16X8,
+        span_eq(src, s, l, @m167[..]) -> |fir|::SIMD_PK_VUMAXV_U16X8,
+        span_eq(src, s, l, @m168[..]) -> |fir|::SIMD_PK_VADDV_I32X4,
+        span_eq(src, s, l, @m169[..]) -> |fir|::SIMD_PK_VSMINV_I32X4,
+        span_eq(src, s, l, @m170[..]) -> |fir|::SIMD_PK_VSMAXV_I32X4,
+        span_eq(src, s, l, @m171[..]) -> |fir|::SIMD_PK_VUMINV_U32X4,
+        span_eq(src, s, l, @m172[..]) -> |fir|::SIMD_PK_VUMAXV_U32X4,
+        span_eq(src, s, l, @m173[..]) -> |fir|::SIMD_PK_VABSPS,
+        span_eq(src, s, l, @m174[..]) -> |fir|::SIMD_PK_VABSPD,
+        span_eq(src, s, l, @m175[..]) -> |fir|::SIMD_PK_VNEGPD,
+        span_eq(src, s, l, @m176[..]) -> |fir|::SIMD_PK_HSUM_F32X4,
+        span_eq(src, s, l, @m177[..]) -> |fir|::SIMD_PK_HMIN_F32X4,
+        span_eq(src, s, l, @m178[..]) -> |fir|::SIMD_PK_HMAX_F32X4,
+        span_eq(src, s, l, @m179[..]) -> |fir|::SIMD_PK_HSUM_F64X2,
+        span_eq(src, s, l, @m180[..]) -> |fir|::SIMD_PK_HMIN_F64X2,
+        span_eq(src, s, l, @m181[..]) -> |fir|::SIMD_PK_HMAX_F64X2,
+        span_eq(src, s, l, @m182[..]) || span_eq(src, s, l, @m183[..]) || span_eq(src, s, l, @m184[..]) || span_eq(src, s, l, @m185[..])
+            || span_eq(src, s, l, @m186[..]) || span_eq(src, s, l, @m187[..]) || span_eq(src, s, l, @m188[..])
+            || span_eq(src, s, l, @m189[..]) || span_eq(src, s, l, @m190[..]) || span_eq(src, s, l, @m191[..]) || span_eq(src, s, l, @m192[..])
+            || span_eq(src, s, l, @m193[..]) || span_eq(src, s, l, @m194[..]) || span_eq(src, s, l, @m195[..]) || span_eq(src, s, l, @m196[..]) -> |fir|::SIMD_PK_VLOAD_LE_U32X4,
         _ -> 0
     }
     }

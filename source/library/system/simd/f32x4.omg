@@ -1,5 +1,3 @@
-use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {omega}/language/core/float/float.omg as flt;
 use simd/mask.omg as mask;
 use simd/simd.omg as simd;
 
@@ -42,42 +40,20 @@ public machine fma(
 
 // --- Portable SIMD operations (std::simd parity) ---
 
-machine abs_f32(value: f32) -> f32 {
-    |flt|::from_bits(|flt|::to_bits(value) & 2147483647u32)
-}
-
-machine neg_f32(value: f32) -> f32 {
-    |flt|::from_bits(|flt|::to_bits(value) ^ 2147483648u32)
-}
-
-machine min_f32(a: f32, b: f32) -> f32 {
-    transition a < b {
-        true -> (a),
-        false -> (b)
-    }
-}
-
-machine max_f32(a: f32, b: f32) -> f32 {
-    transition a > b {
-        true -> (a),
-        false -> (b)
-    }
-}
-
 public machine splat(value: f32) -> |simd|::Lanes<f32, 4> {
     |simd|::Lanes { values: [value, value, value, value] }
 }
 
+machine load_le_bytes_array(raw: @[u8; 16]) -> |simd|::Lanes<f32, 4> {
+    mutable values: [f32; 4];
+    asm { vload_le_f32x4 values, raw }
+    |simd|::Lanes { values: values }
+}
+
 public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<f32, 4>
 requires source.length >= 16u64 && offset <= source.length - 16u64 {
-    |simd|::Lanes {
-        values: [
-            |flt|::from_bits(|bytes|::load_u32_le(source, offset)),
-            |flt|::from_bits(|bytes|::load_u32_le(source, offset + 4u64)),
-            |flt|::from_bits(|bytes|::load_u32_le(source, offset + 8u64)),
-            |flt|::from_bits(|bytes|::load_u32_le(source, offset + 12u64))
-        ]
-    }
+    let raw: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
+    load_le_bytes_array(raw)
 }
 
 public machine store_le_bytes(
@@ -86,25 +62,16 @@ public machine store_le_bytes(
     value: @|simd|::Lanes<f32, 4>
 )
 requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
-    |bytes|::store_u32_le(destination, offset, |flt|::to_bits(value.values[0]));
-    |bytes|::store_u32_le(destination, offset + 4u64, |flt|::to_bits(value.values[1]));
-    |bytes|::store_u32_le(destination, offset + 8u64, |flt|::to_bits(value.values[2]));
-    |bytes|::store_u32_le(destination, offset + 12u64, |flt|::to_bits(value.values[3]));
+    let raw: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
+    mutable encoded: [u8; 16];
+    asm { vstore_le_f32x4 encoded, value.values }
+    $raw = encoded;
 }
 
 public machine to_le_bytes(input: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<u8, 16> {
-    let b0: u32 = |flt|::to_bits(input.values[0]);
-    let b1: u32 = |flt|::to_bits(input.values[1]);
-    let b2: u32 = |flt|::to_bits(input.values[2]);
-    let b3: u32 = |flt|::to_bits(input.values[3]);
-    |simd|::Lanes {
-        values: [
-            (b0 & 255u32) as u8, ((b0 >> 8u32) & 255u32) as u8, ((b0 >> 16u32) & 255u32) as u8, (b0 >> 24u32) as u8,
-            (b1 & 255u32) as u8, ((b1 >> 8u32) & 255u32) as u8, ((b1 >> 16u32) & 255u32) as u8, (b1 >> 24u32) as u8,
-            (b2 & 255u32) as u8, ((b2 >> 8u32) & 255u32) as u8, ((b2 >> 16u32) & 255u32) as u8, (b2 >> 24u32) as u8,
-            (b3 & 255u32) as u8, ((b3 >> 8u32) & 255u32) as u8, ((b3 >> 16u32) & 255u32) as u8, (b3 >> 24u32) as u8
-        ]
-    }
+    mutable values: [u8; 16];
+    asm { vstore_le_f32x4 values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine div(
@@ -129,14 +96,9 @@ public machine neg(input: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<f32, 4> {
 }
 
 public machine abs(input: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<f32, 4> {
-    |simd|::Lanes {
-        values: [
-            abs_f32(input.values[0]),
-            abs_f32(input.values[1]),
-            abs_f32(input.values[2]),
-            abs_f32(input.values[3])
-        ]
-    }
+    mutable values: [f32; 4];
+    asm { vabsps values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine min(
@@ -327,21 +289,21 @@ public machine rotate_elements_right(
 }
 
 public machine reduce_sum(input: @|simd|::Lanes<f32, 4>) -> f32 {
-    (input.values[0] + input.values[1]) + (input.values[2] + input.values[3])
+    mutable out: [f32; 1];
+    asm { hsum_f32x4 out, input.values }
+    out[0]
 }
 
 public machine reduce_min(input: @|simd|::Lanes<f32, 4>) -> f32 {
-    min_f32(
-        min_f32(input.values[0], input.values[1]),
-        min_f32(input.values[2], input.values[3])
-    )
+    mutable out: [f32; 1];
+    asm { hmin_f32x4 out, input.values }
+    out[0]
 }
 
 public machine reduce_max(input: @|simd|::Lanes<f32, 4>) -> f32 {
-    max_f32(
-        max_f32(input.values[0], input.values[1]),
-        max_f32(input.values[2], input.values[3])
-    )
+    mutable out: [f32; 1];
+    asm { hmax_f32x4 out, input.values }
+    out[0]
 }
 
 // Permute four binary32 lanes with a compile-time 8-bit control (`out[i] = input[(Control >> (2 * i)) & 3]`).

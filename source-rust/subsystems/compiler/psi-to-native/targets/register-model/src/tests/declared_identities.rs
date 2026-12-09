@@ -485,6 +485,8 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         packed_cmpeq_u64x2_reg: None,
         packed_cmpgt_i64x2_reg: None,
         packed_copy_128_reg: None,
+        packed_reduce_int_reg: None,
+        packed_shift_lanes_i16x8_reg: None,
         packed_concat_u8x8_reg: None,
         packed_shuffle_general_i16x8_reg: None,
         packed_deinterleave3_u8x16_mem_to_regs: None,

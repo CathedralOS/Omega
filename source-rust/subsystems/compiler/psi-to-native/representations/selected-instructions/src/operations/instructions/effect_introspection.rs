@@ -489,6 +489,17 @@ impl SelectedInstructionKind {
             | Self::PackedWidenMulU8x8ToU16x8Reg
             | Self::PackedWidenMulAddU8x8ToU16x8Reg
             | Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
+            | Self::PackedCmpGeU16x8Reg
+            | Self::PackedCmpGtU16x8Reg
+            | Self::PackedSubHalvingU16x8Reg
+            | Self::PackedShiftLanesI16x8Reg
+            | Self::PackedShiftLanesU16x8Reg
+            | Self::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+            | Self::PackedAbsF32x4Reg
+            | Self::PackedAbsF64x2Reg
+            | Self::PackedNegF64x2Reg
+            | Self::PackedReduceIntReg { .. }
+            | Self::PackedReduceFloatReg { .. }
             | Self::PackedShuffleGeneralI16x8Reg { .. } => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
@@ -1370,6 +1381,17 @@ impl SelectedInstructionKind {
             | Self::PackedWidenMulU8x8ToU16x8Reg
             | Self::PackedWidenMulAddU8x8ToU16x8Reg
             | Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
+            | Self::PackedCmpGeU16x8Reg
+            | Self::PackedCmpGtU16x8Reg
+            | Self::PackedSubHalvingU16x8Reg
+            | Self::PackedShiftLanesI16x8Reg
+            | Self::PackedShiftLanesU16x8Reg
+            | Self::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+            | Self::PackedAbsF32x4Reg
+            | Self::PackedAbsF64x2Reg
+            | Self::PackedNegF64x2Reg
+            | Self::PackedReduceIntReg { .. }
+            | Self::PackedReduceFloatReg { .. }
             | Self::PackedShuffleGeneralI16x8Reg { .. }
             | Self::PackedDeinterleave3U8x16MemToRegs
             | Self::PackedInterleave3U8x16RegsToMem

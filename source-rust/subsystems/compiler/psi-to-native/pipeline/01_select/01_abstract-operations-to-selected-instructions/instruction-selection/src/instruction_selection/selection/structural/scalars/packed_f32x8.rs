@@ -115,10 +115,23 @@ pub(super) fn emit_f32x8(
                 Un::HsumF32x8 => 32,
                 Un::SqrtF32x4
                 | Un::NegF32x4
+                | Un::AbsF32x4
                 | Un::ShuffleF32x4 { .. }
                 | Un::SqrtF64x2
+                | Un::AbsF64x2
+                | Un::NegF64x2
                 | Un::ConvertI32x4ToF32x4
-                | Un::ConvertF32x4ToI32x4Saturating => unreachable!("handled by emit"),
+                | Un::ConvertF32x4ToI32x4Saturating
+                | Un::HsumF32x4
+                | Un::HminF32x4
+                | Un::HmaxF32x4
+                | Un::HsumF64x2
+                | Un::HminF64x2
+                | Un::HmaxF64x2
+                | Un::LoadLeF32x4
+                | Un::StoreLeF32x4
+                | Un::LoadLeF64x2
+                | Un::StoreLeF64x2 => unreachable!("handled by emit"),
             };
             (result, vec![(arg, in_bytes, PackedFloatRole::FirstInput)])
         }

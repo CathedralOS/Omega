@@ -1818,6 +1818,29 @@ pub fn aarch64_register_constraint_catalog(
     });
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),
+        key: crate::AARCH64_PACKED_REDUCE_INT_REG,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Def, GPR64),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: units(&["q31"]),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::AARCH64_PACKED_SHIFT_LANES_I16X8_REG,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(2, RegisterOperandAccess::Def, VECTOR128),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: Vec::new(),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
         key: AARCH64_PACKED_DEINTERLEAVE4_U8X16_MEM_TO_REGS,
         operands: vec![
             allocatable(0, RegisterOperandAccess::Use, GPR64),

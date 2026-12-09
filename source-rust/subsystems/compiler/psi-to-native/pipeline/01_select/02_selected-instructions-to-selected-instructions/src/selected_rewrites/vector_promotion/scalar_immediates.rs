@@ -2004,7 +2004,9 @@ pub(super) fn fold_scalar_immediates(
 
     if !folded_into.is_empty() || !folded_mask6_into.is_empty() {
         let used = collect_used_vregs(function);
-        for (const_vreg, (cons_b, cons_i)) in folded_into {
+        let mut folded_into_sorted: Vec<_> = folded_into.into_iter().collect();
+        folded_into_sorted.sort_unstable_by_key(|&(v, _)| v);
+        for (const_vreg, (cons_b, cons_i)) in folded_into_sorted {
             if used.contains(&const_vreg) || multi_def_vregs.contains(&const_vreg) {
                 continue;
             }
@@ -2032,7 +2034,9 @@ pub(super) fn fold_scalar_immediates(
             merged_work.extend(std::mem::take(&mut cons.provenance.work));
             cons.provenance.work = merged_work;
         }
-        for (mask_vreg, (cons_b, cons_i)) in folded_mask6_into {
+        let mut folded_mask6_sorted: Vec<_> = folded_mask6_into.into_iter().collect();
+        folded_mask6_sorted.sort_unstable_by_key(|&(v, _)| v);
+        for (mask_vreg, (cons_b, cons_i)) in folded_mask6_sorted {
             if used.contains(&mask_vreg) || multi_def_vregs.contains(&mask_vreg) {
                 continue;
             }

@@ -204,10 +204,53 @@ pub enum PackedIntegerPrimitive {
     UnpackLowQuadwordsInLanesI16x16,
     UnpackHighQuadwordsInLanesI16x16,
     NarrowPairInLanesI16x16ToU8x32Saturating,
+    CmpGeU16x8,
+    CmpGtU16x8,
+    SubHalvingU16x8,
+    ShiftLanesI16x8,
+    ShiftLanesU16x8,
+    RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating,
+    ReduceAddU8x16,
+    ReduceMinU8x16,
+    ReduceMaxU8x16,
+    ReduceAddI16x8,
+    ReduceMinI16x8,
+    ReduceMaxI16x8,
+    ReduceMinU16x8,
+    ReduceMaxU16x8,
+    ReduceAddI32x4,
+    ReduceMinI32x4,
+    ReduceMaxI32x4,
+    ReduceMinU32x4,
+    ReduceMaxU32x4,
+    LoadLeI16x8,
+    StoreLeI16x8,
+    LoadLeU16x8,
+    StoreLeU16x8,
+    LoadLeI32x4,
+    StoreLeI32x4,
+    StoreLeU32x4,
+    CastU16x8ToI16x8,
+    CastI16x8ToU16x8,
+    CastU32x4ToI32x4,
+    CastI32x4ToU32x4,
+    AbsF32x4,
+    AbsF64x2,
+    NegF64x2,
+    HsumF32x4,
+    HminF32x4,
+    HmaxF32x4,
+    HsumF64x2,
+    HminF64x2,
+    HmaxF64x2,
+    LoadLeF32x4,
+    StoreLeF32x4,
+    LoadLeF64x2,
+    StoreLeF64x2,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 201] = [
+    pub const ALL: [Self; 244] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -409,6 +452,49 @@ impl PackedIntegerPrimitive {
         Self::UnpackLowQuadwordsInLanesI16x16,
         Self::UnpackHighQuadwordsInLanesI16x16,
         Self::NarrowPairInLanesI16x16ToU8x32Saturating,
+        Self::CmpGeU16x8,
+        Self::CmpGtU16x8,
+        Self::SubHalvingU16x8,
+        Self::ShiftLanesI16x8,
+        Self::ShiftLanesU16x8,
+        Self::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating,
+        Self::ReduceAddU8x16,
+        Self::ReduceMinU8x16,
+        Self::ReduceMaxU8x16,
+        Self::ReduceAddI16x8,
+        Self::ReduceMinI16x8,
+        Self::ReduceMaxI16x8,
+        Self::ReduceMinU16x8,
+        Self::ReduceMaxU16x8,
+        Self::ReduceAddI32x4,
+        Self::ReduceMinI32x4,
+        Self::ReduceMaxI32x4,
+        Self::ReduceMinU32x4,
+        Self::ReduceMaxU32x4,
+        Self::LoadLeI16x8,
+        Self::StoreLeI16x8,
+        Self::LoadLeU16x8,
+        Self::StoreLeU16x8,
+        Self::LoadLeI32x4,
+        Self::StoreLeI32x4,
+        Self::StoreLeU32x4,
+        Self::CastU16x8ToI16x8,
+        Self::CastI16x8ToU16x8,
+        Self::CastU32x4ToI32x4,
+        Self::CastI32x4ToU32x4,
+        Self::AbsF32x4,
+        Self::AbsF64x2,
+        Self::NegF64x2,
+        Self::HsumF32x4,
+        Self::HminF32x4,
+        Self::HmaxF32x4,
+        Self::HsumF64x2,
+        Self::HminF64x2,
+        Self::HmaxF64x2,
+        Self::LoadLeF32x4,
+        Self::StoreLeF32x4,
+        Self::LoadLeF64x2,
+        Self::StoreLeF64x2,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -619,6 +705,49 @@ impl PackedIntegerPrimitive {
             Self::UnpackLowQuadwordsInLanesI16x16 => "vpunpcklqdq_i16x16",
             Self::UnpackHighQuadwordsInLanesI16x16 => "vpunpckhqdq_i16x16",
             Self::NarrowPairInLanesI16x16ToU8x32Saturating => "vpackuswb_in_lanes_i16x16",
+            Self::CmpGeU16x8 => "vpcmpgeuw",
+            Self::CmpGtU16x8 => "vpcmpgtuw",
+            Self::SubHalvingU16x8 => "vuhsubw",
+            Self::ShiftLanesI16x8 => "vsshlw",
+            Self::ShiftLanesU16x8 => "vushlw",
+            Self::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating => "vsqrshrun_i16x8",
+            Self::ReduceAddU8x16 => "vaddv_u8x16",
+            Self::ReduceMinU8x16 => "vuminv_u8x16",
+            Self::ReduceMaxU8x16 => "vumaxv_u8x16",
+            Self::ReduceAddI16x8 => "vaddv_i16x8",
+            Self::ReduceMinI16x8 => "vsminv_i16x8",
+            Self::ReduceMaxI16x8 => "vsmaxv_i16x8",
+            Self::ReduceMinU16x8 => "vuminv_u16x8",
+            Self::ReduceMaxU16x8 => "vumaxv_u16x8",
+            Self::ReduceAddI32x4 => "vaddv_i32x4",
+            Self::ReduceMinI32x4 => "vsminv_i32x4",
+            Self::ReduceMaxI32x4 => "vsmaxv_i32x4",
+            Self::ReduceMinU32x4 => "vuminv_u32x4",
+            Self::ReduceMaxU32x4 => "vumaxv_u32x4",
+            Self::LoadLeI16x8 => "vload_le_i16x8",
+            Self::StoreLeI16x8 => "vstore_le_i16x8",
+            Self::LoadLeU16x8 => "vload_le_u16x8",
+            Self::StoreLeU16x8 => "vstore_le_u16x8",
+            Self::LoadLeI32x4 => "vload_le_i32x4",
+            Self::StoreLeI32x4 => "vstore_le_i32x4",
+            Self::StoreLeU32x4 => "vstore_le_u32x4",
+            Self::CastU16x8ToI16x8 => "vcast_u16x8_to_i16x8",
+            Self::CastI16x8ToU16x8 => "vcast_i16x8_to_u16x8",
+            Self::CastU32x4ToI32x4 => "vcast_u32x4_to_i32x4",
+            Self::CastI32x4ToU32x4 => "vcast_i32x4_to_u32x4",
+            Self::AbsF32x4 => "vabsps",
+            Self::AbsF64x2 => "vabspd",
+            Self::NegF64x2 => "vnegpd",
+            Self::HsumF32x4 => "hsum_f32x4",
+            Self::HminF32x4 => "hmin_f32x4",
+            Self::HmaxF32x4 => "hmax_f32x4",
+            Self::HsumF64x2 => "hsum_f64x2",
+            Self::HminF64x2 => "hmin_f64x2",
+            Self::HmaxF64x2 => "hmax_f64x2",
+            Self::LoadLeF32x4 => "vload_le_f32x4",
+            Self::StoreLeF32x4 => "vstore_le_f32x4",
+            Self::LoadLeF64x2 => "vload_le_f64x2",
+            Self::StoreLeF64x2 => "vstore_le_f64x2",
         }
     }
 
@@ -771,7 +900,12 @@ impl PackedIntegerPrimitive {
             | Self::UnpackHighDoublewordsInLanesI16x16
             | Self::UnpackLowQuadwordsInLanesI16x16
             | Self::UnpackHighQuadwordsInLanesI16x16
-            | Self::NarrowPairInLanesI16x16ToU8x32Saturating => 2,
+            | Self::NarrowPairInLanesI16x16ToU8x32Saturating
+            | Self::CmpGeU16x8
+            | Self::CmpGtU16x8
+            | Self::SubHalvingU16x8
+            | Self::ShiftLanesI16x8
+            | Self::ShiftLanesU16x8 => 2,
             Self::FmaF32x4
             | Self::FmaF32x8
             | Self::FmaF64x2
@@ -830,7 +964,45 @@ impl PackedIntegerPrimitive {
             | Self::ShiftRightI16x16
             | Self::ShiftRightI32x8
             | Self::WidenU8x16ToI16x16
-            | Self::WidenI16x8ToI32x8 => 1,
+            | Self::WidenI16x8ToI32x8
+            | Self::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating
+            | Self::ReduceAddU8x16
+            | Self::ReduceMinU8x16
+            | Self::ReduceMaxU8x16
+            | Self::ReduceAddI16x8
+            | Self::ReduceMinI16x8
+            | Self::ReduceMaxI16x8
+            | Self::ReduceMinU16x8
+            | Self::ReduceMaxU16x8
+            | Self::ReduceAddI32x4
+            | Self::ReduceMinI32x4
+            | Self::ReduceMaxI32x4
+            | Self::ReduceMinU32x4
+            | Self::ReduceMaxU32x4
+            | Self::LoadLeI16x8
+            | Self::StoreLeI16x8
+            | Self::LoadLeU16x8
+            | Self::StoreLeU16x8
+            | Self::LoadLeI32x4
+            | Self::StoreLeI32x4
+            | Self::StoreLeU32x4
+            | Self::CastU16x8ToI16x8
+            | Self::CastI16x8ToU16x8
+            | Self::CastU32x4ToI32x4
+            | Self::CastI32x4ToU32x4
+            | Self::AbsF32x4
+            | Self::AbsF64x2
+            | Self::NegF64x2
+            | Self::HsumF32x4
+            | Self::HminF32x4
+            | Self::HmaxF32x4
+            | Self::HsumF64x2
+            | Self::HminF64x2
+            | Self::HmaxF64x2
+            | Self::LoadLeF32x4
+            | Self::StoreLeF32x4
+            | Self::LoadLeF64x2
+            | Self::StoreLeF64x2 => 1,
         }
     }
 
@@ -854,6 +1026,7 @@ impl PackedIntegerPrimitive {
             | Self::ShuffleU32x4
             | Self::ShuffleF32x4
             | Self::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating
+            | Self::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating
             | Self::ShiftRightI16x16
             | Self::ShiftRightI32x8 => 1,
             _ => 0,

@@ -935,6 +935,139 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::CmpGtI64x2 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::CmpGtI64x2,
             ),
+            PackedIntegerPrimitive::CmpGeU16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::CmpGeU16x8,
+            ),
+            PackedIntegerPrimitive::CmpGtU16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::CmpGtU16x8,
+            ),
+            PackedIntegerPrimitive::SubHalvingU16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::SubHalvingU16x8,
+            ),
+            PackedIntegerPrimitive::ShiftLanesI16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::ShiftLanesI16x8,
+            ),
+            PackedIntegerPrimitive::ShiftLanesU16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::ShiftLanesU16x8,
+            ),
+            PackedIntegerPrimitive::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating {
+                        count: shift_count("vsqrshrun_i16x8")?,
+                    },
+                )
+            }
+            PackedIntegerPrimitive::ReduceAddU8x16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceAddU8x16,
+            ),
+            PackedIntegerPrimitive::ReduceMinU8x16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceMinU8x16,
+            ),
+            PackedIntegerPrimitive::ReduceMaxU8x16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceMaxU8x16,
+            ),
+            PackedIntegerPrimitive::ReduceAddI16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceAddI16x8,
+            ),
+            PackedIntegerPrimitive::ReduceMinI16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceMinI16x8,
+            ),
+            PackedIntegerPrimitive::ReduceMaxI16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceMaxI16x8,
+            ),
+            PackedIntegerPrimitive::ReduceMinU16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceMinU16x8,
+            ),
+            PackedIntegerPrimitive::ReduceMaxU16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceMaxU16x8,
+            ),
+            PackedIntegerPrimitive::ReduceAddI32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceAddI32x4,
+            ),
+            PackedIntegerPrimitive::ReduceMinI32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceMinI32x4,
+            ),
+            PackedIntegerPrimitive::ReduceMaxI32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceMaxI32x4,
+            ),
+            PackedIntegerPrimitive::ReduceMinU32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceMinU32x4,
+            ),
+            PackedIntegerPrimitive::ReduceMaxU32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ReduceMaxU32x4,
+            ),
+            PackedIntegerPrimitive::LoadLeI16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::LoadLeI16x8,
+            ),
+            PackedIntegerPrimitive::StoreLeI16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::StoreLeI16x8,
+            ),
+            PackedIntegerPrimitive::LoadLeU16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::LoadLeU16x8,
+            ),
+            PackedIntegerPrimitive::StoreLeU16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::StoreLeU16x8,
+            ),
+            PackedIntegerPrimitive::LoadLeI32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::LoadLeI32x4,
+            ),
+            PackedIntegerPrimitive::StoreLeI32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::StoreLeI32x4,
+            ),
+            PackedIntegerPrimitive::StoreLeU32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::StoreLeU32x4,
+            ),
+            PackedIntegerPrimitive::CastU16x8ToI16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::CastU16x8ToI16x8,
+            ),
+            PackedIntegerPrimitive::CastI16x8ToU16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::CastI16x8ToU16x8,
+            ),
+            PackedIntegerPrimitive::CastU32x4ToI32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::CastU32x4ToI32x4,
+            ),
+            PackedIntegerPrimitive::CastI32x4ToU32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::CastI32x4ToU32x4,
+            ),
+            PackedIntegerPrimitive::AbsF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::AbsF32x4,
+            ),
+            PackedIntegerPrimitive::AbsF64x2 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::AbsF64x2,
+            ),
+            PackedIntegerPrimitive::NegF64x2 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::NegF64x2,
+            ),
+            PackedIntegerPrimitive::HsumF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x4,
+            ),
+            PackedIntegerPrimitive::HminF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::HminF32x4,
+            ),
+            PackedIntegerPrimitive::HmaxF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::HmaxF32x4,
+            ),
+            PackedIntegerPrimitive::HsumF64x2 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::HsumF64x2,
+            ),
+            PackedIntegerPrimitive::HminF64x2 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::HminF64x2,
+            ),
+            PackedIntegerPrimitive::HmaxF64x2 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::HmaxF64x2,
+            ),
+            PackedIntegerPrimitive::LoadLeF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::LoadLeF32x4,
+            ),
+            PackedIntegerPrimitive::StoreLeF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::StoreLeF32x4,
+            ),
+            PackedIntegerPrimitive::LoadLeF64x2 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::LoadLeF64x2,
+            ),
+            PackedIntegerPrimitive::StoreLeF64x2 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::StoreLeF64x2,
+            ),
         };
         let free = self.machine_lifetimes(target);
         let mut bound = crate::read::regions::Substitution::new();

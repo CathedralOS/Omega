@@ -1301,7 +1301,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 150 | MachineAddress | machine id |
 | 151 | ByteSequenceRead | source place id + structural access + structural path + index value id + length value id + obligation id |
 | 152 | ByteSequenceWrite | destination place id + structural access + structural path + index value id + value id + length value id + obligation id |
-| 153 | PackedFloatUnary | selector byte (0 SplatF32x8, 1 HsumF32x8, 2 SqrtF32x4, 3 SqrtF64x2, 4 ConvertI32x4ToF32x4, 5 ConvertF32x4ToI32x4Saturating, 6 NegF32x4, 7 ShuffleF32x4 + `u8` control mask), source structural argument |
+| 153 | PackedFloatUnary | selector byte (0 SplatF32x8, 1 HsumF32x8, 2 SqrtF32x4, 3 SqrtF64x2, 4 ConvertI32x4ToF32x4, 5 ConvertF32x4ToI32x4Saturating, 6 NegF32x4, 7 ShuffleF32x4 + `u8` control mask, 8 AbsF32x4, 9 AbsF64x2, 10 NegF64x2, 11 HsumF32x4, 12 HminF32x4, 13 HmaxF32x4, 14 HsumF64x2, 15 HminF64x2, 16 HmaxF64x2, 17 LoadLeF32x4, 18 StoreLeF32x4, 19 LoadLeF64x2, 20 StoreLeF64x2), source structural argument |
 | 154 | FxState | `u8` operation (0 Save, 1 Restore) + structural argument |
 | 155 | IntegerBitOp | `u8` operation (0 TrailingZeros, 1 LeadingZeros, 2 SwapBytes) + operand value id |
 | 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16, 1 MulAddI16x8, 2 MulSubI16x8, 3 WidenMulAddU8x8ToU16x8, 4 UdotAddU8x16ToU32x4, 5 SdotAddI8x16ToI32x4), a, b, and c structural arguments |
@@ -1375,8 +1375,12 @@ word interleave over `i16x16` (109), per-128-bit-lane saturating pair pack
 from `i32x8` to `i16x16` (110), per-128-bit-lane low doubleword interleave over
 `i16x16` (111), per-128-bit-lane high doubleword interleave over `i16x16` (112),
 per-128-bit-lane low quadword interleave over `i16x16` (113), per-128-bit-lane
-high quadword interleave over `i16x16` (114), or per-128-bit-lane saturating
-pair narrow from `i16x16` to `u8x32` (115).
+high quadword interleave over `i16x16` (114), per-128-bit-lane saturating pair
+narrow from `i16x16` to `u8x32` (115), unsigned 16-bit greater-or-equal compare
+over `u16x8` (116), unsigned 16-bit greater-than compare over `u16x8` (117),
+unsigned 16-bit halving subtraction over `u16x8` (118), signed 16-bit per-lane
+variable shift over `i16x8` (119), or unsigned 16-bit per-lane variable shift
+over `u16x8` with signed `i16x8` shift counts (120).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte
@@ -1411,7 +1415,17 @@ unsigned saturating rounding narrowing right shift of `u16x8` to `u8x8` (36,
 followed by a count byte from 0 through 8), arithmetic right shift of `i16x16`
 (37, followed by a count byte from 0 through 15), arithmetic right shift of
 `i32x8` (38, followed by a count byte from 0 through 31), 16-byte unsigned
-widening to `i16x16` (39), or 8-word signed widening to `i32x8` (40).
+widening to `i16x16` (39), 8-word signed widening to `i32x8` (40), signed-to-unsigned
+saturating rounding narrowing right shift of `i16x8` to `u8x8` (41, followed by a
+count byte from 0 through 8), horizontal integer reductions to `[u32; 1]` (42
+`vaddv_u8x16`, 43 `vuminv_u8x16`, 44 `vumaxv_u8x16`, 45 `vaddv_i16x8`, 46
+`vsminv_i16x8`, 47 `vsmaxv_i16x8`, 48 `vuminv_u16x8`, 49 `vumaxv_u16x8`, 50
+`vaddv_i32x4`, 51 `vsminv_i32x4`, 52 `vsmaxv_i32x4`, 53 `vuminv_u32x4`, 54
+`vumaxv_u32x4`), or 16-byte little-endian byte loads/stores and vector
+reinterpretations (55 `vload_le_i16x8`, 56 `vstore_le_i16x8`, 57
+`vload_le_u16x8`, 58 `vstore_le_u16x8`, 59 `vload_le_i32x4`, 60
+`vstore_le_i32x4`, 61 `vstore_le_u32x4`, 62 `vcast_u16x8_to_i16x8`, 63
+`vcast_i16x8_to_u16x8`, 64 `vcast_u32x4_to_i32x4`, 65 `vcast_i32x4_to_u32x4`).
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces

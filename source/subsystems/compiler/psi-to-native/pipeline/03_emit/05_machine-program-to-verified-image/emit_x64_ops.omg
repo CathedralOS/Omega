@@ -2346,3 +2346,119 @@ public machine emit_win64_prologue_checked(out: @mutable |obuf|::OutputBuffer, f
 // M21 `RegAllocPlan` unwind metadata (handling frameless leaves `prologue_size == 0`
 // and framed prologues) and monotonic block-level source line entries.
 
+// Pure-SSE2 packed SIMD extension emitter for `emit_x64_plan.omg` (pk 156..=183).
+public machine emit_pk_x64_wave_z2(out: @mutable |obuf|::OutputBuffer, pk: u64, aux: u64) -> bool terminates? {
+    transition pk {
+        156 -> (emit_sse2_rr(out, 217, 200) && emit_sse2_rr(out, 239, 210) && emit_sse2_rr(out, 117, 202) && emit_sse2_rr(out, 111, 193)), // vpcmpgeuw: psubusw xmm1, xmm0; pxor xmm2; pcmpeqw xmm1, xmm2; movdqa xmm0, xmm1
+        157 -> (emit_sse2_rr(out, 217, 193) && emit_sse2_rr(out, 239, 210) && emit_sse2_rr(out, 117, 194) && emit_sse2_rr(out, 117, 210) && emit_sse2_rr(out, 239, 194)), // vpcmpgtuw: psubusw xmm0, xmm1; pcmpeqw 0; pxor all-ones
+        158 -> (emit_sse2_rr(out, 111, 208) && emit_sse2_rr(out, 223, 209) && emit_sse2_sh_imm(out, 113, 242, 15u8) && emit_sse2_sh_imm(out, 113, 210, 15u8) && emit_sse2_sh_imm(out, 113, 208, 1u8) && emit_sse2_sh_imm(out, 113, 209, 1u8) && emit_sse2_rr(out, 249, 193) && emit_sse2_rr(out, 249, 194)), // vuhsubw
+        159 -> emit_pk_x64_shift_lanes(out, true),  // vsshlw
+        160 -> emit_pk_x64_shift_lanes(out, false), // vushlw
+        161 -> match aux == 0 {
+            true -> emit_sse2_rr(out, 103, 192), // packuswb xmm0, xmm0
+            _ -> (aux <= 8 && emit_sse2_rr(out, 239, 201) && emit_sse2_rr(out, 238, 193) && emit_sse2_rr(out, 117, 210) && emit_sse2_sh_imm(out, 113, 210, 15u8) && match aux > 1 { true -> emit_sse2_sh_imm(out, 113, 242, (aux - 1) as u8), _ -> true } && emit_sse2_rr(out, 253, 194) && emit_sse2_sh_imm(out, 113, 208, aux as u8) && emit_sse2_rr(out, 103, 192))
+        },
+        162 -> emit_pk_x64_red8(out, 252), // vaddv_u8x16
+        163 -> emit_pk_x64_red8(out, 218), // vuminv_u8x16
+        164 -> emit_pk_x64_red8(out, 222), // vumaxv_u8x16
+        165 -> emit_pk_x64_red16(out, 253, false, false), // vaddv_i16x8
+        166 -> emit_pk_x64_red16(out, 234, false, false), // vsminv_i16x8
+        167 -> emit_pk_x64_red16(out, 238, false, false), // vsmaxv_i16x8
+        168 -> emit_pk_x64_red16(out, 0, true, false),    // vuminv_u16x8
+        169 -> emit_pk_x64_red16(out, 0, true, true),     // vumaxv_u16x8
+        170 -> emit_pk_x64_red32(out, 0), // vaddv_i32x4
+        171 -> emit_pk_x64_red32(out, 1), // vsminv_i32x4
+        172 -> emit_pk_x64_red32(out, 2), // vsmaxv_i32x4
+        173 -> emit_pk_x64_red32(out, 3), // vuminv_u32x4
+        174 -> emit_pk_x64_red32(out, 4), // vumaxv_u32x4
+        175 -> (emit_sse2_rr(out, 118, 201) && emit_sse2_sh_imm(out, 114, 209, 1u8) && emit_sse2_rr(out, 219, 193)), // vabsps
+        176 -> (emit_sse2_rr(out, 118, 201) && emit_sse2_sh_imm(out, 115, 209, 1u8) && emit_sse2_rr(out, 219, 193)), // vabspd
+        177 -> (emit_sse2_rr(out, 118, 201) && emit_sse2_sh_imm(out, 115, 241, 63u8) && emit_sse2_rr(out, 239, 193)), // vnegpd
+        178 -> (emit_sse2_sh_imm(out, 112, 200, 177u8) && emit_sse_ps_rr(out, 88, 193) && emit_sse2_sh_imm(out, 112, 200, 78u8) && emit_sse_ps_rr(out, 88, 193)), // hsum_f32x4
+        179 -> (emit_sse2_sh_imm(out, 112, 200, 177u8) && emit_pk_x64_fmm(out, false, false) && emit_sse2_sh_imm(out, 112, 200, 78u8) && emit_pk_x64_fmm(out, false, false)), // hmin_f32x4
+        180 -> (emit_sse2_sh_imm(out, 112, 200, 177u8) && emit_pk_x64_fmm(out, true, false) && emit_sse2_sh_imm(out, 112, 200, 78u8) && emit_pk_x64_fmm(out, true, false)),   // hmax_f32x4
+        181 -> (emit_sse2_sh_imm(out, 112, 200, 78u8) && emit_sse2_rr(out, 88, 193)),  // hsum_f64x2
+        182 -> (emit_sse2_sh_imm(out, 112, 200, 78u8) && emit_pk_x64_fmm(out, false, true)), // hmin_f64x2
+        183 -> (emit_sse2_sh_imm(out, 112, 200, 78u8) && emit_pk_x64_fmm(out, true, true)),  // hmax_f64x2
+        _ -> false
+    }
+    machine emit_pk_x64_fmm(out: @mutable |obuf|::OutputBuffer, is_max: bool, is_f64: bool) -> bool terminates? {
+        let op: u8 = match is_max { true -> 95u8, _ -> 93u8 };
+        let ok0: bool = emit_sse2_rr(out, 111, 208) && emit_sse2_rr(out, 111, 217)
+            && match is_f64 { true -> emit_sse2_rr(out, op, 193), _ -> emit_sse_ps_rr(out, op, 193) };
+        let ok1: bool = ok0 && emit_sse2_rr(out, 111, 227)
+            && match is_f64 { true -> emit_sse2_sh_imm(out, 194, 227, 0u8), _ -> (emit_sse_ps_rr(out, 194, 227) && push_u8(out, 0u8)) }
+            && emit_sse2_rr(out, 219, 196) && emit_sse2_rr(out, 223, 226) && emit_sse2_rr(out, 235, 196);
+        ok1 && emit_sse2_rr(out, 111, 226)
+            && match is_f64 { true -> emit_sse2_sh_imm(out, 194, 226, 0u8), _ -> (emit_sse_ps_rr(out, 194, 226) && push_u8(out, 0u8)) }
+            && emit_sse2_rr(out, 219, 196) && emit_sse2_rr(out, 223, 227) && emit_sse2_rr(out, 235, 196)
+    }
+    machine emit_pk_x64_red8(out: @mutable |obuf|::OutputBuffer, op: u8) -> bool terminates? {
+        emit_sse2_rr(out, 111, 200) && emit_sse2_sh_imm(out, 115, 217, 8u8) && emit_sse2_rr(out, op, 193)
+            && emit_sse2_rr(out, 111, 200) && emit_sse2_sh_imm(out, 115, 217, 4u8) && emit_sse2_rr(out, op, 193)
+            && emit_sse2_rr(out, 111, 200) && emit_sse2_sh_imm(out, 115, 217, 2u8) && emit_sse2_rr(out, op, 193)
+            && emit_sse2_rr(out, 111, 200) && emit_sse2_sh_imm(out, 115, 217, 1u8) && emit_sse2_rr(out, op, 193)
+            && emit_sse2_rr(out, 239, 201) && emit_sse2_rr(out, 96, 193) && emit_sse2_rr(out, 97, 193) && emit_sse2_rr(out, 126, 192)
+    }
+    machine emit_pk_x64_red16(out: @mutable |obuf|::OutputBuffer, op: u8, uns: bool, is_max: bool) -> bool terminates? {
+        step16(out, op, uns, is_max, 8u8) && step16(out, op, uns, is_max, 4u8) && step16(out, op, uns, is_max, 2u8)
+            && emit_sse2_rr(out, 239, 201) && emit_sse2_rr(out, 97, 193) && emit_sse2_rr(out, 126, 192)
+        machine step16(out: @mutable |obuf|::OutputBuffer, op: u8, uns: bool, is_max: bool, sh: u8) -> bool terminates? {
+            emit_sse2_rr(out, 111, 200) && emit_sse2_sh_imm(out, 115, 217, sh) && match uns {
+                false -> emit_sse2_rr(out, op, 193),
+                true -> (emit_sse2_rr(out, 111, 208) && emit_sse2_rr(out, 217, 209) && match is_max {
+                    false -> emit_sse2_rr(out, 249, 194),
+                    true -> (emit_sse2_rr(out, 253, 202) && emit_sse2_rr(out, 111, 193))
+                })
+            }
+        }
+    }
+    machine emit_pk_x64_red32(out: @mutable |obuf|::OutputBuffer, mode: u64) -> bool terminates? {
+        let uns: bool = mode >= 3;
+        let is_max: bool = mode == 2 || mode == 4;
+        let ok0: bool = match uns {
+            true -> (emit_sse2_rr(out, 118, 219) && emit_sse2_sh_imm(out, 114, 243, 31u8) && emit_sse2_rr(out, 239, 195)),
+            false -> true
+        };
+        ok0 && step32(out, mode == 0, is_max, 8u8) && step32(out, mode == 0, is_max, 4u8)
+            && match uns { true -> emit_sse2_rr(out, 239, 195), false -> true }
+            && emit_sse2_rr(out, 126, 192)
+        machine step32(out: @mutable |obuf|::OutputBuffer, is_add: bool, is_max: bool, sh: u8) -> bool terminates? {
+            emit_sse2_rr(out, 111, 200) && emit_sse2_sh_imm(out, 115, 217, sh) && match is_add {
+                true -> emit_sse2_rr(out, 254, 193),
+                false -> (match is_max {
+                    true -> (emit_sse2_rr(out, 111, 208) && emit_sse2_rr(out, 102, 209)),
+                    false -> (emit_sse2_rr(out, 111, 209) && emit_sse2_rr(out, 102, 208))
+                } && emit_sse2_rr(out, 219, 194) && emit_sse2_rr(out, 223, 209) && emit_sse2_rr(out, 235, 194))
+            }
+        }
+    }
+    machine emit_pk_x64_shift_lanes(out: @mutable |obuf|::OutputBuffer, signed: bool) -> bool terminates? {
+        let ok0: bool = emit_sse2_sh_imm(out, 113, 241, 8u8) && emit_sse2_sh_imm(out, 113, 225, 8u8)
+            && emit_sse2_rr(out, 111, 208) // xmm2 = xmm0 (left path)
+            && emit_sse2_rr(out, 117, 219) && emit_sse2_sh_imm(out, 113, 211, 12u8)
+            && emit_sse2_rr(out, 111, 225) && emit_sse2_rr(out, 101, 227) && emit_sse2_rr(out, 223, 226) && emit_sse2_rr(out, 111, 212);
+        let ok1: bool = ok0
+            && sh_l(out, 15u8, 1u8) && sh_l(out, 14u8, 2u8) && sh_l(out, 13u8, 4u8) && sh_l(out, 12u8, 8u8)
+            && emit_sse2_rr(out, 239, 219) && emit_sse2_rr(out, 249, 217) // xmm3 = -s
+            && emit_sse2_rr(out, 117, 228) && emit_sse2_sh_imm(out, 113, 212, 12u8)
+            && match signed {
+                true -> emit_sse2_rr(out, 234, 220),
+                false -> (emit_sse2_rr(out, 111, 235) && emit_sse2_rr(out, 101, 236) && emit_sse2_rr(out, 223, 232) && emit_sse2_rr(out, 111, 197))
+            };
+        ok1 && sh_r(out, signed, 15u8, 1u8) && sh_r(out, signed, 14u8, 2u8) && sh_r(out, signed, 13u8, 4u8) && sh_r(out, signed, 12u8, 8u8)
+            && emit_sse2_rr(out, 111, 225) && emit_sse2_sh_imm(out, 113, 228, 15u8)
+            && emit_sse2_rr(out, 219, 196) && emit_sse2_rr(out, 223, 226) && emit_sse2_rr(out, 235, 196)
+        machine sh_l(out: @mutable |obuf|::OutputBuffer, sh_bit: u8, k: u8) -> bool terminates? {
+            emit_sse2_rr(out, 111, 225) && emit_sse2_sh_imm(out, 113, 244, sh_bit) && emit_sse2_sh_imm(out, 113, 228, 15u8)
+                && emit_sse2_rr(out, 111, 234) && emit_sse2_sh_imm(out, 113, 245, k)
+                && emit_sse2_rr(out, 219, 236) && emit_sse2_rr(out, 223, 226) && emit_sse2_rr(out, 235, 229) && emit_sse2_rr(out, 111, 212)
+        }
+        machine sh_r(out: @mutable |obuf|::OutputBuffer, signed: bool, sh_bit: u8, k: u8) -> bool terminates? {
+            emit_sse2_rr(out, 111, 227) && emit_sse2_sh_imm(out, 113, 244, sh_bit) && emit_sse2_sh_imm(out, 113, 228, 15u8)
+                && emit_sse2_rr(out, 111, 232) && emit_sse2_sh_imm(out, 113, match signed { true -> 229u8, false -> 213u8 }, k)
+                && emit_sse2_rr(out, 219, 236) && emit_sse2_rr(out, 223, 224) && emit_sse2_rr(out, 235, 229) && emit_sse2_rr(out, 111, 196)
+        }
+    }
+}
+
