@@ -29,6 +29,8 @@ mod host_filesystem;
 mod host_process;
 #[cfg(windows)]
 mod host_windows_gui;
+#[cfg(windows)]
+mod host_windows_network;
 mod ipc;
 #[path = "private_filesystem/private_filesystem.rs"]
 mod private_filesystem;
@@ -50,6 +52,8 @@ pub use host_filesystem::{KernelOperand, KernelResult, LINUX_AT_FDCWD, LinuxFile
 pub use host_process::{linux_getpgid, linux_getpid};
 #[cfg(windows)]
 pub use host_windows_gui::windows_gui;
+#[cfg(windows)]
+pub use host_windows_network::windows_network;
 pub use native_provider_runtime::{
     NativeAdapterId, NativeAdapterStorage, NativeArgument, NativeHomeId, NativeParameterStorage,
     NativeProviderCommand, NativeProviderError, NativeProviderOperation, NativeProviderProcess,

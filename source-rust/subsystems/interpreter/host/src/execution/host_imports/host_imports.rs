@@ -61,6 +61,7 @@ pub(super) mod program_launch;
 mod storage;
 mod wasm;
 mod windows_gui;
+mod windows_network;
 
 use io::{buffered_output, descriptor_io, descriptor_mode, network_address};
 use numerics::{
@@ -819,6 +820,12 @@ pub(super) fn bind<'host>(
                     binding
                 ));
                 bind_admitted!(windows_gui::WindowsGuiImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                ));
+                bind_admitted!(windows_network::WindowsNetworkImport::admit(
                     program,
                     declaration,
                     binding,
