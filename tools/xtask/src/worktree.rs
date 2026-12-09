@@ -330,9 +330,126 @@ fn is_dirty(worktree_path: &Path) -> bool {
     !out.status.success() || !String::from_utf8_lossy(&out.stdout).trim().is_empty()
 }
 
+/// Compute the stable git patch-id of a unified diff piped on stdin.
+fn patch_ids_for_diff(main_root: &Path, diff_bytes: &[u8]) -> Option<Vec<String>> {
+    use std::io::Write as _;
+    let mut child = Command::new("git")
+        .args(["patch-id", "--stable"])
+        .current_dir(main_root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(diff_bytes);
+    }
+    let out = child.wait_with_output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let ids = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|id| !id.is_empty() && !id.bytes().all(|b| b == b'0'))
+        .map(ToOwned::to_owned)
+        .collect();
+    Some(ids)
+}
+
+/// Recognize commits already squash-merged into `origin/main` (whose remote PR
+/// branch was deleted on merge, leaving the detached worktree HEAD on a
+/// different commit OID than the squash commit on `origin/main`).
+fn is_squash_merged_into_main(main_root: &Path, head: &str) -> bool {
+    let Ok(mb_out) = Command::new("git")
+        .args(["merge-base", "origin/main", head])
+        .current_dir(main_root)
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    if !mb_out.status.success() {
+        return false;
+    }
+    let merge_base = String::from_utf8_lossy(&mb_out.stdout).trim().to_owned();
+    if merge_base.is_empty() {
+        return false;
+    }
+    if merge_base == head {
+        return true;
+    }
+
+    // 1. Compare the branch's squashed diff patch-id against commits landed on
+    //    `origin/main` since `merge_base` (capped to 250 commits).
+    let Ok(branch_diff) = Command::new("git")
+        .args(["diff", "--binary", &merge_base, head])
+        .current_dir(main_root)
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    if !branch_diff.status.success() {
+        return false;
+    }
+    if branch_diff.stdout.is_empty() {
+        return true;
+    }
+    if let Some(branch_ids) = patch_ids_for_diff(main_root, &branch_diff.stdout)
+        && let Some(target_id) = branch_ids.first()
+        && let Ok(main_log) = Command::new("git")
+            .args([
+                "log",
+                "-n",
+                "250",
+                "-p",
+                "--binary",
+                &format!("{merge_base}..origin/main"),
+            ])
+            .current_dir(main_root)
+            .stdin(Stdio::null())
+            .output()
+        && main_log.status.success()
+        && let Some(main_ids) = patch_ids_for_diff(main_root, &main_log.stdout)
+        && main_ids.iter().any(|id| id == target_id)
+    {
+        return true;
+    }
+
+    // 2. Fallback: if every file touched by `merge_base..head` now matches
+    //    `origin/main` byte-for-byte, the work is already on `origin/main`.
+    let Ok(files_out) = Command::new("git")
+        .args(["diff", "--name-only", &merge_base, head])
+        .current_dir(main_root)
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    if !files_out.status.success() {
+        return false;
+    }
+    let files: Vec<String> = String::from_utf8_lossy(&files_out.stdout)
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    if files.is_empty() {
+        return true;
+    }
+    let mut cmd = Command::new("git");
+    cmd.args(["diff", "--quiet", head, "origin/main", "--"])
+        .args(&files)
+        .current_dir(main_root)
+        .stdin(Stdio::null());
+    cmd.status().is_ok_and(|s| s.success())
+}
+
 /// Whether `head` holds commits that exist only in this worktree: not on
-/// `origin/main` and not on any remote branch. Resetting such a worktree would
-/// leave those commits unreachable. An unreadable answer counts as unsaved.
+/// `origin/main`, not on any remote branch, and not squash-merged into
+/// `origin/main`. Resetting such a worktree would leave those commits
+/// unreachable. An unreadable answer counts as unsaved.
 fn has_unsaved_commits(main_root: &Path, head: &str) -> bool {
     if head.is_empty() {
         return false;
@@ -361,7 +478,11 @@ fn has_unsaved_commits(main_root: &Path, head: &str) -> bool {
     else {
         return true;
     };
-    !out.status.success() || String::from_utf8_lossy(&out.stdout).trim().is_empty()
+    let on_remote = out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty();
+    if on_remote {
+        return false;
+    }
+    !is_squash_merged_into_main(main_root, head)
 }
 
 /// Restored checkouts may have fetched only main even though their detached
@@ -2183,5 +2304,86 @@ mod tests {
         assert!(super::parse_prune_args(&args(&["prune", "--keep-warm", "abc"])).is_err());
         assert!(super::parse_prune_args(&args(&["prune", "--keep"])).is_err());
         assert!(super::parse_prune_args(&args(&["prune", "--unknown"])).is_err());
+    }
+
+    #[test]
+    fn has_unsaved_commits_recognizes_squash_merged_branch_after_remote_delete() {
+        let scratch = std::env::temp_dir().join(format!(
+            "omega-wt-squash-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&scratch).unwrap();
+        let run_git = |args: &[&str]| -> String {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&scratch)
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.name", "Test"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+        fs::write(scratch.join("lib.rs"), "fn base() {}\n").unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "base"]);
+        run_git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+        // Create a 2-commit topic whose commits will be squash-merged onto origin/main.
+        run_git(&["checkout", "-b", "topic"]);
+        fs::write(scratch.join("lib.rs"), "fn base() {}\nfn part1() {}\n").unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "wip 1"]);
+        fs::write(
+            scratch.join("lib.rs"),
+            "fn base() {}\nfn part1() {}\nfn part2() {}\n",
+        )
+        .unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "wip 2"]);
+        let squashed_head = run_git(&["rev-parse", "HEAD"]);
+
+        // Before merge, the local commits must be treated as unsaved.
+        assert!(super::has_unsaved_commits(&scratch, &squashed_head));
+
+        // Simulate `gh pr merge --squash --delete-branch`: squash onto main,
+        // then advance main one more commit on an unrelated file.
+        run_git(&["checkout", "main"]);
+        fs::write(
+            scratch.join("lib.rs"),
+            "fn base() {}\nfn part1() {}\nfn part2() {}\n",
+        )
+        .unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "tools: squash landed (#1)"]);
+        fs::write(scratch.join("other.rs"), "fn later() {}\n").unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "later unrelated commit"]);
+        run_git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+        // Squash-merged HEAD is now safe to release even with no remote topic branch.
+        assert!(!super::has_unsaved_commits(&scratch, &squashed_head));
+
+        // A genuinely unmerged commit on top must still be protected as unsaved.
+        run_git(&["checkout", "--detach", &squashed_head]);
+        fs::write(scratch.join("unmerged.rs"), "fn unsaved() {}\n").unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "unmerged local work"]);
+        let unmerged_head = run_git(&["rev-parse", "HEAD"]);
+        assert!(super::has_unsaved_commits(&scratch, &unmerged_head));
+
+        let _ = fs::remove_dir_all(&scratch);
     }
 }

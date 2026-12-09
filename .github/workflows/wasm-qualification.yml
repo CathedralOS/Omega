@@ -24,7 +24,8 @@ on:
       - "source-rust/subsystems/interpreter/**"
       - "source-rust/application/tests/wasm_compare_tests.rs"
       - "source/library/system/targets/wasm*/**"
-      - "tools/xtask/src/**"
+      - "tools/xtask/src/samples/wasm.rs"
+      - "tools/xtask/src/qualification.rs"
       - ".github/workflows/wasm-qualification.yml"
 
 concurrency:
@@ -35,6 +36,7 @@ jobs:
   wasm_differential:
     name: Wasm / Psi agreement (${{ github.event.inputs.target || 'wasm32_wasi' }})
     runs-on: [self-hosted]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d85e538078e36cf38b85af677262 # v4
         with:

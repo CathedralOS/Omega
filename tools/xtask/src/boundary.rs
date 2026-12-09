@@ -790,24 +790,32 @@ fn collect_files_with_ext(
             return;
         }
     };
-    let mut paths = Vec::new();
+    let mut entries_with_type = Vec::new();
     for entry in entries {
         match entry {
-            Ok(entry) => paths.push(entry.path()),
+            Ok(entry) => {
+                let path = entry.path();
+                let is_dir = match entry.file_type() {
+                    Ok(ft) if ft.is_symlink() => path.is_dir(),
+                    Ok(ft) => ft.is_dir(),
+                    Err(error) => {
+                        violations.push(format!("{}: {error}", path.display()));
+                        continue;
+                    }
+                };
+                entries_with_type.push((path, is_dir));
+            }
             Err(error) => violations.push(format!("{}: {error}", dir.display())),
         }
     }
-    paths.sort();
-    for path in paths {
-        match path.metadata() {
-            Ok(metadata) if metadata.is_dir() => {
-                if path.file_name().is_some_and(|name| name != "_recycling") {
-                    collect_files_with_ext(&path, ext, out, violations);
-                }
+    entries_with_type.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, is_dir) in entries_with_type {
+        if is_dir {
+            if path.file_name().is_some_and(|name| name != "_recycling") {
+                collect_files_with_ext(&path, ext, out, violations);
             }
-            Ok(_) if path.extension().is_some_and(|e| e == ext) => out.push(path),
-            Ok(_) => {}
-            Err(error) => violations.push(format!("{}: {error}", path.display())),
+        } else if path.extension().is_some_and(|e| e == ext) {
+            out.push(path);
         }
     }
 }
@@ -908,6 +916,7 @@ fn line_calls_any(line: &str, entries: &[&str]) -> bool {
 
 /// Report each line in the active Rust implementation that calls one of `entries`
 /// outside the files or directories in `allowed` and outside tests.
+#[cfg(test)]
 fn call_violations(
     root: &Path,
     entries: &[&str],
@@ -918,6 +927,7 @@ fn call_violations(
     call_violations_in(root, "source-rust", entries, allowed, declarations, reason)
 }
 
+#[cfg(test)]
 fn call_violations_in(
     root: &Path,
     scope: &str,
@@ -1071,22 +1081,10 @@ pub fn single_form_entry_violations(root: &Path) -> Vec<String> {
     violations
 }
 
-/// Keep the target-operation plan validator on explicit validation and test
-/// paths. It derives the execution plan again, so calling it during ordinary
-/// compilation would repeat the preparation work.
-pub fn plan_validator_call_violations(root: &Path) -> Vec<String> {
-    call_violations(
-        root,
-        PLAN_VALIDATOR_ENTRIES,
-        PLAN_VALIDATOR_CALLERS,
-        &[],
-        "stage 02's plan validator is called outside the explicit validator request and tests",
-    )
-}
-
 /// Stage 04 publishes the prepared execution plan; its working program is
 /// scratch that only stage 04 and validators of its output may read. A later
 /// stage that read it would depend on a form the plan was meant to replace.
+#[cfg(test)]
 pub fn working_program_read_violations(root: &Path) -> Vec<String> {
     call_violations(
         root,
@@ -1102,6 +1100,7 @@ pub fn working_program_read_violations(root: &Path) -> Vec<String> {
 
 /// Package review reads issued source demand, and an audited image reads its
 /// own frozen target. Only the original publishing operations can issue them.
+#[cfg(test)]
 fn retained_publication_violations(root: &Path) -> Vec<String> {
     let mut errors = call_violations_in(
         root,
@@ -1165,6 +1164,7 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
 }
 
 /// Production must not reach stage 04 through a replay helper or its import.
+#[cfg(test)]
 pub fn image_replay_read_violations(root: &Path) -> Vec<String> {
     call_violations(
         root,
@@ -1177,6 +1177,7 @@ pub fn image_replay_read_violations(root: &Path) -> Vec<String> {
 
 /// Backend publication reads current callable facts and the carried preparation
 /// root, not the target operation plan or the earlier optimization output.
+#[cfg(test)]
 pub fn backend_execution_plan_read_violations(root: &Path) -> Vec<String> {
     call_violations_in(
         root,
@@ -1190,16 +1191,7 @@ pub fn backend_execution_plan_read_violations(root: &Path) -> Vec<String> {
     )
 }
 
-pub fn installation_mutation_violations(root: &Path) -> Vec<String> {
-    call_violations(
-        root,
-        RETIRED_INSTALLATION_SETTERS,
-        &[],
-        &[],
-        "installation records mutate a prepared stage output; bind one checked receipt in the driver and pass it beside the plan",
-    )
-}
-
+#[cfg(test)]
 pub fn representation_spelling_violations(root: &Path) -> Vec<String> {
     let mut violations = Vec::new();
     for owner in [
@@ -1227,6 +1219,266 @@ pub fn representation_spelling_violations(root: &Path) -> Vec<String> {
             }
         }
     }
+    violations
+}
+
+struct SourceCallRule {
+    scope: &'static str,
+    entries: &'static [&'static str],
+    allowed: &'static [&'static str],
+    declarations: &'static [(&'static str, &'static str)],
+    reason: &'static str,
+}
+
+const SOURCE_RUST_CALL_RULES: &[SourceCallRule] = &[
+    SourceCallRule {
+        scope: "source-rust",
+        entries: &["bind_target_reach"],
+        allowed: &[
+            "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/execution_scope.rs",
+        ],
+        declarations: &[(
+            "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/native_execution_scope.rs",
+            "pub fn bind_target_reach(",
+        )],
+        reason: "stage 01 issues reachability before a native body can be lowered",
+    },
+    SourceCallRule {
+        scope: "source-rust",
+        entries: PLAN_VALIDATOR_ENTRIES,
+        allowed: PLAN_VALIDATOR_CALLERS,
+        declarations: &[],
+        reason: "stage 02's plan validator is called outside the explicit validator request and tests",
+    },
+    SourceCallRule {
+        scope: "source-rust",
+        entries: WORKING_PROGRAM_ACCESSORS,
+        allowed: WORKING_PROGRAM_READERS,
+        declarations: &[(
+            TARGET_REPLAY_RECORD,
+            "pub fn working_program_for_validation(&self) -> &TargetOperationPlan {",
+        )],
+        reason: "the target-operation working program is read outside stage 04, its validators and tests; read the prepared execution plan",
+    },
+    SourceCallRule {
+        scope: "source-rust",
+        entries: &["publish_package_review_numeric_requirements"],
+        allowed: &[
+            "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/package_review.rs",
+        ],
+        declarations: &[(
+            "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/package_review.rs",
+            "pub(crate) fn publish_package_review_numeric_requirements(",
+        )],
+        reason: "package numeric review demand can only be issued when publishing the accepted provider request",
+    },
+    SourceCallRule {
+        scope: "source-rust",
+        entries: &["issue_target_provider_demand"],
+        allowed: &[
+            "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers/publication.rs",
+            "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/demand.rs",
+        ],
+        declarations: &[],
+        reason: "only the accepted source judgment can issue target provider demand for its published artifact",
+    },
+    SourceCallRule {
+        scope: "source-rust",
+        entries: &["retain_selected_body_facts"],
+        allowed: &[
+            "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs",
+        ],
+        declarations: &[(
+            "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs",
+            "pub fn retain_selected_body_facts(",
+        )],
+        reason: "only instruction selection may issue the joined body facts",
+    },
+    SourceCallRule {
+        scope: "source-rust",
+        entries: &["into_framed_body_facts"],
+        allowed: &[
+            "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/src/imports.rs",
+        ],
+        declarations: &[(
+            "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs",
+            "pub fn into_framed_body_facts(",
+        )],
+        reason: "only frame publication may open the carried body facts",
+    },
+    SourceCallRule {
+        scope: "source-rust",
+        entries: &["retain_target_operations"],
+        allowed: &[
+            "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/target_lowering.rs",
+        ],
+        declarations: &[(
+            TARGET_REPLAY_RECORD,
+            "pub(crate) fn retain_target_operations(",
+        )],
+        reason: "only native program planning can issue the archived target with its emitted facts",
+    },
+    SourceCallRule {
+        scope: "source-rust",
+        entries: &["issue_target_audit"],
+        allowed: &[TARGET_REPLAY_RECORD],
+        declarations: &[(
+            "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary/src/publication/admission.rs",
+            "pub fn issue_target_audit(&mut self) -> Result<(), &'static str> {",
+        )],
+        reason: "only the target replay issuer can mint a target audit token",
+    },
+    SourceCallRule {
+        scope: "source-rust",
+        entries: &[
+            "target_for_correspondence",
+            ".retained_target_operations",
+            "::retained_target_operations",
+        ],
+        allowed: &[
+            "source-rust/subsystems/compiler/psi-to-native/tests/physical_publication/mod.rs",
+            "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
+        ],
+        declarations: &[(
+            TARGET_REPLAY_RECORD,
+            "pub fn target_for_correspondence(&self) -> &TargetOperationsForReplay {",
+        )],
+        reason: "only explicit object correspondence audits may inspect the original target forms",
+    },
+    SourceCallRule {
+        scope: "source-rust",
+        entries: IMAGE_REPLAY_GATEWAYS,
+        allowed: IMAGE_REPLAY_READERS,
+        declarations: &[],
+        reason: "image production names a retained-program replay gateway; read the prepared execution plan",
+    },
+    SourceCallRule {
+        scope: "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image",
+        entries: &["execution_plan"],
+        allowed: &[
+            "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
+        ],
+        declarations: &[],
+        reason: "backend production reads an earlier execution plan; read current execution contracts",
+    },
+    SourceCallRule {
+        scope: "source-rust",
+        entries: RETIRED_INSTALLATION_SETTERS,
+        allowed: &[],
+        declarations: &[],
+        reason: "installation records mutate a prepared stage output; bind one checked receipt in the driver and pass it beside the plan",
+    },
+];
+
+/// Evaluate `representation_spelling_violations` and every `SOURCE_RUST_CALL_RULES`
+/// check in one parallel pass so each `.rs` file under `source-rust/` is read once.
+fn source_rust_audit_violations(root: &Path) -> Vec<String> {
+    let mut violations = Vec::new();
+    let rust_root = root.join("source-rust");
+    if !rust_root.is_dir() {
+        return vec!["source-rust: implementation directory is missing".to_owned()];
+    }
+    for scope in [
+        "source-rust/subsystems/compiler",
+        "source-rust/subsystems/interpreter",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image",
+    ] {
+        if !root.join(scope).is_dir() {
+            violations.push(format!("{scope}: implementation directory is missing"));
+        }
+    }
+
+    let mut files = Vec::new();
+    collect_rs_files(&rust_root, &mut files, &mut violations);
+
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 8);
+    let chunk_size = files.len().div_ceil(workers).max(1);
+
+    let thread_results = std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for chunk in files.chunks(chunk_size) {
+            handles.push(s.spawn(move || {
+                let mut local = Vec::new();
+                for path in chunk {
+                    let rel = path
+                        .strip_prefix(root)
+                        .unwrap_or(path)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    let check_spelling = rel.starts_with("source-rust/subsystems/compiler/")
+                        || rel.starts_with("source-rust/subsystems/interpreter/");
+                    let is_test = is_test_source(&rel);
+                    let any_call_rule = !is_test
+                        && SOURCE_RUST_CALL_RULES.iter().any(|rule| {
+                            (rel == rule.scope || rel.starts_with(&format!("{}/", rule.scope)))
+                                && !rule.allowed.iter().any(|owner| {
+                                    if owner.ends_with('/') {
+                                        rel.starts_with(owner)
+                                    } else {
+                                        rel == *owner
+                                    }
+                                })
+                        });
+                    if !check_spelling && !any_call_rule {
+                        continue;
+                    }
+                    let Some(text) = read_audited_source(path, &rel, &mut local) else {
+                        continue;
+                    };
+                    if check_spelling && text.contains("\"string\"") {
+                        for (index, line) in text.lines().enumerate() {
+                            if line_has_retired_string_representation_spelling(line) {
+                                local.push(format!(
+                                    "{rel}:{}: runtime representation depends on retired text spelling",
+                                    index + 1
+                                ));
+                            }
+                        }
+                    }
+                    if !is_test {
+                        for rule in SOURCE_RUST_CALL_RULES {
+                            if !(rel == rule.scope
+                                || rel.starts_with(&format!("{}/", rule.scope)))
+                            {
+                                continue;
+                            }
+                            if rule.allowed.iter().any(|owner| {
+                                if owner.ends_with('/') {
+                                    rel.starts_with(owner)
+                                } else {
+                                    rel == *owner
+                                }
+                            }) {
+                                continue;
+                            }
+                            if !rule.entries.iter().any(|entry| text.contains(entry)) {
+                                continue;
+                            }
+                            for (index, line) in text.lines().enumerate() {
+                                if line_calls_any(line, rule.entries)
+                                    && !rule.declarations.iter().any(|(file, declaration)| {
+                                        rel == *file && line.trim() == *declaration
+                                    })
+                                {
+                                    local.push(format!("{rel}:{}: {}", index + 1, rule.reason));
+                                }
+                            }
+                        }
+                    }
+                }
+                local
+            }));
+        }
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("boundary worker thread panicked"))
+            .collect::<Vec<_>>()
+    });
+    violations.extend(thread_results);
+    violations.sort();
     violations
 }
 
@@ -1451,24 +1703,8 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         if ownership_only {
             return Ok(violations);
         }
-        violations.extend(representation_spelling_violations(&root));
-        violations.extend(call_violations(
-            &root,
-            &["bind_target_reach"],
-            &["source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/execution_scope.rs"],
-            &[(
-                "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/native_execution_scope.rs",
-                "pub fn bind_target_reach(",
-            )],
-            "stage 01 issues reachability before a native body can be lowered",
-        ));
-        violations.extend(plan_validator_call_violations(&root));
         violations.extend(single_form_entry_violations(&root));
-        violations.extend(working_program_read_violations(&root));
-        violations.extend(retained_publication_violations(&root));
-        violations.extend(image_replay_read_violations(&root));
-        violations.extend(backend_execution_plan_read_violations(&root));
-        violations.extend(installation_mutation_violations(&root));
+        violations.extend(source_rust_audit_violations(&root));
         for dependency in [
             "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input",
             "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission",
