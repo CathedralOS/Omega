@@ -14,6 +14,7 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_calls.omg as lcal
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_path_calls.omg as lpth;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt.omg as lprt;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_stmts.omg as lstm;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_asm.omg as lasm;
 
 public machine lifecycle_example(
     ts: @mutable |lex|::TokenStream,
@@ -514,7 +515,7 @@ machine lower_machine_core(
         transition {
             (k == |lex|::TOK_RBRACE && i == ts.count) || k == |lex|::TOK_MACHINE -> finish_unit(src, prog, pos, ir),
             i < 4084 && |llfp|::begins_local(ts, i, k)            -> do_let(src, prog, mono, prov, ts, i, base, ir),
-            k == |lex|::TOK_ASM && i < 4090 && k1 == |lex|::TOK_LBRACE -> do_asm_packed(src, prog, mono, prov, ts, i, pos, base, ir),
+            k == |lex|::TOK_ASM && i < 4090 -> do_asm_stmt(src, prog, mono, prov, ts, i, pos, base, ir),
             k == |lex|::TOK_TRANSITION && i < 4089     -> |lstm|::lower_transition(src, prog, mono, prov, ts, i, base, ir),
             k == |lex|::TOK_DOLLAR && i < 4092 && k1 == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_EQ
                 -> do_deref_assign(src, prog, mono, prov, ts, i, base, ir),
@@ -768,9 +769,15 @@ machine lower_machine_core(
         step_stmt(src, prog, mono, prov, ts, next_i, i, base, ir)
     }
 
-    machine do_asm_packed(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool
+    machine do_asm_stmt(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool
     requires i < 4090 terminates? {
-        let next_i: u64 = |lstm|::lower_asm_packed_stmt(src, prog, mono, prov, ts, i, pos, base, ir);
+        let is_packed: bool = |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACE
+            && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT
+            && |lcor|::lookup_simd_packed_op(src, |lcor|::tok_abs_start(ts, i + 2, base), |lcor|::tok_len(ts, i + 2)) > 0;
+        let next_i: u64 = match is_packed {
+            true -> |lstm|::lower_asm_packed_stmt(src, prog, mono, prov, ts, i, pos, base, ir),
+            _ -> |lasm|::lower_checked_asm_stmt(src, prog, mono, prov, ts, i, pos, base, ir)
+        };
         step_stmt(src, prog, mono, prov, ts, next_i, i, base, ir)
     }
 

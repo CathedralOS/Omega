@@ -786,10 +786,42 @@ machine lower_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutab
     require_true(test_lower_m3_track_b_and_hooks(ts, prog, mono, ir));
 }
 
+machine test_checked_asm_cfg_and_twins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+    // Positive: checked inline asm countdown CFG with clobbers, rank decrease, and nested `asm machine` blocks.
+    let pos_cfg: [u8; 278] = "machine f(seed: u32) -> u32 requires seed == 2 { mutable out: u32 = 99; asm clobbers rax, rflags { mov eax, seed; jmp lp; asm machine lp requires eax > 0 terminates by eax -> u32 { sub eax, 1; jnz lp; transition -> dn; } asm machine dn requires eax == 0 { mov out, eax } } out }";
+    let ok_cfg: bool = |index|::scan_file(@pos_cfg[..], ts, prog)
+        && lower_plain(@pos_cfg[..], prog, mono, 1, ts, ir) && ir.ok;
+
+    // Positive: checked asm fences with `clobbers none` and `requires`/`ensures`.
+    let pos_fence: [u8; 125] = "machine g(x: u32) -> u32 requires x == 37 { asm requires x == 37 ensures x == 37 clobbers none { lfence; sfence; mfence } x }";
+    let ok_fence: bool = |index|::scan_file(@pos_fence[..], ts, prog)
+        && lower_plain(@pos_fence[..], prog, mono, 1, ts, ir) && ir.ok;
+
+    // Negative twin 1: bracketed `[source]` memory addressing is rejected.
+    let neg_br: [u8; 82] = "machine bad1() -> u32 { let s: u32 = 7; mutable d: u32 = 0; asm { mov d, [s] } d }";
+    let ok_neg_br: bool = |index|::scan_file(@neg_br[..], ts, prog)
+        && !lower_plain(@neg_br[..], prog, mono, 1, ts, ir) && !ir.ok;
+
+    // Negative twin 2: `popfq` with integer literal instead of saved-flags `u64` place is rejected.
+    let neg_pop: [u8; 52] = "machine bad2() { asm clobbers r10, r15 { popfq 0 } }";
+    let ok_neg_pop: bool = |index|::scan_file(@neg_pop[..], ts, prog)
+        && !lower_plain(@neg_pop[..], prog, mono, 1, ts, ir) && !ir.ok;
+
+    ok_cfg && ok_fence && ok_neg_br && ok_neg_pop
+}
+
 machine lower_mono_runtime_val_aliases_and_impl_regions(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
 {
     require_true(test_mono_runtime_val_aliases_and_impl_regions(ts, prog, mono, ir));
+}
+
+machine lower_checked_asm_cfg_and_twins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_checked_asm_cfg_and_twins(ts, prog, mono, ir));
 }
