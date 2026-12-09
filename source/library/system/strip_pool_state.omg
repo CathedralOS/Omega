@@ -1,0 +1,50 @@
+// Shared state and task contract for the zero-Unsafe, heap-backed strip
+// worker pool (`strip_pool.omg`). Kept in a separate file from `strip_pool.omg`
+// so `thread.omg` and target thread providers can reference `StripWorkerSlot`
+// and `run_strip_worker` without a circular import.
+
+// Placement domain for heap-allocated `StripWorkerSlot` pages.
+public domain StripWorkerSlot::StripSlotMemory;
+
+// Exclusive per-worker strip context passed to each OS thread as
+// `@mutable StripWorkerSlot`. Allocated in OS virtual memory (`OsPageMemory`)
+// rather than on the stack, with 1 MiB input, 1 MiB output, and 256 KiB
+// scratch per worker (8 MiB input + 8 MiB output + 2 MiB scratch across 8 workers).
+public data StripWorkerSlot {
+    in_buf: [u8; 1048576];
+    out_buf: [u8; 1048576];
+    scr_buf: [u8; 262144];
+    in_len: u64;
+    out_cap: u64;
+    worker_id: u64;
+    worker_count: u64;
+    strip_start: u64;
+    strip_count: u64;
+    job_kind: u64;
+    params: [u64; 16];
+    result_len: u64;
+    status: u64;
+}
+
+// Application-selected per-strip work callback.
+//
+// Applications select a concrete provider in `build.omg`:
+//   Build::select_provider::<|strip_state|::StripWorkerTask, MyStripTask>(builder, target);
+//
+// Each invocation receives exclusive `@mutable StripWorkerSlot` buffers for
+// `[strip_start, strip_start + strip_count)` and writes its produced byte
+// count to `slot.result_len` and error code (0 = ok) to `slot.status`.
+public boundary trait StripWorkerTask {
+    machine run(slot: @mutable StripWorkerSlot)
+    reaches none
+    terminates?;
+}
+
+// Entry point invoked by OS thread providers (`LinuxStripWorkerEntry`,
+// `DarwinStripWorkerEntry`, `WindowsStripWorkerEntry`) and by inline leaf
+// execution on the calling thread.
+public machine run_strip_worker(slot: @mutable StripWorkerSlot)
+reaches none
+terminates? {
+    StripWorkerTask::run(slot);
+}

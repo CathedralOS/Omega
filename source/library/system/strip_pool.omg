@@ -1,0 +1,472 @@
+use strip_pool_state.omg as strip_state;
+use thread.omg as thread;
+use virtual_memory.omg as vmem;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
+
+// Portable, zero-Unsafe, heap-backed strip worker pool.
+//
+// Allocates exclusive `StripWorkerSlot` buffers in OS virtual memory
+// (`OsPageMemory`), copies each worker's input strip into its private slot,
+// spawns `workers - 1` OS threads (running strip 0 inline on the caller thread
+// so `workers == 1` spawns zero threads), joins every worker before returning,
+// and gathers per-strip output bytes back into the caller's output slice.
+//
+// Applications select their concrete `StripWorkerTask` provider in `build.omg`:
+//   Build::select_provider::<|strip_state|::StripWorkerTask, MyStripTask>(builder, target);
+
+// Reusable heap-backed pool of up to 8 worker slots (allocated once via
+// `create_pool`, reused across any number of `dispatch_strips` calls, and
+// freed via `destroy_pool`).
+public data StripPool [linear] {
+    s0: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s1: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s2: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s3: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s4: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s5: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s6: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s7: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    max_workers: u64;
+}
+
+// Metadata returned by `dispatch_strips`: per-strip output offsets and written
+// byte counts plus aggregate length and first non-zero status code.
+public data StripBatchSummary {
+    strip_result_lens: [u64; 8];
+    strip_out_offsets: [u64; 8];
+    strip_count: u64;
+    total_result_len: u64;
+    status: u64;
+}
+
+// Allocates a reusable 8-slot strip pool in OS virtual memory.
+public machine create_pool() -> StripPool
+reaches |vmem|::OsPageMemory
+crashes? Trap crashes? Abort {
+    let slot_bytes: u64 = size_of::<|strip_state|::StripWorkerSlot>();
+    let r0: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r1: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r2: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r3: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r4: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r5: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r6: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r7: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    StripPool {
+        s0: move r0,
+        s1: move r1,
+        s2: move r2,
+        s3: move r3,
+        s4: move r4,
+        s5: move r5,
+        s6: move r6,
+        s7: move r7,
+        max_workers: 8u64
+    }
+
+    machine alloc_slot(slot_bytes: u64)
+        -> |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>
+    reaches |vmem|::OsPageMemory
+    crashes? Trap crashes? Abort {
+        transition |vmem|::VirtualMemoryHost::try_allocate(slot_bytes) {
+            |vmem|::VirtualMemoryResult::Ok { extent } -> |run|::Run::initialize_zeroed::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(move extent),
+            _ -> { crash Trap; }
+        }
+    }
+}
+
+// Frees all OS virtual memory owned by a `StripPool`.
+public machine destroy_pool(pool: StripPool)
+reaches |vmem|::OsPageMemory
+crashes? Trap crashes? Abort {
+    let { s0, s1, s2, s3, s4, s5, s6, s7, max_workers as _ } = move pool;
+    free_slot(move s0);
+    free_slot(move s1);
+    free_slot(move s2);
+    free_slot(move s3);
+    free_slot(move s4);
+    free_slot(move s5);
+    free_slot(move s6);
+    free_slot(move s7);
+
+    machine free_slot(
+        r: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>
+    )
+    reaches |vmem|::OsPageMemory
+    crashes? Trap crashes? Abort {
+        let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+            |run|::Run::retire_plain::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(move r);
+        |vmem|::VirtualMemoryHost::deallocate(move ext);
+    }
+}
+
+// Dispatches `total_units` uniform work units across `requested_workers`
+// (clamped to `1..=min(8, total_units)`).
+//
+// Each unit consumes `in_stride` bytes from `input` and writes up to
+// `out_stride` bytes into `output` (packed contiguously in worker order when
+// `pack_output == true`, or placed at `strip_start * out_stride` when
+// `pack_output == false`).
+//
+// Each worker's strip input must fit in `1048576` bytes and its output in
+// `1048576` bytes. When `requested_workers <= 1` or `total_units <= 1`, runs
+// inline on the calling thread with zero OS thread spawns.
+public machine dispatch_strips(
+    pool: @mutable StripPool,
+    input: @[u8],
+    output: @mutable [u8],
+    total_units: u64,
+    in_stride: u64,
+    out_stride: u64,
+    requested_workers: u64,
+    pack_output: bool,
+    job_kind: u64,
+    params: [u64; 16]
+) -> StripBatchSummary
+requires
+    total_units > 0u64,
+    in_stride <= 1048576u64,
+    out_stride <= 1048576u64
+blocks?
+terminates?
+reaches |core_wait|::WaitWake
+crashes? Trap crashes? Abort {
+    let workers: u64 = clamp_workers(requested_workers, total_units);
+    let base_units: u64 = total_units / workers;
+    let rem_units: u64 = total_units % workers;
+
+    // Partition [0, total_units) evenly across `workers` (first `rem_units`
+    // workers get `base_units + 1`, the rest get `base_units`).
+    mutable starts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable counts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    fill_ranges(@mutable starts, @mutable counts, workers, base_units, rem_units, 0u64, 0u64);
+
+    // Prepare active slots and spawn OS threads for workers 1..workers.
+    mutable handles: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
+
+    handles[1u64] = maybe_launch(sl1, 1u64, workers, starts[1u64], counts[1u64], input, in_stride, out_stride, job_kind, params);
+    handles[2u64] = maybe_launch(sl2, 2u64, workers, starts[2u64], counts[2u64], input, in_stride, out_stride, job_kind, params);
+    handles[3u64] = maybe_launch(sl3, 3u64, workers, starts[3u64], counts[3u64], input, in_stride, out_stride, job_kind, params);
+    handles[4u64] = maybe_launch(sl4, 4u64, workers, starts[4u64], counts[4u64], input, in_stride, out_stride, job_kind, params);
+    handles[5u64] = maybe_launch(sl5, 5u64, workers, starts[5u64], counts[5u64], input, in_stride, out_stride, job_kind, params);
+    handles[6u64] = maybe_launch(sl6, 6u64, workers, starts[6u64], counts[6u64], input, in_stride, out_stride, job_kind, params);
+    handles[7u64] = maybe_launch(sl7, 7u64, workers, starts[7u64], counts[7u64], input, in_stride, out_stride, job_kind, params);
+
+    // Run strip 0 inline on the calling thread.
+    run_slot_inline(sl0, 0u64, workers, starts[0u64], counts[0u64], input, in_stride, out_stride, job_kind, params);
+
+    // Join all spawned worker threads before reading their outputs.
+    blocks? |thread|::ThreadHost::join_worker(handles[1u64]);
+    blocks? |thread|::ThreadHost::join_worker(handles[2u64]);
+    blocks? |thread|::ThreadHost::join_worker(handles[3u64]);
+    blocks? |thread|::ThreadHost::join_worker(handles[4u64]);
+    blocks? |thread|::ThreadHost::join_worker(handles[5u64]);
+    blocks? |thread|::ThreadHost::join_worker(handles[6u64]);
+    blocks? |thread|::ThreadHost::join_worker(handles[7u64]);
+
+    // Gather outputs back into caller's `output` slice.
+    mutable lens: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable offs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable cursor: u64 = 0u64;
+    mutable status: u64 = 0u64;
+
+    gather_slot(sl0, 0u64, workers, starts[0u64], out_stride, pack_output, output, @mutable lens, @mutable offs, @mutable cursor, @mutable status);
+    gather_slot(sl1, 1u64, workers, starts[1u64], out_stride, pack_output, output, @mutable lens, @mutable offs, @mutable cursor, @mutable status);
+    gather_slot(sl2, 2u64, workers, starts[2u64], out_stride, pack_output, output, @mutable lens, @mutable offs, @mutable cursor, @mutable status);
+    gather_slot(sl3, 3u64, workers, starts[3u64], out_stride, pack_output, output, @mutable lens, @mutable offs, @mutable cursor, @mutable status);
+    gather_slot(sl4, 4u64, workers, starts[4u64], out_stride, pack_output, output, @mutable lens, @mutable offs, @mutable cursor, @mutable status);
+    gather_slot(sl5, 5u64, workers, starts[5u64], out_stride, pack_output, output, @mutable lens, @mutable offs, @mutable cursor, @mutable status);
+    gather_slot(sl6, 6u64, workers, starts[6u64], out_stride, pack_output, output, @mutable lens, @mutable offs, @mutable cursor, @mutable status);
+    gather_slot(sl7, 7u64, workers, starts[7u64], out_stride, pack_output, output, @mutable lens, @mutable offs, @mutable cursor, @mutable status);
+
+    StripBatchSummary {
+        strip_result_lens: lens,
+        strip_out_offsets: offs,
+        strip_count: workers,
+        total_result_len: cursor,
+        status: status
+    }
+
+    machine clamp_workers(req: u64, units: u64) -> u64
+    requires units > 0u64
+    ensures result >= 1u64 && result <= 8u64 && result <= units
+    reaches none
+    terminates? {
+        let lo: u64 = match req == 0u64 { true -> 1u64, false -> req };
+        let cap8: u64 = match lo > 8u64 { true -> 8u64, false -> lo };
+        match cap8 > units { true -> units, false -> cap8 }
+    }
+
+    machine fill_ranges(
+        starts: @mutable [u64; 8],
+        counts: @mutable [u64; 8],
+        workers: u64,
+        base_units: u64,
+        rem_units: u64,
+        idx: u64,
+        pos: u64
+    )
+    requires workers >= 1u64, workers <= 8u64, idx <= workers
+    reaches none
+    terminates? {
+        transition idx < workers {
+            true -> step(starts, counts, workers, base_units, rem_units, idx, pos),
+            false -> noop()
+        }
+        machine step(
+            starts: @mutable [u64; 8],
+            counts: @mutable [u64; 8],
+            workers: u64,
+            base_units: u64,
+            rem_units: u64,
+            idx: u64,
+            pos: u64
+        )
+        requires workers >= 1u64, workers <= 8u64, idx < workers
+        reaches none
+        terminates? {
+            let extra: u64 = match idx < rem_units { true -> 1u64, false -> 0u64 };
+            let cnt: u64 = base_units +% extra;
+            starts[idx] = pos;
+            counts[idx] = cnt;
+            fill_ranges(starts, counts, workers, base_units, rem_units, idx + 1u64, pos +% cnt)
+        }
+    }
+
+    machine copy_bytes_in(dst: @mutable [u8; 1048576], src: @[u8], src_off: u64, n: u64, i: u64)
+    requires n <= 1048576u64, src_off <= src.length, n <= src.length - src_off, i <= n
+    reaches none
+    terminates? {
+        transition i < n {
+            true -> step(dst, src, src_off, n, i),
+            false -> noop()
+        }
+        machine step(dst: @mutable [u8; 1048576], src: @[u8], src_off: u64, n: u64, i: u64)
+        requires n <= 1048576u64, src_off <= src.length, n <= src.length - src_off, i < n
+        reaches none
+        terminates? {
+            dst[i] = src[src_off + i];
+            copy_bytes_in(dst, src, src_off, n, i + 1u64)
+        }
+    }
+
+    machine copy_bytes_out(dst: @mutable [u8], dst_off: u64, src: @[u8; 1048576], n: u64, i: u64)
+    requires n <= 1048576u64, dst_off <= dst.length, n <= dst.length - dst_off, i <= n
+    reaches none
+    terminates? {
+        transition i < n {
+            true -> step(dst, dst_off, src, n, i),
+            false -> noop()
+        }
+        machine step(dst: @mutable [u8], dst_off: u64, src: @[u8; 1048576], n: u64, i: u64)
+        requires n <= 1048576u64, dst_off <= dst.length, n <= dst.length - dst_off, i < n
+        reaches none
+        terminates? {
+            dst[dst_off + i] = src[i];
+            copy_bytes_out(dst, dst_off, src, n, i + 1u64)
+        }
+    }
+
+    machine prepare_slot(
+        slot: @mutable |strip_state|::StripWorkerSlot,
+        wid: u64,
+        workers: u64,
+        strip_start: u64,
+        strip_count: u64,
+        input: @[u8],
+        in_stride: u64,
+        out_stride: u64,
+        job_kind: u64,
+        params: [u64; 16]
+    )
+    reaches none
+    terminates? {
+        let in_off: u64 = strip_start *% in_stride;
+        let in_bytes: u64 = strip_count *% in_stride;
+        let out_bytes: u64 = strip_count *% out_stride;
+        let safe_in: u64 = match in_bytes <= 1048576u64 && in_off <= input.length && in_bytes <= input.length - in_off {
+            true -> in_bytes,
+            false -> 0u64
+        };
+        let safe_out: u64 = match out_bytes <= 1048576u64 {
+            true -> out_bytes,
+            false -> 1048576u64
+        };
+        slot.in_len = safe_in;
+        slot.out_cap = safe_out;
+        slot.worker_id = wid;
+        slot.worker_count = workers;
+        slot.strip_start = strip_start;
+        slot.strip_count = strip_count;
+        slot.job_kind = job_kind;
+        slot.params = params;
+        slot.result_len = 0u64;
+        slot.status = 0u64;
+        transition safe_in <= 1048576u64 && in_off <= input.length && safe_in <= input.length - in_off {
+            true -> copy_bytes_in(@mutable slot.in_buf, input, in_off, safe_in, 0u64),
+            false -> noop()
+        }
+    }
+
+    machine maybe_launch(
+        sl: @mutable [|strip_state|::StripWorkerSlot],
+        wid: u64,
+        workers: u64,
+        strip_start: u64,
+        strip_count: u64,
+        input: @[u8],
+        in_stride: u64,
+        out_stride: u64,
+        job_kind: u64,
+        params: [u64; 16]
+    ) -> u64
+    terminates?
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        transition wid < workers && sl.length > 0u64 {
+            true -> launch_active(@mutable sl[0u64], wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params),
+            false -> 0u64
+        }
+
+        machine launch_active(
+            slot: @mutable |strip_state|::StripWorkerSlot,
+            wid: u64,
+            workers: u64,
+            strip_start: u64,
+            strip_count: u64,
+            input: @[u8],
+            in_stride: u64,
+            out_stride: u64,
+            job_kind: u64,
+            params: [u64; 16]
+        ) -> u64
+        terminates?
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params);
+            let h: u64 = |thread|::StripThreadHost::spawn_strip_worker(slot);
+            transition h == 0u64 {
+                true -> run_fallback(slot),
+                false -> h
+            }
+        }
+
+        machine run_fallback(slot: @mutable |strip_state|::StripWorkerSlot) -> u64
+        reaches none
+        terminates? {
+            |strip_state|::run_strip_worker(slot);
+            0u64
+        }
+    }
+
+    machine run_slot_inline(
+        sl: @mutable [|strip_state|::StripWorkerSlot],
+        wid: u64,
+        workers: u64,
+        strip_start: u64,
+        strip_count: u64,
+        input: @[u8],
+        in_stride: u64,
+        out_stride: u64,
+        job_kind: u64,
+        params: [u64; 16]
+    )
+    reaches none
+    terminates? {
+        transition wid < workers && sl.length > 0u64 {
+            true -> run_active(@mutable sl[0u64], wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params),
+            false -> noop()
+        }
+
+        machine run_active(
+            slot: @mutable |strip_state|::StripWorkerSlot,
+            wid: u64,
+            workers: u64,
+            strip_start: u64,
+            strip_count: u64,
+            input: @[u8],
+            in_stride: u64,
+            out_stride: u64,
+            job_kind: u64,
+            params: [u64; 16]
+        )
+        reaches none
+        terminates? {
+            prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params);
+            |strip_state|::run_strip_worker(slot);
+        }
+    }
+
+    machine gather_slot(
+        sl: @mutable [|strip_state|::StripWorkerSlot],
+        wid: u64,
+        workers: u64,
+        strip_start: u64,
+        out_stride: u64,
+        pack_output: bool,
+        output: @mutable [u8],
+        lens: @mutable [u64; 8],
+        offs: @mutable [u64; 8],
+        cursor: @mutable u64,
+        status: @mutable u64
+    )
+    requires wid < 8u64
+    reaches none
+    terminates? {
+        transition wid < workers && sl.length > 0u64 {
+            true -> gather_active(@sl[0u64], wid, strip_start, out_stride, pack_output, output, lens, offs, cursor, status),
+            false -> noop()
+        }
+
+        machine gather_active(
+            slot: @|strip_state|::StripWorkerSlot,
+            wid: u64,
+            strip_start: u64,
+            out_stride: u64,
+            pack_output: bool,
+            output: @mutable [u8],
+            lens: @mutable [u64; 8],
+            offs: @mutable [u64; 8],
+            cursor: @mutable u64,
+            status: @mutable u64
+        )
+        requires wid < 8u64
+        reaches none
+        terminates? {
+            let rlen: u64 = match slot.result_len <= 1048576u64 {
+                true -> slot.result_len,
+                false -> 1048576u64
+            };
+            let cur: u64 = $cursor;
+            let dst_off: u64 = match pack_output {
+                true -> cur,
+                false -> strip_start *% out_stride
+            };
+            lens[wid] = rlen;
+            offs[wid] = dst_off;
+            $cursor = cur +% rlen;
+            let prev_st: u64 = $status;
+            let next_st: u64 = match prev_st != 0u64 {
+                true -> prev_st,
+                false -> slot.status
+            };
+            $status = next_st;
+            transition rlen <= 1048576u64 && dst_off <= output.length && rlen <= output.length - dst_off {
+                true -> copy_bytes_out(output, dst_off, @slot.out_buf, rlen, 0u64),
+                false -> noop()
+            }
+        }
+    }
+
+    machine noop() reaches none {}
+}

@@ -1230,6 +1230,8 @@ machine configure_threads(builder: @mutable BuildPlan) {
     Build::select_provider::<|thread|::ThreadHost, |windows_thread_impl|::WindowsThreadHost>(builder, windows_arm64);
     Build::select_provider::<|thread|::TaskThreadHost, |windows_thread_impl|::WindowsTaskThreadHost>(builder, windows_x86_64);
     Build::select_provider::<|thread|::TaskThreadHost, |windows_thread_impl|::WindowsTaskThreadHost>(builder, windows_arm64);
+    Build::select_provider::<|thread|::StripThreadHost, |windows_thread_impl|::WindowsStripThreadHost>(builder, windows_x86_64);
+    Build::select_provider::<|thread|::StripThreadHost, |windows_thread_impl|::WindowsStripThreadHost>(builder, windows_arm64);
 
     Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::create_thread<|windows_thread_impl|::WindowsWorkerPoolEntry::run>>(builder, windows_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
@@ -1244,6 +1246,14 @@ machine configure_threads(builder: @mutable BuildPlan) {
             library: "kernel32.dll", export: "CreateThread"
         } });
     Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::create_thread<|windows_thread_impl|::WindowsTaskWorkerEntry::run>>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "CreateThread"
+        } });
+    Build::bind_native::<|windows_thread_impl|::WindowsStripThreadIo::create_strip_thread<|windows_thread_impl|::WindowsStripWorkerEntry::run>>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "CreateThread"
+        } });
+    Build::bind_native::<|windows_thread_impl|::WindowsStripThreadIo::create_strip_thread<|windows_thread_impl|::WindowsStripWorkerEntry::run>>(builder, windows_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
             library: "kernel32.dll", export: "CreateThread"
         } });
@@ -1277,6 +1287,8 @@ machine configure_threads(builder: @mutable BuildPlan) {
     Build::select_provider::<|thread|::ThreadHost, |linux_thread_impl|::LinuxThreadHost>(builder, linux_arm64);
     Build::select_provider::<|thread|::TaskThreadHost, |linux_thread_impl|::LinuxTaskThreadHost>(builder, linux_x86_64);
     Build::select_provider::<|thread|::TaskThreadHost, |linux_thread_impl|::LinuxTaskThreadHost>(builder, linux_arm64);
+    Build::select_provider::<|thread|::StripThreadHost, |linux_thread_impl|::LinuxStripThreadHost>(builder, linux_x86_64);
+    Build::select_provider::<|thread|::StripThreadHost, |linux_thread_impl|::LinuxStripThreadHost>(builder, linux_arm64);
 
     Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create<|linux_thread_impl|::LinuxWorkerPoolEntry::run>>(builder, linux_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
@@ -1291,6 +1303,14 @@ machine configure_threads(builder: @mutable BuildPlan) {
             object: "libc.so.6", symbol: "pthread_create", version: "GLIBC_2.34"
         } });
     Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create<|linux_thread_impl|::LinuxTaskWorkerEntry::run>>(builder, linux_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "pthread_create", version: "GLIBC_2.34"
+        } });
+    Build::bind_native::<|linux_thread_impl|::LinuxStripThreadIo::pthread_create_strip<|linux_thread_impl|::LinuxStripWorkerEntry::run>>(builder, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "pthread_create", version: "GLIBC_2.34"
+        } });
+    Build::bind_native::<|linux_thread_impl|::LinuxStripThreadIo::pthread_create_strip<|linux_thread_impl|::LinuxStripWorkerEntry::run>>(builder, linux_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
             object: "libc.so.6", symbol: "pthread_create", version: "GLIBC_2.34"
         } });
@@ -1316,6 +1336,8 @@ machine configure_threads(builder: @mutable BuildPlan) {
     Build::select_provider::<|thread|::ThreadHost, |macos_thread_impl|::DarwinThreadHost>(builder, macos_x86_64);
     Build::select_provider::<|thread|::TaskThreadHost, |macos_thread_impl|::DarwinTaskThreadHost>(builder, macos_arm64);
     Build::select_provider::<|thread|::TaskThreadHost, |macos_thread_impl|::DarwinTaskThreadHost>(builder, macos_x86_64);
+    Build::select_provider::<|thread|::StripThreadHost, |macos_thread_impl|::DarwinStripThreadHost>(builder, macos_arm64);
+    Build::select_provider::<|thread|::StripThreadHost, |macos_thread_impl|::DarwinStripThreadHost>(builder, macos_x86_64);
 
     Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create<|macos_thread_impl|::DarwinWorkerPoolEntry::run>>(builder, macos_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
@@ -1330,6 +1352,14 @@ machine configure_threads(builder: @mutable BuildPlan) {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pthread_create"
         } });
     Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create<|macos_thread_impl|::DarwinTaskWorkerEntry::run>>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pthread_create"
+        } });
+    Build::bind_native::<|macos_thread_impl|::DarwinStripThreadIo::pthread_create_strip<|macos_thread_impl|::DarwinStripWorkerEntry::run>>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pthread_create"
+        } });
+    Build::bind_native::<|macos_thread_impl|::DarwinStripThreadIo::pthread_create_strip<|macos_thread_impl|::DarwinStripWorkerEntry::run>>(builder, macos_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pthread_create"
         } });
