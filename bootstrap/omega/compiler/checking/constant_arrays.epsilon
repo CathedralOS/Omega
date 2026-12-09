@@ -42,9 +42,92 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
         let value: OmegaExpressionSyntax = self.parser.expressions[row.value_expression];
         transition value.kind {
             OmegaExpressionKind::ArrayLiteral -> shape(scalar, count, value)
+            OmegaExpressionKind::String -> quoted(scalar, count, value)
             OmegaExpressionKind::Path -> alias(self.resolve_const_path(source, row.value_expression), value)
             _ -> unsupported()
         }
+    }
+    machine quoted(scalar: i32, count: i32, literal: OmegaExpressionSyntax) {
+        transition scalar == 8 {
+            true -> quoted_length(count, literal)
+            _ -> unsupported()
+        }
+    }
+    machine quoted_length(count: i32, literal: OmegaExpressionSyntax) {
+        transition count == literal.payload2 {
+            true -> quoted_size(literal, self.type_size(source, omega_fixed_array_type(65536 + index, 0)))
+            _ -> rejected(literal.payload0)
+        }
+    }
+    machine quoted_size(literal: OmegaExpressionSyntax, size: i32) {
+        transition size > 0 { true -> quoted_fit(literal, size) _ -> unsupported() }
+    }
+    machine quoted_fit(literal: OmegaExpressionSyntax, size: i32) {
+        transition size <= 16777212 - self.constant_image.length {
+            true -> quoted_alloc(literal, size, self.constant_image.length)
+            _ -> capacity(size)
+        }
+    }
+    machine quoted_alloc(literal: OmegaExpressionSyntax, size: i32, start: i32) {
+        self.constant_image.length = start + size;
+        self.constant_image.offsets[index] = start;
+        transition true { true -> quoted_body(literal.payload0 + 1, literal.payload1 - 1, start, start + literal.payload2, start + size) }
+    }
+    machine quoted_body(cursor: i32, limit: i32, at: i32, target: i32, end: i32) {
+        transition cursor < limit {
+            true -> quoted_byte(cursor, limit, at, target, end)
+            _ -> quoted_done(at, target, end)
+        }
+    }
+    machine quoted_byte(cursor: i32, limit: i32, at: i32, target: i32, end: i32) {
+        transition at < target {
+            true -> quoted_symbol(cursor, limit, at, target, end)
+            _ -> unsupported()
+        }
+    }
+    machine quoted_symbol(cursor: i32, limit: i32, at: i32, target: i32, end: i32) {
+        transition source[cursor] {
+            92 -> quoted_escape(cursor, limit, at, target, end)
+            _ -> quoted_write(cursor + 1, limit, at, target, end, source[cursor])
+        }
+    }
+    machine quoted_escape(cursor: i32, limit: i32, at: i32, target: i32, end: i32) {
+        transition cursor + 1 < limit {
+            true -> quoted_escaped(cursor + 1, limit, at, target, end, source[cursor + 1])
+            _ -> unsupported()
+        }
+    }
+    machine quoted_escaped(code: i32, limit: i32, at: i32, target: i32, end: i32, value: i32) {
+        transition value {
+            110 -> quoted_write(code + 1, limit, at, target, end, 10)
+            114 -> quoted_write(code + 1, limit, at, target, end, 13)
+            116 -> quoted_write(code + 1, limit, at, target, end, 9)
+            48 -> quoted_write(code + 1, limit, at, target, end, 0)
+            34 -> quoted_write(code + 1, limit, at, target, end, 34)
+            92 -> quoted_write(code + 1, limit, at, target, end, 92)
+            120 -> quoted_hex(code, limit, at, target, end)
+            _ -> unsupported()
+        }
+    }
+    machine quoted_hex(code: i32, limit: i32, at: i32, target: i32, end: i32) {
+        transition code + 2 < limit {
+            true -> quoted_digits(code, limit, at, target, end,
+                omega_hex_value(source[code + 1]), omega_hex_value(source[code + 2]))
+            _ -> unsupported()
+        }
+    }
+    machine quoted_digits(code: i32, limit: i32, at: i32, target: i32, end: i32, high: i32, low: i32) {
+        transition (high >= 0) && (low >= 0) {
+            true -> quoted_write(code + 3, limit, at, target, end, high * 16 + low)
+            _ -> unsupported()
+        }
+    }
+    machine quoted_write(next: i32, limit: i32, at: i32, target: i32, end: i32, value: i32) {
+        self.constant_image.bytes[at] = value;
+        transition true { true -> quoted_body(next, limit, at + 1, target, end) }
+    }
+    machine quoted_done(at: i32, target: i32, end: i32) {
+        transition at == target { true -> padding(at, end) _ -> unsupported() }
     }
     machine alias(target: i32, value: OmegaExpressionSyntax) {
         transition target >= 0 {

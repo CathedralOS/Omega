@@ -1931,6 +1931,89 @@ machine main() -> u8 terminates? {
     )
 
 
+def const_quoted_bytes_and_packed_simd_cases():
+    pos_const_and_simd = rb"""
+const TBL: [u8; 16] = "\x00\x01\x02\x0a\x0d\x09\x20AZaz09_\"\\";
+const SPLAT_CASE: [u8; 16] = [32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32];
+const SPLAT_A: [u8; 16] = [97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97];
+const SPLAT_SPAN: [u8; 16] = [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25];
+
+machine main() -> u8 terminates? {
+    let local_tbl: [u8; 16] = TBL;
+    let vcase: [u8; 16] = SPLAT_CASE;
+    let va: [u8; 16] = SPLAT_A;
+    let vspan: [u8; 16] = SPLAT_SPAN;
+    mutable vlow: [u8; 16];
+    mutable aoff: [u8; 16];
+    mutable amin: [u8; 16];
+    mutable amax: [u8; 16];
+    mutable is_a: [u8; 16];
+    mutable xored: [u8; 16];
+    mutable anded: [u8; 16];
+    mutable m: [u32; 1];
+    asm { vpor vlow, local_tbl, vcase }
+    asm { vpsubb aoff, vlow, va }
+    asm { vpminub amin, aoff, vspan }
+    asm { vpmaxub amax, aoff, vspan }
+    asm { vpcmpeqb is_a, amin, aoff }
+    asm { vpxor xored, local_tbl, vcase }
+    asm { vpand anded, local_tbl, vcase }
+    asm { vpmovmskb m, is_a }
+    // Lanes 7('A'), 8('Z'), 9('a'), 10('z') are ASCII letters -> bits 7,8,9,10 = 0x0780 = 1920.
+    // TBL[0] == 0, TBL[3] == 10, TBL[14] == 34('"'), TBL[15] == 92('\\').
+    // aoff[0] = (0 | 32) - 97 = 32 - 97 = 191 (mod 256); amin[0] = 25; amax[0] = 191.
+    // xored[7] = 65 ^ 32 = 97; anded[6] = 32 & 32 = 32; anded[7] = 65 & 32 = 0.
+    transition TBL[0] == 0 && TBL[3] == 10 && TBL[14] == 34 && TBL[15] == 92 &&
+        m[0] == 1920u32 && aoff[0] == 191 && amin[0] == 25 && amax[0] == 191 &&
+        xored[7] == 97 && anded[6] == 32 && anded[7] == 0 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_const_len = b"""
+const BAD: [u8; 4] = "abc";
+machine main() -> u8 terminates? { BAD[0] }
+"""
+    neg_const_non_u8 = b"""
+const BAD: [u16; 3] = "abc";
+machine main() -> u8 terminates? { 42 }
+"""
+    neg_simd_arity = b"""
+machine main() -> u8 terminates? {
+    let a: [u8; 16] = "0123456789abcdef";
+    mutable out: [u8; 16];
+    asm { vpor out, a }
+    out[0]
+}
+"""
+    neg_simd_lanes = b"""
+machine main() -> u8 terminates? {
+    let a: [u8; 8] = "01234567";
+    let b: [u8; 8] = "abcdef01";
+    mutable out: [u8; 8];
+    asm { vpor out, a, b }
+    out[0]
+}
+"""
+    return (
+        [
+            ("const-quoted-bytes-and-packed-simd",
+             encode([("app", 0)], [], [(0, pos_const_and_simd)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("const-quoted-bytes-wrong-length-refused",
+             encode([("app", 0)], [], [(0, neg_const_len)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("const-quoted-bytes-non-u8-refused",
+             encode([("app", 0)], [], [(0, neg_const_non_u8)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("packed-simd-wrong-arity-refused",
+             encode([("app", 0)], [], [(0, neg_simd_arity)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("packed-simd-wrong-lane-count-refused",
+             encode([("app", 0)], [], [(0, neg_simd_lanes)], 0, b"main", paths=["main.omg"])[0], 1),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -1988,4 +2071,7 @@ if __name__ == "__main__":
     dw_pos, dw_neg = dynamic_indexed_field_and_wrapping_shift_cases()
     programs.extend(dw_pos)
     refusals.extend(dw_neg)
+    cs_pos, cs_neg = const_quoted_bytes_and_packed_simd_cases()
+    programs.extend(cs_pos)
+    refusals.extend(cs_neg)
     run_cases(__doc__, programs, refusals)

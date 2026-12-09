@@ -14,6 +14,12 @@ data OmegaCheckedValueKind {
     case RecordLiteral;
     case ArrayLiteral;
     case PackedByteAdd;
+    case PackedByteSub;
+    case PackedByteMinUnsigned;
+    case PackedByteMaxUnsigned;
+    case PackedByteOr;
+    case PackedByteAnd;
+    case PackedByteXor;
     case PackedByteEquality;
     case PackedByteMovemask;
     case IndexedRead;
@@ -3745,6 +3751,12 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::Borrow -> return self.emit_place_address(self.value_payloads[expression])
         OmegaCheckedValueKind::PackedByteEquality -> return self.emit_packed_binary(expression, OmegaCheckedValueKind::PackedByteEquality)
         OmegaCheckedValueKind::PackedByteAdd -> return self.emit_packed_binary(expression, OmegaCheckedValueKind::PackedByteAdd)
+        OmegaCheckedValueKind::PackedByteSub -> return self.emit_packed_binary(expression, OmegaCheckedValueKind::PackedByteSub)
+        OmegaCheckedValueKind::PackedByteMinUnsigned -> return self.emit_packed_binary(expression, OmegaCheckedValueKind::PackedByteMinUnsigned)
+        OmegaCheckedValueKind::PackedByteMaxUnsigned -> return self.emit_packed_binary(expression, OmegaCheckedValueKind::PackedByteMaxUnsigned)
+        OmegaCheckedValueKind::PackedByteOr -> return self.emit_packed_binary(expression, OmegaCheckedValueKind::PackedByteOr)
+        OmegaCheckedValueKind::PackedByteAnd -> return self.emit_packed_binary(expression, OmegaCheckedValueKind::PackedByteAnd)
+        OmegaCheckedValueKind::PackedByteXor -> return self.emit_packed_binary(expression, OmegaCheckedValueKind::PackedByteXor)
         OmegaCheckedValueKind::PackedByteMovemask -> return self.emit_packed_movemask(expression)
         OmegaCheckedValueKind::ArrayLiteral -> return self.emit_array_literal(expression)
         OmegaCheckedValueKind::RecordLiteral -> return self.emit_record_literal(expression)
