@@ -3357,3 +3357,172 @@ fn entry_block_dead_zero_init_elides_full_overwrite_before_escape_and_preserves_
         );
     }
 }
+
+#[test]
+fn unknown_slot_does_not_alias_unknown_gpr_via_match_gpr32_lane() {
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let addr_key = keys.frame_address.unwrap();
+        let load64_key = keys.load64.unwrap();
+        let load128_key = keys.packed_load_128.unwrap();
+        let store128_key = keys.packed_store_128.unwrap();
+        let ret_key = keys.return_unit;
+
+        let addr_row = env.constraint(addr_key).unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let load128_row = env.constraint(load128_key).unwrap();
+        let store128_row = env.constraint(store128_key).unwrap();
+
+        let gp_class = addr_row.operands[0].class;
+        let vec_class = load128_row.operands[1].class;
+
+        let slot_a = LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        };
+        let slot_b = LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 1,
+        };
+        let ext_out = VirtualRegisterId(1);
+        let ptr_a = VirtualRegisterId(2);
+        let ptr_b = VirtualRegisterId(3);
+        let unrelated_gpr = VirtualRegisterId(4);
+        let vec_a = VirtualRegisterId(5);
+
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: regs
+                .iter()
+                .enumerate()
+                .map(|(i, r)| op_from(row, i, *r))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let mk_res = |id: VirtualRegisterId, inst: u32, val: u64, is_vec: bool| VirtualRegister {
+            id,
+            scalar_type: i64_ty(),
+            class: if is_vec { vec_class } else { gp_class },
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(inst),
+                source_value: ValueId::new(val).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+
+        let vregs = vec![
+            VirtualRegister {
+                id: ext_out,
+                scalar_type: i64_ty(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            mk_res(ptr_a, 1, 2, false),
+            mk_res(ptr_b, 2, 3, false),
+            mk_res(unrelated_gpr, 3, 4, false),
+            mk_res(vec_a, 4, 5, true),
+        ];
+        // Loading 8 bytes from uninitialized/unknown `slot_b` records
+        // `[SymByte::Unknown; 8]` in `gpr_bytes[unrelated_gpr]`. Loading 16
+        // bytes from unknown `slot_a` must read `slot_a` via `PackedLoad128`
+        // rather than matching `[SymByte::Unknown; 4]` lanes against
+        // `unrelated_gpr` and splatting it via `PackedFromGpr64Pair`.
+        let insts = vec![
+            mk_inst(
+                1,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot_a),
+                    byte_offset: 0,
+                },
+                addr_key,
+                addr_row,
+                &[ptr_a],
+            ),
+            mk_inst(
+                2,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot_b),
+                    byte_offset: 0,
+                },
+                addr_key,
+                addr_row,
+                &[ptr_b],
+            ),
+            mk_inst(
+                3,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                load64_key,
+                load64_row,
+                &[ptr_b, unrelated_gpr],
+            ),
+            mk_inst(
+                4,
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                load128_key,
+                load128_row,
+                &[ptr_a, vec_a],
+            ),
+            mk_inst(
+                5,
+                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                store128_key,
+                store128_row,
+                &[ext_out, vec_a],
+            ),
+        ];
+
+        let mut funcs = vec![base_function(
+            vec![
+                SelectedLocalStorageSlot {
+                    id: slot_a,
+                    byte_size: 16,
+                    alignment: 16,
+                },
+                SelectedLocalStorageSlot {
+                    id: slot_b,
+                    byte_size: 16,
+                    alignment: 16,
+                },
+            ],
+            vregs,
+            insts,
+            SelectedInstructionId(6),
+            ret_key,
+        )];
+        promote_and_simplify(&mut funcs, &env).unwrap();
+        let kinds: Vec<_> = funcs[0].blocks[0]
+            .instructions
+            .iter()
+            .map(|i| i.kind)
+            .collect();
+        assert!(
+            !kinds.contains(&SelectedInstructionKind::PackedFromGpr64Pair),
+            "{target:?}: unknown local slot must not alias unrelated unknown GPR via PackedFromGpr64Pair: {kinds:?}"
+        );
+        assert!(
+            kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::PackedLoad128 { .. }
+                    | SelectedInstructionKind::PackedLoad128Frame { .. }
+            )),
+            "{target:?}: unknown local slot must still be loaded from memory: {kinds:?}"
+        );
+    }
+}

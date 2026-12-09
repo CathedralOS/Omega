@@ -1231,7 +1231,7 @@ impl<'a> BlockCtx<'a> {
     }
 
     fn match_gpr32_lane(&self, lane: &[SymByte]) -> Option<Gpr32Lane> {
-        if lane.len() != 4 {
+        if lane.len() != 4 || lane.iter().any(|b| matches!(b, SymByte::Unknown)) {
             return None;
         }
         if let Some(vreg) = match_gpr_bytes(lane) {
@@ -1249,6 +1249,8 @@ impl<'a> BlockCtx<'a> {
         // Any single-def GPR in the current block whose low 4 bytes match
         // `lane` (e.g. ZeroExtendU8/ZeroExtendU16, masked values, or shifted
         // words) can supply the lane directly without spilling through stack.
+        // Because `lane` contains no `SymByte::Unknown` bytes (checked above),
+        // byte-wise equality cannot spuriously match unknown GPR bytes.
         self.gpr_bytes
             .iter()
             .filter(|&(&vreg, bytes)| !self.multi_def_vregs.contains(&vreg) && &bytes[0..4] == lane)
