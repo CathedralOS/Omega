@@ -276,11 +276,8 @@ requires idx < 4096 terminates? {
         cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, st: @|sa_cor|::BuildScanState
     ) -> u64 terminates? {
         let r: |sa_cor|::TypeRefRes = |sa_cor|::parse_type_ref(ts, i);
-        let after_rp: u64 = match r.ok && r.next_tok < 4094 {
-            true -> match r.closed_outer_gt {
-                true -> |sa_cor|::parse_single_builder_arg(ts, r.next_tok),
-                _ -> check_eu_gt(ts, r.next_tok)
-            },
+        let after_rp: u64 = match r.ok && !r.has_type_args && r.next_tok < 4094 {
+            true -> check_eu_gt(ts, r.next_tok),
             _ -> 0
         };
         let err_p: u64 = match r.ok { true -> r.name_start, _ -> match i < 4096 { true -> ts.tokens[i].start, _ -> 0 } };
@@ -335,11 +332,8 @@ requires idx < 4096 terminates? {
     }
     machine parse_es_ref(ts: @|lex|::TokenStream, i: u64, cfg: @mutable |sa_cor|::BuildConfig, owner_m: u8) -> u64 terminates? {
         let r: |sa_cor|::TypeRefRes = |sa_cor|::parse_type_ref(ts, i);
-        let after_rp: u64 = match r.ok && r.next_tok < 4094 {
-            true -> match r.closed_outer_gt {
-                true -> |sa_cor|::parse_single_builder_arg(ts, r.next_tok),
-                _ -> check_es_gt(ts, r.next_tok)
-            },
+        let after_rp: u64 = match r.ok && !r.has_type_args && r.next_tok < 4094 {
+            true -> check_es_gt(ts, r.next_tok),
             _ -> 0
         };
         let err_p: u64 = match r.ok { true -> r.name_start, _ -> match i < 4096 { true -> ts.tokens[i].start, _ -> 0 } };
@@ -372,7 +366,7 @@ requires idx < 4096 terminates? {
             && ts.tokens[i + 1].kind == |lex|::TOK_LT;
         let r_slot: |sa_cor|::TypeRefRes = match has_tf {
             true -> |sa_cor|::parse_type_ref(ts, i + 2),
-            _ -> |sa_cor|::TypeRefRes { ok: false, alias_start: 0, alias_len: 0, name_start: 0, name_len: 0, next_tok: 0, closed_outer_gt: false }
+            _ -> |sa_cor|::TypeRefRes { ok: false, alias_start: 0, alias_len: 0, name_start: 0, name_len: 0, next_tok: 0, closed_outer_gt: false, has_type_args: false }
         };
         let has_op: bool = r_slot.ok && r_slot.next_tok < 4093 && r_slot.next_tok + 1 <= ts.count
             && ts.tokens[r_slot.next_tok].kind == |lex|::TOK_COLON2
