@@ -172,3 +172,24 @@ runtime before starting any process. Build and runtime grants stay isolated
 ([Embedding](embedding.md#products-and-composition)): `--run-allow ProgramLaunch`
 and `--run-program*` never grant authority to `build.omg`, and Build
 `--allow ProgramLaunch` grants never carry over into the runtime Product.
+
+### Interpreter sandbox versus native OS process control
+
+Named decision `interpreted-vs-native-process-control`.
+
+The interpreter's host sandbox (`omega run` and Builds) stays strictly
+synchronous wait-to-exit and does not expose child `stdin`, file-backed stdio
+redirection, or live child `stdin`/`stdout`/`stderr` pipes. Interpreted
+launches pass data across the boundary through granted paths rather than
+interactive Unix or Windows stdio pipes.
+
+Full child-process management for hosted tooling — live linear `ChildProcess`
+handles (`wait` and `terminate`, backed by OS process-container teardown on
+fault or exit) together with OS-specific `stdin`/`stdout`/`stderr` pipes —
+belongs in native per-OS platform libraries under `source/library/system/`
+following the [three-layer platform services model](platform_services.md#three-layers)
+(POSIX and Windows family implementations under an optional hosted CLI
+library). Host scripts that need interactive child processes or streaming pipes
+compile as native Omega programs rather than expanding the interpreter sandbox.
+Cathedral keeps its native Matrix child-launch and capability-scoped IPC model
+without inheriting Unix/Windows `stdin`/`stdout`/`stderr` conventions.
