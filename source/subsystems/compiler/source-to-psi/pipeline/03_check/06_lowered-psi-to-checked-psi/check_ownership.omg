@@ -270,6 +270,203 @@ public machine type_is_linear(prog: @|pops|::ProgramArena, ty: u16) -> bool term
     }
 }
 
+// True if `ty` is `[linear]` itself or transitively contains any `[linear]` field.
+// Used when overwriting a field of a `[linear]` struct so writing a non-linear field
+// (e.g. `u64`) is allowed while overwriting an unconsumed `[linear]` sub-value is refused.
+public machine type_has_linear(prog: @|pops|::ProgramArena, ty: u16) -> bool terminates? {
+    mutable wl: [u16; 32];
+    wl[0] = ty;
+    run_wl(prog, @mutable wl, 1, 0)
+    machine run_wl(prog: @|pops|::ProgramArena, wl: @mutable [u16; 32], cnt: u64, steps: u64) -> bool
+    requires cnt <= 32 terminates? {
+        transition {
+            cnt == 0 -> false,
+            steps >= 64 -> true,
+            _ -> pop_wl(prog, wl, cnt - 1, steps)
+        }
+    }
+    machine pop_wl(prog: @|pops|::ProgramArena, wl: @mutable [u16; 32], ncnt: u64, steps: u64) -> bool
+    requires ncnt < 32, steps < 64 terminates? {
+        let cur: u16 = wl[ncnt];
+        let bty: u16 = match cur > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, cur), _ -> cur };
+        transition {
+            bty == |fir|::TY_ARRAY -> true,
+            bty < 100 -> run_wl(prog, wl, ncnt, steps + 1),
+            type_is_linear(prog, bty) -> true,
+            |fir|::is_data_type(bty) -> expand_decl(prog, |fir|::data_decl_id(bty), wl, ncnt, steps),
+            |fir|::is_layout_storage_type(bty) -> expand_te(prog, |fir|::layout_storage_tid(bty), wl, ncnt, steps),
+            (bty as u64) > 0 && (bty as u64) < |arena|::MAX_TYPES -> expand_te(prog, bty as u64, wl, ncnt, steps),
+            _ -> run_wl(prog, wl, ncnt, steps + 1)
+        }
+    }
+    machine expand_te(prog: @|pops|::ProgramArena, tid: u64, wl: @mutable [u16; 32], cnt: u64, steps: u64) -> bool
+    requires cnt < 32, steps < 64 terminates? {
+        transition tid > 0 && tid < |arena|::MAX_TYPES {
+            true -> do_te(prog, tid, wl, cnt, steps),
+            _ -> run_wl(prog, wl, cnt, steps + 1)
+        }
+        machine do_te(prog: @|pops|::ProgramArena, tid: u64, wl: @mutable [u16; 32], cnt: u64, steps: u64) -> bool
+        requires tid < |arena|::MAX_TYPES, cnt < 32, steps < 64 terminates? {
+            let te: |ptab|::TypeEntry = prog.types[tid];
+            transition {
+                te.copy_kind == |arena|::COPY_LINEAR -> true,
+                te.kind == |arena|::TYK_ARRAY || te.kind == |arena|::TYK_LAYOUT_STORAGE -> {
+                    wl[cnt] = te.elem_ty;
+                    run_wl(prog, wl, cnt + 1, steps + 1)
+                },
+                te.kind == |arena|::TYK_RECORD && te.decl_id > 0 && te.decl_id < |arena|::MAX_DECLS
+                    -> expand_decl(prog, te.decl_id, wl, cnt, steps),
+                _ -> run_wl(prog, wl, cnt, steps + 1)
+            }
+        }
+    }
+    machine expand_decl(prog: @|pops|::ProgramArena, did: u64, wl: @mutable [u16; 32], cnt: u64, steps: u64) -> bool
+    requires cnt < 32, steps < 64 terminates? {
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> do_decl(prog, did, wl, cnt, steps),
+            _ -> run_wl(prog, wl, cnt, steps + 1)
+        }
+        machine do_decl(prog: @|pops|::ProgramArena, did: u64, wl: @mutable [u16; 32], cnt: u64, steps: u64) -> bool
+        requires did < |arena|::MAX_DECLS, cnt < 32, steps < 64 terminates? {
+            let d: |ptab|::Decl = prog.decls[did];
+            transition {
+                d.copy_kind == |arena|::COPY_LINEAR -> true,
+                (d.flags & |arena|::FLAG_IS_SUM) != 0 -> push_vars(prog, d.first_member, d.member_count, 0, wl, cnt, steps),
+                _ -> push_mems(prog, d.first_member, d.member_count, 0, wl, cnt, steps)
+            }
+        }
+    }
+    machine push_mems(prog: @|pops|::ProgramArena, fm: u64, mc: u64, j: u64, wl: @mutable [u16; 32], cnt: u64, steps: u64) -> bool
+    requires cnt <= 32, steps < 64 terminates? {
+        transition j < mc && j < 64 && fm > 0 && fm < |arena|::MAX_MEMBERS && j < |arena|::MAX_MEMBERS - fm {
+            true -> step_pm(prog, fm, mc, j, wl, cnt, steps),
+            _ -> run_wl(prog, wl, cnt, steps + 1)
+        }
+        machine step_pm(prog: @|pops|::ProgramArena, fm: u64, mc: u64, j: u64, wl: @mutable [u16; 32], cnt: u64, steps: u64) -> bool
+        requires cnt <= 32, steps < 64, j < 64, fm < |arena|::MAX_MEMBERS, j < |arena|::MAX_MEMBERS - fm terminates? {
+            let is_er: bool = (prog.member_flags[fm + j] & |arena|::MEMBER_ERASED) != 0;
+            let mty: u16 = prog.members[fm + j].type_id;
+            transition {
+                is_er || mty < 100 -> push_mems(prog, fm, mc, j + 1, wl, cnt, steps),
+                cnt < 32 -> {
+                    wl[cnt] = mty;
+                    push_mems(prog, fm, mc, j + 1, wl, cnt + 1, steps)
+                },
+                _ -> true
+            }
+        }
+    }
+    machine push_vars(prog: @|pops|::ProgramArena, fv: u64, vc: u64, v: u64, wl: @mutable [u16; 32], cnt: u64, steps: u64) -> bool
+    requires cnt <= 32, steps < 64 terminates? {
+        transition v < vc && v < 64 && fv > 0 && fv < |arena|::MAX_VARIANTS && v < |arena|::MAX_VARIANTS - fv {
+            true -> step_pv(prog, fv, vc, v, wl, cnt, steps),
+            _ -> run_wl(prog, wl, cnt, steps + 1)
+        }
+        machine step_pv(prog: @|pops|::ProgramArena, fv: u64, vc: u64, v: u64, wl: @mutable [u16; 32], cnt: u64, steps: u64) -> bool
+        requires cnt <= 32, steps < 64, v < 64, fv < |arena|::MAX_VARIANTS, v < |arena|::MAX_VARIANTS - fv terminates? {
+            let vr: |ptab|::Variant = prog.variants[fv + v];
+            push_vmems(prog, fv, vc, v, vr.first_field, vr.field_count, 0, wl, cnt, steps)
+        }
+        machine push_vmems(prog: @|pops|::ProgramArena, fv: u64, vc: u64, v: u64, fm: u64, mc: u64, j: u64, wl: @mutable [u16; 32], cnt: u64, steps: u64) -> bool
+        requires cnt <= 32, steps < 64, v < 64 terminates? {
+            transition j < mc && j < 64 && fm > 0 && fm < |arena|::MAX_MEMBERS && j < |arena|::MAX_MEMBERS - fm {
+                true -> step_pvm(prog, fv, vc, v, fm, mc, j, wl, cnt, steps),
+                _ -> push_vars(prog, fv, vc, v + 1, wl, cnt, steps)
+            }
+        }
+        machine step_pvm(prog: @|pops|::ProgramArena, fv: u64, vc: u64, v: u64, fm: u64, mc: u64, j: u64, wl: @mutable [u16; 32], cnt: u64, steps: u64) -> bool
+        requires cnt <= 32, steps < 64, v < 64, j < 64, fm < |arena|::MAX_MEMBERS, j < |arena|::MAX_MEMBERS - fm terminates? {
+            let is_er: bool = (prog.member_flags[fm + j] & |arena|::MEMBER_ERASED) != 0;
+            let mty: u16 = prog.members[fm + j].type_id;
+            transition {
+                is_er || mty < 100 -> push_vmems(prog, fv, vc, v, fm, mc, j + 1, wl, cnt, steps),
+                cnt < 32 -> {
+                    wl[cnt] = mty;
+                    push_vmems(prog, fv, vc, v, fm, mc, j + 1, wl, cnt + 1, steps)
+                },
+                _ -> true
+            }
+        }
+    }
+}
+
+// Record that a mutating operation may write through `pid` and/or loan `lid` into one or more
+// caller parameters. Fails closed to `U64_MAX` whenever alias provenance cannot be bounded.
+public machine mark_param_written(ir: @|fir|::FlatIR, pid: u64, lid: u64, cs: @mutable |cst|::CheckState) terminates? {
+    match pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES && ir.places[pid].kind == |fir|::PLACE_PARAM {
+        true -> match pid < 63 {
+            true -> { cs.param_write_mask = cs.param_write_mask | |arena|::bit_u64((pid + 1) as u8); },
+            _ -> { cs.param_write_mask = |cint|::U64_MAX; }
+        },
+        _ -> {}
+    };
+    let eff_lid: u64 = match lid > 0 && lid < 32 {
+        true -> lid,
+        _ -> match pid > 0 && pid < |fir|::MAX_PLACES { true -> cs.place_loan_id[pid] as u64, _ -> 0 }
+    };
+    match eff_lid > 0 && eff_lid < 32 {
+        true -> mark_loan(ir, eff_lid, cs),
+        _ -> match pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES && ir.places[pid].kind != |fir|::PLACE_PARAM {
+            true -> {
+                let pty: u16 = ir.places[pid].type_id;
+                match |fir|::is_borrow_type(pty) || pty == |fir|::TY_SLICE {
+                    true -> { cs.param_write_mask = |cint|::U64_MAX; },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        }
+    };
+    machine mark_loan(ir: @|fir|::FlatIR, l: u64, cs: @mutable |cst|::CheckState)
+    requires l < 32 terminates? {
+        let root: u64 = cs.loan_root[l] as u64;
+        match root > 0 && root <= ir.place_count && root < |fir|::MAX_PLACES && ir.places[root].kind == |fir|::PLACE_PARAM {
+            true -> match root < 63 {
+                true -> { cs.param_write_mask = cs.param_write_mask | |arena|::bit_u64((root + 1) as u8); },
+                _ -> { cs.param_write_mask = |cint|::U64_MAX; }
+            },
+            _ -> {}
+        };
+        let orig: u64 = cs.loan_origin_param[l] as u64;
+        match {
+            orig >= 1 && orig < 63 -> { cs.param_write_mask = cs.param_write_mask | |arena|::bit_u64((orig + 1) as u8); },
+            orig == 255 -> mark_aliases(ir, cs.loan_alias_mask[l], 1, cs),
+            orig >= 63 -> { cs.param_write_mask = |cint|::U64_MAX; },
+            _ -> {}
+        };
+    }
+    machine mark_aliases(ir: @|fir|::FlatIR, amask: u32, alid: u64, cs: @mutable |cst|::CheckState) terminates? {
+        transition {
+            amask == 0 -> { cs.param_write_mask = |cint|::U64_MAX; },
+            alid <= cs.loan_count && alid < 32 -> step_ma(ir, amask, alid, cs),
+            _ -> {}
+        }
+        machine step_ma(ir: @|fir|::FlatIR, amask: u32, alid: u64, cs: @mutable |cst|::CheckState)
+        requires alid < 32 terminates? {
+            match ((amask as u64) & |arena|::bit_u64((alid + 1) as u8)) != 0 {
+                true -> {
+                    let aroot: u64 = cs.loan_root[alid] as u64;
+                    match aroot > 0 && aroot <= ir.place_count && aroot < |fir|::MAX_PLACES && ir.places[aroot].kind == |fir|::PLACE_PARAM {
+                        true -> match aroot < 63 {
+                            true -> { cs.param_write_mask = cs.param_write_mask | |arena|::bit_u64((aroot + 1) as u8); },
+                            _ -> { cs.param_write_mask = |cint|::U64_MAX; }
+                        },
+                        _ -> {}
+                    };
+                    let aorig: u64 = cs.loan_origin_param[alid] as u64;
+                    match {
+                        aorig >= 1 && aorig < 63 -> { cs.param_write_mask = cs.param_write_mask | |arena|::bit_u64((aorig + 1) as u8); },
+                        aorig >= 63 -> { cs.param_write_mask = |cint|::U64_MAX; },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            transition { _ -> mark_aliases(ir, amask, alid + 1, cs) }
+        }
+    }
+}
+
 machine type_is_copy(prog: @|pops|::ProgramArena, ty: u16) -> bool terminates? {
     let bty: u16 = match ty > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, ty), _ -> ty };
     transition {

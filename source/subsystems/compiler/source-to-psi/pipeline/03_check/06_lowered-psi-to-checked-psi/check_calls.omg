@@ -309,6 +309,7 @@ machine release_one_call_loan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, s
     }
     machine taint_mut_call_loan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, lid: u64, cs: @mutable |cst|::CheckState)
     requires lid < 32 terminates? {
+        |cown|::mark_param_written(ir, 0, lid, cs);
         cs.loan_field_written[lid] = 3;
         let root: u64 = cs.loan_root[lid] as u64;
         let rfidx: u64 = cs.loan_root_fidx[lid] as u64;
@@ -339,6 +340,11 @@ machine release_one_call_loan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, s
     requires pid < 128 terminates? {
         let p: |fir|::Place = ir.places[pid];
         let is_mw: bool = p.type_id == |fir|::TY_BORROW_MUT || p.type_id == |fir|::TY_BORROW_WRITE;
+        let is_ms: bool = p.type_id == |fir|::TY_SLICE && p.mutable_flag != 0;
+        match is_mw || is_ms {
+            true -> |cown|::mark_param_written(ir, pid, cs.place_loan_id[pid] as u64, cs),
+            _ -> {}
+        };
         let sl: u64 = |cint|::place_slot(ir, pid);
         match is_mw && p.elem_type > 0 && p.elem_type <= |fir|::TY_F64 && sl > 0 && sl < 128 {
             true -> {
@@ -1343,7 +1349,7 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let gen_ok: bool = !is_contract_call && callee_id > 0 && callee_id < |arena|::MAX_DECLS && not_self_par
             && cs.ret_sum_dcount == prog.decl_count
             && prog.decl_count >= 1
-            && prog.decls[1].body_start == cs.ret_sum_gen;
+            && (prog.decls[1].body_start ^ ((prog.decls[1].body_len & 1048575) << 20)) == cs.ret_sum_gen;
         transition gen_ok && callee_id < |arena|::MAX_DECLS {
             true -> apply_sum(ir, callee_id, first_a, argc, dst, cmin, cmax, cs),
             _ -> |cint|::set_val_bounds(dst, cmin, cmax, cs)

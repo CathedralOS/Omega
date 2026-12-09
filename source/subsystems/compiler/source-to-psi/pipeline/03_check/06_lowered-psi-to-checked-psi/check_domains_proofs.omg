@@ -345,10 +345,22 @@ public machine check_make_slice_inst(prog: @|pops|::ProgramArena, ir: @|fir|::Fl
     machine record_sl(dst: u64, arr_pid: u64, hdr_pid: u64, access: u8, orig: u8, sl_len: u64, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, arr_pid < |fir|::MAX_PLACES, hdr_pid < 128 terminates? {
         let plid: u64 = cs.place_loan_id[arr_pid] as u64;
-        let eff_orig: u8 = match orig == 0 && plid > 0 && plid < 32 { true -> cs.loan_origin_param[plid], _ -> orig };
-        let root: u64 = match eff_orig == 255 { true -> 0, _ -> match plid > 0 && plid < 32 { true -> cs.loan_root[plid] as u64, _ -> arr_pid } };
+        let has_p: bool = plid > 0 && plid < 32;
+        let eff_orig: u8 = match orig == 0 && has_p { true -> cs.loan_origin_param[plid], _ -> orig };
+        let root: u64 = match eff_orig == 255 { true -> 0, _ -> match has_p { true -> cs.loan_root[plid] as u64, _ -> arr_pid } };
+        let parent_id: u8 = match has_p { true -> plid as u8, _ -> 0 };
         _ = |cown|::ensure_root_key(root, cs);
-        let lid: u8 = |cown|::alloc_loan(cs, access, root, 1, 0, dst, 0, eff_orig);
+        let lid: u8 = |cown|::alloc_loan(cs, access, root, 1, 0, dst, parent_id, eff_orig);
+        match lid > 0 && has_p {
+            true -> {
+                cs.loan_active[plid] = |cst|::LOAN_SUSPENDED;
+                match cs.loan_child_cnt[plid] < 255 {
+                    true -> { cs.loan_child_cnt[plid] = cs.loan_child_cnt[plid] + 1; },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
         transition lid > 0 {
             true -> done_sl(dst, hdr_pid, lid, sl_len, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, pos)
@@ -436,10 +448,22 @@ public machine check_make_subslice_inst(prog: @|pops|::ProgramArena, ir: @|fir|:
     machine record_sub(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, dst: u64, arr_pid: u64, hdr_pid: u64, lo_v: u64, hi_v: u64, req_blo: u64, req_bhi: u64, access: u8, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, arr_pid < |fir|::MAX_PLACES, hdr_pid < 128, lo_v < |fir|::MAX_VALS, hi_v < |fir|::MAX_VALS terminates? {
         let plid: u64 = cs.place_loan_id[arr_pid] as u64;
-        let eff_orig: u8 = match plid > 0 && plid < 32 { true -> cs.loan_origin_param[plid], _ -> 0 };
-        let root: u64 = match plid > 0 && plid < 32 { true -> cs.loan_root[plid] as u64, _ -> arr_pid };
+        let has_p: bool = plid > 0 && plid < 32;
+        let eff_orig: u8 = match has_p { true -> cs.loan_origin_param[plid], _ -> 0 };
+        let root: u64 = match has_p { true -> cs.loan_root[plid] as u64, _ -> arr_pid };
+        let parent_id: u8 = match has_p { true -> plid as u8, _ -> 0 };
         _ = |cown|::ensure_root_key(root, cs);
-        let lid: u8 = |cown|::alloc_loan(cs, access, root, 1, 0, dst, 0, eff_orig);
+        let lid: u8 = |cown|::alloc_loan(cs, access, root, 1, 0, dst, parent_id, eff_orig);
+        match lid > 0 && has_p {
+            true -> {
+                cs.loan_active[plid] = |cst|::LOAN_SUSPENDED;
+                match cs.loan_child_cnt[plid] < 255 {
+                    true -> { cs.loan_child_cnt[plid] = cs.loan_child_cnt[plid] + 1; },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
         let src_is_immut_slice: bool = |fir|::strip_domains(prog, ir.places[arr_pid].type_id) == |fir|::TY_SLICE
             && ir.places[arr_pid].mutable_flag == 0
             && (root == 0 || (root < 128 && ir.places[root].kind == |fir|::PLACE_PARAM && ir.places[root].mutable_flag == 0
@@ -670,6 +694,7 @@ public machine check_slice_write_inst(prog: @|pops|::ProgramArena, ir: @|fir|::F
                 |crel|::invalidate_elem_cache_place(pid, cs);
                 |cown|::invalidate_place_keys(ir, pid, cs);
                 let lid: u64 = cs.place_loan_id[pid] as u64;
+                |cown|::mark_param_written(ir, pid, lid, cs);
                 match lid > 0 && lid < 32 {
                     true -> {
                         cs.loan_field_written[lid] = 3;
@@ -769,6 +794,7 @@ public machine check_deref_field_write_inst(prog: @|pops|::ProgramArena, ir: @|f
     }
     machine commit_dfw(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, vid: u64, lid: u64, f_idx: u64, mask: u64, is_agg: bool, cs: @mutable |cst|::CheckState) -> bool
     requires pid < |fir|::MAX_PLACES, vid < |fir|::MAX_VALS, f_idx < 256 terminates? {
+        |cown|::mark_param_written(ir, pid, lid, cs);
         |crel|::invalidate_rel_place_field(ir, pid, f_idx, cs);
         cs.place_agg_key[pid] = |cown|::fresh_val_key(cs);
         match pid < 128 && cs.place_ver[pid] < 65535 {
@@ -1294,7 +1320,9 @@ public machine check_assert_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
         let is_req: bool = ins.op == |fir|::OP_ASSERT_REQ;
         let pid: u64 = ins.arg1;
         let eq_ok: bool = is_cmp_eq_struct_ok(ir, cs, cv);
-        let proved: bool = (cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1) || eq_ok;
+        let proved: bool = (cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1)
+            || eq_ok
+            || matches_entry_assume(ir, cs, cv);
         let skip_recast_uninit: bool = is_req && ins.imm == |fir|::ASSERT_DATA_INV_CONDITIONAL
             && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0;
         let non_fatal: bool = is_req && (ins.imm == |fir|::EST_PROBE_CLAUSE
@@ -1310,6 +1338,156 @@ public machine check_assert_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
             },
             non_fatal -> { cs.est_failed = 1; true },
             _ -> |cint|::reject(cs, err_code, idx, ins.src_tok)
+        }
+    }
+    // Check whether an asserted boolean formula `cv` (e.g. a disjunctive precondition
+    // `choice.left <= 60 || choice.right <= 60`) is structurally implied by an entry-block
+    // `OP_ASSUME` whose referenced places have not been modified since entry (`place_ver == 0`).
+    machine matches_entry_assume(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, cv: u64) -> bool
+    requires cv < 1024 terminates? {
+        transition ir.block_count >= 1 {
+            true -> {
+                let b1_first: u64 = ir.blocks[1].first_inst;
+                let b1_cnt: u64 = ir.blocks[1].inst_count;
+                let b1_end0: u64 = match b1_first <= |fir|::MAX_INSTS && b1_cnt <= |fir|::MAX_INSTS - b1_first {
+                    true -> b1_first + b1_cnt,
+                    _ -> |fir|::MAX_INSTS
+                };
+                let b1_end: u64 = match b1_end0 <= ir.inst_count { true -> b1_end0, _ -> ir.inst_count };
+                walk_ea(ir, cs, cv, b1_first, b1_end)
+            },
+            _ -> false
+        }
+        machine walk_ea(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, cv: u64, k: u64, end_k: u64) -> bool
+        requires cv < 1024 terminates? {
+            transition k < end_k && k < |fir|::MAX_INSTS {
+                true -> step_ea(ir, cs, cv, k, end_k),
+                _ -> false
+            }
+        }
+        machine step_ea(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, cv: u64, k: u64, end_k: u64) -> bool
+        requires cv < 1024, k < |fir|::MAX_INSTS terminates? {
+            let ins: |fir|::Inst = ir.insts[k];
+            let hit: bool = ins.op == |fir|::OP_ASSUME
+                && (ir.inst_flags[k] & |fir|::INST_ERASED) != 0
+                && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS
+                && assume_implies_2(ir, cs, cv, ins.arg0);
+            transition hit {
+                true -> true,
+                _ -> walk_ea(ir, cs, cv, k + 1, end_k)
+            }
+        }
+        machine assume_implies_0(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, cv: u64, av: u64) -> bool terminates? {
+            transition cv > 0 && cv < |fir|::MAX_VALS && av > 0 && av < |fir|::MAX_VALS {
+                true -> chk_0(ir, cs, cv, av),
+                _ -> false
+            }
+            machine chk_0(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, cv: u64, av: u64) -> bool
+            requires cv < |fir|::MAX_VALS, av < |fir|::MAX_VALS terminates? {
+                let adi: u64 = ir.vals[av].def_inst;
+                let cdi: u64 = ir.vals[cv].def_inst;
+                transition adi > 0 && adi < |fir|::MAX_INSTS && cdi > 0 && cdi < |fir|::MAX_INSTS {
+                    true -> {
+                        let ci: |fir|::Inst = ir.insts[cdi];
+                        let ai: |fir|::Inst = ir.insts[adi];
+                        match {
+                            ci.op != ai.op -> false,
+                            ci.op == |fir|::OP_CMP_LT || ci.op == |fir|::OP_CMP_LE
+                                -> same_int_leaf(ir, cs, ci.arg0, ai.arg0) && same_int_leaf(ir, cs, ci.arg1, ai.arg1),
+                            ci.op == |fir|::OP_CMP_EQ || ci.op == |fir|::OP_CMP_NEQ
+                                -> (same_int_leaf(ir, cs, ci.arg0, ai.arg0) && same_int_leaf(ir, cs, ci.arg1, ai.arg1))
+                                    || (same_int_leaf(ir, cs, ci.arg0, ai.arg1) && same_int_leaf(ir, cs, ci.arg1, ai.arg0)),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+        machine assume_implies_1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, cv: u64, av: u64) -> bool terminates? {
+            transition cv > 0 && cv < |fir|::MAX_VALS && av > 0 && av < |fir|::MAX_VALS {
+                true -> chk_1(ir, cs, cv, av),
+                _ -> false
+            }
+            machine chk_1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, cv: u64, av: u64) -> bool
+            requires cv < |fir|::MAX_VALS, av < |fir|::MAX_VALS terminates? {
+                let adi: u64 = ir.vals[av].def_inst;
+                let cdi: u64 = ir.vals[cv].def_inst;
+                transition adi > 0 && adi < |fir|::MAX_INSTS && cdi > 0 && cdi < |fir|::MAX_INSTS {
+                    true -> {
+                        let ci: |fir|::Inst = ir.insts[cdi];
+                        let ai: |fir|::Inst = ir.insts[adi];
+                        match {
+                            ai.op == |fir|::OP_LOG_AND
+                                -> assume_implies_0(ir, cs, cv, ai.arg0) || assume_implies_0(ir, cs, cv, ai.arg1),
+                            ci.op == |fir|::OP_LOG_AND
+                                -> assume_implies_0(ir, cs, ci.arg0, av) && assume_implies_0(ir, cs, ci.arg1, av),
+                            ci.op == |fir|::OP_LOG_OR && ai.op == |fir|::OP_LOG_OR
+                                -> (assume_implies_0(ir, cs, ci.arg0, ai.arg0) && assume_implies_0(ir, cs, ci.arg1, ai.arg1))
+                                    || (assume_implies_0(ir, cs, ci.arg0, ai.arg1) && assume_implies_0(ir, cs, ci.arg1, ai.arg0)),
+                            ci.op == |fir|::OP_LOG_NOT && ai.op == |fir|::OP_LOG_NOT
+                                -> assume_implies_0(ir, cs, ci.arg0, ai.arg0),
+                            _ -> assume_implies_0(ir, cs, cv, av)
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+        machine assume_implies_2(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, cv: u64, av: u64) -> bool terminates? {
+            transition cv > 0 && cv < |fir|::MAX_VALS && av > 0 && av < |fir|::MAX_VALS {
+                true -> chk_2(ir, cs, cv, av),
+                _ -> false
+            }
+            machine chk_2(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, cv: u64, av: u64) -> bool
+            requires cv < |fir|::MAX_VALS, av < |fir|::MAX_VALS terminates? {
+                let adi: u64 = ir.vals[av].def_inst;
+                let cdi: u64 = ir.vals[cv].def_inst;
+                transition adi > 0 && adi < |fir|::MAX_INSTS && cdi > 0 && cdi < |fir|::MAX_INSTS {
+                    true -> {
+                        let ci: |fir|::Inst = ir.insts[cdi];
+                        let ai: |fir|::Inst = ir.insts[adi];
+                        match {
+                            ai.op == |fir|::OP_LOG_AND
+                                -> assume_implies_1(ir, cs, cv, ai.arg0) || assume_implies_1(ir, cs, cv, ai.arg1),
+                            ci.op == |fir|::OP_LOG_AND
+                                -> assume_implies_1(ir, cs, ci.arg0, av) && assume_implies_1(ir, cs, ci.arg1, av),
+                            ci.op == |fir|::OP_LOG_OR && ai.op == |fir|::OP_LOG_OR
+                                -> (assume_implies_1(ir, cs, ci.arg0, ai.arg0) && assume_implies_1(ir, cs, ci.arg1, ai.arg1))
+                                    || (assume_implies_1(ir, cs, ci.arg0, ai.arg1) && assume_implies_1(ir, cs, ci.arg1, ai.arg0)),
+                            ci.op == |fir|::OP_LOG_NOT && ai.op == |fir|::OP_LOG_NOT
+                                -> assume_implies_1(ir, cs, ci.arg0, ai.arg0),
+                            _ -> assume_implies_1(ir, cs, cv, av)
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+        machine same_int_leaf(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, c: u64, a: u64) -> bool terminates? {
+            transition c > 0 && c < |fir|::MAX_VALS && a > 0 && a < |fir|::MAX_VALS {
+                true -> chk_sil(ir, cs, c, a),
+                _ -> false
+            }
+            machine chk_sil(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, c: u64, a: u64) -> bool
+            requires c < |fir|::MAX_VALS, a < |fir|::MAX_VALS terminates? {
+                let c_const: bool = cs.val_known[c] == 1 && cs.val_lo_neg[c] == cs.val_hi_neg[c] && cs.val_lo[c] == cs.val_hi[c];
+                let a_const: bool = cs.val_known[a] == 1 && cs.val_lo_neg[a] == cs.val_hi_neg[a] && cs.val_lo[a] == cs.val_hi[a];
+                let both_eq_const: bool = c_const && a_const && cs.val_lo_neg[c] == cs.val_lo_neg[a] && cs.val_lo[c] == cs.val_lo[a];
+                let adi: u64 = ir.vals[a].def_inst;
+                let a_ok: bool = adi > 0 && adi < |fir|::MAX_INSTS && leaf_place_unmodified(ir, cs, ir.insts[adi]);
+                both_eq_const || (a_ok && |crel|::same_val_cs(ir, cs, c, a))
+            }
+            machine leaf_place_unmodified(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ins: |fir|::Inst) -> bool terminates? {
+                let op: u8 = ins.op;
+                let pid: u64 = ins.arg0;
+                match {
+                    op == |fir|::OP_CONST_INT -> true,
+                    (op == |fir|::OP_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ || op == |fir|::OP_SLICE_LEN)
+                        && pid > 0 && pid < |fir|::MAX_PLACES -> cs.place_ver[pid] == 0,
+                    _ -> false
+                }
+            }
         }
     }
     machine is_cmp_eq_struct_ok(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, cv: u64) -> bool

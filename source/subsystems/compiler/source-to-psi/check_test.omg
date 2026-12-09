@@ -3081,6 +3081,61 @@ machine test_check_wave5_pr1(ts: @mutable |lex|::TokenStream, prog: @mutable |po
     }
 }
 
+machine test_check_wave5_pr2(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
+    // 1. Nested `&&` / `||` invariant tightening on enum payloads.
+    let nlog_pos: @[u8] = "data P [copy] requires ((self in P::A) && (self.v >= 40u8 && self.v <= 80u8)) || ((self in P::B) && (self.v >= 10u8 && self.v <= 20u8)) { case A(v: u8); case B(v: u8); } machine f(p: P) -> u8 ensures result >= 10u8 && result <= 80u8 { transition p { P::A { v } -> v, P::B { v } -> v } }";
+    let ok_1p: bool = compile_and_check_mono(nlog_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let nlog_neg: @[u8] = "data P [copy] requires ((self in P::A) && (self.v >= 40u8 && self.v <= 90u8)) || ((self in P::B) && (self.v >= 10u8 && self.v <= 20u8)) { case A(v: u8); case B(v: u8); } machine f(p: P) -> u8 ensures result >= 10u8 && result <= 80u8 { transition p { P::A { v } -> v, P::B { v } -> v } }";
+    let ok_1n: bool = !compile_and_check_mono(nlog_neg, ts, prog, mono, ir, cs) && !cs.ok;
+
+    // 2. Entry `||` disjunction discharge and structural entry-assume match.
+    let eor_pos: @[u8] = "data Ch [copy] requires self.l <= 60u8 || self.r <= 60u8 { l: u8; r: u8; } machine sel(l: u8, r: u8) -> u8 requires l <= 60u8 || r <= 60u8 ensures result <= 60u8 { transition l <= 60u8 { true -> l, false -> r } } machine mk(c: Ch) -> u8 ensures result <= 60u8 { sel(c.l, c.r) }";
+    let ok_2p: bool = compile_and_check_mono(eor_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let eor_neg: @[u8] = "data Ch [copy] requires self.l <= 61u8 || self.r <= 60u8 { l: u8; r: u8; } machine sel(l: u8, r: u8) -> u8 requires l <= 60u8 || r <= 60u8 ensures result <= 60u8 { transition l <= 60u8 { true -> l, false -> r } } machine mk(c: Ch) -> u8 ensures result <= 60u8 { sel(c.l, c.r) }";
+    let ok_2n: bool = !compile_and_check_mono(eor_neg, ts, prog, mono, ir, cs) && !cs.ok;
+
+    // 3. Write-frame publication + nested borrow-returning child delegation (`may_write` soundness).
+    let wf_pos: @[u8] = "machine ch<'s>(a: @'s mutable u64, b: @'s mutable u64, p: bool) -> @'s mutable u64 { transition p { true -> a, _ -> b } } machine rel<'s>(a: @'s mutable u64, b: @'s mutable u64, p: bool) -> @'s mutable u64 { transition { _ -> hd(a, b, p) } machine hd(a: @'s mutable u64, b: @'s mutable u64, p: bool) -> @'s mutable u64 { ch(a, b, p) } } machine ov(s: @mutable u64) { $s = 9; } machine main() -> u8 { mutable x: u64 = 0; mutable y: u64 = 1; let arr: [u8; 4] = [4, 7, 8, 9]; ov(rel(@mutable x, @mutable y, true)); arr[y] }";
+    let ok_3p: bool = compile_and_check_mono(wf_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let wf_neg: @[u8] = "machine ch<'s>(a: @'s mutable u64, b: @'s mutable u64, p: bool) -> @'s mutable u64 { $b = 9; transition p { true -> a, _ -> b } } machine rel<'s>(a: @'s mutable u64, b: @'s mutable u64, p: bool) -> @'s mutable u64 { transition { _ -> hd(a, b, p) } machine hd(a: @'s mutable u64, b: @'s mutable u64, p: bool) -> @'s mutable u64 { ch(a, b, p) } } machine ov(s: @mutable u64) { $s = 9; } machine main() -> u8 { mutable x: u64 = 0; mutable y: u64 = 1; let arr: [u8; 4] = [4, 7, 8, 9]; ov(rel(@mutable x, @mutable y, true)); arr[y] }";
+    let ok_3n: bool = !compile_and_check_mono(wf_neg, ts, prog, mono, ir, cs) && !cs.ok;
+
+    // 4. Non-linear field overwrite on `[linear]` struct vs unconsumed `[linear]` sub-field overwrite.
+    let lf_pos: @[u8] = "data Claim [linear] { v: u64; } machine f(c: Claim) { mutable w: Claim = c; w.v = 0; let Claim { v as _ } = move w; }";
+    let ok_4p: bool = compile_and_check_mono(lf_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let lf_neg: @[u8] = "data Tok [linear] { id: u64; } data Box [linear] { t: Tok; } machine f(b: Box, t2: Tok) { mutable w: Box = b; w.t = t2; let Box { t } = move w; let Tok { id as _ } = move t; }";
+    let ok_4n: bool = !compile_and_check_mono(lf_neg, ts, prog, mono, ir, cs) && !cs.ok && cs.err_kind == |cst|::CHK_LINEAR_UNCONSUMED;
+
+    // 5. Prior-mod + field-read modulo residue propagation.
+    let mr_pos: @[u8] = "data Even requires length % 2 == 0 { length: u16; } machine obs(e: Even) -> u16 { e.length } machine f(n: u64) -> u16 requires n > 0 && n < 4096 { let len: u16 = (n * 2) as u16; obs(Even { length: len }) } machine g(k: u16) -> u16 requires k % 2 == 0 { obs(Even { length: k }) }";
+    let ok_5p: bool = compile_and_check_mono(mr_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let mr_neg: @[u8] = "data Even requires length % 2 == 0 { length: u16; } machine obs(e: Even) -> u16 { e.length } machine f(n: u64) -> u16 requires n > 0 && n < 4096 { let len: u16 = (n * 2 + 1) as u16; obs(Even { length: len }) }";
+    let ok_5n: bool = !compile_and_check_mono(mr_neg, ts, prog, mono, ir, cs) && !cs.ok;
+
+    // 6. Record copy preserves field bounds and symbolic `place_val` across intervening stores.
+    let sr_pos: @[u8] = "data Tri [copy] { a: u64; b: u64; c: u64; } machine mk(k: u64) -> u64 requires k <= 100 ensures result == 40 { let t1: Tri = Tri { a: k, b: 30, c: 40 }; let tmp: u64 = 1; let t2: Tri = t1; let keep: u64 = tmp; t2.c + (keep - 1) }";
+    let ok_6p: bool = compile_and_check_mono(sr_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let sr_neg: @[u8] = "data Tri [copy] { a: u64; b: u64; c: u64; } machine mk(k: u64) -> u64 requires k <= 100 ensures result == 41 { let t1: Tri = Tri { a: k, b: 30, c: 40 }; let tmp: u64 = 1; let t2: Tri = t1; let keep: u64 = tmp; t2.c + (keep - 1) }";
+    let ok_6n: bool = !compile_and_check_mono(sr_neg, ts, prog, mono, ir, cs) && !cs.ok;
+
+    // 7. Parent loan lineage on OP_MAKE_SLICE + OP_MAKE_SUBSLICE (disjoint vs overlapping subslices).
+    let dw_pos: @[u8] = "data H { entries: [u64; 4]; } machine f(h: @mutable H) -> u64 { let items: @mutable [u64] = @mutable h.entries[..]; let a: @mutable [u64] = @mutable items[0..2]; let b: @mutable [u64] = @mutable items[2..4]; a[0] = 1; b[0] = 2; a[0] }";
+    let ok_7p: bool = compile_and_check_mono(dw_pos, ts, prog, mono, ir, cs) && cs.ok;
+    let dw_neg: @[u8] = "data H { entries: [u64; 4]; } machine f(h: @mutable H) -> u64 { let items: @mutable [u64] = @mutable h.entries[..]; let a: @mutable [u64] = @mutable items[0..3]; let b: @mutable [u64] = @mutable items[2..4]; a[0] = 1; b[0] = 2; a[0] }";
+    let ok_7n: bool = !compile_and_check_mono(dw_neg, ts, prog, mono, ir, cs) && !cs.ok && cs.err_kind == |cst|::CHK_BORROW_CONFLICT;
+
+    match {
+        !ok_1p -> 131, !ok_1n -> 132,
+        !ok_2p -> 133, !ok_2n -> 134,
+        !ok_3p -> 135, !ok_3n -> 136,
+        !ok_4p -> 137, !ok_4n -> 138,
+        !ok_5p -> 139, !ok_5n -> 140,
+        !ok_6p -> 141, !ok_6n -> 142,
+        !ok_7p -> 143, !ok_7n -> 144,
+        _ -> 0
+    }
+}
+
 public trait CheckTests {
     machine run(
         ts: @mutable |lex|::TokenStream,
@@ -3584,4 +3639,9 @@ machine check_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutab
 machine check_wave5_pr1(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
     satisfies CheckTests::run crashes? Trap terminates? {
     require_true(test_check_wave5_pr1(ts, prog, mono, ir, cs) == 0);
+}
+
+machine check_wave5_pr2(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_wave5_pr2(ts, prog, mono, ir, cs) == 0);
 }

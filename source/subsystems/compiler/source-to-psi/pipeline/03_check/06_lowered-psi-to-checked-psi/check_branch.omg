@@ -20,6 +20,304 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
         true -> apply_cg_guards(cs),
         _ -> {}
     };
+    match cs.blk_dead == 0 && ir.block_count >= 1 {
+        true -> apply_entry_or_assumes(ir, cs),
+        _ -> {}
+    };
+
+    // Re-evaluate entry-block `requires A || B` / invariant disjunctions against current bounds:
+    // whenever one disjunct is now provably false and all referenced places are unmodified since
+    // entry, tighten the surviving disjunct.
+    machine apply_entry_or_assumes(ir: @|fir|::FlatIR, cs: @mutable |cst|::CheckState) terminates? {
+        let b1_first: u64 = ir.blocks[1].first_inst;
+        let b1_cnt: u64 = ir.blocks[1].inst_count;
+        let b1_end0: u64 = match b1_first <= |fir|::MAX_INSTS && b1_cnt <= |fir|::MAX_INSTS - b1_first {
+            true -> b1_first + b1_cnt,
+            _ -> |fir|::MAX_INSTS
+        };
+        let b1_end: u64 = match b1_end0 <= ir.inst_count { true -> b1_end0, _ -> ir.inst_count };
+        walk_eoa(ir, b1_first, b1_end, cs);
+        machine walk_eoa(ir: @|fir|::FlatIR, k: u64, end_k: u64, cs: @mutable |cst|::CheckState) terminates? {
+            transition k < end_k && k < |fir|::MAX_INSTS && cs.blk_dead == 0 {
+                true -> step_eoa(ir, k, end_k, cs),
+                _ -> {}
+            }
+        }
+        machine step_eoa(ir: @|fir|::FlatIR, k: u64, end_k: u64, cs: @mutable |cst|::CheckState)
+        requires k < |fir|::MAX_INSTS terminates? {
+            let ins: |fir|::Inst = ir.insts[k];
+            let is_a: bool = ins.op == |fir|::OP_ASSUME
+                && (ir.inst_flags[k] & |fir|::INST_ERASED) != 0
+                && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS;
+            match is_a {
+                true -> try_or_assume(ir, ins.arg0, cs),
+                _ -> {}
+            };
+            transition { _ -> walk_eoa(ir, k + 1, end_k, cs) }
+        }
+        machine try_or_assume(ir: @|fir|::FlatIR, av: u64, cs: @mutable |cst|::CheckState)
+        requires av < |fir|::MAX_VALS terminates? {
+            mutable awl: [u64; 16];
+            awl[0] = av;
+            run_awl(ir, @mutable awl, 1, 0, cs);
+            machine run_awl(ir: @|fir|::FlatIR, awl: @mutable [u64; 16], cnt: u64, steps: u64, cs: @mutable |cst|::CheckState)
+            requires cnt <= 16 terminates? {
+                transition cnt > 0 && steps < 16 && cs.blk_dead == 0 {
+                    true -> pop_awl(ir, awl, cnt - 1, steps, cs),
+                    _ -> {}
+                }
+            }
+            machine pop_awl(ir: @|fir|::FlatIR, awl: @mutable [u64; 16], ncnt: u64, steps: u64, cs: @mutable |cst|::CheckState)
+            requires ncnt < 16, steps < 16 terminates? {
+                let v: u64 = awl[ncnt];
+                let di: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+                transition di > 0 && di < |fir|::MAX_INSTS {
+                    true -> step_awl(ir, awl, ncnt, steps, ir.insts[di], cs),
+                    _ -> run_awl(ir, awl, ncnt, steps + 1, cs)
+                }
+            }
+            machine step_awl(ir: @|fir|::FlatIR, awl: @mutable [u64; 16], ncnt: u64, steps: u64, ins: |fir|::Inst, cs: @mutable |cst|::CheckState)
+            requires ncnt < 16, steps < 16 terminates? {
+                transition {
+                    ins.op == |fir|::OP_LOG_AND && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> {
+                        let c1: u64 = match ncnt < 16 { true -> { awl[ncnt] = ins.arg0; ncnt + 1 }, _ -> ncnt };
+                        let c2: u64 = match c1 < 16 { true -> { awl[c1] = ins.arg1; c1 + 1 }, _ -> c1 };
+                        run_awl(ir, awl, c2, steps + 1, cs)
+                    },
+                    ins.op == |fir|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> {
+                        let a: u64 = ins.arg0;
+                        let b: u64 = ins.arg1;
+                        match expr_intact(ir, cs, a) && expr_intact(ir, cs, b) {
+                            true -> {
+                                let a_f: bool = eval_cur_bool(ir, cs, a) == 1;
+                                let b_f: bool = eval_cur_bool(ir, cs, b) == 1;
+                                match {
+                                    a_f && b_f -> { cs.blk_dead = 1; },
+                                    a_f -> apply_flat_wl(ir, b, true, cs),
+                                    b_f -> apply_flat_wl(ir, a, true, cs),
+                                    _ -> {}
+                                };
+                            },
+                            _ -> {}
+                        };
+                        run_awl(ir, awl, ncnt, steps + 1, cs)
+                    },
+                    _ -> run_awl(ir, awl, ncnt, steps + 1, cs)
+                }
+            }
+        }
+        machine expr_intact(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, root_v: u64) -> bool terminates? {
+            mutable ewl: [u64; 16];
+            ewl[0] = root_v;
+            run_ewl(ir, cs, @mutable ewl, 1, 0)
+            machine run_ewl(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ewl: @mutable [u64; 16], cnt: u64, steps: u64) -> bool
+            requires cnt <= 16 terminates? {
+                transition {
+                    cnt == 0 -> true,
+                    steps >= 32 -> false,
+                    _ -> pop_ewl(ir, cs, ewl, cnt - 1, steps)
+                }
+            }
+            machine pop_ewl(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ewl: @mutable [u64; 16], ncnt: u64, steps: u64) -> bool
+            requires ncnt < 16, steps < 32 terminates? {
+                let v: u64 = ewl[ncnt];
+                let di: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+                transition di > 0 && di < |fir|::MAX_INSTS {
+                    true -> step_ewl(ir, cs, ewl, ncnt, steps, ir.insts[di]),
+                    _ -> false
+                }
+            }
+            machine step_ewl(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ewl: @mutable [u64; 16], ncnt: u64, steps: u64, ins: |fir|::Inst) -> bool
+            requires ncnt < 16, steps < 32 terminates? {
+                let op: u8 = ins.op;
+                let pid: u64 = ins.arg0;
+                let p_ok: bool = pid > 0 && pid < |fir|::MAX_PLACES && cs.place_ver[pid] == 0;
+                transition {
+                    op == |fir|::OP_CONST_INT -> run_ewl(ir, cs, ewl, ncnt, steps + 1),
+                    (op == |fir|::OP_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ || op == |fir|::OP_SLICE_LEN) && p_ok
+                        -> run_ewl(ir, cs, ewl, ncnt, steps + 1),
+                    op == |fir|::OP_LOG_NOT || op == |fir|::OP_CAST || op == |fir|::OP_STRIP_DOMAIN || op == |fir|::OP_ADMIT_DOMAIN -> {
+                        ewl[ncnt] = ins.arg0;
+                        run_ewl(ir, cs, ewl, ncnt + 1, steps + 1)
+                    },
+                    (op == |fir|::OP_CMP_LT || op == |fir|::OP_CMP_LE || op == |fir|::OP_CMP_EQ || op == |fir|::OP_CMP_NEQ
+                        || op == |fir|::OP_LOG_AND || op == |fir|::OP_LOG_OR) && ncnt + 1 < 16 -> {
+                        ewl[ncnt] = ins.arg0;
+                        ewl[ncnt + 1] = ins.arg1;
+                        run_ewl(ir, cs, ewl, ncnt + 2, steps + 1)
+                    },
+                    _ -> false
+                }
+            }
+        }
+        // Returns 0 = unknown, 1 = provably false, 2 = provably true under current place/value bounds.
+        machine eval_cur_bool(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> u8 terminates? {
+            eval_eb2(ir, cs, v)
+            machine eval_eb0(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> u8 terminates? {
+                transition v > 0 && v < |fir|::MAX_VALS {
+                    true -> chk_eb0(ir, cs, v),
+                    _ -> 0
+                }
+            }
+            machine chk_eb0(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> u8
+            requires v < |fir|::MAX_VALS terminates? {
+                let di: u64 = ir.vals[v].def_inst;
+                transition di > 0 && di < |fir|::MAX_INSTS {
+                    true -> {
+                        let ins: |fir|::Inst = ir.insts[di];
+                        let op: u8 = ins.op;
+                        match (op == |fir|::OP_CMP_LT || op == |fir|::OP_CMP_LE || op == |fir|::OP_CMP_EQ || op == |fir|::OP_CMP_NEQ)
+                            && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS {
+                            true -> eval_cmp_cur(ir, cs, op, ins.arg0, ins.arg1),
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            }
+            machine eval_eb1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> u8 terminates? {
+                transition v > 0 && v < |fir|::MAX_VALS {
+                    true -> chk_eb1(ir, cs, v),
+                    _ -> 0
+                }
+            }
+            machine chk_eb1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> u8
+            requires v < |fir|::MAX_VALS terminates? {
+                let di: u64 = ir.vals[v].def_inst;
+                transition di > 0 && di < |fir|::MAX_INSTS {
+                    true -> {
+                        let ins: |fir|::Inst = ir.insts[di];
+                        match ins.op {
+                            |fir|::OP_LOG_NOT -> match eval_eb0(ir, cs, ins.arg0) { 1 -> 2, 2 -> 1, _ -> 0 },
+                            |fir|::OP_LOG_AND -> {
+                                let r0: u8 = eval_eb0(ir, cs, ins.arg0);
+                                let r1: u8 = eval_eb0(ir, cs, ins.arg1);
+                                match { r0 == 1 || r1 == 1 -> 1, r0 == 2 && r1 == 2 -> 2, _ -> 0 }
+                            },
+                            |fir|::OP_LOG_OR -> {
+                                let r0: u8 = eval_eb0(ir, cs, ins.arg0);
+                                let r1: u8 = eval_eb0(ir, cs, ins.arg1);
+                                match { r0 == 2 || r1 == 2 -> 2, r0 == 1 && r1 == 1 -> 1, _ -> 0 }
+                            },
+                            _ -> eval_eb0(ir, cs, v)
+                        }
+                    },
+                    _ -> 0
+                }
+            }
+            machine eval_eb2(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> u8 terminates? {
+                transition v > 0 && v < |fir|::MAX_VALS {
+                    true -> chk_eb2(ir, cs, v),
+                    _ -> 0
+                }
+            }
+            machine chk_eb2(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> u8
+            requires v < |fir|::MAX_VALS terminates? {
+                let di: u64 = ir.vals[v].def_inst;
+                transition di > 0 && di < |fir|::MAX_INSTS {
+                    true -> {
+                        let ins: |fir|::Inst = ir.insts[di];
+                        match ins.op {
+                            |fir|::OP_LOG_NOT -> match eval_eb1(ir, cs, ins.arg0) { 1 -> 2, 2 -> 1, _ -> 0 },
+                            |fir|::OP_LOG_AND -> {
+                                let r0: u8 = eval_eb1(ir, cs, ins.arg0);
+                                let r1: u8 = eval_eb1(ir, cs, ins.arg1);
+                                match { r0 == 1 || r1 == 1 -> 1, r0 == 2 && r1 == 2 -> 2, _ -> 0 }
+                            },
+                            |fir|::OP_LOG_OR -> {
+                                let r0: u8 = eval_eb1(ir, cs, ins.arg0);
+                                let r1: u8 = eval_eb1(ir, cs, ins.arg1);
+                                match { r0 == 2 || r1 == 2 -> 2, r0 == 1 && r1 == 1 -> 1, _ -> 0 }
+                            },
+                            _ -> eval_eb1(ir, cs, v)
+                        }
+                    },
+                    _ -> 0
+                }
+            }
+            machine cur_lo(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> |cint|::SmOpt
+            requires v < |fir|::MAX_VALS terminates? {
+                let di: u64 = ir.vals[v].def_inst;
+                let has_di: bool = di > 0 && di < |fir|::MAX_INSTS;
+                let op: u8 = match has_di { true -> ir.insts[di].op, _ -> 0 };
+                let pid: u64 = match has_di { true -> ir.insts[di].arg0, _ -> 0 };
+                let fidx: u64 = match has_di { true -> ir.insts[di].arg1, _ -> 0 };
+                let base: u64 = match (op == |fir|::OP_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ) && pid > 0 && pid < |fir|::MAX_PLACES {
+                    true -> |cint|::place_slot(ir, pid),
+                    _ -> 0
+                };
+                let sl: u64 = match op == |fir|::OP_READ {
+                    true -> base,
+                    _ -> match (op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ) && base > 0 && base < 128 && fidx < 128 && base + fidx < |fir|::MAX_PLACES {
+                        true -> base + fidx,
+                        _ -> 0
+                    }
+                };
+                transition {
+                    sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: cs.place_lo_neg[sl], mag: cs.place_lo[sl] } },
+                    cs.val_known[v] == 1 -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: cs.val_lo_neg[v], mag: cs.val_lo[v] } },
+                    _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
+                }
+            }
+            machine cur_hi(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> |cint|::SmOpt
+            requires v < |fir|::MAX_VALS terminates? {
+                let di: u64 = ir.vals[v].def_inst;
+                let has_di: bool = di > 0 && di < |fir|::MAX_INSTS;
+                let op: u8 = match has_di { true -> ir.insts[di].op, _ -> 0 };
+                let pid: u64 = match has_di { true -> ir.insts[di].arg0, _ -> 0 };
+                let fidx: u64 = match has_di { true -> ir.insts[di].arg1, _ -> 0 };
+                let base: u64 = match (op == |fir|::OP_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ) && pid > 0 && pid < |fir|::MAX_PLACES {
+                    true -> |cint|::place_slot(ir, pid),
+                    _ -> 0
+                };
+                let sl: u64 = match op == |fir|::OP_READ {
+                    true -> base,
+                    _ -> match (op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ) && base > 0 && base < 128 && fidx < 128 && base + fidx < |fir|::MAX_PLACES {
+                        true -> base + fidx,
+                        _ -> 0
+                    }
+                };
+                transition {
+                    sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: cs.place_hi_neg[sl], mag: cs.place_hi[sl] } },
+                    cs.val_known[v] == 1 -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: cs.val_hi_neg[v], mag: cs.val_hi[v] } },
+                    _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
+                }
+            }
+            machine eval_cmp_cur(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, op: u8, a: u64, b: u64) -> u8
+            requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
+                let la: |cint|::SmOpt = cur_lo(ir, cs, a);
+                let ha: |cint|::SmOpt = cur_hi(ir, cs, a);
+                let lb: |cint|::SmOpt = cur_lo(ir, cs, b);
+                let hb: |cint|::SmOpt = cur_hi(ir, cs, b);
+                transition !(la.ok && ha.ok && lb.ok && hb.ok) {
+                    true -> 0,
+                    _ -> match op {
+                        |fir|::OP_CMP_LE -> match {
+                            |cint|::sm_lt(hb.val, la.val) -> 1,
+                            |cint|::sm_le(ha.val, lb.val) -> 2,
+                            _ -> 0
+                        },
+                        |fir|::OP_CMP_LT -> match {
+                            |cint|::sm_le(hb.val, la.val) -> 1,
+                            |cint|::sm_lt(ha.val, lb.val) -> 2,
+                            _ -> 0
+                        },
+                        |fir|::OP_CMP_EQ -> match {
+                            |cint|::sm_lt(ha.val, lb.val) || |cint|::sm_lt(hb.val, la.val) -> 1,
+                            |cint|::sm_eq(la.val, ha.val) && |cint|::sm_eq(lb.val, hb.val) && |cint|::sm_eq(la.val, lb.val) -> 2,
+                            _ -> 0
+                        },
+                        |fir|::OP_CMP_NEQ -> match {
+                            |cint|::sm_eq(la.val, ha.val) && |cint|::sm_eq(lb.val, hb.val) && |cint|::sm_eq(la.val, lb.val) -> 1,
+                            |cint|::sm_lt(ha.val, lb.val) || |cint|::sm_lt(hb.val, la.val) -> 2,
+                            _ -> 0
+                        },
+                        _ -> 0
+                    }
+                }
+            }
+        }
+    }
 
     machine apply_cg_guards(cs: @mutable |cst|::CheckState) terminates? {
         walk_acg(0, cs);
@@ -861,6 +1159,10 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
         let ins: |fir|::Inst = ir.insts[di];
         transition {
             ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> invert_not(ir, ins.arg0, !is_t, cs),
+            (ins.op == |fir|::OP_LOG_AND || ins.op == |fir|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> {
+                apply_flat_wl(ir, ins.dst, is_t, cs);
+                0
+            },
             ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> follow_ld_read(ir, di, ins.arg0, is_t, cs),
             ins.op == |fir|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, is_t, cs),
             ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
@@ -902,9 +1204,8 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
             ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> invert_not(ir, ins.arg0, !is_t, cs),
             is_t && ins.op == |fir|::OP_READ && pdi >= 3 && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> tighten_sc_flat(ir, pdi, ins.arg0, true, cs),
             !is_t && ins.op == |fir|::OP_READ && pdi >= 3 && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> tighten_sc_flat(ir, pdi, ins.arg0, false, cs),
-            is_t && ins.op == |fir|::OP_LOG_AND && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> {
-                apply_flat_wl(ir, ins.arg0, true, cs);
-                apply_flat_wl(ir, ins.arg1, true, cs);
+            (ins.op == |fir|::OP_LOG_AND || ins.op == |fir|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> {
+                apply_flat_wl(ir, ins.dst, is_t, cs);
                 0
             },
             ins.op == |fir|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, is_t, cs),
@@ -913,63 +1214,143 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
         }
     }
     machine apply_flat_wl(ir: @|fir|::FlatIR, root_v: u64, is_t: bool, cs: @mutable |cst|::CheckState) terminates? {
-        mutable wl: [u64; 16];
-        wl[0] = root_v;
-        run_fwl(ir, is_t, @mutable wl, 1, 0, cs)
-        machine run_fwl(ir: @|fir|::FlatIR, is_t: bool, wl: @mutable [u64; 16], cnt: u64, steps: u64, cs: @mutable |cst|::CheckState)
-        requires cnt <= 16 terminates? {
-            transition cnt > 0 && steps < 32 {
-                true -> pop_fwl(ir, is_t, wl, cnt - 1, steps, cs),
+        mutable wl: [u64; 32];
+        let rv: u64 = match root_v < |fir|::MAX_VALS { true -> root_v, _ -> 0 };
+        let rbit: u64 = match is_t { true -> 1, _ -> 0 };
+        wl[0] = (rv << 1) | rbit;
+        run_fwl(ir, @mutable wl, 1, 0, cs)
+        machine run_fwl(ir: @|fir|::FlatIR, wl: @mutable [u64; 32], cnt: u64, steps: u64, cs: @mutable |cst|::CheckState)
+        requires cnt <= 32 terminates? {
+            transition cnt > 0 && steps < 64 && cs.blk_dead == 0 {
+                true -> pop_fwl(ir, wl, cnt - 1, steps, cs),
                 _ -> {}
             }
         }
-        machine pop_fwl(ir: @|fir|::FlatIR, is_t: bool, wl: @mutable [u64; 16], ncnt: u64, steps: u64, cs: @mutable |cst|::CheckState)
-        requires ncnt < 16, steps < 32 terminates? {
-            let v: u64 = wl[ncnt];
+        machine pop_fwl(ir: @|fir|::FlatIR, wl: @mutable [u64; 32], ncnt: u64, steps: u64, cs: @mutable |cst|::CheckState)
+        requires ncnt < 32, steps < 64 terminates? {
+            let item: u64 = wl[ncnt];
+            let v: u64 = item >> 1;
+            let is_t: bool = (item & 1) != 0;
             let di: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
             transition di > 0 && di < |fir|::MAX_INSTS {
                 true -> step_fwl(ir, is_t, wl, ncnt, steps, di, ir.insts[di], cs),
-                _ -> run_fwl(ir, is_t, wl, ncnt, steps + 1, cs)
+                _ -> run_fwl(ir, wl, ncnt, steps + 1, cs)
             }
         }
-        machine step_fwl(ir: @|fir|::FlatIR, is_t: bool, wl: @mutable [u64; 16], ncnt: u64, steps: u64, di: u64, ins: |fir|::Inst, cs: @mutable |cst|::CheckState)
-        requires ncnt < 16, steps < 32, di < |fir|::MAX_INSTS terminates? {
+        machine step_fwl(ir: @|fir|::FlatIR, is_t: bool, wl: @mutable [u64; 32], ncnt: u64, steps: u64, di: u64, ins: |fir|::Inst, cs: @mutable |cst|::CheckState)
+        requires ncnt < 32, steps < 64, di < |fir|::MAX_INSTS terminates? {
+            let valid_bin: bool = ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS;
             transition {
                 ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> {
-                    _ = invert_not(ir, ins.arg0, !is_t, cs);
-                    run_fwl(ir, is_t, wl, ncnt, steps + 1, cs)
+                    let c1: u64 = push_fwl(wl, ncnt, ins.arg0, !is_t);
+                    run_fwl(ir, wl, c1, steps + 1, cs)
                 },
-                is_t && ins.op == |fir|::OP_LOG_AND && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> {
-                    let c1: u64 = push_fwl(wl, ncnt, ins.arg0);
-                    let c2: u64 = push_fwl(wl, c1, ins.arg1);
-                    run_fwl(ir, is_t, wl, c2, steps + 1, cs)
+                ((is_t && ins.op == |fir|::OP_LOG_AND) || (!is_t && ins.op == |fir|::OP_LOG_OR)) && valid_bin -> {
+                    let c1: u64 = push_fwl(wl, ncnt, ins.arg0, is_t);
+                    let c2: u64 = push_fwl(wl, c1, ins.arg1, is_t);
+                    run_fwl(ir, wl, c2, steps + 1, cs)
                 },
-                ins.op == |fir|::OP_READ && di >= 3 && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> {
-                    let c1: u64 = push_sc_fwl(ir, di, ins.arg0, is_t, wl, ncnt);
-                    run_fwl(ir, is_t, wl, c1, steps + 1, cs)
+                is_t && ins.op == |fir|::OP_LOG_OR && valid_bin -> {
+                    let a: u64 = ins.arg0;
+                    let b: u64 = ins.arg1;
+                    let a_f: bool = cs.val_known[a] == 1 && cs.val_lo[a] == 0 && cs.val_hi[a] == 0;
+                    let b_f: bool = cs.val_known[b] == 1 && cs.val_lo[b] == 0 && cs.val_hi[b] == 0;
+                    match {
+                        a_f && b_f -> { cs.blk_dead = 1; run_fwl(ir, wl, ncnt, steps + 1, cs) },
+                        a_f -> {
+                            let c1: u64 = push_fwl(wl, ncnt, b, true);
+                            run_fwl(ir, wl, c1, steps + 1, cs)
+                        },
+                        b_f -> {
+                            let c1: u64 = push_fwl(wl, ncnt, a, true);
+                            run_fwl(ir, wl, c1, steps + 1, cs)
+                        },
+                        _ -> {
+                            let db: |crel|::DisjBound = join_disj_bound(ir, cs, extract_disj_bound(ir, cs, a, 0), extract_disj_bound(ir, cs, b, 0));
+                            apply_disj_bound(ir, db, cs);
+                            record_or_cg(ir, a, b, cs);
+                            record_or_cg(ir, b, a, cs);
+                            run_fwl(ir, wl, ncnt, steps + 1, cs)
+                        }
+                    }
                 },
-                ins.op == |fir|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> {
+                !is_t && ins.op == |fir|::OP_LOG_AND && valid_bin -> {
+                    let a: u64 = ins.arg0;
+                    let b: u64 = ins.arg1;
+                    let a_t: bool = cs.val_known[a] == 1 && cs.val_lo[a] == 1 && cs.val_hi[a] == 1;
+                    let b_t: bool = cs.val_known[b] == 1 && cs.val_lo[b] == 1 && cs.val_hi[b] == 1;
+                    match {
+                        a_t && b_t -> { cs.blk_dead = 1; run_fwl(ir, wl, ncnt, steps + 1, cs) },
+                        a_t -> {
+                            let c1: u64 = push_fwl(wl, ncnt, b, false);
+                            run_fwl(ir, wl, c1, steps + 1, cs)
+                        },
+                        b_t -> {
+                            let c1: u64 = push_fwl(wl, ncnt, a, false);
+                            run_fwl(ir, wl, c1, steps + 1, cs)
+                        },
+                        _ -> run_fwl(ir, wl, ncnt, steps + 1, cs)
+                    }
+                },
+                ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> {
+                    let pid: u64 = ins.arg0;
+                    let c1: u64 = match di >= 3 { true -> push_sc_fwl(ir, di, pid, is_t, wl, ncnt), _ -> ncnt };
+                    match c1 == ncnt {
+                        true -> {
+                            match di >= 3 && is_t {
+                                true -> tighten_sc_or_true(ir, di, pid, cs),
+                                _ -> {}
+                            };
+                            let sl: u64 = |cint|::place_slot(ir, pid);
+                            match sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 {
+                                true -> {
+                                    let bv: u64 = match is_t { true -> 1, _ -> 0 };
+                                    |cint|::tb_log_place(cs, sl);
+                                    cs.place_lo_neg[sl] = 0;
+                                    cs.place_hi_neg[sl] = 0;
+                                    cs.place_lo[sl] = bv;
+                                    cs.place_hi[sl] = bv;
+                                },
+                                _ -> {}
+                            };
+                            let pv: u64 = match sl > 0 && sl < |fir|::MAX_PLACES { true -> cs.place_val[sl], _ -> 0 };
+                            match pv > 0 && pv < 1024 && ir.vals[pv].def_inst < di {
+                                true -> {
+                                    let c2: u64 = push_fwl(wl, ncnt, pv, is_t);
+                                    run_fwl(ir, wl, c2, steps + 1, cs)
+                                },
+                                _ -> run_fwl(ir, wl, ncnt, steps + 1, cs)
+                            }
+                        },
+                        _ -> match c1 <= 32 {
+                            true -> run_fwl(ir, wl, c1, steps + 1, cs),
+                            _ -> {}
+                        }
+                    }
+                },
+                ins.op == |fir|::OP_FCMP && valid_bin -> {
                     _ = tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, is_t, cs);
-                    run_fwl(ir, is_t, wl, ncnt, steps + 1, cs)
+                    run_fwl(ir, wl, ncnt, steps + 1, cs)
                 },
-                ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> {
+                valid_bin -> {
                     apply(ir, ins.op, ins.arg0, ins.arg1, is_t, cs);
-                    run_fwl(ir, is_t, wl, ncnt, steps + 1, cs)
+                    run_fwl(ir, wl, ncnt, steps + 1, cs)
                 },
-                _ -> run_fwl(ir, is_t, wl, ncnt, steps + 1, cs)
+                _ -> run_fwl(ir, wl, ncnt, steps + 1, cs)
             }
         }
-        machine push_fwl(wl: @mutable [u64; 16], cnt: u64, v: u64) -> u64
-        requires cnt <= 16
-        ensures result <= 16 terminates? {
-            transition cnt < 16 && v > 0 && v < |fir|::MAX_VALS {
-                true -> { wl[cnt] = v; cnt + 1 },
+        machine push_fwl(wl: @mutable [u64; 32], cnt: u64, v: u64, is_t: bool) -> u64
+        requires cnt <= 32
+        ensures result <= 32 terminates? {
+            let bit: u64 = match is_t { true -> 1, _ -> 0 };
+            transition cnt < 32 && v > 0 && v < |fir|::MAX_VALS {
+                true -> { wl[cnt] = (v << 1) | bit; cnt + 1 },
                 _ -> cnt
             }
         }
-        machine push_sc_fwl(ir: @|fir|::FlatIR, di: u64, res_p: u64, is_t: bool, wl: @mutable [u64; 16], cnt: u64) -> u64
-        requires di >= 3, di < |fir|::MAX_INSTS, cnt <= 16
-        ensures result <= 16 terminates? {
+        machine push_sc_fwl(ir: @|fir|::FlatIR, di: u64, res_p: u64, is_t: bool, wl: @mutable [u64; 32], cnt: u64) -> u64
+        requires di >= 3, di < |fir|::MAX_INSTS, cnt <= 32
+        ensures result <= 32 terminates? {
             let jmp_k: u64 = prev_non_nop(ir, di - 1);
             let st_k: u64 = match jmp_k >= 2 { true -> prev_non_nop(ir, jmp_k - 1), _ -> 0 };
             let ok_pat: bool = res_p > 0
@@ -979,9 +1360,9 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
                 true -> find_init_f(ir, st_k, res_p, ir.insts[jmp_k].arg0, ir.insts[st_k].arg0, st_k - 1, 0, is_t, wl, cnt),
                 _ -> cnt
             }
-            machine find_init_f(ir: @|fir|::FlatIR, st_k: u64, res_p: u64, join_blk: u64, rhs_v: u64, k: u64, steps: u64, is_t: bool, wl: @mutable [u64; 16], cnt: u64) -> u64
-            requires st_k >= 2, st_k < 1024, k < 1024, cnt <= 16
-            ensures result <= 16 terminates? {
+            machine find_init_f(ir: @|fir|::FlatIR, st_k: u64, res_p: u64, join_blk: u64, rhs_v: u64, k: u64, steps: u64, is_t: bool, wl: @mutable [u64; 32], cnt: u64) -> u64
+            requires st_k >= 2, st_k < 1024, k < 1024, cnt <= 32
+            ensures result <= 32 terminates? {
                 let is_init: bool = k > 0 && ir.insts[k].op == |fir|::OP_STORE && ir.insts[k].dst == res_p;
                 transition {
                     is_init -> verify_init_f(ir, st_k, join_blk, rhs_v, k, ir.insts[k].arg0, is_t, wl, cnt),
@@ -989,9 +1370,9 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
                     _ -> cnt
                 }
             }
-            machine verify_init_f(ir: @|fir|::FlatIR, st_k: u64, join_blk: u64, rhs_v: u64, init_k: u64, init_v: u64, is_t: bool, wl: @mutable [u64; 16], cnt: u64) -> u64
-            requires st_k >= 2, st_k < 1024, init_k < 1024, cnt <= 16
-            ensures result <= 16 terminates? {
+            machine verify_init_f(ir: @|fir|::FlatIR, st_k: u64, join_blk: u64, rhs_v: u64, init_k: u64, init_v: u64, is_t: bool, wl: @mutable [u64; 32], cnt: u64) -> u64
+            requires st_k >= 2, st_k < 1024, init_k < 1024, cnt <= 32
+            ensures result <= 32 terminates? {
                 let vdi: u64 = match init_v > 0 && init_v < 1024 { true -> ir.vals[init_v].def_inst, _ -> 0 };
                 let want_imm: u64 = match is_t { true -> 0, _ -> 1 };
                 let ok_i: bool = vdi > 0 && vdi < 1024 && ir.insts[vdi].op == |fir|::OP_CONST_INT && ir.insts[vdi].imm == want_imm;
@@ -1000,26 +1381,26 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
                     _ -> cnt
                 }
             }
-            machine walk_f(ir: @|fir|::FlatIR, st_k: u64, join_blk: u64, rhs_v: u64, k: u64, is_t: bool, wl: @mutable [u64; 16], cnt: u64) -> u64
-            requires st_k >= 2, st_k < 1024, k < 1024, cnt <= 16
-            ensures result <= 16 terminates? {
+            machine walk_f(ir: @|fir|::FlatIR, st_k: u64, join_blk: u64, rhs_v: u64, k: u64, is_t: bool, wl: @mutable [u64; 32], cnt: u64) -> u64
+            requires st_k >= 2, st_k < 1024, k < 1024, cnt <= 32
+            ensures result <= 32 terminates? {
                 transition k < st_k {
                     true -> step_f(ir, st_k, join_blk, rhs_v, k, is_t, wl, cnt),
-                    _ -> push_fwl(wl, cnt, rhs_v)
+                    _ -> push_fwl(wl, cnt, rhs_v, is_t)
                 }
             }
-            machine step_f(ir: @|fir|::FlatIR, st_k: u64, join_blk: u64, rhs_v: u64, k: u64, is_t: bool, wl: @mutable [u64; 16], cnt: u64) -> u64
-            requires st_k >= 2, st_k < 1024, k < 1024, cnt <= 16
-            ensures result <= 16 terminates? {
+            machine step_f(ir: @|fir|::FlatIR, st_k: u64, join_blk: u64, rhs_v: u64, k: u64, is_t: bool, wl: @mutable [u64; 32], cnt: u64) -> u64
+            requires st_k >= 2, st_k < 1024, k < 1024, cnt <= 32
+            ensures result <= 32 terminates? {
                 let ins: |fir|::Inst = ir.insts[k];
                 let is_br: bool = ins.op == |fir|::OP_BRANCH && match is_t { true -> ins.imm == join_blk, _ -> ins.arg1 == join_blk };
                 let ncnt: u64 = match is_br {
-                    true -> push_fwl(wl, cnt, ins.arg0),
+                    true -> push_fwl(wl, cnt, ins.arg0, is_t),
                     _ -> cnt
                 };
                 transition k + 1 < 1024 {
                     true -> walk_f(ir, st_k, join_blk, rhs_v, k + 1, is_t, wl, ncnt),
-                    _ -> push_fwl(wl, ncnt, rhs_v)
+                    _ -> push_fwl(wl, ncnt, rhs_v, is_t)
                 }
             }
         }
@@ -1063,6 +1444,10 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
     requires di < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[di];
         transition {
+            (ins.op == |fir|::OP_LOG_AND || ins.op == |fir|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> {
+                apply_flat_wl(ir, ins.dst, is_t, cs);
+                0
+            },
             ins.op == |fir|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, is_t, cs),
             ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
             _ -> 0
@@ -1096,6 +1481,7 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
         let ins: |fir|::Inst = ir.insts[di];
         transition {
             ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> { _ = invert_not(ir, ins.arg0, false, cs); },
+            (ins.op == |fir|::OP_LOG_AND || ins.op == |fir|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> apply_flat_wl(ir, ins.dst, true, cs),
             ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> { _ = follow_ld_read(ir, di, ins.arg0, true, cs); },
             ins.op == |fir|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> { _ = tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, true, cs); },
             ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> apply(ir, ins.op, ins.arg0, ins.arg1, true, cs),

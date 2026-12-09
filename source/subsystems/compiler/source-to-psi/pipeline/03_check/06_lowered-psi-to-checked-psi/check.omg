@@ -258,6 +258,13 @@ requires idx < |fir|::MAX_INSTS terminates? {
         && (cs.has_nonparam_loan == 0 || |cown|::expire_nll_loans(prog, ir, idx, cs));
     match ok {
         true -> {
+            let opaque_mut: bool = (op >= 72 && op <= 75) || op == 77 || op == 78 || op == 84
+                || op == 100 || op == 106 || op == 111 || op == 132 || op == 135 || op == 136
+                || op == 141 || op == 144 || op == 150;
+            match opaque_mut {
+                true -> { cs.param_write_mask = |cint|::U64_MAX; },
+                _ -> {}
+            };
             |cmem|::update_byte_inputs(prog, ir, ins, idx, cs);
             match ins.dst > cs.cur_val_max && ins.dst < |fir|::MAX_VALS {
                 true -> { cs.cur_val_max = ins.dst; },
@@ -1112,7 +1119,7 @@ public machine check_interrupt_work_sync(work_ir: @|fir|::FlatIR, handler_ir: @|
 }
 
 machine sync_ret_sum_cache(prog: @|pops|::ProgramArena, cs: @mutable |cst|::CheckState) terminates? {
-    let g: u64 = match prog.decl_count >= 1 { true -> prog.decls[1].body_start, _ -> 0 };
+    let g: u64 = match prog.decl_count >= 1 { true -> (prog.decls[1].body_start ^ ((prog.decls[1].body_len & 1048575) << 20)), _ -> 0 };
     let old_dc: u64 = cs.ret_sum_dcount;
     transition {
         g != cs.ret_sum_gen || prog.decl_count < old_dc -> {
@@ -1168,22 +1175,104 @@ machine sync_ret_sum_cache(prog: @|pops|::ProgramArena, cs: @mutable |cst|::Chec
     }
 }
 
-machine publish_ret_sum(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, did: u64, cs: @mutable |cst|::CheckState) terminates? {
+machine publish_ret_sum(prog: @mutable |pops|::ProgramArena, ir: @|fir|::FlatIR, did: u64, cs: @mutable |cst|::CheckState) terminates? {
     transition did > 0 && did < |arena|::MAX_DECLS {
         true -> dispatch(prog, ir, did, cs),
         _ -> {}
     }
-    machine dispatch(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, did: u64, cs: @mutable |cst|::CheckState)
+    machine dispatch(prog: @mutable |pops|::ProgramArena, ir: @|fir|::FlatIR, did: u64, cs: @mutable |cst|::CheckState)
     requires did < |arena|::MAX_DECLS terminates? {
         let par: u64 = prog.decls[did].parent_decl;
         transition {
             par == 0 -> pub_top(ir, did, cs),
             _ -> {
                 pub_self_child(did, cs);
-                match cs.ret_grp_active == 1 && par == (cs.ret_grp_owner as u64) && ir.ret_type == cs.ret_grp_ty {
-                    true -> pub_child(par, cs),
+                match {
+                    cs.ret_grp_active == 1 && par == (cs.ret_grp_owner as u64) && ir.ret_type == cs.ret_grp_ty -> pub_child(par, cs),
+                    cs.ret_grp_active == 2 && par < |arena|::MAX_DECLS && par == (cs.ret_grp_owner as u64) && (cs.ret_grp_lo & 65535) == did -> pub_child_borrow_delegate(prog, par, did, cs),
                     _ -> {}
                 };
+            }
+        }
+    }
+    machine pub_child_borrow_delegate(prog: @mutable |pops|::ProgramArena, owner: u64, did: u64, cs: @mutable |cst|::CheckState)
+    requires owner < |arena|::MAX_DECLS, did < |arena|::MAX_DECLS terminates? {
+        let packed: u64 = cs.ret_grp_lo;
+        let argc: u64 = (packed >> 48) & 255;
+        let cgp: u64 = cs.ret_lt_guard_param[did] as u64;
+        let gsh: u64 = match cgp >= 1 && cgp <= 8 { true -> (16 + (cgp - 1) * 4), _ -> 0 };
+        let owner_gp: u64 = match cgp >= 1 && cgp <= 8 && cgp <= argc && gsh < 64 {
+            true -> ((packed >> gsh) & 15),
+            _ -> 0
+        };
+        let ctm: u16 = cs.ret_lt_true_mask[did];
+        let cfm: u16 = cs.ret_lt_false_mask[did];
+        let mtm: u16 = match owner_gp >= 1 && owner_gp <= 8 && ctm != 0 {
+            true -> map_nibble_mask(packed, argc, ctm, 0, 0),
+            _ -> 0
+        };
+        let mfm: u16 = match owner_gp >= 1 && owner_gp <= 8 && cfm != 0 {
+            true -> map_nibble_mask(packed, argc, cfm, 0, 0),
+            _ -> 0
+        };
+        match owner_gp >= 1 && owner_gp <= 8 && mtm != 0 && mfm != 0 {
+            true -> {
+                cs.ret_lt_guard_param[owner] = owner_gp as u8;
+                cs.ret_lt_true_mask[owner] = mtm;
+                cs.ret_lt_false_mask[owner] = mfm;
+            },
+            _ -> {}
+        };
+        let mapped_wm: u64 = map_child_wmask(packed, argc, cs.param_write_mask, cs.ret_grp_hi);
+        prog.write_frames.dirty = 1;
+        prog.write_frames.param_write_mask[owner] = mapped_wm;
+        prog.write_frames.frame_flags[owner] = match mapped_wm != 0 {
+            true -> |arena|::WFRAMEF_PUBLISHED | |arena|::WFRAMEF_HAS_MUT,
+            _ -> |arena|::WFRAMEF_PUBLISHED
+        };
+        cs.ret_grp_active = 0;
+        machine map_nibble_mask(packed: u64, argc: u64, cmask: u16, k: u64, acc: u16) -> u16 terminates? {
+            transition k < argc && k < 8 {
+                true -> step_mnm(packed, argc, cmask, k, acc),
+                _ -> match (cmask & 65280u16) != 0 { true -> 0, _ -> acc }
+            }
+            machine step_mnm(packed: u64, argc: u64, cmask: u16, k: u64, acc: u16) -> u16
+            requires k < 8 terminates? {
+                let want: bool = (cmask & ((1u64 << k) as u16)) != 0;
+                let cp: u64 = (packed >> (16 + k * 4)) & 15;
+                transition !want || (cp >= 1 && cp <= 8) {
+                    true -> {
+                        let nacc: u16 = match want && cp >= 1 && cp <= 8 {
+                            true -> (acc | ((1u64 << (cp - 1)) as u16)),
+                            _ -> acc
+                        };
+                        map_nibble_mask(packed, argc, cmask, k + 1, nacc)
+                    },
+                    _ -> 0
+                }
+            }
+        }
+        machine map_child_wmask(packed: u64, argc: u64, child_wm: u64, base_wm: u64) -> u64 terminates? {
+            let hi_bits: u64 = child_wm & (~510u64);
+            transition hi_bits != 0 {
+                true -> |cint|::U64_MAX,
+                _ -> walk_wm(packed, argc, child_wm, 0, base_wm)
+            }
+            machine walk_wm(packed: u64, argc: u64, child_wm: u64, k: u64, acc: u64) -> u64 terminates? {
+                transition k < 8 {
+                    true -> step_wm(packed, argc, child_wm, k, acc),
+                    _ -> acc
+                }
+            }
+            machine step_wm(packed: u64, argc: u64, child_wm: u64, k: u64, acc: u64) -> u64
+            requires k < 8 terminates? {
+                let set: bool = (child_wm & (1u64 << (k + 1))) != 0;
+                let cp: u64 = match k < argc { true -> ((packed >> (16 + k * 4)) & 15), _ -> 0 };
+                transition {
+                    !set -> walk_wm(packed, argc, child_wm, k + 1, acc),
+                    cp >= 1 && cp <= 8 -> walk_wm(packed, argc, child_wm, k + 1, acc | (1u64 << cp)),
+                    _ -> |cint|::U64_MAX
+                }
             }
         }
     }
@@ -1343,10 +1432,11 @@ machine check_machine_body(
             record_ir_call_edges(prog, ir);
             commit_derived_effects(prog, ir.decl_id, cs);
             commit_derived_term(prog, ir.decl_id, cs);
+            |crt|::publish_write_frame(prog, ir, cs);
             publish_ret_sum(prog, ir, ir.decl_id, cs);
         },
         _ -> {
-            match cs.ret_grp_active == 1 && cs.ret_grp_owner > 0 && (cs.ret_grp_owner as u64) < |arena|::MAX_DECLS
+            match (cs.ret_grp_active == 1 || cs.ret_grp_active == 2) && cs.ret_grp_owner > 0 && (cs.ret_grp_owner as u64) < |arena|::MAX_DECLS
                 && ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS
                 && prog.decls[ir.decl_id].parent_decl == (cs.ret_grp_owner as u64) {
                 true -> {
