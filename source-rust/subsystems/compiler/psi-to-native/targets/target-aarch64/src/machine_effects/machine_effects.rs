@@ -1018,6 +1018,7 @@ fn encoded_effects(
         S::ExactDivideU64
         | S::ExactRemainderU64
         | S::MultiplyHighU64
+        | S::MultiplyHighI64
         | S::WrappingRemainderI64
         | S::WrappingDivideI64
         | S::ExactDivideI64
@@ -2195,6 +2196,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         }
         MachineSemanticKind::ExactDivideU64
         | MachineSemanticKind::MultiplyHighU64
+        | MachineSemanticKind::MultiplyHighI64
         | MachineSemanticKind::WrappingDivideI64
         | MachineSemanticKind::ExactDivideI64 => MachineSizeKnowledge::ExactBytes(4),
         MachineSemanticKind::ExactRemainderU64

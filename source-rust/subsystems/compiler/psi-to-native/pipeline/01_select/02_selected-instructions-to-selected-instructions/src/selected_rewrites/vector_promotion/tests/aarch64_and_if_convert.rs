@@ -9657,6 +9657,81 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
             ),
             "{target:?}: u64 / 0 must stay untouched"
         );
+
+        let build_signed_fn = |is_rem: bool, divisor: i64| -> SelectedFunction {
+            let mut f = build_fn(is_rem, divisor as u64);
+            let last = f.blocks[0].instructions.last_mut().unwrap();
+            let (obligation, accepted_fact) = if let SelectedInstructionKind::ExactDivideU64 {
+                obligation,
+                accepted_fact,
+            }
+            | SelectedInstructionKind::ExactRemainderU64 {
+                obligation,
+                accepted_fact,
+            } = last.kind
+            {
+                (obligation, accepted_fact)
+            } else {
+                unreachable!()
+            };
+            last.kind = if is_rem {
+                SelectedInstructionKind::ExactRemainderI64 {
+                    obligation,
+                    accepted_fact,
+                }
+            } else {
+                SelectedInstructionKind::ExactDivideI64 {
+                    obligation,
+                    accepted_fact,
+                }
+            };
+            f
+        };
+
+        let mut sdiv8 = build_signed_fn(false, 8);
+        assert!(
+            super::strength_reduce::strength_reduce_constant_multiplies(
+                &mut sdiv8, &env, &keys, gpr_class
+            ),
+            "{target:?}: signed i64 / 8 must reduce to shift-bias"
+        );
+        assert_eq!(
+            sdiv8.blocks[0].instructions.last().unwrap().kind,
+            SelectedInstructionKind::ShiftRightI64Immediate { shift: 3 }
+        );
+
+        let mut sdiv10 = build_signed_fn(false, 10);
+        assert!(
+            super::strength_reduce::strength_reduce_constant_multiplies(
+                &mut sdiv10,
+                &env,
+                &keys,
+                gpr_class
+            ),
+            "{target:?}: signed i64 / 10 must reduce via MultiplyHighI64"
+        );
+        assert!(
+            sdiv10.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.kind, SelectedInstructionKind::MultiplyHighI64)),
+            "{target:?}: signed i64 / 10 must emit MultiplyHighI64"
+        );
+
+        let mut srem10 = build_signed_fn(true, 10);
+        assert!(
+            super::strength_reduce::strength_reduce_constant_multiplies(
+                &mut srem10,
+                &env,
+                &keys,
+                gpr_class
+            ),
+            "{target:?}: signed i64 % 10 must reduce via MultiplyHighI64"
+        );
+        assert_eq!(
+            srem10.blocks[0].instructions.last().unwrap().kind,
+            SelectedInstructionKind::WrappingSubtractI64
+        );
     }
 }
 

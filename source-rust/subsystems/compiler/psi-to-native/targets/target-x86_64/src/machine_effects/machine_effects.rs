@@ -186,6 +186,7 @@ fn declaration(
         Semantic::ExactDivideU64
         | Semantic::ExactRemainderU64
         | Semantic::MultiplyHighU64
+        | Semantic::MultiplyHighI64
         | Semantic::WrappingRemainderI64
         | Semantic::WrappingDivideI64
         | Semantic::ExactDivideI64
@@ -761,7 +762,9 @@ fn encoded_effects(
             effects.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
             effects
         }
-        Semantic::MultiplyHighU64 => clobber_flags(vec![0, 1], vec![2, 3]),
+        Semantic::MultiplyHighU64 | Semantic::MultiplyHighI64 => {
+            clobber_flags(vec![0, 1], vec![2, 3])
+        }
         Semantic::WrappingRemainderI64
         | Semantic::ExactRemainderU64
         | Semantic::WrappingDivideI64
@@ -1164,7 +1167,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::ExactDivideU64 => Size::ExactBytes(3),
         Semantic::WrappingRemainderI64 => Size::ExactBytes(17),
         Semantic::ExactRemainderU64 => Size::ExactBytes(9),
-        Semantic::MultiplyHighU64 => Size::ExactBytes(6),
+        Semantic::MultiplyHighU64 | Semantic::MultiplyHighI64 => Size::ExactBytes(6),
         Semantic::WrappingDivideI64 => Size::ExactBytes(16),
         Semantic::ExactDivideI64 => Size::ExactBytes(5),
         Semantic::ExactRemainderI64 => Size::ExactBytes(8),

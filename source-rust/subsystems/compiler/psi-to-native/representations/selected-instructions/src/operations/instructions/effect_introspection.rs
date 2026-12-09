@@ -809,7 +809,7 @@ impl SelectedInstructionKind {
                 control_flow: false,
                 rematerialization: RematerializationClass::None,
             },
-            Self::MultiplyHighU64 => InstructionEffect {
+            Self::MultiplyHighU64 | Self::MultiplyHighI64 => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
                 touches_flags: true,
@@ -1466,6 +1466,7 @@ impl SelectedInstructionKind {
             | Self::ExactDivideI64 { .. }
             | Self::ExactRemainderI64 { .. }
             | Self::MultiplyHighU64
+            | Self::MultiplyHighI64
             | Self::SaturatingAdd { .. }
             | Self::SaturatingSubtract { .. }
             | Self::SaturatingDivide { .. }

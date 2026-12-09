@@ -483,6 +483,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::ExactDivideI64 { .. }
         | SelectedInstructionKind::ExactRemainderI64 { .. }
         | SelectedInstructionKind::MultiplyHighU64
+        | SelectedInstructionKind::MultiplyHighI64
         | SelectedInstructionKind::SaturatingAdd { .. }
         | SelectedInstructionKind::SaturatingSubtract { .. }
         | SelectedInstructionKind::SaturatingDivide { .. }
