@@ -19,7 +19,7 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
     machine contract_row(offset: i32, row: OmegaRequirementSyntax) {
         transition row.direction {
             OmegaPredicateDirection::Entry -> predicate(offset, row.expression, row.start)
-            OmegaPredicateDirection::Exit -> postcondition(offset, row.start,
+            OmegaPredicateDirection::Exit -> postcondition(offset, row.start, row.expression,
                 self.parser.machine_states[self.local_state_row(state_index)])
             OmegaPredicateDirection::CrashGuard -> unsupported_exit(row.start)
         }
@@ -27,27 +27,31 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
     // A transition checks every result, including fallbacks and unselected arms.
     // A Unit body discharges exit postconditions on completion. A machine
     // transfer refuses any exit obligation it cannot discharge.
-    machine postcondition(offset: i32, start: i32, body: OmegaMachineStateSyntax) {
+    machine postcondition(offset: i32, start: i32, expression: i32, body: OmegaMachineStateSyntax) {
         transition self.state_types[state_index] == 2 {
-            true -> next(offset + 1)
-            _ -> scalar_postcondition(offset, start, body)
+            true -> admit_exit(offset, expression)
+            _ -> scalar_postcondition(offset, start, expression, body)
         }
     }
-    machine scalar_postcondition(offset: i32, start: i32, body: OmegaMachineStateSyntax) {
+    machine scalar_postcondition(offset: i32, start: i32, expression: i32, body: OmegaMachineStateSyntax) {
         transition body.statement_count > 0 {
-            true -> exit_kind(offset, start, self.parser.statements[body.first_statement + body.statement_count - 1].kind)
+            true -> exit_kind(offset, start, expression, self.parser.statements[body.first_statement + body.statement_count - 1].kind)
             _ -> unsupported_exit(start)
         }
     }
-    machine exit_kind(offset: i32, start: i32, kind: OmegaStatementKind) {
+    machine exit_kind(offset: i32, start: i32, expression: i32, kind: OmegaStatementKind) {
         transition kind {
-            OmegaStatementKind::Expression -> next(offset + 1)
-            OmegaStatementKind::JoinedResult -> next(offset + 1)
-            OmegaStatementKind::ArmJoin -> next(offset + 1)
-            OmegaStatementKind::ArmResult -> next(offset + 1)
-            OmegaStatementKind::Transition -> next(offset + 1)
+            OmegaStatementKind::Expression -> admit_exit(offset, expression)
+            OmegaStatementKind::JoinedResult -> admit_exit(offset, expression)
+            OmegaStatementKind::ArmJoin -> admit_exit(offset, expression)
+            OmegaStatementKind::ArmResult -> admit_exit(offset, expression)
+            OmegaStatementKind::Transition -> admit_exit(offset, expression)
             _ -> unsupported_exit(start)
         }
+    }
+    machine admit_exit(offset: i32, expression: i32) {
+        self.record_result_exit_bounds(source, state_index, expression);
+        transition true { true -> next(offset + 1) }
     }
     machine unsupported_exit(start: i32) { self.record_incomplete(4, start); return 0; }
     machine predicate(offset: i32, expression: i32, site: i32) {

@@ -523,30 +523,37 @@ machine OmegaScalarCompiler::parameter_order(
     machine preserved() {
         transition (self.preserve_entry_place(state_index, before, left, left_offset) == 1) &&
             (self.preserve_entry_place(state_index, before, right, offset) == 1) {
-            true -> bound(0)
+            true -> required_strength()
             _ -> return 0
         }
     }
-    machine bound(index: i32) {
+    machine required_strength() {
+        transition (strict == 1) && (guard >= 0) && (self.pure_value(guard) == 1) &&
+            (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, left_offset, right, offset), guard, truth) == 1) {
+            true -> bound(0, 0)
+            _ -> bound(0, strict)
+        }
+    }
+    machine bound(index: i32, need: i32) {
         transition index < self.bound_count[state_index] {
-            true -> pair(index, self.entry_bounds[self.bound_first[state_index] + index])
-            _ -> return self.entry_order_path(state_index, left, left_offset, right, offset, -1, strict)
+            true -> pair(index, need, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> return self.entry_order_path(state_index, left, left_offset, right, offset, -1, need)
         }
     }
-    machine pair(index: i32, row: OmegaEntryBound) {
+    machine pair(index: i32, need: i32, row: OmegaEntryBound) {
         transition row.kind {
-            OmegaEntryBoundKind::StrictOrder -> identity(index, row, 1, 0)
-            OmegaEntryBoundKind::InclusiveOrder -> identity(index, row, 0, 0)
-            OmegaEntryBoundKind::EqualOrder -> identity(index, row, 0, 1)
-            _ -> bound(index + 1)
+            OmegaEntryBoundKind::StrictOrder -> identity(index, need, row, 1, 0)
+            OmegaEntryBoundKind::InclusiveOrder -> identity(index, need, row, 0, 0)
+            OmegaEntryBoundKind::EqualOrder -> identity(index, need, row, 0, 1)
+            _ -> bound(index + 1, need)
         }
     }
-    machine identity(index: i32, row: OmegaEntryBound, evidence: i32, reversible: i32) {
-        transition (row.right_field < 0) && (evidence >= strict) &&
+    machine identity(index: i32, need: i32, row: OmegaEntryBound, evidence: i32, reversible: i32) {
+        transition (row.right_field < 0) && (evidence >= need) &&
             (((row.root == left) && (row.offset == left_offset) && (row.right == right) && (row.right_offset == offset)) ||
              ((reversible == 1) && (row.root == right) && (row.offset == offset) && (row.right == left) && (row.right_offset == left_offset))) {
             true -> return 1
-            _ -> bound(index + 1)
+            _ -> bound(index + 1, need)
         }
     }
 }
@@ -986,6 +993,13 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition (needed <= 1) &&
             (self.parameter_order(source, state_index, before,
                 self.ordered_scalar_cell(source, state_index, before, value, 1, 1), 0, slot, 8, guard, truth, needed) == 1) {
+            true -> return 1
+            _ -> slice_base(value, needed, self.checked_slice_length_slot(value))
+        }
+    }
+    machine slice_base(value: i32, needed: i32, other_slot: i32) {
+        transition (needed <= 1) && (other_slot >= 0) &&
+            (self.parameter_order(source, state_index, before, other_slot, 8, slot, 8, guard, truth, needed) == 1) {
             true -> return 1
             _ -> guarded()
         }
