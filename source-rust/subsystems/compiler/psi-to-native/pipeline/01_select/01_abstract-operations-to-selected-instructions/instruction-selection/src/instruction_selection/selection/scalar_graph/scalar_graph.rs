@@ -280,6 +280,7 @@ pub(crate) fn select_function(
         publication,
         installations: input.installations(),
         scaled_loads: input.scaled_loads,
+        allow_vector128_copy: input.allow_vector128_copy,
         remainder_masks: if input.remainder_mask {
             let mut masks: Vec<_> = source
                 .instructions()
@@ -1232,6 +1233,7 @@ pub(crate) fn select_function(
         catalog,
         environment,
         builder.edge_work,
+        builder.allow_vector128_copy,
     )?;
     crate::instruction_selection::selection::shared_parameters::drop_copies(
         &mut selected,
@@ -1347,6 +1349,7 @@ pub(crate) struct Builder<'a> {
         >,
     pub(crate) environment: &'a register_environment::ValidatedTargetRegisterEnvironment,
     pub(crate) scaled_loads: bool,
+    pub(crate) allow_vector128_copy: bool,
     pub(crate) remainder_masks: Vec<(ValueId, u64)>,
     pub(crate) pending_provenance: SelectedInstructionProvenance,
     pub(crate) required_values:

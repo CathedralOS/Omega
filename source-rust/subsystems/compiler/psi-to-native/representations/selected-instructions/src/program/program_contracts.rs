@@ -18,6 +18,7 @@ pub struct SelectedProgramContracts {
     function_abis: Arc<[LegalizedFunctionAbi]>,
     publication: target_vocabulary::NativePublicationFacts,
     execution: Option<target_vocabulary::NativeExecutionFacts>,
+    allow_opportunistic_vector_registers: bool,
     metadata_identity: [u8; 32],
 }
 
@@ -104,8 +105,18 @@ impl SelectedProgramContracts {
             function_abis,
             publication,
             execution,
+            allow_opportunistic_vector_registers: true,
             metadata_identity: digest.finish(),
         })
+    }
+
+    pub const fn with_opportunistic_vector_registers(mut self, allowed: bool) -> Self {
+        self.allow_opportunistic_vector_registers = allowed;
+        self
+    }
+
+    pub const fn allows_opportunistic_vector_registers(&self) -> bool {
+        self.allow_opportunistic_vector_registers
     }
 
     pub const fn profile(&self) -> Option<TargetProfile> {
@@ -147,6 +158,7 @@ impl SelectedProgramContracts {
                 digest.raw(&facts.identity_bytes());
             }
         }
+        digest.byte(u8::from(self.allow_opportunistic_vector_registers));
         digest.finish()
     }
 }

@@ -414,7 +414,13 @@ pub(crate) fn normalize_baseline_simd(
     environment: &ValidatedTargetRegisterEnvironment,
     selections: &OptimizationSelections,
 ) -> Result<(), StructuralRewriteError> {
-    if !supports_target(environment) || !program.plan.functions.iter().any(function_has_packed_op) {
+    if !program
+        .plan
+        .contracts
+        .allows_opportunistic_vector_registers()
+        || !supports_target(environment)
+        || !program.plan.functions.iter().any(function_has_packed_op)
+    {
         return Ok(());
     }
     let mut functions: Vec<SelectedFunction> = program.plan.functions.iter().cloned().collect();

@@ -244,7 +244,8 @@ pub(crate) fn transport(
         None
     };
     let mut registers = Vec::new();
-    let vector128_indirect_keys = (indirect.is_some()
+    let vector128_indirect_keys = (builder.allow_vector128_copy
+        && indirect.is_some()
         && pointer.is_some()
         && descriptor_words.is_none()
         && target.shape.byte_size

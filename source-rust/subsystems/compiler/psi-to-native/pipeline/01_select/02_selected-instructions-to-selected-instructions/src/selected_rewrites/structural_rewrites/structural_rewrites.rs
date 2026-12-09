@@ -94,6 +94,9 @@ impl StructuralRewrite {
                 )
             }
             Self::PackedVectorPromotion => {
+                if !contracts.allows_opportunistic_vector_registers() {
+                    return Ok(());
+                }
                 crate::selected_rewrites::vector_promotion::promote_and_simplify(
                     functions,
                     environment,

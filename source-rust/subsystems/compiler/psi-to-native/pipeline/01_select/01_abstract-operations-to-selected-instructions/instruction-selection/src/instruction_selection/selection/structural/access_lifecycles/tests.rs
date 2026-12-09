@@ -67,6 +67,7 @@ pub(crate) fn with_builder(
         publication: None,
         remainder_masks: Vec::new(),
         scaled_loads: false,
+        allow_vector128_copy: true,
         backings: &backings,
         environment: &environment,
         pending_provenance: SelectedInstructionProvenance::default(),

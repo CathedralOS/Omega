@@ -69,6 +69,22 @@ impl PlannedInstallationResources {
         self.entry_execution.as_ref()
     }
 
+    /// Whether compiler-synthesized vector instructions may run inside this body.
+    /// Installed interrupt handlers whose calling policy forbids or does not
+    /// restore `VectorRegisters` must not receive opportunistic 128-bit copies or
+    /// vector promotion; explicit source SIMD stays selected and checked by entry
+    /// planning.
+    pub fn permits_opportunistic_vector_registers(&self) -> bool {
+        self.installed_entry_execution().is_none_or(|execution| {
+            execution
+                .entry()
+                .entry()
+                .inbound()
+                .state
+                .permits_opportunistic_vector_registers()
+        })
+    }
+
     pub fn installed_stack_requirements(&self) -> &[InstalledInterruptStackRequirement] {
         &self.facts.stack_requirements
     }

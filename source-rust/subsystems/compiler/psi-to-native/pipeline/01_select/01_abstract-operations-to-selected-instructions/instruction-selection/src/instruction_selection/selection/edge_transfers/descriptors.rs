@@ -301,7 +301,8 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
     if extent.byte_size > extent_copy::INLINE_MAX_BYTES {
         return bulk_copy(emission, extent);
     }
-    let vector128_keys = (extent.byte_size >= extent_copy::VECTOR128_MIN_BYTES
+    let vector128_keys = (emission.allow_vector128_copy
+        && extent.byte_size >= extent_copy::VECTOR128_MIN_BYTES
         && matches!(
             emission.environment.target().architecture,
             target::Architecture::Aarch64 | target::Architecture::X86_64
