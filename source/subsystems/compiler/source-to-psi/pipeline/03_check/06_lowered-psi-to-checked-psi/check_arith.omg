@@ -2210,15 +2210,26 @@ public machine check_cast_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let dst_mask: u64 = |fir|::type_domain_mask(prog, ins.type_id);
         let src_base: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
         let dst_base: u16 = |fir|::strip_domains(prog, ins.type_id);
+        let br_to_br: bool = src_mask == 0 && |fir|::is_borrow_type(src_base) && |fir|::is_borrow_type(dst_base);
+        let dst_did: u64 = match |fir|::is_data_type(dst_base) { true -> |fir|::data_decl_id(dst_base), _ -> 0 };
+        let to_ph: bool = src_mask == 0 && dst_mask == 0 && dst_did > 0 && dst_did < |arena|::MAX_DECLS
+            && prog.decls[dst_did].name_len == 0 && cs.val_known[a0] == 1;
+        let view_dom_m: u64 = match br_to_br && ins.imm >= 4 && ins.imm < 64 { true -> |arena|::bit_u64(ins.imm as u8), _ -> 0 };
+        let eff_iss_m: u64 = dst_mask | view_dom_m;
         let br_to_addr: bool = src_mask == 0 && dst_mask == 0 && |fir|::is_borrow_type(src_base) && dst_base == |fir|::TY_ADDRESS && cs.val_known[a0] == 1;
         let addr_to_u64: bool = src_mask == 0 && dst_mask == 0 && src_base == |fir|::TY_ADDRESS && dst_base == |fir|::TY_U64 && cs.val_known[a0] == 1;
         let off_to_addr: bool = src_mask == 0 && dst_mask == 0 && (src_base == |fir|::TY_U64 || src_base == |fir|::TY_U64_WRAP) && dst_base == |fir|::TY_ADDRESS && cs.val_known[a0] == 1 && is_addr_offset_val(ir, a0);
         let lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
         let hi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
+        match br_to_br {
+            true -> { cs.val_loan_id[dst] = cs.val_loan_id[a0]; },
+            _ -> {}
+        };
         transition {
             src_mask != 0 -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
-            dst_mask != 0 && !|cown|::check_issuance_policy(prog, ir.decl_id, dst_mask) -> |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
+            eff_iss_m != 0 && !|cown|::check_issuance_policy(prog, ir.decl_id, eff_iss_m) -> |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             br_to_addr || addr_to_u64 || off_to_addr -> |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: 1 }, |cint|::SmInt { neg: 0, mag: |cint|::U64_MAX }, cs),
+            to_ph -> |cint|::set_val_bounds(dst, lo, hi, cs),
             cs.val_known[a0] == 1 && |cint|::sm_le(|cint|::carrier_min_p(prog, ins.type_id), lo) && |cint|::sm_le(hi, |cint|::carrier_max_sm_p(prog, ins.type_id))
                 -> {
                     let ok: bool = |cint|::set_val_bounds(dst, lo, hi, cs);

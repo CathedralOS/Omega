@@ -386,23 +386,57 @@ machine lower_contract_plain_leaf(
             true -> spill_and_walk(src, prog, ts, dot_i, rv, rty, did, exp_ty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
+        machine find_existing_spill(ir: @|fir|::FlatIR, rv: u64, rty: u16, fc: u64, cur: u64) -> u64 terminates? {
+            transition cur > 0 && cur <= ir.inst_count && cur < |fir|::MAX_INSTS {
+                true -> chk_sp(ir, rv, rty, fc, cur),
+                _ -> 0
+            }
+            machine chk_sp(ir: @|fir|::FlatIR, rv: u64, rty: u16, fc: u64, i: u64) -> u64
+            requires i > 0, i < |fir|::MAX_INSTS terminates? {
+                let ins: |fir|::Inst = ir.insts[i];
+                let hit: bool = ins.op == |fir|::OP_STORE && ins.arg0 == rv && ins.dst > 0 && ins.dst < 128
+                    && (ir.place_flags[ins.dst] & |fir|::PLACE_ERASED) != 0
+                    && ir.places[ins.dst].type_id == rty && ir.places[ins.dst].field_count == fc;
+                let stop: bool = ins.op == |fir|::OP_BRANCH || ins.op == |fir|::OP_JUMP || ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_RETURN;
+                transition {
+                    hit -> ins.dst,
+                    stop -> 0,
+                    _ -> find_existing_spill(ir, rv, rty, fc, i - 1)
+                }
+            }
+        }
         machine spill_and_walk(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, dot_i: u64, rv: u64, rty: u16, did: u64, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
         requires did < |arena|::MAX_DECLS, dot_i < 4094 terminates? {
             let d: |ptab|::Decl = prog.decls[did];
-            let pid: u64 = |fir|::push_place_sized_anon(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: d.copy_kind, lifetime_origin: 0, type_id: rty, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: d.member_count }, d.byte_size, d.align, pos);
+            let is_sum: bool = (d.flags & |arena|::FLAG_IS_SUM) != 0;
+            let fc: u64 = match is_sum { true -> 1, _ -> |llfp|::count_data_leaves(src, prog, did) };
+            let prev_pid: u64 = match ir.erased_mode != 0 { true -> find_existing_spill(ir, rv, rty, fc, ir.inst_count), _ -> 0 };
+            transition prev_pid > 0 {
+                true -> walk_rc(src, prog, ts, dot_i, prev_pid, rty, 0, 0, exp_ty, pos, base, ir),
+                _ -> alloc_new_spill(src, prog, ts, dot_i, rv, rty, d, fc, exp_ty, pos, base, ir)
+            }
+        }
+        machine alloc_new_spill(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, dot_i: u64, rv: u64, rty: u16, d: |ptab|::Decl, fc: u64, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
+        requires dot_i < 4094 terminates? {
+            let use_erased: bool = ir.erased_mode != 0 && fc <= 16 && ir.check_slots <= 126 && fc <= 126 - ir.check_slots;
+            let pl: |fir|::Place = |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: d.copy_kind, lifetime_origin: 0, type_id: rty, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: fc };
+            let pid: u64 = match use_erased {
+                true -> |fir|::push_place_erased(ir, pl, pos),
+                _ -> |fir|::push_place_sized_anon(ir, pl, d.byte_size, d.align, pos)
+            };
             let sid: u64 = match pid > 0 {
                 true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: rty, dst: pid, arg0: rv, arg1: 0, imm: 0, src_tok: pos }, pos),
                 _ -> 0
             };
             transition sid > 0 {
-                true -> walk_rc(src, prog, ts, dot_i, pid, rty, exp_ty, pos, base, ir),
+                true -> walk_rc(src, prog, ts, dot_i, pid, rty, 0, 0, exp_ty, pos, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
         }
-        machine walk_rc(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, cur_pid: u64, cur_ty: u16, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        machine walk_rc(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, cur_pid: u64, cur_ty: u16, leaf_acc: u64, off_acc: u64, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
             let more: bool = cur_i < 4093 && |fir|::is_data_type(cur_ty) && |lcor|::ctok_kind(ts, cur_i) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 1) == |lex|::TOK_IDENT;
             transition more {
-                true -> step_rc(src, prog, ts, cur_i, cur_pid, |fir|::data_decl_id(cur_ty), exp_ty, pos, base, ir),
+                true -> step_rc(src, prog, ts, cur_i, cur_pid, |fir|::data_decl_id(cur_ty), leaf_acc, off_acc, exp_ty, pos, base, ir),
                 _ -> read_last_rc(prog, cur_i, cur_pid, cur_ty, exp_ty, pos, ir)
             }
         }
@@ -413,23 +447,35 @@ machine lower_contract_plain_leaf(
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
         }
-        machine step_rc(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, cur_pid: u64, did: u64, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
+        machine step_rc(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, cur_pid: u64, did: u64, leaf_acc: u64, off_acc: u64, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
         requires cur_i < 4093 terminates? {
             let fs: u64 = |lcor|::ctok_abs_start(ts, cur_i + 1, base);
             let fl: u64 = |lcor|::ctok_len(ts, cur_i + 1);
             let is_sum: bool = did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0;
             transition is_sum {
                 true -> step_sum_payload(src, prog, ts, cur_i, cur_pid, did, fs, fl, exp_ty, pos, base, ir),
-                _ -> step_rec_f(src, prog, ts, cur_i, cur_pid, did, fs, fl, exp_ty, pos, base, ir)
+                _ -> step_rec_f(src, prog, ts, cur_i, cur_pid, did, leaf_acc, off_acc, fs, fl, exp_ty, pos, base, ir)
             }
         }
-        machine step_rec_f(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, cur_pid: u64, did: u64, fs: u64, fl: u64, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
+        machine step_rec_f(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, cur_pid: u64, did: u64, leaf_acc: u64, off_acc: u64, fs: u64, fl: u64, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
         requires cur_i < 4093 terminates? {
             let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, fs, fl);
             let has_more: bool = fi.found && cur_i + 2 < 4093 && |fir|::is_data_type(fi.type_id) && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 3) == |lex|::TOK_IDENT;
-            let fvid: u64 = match fi.found { true -> |lcor|::emit_val_inst_local(|fir|::OP_FIELD_READ, fi.type_id, cur_pid, fi.leaf_slot, fi.byte_off, pos, ir), _ -> 0 };
+            let sub_did: u64 = match has_more { true -> |fir|::data_decl_id(fi.type_id), _ -> 0 };
+            let sub_is_rec: bool = has_more && sub_did > 0 && sub_did < |arena|::MAX_DECLS && (prog.decls[sub_did].flags & |arena|::FLAG_IS_SUM) == 0;
+            let nl: u64 = match leaf_acc <= 255 && fi.leaf_slot <= 255 - leaf_acc { true -> leaf_acc + fi.leaf_slot, _ -> 255 };
+            let noff: u64 = match off_acc <= 10000000 && fi.byte_off <= 10000000 { true -> off_acc + fi.byte_off, _ -> off_acc };
             transition {
-                has_more && fvid > 0 -> spill_next(src, prog, ts, cur_i + 2, fvid, fi.type_id, exp_ty, pos, base, ir),
+                sub_is_rec -> walk_rc(src, prog, ts, cur_i + 2, cur_pid, fi.type_id, nl, noff, exp_ty, pos, base, ir),
+                fi.found -> emit_rec_f(src, prog, ts, cur_i, cur_pid, fi.type_id, nl, noff, has_more, exp_ty, pos, base, ir),
+                _ -> |lcor|::err_expr_d(ir, 112, pos)
+            }
+        }
+        machine emit_rec_f(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, cur_pid: u64, fty: u16, nl: u64, noff: u64, has_more: bool, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
+        requires cur_i < 4093 terminates? {
+            let fvid: u64 = |lcor|::emit_val_inst_local(|fir|::OP_FIELD_READ, fty, cur_pid, nl, noff, pos, ir);
+            transition {
+                has_more && cur_i < 4091 && fvid > 0 -> spill_next(src, prog, ts, cur_i + 2, fvid, fty, exp_ty, pos, base, ir),
                 fvid > 0 && fvid < 1024 -> ret_res(prog, cur_i + 2, fvid, exp_ty, pos, ir),
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
@@ -470,10 +516,17 @@ machine lower_contract_plain_leaf(
         requires cur_i < 4093 terminates? {
             let fdid: u64 = |fir|::data_decl_id(fty);
             let d: |ptab|::Decl = match fdid > 0 && fdid < |arena|::MAX_DECLS { true -> prog.decls[fdid], _ -> prog.decls[0] };
-            let npid: u64 = |fir|::push_place_sized_anon(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: d.copy_kind, lifetime_origin: 0, type_id: fty, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: d.member_count }, d.byte_size, d.align, pos);
+            let is_sum: bool = (d.flags & |arena|::FLAG_IS_SUM) != 0;
+            let fc: u64 = match is_sum || fdid == 0 || fdid >= |arena|::MAX_DECLS { true -> 1, _ -> |llfp|::count_data_leaves(src, prog, fdid) };
+            let use_erased: bool = ir.erased_mode != 0 && fc <= 16 && ir.check_slots <= 126 && fc <= 126 - ir.check_slots;
+            let pl: |fir|::Place = |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: d.copy_kind, lifetime_origin: 0, type_id: fty, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: fc };
+            let npid: u64 = match use_erased {
+                true -> |fir|::push_place_erased(ir, pl, pos),
+                _ -> |fir|::push_place_sized_anon(ir, pl, d.byte_size, d.align, pos)
+            };
             let sid: u64 = match npid > 0 { true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: fty, dst: npid, arg0: fv, arg1: 0, imm: 0, src_tok: pos }, pos), _ -> 0 };
             transition sid > 0 {
-                true -> walk_rc(src, prog, ts, cur_i, npid, fty, exp_ty, pos, base, ir),
+                true -> walk_rc(src, prog, ts, cur_i, npid, fty, 0, 0, exp_ty, pos, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
         }
@@ -2022,7 +2075,7 @@ public machine bind_sum_brace_pat(
         let f_pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
         let f_len: u64 = |lcor|::tok_len(ts, cur);
         let m_slot: u64 = |lcor|::find_variant_field(src, prog, vi, f_pos, f_len);
-        let has_ren: bool = cur < 4092 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT;
+        let has_ren: bool = cur < 4092 && (|lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON || |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_AS) && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT;
         let b_idx: u64 = match has_ren { true -> cur + 2, _ -> cur };
         let b_pos: u64 = |lcor|::tok_abs_start(ts, b_idx, base);
         let b_len: u64 = |lcor|::tok_len(ts, b_idx);

@@ -2719,17 +2719,32 @@ public machine lower_one_match_arm(
                 && (|lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA || |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_RBRACE);
             let after_e: u64 = match e.next_tok < 4094 && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA { true -> e.next_tok + 1, _ -> e.next_tok };
             let cv: u64 = match ok_e { true -> |lcor|::emit_val_inst(|fir|::OP_CAST, res_ty, e.val_id, 0, 0, pos, ir), _ -> 0 };
-            let rty_ret: u16 = ir.ret_type;
-            let ret_id: u64 = match cv > 0 && res_p == 999999 {
-                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: rty_ret, dst: 0, arg0: cv, arg1: 0, imm: 0, src_tok: pos }, pos),
-                _ -> 0
-            };
-            let c_ok: bool = ret_id > 0 && |fir|::close_block(ir, ret_id, pos);
-            let next_blk: u64 = match c_ok && br_id > 0 { true -> |fir|::open_block(ir, pos), _ -> 0 };
-            let p_ok: bool = match br_id > 0 { true -> (next_blk > 0 && |fir|::patch_branch_false(ir, br_id, next_blk)), _ -> c_ok };
-            transition p_ok {
-                true -> |lcor|::MatchArmStep { ok: true, next_tok: after_e, res_p: 999999, res_ty: res_ty, jmp_id: 0, is_irrefutable: 0 },
+            transition cv > 0 {
+                true -> finish_rec_close(prog, br_id, after_e, cv, res_p, res_ty, pos, ir),
                 _ -> err_arm()
+            }
+            machine finish_rec_close(prog: @|pops|::ProgramArena, br_id: u64, after_e: u64, cv: u64, res_p: u64, res_ty: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::MatchArmStep terminates? {
+                let is_ret: bool = res_p == 999999;
+                let rty_ret: u16 = ir.ret_type;
+                let rp: u64 = match is_ret || res_p != 0 {
+                    true -> res_p,
+                    _ -> |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: |lcor|::type_copy_kind(prog, res_ty), lifetime_origin: 0, type_id: res_ty, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1 }, pos)
+                };
+                let term_id: u64 = match is_ret {
+                    true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: rty_ret, dst: 0, arg0: cv, arg1: 0, imm: 0, src_tok: pos }, pos),
+                    _ -> match rp > 0 && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: res_ty, dst: rp, arg0: cv, arg1: 0, imm: 0, src_tok: pos }, pos) > 0 {
+                        true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+                        _ -> 0
+                    }
+                };
+                let c_ok: bool = term_id > 0 && |fir|::close_block(ir, term_id, pos);
+                let next_blk: u64 = match c_ok && br_id > 0 { true -> |fir|::open_block(ir, pos), _ -> 0 };
+                let p_ok: bool = match br_id > 0 { true -> (next_blk > 0 && |fir|::patch_branch_false(ir, br_id, next_blk)), _ -> c_ok };
+                let out_jmp: u64 = match is_ret { true -> 0, _ -> term_id };
+                transition p_ok {
+                    true -> |lcor|::MatchArmStep { ok: true, next_tok: after_e, res_p: rp, res_ty: res_ty, jmp_id: out_jmp, is_irrefutable: 0 },
+                    _ -> err_arm()
+                }
             }
         }
     }
@@ -2744,7 +2759,8 @@ public machine lower_one_match_arm(
         }
         machine do_as(src: @[u8], prog: @|pops|::ProgramArena, did: u64, subj_pid: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool
         requires did < |arena|::MAX_DECLS terminates? {
-            transition prog.decls[did].contract_count > 0 {
+            let is_gen_sum: bool = (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 && prog.decls[did].mono_origin_decl > 0;
+            transition !is_gen_sum && prog.decls[did].contract_count > 0 {
                 true -> |lcst|::emit_decl_contracts(src, prog, did, |arena|::CONTRACT_REQUIRES, |fir|::OP_ASSUME, did, subj_pid, 0, pos, ir),
                 _ -> true
             }

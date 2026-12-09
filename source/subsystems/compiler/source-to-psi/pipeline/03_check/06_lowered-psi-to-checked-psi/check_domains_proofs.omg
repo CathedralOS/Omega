@@ -155,11 +155,14 @@ public machine check_deref_field_read_inst(prog: @|pops|::ProgramArena, ir: @|fi
         let df_fidx: u64 = match idx < 1024 && ir.inst_field_valid[idx] != 0 { true -> ir.inst_field_idx[idx] as u64, _ -> f_idx };
         let df_op: u8 = match idx < 1024 { true -> ir.inst_acc_op[idx], _ -> 0 };
         let erased: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let abv_field_ok: bool = cs.place_recast_dirty[pid] == 0
+            && |fir|::type_domain_mask(prog, ins.type_id) == 0
+            && |cown|::all_fields_all_bits_valid(prog, ins.type_id, 0);
         transition {
             !|cown|::check_field_access_rule(prog, ir.decl_id, df_dom, df_fidx, true, df_op, ins.type_id, false, false, false) -> |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             !observation && !erased && cs.place_unest[pid] != 0 -> |cint|::reject(cs, |cst|::CHK_UNESTABLISHED, idx, ins.src_tok),
             !observation && !erased && cs.place_inv_open[pid] != 0 -> |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
-            !observation && (pty == |fir|::TY_BORROW_WRITE || (cs.place_recast_uninit[pid] != 0 && (cs.place_init_mask[pid] & mask) == 0)) -> |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
+            !observation && (pty == |fir|::TY_BORROW_WRITE || (cs.place_recast_uninit[pid] != 0 && (cs.place_init_mask[pid] & mask) == 0 && !abv_field_ok)) -> |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !|fir|::is_borrow_type(pty) -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             (cs.place_rest_mask[pid] & mask) != 0 -> |cint|::reject(cs, |cst|::CHK_RESTORE_MISSING, idx, ins.src_tok),
             lid > 0 && lid < 32 -> check_l(prog, ir, ins, idx, dst, pid, f_idx, lid, cs),
@@ -1251,6 +1254,7 @@ public machine check_assert_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
                     true -> {
                         cs.place_unest[pid] = 0;
                         cs.place_inv_open[pid] = 0;
+                        cs.place_recast_uninit[pid] = 0;
                     },
                     _ -> {}
                 };
@@ -1294,7 +1298,7 @@ public machine check_assert_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
         let skip_recast_uninit: bool = is_req && ins.imm == |fir|::ASSERT_DATA_INV_CONDITIONAL
             && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0;
         let non_fatal: bool = is_req && (ins.imm == |fir|::EST_PROBE_CLAUSE
-            || (ins.imm == |fir|::ASSERT_IF_EST && pid > 0 && pid < 128 && cs.place_unest[pid] != 0));
+            || (ins.imm == |fir|::ASSERT_IF_EST && pid > 0 && pid < 128 && (cs.place_unest[pid] != 0 || cs.place_recast_uninit[pid] != 0)));
         transition {
             skip_recast_uninit -> true,
             proved -> {

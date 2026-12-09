@@ -1265,9 +1265,11 @@ public machine all_fields_all_bits_valid(prog: @|pops|::ProgramArena, ty: u16, _
         }
     }
     machine chk_ls_te(prog: @|pops|::ProgramArena, te: |ptab|::TypeEntry) -> bool terminates? {
+        let pdid: u64 = match te.decl_id > 0 && te.decl_id < 64 { true -> (prog.layout_plans.plan_target_decl[te.decl_id] as u64), _ -> 0 };
         transition {
             (te.layout_flags & |arena|::TYF_ALL_BITS_VALID) != 0 -> true,
-            te.decl_id > 0 && te.decl_id < |arena|::MAX_DECLS -> chk_data(prog, te.decl_id),
+            pdid > 0 && pdid < |arena|::MAX_DECLS -> chk_data(prog, pdid),
+            |fir|::is_data_type(te.elem_ty) -> chk_data(prog, |fir|::data_decl_id(te.elem_ty)),
             te.elem_ty > 0 && (te.elem_ty as u64) < |arena|::MAX_TYPES -> all_fields_all_bits_d1(prog, te.elem_ty as u16),
             _ -> false
         }
@@ -1623,7 +1625,7 @@ public machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable |cst|::NllUse
         transition {
             op == |fir|::OP_STORE && ins.dst < |fir|::MAX_PLACES && ins.arg0 < |fir|::MAX_VALS -> prop_store(ins.dst, ins.arg0, uses),
             is_sl_src && ins.arg0 < |fir|::MAX_PLACES && ins.dst < |fir|::MAX_VALS -> prop_src(ins.arg0, ins.dst, uses),
-            op == |fir|::OP_RECAST && ins.arg0 < |fir|::MAX_VALS && ins.dst < |fir|::MAX_VALS -> prop_val(ins.arg0, ins.dst, uses),
+            (op == |fir|::OP_RECAST || (op == |fir|::OP_CAST && |fir|::is_borrow_type(ins.type_id))) && ins.arg0 < |fir|::MAX_VALS && ins.dst < |fir|::MAX_VALS -> prop_val(ins.arg0, ins.dst, uses),
             _ -> {}
         }
     }
@@ -2082,7 +2084,7 @@ public machine bind_read_place(ir: @|fir|::FlatIR, vid: u64, cs: @mutable |cst|:
             op == |fir|::OP_FIELD_READ && pid > 0 && pid < |fir|::MAX_PLACES && f_idx < 128 -> resolve_slot(ir, vid, pid, f_idx, cs),
             op == |fir|::OP_DEREF_FIELD_READ && pid > 0 && pid < |fir|::MAX_PLACES && f_idx < ir.places[pid].field_count && f_idx < 128 -> resolve_slot(ir, vid, pid, f_idx, cs),
             op == |fir|::OP_SLICE_LEN && pid > 0 && pid < |fir|::MAX_PLACES -> sync_slice_len(vid, pid, cs),
-            op == |fir|::OP_CAST && pid > 0 && pid < 1024 -> unwrap_cast(ir, vid, pid, cs),
+            (op == |fir|::OP_CAST || op == |fir|::OP_EMBED) && pid > 0 && pid < 1024 -> unwrap_cast(ir, vid, pid, cs),
             _ -> {}
         }
     }

@@ -921,7 +921,7 @@ public machine lower_leaf_slice(src: @[u8], toks: @[|lex|::Token], tcnt: u64, i:
     machine check_deref_type(next_i: u64, pos: u64, pid: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
     requires pid < |fir|::MAX_PLACES terminates? {
         let p: |fir|::Place = ir.places[pid];
-        let ety: u16 = p.elem_type;
+        let ety: u16 = match ir.borrowed_array_params[pid] { true -> |fir|::TY_ARRAY, _ -> p.elem_type };
         let cur_ic: u64 = ir.inst_count;
         transition |fir|::is_borrow_type(p.type_id) && ety != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || ety == expected_ty || (expected_ty == |fir|::TY_DATA_BASE && |fir|::is_data_type(ety))) && cur_ic < |fir|::MAX_INSTS - 1 {
             true -> emit_dr(next_i, pos, cur_ic + 1, pid, ety, ir),
@@ -2778,7 +2778,7 @@ requires pid < |fir|::MAX_PLACES terminates? {
     let descriptor: bool = |fir|::is_reference_descriptor(ty);
     let dom_ok: bool = rhs.val_id > 0 && |lcor|::arg_domain_matches(prog, rhs, ty, ir.places[pid].elem_type, ir);
     let eb_rc: u16 = |fir|::strip_domains(prog, ir.places[pid].elem_type);
-    let rc_did: u64 = match |fir|::is_data_type(eb_rc) { true -> |fir|::data_decl_id(eb_rc), _ -> 0 };
+    let rc_did: u64 = |lcor|::data_or_ls_decl_id(prog, eb_rc);
     let rdi_did: u16 = match dom_ok { true -> |lcor|::val_deferred_recast_did(ir, rhs.val_id, rc_did), _ -> 0 };
     match dom_ok && rdi_did != 0 {
         true -> { ir.place_recast_data_did[pid] = rdi_did; },

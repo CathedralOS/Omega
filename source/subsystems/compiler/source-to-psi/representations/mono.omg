@@ -1978,11 +1978,13 @@ public machine instantiate_decl(
     machine validate(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, template_id: u64, subst: @|mcor|::TypeSubst, depth: u64) -> u64
     requires template_id < |arena|::MAX_DECLS terminates? {
         mutable eff_sub: |mcor|::TypeSubst = refine_placeholder_type_eqs(src, prog, mono, template_id, subst, depth);
-        let ok_b: bool = |mcor|::check_gparam_bounds(prog, mono, template_id, @eff_sub);
+        let hit2: u64 = |mcor|::lookup_mono(mono, template_id, @eff_sub);
+        let ok_b: bool = hit2 == 0 && |mcor|::check_gparam_bounds(prog, mono, template_id, @eff_sub);
         let ok_eq: bool = ok_b && check_type_eq_reqs(src, prog, mono, template_id, @eff_sub, depth);
         let kind: u8 = prog.decls[template_id].kind;
-        transition ok_eq {
-            true -> dispatch_kind(src, prog, mono, template_id, kind, @eff_sub, depth),
+        transition {
+            hit2 > 0 && hit2 < |mcor|::MAX_MONOS -> read_hit(mono, hit2),
+            ok_eq -> dispatch_kind(src, prog, mono, template_id, kind, @eff_sub, depth),
             _ -> 0
         }
     }
