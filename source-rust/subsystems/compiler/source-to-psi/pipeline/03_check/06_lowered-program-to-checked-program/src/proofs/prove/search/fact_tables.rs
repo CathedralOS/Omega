@@ -421,6 +421,11 @@ pub struct ProofSearchActivity {
     /// Steps spent by goals whose search ran out of budget
     /// (`EXHAUSTED_SCOPE_ALLOWANCE`).
     pub(in crate::proofs::prove) exhausted_steps: usize,
+    /// Active recursive proof-search frames on the current OS stack segment.
+    pub(in crate::proofs::prove) stack_depth: u16,
+    /// Whether the current OS stack segment is a freshly spawned 8 MiB
+    /// continuation stack.
+    pub(in crate::proofs::prove) on_fresh_stack: bool,
     #[cfg(test)]
     pub(in crate::proofs::prove) sign_queries: usize,
     #[cfg(test)]
