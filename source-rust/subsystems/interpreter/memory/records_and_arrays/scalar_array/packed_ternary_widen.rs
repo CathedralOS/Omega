@@ -89,6 +89,36 @@ impl TerminalExecution<'_> {
                 )?;
                 self.scalar_array_values.publish(result.place, snapshot)
             }
+            PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8 => {
+                let third_check = |ty| {
+                    terminal_semantics::packed_integer_ternary_array_type(
+                        types.values(),
+                        ty,
+                        op,
+                        PackedArrayRole::ThirdInput,
+                    )
+                };
+                let av: [u64; 8] = self.packed_input_u64_lanes(a, input_check)?;
+                let bv: [u64; 8] = self.packed_input_u64_lanes(b, input_check)?;
+                let cv: [u64; 8] = self.packed_input_u64_lanes(c, third_check)?;
+                let elements = (0..8).map(|i| {
+                    let prod = ((av[i] & 0xff) as u16) * ((bv[i] & 0xff) as u16);
+                    let acc = (cv[i] & 0xffff) as u16;
+                    let v = acc.wrapping_add(prod);
+                    Ok(TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Unsigned(u128::from(v)),
+                    })
+                });
+                let snapshot = TerminalScalarArrayValue::collect(
+                    result.structural_type,
+                    Vec::new(),
+                    8,
+                    elements,
+                    self.account.as_ref(),
+                )?;
+                self.scalar_array_values.publish(result.place, snapshot)
+            }
         }
     }
 
@@ -137,6 +167,98 @@ impl TerminalExecution<'_> {
             Ok(TerminalScalarValue::Integer {
                 scalar_type: result_int,
                 value: IntegerValue::Signed(i128::from(v)),
+            })
+        });
+        let snapshot = TerminalScalarArrayValue::collect(
+            result.structural_type,
+            Vec::new(),
+            8,
+            elements,
+            self.account.as_ref(),
+        )?;
+        self.scalar_array_values.publish(result.place, snapshot)
+    }
+
+    pub(super) fn execute_packed_widen_mul_u8x8_to_u16x8(
+        &mut self,
+        result: &StructuralOperationResult,
+        left: &StructuralArgument,
+        right: &StructuralArgument,
+    ) -> Result<(), TerminalInterpretError> {
+        let op = PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8;
+        let types = self.structural_types();
+        let result_int = terminal_semantics::packed_integer_array_type(
+            types.values(),
+            result.structural_type,
+            op,
+            PackedArrayRole::Result,
+        )
+        .ok_or(malformed())?;
+        let input_check = |ty| {
+            terminal_semantics::packed_integer_array_type(
+                types.values(),
+                ty,
+                op,
+                PackedArrayRole::Input,
+            )
+        };
+        let l: [u64; 8] = self.packed_input_u64_lanes(left, input_check)?;
+        let r: [u64; 8] = self.packed_input_u64_lanes(right, input_check)?;
+        let elements = (0..8).map(|i| {
+            let v = ((l[i] & 0xff) as u16) * ((r[i] & 0xff) as u16);
+            Ok(TerminalScalarValue::Integer {
+                scalar_type: result_int,
+                value: IntegerValue::Unsigned(u128::from(v)),
+            })
+        });
+        let snapshot = TerminalScalarArrayValue::collect(
+            result.structural_type,
+            Vec::new(),
+            8,
+            elements,
+            self.account.as_ref(),
+        )?;
+        self.scalar_array_values.publish(result.place, snapshot)
+    }
+
+    pub(super) fn execute_packed_uqrshrn_u16x8_to_u8x8(
+        &mut self,
+        result: &StructuralOperationResult,
+        count: u8,
+        source: &StructuralArgument,
+    ) -> Result<(), TerminalInterpretError> {
+        if count > 8 {
+            return Err(malformed());
+        }
+        let op = semantic_vocabulary::PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { count };
+        let types = self.structural_types();
+        let result_int = terminal_semantics::packed_integer_unary_array_type(
+            types.values(),
+            result.structural_type,
+            op,
+            PackedArrayRole::Result,
+        )
+        .ok_or(malformed())?;
+        let input_check = |ty| {
+            terminal_semantics::packed_integer_unary_array_type(
+                types.values(),
+                ty,
+                op,
+                PackedArrayRole::Input,
+            )
+        };
+        let lanes: [u64; 8] = self.packed_input_u64_lanes(source, input_check)?;
+        let elements = (0..8).map(|i| {
+            let x = (lanes[i] & 0xffff) as u32;
+            let shifted = if count == 0 {
+                x
+            } else {
+                (x + (1u32 << (count - 1))) >> count
+            };
+            let v = shifted.min(255) as u8;
+            Ok(TerminalScalarValue::Integer {
+                scalar_type: result_int,
+                value: IntegerValue::Unsigned(u128::from(v)),
             })
         });
         let snapshot = TerminalScalarArrayValue::collect(

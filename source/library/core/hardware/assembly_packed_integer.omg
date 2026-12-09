@@ -860,3 +860,23 @@ reaches none
 public machine vuaddl_high_u8x16<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [i16; 8]
 reaches none
 ;
+
+// Widening unsigned 8x8 -> 16-bit lane multiply: (left[i] as u16) * (right[i] as u16).
+// Lowers to NEON `umull.8h` on AArch64.
+public machine vumull_u8x8<'left, 'right>(left: @'left [u8; 8], right: @'right [u8; 8]) -> [u16; 8]
+reaches none
+;
+
+// Widening unsigned 8x8 -> 16-bit lane multiply-accumulate (wrapping mod 2^16):
+// acc[i] +% ((a[i] as u16) * (b[i] as u16)) (operands: a, b, acc). Lowers to NEON `umlal.8h` on AArch64.
+public machine vumlal_u8x8<'a, 'b, 'acc>(a: @'a [u8; 8], b: @'b [u8; 8], acc: @'acc [u16; 8]) -> [u16; 8]
+reaches none
+;
+
+// Unsigned saturating rounding narrowing right shift of eight u16 lanes by a constant count in 0..9:
+// count == 0: min(source[i], 255) as u8 (`uqxtn.8b`);
+// 1 <= count <= 8: min(((source[i] as u32) + (1 << (Count - 1))) >> Count, 255) as u8 (`uqrshrn.8b`).
+public machine vuqrshrn_u16x8<'input, const Count: u64>(source: @'input [u16; 8]) -> [u8; 8]
+reaches none
+requires Count < 9u64
+;

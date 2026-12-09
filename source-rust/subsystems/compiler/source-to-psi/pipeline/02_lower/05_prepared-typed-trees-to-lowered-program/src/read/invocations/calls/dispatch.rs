@@ -102,6 +102,11 @@ impl<'t> Program<'t> {
                             | PackedIntegerPrimitive::ShiftRightLogicalI32x4
                     ) {
                         32
+                    } else if matches!(
+                        primitive,
+                        PackedIntegerPrimitive::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating
+                    ) {
+                        9
                     } else {
                         16
                     };
@@ -226,6 +231,23 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::WidenAddHighU8x16ToI16x8 => {
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8,
+                )
+            }
+            PackedIntegerPrimitive::WidenMulU8x8ToU16x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8,
+                )
+            }
+            PackedIntegerPrimitive::WidenMulAddU8x8ToU16x8 => {
+                crate::body::PackedIntegerOperation::Ternary(
+                    semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8,
+                )
+            }
+            PackedIntegerPrimitive::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating {
+                        count: shift_count("packed rounding narrowing shift")?,
+                    },
                 )
             }
             PackedIntegerPrimitive::BitOrU8x16 => crate::body::PackedIntegerOperation::Binary(

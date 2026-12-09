@@ -1288,6 +1288,14 @@ impl TerminalExecution<'_> {
             return self.execute_packed_widen_add_u8_to_i16x8(result, *op, left, right);
         }
         if let OperationKind::PackedIntegerBinary {
+            operation: PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8,
+            left,
+            right,
+        } = &operation.kind
+        {
+            return self.execute_packed_widen_mul_u8x8_to_u16x8(result, left, right);
+        }
+        if let OperationKind::PackedIntegerBinary {
             operation:
                 op @ (PackedIntegerBinaryOperation::WrappingAddU32x4
                 | PackedIntegerBinaryOperation::UdotU8x16ToU32x4
@@ -2290,6 +2298,16 @@ impl TerminalExecution<'_> {
         }
         if let OperationKind::PackedIntegerUnary {
             operation:
+                PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating {
+                    count,
+                },
+            source,
+        } = &operation.kind
+        {
+            return self.execute_packed_uqrshrn_u16x8_to_u8x8(result, *count, source);
+        }
+        if let OperationKind::PackedIntegerUnary {
+            operation:
                 op @ (PackedIntegerUnaryOperation::ShiftLeftI32x4 { .. }
                 | PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 { .. }),
             source,
@@ -2799,6 +2817,7 @@ fn packed_binary_lanes(
         | WidenAddU8x8ToI16x8
         | WidenAddLowU8x16ToI16x8
         | WidenAddHighU8x16ToI16x8
+        | WidenMulU8x8ToU16x8
         | MulAddWordsToI32x4
         | CmpEqU64x2
         | CmpGtI64x2
@@ -2876,6 +2895,7 @@ fn packed_unary_lanes(
         | ShiftRightLogicalU32x4 { .. }
         | ShiftLeftI32x4 { .. }
         | ShiftRightLogicalI32x4 { .. }
+        | RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
         | ShiftLeftU64x2 { .. }
         | ShiftRightLogicalU64x2 { .. }
         | AbsI8x16

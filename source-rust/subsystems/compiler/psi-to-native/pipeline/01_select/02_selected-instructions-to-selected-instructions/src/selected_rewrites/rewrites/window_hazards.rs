@@ -259,6 +259,9 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedConcatU8x8Reg
         | PackedWidenAddU8x8ToI16x8Reg
         | PackedWidenAddHighU8x16ToI16x8Reg
+        | PackedWidenMulU8x8ToU16x8Reg
+        | PackedWidenMulAddU8x8ToU16x8Reg
+        | PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
         | PackedShuffleGeneralI16x8Reg { .. }
         | PackedDeinterleave3U8x16MemToRegs
         | PackedDeinterleave4U8x16MemToRegs => UnrosteredReach::Private,

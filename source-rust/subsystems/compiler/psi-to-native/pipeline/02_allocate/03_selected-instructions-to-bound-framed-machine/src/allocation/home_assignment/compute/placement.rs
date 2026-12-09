@@ -48,11 +48,13 @@ pub(crate) fn compute_function(
         physical,
         &affinities,
     )?;
-    let two_address = if physical.model().architecture == target::Architecture::X86_64 {
-        PreparedTwoAddressPreferences::new(domains.len(), &domain_of, selected, &conflicts)
-    } else {
-        PreparedTwoAddressPreferences::empty()
-    };
+    let two_address = PreparedTwoAddressPreferences::new(
+        physical.model().architecture,
+        domains.len(),
+        &domain_of,
+        selected,
+        &conflicts,
+    );
     if conflicts.uses_bitmasks() {
         return compute_function_bitmask(
             function,
@@ -1967,6 +1969,7 @@ mod tests {
         )
         .unwrap();
         let two_address = PreparedTwoAddressPreferences::new(
+            env.physical().model().architecture,
             domains.len(),
             &domain_of,
             Some(&selected),
@@ -2161,6 +2164,7 @@ mod tests {
         )
         .unwrap();
         let two_address = PreparedTwoAddressPreferences::new(
+            env.physical().model().architecture,
             domains.len(),
             &domain_of,
             Some(&selected),
@@ -2260,5 +2264,175 @@ mod tests {
             env.physical(),
         );
         assert_eq!(intf_mask, Some(r0));
+    }
+
+    #[test]
+    fn aarch64_mla_and_umlal_coalesce_accumulator_and_avoid_source_aliasing() {
+        use selected_instructions::SelectedInstructionKind;
+
+        let env = baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
+        let vec_class = env
+            .physical()
+            .model()
+            .views
+            .iter()
+            .find(|v| v.name == "q0")
+            .unwrap()
+            .class;
+        let views = &env.physical().model().class(vec_class).unwrap().views;
+        let (v0, v1, v2) = (views[0], views[1], views[2]);
+        let all_mask = (1u128 << v0.0) | (1u128 << v1.0) | (1u128 << v2.0);
+        // Case 1 (v0..v3): PackedWidenMulAddU8x8ToU16x8Reg(a=r0, b=r1, acc=r2, dst=r3).
+        // `r2` (acc) is already assigned `v2`, `r0` (a) is assigned `v0`, `r1` (b) is assigned `v1`.
+        // `r3` (dst) must coalesce with `acc` (`v2`).
+        // Case 2 (v4..v7): PackedMulAddI16x8Reg(a=r4, b=r5, acc=r6, dst=r7) where `acc` interferes
+        // with `dst` (`r6` live after mla), `r4` (a) is at `v0`, `r5` (b) is at `v1`.
+        // `r7` (dst) must avoid `v0` and `v1` (which would force 2 `mov.16b` via `v31`) and pick `v2`.
+        let leg: Vec<_> = (0..8)
+            .map(|id| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(id),
+                class: vec_class,
+                spans: Vec::new(),
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect();
+        let masks = [all_mask; 8];
+        let domains = setup_domains(&leg, &masks);
+        let domain_of: Vec<u32> = (0..8).collect();
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: Vec::new(),
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: vec![VirtualInterference {
+                lower: VirtualRegisterId(6),
+                higher: VirtualRegisterId(7),
+            }]
+            .into(),
+        };
+        let selected = synthetic_selected_function(vec![
+            synthetic_inst(
+                0,
+                SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg,
+                vec_class,
+                &[0, 1, 2],
+                3,
+            ),
+            synthetic_inst(
+                1,
+                SelectedInstructionKind::PackedMulAddI16x8Reg,
+                vec_class,
+                &[4, 5, 6],
+                7,
+            ),
+        ]);
+        let affinities =
+            PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let consecutive =
+            PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
+        let conflicts = PreparedConflicts::new(
+            0,
+            &domains,
+            &domain_of,
+            &ranges,
+            env.physical(),
+            &affinities,
+        )
+        .unwrap();
+        let two_address = PreparedTwoAddressPreferences::new(
+            env.physical().model().architecture,
+            domains.len(),
+            &domain_of,
+            Some(&selected),
+            &conflicts,
+        );
+        let viable: Vec<Vec<RegisterViewId>> = domains
+            .iter()
+            .map(AllocationDomain::materialize_candidates)
+            .collect();
+        let assigned_partner_mask = [0u128; 8];
+        let homes = [
+            Some(v0),
+            Some(v1),
+            Some(v2),
+            None,
+            Some(v0),
+            Some(v1),
+            None,
+            None,
+        ];
+        let active = [false, false, false, false, false, false, true, false];
+
+        // Case 1: `dst` (3) prefers `acc` (`v2`) over `a` (`v0`) and `b` (`v1`).
+        assert_eq!(
+            preferred_view_mask(
+                3,
+                &domains,
+                &masks,
+                &active,
+                &homes,
+                &assigned_partner_mask,
+                &affinities,
+                &two_address,
+                &consecutive,
+                &conflicts,
+                env.physical(),
+            ),
+            Some(v2)
+        );
+        assert_eq!(
+            preferred_view(
+                3,
+                &domains,
+                &viable,
+                &active,
+                &homes,
+                &affinities,
+                &two_address,
+                &consecutive,
+                &conflicts,
+                env.physical(),
+            ),
+            Some(v2)
+        );
+
+        // Case 2: `acc` (6) interferes with `dst` (7); `dst` avoids `a` (`v0`) and `b` (`v1`), picking `v2`.
+        assert_eq!(
+            preferred_view_mask(
+                7,
+                &domains,
+                &masks,
+                &active,
+                &homes,
+                &assigned_partner_mask,
+                &affinities,
+                &two_address,
+                &consecutive,
+                &conflicts,
+                env.physical(),
+            ),
+            Some(v2)
+        );
+        assert_eq!(
+            preferred_view(
+                7,
+                &domains,
+                &viable,
+                &active,
+                &homes,
+                &affinities,
+                &two_address,
+                &consecutive,
+                &conflicts,
+                env.physical(),
+            ),
+            Some(v2)
+        );
     }
 }

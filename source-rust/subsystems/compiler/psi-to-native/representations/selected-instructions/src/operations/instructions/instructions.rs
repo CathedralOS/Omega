@@ -711,6 +711,11 @@ pub enum SelectedInstructionKind {
     PackedConcatU8x8Reg,
     PackedWidenAddU8x8ToI16x8Reg,
     PackedWidenAddHighU8x16ToI16x8Reg,
+    PackedWidenMulU8x8ToU16x8Reg,
+    PackedWidenMulAddU8x8ToU16x8Reg,
+    PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg {
+        count: u8,
+    },
     PackedShuffleGeneralI16x8Reg {
         lanes: [u8; 8],
     },
@@ -1451,6 +1456,9 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedConcatU8x8Reg
             | $crate::SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
             | $crate::SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+            | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | $crate::SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
             | $crate::SelectedInstructionKind::PackedInterleave3U8x16RegsToMem

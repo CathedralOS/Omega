@@ -8,6 +8,28 @@ public machine store(destination: @mutable [u8; 8], value: @|simd|::Lanes<u8, 8>
     $destination = value.values;
 }
 
+public machine splat(value: u8) -> |simd|::Lanes<u8, 8> {
+    |simd|::Lanes {
+        values: [value, value, value, value, value, value, value, value]
+    }
+}
+
+public machine from_slice(source: @[u8], offset: u64) -> |simd|::Lanes<u8, 8>
+requires source.length >= 8u64 && offset <= source.length - 8u64 {
+    let raw: @[u8; 8] = @source[offset..(offset + 8u64)] as @[u8; 8];
+    |simd|::Lanes { values: $raw }
+}
+
+public machine store_slice(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @|simd|::Lanes<u8, 8>
+)
+requires destination.length >= 8u64 && offset <= destination.length - 8u64 {
+    let raw: @mutable [u8; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [u8; 8];
+    $raw = value.values;
+}
+
 // Unsigned 8-bit rounding average over 8 lanes: (left[i] + right[i] + 1) >> 1.
 public machine avg(left: @|simd|::Lanes<u8, 8>, right: @|simd|::Lanes<u8, 8>) -> |simd|::Lanes<u8, 8> {
     mutable values: [u8; 8];

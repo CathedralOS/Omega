@@ -614,7 +614,11 @@ pub(crate) fn lower_operation(
                 *operation,
                 PackedArrayRole::Result,
             ).ok_or_else(invalid)?;
-            for source in [a, b, c] {
+            for (source, role) in [
+                (a, PackedArrayRole::Input),
+                (b, PackedArrayRole::RightInput),
+                (c, PackedArrayRole::ThirdInput),
+            ] {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
                 let (_, selected) = terminal_semantics::canonical_static_projection(
                     types.values().copied(), root, &source.path,
@@ -625,7 +629,7 @@ pub(crate) fn lower_operation(
                         types.values().copied(),
                         selected.id,
                         *operation,
-                        PackedArrayRole::Input,
+                        role,
                     )
                     .is_none()
                 {

@@ -493,6 +493,7 @@ pub(super) fn encode(
         | Kind::PackedCmpGtI64x2Reg
         | Kind::PackedWidenAddU8x8ToI16x8Reg
         | Kind::PackedWidenAddHighU8x16ToI16x8Reg
+        | Kind::PackedWidenMulU8x8ToU16x8Reg
         | Kind::PackedAlignRightBytesU8x16Reg { .. } => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Fam::PackedAddI16x8Reg,
@@ -566,6 +567,7 @@ pub(super) fn encode(
                 Kind::PackedCmpGtI64x2Reg => Fam::PackedCmpGtI64x2Reg,
                 Kind::PackedWidenAddU8x8ToI16x8Reg => Fam::PackedWidenAddU8x8ToI16x8Reg,
                 Kind::PackedWidenAddHighU8x16ToI16x8Reg => Fam::PackedWidenAddHighU8x16ToI16x8Reg,
+                Kind::PackedWidenMulU8x8ToU16x8Reg => Fam::PackedWidenMulU8x8ToU16x8Reg,
                 Kind::PackedAlignRightBytesU8x16Reg { .. } => Fam::PackedAlignRightBytesU8x16Reg,
                 _ => Fam::PackedBitAndNotI16x8Reg,
             };
@@ -654,6 +656,8 @@ pub(super) fn encode(
                 Kind::PackedWidenAddU8x8ToI16x8Reg => neon_rrr(0x2e20_0000, d, l, r),
                 // uaddl2.8h vd, vl.16b, vr.16b
                 Kind::PackedWidenAddHighU8x16ToI16x8Reg => neon_rrr(0x6e20_0000, d, l, r),
+                // umull.8h vd, vl.8b, vr.8b
+                Kind::PackedWidenMulU8x8ToU16x8Reg => neon_rrr(0x2e20_c000, d, l, r),
                 // ext vd.16b, vr.16b (low=right), vl.16b (high=left), #count
                 Kind::PackedAlignRightBytesU8x16Reg { count } => {
                     if count >= 16 {
@@ -737,11 +741,15 @@ pub(super) fn encode(
         | Kind::PackedFmaF64x2Reg
         | Kind::PackedMulAddI32x4Reg
         | Kind::PackedMulAddI16x8Reg
-        | Kind::PackedMulSubI16x8Reg => {
+        | Kind::PackedMulSubI16x8Reg
+        | Kind::PackedWidenMulAddU8x8ToU16x8Reg => {
             let (fam, acc_op) = match kind {
                 Kind::PackedMulAddI32x4Reg => (Fam::PackedMulAddI32x4Reg, 0x4ea0_9400_u32), // mla vd.4s, va.4s, vb.4s
                 Kind::PackedMulAddI16x8Reg => (Fam::PackedMulAddI16x8Reg, 0x4e60_9400_u32), // mla vd.8h, va.8h, vb.8h
                 Kind::PackedMulSubI16x8Reg => (Fam::PackedMulSubI16x8Reg, 0x6e60_9400_u32), // mls vd.8h, va.8h, vb.8h
+                Kind::PackedWidenMulAddU8x8ToU16x8Reg => {
+                    (Fam::PackedWidenMulAddU8x8ToU16x8Reg, 0x2e20_8000_u32) // umlal vd.8h, va.8b, vb.8b
+                }
                 Kind::PackedFmaF32x4Reg => (Fam::PackedFmaF32x4Reg, 0x4e20_cc00_u32), // fmla vd.4s, va.4s, vb.4s
                 Kind::PackedFmaF64x2Reg => (Fam::PackedFmaF64x2Reg, 0x4e60_cc00_u32), // fmla vd.2d, va.2d, vb.2d
                 _ => unreachable!(),
@@ -1281,6 +1289,7 @@ pub(super) fn encode(
         | Kind::PackedWidenHighI16x8ToI32x4Reg
         | Kind::PackedNarrowI16x8ToU8x8SaturatingReg
         | Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+        | Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
         | Kind::PackedNarrowI32x4ToI16x4SaturatingReg => {
             let family = match kind {
                 Kind::PackedAbsI16x8Reg => Fam::PackedAbsI16x8Reg,
@@ -1323,6 +1332,9 @@ pub(super) fn encode(
                 }
                 Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. } => {
                     Fam::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
+                }
+                Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. } => {
+                    Fam::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg
                 }
                 _ => Fam::PackedNarrowI32x4ToI16x4SaturatingReg,
             };
@@ -1475,6 +1487,21 @@ pub(super) fn encode(
                     }
                     // sqshrun v(d).8b, v(s).8h, #count
                     0x2f00_8400 | (u32::from(16 - count) << 16) | (u32::from(s) << 5) | u32::from(d)
+                }
+                Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count } => {
+                    if count > 8 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    if count == 0 {
+                        // uqxtn v(d).8b, v(s).8h
+                        neon_rr(0x2e21_4800, d, s)
+                    } else {
+                        // uqrshrn v(d).8b, v(s).8h, #count
+                        0x2f00_9c00
+                            | (u32::from(16 - count) << 16)
+                            | (u32::from(s) << 5)
+                            | u32::from(d)
+                    }
                 }
                 Kind::PackedNarrowI32x4ToI16x4SaturatingReg => neon_rr(0x0e61_4800, d, s),
                 _ => unreachable!(),

@@ -375,6 +375,9 @@ machine emit_pk_core(plan: @|ra|::RegAllocPlan, pc: u64, pk: u64, aux: u64, vd: 
         148 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1847590912u32, vd, vn, vm)), // vuaddl_high_u8x16: uaddl2.8h (0x6e200000)
         149 -> emit_pk_movmskps(vd, vn, out),                                         // vmovmskps: 4-lane u32 sign-bit mask
         150 -> emit_pk_movmskpd(vd, vn, out),                                         // vmovmskpd: 2-lane u64 sign-bit mask
+        151 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(773898240u32, vd, vn, vm)),  // vumull_u8x8: umull.8h (0x2e20c000)
+        152 -> emit_pk_fma(plan, pc, aux, 773881856u32, vd, vn, vm, out),             // vumlal_u8x8: umlal.8h (0x2e208000)
+        153 -> emit_pk_uqrshrn_low8(aux, vd, vn, out),                                // vuqrshrn_u16x8: uqxtn.8b / uqrshrn.8b
         _ -> false
     }
 }
@@ -589,6 +592,24 @@ machine emit_pk_sqshrun_low8(cnt: u64, vd: u32, vn: u32, out: @mutable |obuf|::O
     requires cnt >= 1, cnt <= 8 terminates? {
         let imm: u32 = ((16 - cnt) as u32) << 16;
         |enc|::emit_word(out, 788562944u32 | imm | ((vn & 31) << 5) | (vd & 31)) // sqshrun.8b (0x2f008400)
+    }
+}
+machine emit_pk_uqrshrn_low8(cnt: u64, vd: u32, vn: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    transition cnt == 0 {
+        true -> |enc|::emit_word(out, |enc|::enc_neon_rr(773916672u32, vd, vn)), // uqxtn.8b (0x2e214800)
+        _ -> check_uqrshrn(cnt, vd, vn, out)
+    }
+    machine check_uqrshrn(cnt: u64, vd: u32, vn: u32, out: @mutable |obuf|::OutputBuffer) -> bool
+    requires cnt >= 1 terminates? {
+        transition cnt <= 8 {
+            true -> do_uqrshrn(cnt, vd, vn, out),
+            _ -> false
+        }
+    }
+    machine do_uqrshrn(cnt: u64, vd: u32, vn: u32, out: @mutable |obuf|::OutputBuffer) -> bool
+    requires cnt >= 1, cnt <= 8 terminates? {
+        let imm: u32 = ((16 - cnt) as u32) << 16;
+        |enc|::emit_word(out, 788569088u32 | imm | ((vn & 31) << 5) | (vd & 31)) // uqrshrn.8b (0x2f009c00)
     }
 }
 machine emit_pk_tbl2(plan: @|ra|::RegAllocPlan, pc: u64, idx_v: u64, vd: u32, vn: u32, vm: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {

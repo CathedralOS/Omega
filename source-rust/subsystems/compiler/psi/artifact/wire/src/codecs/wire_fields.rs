@@ -325,6 +325,7 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             WidenAddU8x8ToI16x8 => writer.u8(88),
             WidenAddLowU8x16ToI16x8 => writer.u8(89),
             WidenAddHighU8x16ToI16x8 => writer.u8(90),
+            WidenMulU8x8ToU16x8 => writer.u8(91),
         }
         Ok(())
     }
@@ -440,6 +441,7 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             88 => WidenAddU8x8ToI16x8,
             89 => WidenAddLowU8x16ToI16x8,
             90 => WidenAddHighU8x16ToI16x8,
+            91 => WidenMulU8x8ToU16x8,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -531,6 +533,10 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             }
             MovemaskU32x4 => writer.u8(34),
             MovemaskU64x2 => writer.u8(35),
+            RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { count } => {
+                writer.u8(36);
+                writer.u8(*count);
+            }
         }
         Ok(())
     }
@@ -681,6 +687,15 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             }
             34 => MovemaskU32x4,
             35 => MovemaskU64x2,
+            36 => {
+                let count = reader.u8()?;
+                if count > 8 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed rounding narrowing shift count exceeds 8",
+                    ));
+                }
+                RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { count }
+            }
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }
@@ -802,6 +817,7 @@ impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedInteger
             TableLookup2U8x16 => writer.u8(0),
             MulAddI16x8 => writer.u8(1),
             MulSubI16x8 => writer.u8(2),
+            WidenMulAddU8x8ToU16x8 => writer.u8(3),
         }
         Ok(())
     }
@@ -813,6 +829,7 @@ impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedInteger
             0 => TableLookup2U8x16,
             1 => MulAddI16x8,
             2 => MulSubI16x8,
+            3 => WidenMulAddU8x8ToU16x8,
             tag => {
                 return Err(CodecError::InvalidTag("PackedIntegerTernaryOperation", tag));
             }

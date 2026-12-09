@@ -253,6 +253,226 @@ pub(super) fn spec(
             spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
             Ok(spec)
         }
+        Kind::PackedWidenMulU8x8ToU16x8Reg => {
+            check_alt(physical, alternative, Family::PackedWidenMulU8x8ToU16x8Reg)?;
+            let &[l, r, d] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, d) = (
+                resolve_xmm(physical, l)?,
+                resolve_xmm(physical, r)?,
+                resolve_xmm(physical, d)?,
+            );
+            let zero = (0..4)
+                .find(|&candidate| candidate != l && candidate != r && candidate != d)
+                .expect("four candidates minus at most three operands");
+            let insns = if l == r {
+                vec![
+                    Insn::Vpxor {
+                        destination_xmm: zero,
+                        left_xmm: zero,
+                        right_xmm: zero,
+                    },
+                    Insn::Vpunpcklbw {
+                        destination_xmm: d,
+                        left_xmm: l,
+                        right_xmm: zero,
+                    },
+                    Insn::Vpmullw {
+                        destination_xmm: d,
+                        left_xmm: d,
+                        right_xmm: d,
+                    },
+                ]
+            } else {
+                let (first_src, second_src) = if d != r { (l, r) } else { (r, l) };
+                vec![
+                    Insn::Vpxor {
+                        destination_xmm: zero,
+                        left_xmm: zero,
+                        right_xmm: zero,
+                    },
+                    Insn::Vpunpcklbw {
+                        destination_xmm: d,
+                        left_xmm: first_src,
+                        right_xmm: zero,
+                    },
+                    Insn::Vpunpcklbw {
+                        destination_xmm: zero,
+                        left_xmm: second_src,
+                        right_xmm: zero,
+                    },
+                    Insn::Vpmullw {
+                        destination_xmm: d,
+                        left_xmm: d,
+                        right_xmm: zero,
+                    },
+                ]
+            };
+            let mut spec = pure_spec(insns, operands, 2);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
+        Kind::PackedWidenMulAddU8x8ToU16x8Reg => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedWidenMulAddU8x8ToU16x8Reg,
+            )?;
+            let &[a_id, b_id, c_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (a, b, c, d) = (
+                resolve_xmm(physical, a_id)?,
+                resolve_xmm(physical, b_id)?,
+                resolve_xmm(physical, c_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let insns = if a == b {
+                let zero = (0..4)
+                    .find(|&cand| cand != a && cand != c)
+                    .expect("four candidates minus at most two distinct regs");
+                vec![
+                    Insn::Vpxor {
+                        destination_xmm: zero,
+                        left_xmm: zero,
+                        right_xmm: zero,
+                    },
+                    Insn::Vpunpcklbw {
+                        destination_xmm: zero,
+                        left_xmm: a,
+                        right_xmm: zero,
+                    },
+                    Insn::Vpmullw {
+                        destination_xmm: zero,
+                        left_xmm: zero,
+                        right_xmm: zero,
+                    },
+                    Insn::Vpaddw {
+                        destination_xmm: d,
+                        left_xmm: c,
+                        right_xmm: zero,
+                    },
+                ]
+            } else {
+                let zero = (0..4)
+                    .find(|&cand| cand != a && cand != b && cand != c)
+                    .expect("four candidates minus at most three inputs");
+                let t1 = (0..4)
+                    .find(|&cand| cand != zero && cand != a && cand != b && cand != c)
+                    .or_else(|| (0..4).find(|&cand| cand != zero && cand != b && cand != c))
+                    .expect("four candidates minus at most three distinct regs");
+                vec![
+                    Insn::Vpxor {
+                        destination_xmm: zero,
+                        left_xmm: zero,
+                        right_xmm: zero,
+                    },
+                    Insn::Vpunpcklbw {
+                        destination_xmm: t1,
+                        left_xmm: a,
+                        right_xmm: zero,
+                    },
+                    Insn::Vpunpcklbw {
+                        destination_xmm: zero,
+                        left_xmm: b,
+                        right_xmm: zero,
+                    },
+                    Insn::Vpmullw {
+                        destination_xmm: t1,
+                        left_xmm: t1,
+                        right_xmm: zero,
+                    },
+                    Insn::Vpaddw {
+                        destination_xmm: d,
+                        left_xmm: c,
+                        right_xmm: t1,
+                    },
+                ]
+            };
+            let mut spec = pure_spec(insns, operands, 3);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
+        Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count } => {
+            if count > 8 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg,
+            )?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (s, d) = (
+                resolve_xmm(physical, src_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let bias = (0..4)
+                .find(|&cand| cand != s && cand != d)
+                .expect("four candidates minus at most two operands");
+            let tmp = (0..4)
+                .find(|&cand| cand != s && cand != d && cand != bias)
+                .expect("four candidates minus at most three registers");
+            let mut insns = Vec::with_capacity(6);
+            insns.push(Insn::Vpcmpeqw {
+                destination_xmm: bias,
+                left_xmm: bias,
+                right_xmm: bias,
+            });
+            if count == 0 {
+                // Clamp u16 lanes to [0, 255] via saturating add 0xFF00 then sub 0xFF00.
+                insns.push(Insn::VpsllwImm {
+                    destination_xmm: bias,
+                    source_xmm: bias,
+                    count: 8,
+                });
+                insns.push(Insn::Vpaddusw {
+                    destination_xmm: tmp,
+                    left_xmm: s,
+                    right_xmm: bias,
+                });
+                insns.push(Insn::Vpsubw {
+                    destination_xmm: tmp,
+                    left_xmm: tmp,
+                    right_xmm: bias,
+                });
+            } else {
+                // Materialize 1 << (count - 1) in all 8 u16 lanes, saturating-add, logical-shift.
+                insns.push(Insn::VpsrlwImm {
+                    destination_xmm: bias,
+                    source_xmm: bias,
+                    count: 15,
+                });
+                if count > 1 {
+                    insns.push(Insn::VpsllwImm {
+                        destination_xmm: bias,
+                        source_xmm: bias,
+                        count: count - 1,
+                    });
+                }
+                insns.push(Insn::Vpaddusw {
+                    destination_xmm: tmp,
+                    left_xmm: s,
+                    right_xmm: bias,
+                });
+                insns.push(Insn::VpsrlwImm {
+                    destination_xmm: tmp,
+                    source_xmm: tmp,
+                    count,
+                });
+            }
+            insns.push(Insn::Vpackuswb {
+                destination_xmm: d,
+                left_xmm: tmp,
+                right_xmm: tmp,
+            });
+            let mut spec = pure_spec(insns, operands, 1);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
         Kind::PackedMulAddI16x8Reg | Kind::PackedMulSubI16x8Reg => {
             let is_sub = matches!(kind, Kind::PackedMulSubI16x8Reg);
             check_alt(

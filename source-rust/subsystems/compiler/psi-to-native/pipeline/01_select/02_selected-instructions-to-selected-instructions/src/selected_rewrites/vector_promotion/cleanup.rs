@@ -1328,33 +1328,54 @@ pub(super) fn dce_and_copy_prop_with_policy(
         .iter()
         .map(|r| (r.id, r.scalar_type))
         .collect();
-    let mut fixed_entry_vregs: HashSet<VirtualRegisterId> = function
+    let max_vreg = function
         .virtual_registers
         .iter()
-        .filter(|r| r.entry_fixed_view.is_some())
-        .map(|r| r.id)
-        .collect();
+        .map(|r| r.id.0 as usize)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let mut hard_fixed_vregs = vec![false; max_vreg];
     for inst in function.blocks.iter().flat_map(block_instructions) {
         for op in &inst.operands {
-            if op.fixed_view.is_some() || op.tied_to.is_some() {
-                fixed_entry_vregs.insert(op.virtual_register);
+            if (op.fixed_view.is_some() || op.tied_to.is_some())
+                && let Some(slot) = hard_fixed_vregs.get_mut(op.virtual_register.0 as usize)
+            {
+                *slot = true;
             }
+        }
+    }
+    let mut fixed_entry_vregs = hard_fixed_vregs.clone();
+    for r in &function.virtual_registers {
+        if r.entry_fixed_view.is_some() {
+            fixed_entry_vregs[r.id.0 as usize] = true;
         }
     }
     // Stage 07 assigns every edge-transfer argument and its target block
     // parameter to one `SameHomeComponent` and refuses if any two members
     // interfere (`UnsupportedEdgeTransfer`). Keep edge-transfer registers out
-    // of copy/CSE substitution so we never extend one member's live range
-    // across another member's definition.
+    // of copy/CSE substitution whenever substitution could extend a member's
+    // live range across another member's definition.
     for block in &function.blocks {
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, register| {
-                if matches!(role, EdgeRegister::Argument | EdgeRegister::Parameter) {
-                    fixed_entry_vregs.insert(register);
+                if matches!(role, EdgeRegister::Argument | EdgeRegister::Parameter)
+                    && let Some(slot) = fixed_entry_vregs.get_mut(register.0 as usize)
+                {
+                    *slot = true;
                 }
             });
         }
     }
+    let is_fixed_entry = |v: VirtualRegisterId| -> bool {
+        fixed_entry_vregs
+            .get(v.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    };
+    let is_hard_fixed = |v: VirtualRegisterId| -> bool {
+        hard_fixed_vregs.get(v.0 as usize).copied().unwrap_or(false)
+    };
 
     let view_places = licm::collect_borrowed_view_places(function);
     let obligation_read_insts: HashSet<SelectedInstructionId> = function
@@ -1541,10 +1562,203 @@ pub(super) fn dce_and_copy_prop_with_policy(
         protected_foreign_ops.sort_unstable();
         protected_foreign_ops.dedup();
 
+        // Compute exact live-out sets for `fixed_entry_vregs` (excluding hard operand-fixed
+        // vregs) so copy propagation can eliminate `Copy(param -> tmp)` when `param` is
+        // already live at or past every use of `tmp` in the same block (zero live-range
+        // extension, so no `SameHomeComponent` or clobber conflict can ever be introduced).
+        let max_block_id = function
+            .blocks
+            .iter()
+            .map(|b| b.id.0 as usize)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let mut block_id_to_idx = vec![usize::MAX; max_block_id];
+        for (i, b) in function.blocks.iter().enumerate() {
+            block_id_to_idx[b.id.0 as usize] = i;
+        }
+        let mut protected_ids: Vec<VirtualRegisterId> = Vec::new();
+        let mut vreg_to_prot_slot = vec![usize::MAX; max_vreg];
+        for (vid, (&fe, &hf)) in fixed_entry_vregs
+            .iter()
+            .zip(hard_fixed_vregs.iter())
+            .enumerate()
+        {
+            if fe && !hf {
+                vreg_to_prot_slot[vid] = protected_ids.len();
+                protected_ids.push(VirtualRegisterId(vid as u32));
+            }
+        }
+        let prot_words = protected_ids.len().div_ceil(64);
+        let num_blocks = function.blocks.len();
+        let mut block_params = vec![vec![0u64; prot_words]; num_blocks];
+        let mut block_edge_args: Vec<Vec<(usize, Vec<usize>)>> = vec![Vec::new(); num_blocks];
+        for (b_idx, block) in function.blocks.iter().enumerate() {
+            for succ in terminator_successors(&block.terminator) {
+                let t_idx = block_id_to_idx
+                    .get(succ.block.0 as usize)
+                    .copied()
+                    .unwrap_or(usize::MAX);
+                if t_idx == usize::MAX {
+                    continue;
+                }
+                let mut args = Vec::new();
+                successor_registers(succ, |role, register| {
+                    let slot = vreg_to_prot_slot
+                        .get(register.0 as usize)
+                        .copied()
+                        .unwrap_or(usize::MAX);
+                    if slot == usize::MAX {
+                        return;
+                    }
+                    match role {
+                        EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
+                            block_params[t_idx][slot / 64] |= 1u64 << (slot % 64);
+                        }
+                        EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case => {
+                            args.push(slot);
+                        }
+                    }
+                });
+                block_edge_args[b_idx].push((t_idx, args));
+            }
+        }
+        let mut protected_use_before_def = vec![vec![0u64; prot_words]; num_blocks];
+        let mut protected_def = vec![vec![0u64; prot_words]; num_blocks];
+        if prot_words > 0 {
+            for (b_idx, block) in function.blocks.iter().enumerate() {
+                for inst in &block.instructions {
+                    for op in &inst.operands {
+                        if matches!(
+                            op.access,
+                            RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                        ) {
+                            let slot = vreg_to_prot_slot
+                                .get(op.virtual_register.0 as usize)
+                                .copied()
+                                .unwrap_or(usize::MAX);
+                            if slot != usize::MAX
+                                && (protected_def[b_idx][slot / 64] & (1u64 << (slot % 64))) == 0
+                            {
+                                protected_use_before_def[b_idx][slot / 64] |= 1u64 << (slot % 64);
+                            }
+                        }
+                    }
+                    for op in &inst.operands {
+                        if matches!(
+                            op.access,
+                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                        ) {
+                            let slot = vreg_to_prot_slot
+                                .get(op.virtual_register.0 as usize)
+                                .copied()
+                                .unwrap_or(usize::MAX);
+                            if slot != usize::MAX {
+                                protected_def[b_idx][slot / 64] |= 1u64 << (slot % 64);
+                            }
+                        }
+                    }
+                }
+                let term = terminator_instruction(&block.terminator);
+                for op in &term.operands {
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                    ) {
+                        let slot = vreg_to_prot_slot
+                            .get(op.virtual_register.0 as usize)
+                            .copied()
+                            .unwrap_or(usize::MAX);
+                        if slot != usize::MAX
+                            && (protected_def[b_idx][slot / 64] & (1u64 << (slot % 64))) == 0
+                        {
+                            protected_use_before_def[b_idx][slot / 64] |= 1u64 << (slot % 64);
+                        }
+                    }
+                }
+            }
+        }
+        let mut protected_live_in = vec![vec![0u64; prot_words]; num_blocks];
+        let mut protected_live_out = vec![vec![0u64; prot_words]; num_blocks];
+        if prot_words > 0 {
+            loop {
+                let mut liveness_changed = false;
+                for b_idx in (0..num_blocks).rev() {
+                    for (t_idx, args) in &block_edge_args[b_idx] {
+                        for &slot in args {
+                            let bit = 1u64 << (slot % 64);
+                            if (protected_live_out[b_idx][slot / 64] & bit) == 0 {
+                                protected_live_out[b_idx][slot / 64] |= bit;
+                                liveness_changed = true;
+                            }
+                        }
+                        for w in 0..prot_words {
+                            let incoming = protected_live_in[*t_idx][w] & !block_params[*t_idx][w];
+                            let prev = protected_live_out[b_idx][w];
+                            if (prev | incoming) != prev {
+                                protected_live_out[b_idx][w] = prev | incoming;
+                                liveness_changed = true;
+                            }
+                        }
+                    }
+                    for w in 0..prot_words {
+                        let next_in = protected_use_before_def[b_idx][w]
+                            | (protected_live_out[b_idx][w] & !protected_def[b_idx][w]);
+                        let prev = protected_live_in[b_idx][w];
+                        if (prev | next_in) != prev {
+                            protected_live_in[b_idx][w] = prev | next_in;
+                            liveness_changed = true;
+                        }
+                    }
+                }
+                if !liveness_changed {
+                    break;
+                }
+            }
+        }
+
         // Propagate CopyI64, CSE identical Load64/PackedLoad128/PackedLoad256, and forward
         // same-block PackedStore256 -> PackedLoad256 on FrameAddress slots.
         let mut cse_removable_loads: HashSet<SelectedInstructionId> = HashSet::new();
+        let mut last_use_in_block = vec![None::<usize>; max_vreg];
+        let mut defined_in_block = vec![false; max_vreg];
         for (b_idx, block) in function.blocks.iter_mut().enumerate() {
+            last_use_in_block.fill(None);
+            defined_in_block.fill(false);
+            for (inst_idx, inst) in block.instructions.iter().enumerate() {
+                for op in &inst.operands {
+                    let vid = op.virtual_register.0 as usize;
+                    if vid < max_vreg {
+                        if matches!(
+                            op.access,
+                            RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                        ) {
+                            last_use_in_block[vid] = Some(inst_idx);
+                        }
+                        if matches!(
+                            op.access,
+                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                        ) {
+                            defined_in_block[vid] = true;
+                        }
+                    }
+                }
+            }
+            let term = terminator_instruction(&block.terminator);
+            for op in &term.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                ) && let Some(slot) = last_use_in_block.get_mut(op.virtual_register.0 as usize)
+                {
+                    *slot = Some(usize::MAX);
+                }
+            }
+            for (slot, &v) in protected_ids.iter().enumerate() {
+                if (protected_live_out[b_idx][slot / 64] & (1u64 << (slot % 64))) != 0 {
+                    last_use_in_block[v.0 as usize] = Some(usize::MAX);
+                }
+            }
             let mut copy_map: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
             let mut cached_loads: HashMap<(FrameStorageSlotId, u32, u8), VirtualRegisterId> =
                 HashMap::new();
@@ -1581,8 +1795,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     if root != dst
                         && !multi_def_vregs.contains(&root)
                         && !multi_def_vregs.contains(&dst)
-                        && !fixed_entry_vregs.contains(&root)
-                        && !fixed_entry_vregs.contains(&dst)
+                        && !is_fixed_entry(root)
+                        && !is_fixed_entry(dst)
                         && reg_class_map.get(&root) == reg_class_map.get(&dst)
                     {
                         ext_source.insert(dst, (root, ext_bytes));
@@ -1606,7 +1820,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     let root = copy_map.get(&src).copied().unwrap_or(src);
                     if !multi_def_vregs.contains(&root)
                         && !multi_def_vregs.contains(&dst)
-                        && !fixed_entry_vregs.contains(&root)
+                        && !is_fixed_entry(root)
                         && scalar_type_map.get(&root) == Some(&expected_ty)
                     {
                         float_to_bits_src.insert(dst, (root, is_f64));
@@ -1633,7 +1847,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         && src_is_f64 == is_f64
                         && xmm_src != dst
                         && !multi_def_vregs.contains(&dst)
-                        && !fixed_entry_vregs.contains(&dst)
+                        && !is_fixed_entry(dst)
                         && scalar_type_map.get(&dst) == Some(&expected_ty)
                         && reg_class_map.get(&xmm_src) == reg_class_map.get(&dst)
                         && vreg_blocks
@@ -1668,17 +1882,36 @@ pub(super) fn dce_and_copy_prop_with_policy(
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
+                    let root = copy_map.get(&src).copied().unwrap_or(src);
+                    let root_safe = !is_fixed_entry(root)
+                        || (!is_hard_fixed(root)
+                            && !defined_in_block
+                                .get(root.0 as usize)
+                                .copied()
+                                .unwrap_or(false)
+                            && last_use_in_block
+                                .get(dst.0 as usize)
+                                .copied()
+                                .flatten()
+                                .is_some_and(|du| {
+                                    last_use_in_block
+                                        .get(root.0 as usize)
+                                        .copied()
+                                        .flatten()
+                                        .is_some_and(|ru| du <= ru)
+                                }));
                     if src != dst
+                        && root != dst
                         && !multi_def_vregs.contains(&src)
+                        && !multi_def_vregs.contains(&root)
                         && !multi_def_vregs.contains(&dst)
-                        && !fixed_entry_vregs.contains(&src)
-                        && !fixed_entry_vregs.contains(&dst)
-                        && reg_class_map.get(&src) == reg_class_map.get(&dst)
+                        && root_safe
+                        && !is_fixed_entry(dst)
+                        && reg_class_map.get(&root) == reg_class_map.get(&dst)
                         && vreg_blocks
                             .get(&dst)
                             .is_some_and(|s| s.len() == 1 && s.contains(&b_idx))
                     {
-                        let root = copy_map.get(&src).copied().unwrap_or(src);
                         copy_map.insert(dst, root);
                     }
                 } else if matches!(inst.kind, SelectedInstructionKind::ByteViewAddress)
@@ -1701,12 +1934,12 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     if !multi_def_vregs.contains(&a)
                         && !multi_def_vregs.contains(&b)
                         && !multi_def_vregs.contains(&dst)
-                        && !fixed_entry_vregs.contains(&dst)
+                        && !is_fixed_entry(dst)
                     {
                         let key = (a, b);
                         if let Some(&prev) = cached_bva.get(&key) {
                             if prev != dst
-                                && !fixed_entry_vregs.contains(&prev)
+                                && !is_fixed_entry(prev)
                                 && reg_class_map.get(&prev) == reg_class_map.get(&dst)
                                 && vreg_blocks
                                     .get(&dst)
@@ -1733,12 +1966,12 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         && is_pure_provenance(&inst.provenance)
                     {
                         let dst = inst.operands[0].virtual_register;
-                        if !multi_def_vregs.contains(&dst) && !fixed_entry_vregs.contains(&dst) {
+                        if !multi_def_vregs.contains(&dst) && !is_fixed_entry(dst) {
                             let key = (slot, byte_offset, 8u8);
                             if let Some(&prev) = cached_loads.get(&key) {
                                 let root = copy_map.get(&prev).copied().unwrap_or(prev);
                                 if prev != dst
-                                    && !fixed_entry_vregs.contains(&root)
+                                    && !is_fixed_entry(root)
                                     && reg_class_map.get(&root) == reg_class_map.get(&dst)
                                     && vreg_blocks
                                         .get(&dst)
@@ -1773,13 +2006,12 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             frame_slot_ptr.get(&inst.operands[0].virtual_register)
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                         {
-                            if !multi_def_vregs.contains(&dst) && !fixed_entry_vregs.contains(&dst)
-                            {
+                            if !multi_def_vregs.contains(&dst) && !is_fixed_entry(dst) {
                                 let key = (slot, total_off, width);
                                 if let Some(&prev) = cached_loads.get(&key) {
                                     let root = copy_map.get(&prev).copied().unwrap_or(prev);
                                     if prev != dst
-                                        && !fixed_entry_vregs.contains(&root)
+                                        && !is_fixed_entry(root)
                                         && reg_class_map.get(&root) == reg_class_map.get(&dst)
                                         && vreg_blocks
                                             .get(&dst)
@@ -1793,7 +2025,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             }
                         } else if let Some(view_key) = view_desc_load_key(inst)
                             && !multi_def_vregs.contains(&dst)
-                            && !fixed_entry_vregs.contains(&dst)
+                            && !is_fixed_entry(dst)
                         {
                             if let Some(prev) = cached_view_loads
                                 .iter()
@@ -1801,7 +2033,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             {
                                 let root = copy_map.get(&prev).copied().unwrap_or(prev);
                                 if prev != dst
-                                    && !fixed_entry_vregs.contains(&root)
+                                    && !is_fixed_entry(root)
                                     && reg_class_map.get(&root) == reg_class_map.get(&dst)
                                     && vreg_blocks
                                         .get(&dst)
@@ -1812,9 +2044,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             } else {
                                 cached_view_loads.push((view_key, dst));
                             }
-                        } else if !multi_def_vregs.contains(&dst)
-                            && !fixed_entry_vregs.contains(&dst)
-                        {
+                        } else if !multi_def_vregs.contains(&dst) && !is_fixed_entry(dst) {
                             let raw_ptr = inst.operands[0].virtual_register;
                             let ptr = copy_map.get(&raw_ptr).copied().unwrap_or(raw_ptr);
                             if !multi_def_vregs.contains(&ptr) {
@@ -1822,7 +2052,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                                 if let Some(&prev) = cached_ptr_loads.get(&key) {
                                     let root = copy_map.get(&prev).copied().unwrap_or(prev);
                                     if prev != dst
-                                        && !fixed_entry_vregs.contains(&root)
+                                        && !is_fixed_entry(root)
                                         && reg_class_map.get(&root) == reg_class_map.get(&dst)
                                         && vreg_blocks
                                             .get(&dst)
@@ -1871,9 +2101,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             {
                                 let src = inst.operands[1].virtual_register;
                                 let root = copy_map.get(&src).copied().unwrap_or(src);
-                                if !multi_def_vregs.contains(&root)
-                                    && !fixed_entry_vregs.contains(&root)
-                                {
+                                if !multi_def_vregs.contains(&root) && !is_fixed_entry(root) {
                                     cached_loads.insert((slot, total_off, width), root);
                                 }
                             }
@@ -1910,7 +2138,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     {
                         let src = inst.operands[0].virtual_register;
                         let root = copy_map.get(&src).copied().unwrap_or(src);
-                        if !multi_def_vregs.contains(&root) && !fixed_entry_vregs.contains(&root) {
+                        if !multi_def_vregs.contains(&root) && !is_fixed_entry(root) {
                             cached_loads.insert((slot, byte_offset, 8), root);
                         }
                     }
@@ -2017,10 +2245,16 @@ pub(super) fn dce_and_copy_prop_with_policy(
             if !copy_map.is_empty() || !ext_source.is_empty() {
                 for inst in &mut block.instructions {
                     if !copy_map.is_empty() {
-                        for op in &mut inst.operands {
+                        let tied_sources: Vec<usize> = inst
+                            .operands
+                            .iter()
+                            .filter_map(|o| o.tied_to.map(usize::from))
+                            .collect();
+                        for (op_pos, op) in inst.operands.iter_mut().enumerate() {
                             if matches!(op.access, RegisterOperandAccess::Use)
                                 && op.fixed_view.is_none()
                                 && op.tied_to.is_none()
+                                && !tied_sources.contains(&op_pos)
                                 && let Some(&rep) = copy_map.get(&op.virtual_register)
                             {
                                 op.virtual_register = rep;
