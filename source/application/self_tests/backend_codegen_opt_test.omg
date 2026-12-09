@@ -631,7 +631,7 @@ machine test_g12_wave4_simd_regalloc_and_movemask(
     // 1. Register-allocated OP_SIMD_LOAD + BINOP + UNOP + STORE + LANE extract on AArch64 & x86-64:
     //    p0: i16x8 local; v1 = simd_load(p0); v2 = add.8h(v1, v1); v3 = abs.8h(v2);
     //    simd_store(p0, v3); v4 = lane_extract(v3, 3) -> u16; return v4.
-    |pops|::reset_program(prog);
+    |arena|::reset_program(prog);
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_U16;
     _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0, type_id: ty_i16x8, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 16, check_slot: 1, field_count: 1 }, 0);
@@ -722,7 +722,7 @@ machine test_g13_wave5_csel_ifconv_and_regprefs(
     out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     // 1. Positive: pure return diamond `if a < b { a } else { b }` -> OP_SELECT -> AArch64 csel / x64 cmov
-    |pops|::reset_program(prog);
+    |arena|::reset_program(prog);
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_U64;
     _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 8, check_slot: 1, field_count: 1 }, 0);

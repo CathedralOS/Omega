@@ -42,7 +42,7 @@ machine build(builder: @mutable BuildPlan) {
         location: "../foundation/bignum"
     }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let system_reach: [BoundaryServiceReference; 11] = [
+    let system_reach: [BoundaryServiceReference; 12] = [
         Build::service::<|process_authority|::StandardInput>(builder),
         Build::service::<|process_authority|::StandardOutput>(builder),
         Build::service::<|process_authority|::StandardError>(builder),
@@ -53,6 +53,7 @@ machine build(builder: @mutable BuildPlan) {
         Build::service::<|fsauth|::FilesystemMetadataQuery>(builder),
         Build::service::<|fsauth|::FilesystemMetadataMutation>(builder),
         Build::service::<|fsauth|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|fsauth|::DirectoryEnumeration>(builder),
         Build::service::<|time_host|::TimeHost>(builder)
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);

@@ -1084,8 +1084,10 @@ public machine load_project_from_disk(
 blocks?
 reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+      + |fsauth|::FilesystemNamespaceMutation
+      + |fsauth|::DirectoryEnumeration terminates? {
     blocks? load_project_from_disk_mode(root_path, false, pool, ts, prog, sidx)
 }
 
@@ -1100,8 +1102,10 @@ public machine load_project_from_disk_mode(
 blocks?
 reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+      + |fsauth|::FilesystemNamespaceMutation
+      + |fsauth|::DirectoryEnumeration terminates? {
     blocks? load_project_from_disk_for_target(root_path, |cli|::TGT_NONE, force_stream, pool, ts, prog, sidx)
 }
 
@@ -1117,8 +1121,10 @@ public machine load_project_from_disk_for_target(
 blocks?
 reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation terminates? {
+      + |fsauth|::FilesystemNamespaceMutation
+      + |fsauth|::DirectoryEnumeration terminates? {
     |pl_pool|::project_pool_init(pool);
     pool.requested_target = target;
     pool.streaming_mode = force_stream;
@@ -1144,8 +1150,10 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration terminates? {
         let dir_s: u64 = |pl_deps|::pool_append(pool, @root_path[0..dlen]);
         let rname_s: u64 = |pl_deps|::pool_append(pool, "root");
         let pid0: u16 = match dir_s < |pl_pool|::POOL_CAP && rname_s < |pl_pool|::POOL_CAP {
@@ -1172,8 +1180,10 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration terminates? {
         // Inspect only the named file. The ordinary declaration scanner can
         // read it in batches before any Build or Product imports are followed.
         let path_s: u64 = |pl_deps|::pool_append(pool, root_path);
@@ -1192,8 +1202,10 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration terminates? {
         let init_out: |pl_pool|::ScanOutput = |pl_pool|::ScanOutput::BuildEntry { status: |pl_pool|::LOAD_ERR_NO_BUILD_ENTRY };
         mutable scan: |pl_pool|::SourceScan;
         scan.package = |arena|::PKG_ROOT;
@@ -1218,7 +1230,7 @@ reaches |fsauth|::FilesystemContentRead
         transition {
             !ok -> false,
             entry == |pl_pool|::LOAD_ERR_NONE -> blocks? load_build_chain(path_s, root_path.length, dir_s, dir_l, pool, ts, prog, sidx, 0),
-            entry == |pl_pool|::LOAD_ERR_NO_BUILD_ENTRY -> blocks? load_standalone(root_path, dlen, pool, ts, prog, sidx),
+            entry == |pl_pool|::LOAD_ERR_NO_BUILD_ENTRY -> blocks? load_standalone(root_path, dlen, dir_s, dir_l, pool, ts, prog, sidx),
             _ -> |pl_pool|::pool_fail(pool, entry)
         }
     }
@@ -1226,6 +1238,8 @@ reaches |fsauth|::FilesystemContentRead
     machine load_standalone(
         root_path: @[u8],
         dlen: u64,
+        dir_s: u64,
+        dir_l: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
@@ -1240,7 +1254,13 @@ reaches |fsauth|::FilesystemContentRead
         pool.is_build = false;
         let rel: @[u8] = @root_path[dlen..root_path.length];
         let rel_s: u64 = |pl_deps|::pool_append(pool, rel);
-        match pool.has_lib_root && pool.lib_prefix_start <= |pl_pool|::POOL_CAP && pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start {
+        let is_main: bool = |sa_cor|::span_eq(rel, 0, rel.length, "main.omg");
+        match is_main && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
+            true -> blocks? load_sibling_build_deps_chain(dir_s, dir_l, "build.omg", 0, pool, ts, prog),
+            _ -> {}
+        };
+        let has_sys: bool = |arena|::resolve_pkg_dep("system", prog, |arena|::PKG_ROOT, 0, 6) != |arena|::PKG_INVALID;
+        match !has_sys && pool.has_lib_root && pool.lib_prefix_start <= |pl_pool|::POOL_CAP && pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start {
             true -> prereg_system_standalone(pool, prog),
             _ -> {}
         };
@@ -1257,6 +1277,97 @@ reaches |fsauth|::FilesystemContentRead
                 true
             },
             _ -> false
+        }
+    }
+
+    machine load_sibling_build_deps_chain(
+        dir_s: u64,
+        dir_l: u64,
+        bfile: @[u8],
+        depth: u64,
+        pool: @mutable |pl_pool|::ProjectPool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    )
+    requires dir_s <= |pl_pool|::POOL_CAP, dir_l <= |pl_pool|::POOL_CAP - dir_s
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        transition depth < 4 {
+            true -> blocks? do_sib(dir_s, dir_l, bfile, depth, pool, ts, prog),
+            _ -> {}
+        }
+        machine do_sib(
+            dir_s: u64, dir_l: u64, bfile: @[u8], depth: u64,
+            pool: @mutable |pl_pool|::ProjectPool, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena
+        )
+        requires dir_s <= |pl_pool|::POOL_CAP, dir_l <= |pl_pool|::POOL_CAP - dir_s, depth < 4
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            mutable bpath: [u8; 512];
+            let blen: u64 = |pl_stm|::join_paths(@pool.buf[dir_s .. dir_s + dir_l], bfile, @mutable bpath[..]);
+            mutable bsrc_s: u64 = 0;
+            mutable bsrc_l: u64 = 0;
+            mutable total: u64 = 0;
+            let saved_len: u64 = pool.len;
+            let saved_total: u64 = pool.total_source_bytes;
+            let saved_streaming: bool = pool.streaming_mode;
+            pool.len = |pl_pool|::META_CAP + 8 * 8192;
+            pool.streaming_mode = false;
+            let ok_r: bool = blen > 0 && blen <= |pl_pool|::PATH_BUF_CAP
+                && blocks? |pl_pool|::pool_read_file_streaming(pool, @bpath[0..blen], @mutable bsrc_s, @mutable bsrc_l, @mutable total);
+            pool.len = saved_len;
+            pool.total_source_bytes = saved_total;
+            pool.streaming_mode = saved_streaming;
+            let s0: u64 = bsrc_s;
+            let l0: u64 = bsrc_l;
+            transition ok_r && l0 == total && s0 <= |pl_pool|::POOL_CAP && l0 <= |pl_pool|::POOL_CAP - s0 {
+                true -> blocks? parse_sib(s0, l0, dir_s, dir_l, depth, pool, ts, prog),
+                _ -> {}
+            }
+        }
+        machine parse_sib(
+            s0: u64, l0: u64, dir_s: u64, dir_l: u64, depth: u64,
+            pool: @mutable |pl_pool|::ProjectPool, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena
+        )
+        requires s0 <= |pl_pool|::POOL_CAP, l0 <= |pl_pool|::POOL_CAP - s0, dir_s <= |pl_pool|::POOL_CAP, dir_l <= |pl_pool|::POOL_CAP - dir_s, depth < 4
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            |lex|::reset_tokens(ts);
+            let lex_ok: bool = |lex|::lex_slice(@pool.buf[s0 .. s0 + l0], ts);
+            mutable uses: |pl_pool|::BuildUseMap;
+            mutable info: |pl_pool|::BuildParseInfo;
+            mutable deps: |sa_cor|::BuildDepList;
+            let dep_ok: bool = match lex_ok {
+                true -> {
+                    |pl_pool|::shift_toks(ts, s0);
+                    |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable uses, @mutable info);
+                    |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable deps)
+                },
+                _ -> false
+            };
+            |lex|::reset_tokens(ts);
+            let reg1: bool = dep_ok && blocks? |pl_stm|::register_build_deps(pool, |arena|::PKG_ROOT, dir_s, dir_l, @deps, 0, ts, prog);
+            let _reg2: bool = reg1 && blocks? |pl_stm|::register_transitive_pkg_deps(pool, 1, ts, prog);
+            mutable next_f: [u8; 256];
+            let is0: u64 = info.interp_s;
+            let il0: u64 = info.interp_l;
+            let nlen: u64 = match lex_ok && info.has_interp_entry && il0 > 0 && il0 <= 256 && is0 <= |pl_pool|::POOL_CAP && il0 <= |pl_pool|::POOL_CAP - is0 {
+                true -> |pl_pool|::pathbuf_append(@mutable next_f[..], 0, @pool.buf[is0 .. is0 + il0]),
+                _ -> 0
+            };
+            transition nlen > 0 && nlen <= 256 {
+                true -> blocks? load_sibling_build_deps_chain(dir_s, dir_l, @next_f[0..nlen], depth + 1, pool, ts, prog),
+                _ -> {}
+            }
         }
     }
 
@@ -1298,8 +1409,10 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration terminates? {
         pool.is_build = true;
         match chain_depth == 0 {
             true -> { pool.build_chain_count = 0; },
@@ -1327,8 +1440,10 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration terminates? {
         mutable bpath_copy: [u8; 512];
         let clen: u64 = |pl_pool|::pathbuf_append(@mutable bpath_copy[..], 0, @pool.buf[bp_s .. bp_s + bp_l]);
         let visit_ok: bool = clen > 0 && clen <= |pl_pool|::PATH_BUF_CAP && |pl_stm|::build_chain_record_visit(pool, @bpath_copy[0..clen], chain_depth);
@@ -1372,8 +1487,10 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration terminates? {
         let lex_ok: bool = |lex|::lex_slice(@pool.buf[bsrc_s .. bsrc_s + bsrc_l], ts);
         let status: u8 = match lex_ok {
             true -> |pl_pool|::build_entry_status(@pool.buf[bsrc_s .. bsrc_s + bsrc_l], ts, prog),
@@ -1405,8 +1522,10 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration terminates? {
         |pl_pool|::shift_toks(ts, bsrc_s);
         mutable uses: |pl_pool|::BuildUseMap;
         mutable info: |pl_pool|::BuildParseInfo;
@@ -1425,7 +1544,10 @@ reaches |fsauth|::FilesystemContentRead
             _ -> false
         };
         transition {
-            !dep_ok -> |pl_pool|::pool_fail(pool, dep_err),
+            !dep_ok -> {
+                pool.err_is_sum_case_call = deps.is_sum_case_call;
+                |pl_pool|::pool_fail(pool, dep_err)
+            },
             !reg_ok -> false,
             _ -> blocks? follow_plan(dir_s, dir_l, @uses, @info, pool, ts, prog, sidx, chain_depth)
         }
@@ -1504,8 +1626,10 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration terminates? {
         pool.bound_targets = info.bound_targets;
         record_select_providers(pool, info);
         let req_t: u64 = pool.requested_target as u64;
@@ -1527,10 +1651,268 @@ reaches |fsauth|::FilesystemContentRead
             info.has_interp_entry -> blocks? follow_interp(dir_s, dir_l, info.interp_s, info.interp_l, pool, ts, prog, sidx, chain_depth),
             info.has_bind && sel_alias_l > 0 -> blocks? load_bound_entry(uses, info, pool, ts, prog, sidx),
             uses.count > 0 -> blocks? load_all_build_uses(uses, 0, pool, ts, prog, sidx),
-            info.is_package || info.is_non_app_product -> { pool.ok = true; true },
+            info.is_package || info.is_non_app_product -> blocks? load_package_dir_files(dir_s, dir_l, pool, ts, prog, sidx),
             info.is_application && !info.has_bind -> blocks? load_default_app_main(info, pool, ts, prog, sidx, 0, 0),
             info.is_application && info.has_bind && sel_fn_l > 0 -> blocks? load_default_app_main(info, pool, ts, prog, sidx, sel_fn_s, sel_fn_l),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE)
+        }
+    }
+
+    machine load_package_dir_files(
+        dir_s: u64,
+        dir_l: u64,
+        pool: @mutable |pl_pool|::ProjectPool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
+    ) -> bool
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration terminates? {
+        mutable abs_buf: [u8; 512];
+        let abs_len: u64 = match dir_l > 0 && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
+            true -> |pl_pool|::pathbuf_append(@mutable abs_buf[..], 0, @pool.buf[dir_s .. dir_s + dir_l]),
+            _ -> |pl_pool|::pathbuf_append(@mutable abs_buf[..], 0, ".")
+        };
+        mutable q: |pl_pool|::PkgDirQueue;
+        q.starts[0] = 0;
+        q.lens[0] = 0;
+        q.cnt = 1;
+        q.used = 0;
+        match abs_len > 0 && abs_len <= |pl_pool|::PATH_BUF_CAP {
+            true -> blocks? bfs_dirs(@abs_buf[0..abs_len], 0, @mutable q, pool),
+            _ -> {}
+        };
+        transition pool.file_count > 0 {
+            true -> {
+                let ok: bool = blocks? load_and_index_queued_files(pool, ts, prog, sidx);
+                match ok {
+                    true -> { pool.entry_fid = pool.file_prog_fid[0]; pool.entry_pool_fidx = 0; pool.ok = true; true },
+                    _ -> false
+                }
+            },
+            _ -> { pool.ok = true; true }
+        }
+
+        machine name_ends_omg(buf: @[u8], len: u64) -> bool
+        requires len <= buf.length terminates? {
+            len > 4
+                && buf[len - 4] == 46
+                && buf[len - 3] == 111
+                && buf[len - 2] == 109
+                && buf[len - 1] == 103
+        }
+
+        machine is_skip_dir_name(buf: @[u8], len: u64) -> bool
+        requires len <= buf.length terminates? {
+            |sa_cor|::span_eq(buf, 0, len, ".")
+                || |sa_cor|::span_eq(buf, 0, len, "..")
+                || |sa_cor|::span_eq(buf, 0, len, ".git")
+                || |sa_cor|::span_eq(buf, 0, len, "target")
+                || |sa_cor|::span_eq(buf, 0, len, "build")
+        }
+
+        machine bfs_dirs(
+            root_abs: @[u8],
+            head: u64,
+            q: @mutable |pl_pool|::PkgDirQueue,
+            pool: @mutable |pl_pool|::ProjectPool
+        )
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation
+              + |fsauth|::DirectoryEnumeration terminates? {
+            transition head < q.cnt && head < 32 {
+                true -> blocks? bfs_step(root_abs, head, q, pool),
+                _ -> {}
+            }
+        }
+
+        machine bfs_step(
+            root_abs: @[u8],
+            head: u64,
+            q: @mutable |pl_pool|::PkgDirQueue,
+            pool: @mutable |pl_pool|::ProjectPool
+        )
+        requires head < 32
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation
+              + |fsauth|::DirectoryEnumeration terminates? {
+            let rs: u64 = q.starts[head];
+            let rl: u64 = q.lens[head];
+            mutable rel_copy: [u8; 512];
+            let rc_len: u64 = match rl > 0 && rs <= 4096 && rl <= 4096 - rs {
+                true -> |pl_pool|::pathbuf_append(@mutable rel_copy[..], 0, @q.buf[rs .. rs + rl]),
+                _ -> 0
+            };
+            mutable cur_abs: [u8; 512];
+            let ca_len: u64 = match rc_len > 0 && rc_len <= |pl_pool|::PATH_BUF_CAP {
+                true -> |pl_stm|::join_paths(root_abs, @rel_copy[0..rc_len], @mutable cur_abs[..]),
+                _ -> |pl_pool|::pathbuf_append(@mutable cur_abs[..], 0, root_abs)
+            };
+            match ca_len > 0 && ca_len <= |pl_pool|::PATH_BUF_CAP && rc_len <= |pl_pool|::PATH_BUF_CAP {
+                true -> blocks? scan_one_dir(@cur_abs[0..ca_len], @rel_copy[0..rc_len], head == 0, q, pool),
+                _ -> {}
+            };
+            transition { _ -> blocks? bfs_dirs(root_abs, head + 1, q, pool) }
+        }
+
+        machine scan_one_dir(
+            abs_dir: @[u8],
+            rel_pfx: @[u8],
+            is_root: bool,
+            q: @mutable |pl_pool|::PkgDirQueue,
+            pool: @mutable |pl_pool|::ProjectPool
+        )
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation
+              + |fsauth|::DirectoryEnumeration terminates? {
+            transition |bytes|::no_nul(abs_dir) {
+                true -> blocks? open_one(abs_dir, rel_pfx, is_root, q, pool),
+                _ -> {}
+            }
+        }
+
+        machine open_one(
+            abs_dir: @[u8],
+            rel_pfx: @[u8],
+            is_root: bool,
+            q: @mutable |pl_pool|::PkgDirQueue,
+            pool: @mutable |pl_pool|::ProjectPool
+        )
+        requires |bytes|::no_nul(abs_dir)
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation
+              + |fsauth|::DirectoryEnumeration terminates? {
+            let od: |fs|::OpenDirResult = blocks? |fs|::Filesystem::open_dir(abs_dir as + |fshost|::Path);
+            match od {
+                |fs|::OpenDirResult::Ok { directory } -> {
+                    mutable d: |fs|::ReadDir = directory;
+                    blocks? drain(@mutable d, rel_pfx, is_root, 0, q, pool);
+                    let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close_dir(d);
+                },
+                _ -> {}
+            };
+        }
+
+        machine drain(
+            d: @mutable |fs|::ReadDir,
+            rel_pfx: @[u8],
+            is_root: bool,
+            steps: u64,
+            q: @mutable |pl_pool|::PkgDirQueue,
+            pool: @mutable |pl_pool|::ProjectPool
+        )
+        blocks?
+        reaches |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::DirectoryEnumeration terminates? {
+            transition steps < 128 {
+                true -> blocks? next_entry(d, rel_pfx, is_root, steps, q, pool),
+                _ -> {}
+            }
+        }
+
+        machine next_entry(
+            d: @mutable |fs|::ReadDir,
+            rel_pfx: @[u8],
+            is_root: bool,
+            steps: u64,
+            q: @mutable |pl_pool|::PkgDirQueue,
+            pool: @mutable |pl_pool|::ProjectPool
+        )
+        requires steps < 128
+        blocks?
+        reaches |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::DirectoryEnumeration terminates? {
+            let nr: |fs|::DirEntryResult = blocks? |fs|::Filesystem::read_dir_next(d);
+            transition nr {
+                |fs|::DirEntryResult::Ok { entry } -> {
+                    let nl: u64 = entry.name_len;
+                    match nl > 0 && nl <= 765 {
+                        true -> handle_entry(@entry.name[0..nl], entry.is_dir, entry.is_file, rel_pfx, is_root, q, pool),
+                        _ -> {}
+                    };
+                    blocks? drain(d, rel_pfx, is_root, steps + 1, q, pool)
+                },
+                _ -> {}
+            }
+        }
+
+        machine handle_entry(
+            ename: @[u8],
+            is_dir: bool,
+            is_file: bool,
+            rel_pfx: @[u8],
+            is_root: bool,
+            q: @mutable |pl_pool|::PkgDirQueue,
+            pool: @mutable |pl_pool|::ProjectPool
+        ) terminates? {
+            let is_root_build: bool = is_root && |sa_cor|::span_eq(ename, 0, ename.length, "build.omg");
+            let is_omg: bool = is_file && !is_root_build && name_ends_omg(ename, ename.length);
+            let want_dir: bool = is_dir && !is_skip_dir_name(ename, ename.length);
+            mutable rbuf: [u8; 512];
+            let rlen: u64 = match is_omg || want_dir {
+                true -> match rel_pfx.length > 0 {
+                    true -> |pl_stm|::join_paths(rel_pfx, ename, @mutable rbuf[..]),
+                    _ -> |pl_pool|::pathbuf_append(@mutable rbuf[..], 0, ename)
+                },
+                _ -> 0
+            };
+            match is_omg && rlen > 0 && rlen <= |pl_pool|::PATH_BUF_CAP {
+                true -> { let _f: u64 = |pl_stm|::enqueue_file_slice(pool, |arena|::PKG_ROOT, @rbuf[0..rlen]); },
+                _ -> {}
+            };
+            match want_dir && rlen > 0 && rlen <= |pl_pool|::PATH_BUF_CAP && q.cnt < 32 {
+                true -> push_q_dir(@rbuf[0..rlen], q),
+                _ -> {}
+            };
+        }
+
+        machine push_q_dir(rel_dir: @[u8], q: @mutable |pl_pool|::PkgDirQueue)
+        requires q.cnt < 32 terminates? {
+            let idx: u64 = q.cnt;
+            let base: u64 = q.used;
+            match base <= 4096 && rel_dir.length <= 4096 - base {
+                true -> {
+                    copy_bytes(rel_dir, q, base, 0);
+                    q.starts[idx] = base;
+                    q.lens[idx] = rel_dir.length;
+                    q.used = base + rel_dir.length;
+                    q.cnt = idx + 1;
+                },
+                _ -> {}
+            };
+            machine copy_bytes(src_b: @[u8], q: @mutable |pl_pool|::PkgDirQueue, off: u64, i: u64)
+            requires off <= 4096, src_b.length <= 4096 - off terminates? {
+                transition i < src_b.length {
+                    true -> wr(src_b, q, off, i),
+                    _ -> {}
+                }
+                machine wr(src_b: @[u8], q: @mutable |pl_pool|::PkgDirQueue, off: u64, i: u64)
+                requires off <= 4096, src_b.length <= 4096 - off, i < src_b.length terminates? {
+                    q.buf[off + i] = src_b[i];
+                    transition { _ -> copy_bytes(src_b, q, off, i + 1) }
+                }
+            }
         }
     }
 
@@ -1627,8 +2009,10 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration terminates? {
         transition dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s && is_s <= |pl_pool|::POOL_CAP && is_l <= |pl_pool|::POOL_CAP - is_s {
             true -> blocks? do_interp(dir_s, dir_l, is_s, is_l, pool, ts, prog, sidx, chain_depth),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH)
@@ -1650,8 +2034,10 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration terminates? {
         mutable next_path: [u8; 512];
         let nlen: u64 = |pl_stm|::join_paths(@pool.buf[dir_s .. dir_s + dir_l], @pool.buf[is_s .. is_s + is_l], @mutable next_path[..]);
         let ns: u64 = match nlen > 0 && nlen <= |pl_pool|::PATH_BUF_CAP { true -> |pl_deps|::pool_append(pool, @next_path[0..nlen]), _ -> |pl_pool|::POOL_CAP };

@@ -18,6 +18,7 @@ public const TGT_WASM32_FREESTANDING: u8  = 8;
 public const TGT_WASM32_WASI_P2: u8       = 9;
 public const TGT_WASM64_WASI: u8          = 10;
 public const TGT_WASM64_FREESTANDING: u8  = 11;
+public const TGT_UEFI_X86_64: u8          = 12;
 
 machine span_eq(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
     transition len == lit.length && start <= src.length && len <= src.length - start {
@@ -52,6 +53,7 @@ public machine parse_target_name(src: @[u8], start: u64, len: u64) -> u8 termina
     let t9: [u8; 14] = "wasm32_wasi_p2";
     let t10: [u8; 11] = "wasm64_wasi";
     let t11: [u8; 19] = "wasm64_freestanding";
+    let t12: [u8; 11] = "uefi_x86_64";
     transition {
         span_eq(src, start, len, @t1[..]) -> TGT_LINUX_X86_64,
         span_eq(src, start, len, @t2[..]) -> TGT_LINUX_ARM64,
@@ -64,6 +66,19 @@ public machine parse_target_name(src: @[u8], start: u64, len: u64) -> u8 termina
         span_eq(src, start, len, @t9[..]) -> TGT_WASM32_WASI_P2,
         span_eq(src, start, len, @t10[..]) -> TGT_WASM64_WASI,
         span_eq(src, start, len, @t11[..]) -> TGT_WASM64_FREESTANDING,
+        span_eq(src, start, len, @t12[..]) -> TGT_UEFI_X86_64,
+        _ -> TGT_NONE
+    }
+}
+
+public machine parse_build_target_or_mode(src: @[u8], start: u64, len: u64) -> u8 terminates? {
+    let t: u8 = parse_target_name(src, start, len);
+    transition {
+        t != TGT_NONE -> t,
+        span_eq(src, start, len, "interpreter") -> 250u8,
+        span_eq(src, start, len, "alpha_bootstrap") -> 251u8,
+        span_eq(src, start, len, "local_unchecked") -> 252u8,
+        span_eq(src, start, len, "cross_platform_cli") -> 253u8,
         _ -> TGT_NONE
     }
 }
@@ -93,6 +108,7 @@ public machine target_bit16(tgt: u8) -> u16 terminates? {
         9 -> 512,
         10 -> 1024,
         11 -> 2048,
+        12 -> 4096,
         _ -> 0
     }
 }

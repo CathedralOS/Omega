@@ -24,6 +24,7 @@ use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
+use cli/build_checks.omg as bchk;
 use cli/executable_output.omg as executable_output;
 use cli/stream_code.omg as stream_code;
 use cli/command_spec.omg as cli_spec;
@@ -176,7 +177,7 @@ reaches |process_authority|::StandardOutput
 
 // --- Line Dispatch ---
 
-public machine report_load_fail(path: @[u8], stage: u8, ts: @|lex|::TokenStream, prog: @|pops|::ProgramArena)
+public machine report_load_fail(path: @[u8], stage: u8, is_sum_case_call: bool, ts: @|lex|::TokenStream, prog: @|pops|::ProgramArena)
 reaches |process_authority|::StandardError terminates? {
     mutable ir_z: |fir|::FlatIR;
     mutable cs_z: |cst|::CheckState;
@@ -190,6 +191,11 @@ reaches |process_authority|::StandardError terminates? {
         stage == |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION -> |lr_hlp|::report_err_simple("check", path, "math kernel proof certificate verification failed"),
         stage == |loader|::LOAD_ERR_INDEX -> |lr_hlp|::report_err_compiler_fail("load", path, "index", ts, prog, @ir_z, @cs_z),
         stage == |loader|::LOAD_ERR_IO_READ -> |lr_hlp|::report_err_simple("io", path, "cannot read source file"),
+        stage == |loader|::LOAD_ERR_BUILD_PARSE && is_sum_case_call -> {
+            |stderr_svc|::ErrorConsole::write("error: check ");
+            |stderr_svc|::ErrorConsole::write(path);
+            |stderr_svc|::ErrorConsole::write_line(" (err=55, stage=check, pos=0): this call names a case of a sum, and a case is not a machine");
+        },
         stage == |loader|::LOAD_ERR_BUILD_PARSE -> |lr_hlp|::report_err_simple("build", path, "cannot parse selected Build source"),
         stage == |loader|::LOAD_ERR_AMBIGUOUS_BUILD -> |lr_hlp|::report_err_simple("build", path, "multiple free build machines"),
         stage == |loader|::LOAD_ERR_BUILD_RECEIVER -> |lr_hlp|::report_err_simple("build", path, "Build activation requires its one original BuildPlan parameter and a machine body"),
@@ -326,12 +332,12 @@ public machine root_uses_system_import(
 
 public machine load_build_policies_leaf(
     path: @[u8],
+    pool: @|pl_pool|::ProjectPool,
     prog_src: @[u8],
-    prog: @|pops|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     sidx: @|pops|::StreamDeclIndex,
     is_build_mode: bool,
     allow_sibling_build: bool,
-    loaded_sys_dep: bool,
     active_target: u8,
     ts: @mutable |lex|::TokenStream,
     pol: @mutable |lr_hlp|::BuildPolicyState
@@ -347,14 +353,141 @@ reaches |fsauth|::FilesystemContentRead
     |cli|::reset_excl_target_list(@mutable pol.excl_targets);
     pol.unqual_unsafe_mask = 0;
     pol.unsafe_parent_rejected = false;
-    pol.loaded_sys_dep = loaded_sys_dep;
+    pol.bad_opt_name_len = 0;
     pol.err_code = 0;
     pol.err_msg_kind = 0;
     pol.err_pos = 0;
     pol.ok = true;
-    transition !is_build_mode && !allow_sibling_build {
+    let root_ok: bool = match !is_build_mode && !allow_sibling_build {
         true -> reject_missing_sys_if_used(pol),
         _ -> blocks? init_and_walk(path, prog_src, prog, sidx, is_build_mode, active_target, ts, pol)
+    };
+    match root_ok && pool.pkg_count > 1 {
+        true -> blocks? load_dep_pkg_policies(pool, prog_src, prog, sidx, active_target, ts, pol, 1),
+        _ -> {}
+    };
+    root_ok
+
+    machine load_dep_pkg_policies(
+        pool: @|pl_pool|::ProjectPool, prog_src: @[u8], prog: @mutable |pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex, active_target: u8,
+        ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState, pidx: u64
+    )
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        transition pidx < pool.pkg_count && pidx < 16 {
+            true -> blocks? step_dp(pool, prog_src, prog, sidx, active_target, ts, pol, pidx),
+            _ -> {}
+        }
+        machine step_dp(
+            pool: @|pl_pool|::ProjectPool, prog_src: @[u8], prog: @mutable |pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex, active_target: u8,
+            ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState, pidx: u64
+        )
+        requires pidx < 16
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let ds: u64 = pool.pkg_dir_start[pidx];
+            let dl: u64 = pool.pkg_dir_len[pidx];
+            match pool.pkg_is_bundled[pidx] == 0 && dl > 0 && ds <= |loader|::POOL_CAP && dl <= |loader|::POOL_CAP - ds {
+                true -> blocks? read_dep_build(@pool.buf[ds .. ds + dl], pidx as u16, prog_src, prog, sidx, active_target, ts, pol),
+                _ -> {}
+            };
+            transition { _ -> blocks? load_dep_pkg_policies(pool, prog_src, prog, sidx, active_target, ts, pol, pidx + 1) }
+        }
+        machine read_dep_build(
+            pkg_dir: @[u8], owner_pkg: u16, prog_src: @[u8], prog: @mutable |pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex, active_target: u8,
+            ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState
+        )
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            mutable pbuf: [u8; 512];
+            let plen: u64 = |lr_hlp|::join_dir_file(pkg_dir, "build.omg", @mutable pbuf[..]);
+            transition plen > 0 && plen <= 512 {
+                true -> blocks? check_dep_nul(@pbuf[0..plen], owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
+                _ -> {}
+            }
+        }
+        machine check_dep_nul(
+            bpath: @[u8], owner_pkg: u16, prog_src: @[u8], prog: @mutable |pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex, active_target: u8,
+            ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState
+        )
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            transition |bytes|::no_nul(bpath) {
+                true -> blocks? do_rd_dep(bpath, owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
+                _ -> {}
+            }
+        }
+        machine do_rd_dep(
+            bpath: @[u8], owner_pkg: u16, prog_src: @[u8], prog: @mutable |pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex, active_target: u8,
+            ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState
+        )
+        requires |bytes|::no_nul(bpath)
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            mutable b_buf: [u8; 65536];
+            let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(bpath as + |fshost|::Path, @mutable b_buf[..], |lr_hlp|::CLI_SRC_CAP);
+            match io_res {
+                |fs|::IoResult::Ok { count } -> match count <= |lr_hlp|::CLI_SRC_CAP {
+                    true -> parse_dep_build(@b_buf[0..count], owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
+                    _ -> {}
+                },
+                _ -> {}
+            };
+        }
+        machine parse_dep_build(
+            bsrc: @[u8], owner_pkg: u16, prog_src: @[u8], prog: @mutable |pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex, active_target: u8,
+            ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState
+        ) terminates? {
+            mutable cfg: |sa_cor|::BuildConfig;
+            mutable step_prov: |ptab|::ProviderTable;
+            let parsed: bool = |cli|::parse_build_file_policies(bsrc, ts, @mutable cfg, @mutable step_prov);
+            |lex|::reset_tokens(ts);
+            match parsed && cfg.ok && step_prov.ok && cfg.interp_entry_len == 0 {
+                true -> {
+                    cfg.owner_pkg_id = owner_pkg;
+                    apply_dep_cfg(bsrc, @cfg, prog_src, prog, sidx, active_target, pol);
+                },
+                _ -> {}
+            };
+        }
+        machine apply_dep_cfg(
+            bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, prog_src: @[u8], prog: @mutable |pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex, active_target: u8, pol: @mutable |lr_hlp|::BuildPolicyState
+        ) terminates? {
+            mutable dep_svc: u64 = 0;
+            mutable dep_std: u64 = 0;
+            mutable dep_t: |sa_cor|::ExclTargetList;
+            mutable dep_pos: u64 = 0;
+            let _rc: u8 = |cli|::resolve_build_policies_with_prog_ex(
+                bsrc, cfg, prog_src, prog, sidx, active_target,
+                @mutable pol.prov, @mutable dep_svc, @mutable dep_std, @mutable dep_t, @mutable dep_pos
+            );
+            match cfg.nat_bind_count > 0 {
+                true -> |bchk|::pol_resolve_all_nat(bsrc, cfg, prog_src, prog, @mutable pol.prov),
+                _ -> {}
+            };
+        }
     }
 
     machine reject_missing_sys_if_used(pol: @mutable |lr_hlp|::BuildPolicyState) -> bool terminates? {
@@ -370,7 +503,7 @@ reaches |fsauth|::FilesystemContentRead
     }
 
     machine init_and_walk(
-        path: @[u8], prog_src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
+        path: @[u8], prog_src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
         is_build_mode: bool, active_target: u8,
         ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState
     ) -> bool
@@ -419,7 +552,7 @@ reaches |fsauth|::FilesystemContentRead
 
     machine follow_chain(
         cur_buf: @mutable [u8], cur_len: u64,
-        prog_src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
+        prog_src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
         is_build_mode: bool, active_target: u8,
         ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState,
         depth: u64
@@ -443,7 +576,7 @@ reaches |fsauth|::FilesystemContentRead
 
     machine step_one(
         cur_buf: @mutable [u8], cur_len: u64,
-        prog_src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
+        prog_src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
         is_build_mode: bool, active_target: u8,
         ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState,
         depth: u64
@@ -476,7 +609,7 @@ reaches |fsauth|::FilesystemContentRead
     }
 
     machine read_and_parse_one_build_leaf(
-        cur_path: @[u8], prog_src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
+        cur_path: @[u8], prog_src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
         required: bool, active_target: u8,
         ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState,
         next_buf: @mutable [u8], next_len: @mutable u64, missing_optional: @mutable bool
@@ -499,7 +632,7 @@ reaches |fsauth|::FilesystemContentRead
     }
 
     machine do_read(
-        cur_path: @[u8], prog_src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
+        cur_path: @[u8], prog_src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
         required: bool, active_target: u8,
         ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState,
         next_buf: @mutable [u8], next_len: @mutable u64, missing_optional: @mutable bool
@@ -527,7 +660,7 @@ reaches |fsauth|::FilesystemContentRead
 
     machine parse_buf(
         cur_path: @[u8], b_buf: @[u8], count: u64,
-        prog_src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
+        prog_src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
         active_target: u8, ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState,
         next_buf: @mutable [u8], next_len: @mutable u64
     ) -> bool terminates? {
@@ -542,16 +675,25 @@ reaches |fsauth|::FilesystemContentRead
     }
 
     machine run_parse(
-        cur_path: @[u8], bsrc: @[u8], prog_src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
+        cur_path: @[u8], bsrc: @[u8], prog_src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
         active_target: u8, ts: @mutable |lex|::TokenStream, pol: @mutable |lr_hlp|::BuildPolicyState,
         next_buf: @mutable [u8], next_len: @mutable u64
     ) -> bool terminates? {
         mutable cfg: |sa_cor|::BuildConfig;
         mutable step_prov: |ptab|::ProviderTable;
         let parsed: bool = |cli|::parse_build_file_policies(bsrc, ts, @mutable cfg, @mutable step_prov);
+        mutable mut_pos: u64 = 0;
+        let mut_ok: bool = !parsed || !cfg.ok || !step_prov.ok || |bchk|::check_build_source_borrow_mutability(bsrc, ts, @mutable mut_pos);
         |lex|::reset_tokens(ts);
-        transition !parsed || !cfg.ok || !step_prov.ok {
-            true -> fail_parse_step(@cfg, pol),
+        transition {
+            !parsed || !cfg.ok || !step_prov.ok -> fail_parse_step(@cfg, pol),
+            !mut_ok -> {
+                pol.ok = false;
+                pol.err_code = 2;
+                pol.err_pos = mut_pos;
+                pol.err_msg_kind = 12;
+                false
+            },
             _ -> apply_parsed_step(cur_path, bsrc, @mutable cfg, @step_prov, prog_src, prog, sidx, active_target, pol, next_buf, next_len)
         }
         machine fail_parse_step(cfg: @|sa_cor|::BuildConfig, pol: @mutable |lr_hlp|::BuildPolicyState) -> bool terminates? {
@@ -566,11 +708,28 @@ reaches |fsauth|::FilesystemContentRead
             };
             false
         }
-        machine apply_parsed_step(
-            cur_path: @[u8], bsrc: @[u8], cfg: @mutable |sa_cor|::BuildConfig, step_prov: @|ptab|::ProviderTable,
-            prog_src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
-            active_target: u8, pol: @mutable |lr_hlp|::BuildPolicyState,
-            next_buf: @mutable [u8], next_len: @mutable u64
+        machine copy_bad_opt_name(bsrc: @[u8], s: u64, l: u64, pol: @mutable |lr_hlp|::BuildPolicyState) terminates? {
+            let n: u64 = match l <= 64 { true -> l, _ -> 64 };
+            pol.bad_opt_name_len = 0;
+            match s <= bsrc.length && n <= bsrc.length - s {
+                true -> { cp(bsrc, s, n, 0, pol); pol.bad_opt_name_len = n; },
+                _ -> {}
+            };
+            machine cp(bsrc: @[u8], s: u64, n: u64, i: u64, pol: @mutable |lr_hlp|::BuildPolicyState)
+            requires s <= bsrc.length, n <= 64, n <= bsrc.length - s terminates? {
+                transition i < n {
+                    true -> wr(bsrc, s, n, i, pol),
+                    _ -> {}
+                }
+                machine wr(bsrc: @[u8], s: u64, n: u64, i: u64, pol: @mutable |lr_hlp|::BuildPolicyState)
+                requires s <= bsrc.length, n <= 64, n <= bsrc.length - s, i < n terminates? {
+                    pol.bad_opt_name[i] = bsrc[s + i];
+                    transition { _ -> cp(bsrc, s, n, i + 1, pol) }
+                }
+            }
+        }
+        machine validate_parsed_step(
+            bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, pol: @mutable |lr_hlp|::BuildPolicyState
         ) -> bool terminates? {
             let is_non_terminal: bool = cfg.interp_entry_len > 0;
             let non_term_bad: bool = is_non_terminal && (
@@ -581,6 +740,21 @@ reaches |fsauth|::FilesystemContentRead
             );
             let missing_sys_dep: bool = !is_non_terminal && !cfg.has_system_dep && pol.loaded_sys_dep;
             transition {
+                cfg.bad_opt_len > 0 -> {
+                    copy_bad_opt_name(bsrc, cfg.bad_opt_start, cfg.bad_opt_len, pol);
+                    pol.ok = false;
+                    pol.err_code = 189;
+                    pol.err_pos = cfg.bad_opt_pos;
+                    pol.err_msg_kind = 10;
+                    false
+                },
+                cfg.uses_program_launch && !pol.allow_program_launch -> {
+                    pol.ok = false;
+                    pol.err_code = 162;
+                    pol.err_pos = cfg.prog_launch_pos;
+                    pol.err_msg_kind = 11;
+                    false
+                },
                 non_term_bad -> {
                     pol.ok = false;
                     pol.err_code = |loader|::LOAD_ERR_BUILD_PARSE;
@@ -593,12 +767,23 @@ reaches |fsauth|::FilesystemContentRead
                     pol.err_msg_kind = 9;
                     false
                 },
-                _ -> apply_valid_step(cur_path, bsrc, cfg, step_prov, prog_src, prog, sidx, active_target, is_non_terminal, pol, next_buf, next_len)
+                _ -> true
+            }
+        }
+        machine apply_parsed_step(
+            cur_path: @[u8], bsrc: @[u8], cfg: @mutable |sa_cor|::BuildConfig, step_prov: @|ptab|::ProviderTable,
+            prog_src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
+            active_target: u8, pol: @mutable |lr_hlp|::BuildPolicyState,
+            next_buf: @mutable [u8], next_len: @mutable u64
+        ) -> bool terminates? {
+            transition validate_parsed_step(bsrc, cfg, pol) {
+                true -> apply_valid_step(cur_path, bsrc, cfg, step_prov, prog_src, prog, sidx, active_target, cfg.interp_entry_len > 0, pol, next_buf, next_len),
+                _ -> false
             }
         }
         machine apply_valid_step(
             cur_path: @[u8], bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, step_prov: @|ptab|::ProviderTable,
-            prog_src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
+            prog_src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
             active_target: u8, is_non_terminal: bool, pol: @mutable |lr_hlp|::BuildPolicyState,
             next_buf: @mutable [u8], next_len: @mutable u64
         ) -> bool terminates? {
@@ -624,6 +809,10 @@ reaches |fsauth|::FilesystemContentRead
                     pol.excl_svc_mask = step_svc_mask;
                     pol.excl_std_mask = pol.excl_std_mask | step_std_mask;
                     merge_excl_targets(@mutable pol.excl_targets, @step_targets, 0);
+                    match rc == 0 && cfg.nat_bind_count > 0 {
+                        true -> |bchk|::pol_resolve_all_nat(bsrc, cfg, prog_src, prog, @mutable pol.prov),
+                        _ -> {}
+                    };
                 },
                 _ -> {}
             };
@@ -696,8 +885,35 @@ public machine os_handle_check_loaded(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32 reaches |process_authority|::StandardError terminates? {
-    let ok: bool = run_pass3_leaf(path, src, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
-    transition ok { true -> 0, false -> 1 }
+    mutable ep_cnt: u64 = 0;
+    mutable ep_pos: u64 = 0;
+    let entry_ok: bool = !pol.is_build_entry || |bchk|::check_hosted_program_entry_params(
+        src, prog, entry_fid, entry_name_s, entry_name_l, @mutable ep_cnt, @mutable ep_pos
+    );
+    transition !entry_ok {
+        true -> report_entry_params_err(path, src, entry_name_s, entry_name_l, ep_cnt, ep_pos),
+        _ -> {
+            let ok: bool = run_pass3_leaf(path, src, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
+            match ok { true -> 0, false -> 1 }
+        }
+    }
+    machine report_entry_params_err(
+        path: @[u8], src: @[u8], ens: u64, enl: u64, ep_cnt: u64, ep_pos: u64
+    ) -> i32 reaches |process_authority|::StandardError terminates? {
+        |stderr_svc|::ErrorConsole::write("error: --check ");
+        |stderr_svc|::ErrorConsole::write(path);
+        |stderr_svc|::ErrorConsole::write(" (err=202, stage=check, pos=");
+        |lr_hlp|::write_err_u64(ep_pos);
+        |stderr_svc|::ErrorConsole::write("): hosted `ProgramEntry` exposes no arrival parameters, but `");
+        match ens <= src.length && enl <= src.length - ens {
+            true -> |stderr_svc|::ErrorConsole::write(@src[ens .. ens + enl]),
+            _ -> |stderr_svc|::ErrorConsole::write("entry")
+        };
+        |stderr_svc|::ErrorConsole::write("` declares ");
+        |lr_hlp|::write_err_u64(ep_cnt);
+        |stderr_svc|::ErrorConsole::write_line(" visible parameters");
+        1
+    }
     machine run_pass3_leaf(
         path: @[u8],
         src: @[u8],
@@ -717,6 +933,7 @@ public machine os_handle_check_loaded(
         cs.ok = true;
         cs.err_kind = 0;
         cs.err_pos = 0;
+        cs.floor_only_mode = match pol.floor_only { true -> 1u8, _ -> 0u8 };
         let ok0: bool = |cli|::cli_check_loaded_prog_prov_excl_entry(src, entry_fid, entry_name_s, entry_name_l, ts, prog, @pol.prov, @mutable ef, @mutable ir, @mutable cs);
         let excl_rc: u8 = match ok0 {
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),

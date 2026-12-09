@@ -37,7 +37,8 @@ reaches |process_exit|::ProcessExit
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation {
+      + |fsauth|::FilesystemNamespaceMutation
+      + |fsauth|::DirectoryEnumeration {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
     mutable ir: |fir|::FlatIR;
@@ -67,7 +68,8 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration {
         let rr: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable line_buf[..]);
         transition rr {
             |console|::LineReadResult::LineComplete { count } -> blocks? handle_more(line_buf, count, false, src_buf, ts, prog, ir, cs),
@@ -95,7 +97,8 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration {
         let len: u64 = match count <= 512 { true -> count, _ -> 512 };
         blocks? |lr_stm|::process_line(@line_buf[..], len, src_buf, ts, prog, ir, cs);
         transition is_eof {
@@ -121,7 +124,8 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation {
+          + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration {
         transition count > 0 {
             true -> blocks? handle_more(line_buf, count, true, src_buf, ts, prog, ir, cs),
             _ -> done()
@@ -211,6 +215,7 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
+      + |fsauth|::DirectoryEnumeration
       + |time_host|::TimeHost terminates? {
     mutable pool: |pl_pool|::ProjectPool;
     mutable ts: |lex|::TokenStream;
@@ -282,11 +287,12 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration
           + |time_host|::TimeHost terminates? {
         let t_start: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable sidx: |pops|::StreamDeclIndex;
         let multi_tgt_req: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
-        let load_tgt: u8 = match multi_tgt_req { true -> |cli|::TGT_NONE, _ -> plan.target };
+        let load_tgt: u8 = match multi_tgt_req || plan.cmd == |cli_spec|::SCMD_CHECK { true -> |cli|::TGT_NONE, _ -> plan.target };
         let loaded: bool = blocks? |loader|::load_project_from_disk_for_target(
             path, load_tgt, false, pool, ts, prog, @mutable sidx
         );
@@ -303,7 +309,7 @@ reaches |process_authority|::StandardOutput
                     true -> report_stream_summary(pool, true),
                     _ -> {}
                 };
-                |lr_pol|::report_load_fail(path, match loaded && !admitted { true -> |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION, false -> pool.err_stage }, ts, prog);
+                |lr_pol|::report_load_fail(path, match loaded && !admitted { true -> |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION, false -> pool.err_stage }, pool.err_is_sum_case_call, ts, prog);
                 1
             }
         };
@@ -400,14 +406,21 @@ reaches |process_authority|::StandardOutput
                 true -> |loader|::materialize_stream_stubs(pool, @pool.buf[0..plen], prog, sidx, ts),
                 _ -> {}
             };
-            let eff_tgt: u8 = match plan.target == |cli|::TGT_NONE {
+            let base_tgt: u8 = match plan.target == |cli|::TGT_NONE {
                 true -> |cli|::TGT_WINDOWS_X86_64,
                 _ -> plan.target
             };
+            let eff_tgt: u8 = match plan.cmd == |cli_spec|::SCMD_CHECK && pool.is_build && pool.bound_targets != 0 && !|loader|::project_pool_has_target_entry(pool, base_tgt) {
+                true -> first_bound_target(pool.bound_targets, base_tgt),
+                _ -> base_tgt
+            };
             let allow_sib: bool = (plan.cmd == |cli_spec|::SCMD_CHECK || plan.cmd == |cli_spec|::SCMD_RUN) && |lr_hlp|::path_is_main_omg(path);
-            let loaded_sys: bool = |lr_pol|::root_uses_system_import(pool, @pool.buf[0..plen], prog, ts);
+            pol.loaded_sys_dep = |lr_pol|::root_uses_system_import(pool, @pool.buf[0..plen], prog, ts);
+            pol.allow_program_launch = (plan.grants & |cli_spec|::GRANT_PROGRAM_LAUNCH) != 0;
+            pol.is_build_entry = pool.is_build && plan.cmd == |cli_spec|::SCMD_CHECK;
+            pol.floor_only = plan.floor_only;
             let pol_ok0: bool = blocks? |lr_pol|::load_build_policies_leaf(
-                path, @pool.buf[0..plen], prog, sidx, pool.is_build, allow_sib, loaded_sys, eff_tgt, ts, pol
+                path, pool, @pool.buf[0..plen], prog, sidx, pool.is_build, allow_sib, eff_tgt, ts, pol
             );
             let pol_ok: bool = pol_ok0 && (!pool.streaming_mode || |lr_hlp|::check_stream_sidx_lookalikes(sidx, pol));
             transition {
@@ -421,6 +434,17 @@ reaches |process_authority|::StandardOutput
                     1
                 },
                 _ -> blocks? dispatch_loaded(av, plan, path, out_path, budget, pool, pol, ts, prog)
+            }
+        }
+        machine first_bound_target(mask: u8, fallback: u8) -> u8 terminates? {
+            transition {
+                (mask & 2) != 0 -> |cli|::TGT_LINUX_X86_64,
+                (mask & 4) != 0 -> |cli|::TGT_LINUX_ARM64,
+                (mask & 8) != 0 -> |cli|::TGT_MACOS_ARM64,
+                (mask & 16) != 0 -> |cli|::TGT_WINDOWS_X86_64,
+                (mask & 32) != 0 -> |cli|::TGT_WINDOWS_ARM64,
+                (mask & 64) != 0 -> |cli|::TGT_MACOS_X86_64,
+                _ -> fallback
             }
         }
     }
@@ -907,6 +931,7 @@ reaches |process_exit|::ProcessExit
       + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
+      + |fsauth|::DirectoryEnumeration
       + |time_host|::TimeHost {
     mutable plan: |cli_spec|::SpecCliPlan;
     let is_sc: bool = is_scan_argv(av);
@@ -952,6 +977,7 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration
           + |time_host|::TimeHost {
         let is_pkg_cmd: bool = plan.cmd == |cli_spec|::SCMD_PKG_AUDIT
             || plan.cmd == |cli_spec|::SCMD_PKG_INSTALL
@@ -976,6 +1002,7 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration
           + |time_host|::TimeHost {
         transition plan.cmd == |cli_spec|::SCMD_BATCH_CHECK {
             true -> blocks? dispatch_batch_check(av, plan),
@@ -991,8 +1018,10 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration
           + |time_host|::TimeHost {
         let in_s: u64 = plan.input_start as u64;
         let in_l: u64 = plan.input_len as u64;
@@ -1014,6 +1043,7 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration
           + |time_host|::TimeHost {
         let art_s: u64 = plan.inspect_artifact_start as u64;
         let art_l: u64 = plan.inspect_artifact_len as u64;
@@ -1079,6 +1109,7 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration
           + |time_host|::TimeHost {
         let is_file_cmd: bool = plan.cmd == |cli_spec|::SCMD_CHECK
             || plan.cmd == |cli_spec|::SCMD_BUILD
@@ -1118,6 +1149,7 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration
           + |time_host|::TimeHost {
         let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s { true -> in_s + in_l, _ -> 0 };
         transition in_s <= in_e && in_e <= 2048 {
@@ -1137,6 +1169,7 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration
           + |time_host|::TimeHost {
         mutable found: [u8; 512];
         let flen: u64 = blocks? |loader|::find_enclosing_build(@mutable found);
@@ -1163,6 +1196,7 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration
           + |time_host|::TimeHost {
         let out_e: u64 = match out_s <= 2048 && out_l <= 2048 - out_s { true -> out_s + out_l, _ -> 0 };
         let bd_s: u64 = plan.build_dir_start as u64;
@@ -1196,6 +1230,7 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
+          + |fsauth|::DirectoryEnumeration
           + |time_host|::TimeHost {
         mutable out_buf: [u8; 512];
         let is_win: bool = plan.target == |cli|::TGT_NONE

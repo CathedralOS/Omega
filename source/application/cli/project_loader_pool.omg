@@ -127,7 +127,16 @@ public data ProjectPool {
     // Error state
     err_stage: u8;
     err_file_idx: u64;
+    err_is_sum_case_call: bool;
     ok: bool;
+}
+
+public data PkgDirQueue {
+    buf: [u8; 4096];
+    starts: [u64; 32];
+    lens: [u64; 32];
+    cnt: u64;
+    used: u64;
 }
 
 public data BuildUseMap {
@@ -221,6 +230,7 @@ public machine project_pool_init(pool: @mutable ProjectPool) terminates? {
     pool.select_provider_count = 0;
     pool.err_stage = LOAD_ERR_NONE;
     pool.err_file_idx = 0;
+    pool.err_is_sum_case_call = false;
     pool.ok = true;
 
     machine clear_target_entries(pool: @mutable ProjectPool, i: u64) terminates? {
@@ -1273,6 +1283,7 @@ public data DepVarBindState {
     var_s: [u64; 16];
     var_l: [u64; 16];
     var_dep_idx: [u64; 16];
+    alias_target_idx: u64;
 }
 
 // The selected file's declaration scope decides which machine receives the
