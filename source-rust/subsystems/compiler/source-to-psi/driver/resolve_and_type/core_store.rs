@@ -13,14 +13,17 @@ use declaration_scope::PackageDeclarationScope;
 use record_storage::RecordLimits;
 use semantic_vocabulary::PackageKeyIdentity;
 use source_provenance::DependencyScope;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use symbol_resolved_trees_to_typed_trees::SeededTypingBase;
 use syntax_trees_to_symbol_resolved_trees as resolution;
 
-const CORE_MAGIC: &[u8; 8] = b"OMGCOR02";
+const CORE_MAGIC: &[u8; 8] = b"OMGCOR03";
+const CORE_FLAG_HAS_NO_PENDING: u8 = 0x01;
+const CORE_FLAG_HAS_FULL: u8 = 0x02;
 const BASE_MAGIC: &[u8; 8] = b"OMGBAS02";
 const KEY_DOMAIN: &[u8] = b"omega-prechecked-core-key-v1";
-const BASE_KEY_DOMAIN: &[u8] = b"omega-prechecked-core-base-key-v1";
+const BASE_KEY_DOMAIN: &[u8] = b"omega-prechecked-core-base-key-v2";
 const PAYLOAD_DOMAIN: &[u8] = b"omega-prechecked-core-payload-v2";
 const BASE_PAYLOAD_DOMAIN: &[u8] = b"omega-prechecked-core-base-payload-v2";
 const MAXIMUM_CORE_ENTRY_BYTES: usize = 128 * 1024 * 1024;
@@ -53,6 +56,7 @@ fn retained_bases() -> &'static Mutex<Vec<([u8; 32], Arc<PrecheckedBaseEntry>)>>
 }
 
 pub(crate) fn clear_in_process_cores() {
+    flush_pending_core_store_writes();
     if let Some(table) = RETAINED_CORES.get()
         && let Ok(mut guard) = table.lock()
     {
@@ -64,6 +68,174 @@ pub(crate) fn clear_in_process_cores() {
     {
         guard.clear();
         guard.shrink_to_fit();
+    }
+}
+
+enum PendingWritePayload {
+    Base {
+        payload: Vec<u8>,
+    },
+    Core {
+        flags: u8,
+        fast_payload: Vec<u8>,
+        full_payload: Option<Vec<u8>>,
+    },
+}
+
+struct PendingWriteJob {
+    backend: &'static dyn core_store::CoreArtifactBackend,
+    sublane: &'static str,
+    key: [u8; 32],
+    payload: PendingWritePayload,
+}
+
+struct WriteQueueState {
+    queued: VecDeque<PendingWriteJob>,
+    active: Option<(&'static str, [u8; 32])>,
+    worker_running: bool,
+}
+
+struct PendingWriteQueue {
+    state: Mutex<WriteQueueState>,
+    changed: Condvar,
+}
+
+static PENDING_WRITES: OnceLock<PendingWriteQueue> = OnceLock::new();
+
+fn pending_writes() -> &'static PendingWriteQueue {
+    PENDING_WRITES.get_or_init(|| PendingWriteQueue {
+        state: Mutex::new(WriteQueueState {
+            queued: VecDeque::new(),
+            active: None,
+            worker_running: false,
+        }),
+        changed: Condvar::new(),
+    })
+}
+
+fn execute_write_job(job: PendingWriteJob) {
+    let bytes = match job.payload {
+        PendingWritePayload::Base { payload } => {
+            finalize_base_entry_bytes(&job.key, &payload, |domain, segments| {
+                job.backend.hash_domain(domain, segments)
+            })
+        }
+        PendingWritePayload::Core {
+            flags,
+            fast_payload,
+            full_payload,
+        } => finalize_core_entry_bytes(
+            &job.key,
+            flags,
+            &fast_payload,
+            full_payload.as_deref(),
+            |domain, segments| job.backend.hash_domain(domain, segments),
+        ),
+    };
+    let Some(bytes) = bytes else {
+        return;
+    };
+    let key_hex = core_store::format_hex_digest(&job.key);
+    job.backend.write_entry(job.sublane, &key_hex, &bytes);
+}
+
+fn enqueue_core_store_write(job: PendingWriteJob) {
+    let queue = pending_writes();
+    let should_spawn = {
+        let Ok(mut state) = queue.state.lock() else {
+            execute_write_job(job);
+            return;
+        };
+        if let Some(existing) = state
+            .queued
+            .iter_mut()
+            .find(|queued| queued.sublane == job.sublane && queued.key == job.key)
+        {
+            *existing = job;
+        } else {
+            state.queued.push_back(job);
+        }
+        if state.worker_running {
+            false
+        } else {
+            state.worker_running = true;
+            true
+        }
+    };
+    if !should_spawn {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("omega-core-store-writer".to_owned())
+        .spawn(run_write_queue_worker);
+    if spawned.is_err() {
+        run_write_queue_worker();
+    }
+}
+
+fn run_write_queue_worker() {
+    let queue = pending_writes();
+    loop {
+        let next = {
+            let Ok(mut state) = queue.state.lock() else {
+                return;
+            };
+            match state.queued.pop_front() {
+                Some(job) => {
+                    state.active = Some((job.sublane, job.key));
+                    job
+                }
+                None => {
+                    state.active = None;
+                    state.worker_running = false;
+                    queue.changed.notify_all();
+                    return;
+                }
+            }
+        };
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            execute_write_job(next);
+        }));
+        if let Ok(mut state) = queue.state.lock() {
+            state.active = None;
+            queue.changed.notify_all();
+        }
+    }
+}
+
+fn wait_for_pending_write(sublane: &'static str, key: [u8; 32]) {
+    let Some(queue) = PENDING_WRITES.get() else {
+        return;
+    };
+    let Ok(mut state) = queue.state.lock() else {
+        return;
+    };
+    while state.active == Some((sublane, key))
+        || state
+            .queued
+            .iter()
+            .any(|job| job.sublane == sublane && job.key == key)
+    {
+        match queue.changed.wait(state) {
+            Ok(guard) => state = guard,
+            Err(_) => return,
+        }
+    }
+}
+
+/// Wait for any background `core-state-store` hashing and disk writes to commit.
+pub fn flush_pending_core_store_writes() {
+    let Some(queue) = PENDING_WRITES.get() else {
+        return;
+    };
+    let Ok(mut state) = queue.state.lock() else {
+        return;
+    };
+    while state.active.is_some() || !state.queued.is_empty() {
+        match queue.changed.wait(state) {
+            Ok(guard) => state = guard,
+            Err(_) => return,
+        }
     }
 }
 
@@ -358,9 +530,9 @@ pub(super) fn prechecked_base_key(
     let (has_scope, scope_matrix) = snapshot_scope(base_scope, &packages);
     let scope_bytes =
         record_storage::encode(&(has_scope, scope_matrix), core_record_limits()).ok()?;
-    let encoded_sources = record_storage::encode(base_sources, core_record_limits()).ok()?;
+    let encoded_sources = base_sources.canonical_core_inputs_bytes(core_record_limits())?;
     let files_digest = core_store::hash_domain(
-        b"omega-prechecked-core-base-sources-v1",
+        b"omega-prechecked-core-base-sources-v2",
         &[&encoded_sources, base_selection_digest],
     );
     Some(core_store::hash_domain(
@@ -402,6 +574,7 @@ pub(super) fn load_prechecked_base_by_key(
         });
     }
     let backend = core_store::backend()?;
+    wait_for_pending_write("base", key);
     let key_hex = core_store::format_hex_digest(&key);
     let bytes = backend.read_entry("base", &key_hex, MAXIMUM_CORE_ENTRY_BYTES)?;
     let restored = decode_base_entry(&bytes, &key, activation_sources)?;
@@ -438,11 +611,18 @@ pub(super) fn store_prechecked_base_with_key(
     let Some(backend) = core_store::backend() else {
         return;
     };
-    let Some(bytes) = encode_base_entry(base_sources, typing, pending_pre_checks, &key) else {
+    if !backend.is_writable() {
+        return;
+    }
+    let Some(payload) = encode_base_payload(base_sources, typing, pending_pre_checks) else {
         return;
     };
-    let key_hex = core_store::format_hex_digest(&key);
-    backend.write_entry("base", &key_hex, &bytes);
+    enqueue_core_store_write(PendingWriteJob {
+        backend,
+        sublane: "base",
+        key,
+        payload: PendingWritePayload::Base { payload },
+    });
 }
 
 #[cfg(test)]
@@ -490,6 +670,7 @@ pub(super) fn load_prechecked_core_by_key(
         return None;
     }
     let backend = core_store::backend()?;
+    wait_for_pending_write("core", key);
     let key_hex = core_store::format_hex_digest(&key);
     let bytes = backend.read_entry("core", &key_hex, MAXIMUM_CORE_ENTRY_BYTES)?;
     let loaded = decode_core_entry(&bytes, &key, sources, need_full)?;
@@ -511,11 +692,24 @@ pub(super) fn store_prechecked_core_with_key(
     let Some(backend) = core_store::backend() else {
         return;
     };
-    let Some(bytes) = encode_core_entry(sources, input, &key) else {
+    if !backend.is_writable() {
+        return;
+    }
+    let Some((flags, fast_payload, full_payload)) =
+        encode_core_payloads(sources, input, retain_in_process)
+    else {
         return;
     };
-    let key_hex = core_store::format_hex_digest(&key);
-    backend.write_entry("core", &key_hex, &bytes);
+    enqueue_core_store_write(PendingWriteJob {
+        backend,
+        sublane: "core",
+        key,
+        payload: PendingWritePayload::Core {
+            flags,
+            fast_payload,
+            full_payload,
+        },
+    });
 }
 
 fn insert_in_process(key: [u8; 32], input: Arc<SourceCompletionInput>) {
@@ -568,17 +762,16 @@ fn restore_pre_checks(stored: Vec<StoredPreCheck>) -> Vec<PreCheckEvaluation> {
         .collect()
 }
 
-fn encode_base_entry(
+fn encode_base_payload(
     base_sources: &SourceMap,
     typing: &SeededTypingBase,
     pending_pre_checks: &[PreCheckEvaluation],
-    key: &[u8; 32],
 ) -> Option<Vec<u8>> {
     use record_storage::Record;
     let packages = non_toolchain_packages(base_sources);
     let stored_pre_checks = snapshot_pre_checks(pending_pre_checks, &packages);
     let stored_sources = typing.typed().symbols.source_map()?;
-    let payload = crate::source_symbols::with_omitted_symbol_table_sources(|| {
+    crate::source_symbols::with_omitted_symbol_table_sources(|| {
         let mut writer = record_storage::RecordWriter::new(core_record_limits());
         stored_sources.as_ref().write(&mut writer)?;
         typing.typed().write(&mut writer)?;
@@ -588,13 +781,31 @@ fn encode_base_entry(
         stored_pre_checks.write(&mut writer)?;
         Ok::<_, record_storage::RecordError>(writer.finish())
     })
-    .ok()?;
-    let digest = core_store::hash_domain(BASE_PAYLOAD_DOMAIN, &[key, &payload]);
+    .ok()
+}
+
+fn finalize_base_entry_bytes(
+    key: &[u8; 32],
+    payload: &[u8],
+    hash_domain: impl FnOnce(&[u8], &[&[u8]]) -> [u8; 32],
+) -> Option<Vec<u8>> {
+    let digest = hash_domain(BASE_PAYLOAD_DOMAIN, &[key, payload]);
     let mut out = Vec::with_capacity(BASE_MAGIC.len() + digest.len() + payload.len());
     out.extend_from_slice(BASE_MAGIC);
     out.extend_from_slice(&digest);
-    out.extend_from_slice(&payload);
+    out.extend_from_slice(payload);
     Some(out)
+}
+
+#[cfg(test)]
+fn encode_base_entry(
+    base_sources: &SourceMap,
+    typing: &SeededTypingBase,
+    pending_pre_checks: &[PreCheckEvaluation],
+    key: &[u8; 32],
+) -> Option<Vec<u8>> {
+    let payload = encode_base_payload(base_sources, typing, pending_pre_checks)?;
+    finalize_base_entry_bytes(key, &payload, core_store::hash_domain)
 }
 
 fn decode_base_entry(
@@ -634,18 +845,22 @@ fn decode_base_entry(
     })
 }
 
-fn encode_core_entry(
+fn encode_core_payloads(
     sources: &SourceMap,
     input: &SourceCompletionInput,
-    key: &[u8; 32],
-) -> Option<Vec<u8>> {
+    include_full: bool,
+) -> Option<(u8, Vec<u8>, Option<Vec<u8>>)> {
     use record_storage::Record;
     let packages = non_toolchain_packages(sources);
-    let (has_declaration_scope, declaration_scope) =
-        snapshot_scope(input.context.declaration_scope.as_deref(), &packages);
     let stored_pre_checks = snapshot_pre_checks(&input.pending_pre_checks, &packages);
     let stored_sources = input.typing.typed().symbols.source_map()?;
     let has_no_pending = input.pending_bodies.pending_machines().next().is_none();
+    let write_full = include_full || !has_no_pending;
+    let flags = if has_no_pending {
+        CORE_FLAG_HAS_NO_PENDING
+    } else {
+        0
+    } | if write_full { CORE_FLAG_HAS_FULL } else { 0 };
 
     let fast_payload = crate::source_symbols::with_omitted_symbol_table_sources(|| {
         let mut writer = record_storage::RecordWriter::new(core_record_limits());
@@ -656,45 +871,86 @@ fn encode_core_entry(
     })
     .ok()?;
 
-    let full_payload = crate::source_symbols::with_omitted_symbol_table_sources(|| {
-        let mut writer = record_storage::RecordWriter::new(core_record_limits());
-        input
-            .typing
-            .resolved()
-            .write_deduplicated_symbols(Some(&input.typing.typed().symbols), &mut writer)?;
-        input.pending_bodies.write_deduplicated(
-            &input.typing.shared_resolved(),
-            Some(stored_sources.as_ref()),
-            &mut writer,
-        )?;
-        input.context.bindings.write(&mut writer)?;
-        input
-            .context
-            .build_helper_identity
-            .to_string()
-            .write(&mut writer)?;
-        input.context.purpose.write(&mut writer)?;
-        has_declaration_scope.write(&mut writer)?;
-        declaration_scope.write(&mut writer)?;
-        input.demand_completed.write(&mut writer)?;
-        Ok::<_, record_storage::RecordError>(writer.finish())
-    })
-    .ok()?;
+    let full_payload = if write_full {
+        let (has_declaration_scope, declaration_scope) =
+            snapshot_scope(input.context.declaration_scope.as_deref(), &packages);
+        Some(
+            crate::source_symbols::with_omitted_symbol_table_sources(|| {
+                let mut writer = record_storage::RecordWriter::new(core_record_limits());
+                input
+                    .typing
+                    .resolved()
+                    .write_deduplicated_symbols(Some(&input.typing.typed().symbols), &mut writer)?;
+                input.pending_bodies.write_deduplicated(
+                    &input.typing.shared_resolved(),
+                    Some(stored_sources.as_ref()),
+                    &mut writer,
+                )?;
+                input.context.bindings.write(&mut writer)?;
+                input
+                    .context
+                    .build_helper_identity
+                    .to_string()
+                    .write(&mut writer)?;
+                input.context.purpose.write(&mut writer)?;
+                has_declaration_scope.write(&mut writer)?;
+                declaration_scope.write(&mut writer)?;
+                input.demand_completed.write(&mut writer)?;
+                Ok::<_, record_storage::RecordError>(writer.finish())
+            })
+            .ok()?,
+        )
+    } else {
+        None
+    };
 
+    Some((flags, fast_payload, full_payload))
+}
+
+fn finalize_core_entry_bytes(
+    key: &[u8; 32],
+    flags: u8,
+    fast_payload: &[u8],
+    full_payload: Option<&[u8]>,
+    hash_domain: impl Fn(&[u8], &[&[u8]]) -> [u8; 32],
+) -> Option<Vec<u8>> {
     let fast_len = u32::try_from(fast_payload.len()).ok()?;
-    let pending_flag = [u8::from(has_no_pending)];
-    let fast_digest = core_store::hash_domain(PAYLOAD_DOMAIN, &[key, &pending_flag, &fast_payload]);
-    let full_digest = core_store::hash_domain(PAYLOAD_DOMAIN, &[key, &fast_digest, &full_payload]);
+    let flags_byte = [flags];
+    let fast_digest = hash_domain(PAYLOAD_DOMAIN, &[key, &flags_byte, fast_payload]);
+    let full_digest = match full_payload {
+        Some(payload) => hash_domain(PAYLOAD_DOMAIN, &[key, &fast_digest, payload]),
+        None => [0u8; 32],
+    };
+    let full_len = full_payload.map_or(0, <[u8]>::len);
     let header_len = CORE_MAGIC.len() + 1 + 4 + 32 + 32;
-    let mut out = Vec::with_capacity(header_len + fast_payload.len() + full_payload.len());
+    let mut out = Vec::with_capacity(header_len + fast_payload.len() + full_len);
     out.extend_from_slice(CORE_MAGIC);
-    out.extend_from_slice(&pending_flag);
+    out.extend_from_slice(&flags_byte);
     out.extend_from_slice(&fast_len.to_le_bytes());
     out.extend_from_slice(&fast_digest);
     out.extend_from_slice(&full_digest);
-    out.extend_from_slice(&fast_payload);
-    out.extend_from_slice(&full_payload);
+    out.extend_from_slice(fast_payload);
+    if let Some(payload) = full_payload {
+        out.extend_from_slice(payload);
+    }
     Some(out)
+}
+
+#[cfg(test)]
+fn encode_core_entry(
+    sources: &SourceMap,
+    input: &SourceCompletionInput,
+    key: &[u8; 32],
+    include_full: bool,
+) -> Option<Vec<u8>> {
+    let (flags, fast_payload, full_payload) = encode_core_payloads(sources, input, include_full)?;
+    finalize_core_entry_bytes(
+        key,
+        flags,
+        &fast_payload,
+        full_payload.as_deref(),
+        core_store::hash_domain,
+    )
 }
 
 fn decode_core_entry(
@@ -708,11 +964,15 @@ fn decode_core_entry(
     if bytes.len() < header_len || &bytes[..CORE_MAGIC.len()] != CORE_MAGIC {
         return None;
     }
-    let pending_byte = bytes[CORE_MAGIC.len()];
-    if pending_byte > 1 {
+    let flags = bytes[CORE_MAGIC.len()];
+    if (flags & !(CORE_FLAG_HAS_NO_PENDING | CORE_FLAG_HAS_FULL)) != 0 {
         return None;
     }
-    let has_no_pending = pending_byte == 1;
+    let has_no_pending = (flags & CORE_FLAG_HAS_NO_PENDING) != 0;
+    let has_full = (flags & CORE_FLAG_HAS_FULL) != 0;
+    if !has_full && (need_full || !has_no_pending) {
+        return None;
+    }
     let fast_len = u32::from_le_bytes(
         bytes[CORE_MAGIC.len() + 1..CORE_MAGIC.len() + 5]
             .try_into()
@@ -728,10 +988,11 @@ fn decode_core_entry(
     }
     let fast_payload = &bytes[header_len..fast_end];
     let full_payload = &bytes[fast_end..];
-    let actual_fast_digest = core_store::hash_domain(
-        PAYLOAD_DOMAIN,
-        &[expected_key, &[pending_byte], fast_payload],
-    );
+    if !has_full && (!full_payload.is_empty() || full_digest != [0u8; 32]) {
+        return None;
+    }
+    let actual_fast_digest =
+        core_store::hash_domain(PAYLOAD_DOMAIN, &[expected_key, &[flags], fast_payload]);
     if fast_digest != actual_fast_digest {
         return None;
     }
@@ -1184,7 +1445,8 @@ mod tests {
         tampered_base[last] ^= 0xff;
         assert!(decode_base_entry(&tampered_base, &key, &sources).is_none());
 
-        // 2. Two-section core format (`OMGCOR02`): fast finalized decode and full decode.
+        // 2. Finalized-only core format (`OMGCOR03`, `include_full = false`):
+        //    succeeds for non-retained loads, refuses retained full loads and tampering.
         let input = SourceCompletionInput {
             typing,
             pending_bodies: frontier,
@@ -1197,8 +1459,34 @@ mod tests {
             },
             demand_completed: true,
         };
-        let core_bytes = encode_core_entry(&sources, &input, &key).unwrap();
+        let finalized_bytes = encode_core_entry(&sources, &input, &key, false).unwrap();
+        assert_eq!(&finalized_bytes[..CORE_MAGIC.len()], CORE_MAGIC);
+        let fast_only = decode_core_entry(&finalized_bytes, &key, &sources, false).unwrap();
+        match fast_only {
+            LoadedPrecheckedCore::Finalized { typed, .. } => {
+                assert_eq!(
+                    typed.machines().len(),
+                    input.typing.typed().machines().len()
+                );
+                assert!(typed.symbols.source_map().is_some());
+            }
+            LoadedPrecheckedCore::Full(_) => panic!("expected fast finalized decode"),
+        }
+        // Negative twins: finalized-only entry refuses full decode, trailing bytes, or tampered fast digest.
+        assert!(decode_core_entry(&finalized_bytes, &key, &sources, true).is_none());
+        let mut with_trailing = finalized_bytes.clone();
+        with_trailing.push(0);
+        assert!(decode_core_entry(&with_trailing, &key, &sources, false).is_none());
+        let mut tampered_finalized = finalized_bytes.clone();
+        let last_finalized = tampered_finalized.len() - 1;
+        tampered_finalized[last_finalized] ^= 0xff;
+        assert!(decode_core_entry(&tampered_finalized, &key, &sources, false).is_none());
+
+        // 3. Full two-section core format (`OMGCOR03`, `include_full = true`):
+        //    strictly larger than finalized-only, supports both fast and full decode.
+        let core_bytes = encode_core_entry(&sources, &input, &key, true).unwrap();
         assert_eq!(&core_bytes[..CORE_MAGIC.len()], CORE_MAGIC);
+        assert!(finalized_bytes.len() < core_bytes.len());
 
         let fast = decode_core_entry(&core_bytes, &key, &sources, false).unwrap();
         match fast {
@@ -1239,5 +1527,86 @@ mod tests {
         tampered_fast[header_len] ^= 0xff;
         assert!(decode_core_entry(&tampered_fast, &key, &sources, false).is_none());
         assert!(decode_core_entry(&tampered_fast, &key, &sources, true).is_none());
+    }
+
+    #[test]
+    fn prechecked_base_key_ignores_relocated_non_toolchain_root_and_tracks_content() {
+        let make_sources = |pkg_root: &str, body: &str| {
+            let mut sources = toolchain_sources();
+            let pkg = PackageKeyIdentity::from_digest([7u8; 32]).unwrap();
+            let _ = sources.add_checked_instance(
+                PathBuf::from(format!("{pkg_root}/lib.omg")),
+                body,
+                PathBuf::from(pkg_root),
+                Some(pkg),
+                SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            );
+            sources
+        };
+        let s1 = make_sources("/tmp/stage-a/dep", "machine dep() -> u64 { 1 }");
+        let s2 = make_sources("/tmp/stage-b/dep", "machine dep() -> u64 { 1 }");
+        let s3 = make_sources("/tmp/stage-b/dep", "machine dep() -> u64 { 2 }");
+        let sel = [0x11u8; 32];
+        let scope = PrecheckedCoreScope::default();
+        let k1 = prechecked_base_key(&s1, &sel, &[], None, "", DependencyScope::Product, &scope)
+            .unwrap();
+        let k2 = prechecked_base_key(&s2, &sel, &[], None, "", DependencyScope::Product, &scope)
+            .unwrap();
+        let k3 = prechecked_base_key(&s3, &sel, &[], None, "", DependencyScope::Product, &scope)
+            .unwrap();
+        assert_eq!(k1, k2, "relocated non-toolchain root should reuse base key");
+        assert_ne!(k1, k3, "different dependency content must change base key");
+    }
+
+    #[test]
+    fn pending_store_writes_serialize_read_after_write_and_flush_cleanly() {
+        struct MemoryBackend {
+            written: Mutex<Vec<(String, String, Vec<u8>)>>,
+        }
+        impl core_store::CoreArtifactBackend for MemoryBackend {
+            fn compiler_binary_identity(&self) -> &str {
+                "mem-test"
+            }
+            fn toolchain_identity(&self) -> Option<String> {
+                Some("mem-toolchain".to_owned())
+            }
+            fn hash_domain(&self, domain: &[u8], segments: &[&[u8]]) -> [u8; 32] {
+                core_store::hash_domain(domain, segments)
+            }
+            fn read_entry(&self, _: &str, _: &str, _: usize) -> Option<Vec<u8>> {
+                None
+            }
+            fn write_entry(&self, sublane: &str, key_hex: &str, bytes: &[u8]) {
+                self.written.lock().unwrap().push((
+                    sublane.to_owned(),
+                    key_hex.to_owned(),
+                    bytes.to_vec(),
+                ));
+            }
+        }
+        static BACKEND: OnceLock<MemoryBackend> = OnceLock::new();
+        let backend = BACKEND.get_or_init(|| MemoryBackend {
+            written: Mutex::new(Vec::new()),
+        });
+        let key = [0x99u8; 32];
+        enqueue_core_store_write(PendingWriteJob {
+            backend,
+            sublane: "core",
+            key,
+            payload: PendingWritePayload::Core {
+                flags: CORE_FLAG_HAS_NO_PENDING,
+                fast_payload: vec![1, 2, 3, 4],
+                full_payload: None,
+            },
+        });
+        wait_for_pending_write("core", key);
+        flush_pending_core_store_writes();
+        let written = backend.written.lock().unwrap();
+        let expected_hex = core_store::format_hex_digest(&key);
+        assert!(written.iter().any(|(sub, hex, bytes)| sub == "core"
+            && hex == &expected_hex
+            && bytes.starts_with(CORE_MAGIC)));
     }
 }

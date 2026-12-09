@@ -28,7 +28,7 @@ pub use source::assembly::BuildSourceSelection;
 pub use source::diagnostic_locations::attribute_diagnostics;
 pub use source::source_imports;
 pub use source::toolchain_library;
-pub use source_compiler::InterpretedProviderSelections;
+pub use source_compiler::{InterpretedProviderSelections, flush_pending_core_store_writes};
 #[path = "package/package.rs"]
 mod package;
 
