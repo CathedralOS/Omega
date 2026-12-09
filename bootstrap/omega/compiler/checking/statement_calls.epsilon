@@ -53,11 +53,30 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
         }
     }
     machine check(target: i32) {
+        let before_invocations: i32 = self.state_invocation_count;
         transition self.check_ordinary_call(source, state, before, target, call.first_argument,
             call.argument_count, call.start, call.acknowledgements) {
-            1 -> destination(target)
+            1 -> tail_check(target, before_invocations)
             _ -> return OmegaStatementCallFlow::Refused
         }
+    }
+    machine tail_check(target: i32, before_invocations: i32) {
+        transition (terminal == 1) && (self.state_types[state] == 2) && (self.state_types[target] == 2) &&
+            (self.state_invocation_count > before_invocations) &&
+            (self.call_borrows_local(call.first_argument, call.argument_count) == 0) {
+            true -> mark_tail(target, self.state_invocation_count - 1)
+            _ -> destination(target)
+        }
+    }
+    machine mark_tail(target: i32, edge: i32) {
+        transition (self.state_invocations[edge].caller == state) && (self.state_invocations[edge].target == target) {
+            true -> clear_ordinary(target, edge)
+            _ -> destination(target)
+        }
+    }
+    machine clear_ordinary(target: i32, edge: i32) {
+        self.state_invocations[edge].ordinary_call = 0;
+        transition true { true -> destination(target) }
     }
     machine destination(target: i32) {
         transition self.uninhabited_type(self.state_types[target]) {
