@@ -924,19 +924,49 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine subtraction(expr: i32) {
         transition self.value_kinds[expr] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[expr]])
-            _ -> return 0
+            _ -> entry_minimum()
         }
     }
     machine difference(row: OmegaBinaryExpressionSyntax) {
         transition self.slice_length_operand(row.left, slot) {
             1 -> difference_strict(row.right)
-            _ -> return 0
+            _ -> entry_minimum()
         }
     }
     machine difference_strict(amount: i32) {
         transition strict {
             0 -> return 1
-            _ -> return self.prove_bound(source, state_index, before, amount, 1, -1, guard, truth)
+            _ -> difference_positive(self.prove_bound(source, state_index, before, amount, 1, -1, guard, truth))
+        }
+    }
+    machine difference_positive(proved: i32) {
+        transition proved { 1 -> return 1 _ -> entry_minimum() }
+    }
+    // If slot.length has an entry lower bound M >= strict and index <= M - strict,
+    // then index < slot.length (or <= when strict == 0).
+    machine entry_minimum() {
+        transition self.preserve_entry_place(state_index, before, slot, 8) {
+            1 -> next_bound(0)
+            _ -> return 0
+        }
+    }
+    machine next_bound(cursor: i32) {
+        transition cursor < self.bound_count[state_index] {
+            true -> bound_row(cursor, self.entry_bounds[self.bound_first[state_index] + cursor])
+            _ -> return 0
+        }
+    }
+    machine bound_row(cursor: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::Interval -> check_minimum(cursor, row)
+            _ -> next_bound(cursor + 1)
+        }
+    }
+    machine check_minimum(cursor: i32, row: OmegaEntryBound) {
+        transition (row.root == slot) && (row.offset == 8) && (row.field < 0) && (row.minimum >= strict) &&
+            (self.prove_bound(source, state_index, before, index, 0, row.minimum - strict, guard, truth) == 1) {
+            true -> return 1
+            _ -> next_bound(cursor + 1)
         }
     }
 }
@@ -985,15 +1015,33 @@ machine OmegaScalarCompiler::check_slice_index_bound(@mutable self, source: @[u8
     machine unsupported() { self.record_incomplete(4, row.start); return 0; }
 }
 
-machine OmegaScalarCompiler::check_quoted_bytes(@mutable self, expression: i32, expected: i32) -> i32 {
+machine OmegaScalarCompiler::check_quoted_bytes(@mutable self, source: @[u8], expression: i32, expected: i32) -> i32 {
     transition expected == omega_shared_byte_slice() {
         true -> admitted()
-        _ -> unsupported()
+        _ -> fixed_array(self.fixed_array_row(expected))
     }
     machine admitted() {
         self.value_kinds[expression] = OmegaCheckedValueKind::QuotedBytes;
         return 1;
     }
+    machine fixed_array(array: i32) {
+        transition (array >= 0) && (expected == omega_fixed_array_type(array, 0)) &&
+            (self.array_element_kind(source, array) == 8) {
+            true -> fixed_length(array)
+            _ -> unsupported()
+        }
+    }
+    machine fixed_length(array: i32) {
+        transition self.array_count(source, array) == self.parser.expressions[expression].payload2 {
+            true -> admitted_array()
+            _ -> rejected()
+        }
+    }
+    machine admitted_array() {
+        self.value_kinds[expression] = OmegaCheckedValueKind::QuotedBytesArray;
+        return 1;
+    }
+    machine rejected() { self.record_reject(-1, 4, self.parser.expressions[expression].payload0); return 0; }
     machine unsupported() { self.record_incomplete(4, self.parser.expressions[expression].payload0); return 0; }
 }
 
