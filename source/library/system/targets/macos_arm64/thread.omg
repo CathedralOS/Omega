@@ -1,3 +1,4 @@
+use strip_pool_state.omg as strip_state;
 use thread.omg as thread;
 use worker_pool_state.omg as pool_state;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
@@ -113,6 +114,49 @@ public DarwinTaskThreadHost satisfies |thread|::TaskThreadHost {
             @mutable handle,
             0u64,
             pool
+        );
+        transition rc == 0i32 {
+            true -> handle,
+            false -> 0u64
+        }
+    }
+}
+
+public boundary trait DarwinStripThreadEntry {
+    machine run(slot: @mutable |strip_state|::StripWorkerSlot) -> u64
+    reaches none
+    terminates?;
+}
+
+public DarwinStripWorkerEntry satisfies DarwinStripThreadEntry {
+    machine run(slot: @mutable |strip_state|::StripWorkerSlot) -> u64
+    reaches none
+    terminates? {
+        |strip_state|::run_strip_worker(slot);
+        0u64
+    }
+}
+
+boundary trait DarwinStripThreadIo {
+    machine pthread_create_strip<const Entry: DarwinStripThreadEntry::run>(
+        thread_out: @mutable u64,
+        attributes: u64,
+        native callback start_routine from Entry,
+        argument: @mutable |strip_state|::StripWorkerSlot
+    ) -> i32
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+}
+
+public DarwinStripThreadHost satisfies |thread|::StripThreadHost {
+    machine spawn_strip_worker(slot: @mutable |strip_state|::StripWorkerSlot) -> u64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        mutable handle: u64 = 0u64;
+        let rc: i32 = DarwinStripThreadIo::pthread_create_strip::<DarwinStripWorkerEntry::run>(
+            @mutable handle,
+            0u64,
+            slot
         );
         transition rc == 0i32 {
             true -> handle,

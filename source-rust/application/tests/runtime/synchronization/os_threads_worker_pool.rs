@@ -191,3 +191,256 @@ fn worker_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
         }
     }
 }
+
+fn write_strip_pool_project(dir: &std::path::Path) {
+    fs::write(
+        dir.join("main.omg"),
+        r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/strip_pool.omg as strip_pool;
+use {system}/strip_pool_state.omg as strip_state;
+use {system}/virtual_memory.omg as vmem;
+
+public TestStripTask satisfies |strip_state|::StripWorkerTask {
+    machine run(slot: @mutable |strip_state|::StripWorkerSlot)
+    reaches none
+    terminates? {
+        let n: u64 = slot.in_len;
+        let k: u8 = (slot.job_kind & 255u64) as u8;
+        let wid: u64 = slot.worker_id;
+        slot.scr_buf[0u64] = (wid & 255u64) as u8;
+        transition n <= 1048576u64 {
+            true -> do_xor(slot, n, 0u64, k),
+            false -> set_err(slot)
+        }
+
+        machine do_xor(slot: @mutable |strip_state|::StripWorkerSlot, n: u64, i: u64, k: u8)
+        requires n <= 1048576u64, i <= n
+        reaches none
+        terminates? {
+            transition i < n {
+                true -> step(slot, n, i, k),
+                false -> finish(slot, n)
+            }
+        }
+
+        machine step(slot: @mutable |strip_state|::StripWorkerSlot, n: u64, i: u64, k: u8)
+        requires n <= 1048576u64, i < n
+        reaches none
+        terminates? {
+            slot.out_buf[i] = slot.in_buf[i] ^ k;
+            do_xor(slot, n, i + 1u64, k)
+        }
+
+        machine finish(slot: @mutable |strip_state|::StripWorkerSlot, n: u64)
+        reaches none {
+            slot.result_len = n;
+            slot.status = 0u64;
+        }
+
+        machine set_err(slot: @mutable |strip_state|::StripWorkerSlot)
+        reaches none {
+            slot.result_len = 0u64;
+            slot.status = 1u64;
+        }
+    }
+}
+
+public machine main()
+blocks?
+terminates?
+reaches |core_wait|::WaitWake, |vmem|::OsPageMemory
+crashes? Trap crashes? Abort {
+    let total_units: u64 = 1024u64;
+    let stride: u64 = 64u64;
+    let bytes: u64 = 65536u64;
+
+    mutable in_arr: [u8; 65536];
+    mutable out_arr: [u8; 65536];
+    fill_pattern(@mutable in_arr[..], 0u64);
+
+    mutable pool: |strip_pool|::StripPool = |strip_pool|::create_pool();
+    let params: [u64; 16] = [
+        stride, stride, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+    ];
+
+    let r1: |strip_pool|::StripBatchSummary = blocks? |strip_pool|::dispatch_strips(
+        @mutable pool, @in_arr[..], @mutable out_arr[..],
+        total_units, stride, stride, 1u64, false, 90u64, params
+    );
+    let ok1: bool = verify_xor(@in_arr[..], @out_arr[..], bytes, 0u64, 90u8)
+        && r1.total_result_len == bytes && r1.status == 0u64 && r1.strip_count == 1u64;
+
+    let r4: |strip_pool|::StripBatchSummary = blocks? |strip_pool|::dispatch_strips(
+        @mutable pool, @in_arr[..], @mutable out_arr[..],
+        total_units, stride, stride, 4u64, false, 165u64, params
+    );
+    let ok4: bool = verify_xor(@in_arr[..], @out_arr[..], bytes, 0u64, 165u8)
+        && r4.total_result_len == bytes && r4.status == 0u64 && r4.strip_count == 4u64;
+
+    let r8: |strip_pool|::StripBatchSummary = blocks? |strip_pool|::dispatch_strips(
+        @mutable pool, @in_arr[..], @mutable out_arr[..],
+        total_units, stride, stride, 8u64, true, 60u64, params
+    );
+    let ok8: bool = verify_xor(@in_arr[..], @out_arr[..], bytes, 0u64, 60u8)
+        && r8.total_result_len == bytes && r8.status == 0u64 && r8.strip_count == 8u64;
+
+    |strip_pool|::destroy_pool(move pool);
+
+    transition ok1 && ok4 && ok8 {
+        true -> ok(),
+        false -> fail()
+    }
+
+    machine ok() reaches none {}
+    machine fail() reaches none crashes? Trap { crash Trap; }
+
+    machine fill_pattern(buf: @mutable [u8], i: u64)
+    requires i <= buf.length
+    reaches none
+    terminates? {
+        transition i < buf.length {
+            true -> step(buf, i),
+            false -> noop()
+        }
+        machine step(buf: @mutable [u8], i: u64)
+        requires i < buf.length
+        reaches none
+        terminates? {
+            buf[i] = ((i *% 31u64 +% 17u64) & 255u64) as u8;
+            fill_pattern(buf, i + 1u64)
+        }
+        machine noop() reaches none {}
+    }
+
+    machine verify_xor(src: @[u8], dst: @[u8], n: u64, i: u64, k: u8) -> bool
+    requires n <= src.length, n <= dst.length, i <= n
+    reaches none
+    terminates? {
+        transition i < n {
+            true -> step(src, dst, n, i, k),
+            false -> true
+        }
+        machine step(src: @[u8], dst: @[u8], n: u64, i: u64, k: u8) -> bool
+        requires n <= src.length, n <= dst.length, i < n
+        reaches none
+        terminates? {
+            transition dst[i] == (src[i] ^ k) {
+                true -> verify_xor(src, dst, n, i + 1u64, k),
+                false -> false
+            }
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        dir.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/strip_pool_state.omg as strip_state;
+use {system}/virtual_memory.omg as vm;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "strip_pool_test" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|vm|::OsPageMemory>(plan),
+        Build::service::<|core_wait|::WaitWake>(plan)
+    ];
+    _ = |dependency|::add(plan, system, @system_reach[..]);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |app|::TestStripTask>(plan, windows_x86_64);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |app|::TestStripTask>(plan, windows_arm64);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |app|::TestStripTask>(plan, linux_x86_64);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |app|::TestStripTask>(plan, linux_arm64);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |app|::TestStripTask>(plan, macos_arm64);
+    Build::select_provider::<|strip_state|::StripWorkerTask, |app|::TestStripTask>(plan, macos_x86_64);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn strip_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
+    let scratch = TempDir::new("omega_strip_pool_test");
+    let app_dir = scratch.path().join("app");
+    fs::create_dir(&app_dir).unwrap();
+    write_strip_pool_project(&app_dir);
+
+    let library_root = workspace_root().join("source").join("library");
+    for target in [
+        "windows_x86_64",
+        "windows_arm64",
+        "linux_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "macos_x86_64",
+    ] {
+        let out_dir = scratch.path().join(format!("out_{target}"));
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(&app_dir)
+            .env("OMEGA_LIBRARY_ROOT", &library_root)
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
+            .stdin(Stdio::null())
+            .args([
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir.to_str().unwrap(),
+                "build.omg",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "native StripPool build failed for {target}:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let exe_name = if target.starts_with("windows") {
+            "omega-program.exe"
+        } else {
+            "omega-program"
+        };
+        let exe_path = out_dir.join(exe_name);
+        assert!(
+            exe_path.is_file(),
+            "missing published native executable for {target}: {}",
+            exe_path.display()
+        );
+
+        let is_current_host = (cfg!(all(target_os = "windows", target_arch = "x86_64"))
+            && target == "windows_x86_64")
+            || (cfg!(all(target_os = "windows", target_arch = "aarch64"))
+                && target == "windows_arm64")
+            || (cfg!(all(target_os = "linux", target_arch = "x86_64")) && target == "linux_x86_64")
+            || (cfg!(all(target_os = "linux", target_arch = "aarch64")) && target == "linux_arm64")
+            || (cfg!(all(target_os = "macos", target_arch = "aarch64")) && target == "macos_arm64")
+            || (cfg!(all(target_os = "macos", target_arch = "x86_64")) && target == "macos_x86_64");
+
+        if is_current_host {
+            for iteration in 1..=5 {
+                let run = Command::new(&exe_path)
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                assert!(
+                    run.status.success(),
+                    "native StripPool execution failed on {target} (run {iteration}): {run:?}"
+                );
+            }
+        }
+    }
+}
