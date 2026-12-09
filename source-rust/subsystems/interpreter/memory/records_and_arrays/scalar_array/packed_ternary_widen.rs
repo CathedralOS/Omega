@@ -270,4 +270,253 @@ impl TerminalExecution<'_> {
         )?;
         self.scalar_array_values.publish(result.place, snapshot)
     }
+
+    pub(super) fn try_execute_packed_int256(
+        &mut self,
+        result: &StructuralOperationResult,
+        kind: &terminal_psi::OperationKind,
+    ) -> Option<Result<(), TerminalInterpretError>> {
+        use semantic_vocabulary::{
+            PackedIntegerBinaryOperation as Bin, PackedIntegerUnaryOperation as Un,
+        };
+        match kind {
+            terminal_psi::OperationKind::PackedIntegerBinary {
+                operation:
+                    op @ (Bin::WidenAddU8x8ToI16x8
+                    | Bin::WidenAddLowU8x16ToI16x8
+                    | Bin::WidenAddHighU8x16ToI16x8),
+                left,
+                right,
+            } => Some(self.execute_packed_widen_add_u8_to_i16x8(result, *op, left, right)),
+            terminal_psi::OperationKind::PackedIntegerBinary {
+                operation: Bin::WidenMulU8x8ToU16x8,
+                left,
+                right,
+            } => Some(self.execute_packed_widen_mul_u8x8_to_u16x8(result, left, right)),
+            terminal_psi::OperationKind::PackedIntegerBinary {
+                operation:
+                    op @ (Bin::WrappingAddI16x16
+                    | Bin::WrappingSubI16x16
+                    | Bin::MulAddWordsI16x16ToI32x8
+                    | Bin::WrappingAddI32x8
+                    | Bin::WrappingSubI32x8
+                    | Bin::WrappingMulI32x8
+                    | Bin::PackI32x8PairToI16x16Saturating
+                    | Bin::NarrowPairI16x16ToU8x32Saturating),
+                left,
+                right,
+            } => Some(self.execute_packed_int256_binary(result, *op, left, right)),
+            terminal_psi::OperationKind::PackedIntegerUnary {
+                operation:
+                    op @ (Un::ShiftRightArithmeticI16x16 { .. }
+                    | Un::ShiftRightArithmeticI32x8 { .. }
+                    | Un::WidenU8x16ToI16x16
+                    | Un::WidenI16x8ToI32x8),
+                source,
+            } => Some(self.execute_packed_int256_unary(result, *op, source)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn execute_packed_int256_binary(
+        &mut self,
+        result: &StructuralOperationResult,
+        op: PackedIntegerBinaryOperation,
+        left: &StructuralArgument,
+        right: &StructuralArgument,
+    ) -> Result<(), TerminalInterpretError> {
+        let types = self.structural_types();
+        let result_int = terminal_semantics::packed_integer_array_type(
+            types.values(),
+            result.structural_type,
+            op,
+            PackedArrayRole::Result,
+        )
+        .ok_or(malformed())?;
+        let input_check = |ty| {
+            terminal_semantics::packed_integer_array_type(
+                types.values(),
+                ty,
+                op,
+                PackedArrayRole::Input,
+            )
+        };
+        let values: Vec<TerminalScalarValue> = match op {
+            PackedIntegerBinaryOperation::WrappingAddI16x16
+            | PackedIntegerBinaryOperation::WrappingSubI16x16 => {
+                let l: [i64; 16] = self.packed_input_i64_lanes(left, input_check)?;
+                let r: [i64; 16] = self.packed_input_i64_lanes(right, input_check)?;
+                (0..16)
+                    .map(|i| {
+                        let a = l[i] as i16;
+                        let b = r[i] as i16;
+                        let v = if matches!(op, PackedIntegerBinaryOperation::WrappingAddI16x16) {
+                            a.wrapping_add(b)
+                        } else {
+                            a.wrapping_sub(b)
+                        };
+                        TerminalScalarValue::Integer {
+                            scalar_type: result_int,
+                            value: IntegerValue::Signed(i128::from(v)),
+                        }
+                    })
+                    .collect()
+            }
+            PackedIntegerBinaryOperation::MulAddWordsI16x16ToI32x8 => {
+                let l: [i64; 16] = self.packed_input_i64_lanes(left, input_check)?;
+                let r: [i64; 16] = self.packed_input_i64_lanes(right, input_check)?;
+                (0..8)
+                    .map(|k| {
+                        let p0 =
+                            i32::from(l[2 * k] as i16).wrapping_mul(i32::from(r[2 * k] as i16));
+                        let p1 = i32::from(l[2 * k + 1] as i16)
+                            .wrapping_mul(i32::from(r[2 * k + 1] as i16));
+                        let v = p0.wrapping_add(p1);
+                        TerminalScalarValue::Integer {
+                            scalar_type: result_int,
+                            value: IntegerValue::Signed(i128::from(v)),
+                        }
+                    })
+                    .collect()
+            }
+            PackedIntegerBinaryOperation::WrappingAddI32x8
+            | PackedIntegerBinaryOperation::WrappingSubI32x8
+            | PackedIntegerBinaryOperation::WrappingMulI32x8 => {
+                let l: [i64; 8] = self.packed_input_i64_lanes(left, input_check)?;
+                let r: [i64; 8] = self.packed_input_i64_lanes(right, input_check)?;
+                (0..8)
+                    .map(|i| {
+                        let a = l[i] as i32;
+                        let b = r[i] as i32;
+                        let v = match op {
+                            PackedIntegerBinaryOperation::WrappingAddI32x8 => a.wrapping_add(b),
+                            PackedIntegerBinaryOperation::WrappingSubI32x8 => a.wrapping_sub(b),
+                            _ => a.wrapping_mul(b),
+                        };
+                        TerminalScalarValue::Integer {
+                            scalar_type: result_int,
+                            value: IntegerValue::Signed(i128::from(v)),
+                        }
+                    })
+                    .collect()
+            }
+            PackedIntegerBinaryOperation::PackI32x8PairToI16x16Saturating => {
+                let l: [i64; 8] = self.packed_input_i64_lanes(left, input_check)?;
+                let r: [i64; 8] = self.packed_input_i64_lanes(right, input_check)?;
+                l.into_iter()
+                    .chain(r)
+                    .map(|raw| {
+                        let v = (raw as i32).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                        TerminalScalarValue::Integer {
+                            scalar_type: result_int,
+                            value: IntegerValue::Signed(i128::from(v)),
+                        }
+                    })
+                    .collect()
+            }
+            PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating => {
+                let l: [i64; 16] = self.packed_input_i64_lanes(left, input_check)?;
+                let r: [i64; 16] = self.packed_input_i64_lanes(right, input_check)?;
+                l.into_iter()
+                    .chain(r)
+                    .map(|raw| {
+                        let v = (raw as i16).clamp(0, 255) as u8;
+                        TerminalScalarValue::Integer {
+                            scalar_type: result_int,
+                            value: IntegerValue::Unsigned(u128::from(v)),
+                        }
+                    })
+                    .collect()
+            }
+            _ => return Err(malformed()),
+        };
+        let len = values.len() as u64;
+        let snapshot = TerminalScalarArrayValue::collect(
+            result.structural_type,
+            Vec::new(),
+            len,
+            values.into_iter().map(Ok),
+            self.account.as_ref(),
+        )?;
+        self.scalar_array_values.publish(result.place, snapshot)
+    }
+
+    pub(super) fn execute_packed_int256_unary(
+        &mut self,
+        result: &StructuralOperationResult,
+        op: semantic_vocabulary::PackedIntegerUnaryOperation,
+        source: &StructuralArgument,
+    ) -> Result<(), TerminalInterpretError> {
+        use semantic_vocabulary::PackedIntegerUnaryOperation::*;
+        let types = self.structural_types();
+        let result_int = terminal_semantics::packed_integer_unary_array_type(
+            types.values(),
+            result.structural_type,
+            op,
+            PackedArrayRole::Result,
+        )
+        .ok_or(malformed())?;
+        let input_check = |ty| {
+            terminal_semantics::packed_integer_unary_array_type(
+                types.values(),
+                ty,
+                op,
+                PackedArrayRole::Input,
+            )
+        };
+        let values: Vec<TerminalScalarValue> = match op {
+            ShiftRightArithmeticI16x16 { count } => {
+                if count >= 16 {
+                    return Err(malformed());
+                }
+                let src: [i64; 16] = self.packed_input_i64_lanes(source, input_check)?;
+                src.into_iter()
+                    .map(|raw| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from((raw as i16) >> count)),
+                    })
+                    .collect()
+            }
+            ShiftRightArithmeticI32x8 { count } => {
+                if count >= 32 {
+                    return Err(malformed());
+                }
+                let src: [i64; 8] = self.packed_input_i64_lanes(source, input_check)?;
+                src.into_iter()
+                    .map(|raw| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from((raw as i32) >> count)),
+                    })
+                    .collect()
+            }
+            WidenU8x16ToI16x16 => {
+                let src: [u64; 16] = self.packed_input_u64_lanes(source, input_check)?;
+                src.into_iter()
+                    .map(|raw| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from((raw & 0xff) as i16)),
+                    })
+                    .collect()
+            }
+            WidenI16x8ToI32x8 => {
+                let src: [i64; 8] = self.packed_input_i64_lanes(source, input_check)?;
+                src.into_iter()
+                    .map(|raw| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from(i32::from(raw as i16))),
+                    })
+                    .collect()
+            }
+            _ => return Err(malformed()),
+        };
+        let len = values.len() as u64;
+        let snapshot = TerminalScalarArrayValue::collect(
+            result.structural_type,
+            Vec::new(),
+            len,
+            values.into_iter().map(Ok),
+            self.account.as_ref(),
+        )?;
+        self.scalar_array_values.publish(result.place, snapshot)
+    }
 }

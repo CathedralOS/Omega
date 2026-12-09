@@ -7109,3 +7109,175 @@ public machine main() {{
         );
     }
 }
+
+#[test]
+fn packed_avx2_int256_all_ops_agree_psi_native_and_cross_targets() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/i16x16.omg as i16x16;
+use {system}/simd/i32x8.omg as i32x8;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap terminates? {
+    let a16: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
+        10i16, -20i16, 30000i16, -30000i16, 100i16, -100i16, 7i16, -8i16,
+        1000i16, -1000i16, 32767i16, -32768i16, 42i16, -42i16, 512i16, -512i16
+    ]);
+    let b16: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
+        5i16, 4i16, 10000i16, -10000i16, 3i16, -2i16, 1i16, 2i16,
+        200i16, 300i16, 1i16, -1i16, -42i16, 42i16, 10i16, -10i16
+    ]);
+    let add16: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@a16, @b16);
+    let sub16: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_sub(@a16, @b16);
+    let sra16: |simd|::Lanes<i16, 16> = |i16x16|::shift_right_arithmetic::<2u64>(@a16);
+
+    let m_a: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
+        2i16, 3i16, -4i16, 5i16, 100i16, -200i16, 300i16, 400i16,
+        -10i16, -20i16, 1000i16, 2000i16, -32768i16, 0i16, 1i16, -1i16
+    ]);
+    let m_b: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
+        10i16, 20i16, 3i16, 4i16, 5i16, 6i16, -1i16, 2i16,
+        7i16, -8i16, 2i16, -1i16, -1i16, 5i16, 100i16, 50i16
+    ]);
+    let madd: |simd|::Lanes<i32, 8> = |i16x16|::mul_add_words_to_i32x8(@m_a, @m_b);
+
+    let a32: |simd|::Lanes<i32, 8> = |i32x8|::load(@[
+        100i32, -200i32, 50000i32, -50000i32, 1000i32, -1000i32, 32767i32, -32768i32
+    ]);
+    let b32: |simd|::Lanes<i32, 8> = |i32x8|::load(@[
+        25i32, 50i32, -10000i32, 10000i32, 3i32, -4i32, 2i32, -2i32
+    ]);
+    let add32: |simd|::Lanes<i32, 8> = |i32x8|::wrapping_add(@a32, @b32);
+    let sub32: |simd|::Lanes<i32, 8> = |i32x8|::wrapping_sub(@a32, @b32);
+    let mul32: |simd|::Lanes<i32, 8> = |i32x8|::wrapping_mul(@a32, @b32);
+    let sra32: |simd|::Lanes<i32, 8> = |i32x8|::shift_right_arithmetic::<3u64>(@a32);
+
+    // Pack two i32x8 vectors into linear [a32[0..8], b32[0..8]] with signed saturation.
+    let packed16: |simd|::Lanes<i16, 16> = |i32x8|::pack_pair_i16x16_saturating(@a32, @b32);
+
+    // Narrow two i16x16 vectors into linear [p_lo[0..16], p_hi[0..16]] with unsigned saturation.
+    let p_lo: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
+        -5i16, 0i16, 1i16, 255i16, 256i16, 1000i16, -1000i16, 128i16,
+        10i16, 20i16, 30i16, 40i16, 50i16, 60i16, 70i16, 80i16
+    ]);
+    let p_hi: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
+        90i16, 100i16, 110i16, 120i16, 130i16, 140i16, 150i16, 160i16,
+        -1i16, 300i16, 200i16, 210i16, 220i16, 230i16, 240i16, 250i16
+    ]);
+    let narrowed8: |simd|::Lanes<u8, 32> = |i16x16|::narrow_pair_u8x32_saturating(@p_lo, @p_hi);
+
+    // Widen u8x16 -> i16x16 (zero-extend) and i16x8 -> i32x8 (sign-extend).
+    let src_u8: |simd|::Lanes<u8, 16> = |u8x16|::load(@[
+        0u8, 1u8, 127u8, 128u8, 200u8, 255u8, 10u8, 20u8,
+        30u8, 40u8, 50u8, 60u8, 70u8, 80u8, 90u8, 250u8
+    ]);
+    let wide16: |simd|::Lanes<i16, 16> = |i16x16|::widen_u8x16(@src_u8);
+
+    let src_i16: |simd|::Lanes<i16, 8> = |i16x8|::load(@[
+        0i16, 1i16, -1i16, 32767i16, -32768i16, -1234i16, 5678i16, -42i16
+    ]);
+    let wide32: |simd|::Lanes<i32, 8> = |i32x8|::widen_i16x8(@src_i16);
+
+    let ok_16: bool =
+        add16.values[0] == 15i16 && add16.values[2] == -25536i16
+        && add16.values[10] == -32768i16 && add16.values[15] == -522i16
+        && sub16.values[0] == 5i16 && sub16.values[1] == -24i16
+        && sub16.values[11] == -32767i16 && sub16.values[14] == 502i16
+        && sra16.values[0] == 2i16 && sra16.values[1] == -5i16
+        && sra16.values[11] == -8192i16 && sra16.values[15] == -128i16;
+
+    let ok_madd: bool =
+        madd.values[0] == 80i32 && madd.values[1] == 8i32
+        && madd.values[2] == -700i32 && madd.values[3] == 500i32
+        && madd.values[4] == 90i32 && madd.values[5] == 0i32
+        && madd.values[6] == 32768i32 && madd.values[7] == 50i32;
+
+    let ok_32: bool =
+        add32.values[0] == 125i32 && add32.values[1] == -150i32
+        && add32.values[4] == 1003i32 && add32.values[7] == -32770i32
+        && sub32.values[0] == 75i32 && sub32.values[2] == 60000i32
+        && mul32.values[0] == 2500i32 && mul32.values[4] == 3000i32
+        && mul32.values[5] == 4000i32 && mul32.values[7] == 65536i32
+        && sra32.values[0] == 12i32 && sra32.values[1] == -25i32
+        && sra32.values[7] == -4096i32;
+
+    // Verify linear lane order across both 128-bit halves of pack & narrow!
+    let ok_pack: bool =
+        packed16.values[0] == 100i16 && packed16.values[1] == -200i16
+        && packed16.values[2] == 32767i16 && packed16.values[3] == -32768i16
+        && packed16.values[4] == 1000i16 && packed16.values[5] == -1000i16
+        && packed16.values[6] == 32767i16 && packed16.values[7] == -32768i16
+        && packed16.values[8] == 25i16 && packed16.values[9] == 50i16
+        && packed16.values[10] == -10000i16 && packed16.values[11] == 10000i16
+        && packed16.values[12] == 3i16 && packed16.values[13] == -4i16
+        && packed16.values[14] == 2i16 && packed16.values[15] == -2i16;
+
+    let ok_narrow: bool =
+        narrowed8.values[0] == 0u8 && narrowed8.values[3] == 255u8
+        && narrowed8.values[4] == 255u8 && narrowed8.values[6] == 0u8
+        && narrowed8.values[8] == 10u8 && narrowed8.values[15] == 80u8
+        && narrowed8.values[16] == 90u8 && narrowed8.values[23] == 160u8
+        && narrowed8.values[24] == 0u8 && narrowed8.values[25] == 255u8
+        && narrowed8.values[31] == 250u8;
+
+    let ok_widen: bool =
+        wide16.values[0] == 0i16 && wide16.values[3] == 128i16
+        && wide16.values[5] == 255i16 && wide16.values[8] == 30i16
+        && wide16.values[15] == 250i16
+        && wide32.values[0] == 0i32 && wide32.values[2] == -1i32
+        && wide32.values[3] == 32767i32 && wide32.values[4] == -32768i32
+        && wide32.values[5] == -1234i32 && wide32.values[7] == -42i32;
+
+    transition ok_16 && ok_madd && ok_32 && ok_pack && ok_narrow && ok_widen {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) = observations::run(
+                &scratch,
+                &["--every-validator", "--target", target],
+                &["build.omg"],
+            );
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn packed_avx2_int256_rejects_out_of_range_shift() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/i16x16.omg as i16x16;
+
+public machine main() {
+    let a: |simd|::Lanes<i16, 16> = |i16x16|::splat(1i16);
+    let _bad: |simd|::Lanes<i16, 16> = |i16x16|::shift_right_arithmetic::<16u64>(@a);
+}
+"#;
+    let scratch = project_source(source);
+    let (output, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
+    assert!(
+        !output.status.success(),
+        "out-of-range i16x16::shift_right_arithmetic::<16> must be refused at compile time:\n{report}"
+    );
+}

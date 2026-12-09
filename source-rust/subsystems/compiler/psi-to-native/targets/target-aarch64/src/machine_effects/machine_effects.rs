@@ -1734,6 +1734,18 @@ fn encoded_effects(
         | S::PackedMulF32x8Reg
         | S::PackedFmaF32x8Reg
         | S::PackedHsumF32x8ToF32Reg
+        | S::PackedAddI16x16Reg
+        | S::PackedSubI16x16Reg
+        | S::PackedMaddI16x16ToI32x8Reg
+        | S::PackedAddI32x8Reg
+        | S::PackedSubI32x8Reg
+        | S::PackedMulI32x8Reg
+        | S::PackedPackI32x8ToI16x16Reg
+        | S::PackedNarrowI16x16ToU8x32Reg
+        | S::PackedSraI16x16Reg
+        | S::PackedSraI32x8Reg
+        | S::PackedWidenU8x16ToI16x16Reg
+        | S::PackedWidenI16x8ToI32x8Reg
         | S::PackedSanitizeTblIndicesU8x16Reg
         | S::PackedTblU8x16RawReg
         | S::CompareMemI64

@@ -1088,7 +1088,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 506] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 518] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1383,6 +1383,18 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 506] = [
     (MachineAlternativeFamily::PackedMulF32x8Reg, 413),
     (MachineAlternativeFamily::PackedFmaF32x8Reg, 414),
     (MachineAlternativeFamily::PackedHsumF32x8ToF32Reg, 415),
+    (MachineAlternativeFamily::PackedAddI16x16Reg, 635),
+    (MachineAlternativeFamily::PackedSubI16x16Reg, 636),
+    (MachineAlternativeFamily::PackedMaddI16x16ToI32x8Reg, 637),
+    (MachineAlternativeFamily::PackedAddI32x8Reg, 638),
+    (MachineAlternativeFamily::PackedSubI32x8Reg, 639),
+    (MachineAlternativeFamily::PackedMulI32x8Reg, 640),
+    (MachineAlternativeFamily::PackedPackI32x8ToI16x16Reg, 641),
+    (MachineAlternativeFamily::PackedNarrowI16x16ToU8x32Reg, 642),
+    (MachineAlternativeFamily::PackedSraI16x16Reg, 643),
+    (MachineAlternativeFamily::PackedSraI32x8Reg, 644),
+    (MachineAlternativeFamily::PackedWidenU8x16ToI16x16Reg, 645),
+    (MachineAlternativeFamily::PackedWidenI16x8ToI32x8Reg, 646),
     (MachineAlternativeFamily::PackedToGpr64, 418),
     (MachineAlternativeFamily::PackedHighToGpr64, 460),
     (MachineAlternativeFamily::PackedMovemaskU8x16Reg, 606),

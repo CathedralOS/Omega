@@ -1265,6 +1265,149 @@ fn byte_unpack_byte_shifts_word_extract_insert_and_movabs_round_trip() {
     }
 }
 
+#[test]
+fn avx2_int256_instructions_round_trip() {
+    for r0 in [0_u8, 3, 7, 8, 12, 15] {
+        for r1 in [0_u8, 5, 7, 8, 11, 15] {
+            let r2 = (r0 + r1 + 3) & 15;
+            for instruction in [
+                VpaddwYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpsubwYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpmaddwdYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpadddYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpsubdYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpmulldYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpackssdwYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpackuswbYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpermqYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                    imm: 0xd8,
+                },
+                VpsrawImmYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                    count: (r0 + r1) & 15,
+                },
+                VpsradImmYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                    count: (r0 + r1 + 16) & 31,
+                },
+                VpmovzxbwYmm {
+                    destination_ymm: r0,
+                    source_xmm: r1,
+                },
+                VpmovsxwdYmm {
+                    destination_ymm: r0,
+                    source_xmm: r1,
+                },
+            ] {
+                let mut bytes = Vec::new();
+                instruction.encode(&mut bytes).unwrap();
+                bytes.push(0xcc);
+                assert_eq!(
+                    Instruction::decode(&bytes),
+                    Some((instruction, &[0xcc][..])),
+                    "{instruction:?}"
+                );
+            }
+        }
+    }
+    // Spot-check canonical Intel encodings for 256-bit YMM forms.
+    assert_eq!(
+        encode_check(VpaddwYmm {
+            destination_ymm: 0,
+            left_ymm: 1,
+            right_ymm: 2,
+        }),
+        [0xc5, 0xf5, 0xfd, 0xc2]
+    );
+    assert_eq!(
+        encode_check(VpmulldYmm {
+            destination_ymm: 0,
+            left_ymm: 1,
+            right_ymm: 2,
+        }),
+        [0xc4, 0xe2, 0x75, 0x40, 0xc2]
+    );
+    assert_eq!(
+        encode_check(VpermqYmm {
+            destination_ymm: 0,
+            source_ymm: 0,
+            imm: 0xd8,
+        }),
+        [0xc4, 0xe3, 0xfd, 0x00, 0xc0, 0xd8]
+    );
+    assert_eq!(
+        encode_check(VpmovzxbwYmm {
+            destination_ymm: 0,
+            source_xmm: 1,
+        }),
+        [0xc4, 0xe2, 0x7d, 0x30, 0xc1]
+    );
+    assert_eq!(
+        encode_check(VpmovsxwdYmm {
+            destination_ymm: 0,
+            source_xmm: 1,
+        }),
+        [0xc4, 0xe2, 0x7d, 0x23, 0xc1]
+    );
+    for invalid in [
+        VpsrawImmYmm {
+            destination_ymm: 0,
+            source_ymm: 1,
+            count: 16,
+        },
+        VpsradImmYmm {
+            destination_ymm: 0,
+            source_ymm: 1,
+            count: 32,
+        },
+        VpaddwYmm {
+            destination_ymm: 16,
+            left_ymm: 0,
+            right_ymm: 1,
+        },
+    ] {
+        let mut bytes = Vec::new();
+        assert_eq!(invalid.encode(&mut bytes), None);
+        assert!(bytes.is_empty());
+    }
+}
+
 fn encode_check(instruction: Instruction) -> Vec<u8> {
     let mut bytes = Vec::new();
     instruction.encode(&mut bytes).unwrap();

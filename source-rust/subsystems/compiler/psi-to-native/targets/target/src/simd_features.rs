@@ -65,6 +65,7 @@ pub const fn packed_primitive_features(
     let sse4_2 = X86FeatureSet::from_feature(X86::Sse4_2);
     let pclmul = X86FeatureSet::from_feature(X86::Pclmulqdq);
     let avx = X86FeatureSet::from_feature(X86::Avx);
+    let avx2 = X86FeatureSet::from_feature(X86::Avx2);
     let fma3 = X86FeatureSet::from_feature(X86::Fma3);
     let avx2_fma = X86FeatureSet::from_slice(&[X86::Avx2, X86::Fma3]);
 
@@ -285,6 +286,23 @@ pub const fn packed_primitive_features(
         // 256-bit AVX2 + FMA3 binary32 fused multiply-add.
         P::FmaF32x8 => SimdTargetFeatureRequirement {
             x86_64: avx2_fma,
+            aarch64: neon,
+        },
+
+        // 256-bit AVX2 packed integer operations (lowered to 2x128-bit NEON on AArch64).
+        P::WrappingAddI16x16
+        | P::WrappingSubI16x16
+        | P::MulAddWordsI16x16ToI32x8
+        | P::WrappingAddI32x8
+        | P::WrappingSubI32x8
+        | P::WrappingMulI32x8
+        | P::PackI32x8PairToI16x16Saturating
+        | P::NarrowPairI16x16ToU8x32Saturating
+        | P::ShiftRightI16x16
+        | P::ShiftRightI32x8
+        | P::WidenU8x16ToI16x16
+        | P::WidenI16x8ToI32x8 => SimdTargetFeatureRequirement {
+            x86_64: avx2,
             aarch64: neon,
         },
     }

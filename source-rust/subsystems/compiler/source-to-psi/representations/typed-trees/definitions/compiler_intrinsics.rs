@@ -961,6 +961,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::AlignRightBytesU8x16
             | PackedIntegerPrimitive::WidenAddLowU8x16ToI16x8
             | PackedIntegerPrimitive::WidenAddHighU8x16ToI16x8
+            | PackedIntegerPrimitive::WidenU8x16ToI16x16
             | PackedIntegerPrimitive::MovemaskU8x16
             | PackedIntegerPrimitive::LoadLeU32x4 => (u8_atom, 16),
             PackedIntegerPrimitive::ConcatU8x8
@@ -1067,6 +1068,16 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::WidenDupU8x4ToI16x8 => (u8_atom, 4),
             PackedIntegerPrimitive::LoadI16x4ZeroExtend
             | PackedIntegerPrimitive::WidenI16x4ToI32x4 => (i16_atom, 4),
+            PackedIntegerPrimitive::WrappingAddI16x16
+            | PackedIntegerPrimitive::WrappingSubI16x16
+            | PackedIntegerPrimitive::MulAddWordsI16x16ToI32x8
+            | PackedIntegerPrimitive::NarrowPairI16x16ToU8x32Saturating
+            | PackedIntegerPrimitive::ShiftRightI16x16 => (i16_atom, 16),
+            PackedIntegerPrimitive::WrappingAddI32x8
+            | PackedIntegerPrimitive::WrappingSubI32x8
+            | PackedIntegerPrimitive::WrappingMulI32x8
+            | PackedIntegerPrimitive::PackI32x8PairToI16x16Saturating
+            | PackedIntegerPrimitive::ShiftRightI32x8 => (i32_atom, 8),
             _ => (i16_atom, 8),
         };
     let (result, result_lanes): (_, usize) =
@@ -1104,7 +1115,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::Interleave3U8x16 => (u8_atom, 48),
             PackedIntegerPrimitive::Deinterleave4U8x16
             | PackedIntegerPrimitive::Interleave4U8x16 => (u8_atom, 64),
-            PackedIntegerPrimitive::Interleave4U8x8 => (u8_atom, 32),
+            PackedIntegerPrimitive::Interleave4U8x8
+            | PackedIntegerPrimitive::NarrowPairI16x16ToU8x32Saturating => (u8_atom, 32),
             PackedIntegerPrimitive::WrappingAddU32x4
             | PackedIntegerPrimitive::UdotU8x16ToU32x4
             | PackedIntegerPrimitive::LoadLeU32x4
@@ -1161,6 +1173,17 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::FmaF32x8
             | PackedIntegerPrimitive::SplatF32x8 => (f32_atom, 8),
             PackedIntegerPrimitive::HsumF32x8 => (f32_atom, 1),
+            PackedIntegerPrimitive::WrappingAddI16x16
+            | PackedIntegerPrimitive::WrappingSubI16x16
+            | PackedIntegerPrimitive::PackI32x8PairToI16x16Saturating
+            | PackedIntegerPrimitive::ShiftRightI16x16
+            | PackedIntegerPrimitive::WidenU8x16ToI16x16 => (i16_atom, 16),
+            PackedIntegerPrimitive::MulAddWordsI16x16ToI32x8
+            | PackedIntegerPrimitive::WrappingAddI32x8
+            | PackedIntegerPrimitive::WrappingSubI32x8
+            | PackedIntegerPrimitive::WrappingMulI32x8
+            | PackedIntegerPrimitive::ShiftRightI32x8
+            | PackedIntegerPrimitive::WidenI16x8ToI32x8 => (i32_atom, 8),
             PackedIntegerPrimitive::WrappingAddI32x4
             | PackedIntegerPrimitive::WrappingMulI32x4
             | PackedIntegerPrimitive::WrappingSubI32x4
@@ -1273,6 +1296,7 @@ fn packed_immediate_contracts(
             | PackedIntegerPrimitive::ShiftRightLogicalU32x4
             | PackedIntegerPrimitive::ShiftLeftI32x4
             | PackedIntegerPrimitive::ShiftRightLogicalI32x4
+            | PackedIntegerPrimitive::ShiftRightI32x8
     ) {
         32
     } else if matches!(

@@ -69,7 +69,7 @@ pub(super) fn vec_u128_scalar_type() -> semantic_vocabulary::ScalarType {
     )
 }
 
-fn vec_u256_scalar_type() -> semantic_vocabulary::ScalarType {
+pub(super) fn vec_u256_scalar_type() -> semantic_vocabulary::ScalarType {
     semantic_vocabulary::ScalarType::Integer(
         semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 256)
             .expect("u256 integer type"),

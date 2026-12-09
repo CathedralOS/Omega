@@ -381,6 +381,18 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedMulF32x8Reg
         | SelectedInstructionKind::PackedFmaF32x8Reg
         | SelectedInstructionKind::PackedHsumF32x8ToF32Reg
+        | SelectedInstructionKind::PackedAddI16x16Reg
+        | SelectedInstructionKind::PackedSubI16x16Reg
+        | SelectedInstructionKind::PackedMaddI16x16ToI32x8Reg
+        | SelectedInstructionKind::PackedAddI32x8Reg
+        | SelectedInstructionKind::PackedSubI32x8Reg
+        | SelectedInstructionKind::PackedMulI32x8Reg
+        | SelectedInstructionKind::PackedPackI32x8ToI16x16Reg
+        | SelectedInstructionKind::PackedNarrowI16x16ToU8x32Reg
+        | SelectedInstructionKind::PackedSraI16x16Reg { .. }
+        | SelectedInstructionKind::PackedSraI32x8Reg { .. }
+        | SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg
+        | SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
         | SelectedInstructionKind::PackedConcatU8x8Reg
         | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
         | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
