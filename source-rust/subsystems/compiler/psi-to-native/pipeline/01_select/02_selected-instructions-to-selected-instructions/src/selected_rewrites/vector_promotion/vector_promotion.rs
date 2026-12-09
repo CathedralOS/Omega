@@ -541,18 +541,18 @@ fn match_gpr32_zero_ext_bytes(
 }
 
 #[derive(Clone, Copy)]
-enum ExtStore8Source {
+enum ExtStoreSource {
     Zero,
-    VecLow8(VirtualRegisterId),
-    VecHigh8(VirtualRegisterId),
+    VecSlice(VirtualRegisterId, u8),
     GprSplat(VirtualRegisterId, u8),
 }
 
 #[derive(Clone, Copy)]
-struct ExtStore8Info {
+struct ExtStoreInfo {
+    width: u8,
     base: VirtualRegisterId,
     offset: u32,
-    source: ExtStore8Source,
+    source: ExtStoreSource,
 }
 
 #[derive(Clone, Copy)]
@@ -1417,14 +1417,13 @@ fn promote_function(
         .iter()
         .map(|slot| (slot.id, slot.byte_size as usize))
         .collect();
-    let empty_non_escaping = HashSet::new();
-    let empty_edge_reads = HashMap::new();
+    let pre_slot_analysis = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs_pre);
     let empty_folded = HashSet::new();
     dce_and_copy_prop(
         function,
         &slot_sizes,
-        &empty_non_escaping,
-        &empty_edge_reads,
+        &pre_slot_analysis.non_escaping_slots,
+        &pre_slot_analysis.structural_edge_read_slots,
         &multi_def_vregs_pre,
         &empty_folded,
     );
@@ -1718,7 +1717,7 @@ fn promote_function(
             gpr_scaled: HashMap::new(),
             materialized_scaled_mul: HashMap::new(),
             materialized_indexed_base: HashMap::new(),
-            ext_store8_info: HashMap::new(),
+            ext_store_info: HashMap::new(),
             ext_load8_origin: HashMap::new(),
             ext_load4_origin: HashMap::new(),
             ext_load_pair_vec: HashMap::new(),
@@ -1737,7 +1736,7 @@ fn promote_function(
 
         if let Some(saved) = forwarded_state.remove(&block_idx) {
             ctx.restore_state(saved);
-            ctx.ext_store8_info.clear();
+            ctx.ext_store_info.clear();
         } else {
             for (&vreg, &(def_b, slot, offset)) in &slot_analysis.ptr_to_slot_global {
                 if def_b != block_idx && cfg.dom[block_idx][def_b] {
@@ -2019,7 +2018,7 @@ fn promote_function(
 
         coalesce_external_stores(
             &mut out,
-            &mut ctx.ext_store8_info,
+            &mut ctx.ext_store_info,
             environment,
             packed_keys,
             vec128_class,
@@ -2889,6 +2888,7 @@ mod cleanup_passes;
 mod external_coalescing;
 mod if_convert;
 mod licm;
+mod packed_inst_promotion;
 mod scalar_float_promotion;
 mod scalar_immediates;
 mod slot_analysis;

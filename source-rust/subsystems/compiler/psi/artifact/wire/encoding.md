@@ -1301,7 +1301,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 150 | MachineAddress | machine id |
 | 151 | ByteSequenceRead | source place id + structural access + structural path + index value id + length value id + obligation id |
 | 152 | ByteSequenceWrite | destination place id + structural access + structural path + index value id + value id + length value id + obligation id |
-| 153 | PackedFloatUnary | selector byte (0 SplatF32x8, 1 HsumF32x8, 2 SqrtF32x4, 3 SqrtF64x2, 4 ConvertI32x4ToF32x4, 5 ConvertF32x4ToI32x4Saturating, 6 NegF32x4), source structural argument |
+| 153 | PackedFloatUnary | selector byte (0 SplatF32x8, 1 HsumF32x8, 2 SqrtF32x4, 3 SqrtF64x2, 4 ConvertI32x4ToF32x4, 5 ConvertF32x4ToI32x4Saturating, 6 NegF32x4, 7 ShuffleF32x4 + `u8` control mask), source structural argument |
 | 154 | FxState | `u8` operation (0 Save, 1 Restore) + structural argument |
 | 155 | IntegerBitOp | `u8` operation (0 TrailingZeros, 1 LeadingZeros, 2 SwapBytes) + operand value id |
 | 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16), a, b, and c structural arguments |

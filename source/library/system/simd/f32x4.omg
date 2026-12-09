@@ -349,22 +349,9 @@ public machine shuffle_const<const Control: u64>(
     input: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4>
 requires Control < 256u64 {
-    let raw: [u32; 4] = [
-        |flt|::to_bits(input.values[0]),
-        |flt|::to_bits(input.values[1]),
-        |flt|::to_bits(input.values[2]),
-        |flt|::to_bits(input.values[3])
-    ];
-    mutable out: [u32; 4];
-    asm { vpshufd out, raw, Control }
-    |simd|::Lanes {
-        values: [
-            |flt|::from_bits(out[0]),
-            |flt|::from_bits(out[1]),
-            |flt|::from_bits(out[2]),
-            |flt|::from_bits(out[3])
-        ]
-    }
+    mutable out: [f32; 4];
+    asm { vpshufd_f32x4 out, input.values, Control }
+    |simd|::Lanes { values: out }
 }
 
 // Reverse lane order (`[3, 2, 1, 0]`).

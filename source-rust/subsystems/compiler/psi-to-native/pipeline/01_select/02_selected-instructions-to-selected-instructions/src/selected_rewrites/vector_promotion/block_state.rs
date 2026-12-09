@@ -30,7 +30,7 @@ pub(super) struct BlockCtx<'a> {
     pub(super) materialized_scaled_mul: HashMap<(VirtualRegisterId, u64), VirtualRegisterId>,
     pub(super) materialized_indexed_base:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
-    pub(super) ext_store8_info: HashMap<SelectedInstructionId, ExtStore8Info>,
+    pub(super) ext_store_info: HashMap<SelectedInstructionId, ExtStoreInfo>,
     pub(super) ext_load8_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
     pub(super) ext_load4_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
     pub(super) ext_load_pair_vec:
@@ -76,7 +76,7 @@ pub(super) struct SavedBlockCtxState {
     pub(super) materialized_scaled_mul: HashMap<(VirtualRegisterId, u64), VirtualRegisterId>,
     pub(super) materialized_indexed_base:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
-    pub(super) ext_store8_info: HashMap<SelectedInstructionId, ExtStore8Info>,
+    pub(super) ext_store_info: HashMap<SelectedInstructionId, ExtStoreInfo>,
     pub(super) ext_load8_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
     pub(super) ext_load4_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
     pub(super) ext_load_pair_vec:
@@ -118,7 +118,7 @@ impl<'a> BlockCtx<'a> {
             gpr_scaled: self.gpr_scaled.clone(),
             materialized_scaled_mul: self.materialized_scaled_mul.clone(),
             materialized_indexed_base: self.materialized_indexed_base.clone(),
-            ext_store8_info: self.ext_store8_info.clone(),
+            ext_store_info: self.ext_store_info.clone(),
             ext_load8_origin: self.ext_load8_origin.clone(),
             ext_load4_origin: self.ext_load4_origin.clone(),
             ext_load_pair_vec: self.ext_load_pair_vec.clone(),
@@ -148,7 +148,7 @@ impl<'a> BlockCtx<'a> {
         self.gpr_scaled = state.gpr_scaled;
         self.materialized_scaled_mul = state.materialized_scaled_mul;
         self.materialized_indexed_base = state.materialized_indexed_base;
-        self.ext_store8_info = state.ext_store8_info;
+        self.ext_store_info = state.ext_store_info;
         self.ext_load8_origin = state.ext_load8_origin;
         self.ext_load4_origin = state.ext_load4_origin;
         self.ext_load_pair_vec = state.ext_load_pair_vec;
@@ -1233,11 +1233,14 @@ fn match_gpr_splat(slice: &[SymByte]) -> Option<(VirtualRegisterId, u8)> {
 
 /// Match an 8-byte slice that repeats the low `1`, `2`, `4`, or `8` bytes of a
 /// single GPR across all lanes (one 64-bit half of a 16-byte splat).
-pub(super) fn match_gpr_splat_half(slice: &[SymByte]) -> Option<(VirtualRegisterId, u8)> {
-    if slice.len() != 8 {
+pub(super) fn match_gpr_splat_bytes(slice: &[SymByte]) -> Option<(VirtualRegisterId, u8)> {
+    if slice.len() != 4 && slice.len() != 8 {
         return None;
     }
     for lane_bytes in [1usize, 2, 4, 8] {
+        if lane_bytes > slice.len() {
+            continue;
+        }
         if let Some(g) = match_gpr_bytes(&slice[..lane_bytes])
             && slice
                 .chunks_exact(lane_bytes)

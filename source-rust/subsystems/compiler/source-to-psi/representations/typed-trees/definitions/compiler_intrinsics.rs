@@ -1002,7 +1002,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::CmpLtF32x4
             | PackedIntegerPrimitive::CmpLeF32x4
             | PackedIntegerPrimitive::FmaF32x4
-            | PackedIntegerPrimitive::BitSelectF32x4 => (f32_atom, 4),
+            | PackedIntegerPrimitive::BitSelectF32x4
+            | PackedIntegerPrimitive::ShuffleF32x4 => (f32_atom, 4),
             PackedIntegerPrimitive::AddF64x2
             | PackedIntegerPrimitive::SubF64x2
             | PackedIntegerPrimitive::MulF64x2
@@ -1131,7 +1132,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::NegF32x4
             | PackedIntegerPrimitive::ConvertI32x4ToF32x4
             | PackedIntegerPrimitive::FmaF32x4
-            | PackedIntegerPrimitive::BitSelectF32x4 => (f32_atom, 4),
+            | PackedIntegerPrimitive::BitSelectF32x4
+            | PackedIntegerPrimitive::ShuffleF32x4 => (f32_atom, 4),
             PackedIntegerPrimitive::AddF64x2
             | PackedIntegerPrimitive::SubF64x2
             | PackedIntegerPrimitive::MulF64x2
@@ -1235,7 +1237,10 @@ fn packed_immediate_contracts(
 ) -> bool {
     use crate::source_state::expression::{BinaryOperator, ExpressionNode};
     use crate::source_state::types::TypeReferenceNode;
-    let expected_limit = if matches!(primitive, PackedIntegerPrimitive::ShuffleU32x4) {
+    let expected_limit = if matches!(
+        primitive,
+        PackedIntegerPrimitive::ShuffleU32x4 | PackedIntegerPrimitive::ShuffleF32x4
+    ) {
         256
     } else if matches!(
         primitive,

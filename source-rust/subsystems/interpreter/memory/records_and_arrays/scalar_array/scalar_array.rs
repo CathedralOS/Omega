@@ -1062,6 +1062,22 @@ impl TerminalExecution<'_> {
                             f32::from_bits(a[3].to_bits() ^ 0x8000_0000),
                         ]
                     }
+                    PackedFloatUnaryOperation::ShuffleF32x4 { control } => {
+                        let a = self.packed_input_f32_vec(source, 4, |ty| {
+                            terminal_semantics::packed_float_unary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        })?;
+                        vec![
+                            a[usize::from(control & 3)],
+                            a[usize::from((control >> 2) & 3)],
+                            a[usize::from((control >> 4) & 3)],
+                            a[usize::from((control >> 6) & 3)],
+                        ]
+                    }
                     PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => {
                         if source.access != StructuralAccess::SharedBorrow {
                             return Err(malformed());

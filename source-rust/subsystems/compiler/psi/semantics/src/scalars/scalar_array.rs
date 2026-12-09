@@ -368,9 +368,10 @@ pub fn packed_float_unary_operand_type<'types>(
         (HsumF32x8, PackedFloatRole::Result) => {
             plain_f32_array_type(types, root, 1).map(ScalarType::IeeeFloat)
         }
-        (SqrtF32x4 | NegF32x4, PackedFloatRole::FirstInput | PackedFloatRole::Result) => {
-            plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat)
-        }
+        (
+            SqrtF32x4 | NegF32x4 | ShuffleF32x4 { .. },
+            PackedFloatRole::FirstInput | PackedFloatRole::Result,
+        ) => plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat),
         (SqrtF64x2, PackedFloatRole::FirstInput | PackedFloatRole::Result) => {
             plain_f64_array_type(types, root, 2).map(ScalarType::IeeeFloat)
         }

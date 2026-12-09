@@ -1,10 +1,197 @@
 use super::cleanup::merge_provenance_into;
 use super::*;
 
+#[derive(Clone, Copy)]
+enum CoalescedVecSource {
+    Existing(VirtualRegisterId),
+    Zero,
+    GprSplat(VirtualRegisterId, u8),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn materialize_coalesced_vec(
+    insts: &mut [SelectedInstruction],
+    removed: &mut [bool],
+    slot_idx: usize,
+    vec_src: CoalescedVecSource,
+    last_zero_store: &mut Option<(usize, VirtualRegisterId)>,
+    last_broadcast: &mut Option<(usize, VirtualRegisterId, u8, VirtualRegisterId)>,
+    end_idx: usize,
+    environment: &ValidatedTargetRegisterEnvironment,
+    packed_keys: &PackedRegKeys,
+    vec128_class: RegisterClassId,
+    is_barrier_free: &dyn Fn(&SelectedInstruction) -> bool,
+    next_inst_id: &mut u32,
+    next_vreg_id: &mut u32,
+    added_vregs: &mut Vec<VirtualRegister>,
+) -> Result<VirtualRegisterId, StructuralRewriteError> {
+    match vec_src {
+        CoalescedVecSource::Existing(v) => Ok(v),
+        CoalescedVecSource::Zero => {
+            // Keep the zero in a vector register only across a store run that
+            // the selector can cross. An intervening call can clobber every lane.
+            let reusable = last_zero_store.filter(|&(last, _)| {
+                last < slot_idx && insts[last + 1..slot_idx].iter().all(is_barrier_free)
+            });
+            let zero = if let Some((_, zero)) = reusable {
+                zero
+            } else {
+                let z_id = SelectedInstructionId(*next_inst_id);
+                *next_inst_id += 1;
+                let z_reg = VirtualRegisterId(*next_vreg_id);
+                *next_vreg_id += 1;
+                added_vregs.push(VirtualRegister {
+                    id: z_reg,
+                    scalar_type: packed_vector_scalar_type(),
+                    class: vec128_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: z_id,
+                        operand: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+                let z_row = constraint_row(environment, packed_keys.materialize_zero)?;
+                let z_inst = SelectedInstruction {
+                    id: z_id,
+                    kind: SelectedInstructionKind::PackedMaterializeZero,
+                    constraint: packed_keys.materialize_zero,
+                    operands: make_operands(z_row, &[z_reg]),
+                    implicit_uses: z_row.implicit_uses.clone(),
+                    implicit_defs: z_row.implicit_defs.clone(),
+                    clobbers: z_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                };
+                insts[slot_idx] = z_inst;
+                removed[slot_idx] = false;
+                z_reg
+            };
+            *last_zero_store = Some((end_idx, zero));
+            Ok(zero)
+        }
+        CoalescedVecSource::GprSplat(gpr, lane_bytes) => {
+            let reusable = last_broadcast.filter(|&(last, last_g, last_lb, _)| {
+                last < slot_idx
+                    && last_g == gpr
+                    && last_lb == lane_bytes
+                    && insts[last + 1..slot_idx].iter().all(is_barrier_free)
+            });
+            let vec_reg = if let Some((_, _, _, v)) = reusable {
+                v
+            } else {
+                let b_key = packed_keys
+                    .broadcast_gpr
+                    .ok_or_else(StructuralRewriteError::custody)?;
+                let b_id = SelectedInstructionId(*next_inst_id);
+                *next_inst_id += 1;
+                let b_row = constraint_row(environment, b_key)?;
+                let def_idx = b_row
+                    .operands
+                    .iter()
+                    .position(|o| matches!(o.access, RegisterOperandAccess::Def))
+                    .ok_or(StructuralRewriteError::MissingConstraint(b_key))?;
+                let b_reg = VirtualRegisterId(*next_vreg_id);
+                *next_vreg_id += 1;
+                added_vregs.push(VirtualRegister {
+                    id: b_reg,
+                    scalar_type: packed_vector_scalar_type(),
+                    class: vec128_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: b_id,
+                        operand: def_idx as u16,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+                let mut vregs = Vec::with_capacity(b_row.operands.len());
+                for idx in 0..b_row.operands.len() {
+                    if idx == def_idx {
+                        vregs.push(b_reg);
+                    } else {
+                        vregs.push(gpr);
+                    }
+                }
+                let b_inst = SelectedInstruction {
+                    id: b_id,
+                    kind: SelectedInstructionKind::PackedBroadcastGpr { lane_bytes },
+                    constraint: b_key,
+                    operands: make_operands(b_row, &vregs),
+                    implicit_uses: b_row.implicit_uses.clone(),
+                    implicit_defs: b_row.implicit_defs.clone(),
+                    clobbers: b_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                };
+                insts[slot_idx] = b_inst;
+                removed[slot_idx] = false;
+                b_reg
+            };
+            *last_broadcast = Some((end_idx, gpr, lane_bytes, vec_reg));
+            Ok(vec_reg)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_coalesced_store128(
+    insts: &mut [SelectedInstruction],
+    removed: &mut [bool],
+    drop_indices: &[usize],
+    last_idx: usize,
+    base: VirtualRegisterId,
+    low_off: u32,
+    store_vreg: VirtualRegisterId,
+    environment: &ValidatedTargetRegisterEnvironment,
+    packed_keys: &PackedRegKeys,
+    next_inst_id: &mut u32,
+) -> Result<
+    (
+        Vec<SelectedInstructionId>,
+        SelectedInstructionId,
+        SelectedInstructionId,
+    ),
+    StructuralRewriteError,
+> {
+    let coalesced_id = SelectedInstructionId(*next_inst_id);
+    *next_inst_id += 1;
+    let store_row = constraint_row(environment, packed_keys.store_128)?;
+    let old_last = insts[last_idx].id;
+    let mut prov = insts[last_idx].provenance.clone();
+    let mut deleted = Vec::with_capacity(drop_indices.len());
+    for &idx in drop_indices {
+        let old_id = insts[idx].id;
+        let dropped_prov = insts[idx].provenance.clone();
+        merge_provenance_into(&mut prov, dropped_prov);
+        removed[idx] = true;
+        deleted.push(old_id);
+    }
+    insts[last_idx] = SelectedInstruction {
+        id: coalesced_id,
+        kind: SelectedInstructionKind::PackedStore128 {
+            byte_offset: low_off,
+        },
+        constraint: packed_keys.store_128,
+        operands: make_operands(store_row, &[base, store_vreg]),
+        implicit_uses: store_row.implicit_uses.clone(),
+        implicit_defs: store_row.implicit_defs.clone(),
+        clobbers: store_row.clobbers.clone(),
+        provenance: prov,
+    };
+    Ok((deleted, old_last, coalesced_id))
+}
+
+fn inst_redefines(inst: &SelectedInstruction, vreg: VirtualRegisterId) -> bool {
+    inst.operands.iter().any(|o| {
+        matches!(
+            o.access,
+            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+        ) && o.virtual_register == vreg
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn coalesce_external_stores(
     insts: &mut Vec<SelectedInstruction>,
-    ext_store8_info: &mut HashMap<SelectedInstructionId, ExtStore8Info>,
+    ext_store_info: &mut HashMap<SelectedInstructionId, ExtStoreInfo>,
     environment: &ValidatedTargetRegisterEnvironment,
     packed_keys: &PackedRegKeys,
     vec128_class: RegisterClassId,
@@ -26,12 +213,31 @@ pub(super) fn coalesce_external_stores(
             block_local_ptrs.entry(vreg).or_insert(orig);
         }
     }
-    #[derive(Clone, Copy)]
-    enum CoalescedVecSource {
-        Existing(VirtualRegisterId),
-        Zero,
-        GprSplat(VirtualRegisterId, u8),
-    }
+
+    let is_barrier_free = |instruction: &SelectedInstruction| {
+        is_memory_barrier_free_for_coalesce(instruction, local_slots, &block_local_ptrs)
+    };
+    let mut record_coalesced_mem =
+        |deleted: &[SelectedInstructionId],
+         old_last: SelectedInstructionId,
+         coalesced_id: SelectedInstructionId| {
+            mem_delete.extend(deleted.iter().copied());
+            let mut updated_existing = false;
+            for targets in mem_remap.values_mut() {
+                for (target_is_read, id) in targets.iter_mut() {
+                    if !*target_is_read && *id == old_last {
+                        *id = coalesced_id;
+                        updated_existing = true;
+                    }
+                }
+            }
+            if !updated_existing {
+                mem_remap
+                    .entry(old_last)
+                    .or_default()
+                    .push((false, coalesced_id));
+            }
+        };
 
     let mut last_zero_store: Option<(usize, VirtualRegisterId)> = None;
     let mut last_broadcast: Option<(usize, VirtualRegisterId, u8, VirtualRegisterId)> = None;
@@ -43,11 +249,11 @@ pub(super) fn coalesce_external_stores(
             i += 1;
             continue;
         }
-        let Some(info1) = ext_store8_info.get(&insts[i].id).copied() else {
+        let Some(info1) = ext_store_info.get(&insts[i].id).copied() else {
             i += 1;
             continue;
         };
-        if !insts[i].provenance.obligations.is_empty() {
+        if info1.width != 8 || !insts[i].provenance.obligations.is_empty() {
             i += 1;
             continue;
         }
@@ -59,26 +265,25 @@ pub(super) fn coalesce_external_stores(
             if removed[j] {
                 continue;
             }
-            if let Some(info2) = ext_store8_info.get(&mid.id).copied()
+            if let Some(info2) = ext_store_info.get(&mid.id).copied()
+                && info2.width == 8
                 && info2.base == info1.base
                 && (info1.offset.saturating_add(8) == info2.offset
                     || info2.offset.saturating_add(8) == info1.offset)
             {
                 let compatible = match (info1.source, info2.source) {
-                    (ExtStore8Source::Zero, ExtStore8Source::Zero) => {
-                        Some(CoalescedVecSource::Zero)
-                    }
-                    (ExtStore8Source::VecLow8(v1), ExtStore8Source::VecHigh8(v2))
+                    (ExtStoreSource::Zero, ExtStoreSource::Zero) => Some(CoalescedVecSource::Zero),
+                    (ExtStoreSource::VecSlice(v1, 0), ExtStoreSource::VecSlice(v2, 8))
                         if v1 == v2 && info1.offset.saturating_add(8) == info2.offset =>
                     {
                         Some(CoalescedVecSource::Existing(v1))
                     }
-                    (ExtStore8Source::VecHigh8(v1), ExtStore8Source::VecLow8(v2))
+                    (ExtStoreSource::VecSlice(v1, 8), ExtStoreSource::VecSlice(v2, 0))
                         if v1 == v2 && info2.offset.saturating_add(8) == info1.offset =>
                     {
                         Some(CoalescedVecSource::Existing(v1))
                     }
-                    (ExtStore8Source::GprSplat(g1, lb1), ExtStore8Source::GprSplat(g2, lb2))
+                    (ExtStoreSource::GprSplat(g1, lb1), ExtStoreSource::GprSplat(g2, lb2))
                         if g1 == g2
                             && lb1 == lb2
                             && packed_keys.broadcast_gpr.is_some()
@@ -101,13 +306,8 @@ pub(super) fn coalesce_external_stores(
                     break;
                 }
             }
-            if !is_memory_barrier_free_for_coalesce(mid, local_slots, &block_local_ptrs)
-                || mid.operands.iter().any(|o| {
-                    matches!(
-                        o.access,
-                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) && o.virtual_register == info1.base
-                })
+            if !is_barrier_free(mid)
+                || inst_redefines(mid, info1.base)
                 || multi_def_vregs.contains(&info1.base)
             {
                 break;
@@ -118,158 +318,232 @@ pub(super) fn coalesce_external_stores(
             let old1 = insts[i].id;
             let prov1 = insts[i].provenance.clone();
             removed[i] = true;
-            let store_vreg = match vec_src {
-                CoalescedVecSource::Existing(v) => v,
-                CoalescedVecSource::Zero => {
-                    // Keep the zero in a vector register only across a store run that
-                    // the selector can cross. An intervening call can clobber every lane.
-                    let reusable = last_zero_store.filter(|&(last, _)| {
-                        last < i
-                            && insts[last + 1..i].iter().all(|instruction| {
-                                is_memory_barrier_free_for_coalesce(
-                                    instruction,
-                                    local_slots,
-                                    &block_local_ptrs,
-                                )
-                            })
-                    });
-                    let zero = if let Some((_, zero)) = reusable {
-                        zero
-                    } else {
-                        let z_id = SelectedInstructionId(*next_inst_id);
-                        *next_inst_id += 1;
-                        let z_reg = VirtualRegisterId(*next_vreg_id);
-                        *next_vreg_id += 1;
-                        added_vregs.push(VirtualRegister {
-                            id: z_reg,
-                            scalar_type: packed_vector_scalar_type(),
-                            class: vec128_class,
-                            origin: VirtualRegisterOrigin::InstructionScratch {
-                                instruction: z_id,
-                                operand: 0,
-                            },
-                            definition_site: None,
-                            entry_fixed_view: None,
-                        });
-                        let z_row = constraint_row(environment, packed_keys.materialize_zero)?;
-                        let z_inst = SelectedInstruction {
-                            id: z_id,
-                            kind: SelectedInstructionKind::PackedMaterializeZero,
-                            constraint: packed_keys.materialize_zero,
-                            operands: make_operands(z_row, &[z_reg]),
-                            implicit_uses: z_row.implicit_uses.clone(),
-                            implicit_defs: z_row.implicit_defs.clone(),
-                            clobbers: z_row.clobbers.clone(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        };
-                        insts[i] = z_inst;
-                        removed[i] = false;
-                        z_reg
-                    };
-                    last_zero_store = Some((j, zero));
-                    zero
-                }
-                CoalescedVecSource::GprSplat(gpr, lane_bytes) => {
-                    let reusable = last_broadcast.filter(|&(last, last_g, last_lb, _)| {
-                        last < i
-                            && last_g == gpr
-                            && last_lb == lane_bytes
-                            && insts[last + 1..i].iter().all(|instruction| {
-                                is_memory_barrier_free_for_coalesce(
-                                    instruction,
-                                    local_slots,
-                                    &block_local_ptrs,
-                                )
-                            })
-                    });
-                    let vec_reg = if let Some((_, _, _, v)) = reusable {
-                        v
-                    } else {
-                        let b_key = packed_keys
-                            .broadcast_gpr
-                            .ok_or_else(StructuralRewriteError::custody)?;
-                        let b_id = SelectedInstructionId(*next_inst_id);
-                        *next_inst_id += 1;
-                        let b_row = constraint_row(environment, b_key)?;
-                        let def_idx = b_row
-                            .operands
-                            .iter()
-                            .position(|o| matches!(o.access, RegisterOperandAccess::Def))
-                            .ok_or(StructuralRewriteError::MissingConstraint(b_key))?;
-                        let b_reg = VirtualRegisterId(*next_vreg_id);
-                        *next_vreg_id += 1;
-                        added_vregs.push(VirtualRegister {
-                            id: b_reg,
-                            scalar_type: packed_vector_scalar_type(),
-                            class: vec128_class,
-                            origin: VirtualRegisterOrigin::InstructionScratch {
-                                instruction: b_id,
-                                operand: def_idx as u16,
-                            },
-                            definition_site: None,
-                            entry_fixed_view: None,
-                        });
-                        let mut vregs = Vec::with_capacity(b_row.operands.len());
-                        for idx in 0..b_row.operands.len() {
-                            if idx == def_idx {
-                                vregs.push(b_reg);
-                            } else {
-                                vregs.push(gpr);
-                            }
-                        }
-                        let b_inst = SelectedInstruction {
-                            id: b_id,
-                            kind: SelectedInstructionKind::PackedBroadcastGpr { lane_bytes },
-                            constraint: b_key,
-                            operands: make_operands(b_row, &vregs),
-                            implicit_uses: b_row.implicit_uses.clone(),
-                            implicit_defs: b_row.implicit_defs.clone(),
-                            clobbers: b_row.clobbers.clone(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        };
-                        insts[i] = b_inst;
-                        removed[i] = false;
-                        b_reg
-                    };
-                    last_broadcast = Some((j, gpr, lane_bytes, vec_reg));
-                    vec_reg
-                }
-            };
-            let coalesced_id = SelectedInstructionId(*next_inst_id);
-            *next_inst_id += 1;
-            let store_row = constraint_row(environment, packed_keys.store_128)?;
+            let store_vreg = materialize_coalesced_vec(
+                insts,
+                &mut removed,
+                i,
+                vec_src,
+                &mut last_zero_store,
+                &mut last_broadcast,
+                j,
+                environment,
+                packed_keys,
+                vec128_class,
+                &is_barrier_free,
+                next_inst_id,
+                next_vreg_id,
+                added_vregs,
+            )?;
+            if !removed[i] {
+                merge_provenance_into(&mut insts[j].provenance, prov1);
+                let (mut deleted, old_last, coalesced_id) = emit_coalesced_store128(
+                    insts,
+                    &mut removed,
+                    &[],
+                    j,
+                    info1.base,
+                    low_off,
+                    store_vreg,
+                    environment,
+                    packed_keys,
+                    next_inst_id,
+                )?;
+                deleted.push(old1);
+                record_coalesced_mem(&deleted, old_last, coalesced_id);
+            } else {
+                let (deleted, old_last, coalesced_id) = emit_coalesced_store128(
+                    insts,
+                    &mut removed,
+                    &[i],
+                    j,
+                    info1.base,
+                    low_off,
+                    store_vreg,
+                    environment,
+                    packed_keys,
+                    next_inst_id,
+                )?;
+                record_coalesced_mem(&deleted, old_last, coalesced_id);
+            }
+        }
+        i += 1;
+    }
 
-            let old2 = insts[j].id;
-            let mut prov = insts[j].provenance.clone();
-            merge_provenance_into(&mut prov, prov1);
-            insts[j] = SelectedInstruction {
-                id: coalesced_id,
-                kind: SelectedInstructionKind::PackedStore128 {
-                    byte_offset: low_off,
-                },
-                constraint: packed_keys.store_128,
-                operands: make_operands(store_row, &[info1.base, store_vreg]),
-                implicit_uses: store_row.implicit_uses.clone(),
-                implicit_defs: store_row.implicit_defs.clone(),
-                clobbers: store_row.clobbers.clone(),
-                provenance: prov,
-            };
-            mem_delete.insert(old1);
-            let mut updated_existing = false;
-            for targets in mem_remap.values_mut() {
-                for (target_is_read, id) in targets.iter_mut() {
-                    if !*target_is_read && *id == old2 {
-                        *id = coalesced_id;
-                        updated_existing = true;
+    // Coalesce 4 x 4-byte external stores (offsets `low_off + {0, 4, 8, 12}` in any order)
+    // from the same vec128 register, all-zero constants, or splatted GPR into `PackedStore128`.
+    let arch = environment.physical().model().architecture;
+    let find_4x4_group = |insts: &[SelectedInstruction],
+                          removed: &[bool],
+                          start: usize,
+                          info0: ExtStoreInfo,
+                          low_off: u32,
+                          vec_src: CoalescedVecSource|
+     -> Option<[usize; 4]> {
+        if !packed_mem_offset_supported(arch, low_off, 16) {
+            return None;
+        }
+        let rel0 = info0.offset.checked_sub(low_off)?;
+        if !matches!(rel0, 0 | 4 | 8 | 12) {
+            return None;
+        }
+        let mut slots = [None; 4];
+        slots[(rel0 / 4) as usize] = Some(start);
+        let limit = (start + 1 + MAX_EXTERNAL_COALESCE_WINDOW * 2).min(insts.len());
+        for (j, mid) in insts.iter().enumerate().take(limit).skip(start + 1) {
+            if removed[j] {
+                continue;
+            }
+            if let Some(mid_info) = ext_store_info.get(&mid.id).copied()
+                && mid_info.width == 4
+                && mid_info.base == info0.base
+                && mid.provenance.obligations.is_empty()
+                && let Some(rel) = mid_info.offset.checked_sub(low_off)
+                && matches!(rel, 0 | 4 | 8 | 12)
+            {
+                let lane = (rel / 4) as usize;
+                let source_matches = match (vec_src, mid_info.source) {
+                    (CoalescedVecSource::Existing(v), ExtStoreSource::VecSlice(v2, vo2)) => {
+                        v == v2 && u32::from(vo2) == rel
                     }
+                    (CoalescedVecSource::Zero, ExtStoreSource::Zero) => true,
+                    (CoalescedVecSource::GprSplat(g, lb), ExtStoreSource::GprSplat(g2, lb2)) => {
+                        g == g2 && lb == lb2
+                    }
+                    _ => false,
+                };
+                if !source_matches || slots[lane].is_some() {
+                    break;
                 }
+                slots[lane] = Some(j);
+                if let [Some(s0), Some(s1), Some(s2), Some(s3)] = slots {
+                    return Some([s0, s1, s2, s3]);
+                }
+                continue;
             }
-            if !updated_existing {
-                mem_remap
-                    .entry(old2)
-                    .or_default()
-                    .push((false, coalesced_id));
+            if !is_barrier_free(mid)
+                || inst_redefines(mid, info0.base)
+                || match vec_src {
+                    CoalescedVecSource::Existing(v) | CoalescedVecSource::GprSplat(v, _) => {
+                        inst_redefines(mid, v)
+                    }
+                    CoalescedVecSource::Zero => false,
+                }
+            {
+                break;
             }
+        }
+        None
+    };
+
+    let mut i = 0;
+    while i < insts.len() {
+        if removed[i] {
+            i += 1;
+            continue;
+        }
+        let Some(info0) = ext_store_info.get(&insts[i].id).copied() else {
+            i += 1;
+            continue;
+        };
+        if info0.width != 4
+            || !insts[i].provenance.obligations.is_empty()
+            || multi_def_vregs.contains(&info0.base)
+        {
+            i += 1;
+            continue;
+        }
+        let found = match info0.source {
+            ExtStoreSource::VecSlice(v, vec_off)
+                if vec_off.is_multiple_of(4) && vec_off <= 12 && !multi_def_vregs.contains(&v) =>
+            {
+                info0
+                    .offset
+                    .checked_sub(u32::from(vec_off))
+                    .and_then(|low_off| {
+                        let vec_src = CoalescedVecSource::Existing(v);
+                        find_4x4_group(insts, &removed, i, info0, low_off, vec_src)
+                            .map(|group| (low_off, vec_src, group))
+                    })
+            }
+            ExtStoreSource::Zero => {
+                let vec_src = CoalescedVecSource::Zero;
+                [info0.offset, info0.offset.saturating_sub(12)]
+                    .into_iter()
+                    .find_map(|low_off| {
+                        find_4x4_group(insts, &removed, i, info0, low_off, vec_src)
+                            .map(|group| (low_off, vec_src, group))
+                    })
+            }
+            ExtStoreSource::GprSplat(g, lb)
+                if packed_keys.broadcast_gpr.is_some() && !multi_def_vregs.contains(&g) =>
+            {
+                let vec_src = CoalescedVecSource::GprSplat(g, lb);
+                [info0.offset, info0.offset.saturating_sub(12)]
+                    .into_iter()
+                    .find_map(|low_off| {
+                        find_4x4_group(insts, &removed, i, info0, low_off, vec_src)
+                            .map(|group| (low_off, vec_src, group))
+                    })
+            }
+            _ => None,
+        };
+
+        if let Some((low_off, vec_src, mut group)) = found {
+            group.sort_unstable();
+            let [s0, s1, s2, s3] = group;
+            debug_assert_eq!(s0, i);
+            let old0_id = insts[s0].id;
+            let old0_prov = insts[s0].provenance.clone();
+            removed[s0] = true;
+            let store_vreg = materialize_coalesced_vec(
+                insts,
+                &mut removed,
+                s0,
+                vec_src,
+                &mut last_zero_store,
+                &mut last_broadcast,
+                s3,
+                environment,
+                packed_keys,
+                vec128_class,
+                &is_barrier_free,
+                next_inst_id,
+                next_vreg_id,
+                added_vregs,
+            )?;
+            let (deleted, old_last, coalesced_id) = if !removed[s0] {
+                // `s0` was reused to host `PackedMaterializeZero` / `PackedBroadcastGpr`;
+                // record its old ID/provenance directly onto `s3` before replacing `s3`.
+                merge_provenance_into(&mut insts[s3].provenance, old0_prov);
+                let (mut deleted, old_last, coalesced_id) = emit_coalesced_store128(
+                    insts,
+                    &mut removed,
+                    &[s1, s2],
+                    s3,
+                    info0.base,
+                    low_off,
+                    store_vreg,
+                    environment,
+                    packed_keys,
+                    next_inst_id,
+                )?;
+                deleted.push(old0_id);
+                (deleted, old_last, coalesced_id)
+            } else {
+                emit_coalesced_store128(
+                    insts,
+                    &mut removed,
+                    &[s0, s1, s2],
+                    s3,
+                    info0.base,
+                    low_off,
+                    store_vreg,
+                    environment,
+                    packed_keys,
+                    next_inst_id,
+                )?
+            };
+            record_coalesced_mem(&deleted, old_last, coalesced_id);
         }
         i += 1;
     }

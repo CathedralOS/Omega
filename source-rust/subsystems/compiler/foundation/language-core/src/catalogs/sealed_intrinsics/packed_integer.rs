@@ -162,10 +162,11 @@ pub enum PackedIntegerPrimitive {
     TableLookup2U8x16,
     NegF32x4,
     BitSelectF32x4,
+    ShuffleF32x4,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 159] = [
+    pub const ALL: [Self; 160] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -325,6 +326,7 @@ impl PackedIntegerPrimitive {
         Self::BitAndNotU8x16,
         Self::ShiftLeftI32x4,
         Self::ShiftRightLogicalI32x4,
+        Self::ShuffleF32x4,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -493,6 +495,7 @@ impl PackedIntegerPrimitive {
             Self::TableLookup2U8x16 => "vtbl2_u8x16",
             Self::NegF32x4 => "vnegps",
             Self::BitSelectF32x4 => "vbslps",
+            Self::ShuffleF32x4 => "vpshufd_f32x4",
         }
     }
 
@@ -662,6 +665,7 @@ impl PackedIntegerPrimitive {
             | Self::ConvertI32x4ToF32x4
             | Self::ConvertF32x4ToI32x4Saturating
             | Self::ShuffleU32x4
+            | Self::ShuffleF32x4
             | Self::NegF32x4 => 1,
         }
     }
@@ -683,7 +687,8 @@ impl PackedIntegerPrimitive {
             | Self::ShiftLeftBytesU8x16
             | Self::ShiftRightBytesU8x16
             | Self::AlignRightBytesU8x16
-            | Self::ShuffleU32x4 => 1,
+            | Self::ShuffleU32x4
+            | Self::ShuffleF32x4 => 1,
             _ => 0,
         }
     }
@@ -701,4 +706,3 @@ impl PackedIntegerPrimitive {
         })
     }
 }
-

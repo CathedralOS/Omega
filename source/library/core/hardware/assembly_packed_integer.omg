@@ -699,6 +699,12 @@ reaches none
 requires Control < 256u64
 ;
 
+// Permute four packed binary32 lanes by an 8-bit immediate control (`Control < 256`).
+public machine vpshufd_f32x4<'input, const Control: u64>(source: @'input [f32; 4]) -> [f32; 4]
+reaches none
+requires Control < 256u64
+;
+
 // Lane-wise IEEE-754 `minNum` on four binary32 lanes (`-0.0 < +0.0`, non-NaN wins over NaN).
 public machine vminps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
 reaches none

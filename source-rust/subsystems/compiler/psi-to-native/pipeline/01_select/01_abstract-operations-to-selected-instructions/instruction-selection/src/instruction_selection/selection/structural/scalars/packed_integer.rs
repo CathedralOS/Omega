@@ -1158,6 +1158,14 @@ pub(crate) fn emit(
                         .packed_neg_f32x4
                         .ok_or_else(invalid)?,
                 ),
+                semantic_vocabulary::PackedFloatUnaryOperation::ShuffleF32x4 { control } => (
+                    SelectedInstructionKind::PackedShuffleU32x4 { control: *control },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_u32x4
+                        .ok_or_else(invalid)?,
+                ),
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2 => (
                     SelectedInstructionKind::PackedSqrtF64x2,
                     builder
@@ -2186,6 +2194,7 @@ fn packed_instruction_primitive(
             Some(match operation {
                 FU::SqrtF32x4 => P::SqrtF32x4,
                 FU::NegF32x4 => P::NegF32x4,
+                FU::ShuffleF32x4 { .. } => P::ShuffleF32x4,
                 FU::SqrtF64x2 => P::SqrtF64x2,
                 FU::ConvertI32x4ToF32x4 => P::ConvertI32x4ToF32x4,
                 FU::ConvertF32x4ToI32x4Saturating => P::ConvertF32x4ToI32x4Saturating,
@@ -2712,6 +2721,9 @@ fn packed_consumer_admits_vector(
                 }
                 semantic_vocabulary::PackedFloatUnaryOperation::NegF32x4 => {
                     SelectedInstructionKind::PackedNegF32x4
+                }
+                semantic_vocabulary::PackedFloatUnaryOperation::ShuffleF32x4 { control } => {
+                    SelectedInstructionKind::PackedShuffleU32x4 { control: *control }
                 }
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2 => {
                     SelectedInstructionKind::PackedSqrtF64x2

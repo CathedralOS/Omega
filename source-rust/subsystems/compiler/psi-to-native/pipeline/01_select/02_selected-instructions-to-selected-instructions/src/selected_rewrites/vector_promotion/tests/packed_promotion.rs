@@ -3720,3 +3720,490 @@ fn fold_constant_branches_prunes_dead_block_and_preserves_op_continuation_work()
         "preserve_calls = false must prune dead call block"
     );
 }
+
+#[test]
+fn coalesces_four_32bit_vector_stores_across_extensions_into_packed_store128() {
+    use selected_instructions::SelectedCallTarget;
+
+    let build_case = |target: NativeTarget,
+                      with_barrier: bool|
+     -> (SelectedFunction, ValidatedTargetRegisterEnvironment) {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let fa_key = keys.frame_address.unwrap();
+        let xor_key = keys.packed_bit_xor_u64x2.unwrap();
+        let load32_key = keys.load32.unwrap();
+        let copy_key = keys.copy_i64;
+        let ext_key = keys.extend_integer_word;
+        let store_key = keys.store.unwrap();
+        let call_key = keys.call_scalar[0];
+        let ret_key = keys.return_unit;
+
+        let fa_row = env.constraint(fa_key).unwrap();
+        let xor_row = env.constraint(xor_key).unwrap();
+        let load32_row = env.constraint(load32_key).unwrap();
+        let copy_row = env.constraint(copy_key).unwrap();
+        let ext_row = env.constraint(ext_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let call_row = env.constraint(call_key).unwrap();
+        let gpr = fa_row.operands[0].class;
+
+        let src_a = VirtualRegisterId(0);
+        let src_b = VirtualRegisterId(1);
+        let dst_ext = VirtualRegisterId(2);
+        let p_tmp = VirtualRegisterId(3);
+        let tmp_slot = LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        };
+
+        let mut vregs = vec![
+            VirtualRegister {
+                id: src_a,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: src_b,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: dst_ext,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(3).unwrap(),
+                    parameter_index: 2,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+        // Vregs 4..16: 4 raw Load32, 4 SignExtendI32, 4 ZeroExtendU32, plus 1 call result if barrier.
+        let mut scratch_ids = vec![(p_tmp, 0u32)];
+        for lane in 0u32..4 {
+            scratch_ids.push((VirtualRegisterId(4 + lane), 2 + lane * 4));
+            scratch_ids.push((VirtualRegisterId(8 + lane), 3 + lane * 4));
+            scratch_ids.push((VirtualRegisterId(12 + lane), 4 + lane * 4));
+        }
+        if with_barrier {
+            scratch_ids.push((VirtualRegisterId(16), 99));
+        }
+        for (vid, iid) in scratch_ids {
+            vregs.push(VirtualRegister {
+                id: vid,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(iid),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+        }
+
+        let mut insts = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(tmp_slot),
+                    byte_offset: 0,
+                },
+                constraint: fa_key,
+                operands: vec![op_from(fa_row, 0, p_tmp)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::PackedBitXorU64x2,
+                constraint: xor_key,
+                operands: vec![
+                    op_from(xor_row, 0, src_a),
+                    op_from(xor_row, 1, src_b),
+                    op_from(xor_row, 2, p_tmp),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+
+        // Emit lane stores out of order (12, 0, 8, 4) with intervening SignExtendI32 + ZeroExtendU32.
+        for (step, lane) in [3u32, 0, 2, 1].into_iter().enumerate() {
+            let off = lane * 4;
+            let raw = VirtualRegisterId(4 + lane);
+            let sext = VirtualRegisterId(8 + lane);
+            let zext = VirtualRegisterId(12 + lane);
+            let base_id = 2 + step as u32 * 4;
+            insts.push(SelectedInstruction {
+                id: SelectedInstructionId(base_id),
+                kind: SelectedInstructionKind::Load32 { byte_offset: off },
+                constraint: load32_key,
+                operands: vec![op_from(load32_row, 0, p_tmp), op_from(load32_row, 1, raw)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            });
+            insts.push(SelectedInstruction {
+                id: SelectedInstructionId(base_id + 1),
+                kind: SelectedInstructionKind::SignExtendI32,
+                constraint: ext_key,
+                operands: vec![op_from(ext_row, 0, raw), op_from(ext_row, 1, sext)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            });
+            insts.push(SelectedInstruction {
+                id: SelectedInstructionId(base_id + 2),
+                kind: SelectedInstructionKind::ZeroExtendU32,
+                constraint: copy_key,
+                operands: vec![op_from(copy_row, 0, sext), op_from(copy_row, 1, zext)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            });
+            insts.push(SelectedInstruction {
+                id: SelectedInstructionId(base_id + 3),
+                kind: SelectedInstructionKind::Store {
+                    byte_offset: off,
+                    byte_size: 4,
+                },
+                constraint: store_key,
+                operands: vec![op_from(store_row, 0, dst_ext), op_from(store_row, 1, zext)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            });
+            if with_barrier && step == 1 {
+                insts.push(SelectedInstruction {
+                    id: SelectedInstructionId(99),
+                    kind: SelectedInstructionKind::CallScalar {
+                        target: SelectedCallTarget::Machine(MachineId::new(2).unwrap()),
+                    },
+                    constraint: call_key,
+                    operands: vec![op_from(call_row, 0, VirtualRegisterId(16))],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+            }
+        }
+
+        let mut func = base_function(
+            vec![SelectedLocalStorageSlot {
+                id: tmp_slot,
+                byte_size: 16,
+                alignment: 16,
+            }],
+            vregs,
+            insts,
+            SelectedInstructionId(100),
+            ret_key,
+        );
+        promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+        (func, env)
+    };
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let (pos, _) = build_case(target, false);
+        let pos_kinds: Vec<_> = pos.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        assert!(
+            pos_kinds.contains(&SelectedInstructionKind::PackedStore128 { byte_offset: 0 }),
+            "expected 4x32 external stores to coalesce into PackedStore128 for {target:?}, got {pos_kinds:?}"
+        );
+        assert!(
+            !pos_kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::PackedStore32 { .. }
+                    | SelectedInstructionKind::Store { .. }
+                    | SelectedInstructionKind::Load32 { .. }
+                    | SelectedInstructionKind::SignExtendI32
+                    | SelectedInstructionKind::ZeroExtendU32
+            )),
+            "expected split 32-bit stores, reloads, and extends eliminated for {target:?}, got {pos_kinds:?}"
+        );
+
+        let (neg, _) = build_case(target, true);
+        let neg_kinds: Vec<_> = neg.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        assert!(
+            !neg_kinds.contains(&SelectedInstructionKind::PackedStore128 { byte_offset: 0 }),
+            "intervening call barrier must block 4x32 coalescing for {target:?}, got {neg_kinds:?}"
+        );
+    }
+}
+
+#[test]
+fn coalesces_eight_16bit_shifted_alu_stores_into_packed_store128() {
+    use selected_instructions::{ShiftDirection, ShiftedAluOp};
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let fa_key = keys.frame_address.unwrap();
+        let xor_key = keys.packed_bit_xor_u64x2.unwrap();
+        let load16_key = keys.load16.unwrap();
+        let copy_key = keys.copy_i64;
+        let ext_key = keys.extend_integer_word;
+        let add_key = keys.add_i64;
+        let store_key = keys.store.unwrap();
+        let ret_key = keys.return_unit;
+
+        let fa_row = env.constraint(fa_key).unwrap();
+        let xor_row = env.constraint(xor_key).unwrap();
+        let load16_row = env.constraint(load16_key).unwrap();
+        let copy_row = env.constraint(copy_key).unwrap();
+        let ext_row = env.constraint(ext_key).unwrap();
+        let add_row = env.constraint(add_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let gpr = fa_row.operands[0].class;
+
+        let src_a = VirtualRegisterId(0);
+        let src_b = VirtualRegisterId(1);
+        let dst_ext = VirtualRegisterId(2);
+        let p_tmp = VirtualRegisterId(3);
+        let tmp_slot = LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        };
+
+        let mut vregs = vec![
+            VirtualRegister {
+                id: src_a,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: src_b,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: dst_ext,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(3).unwrap(),
+                    parameter_index: 2,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: p_tmp,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+
+        let mut next_vid = 4u32;
+        let mut alloc_vreg = |iid: u32| -> VirtualRegisterId {
+            let vid = VirtualRegisterId(next_vid);
+            next_vid += 1;
+            vregs.push(VirtualRegister {
+                id: vid,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(iid),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+            vid
+        };
+
+        let mut insts = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(tmp_slot),
+                    byte_offset: 0,
+                },
+                constraint: fa_key,
+                operands: vec![op_from(fa_row, 0, p_tmp)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::PackedBitXorU64x2,
+                constraint: xor_key,
+                operands: vec![
+                    op_from(xor_row, 0, src_a),
+                    op_from(xor_row, 1, src_b),
+                    op_from(xor_row, 2, p_tmp),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+
+        let mut next_iid = 2u32;
+        for word in 0u32..4 {
+            let mut lane_zexts = [VirtualRegisterId(0); 2];
+            for (sub, out_zext) in lane_zexts.iter_mut().enumerate() {
+                let off = word * 4 + sub as u32 * 2;
+                let i_load = next_iid;
+                next_iid += 1;
+                let raw = alloc_vreg(i_load);
+                insts.push(SelectedInstruction {
+                    id: SelectedInstructionId(i_load),
+                    kind: SelectedInstructionKind::Load16 { byte_offset: off },
+                    constraint: load16_key,
+                    operands: vec![op_from(load16_row, 0, p_tmp), op_from(load16_row, 1, raw)],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+
+                let i_sext = next_iid;
+                next_iid += 1;
+                let sext = alloc_vreg(i_sext);
+                insts.push(SelectedInstruction {
+                    id: SelectedInstructionId(i_sext),
+                    kind: SelectedInstructionKind::SignExtendI16,
+                    constraint: ext_key,
+                    operands: vec![op_from(ext_row, 0, raw), op_from(ext_row, 1, sext)],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+
+                let i_zext = next_iid;
+                next_iid += 1;
+                let zext = alloc_vreg(i_zext);
+                insts.push(SelectedInstruction {
+                    id: SelectedInstructionId(i_zext),
+                    kind: SelectedInstructionKind::ZeroExtendU16,
+                    constraint: copy_key,
+                    operands: vec![op_from(copy_row, 0, sext), op_from(copy_row, 1, zext)],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+                *out_zext = zext;
+            }
+
+            let i_or = next_iid;
+            next_iid += 1;
+            let packed = alloc_vreg(i_or);
+            insts.push(SelectedInstruction {
+                id: SelectedInstructionId(i_or),
+                kind: SelectedInstructionKind::ShiftedAluI64 {
+                    op: ShiftedAluOp::BitwiseOr,
+                    shift_kind: ShiftDirection::Left,
+                    shift: 16,
+                },
+                constraint: add_key,
+                operands: vec![
+                    op_from(add_row, 0, lane_zexts[0]),
+                    op_from(add_row, 1, lane_zexts[1]),
+                    op_from(add_row, 2, packed),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            });
+
+            let i_st = next_iid;
+            next_iid += 1;
+            insts.push(SelectedInstruction {
+                id: SelectedInstructionId(i_st),
+                kind: SelectedInstructionKind::Store {
+                    byte_offset: word * 4,
+                    byte_size: 4,
+                },
+                constraint: store_key,
+                operands: vec![
+                    op_from(store_row, 0, dst_ext),
+                    op_from(store_row, 1, packed),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            });
+        }
+
+        let mut func = base_function(
+            vec![SelectedLocalStorageSlot {
+                id: tmp_slot,
+                byte_size: 16,
+                alignment: 16,
+            }],
+            vregs,
+            insts,
+            SelectedInstructionId(next_iid),
+            ret_key,
+        );
+        promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+        let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        assert!(
+            kinds.contains(&SelectedInstructionKind::PackedStore128 { byte_offset: 0 }),
+            "expected 8x16 ShiftedAluI64 stores to coalesce into PackedStore128 for {target:?}, got {kinds:?}"
+        );
+        assert!(
+            !kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::PackedStore32 { .. }
+                    | SelectedInstructionKind::Store { .. }
+                    | SelectedInstructionKind::Load16 { .. }
+                    | SelectedInstructionKind::SignExtendI16
+                    | SelectedInstructionKind::ZeroExtendU16
+                    | SelectedInstructionKind::ShiftedAluI64 { .. }
+            )),
+            "expected split 16-bit loads, extends, shifted ORs, and 32-bit stores eliminated for {target:?}, got {kinds:?}"
+        );
+    }
+}

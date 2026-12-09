@@ -145,6 +145,7 @@ pub enum PackedFloatUnaryOperation {
     ConvertI32x4ToF32x4,
     ConvertF32x4ToI32x4Saturating,
     NegF32x4,
+    ShuffleF32x4 { control: u8 },
 }
 
 /// Binary packed IEEE-754 binary32 and binary64 operations.
