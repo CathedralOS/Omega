@@ -75,7 +75,8 @@ public machine check_admit_domain_inst(prog: @|pops|::ProgramArena, ir: @|fir|::
             is_flt && (add_m & |arena|::DOM_MASK_FINITE) != 0 && (cs.val_flt_flags[a0] & |cst|::FLT_KNOWN_FINITE) == 0 -> |cint|::reject(cs, |cst|::CHK_FLOAT_NOT_FINITE, idx, ins.src_tok),
             (src_mask & add_m) != 0 -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
             |arena|::has_policy_conflict(src_mask | add_m) -> |cint|::reject(cs, |cst|::CHK_DOMAIN_CONFLICT, idx, ins.src_tok),
-            !|cown|::check_issuance_policy(prog, ir.decl_id, add_m) -> |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
+            !|cown|::check_issuance_policy(prog, ir.decl_id, add_m)
+                && !|cown|::val_issued_by_authorized_call(prog, ir, cs, a0, add_m) -> |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             _ -> copy_facts(dst, a0, add_m, cs)
         }
     }
@@ -1084,6 +1085,8 @@ public machine check_case_payload_inst(prog: @|pops|::ProgramArena, ir: @|fir|::
         let place: |cst|::CaseValue = cs.place_case[pid];
         let requested: u64 = 1u64 << tag;
         let tag_ok: bool = place.mask == requested || |cint|::known_tags(cs, place, 1, |cint|::possible_tags(place.mask)) == requested;
+        let erased_ok: bool = !tag_ok && idx < |fir|::MAX_INSTS && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0
+            && erased_payload_is_tag_guarded(ir, idx, dst, pid, tag);
         let f_idx: u64 = |cown|::sum_var_field_idx_by_off(prog, ir.places[pid].type_id, tag, ins.imm);
         let var_lin: u64 = |cown|::sum_var_linear_mask(prog, ir.places[pid].type_id, tag);
         let cur_lin: u64 = match cs.place_linear_mask[pid] == 9223372036854775808u64 {
@@ -1092,14 +1095,131 @@ public machine check_case_payload_inst(prog: @|pops|::ProgramArena, ir: @|fir|::
         };
         let f_bit: u64 = match f_idx < 32 { true -> (1u64 << f_idx), _ -> 0 };
         let f_is_lin: bool = (var_lin & f_bit) != 0;
-        let lin_ok: bool = !f_is_lin || (cur_lin & f_bit) != 0;
+        let lin_ok: bool = !f_is_lin || (cur_lin & f_bit) != 0 || erased_ok;
         transition {
-            !tag_ok -> |cint|::reject(cs, |cst|::CHK_WRONG_TAG, idx, ins.src_tok),
+            !tag_ok && !erased_ok -> |cint|::reject(cs, |cst|::CHK_WRONG_TAG, idx, ins.src_tok),
             !lin_ok -> |cint|::reject(cs, |cst|::CHK_USE_AFTER_MOVE, idx, ins.src_tok),
-            _ -> commit_cp(prog, ir, ins, dst, pid, same_sum, cur_lin & (~f_bit), cs)
+            _ -> commit_cp(prog, ir, ins, idx, dst, pid, tag, f_idx, tag_ok, same_sum, match erased_ok { true -> cur_lin, _ -> cur_lin & (~f_bit) }, cs)
         }
     }
-    machine commit_cp(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, dst: u64, pid: u64, same_sum: bool, next_lin: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine erased_payload_is_tag_guarded(ir: @|fir|::FlatIR, idx: u64, dst: u64, pid: u64, tag: u64) -> bool
+    requires idx < |fir|::MAX_INSTS terminates? {
+        mutable taint: [u64; 8];
+        taint[0] = dst;
+        scan(ir, idx + 1, pid, tag, @mutable taint, 1, false)
+        machine has_taint(t: @[u64; 8], cnt: u64, v: u64, i: u64) -> bool terminates? {
+            transition {
+                v == 0 || i >= cnt || i >= 8 -> false,
+                t[i] == v -> true,
+                _ -> has_taint(t, cnt, v, i + 1)
+            }
+        }
+        machine lhs_checks_tag(ir: @|fir|::FlatIR, v: u64, pid: u64, tag: u64, depth: u64) -> bool terminates? {
+            let d: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+            transition d > 0 && d < |fir|::MAX_INSTS {
+                true -> {
+                    let i0: |fir|::Inst = ir.insts[d];
+                    match {
+                        i0.op == |fir|::OP_LOG_AND -> (chk_tag_atom(ir, i0.arg0, pid, tag) || chk_tag_atom(ir, i0.arg1, pid, tag)),
+                        _ -> chk_tag_atom(ir, v, pid, tag)
+                    }
+                },
+                _ -> false
+            }
+            machine chk_tag_atom(ir: @|fir|::FlatIR, av: u64, pid: u64, tag: u64) -> bool terminates? {
+                let da: u64 = match av > 0 && av < |fir|::MAX_VALS { true -> ir.vals[av].def_inst, _ -> 0 };
+                transition da > 0 && da < |fir|::MAX_INSTS {
+                    true -> {
+                        let ia: |fir|::Inst = ir.insts[da];
+                        ia.op == |fir|::OP_CMP_EQ && ((is_gt_of(ir, ia.arg0, pid) && is_const_eq(ir, ia.arg1, tag))
+                            || (is_gt_of(ir, ia.arg1, pid) && is_const_eq(ir, ia.arg0, tag)))
+                    },
+                    _ -> false
+                }
+            }
+            machine is_gt_of(ir: @|fir|::FlatIR, v: u64, pid: u64) -> bool terminates? {
+                let d: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+                d > 0 && d < |fir|::MAX_INSTS && ir.insts[d].op == |fir|::OP_GET_TAG && ir.insts[d].arg0 == pid
+            }
+            machine is_const_eq(ir: @|fir|::FlatIR, v: u64, want: u64) -> bool terminates? {
+                let d: u64 = match v > 0 && v < |fir|::MAX_VALS { true -> ir.vals[v].def_inst, _ -> 0 };
+                d > 0 && d < |fir|::MAX_INSTS && ir.insts[d].op == |fir|::OP_CONST_INT && ir.insts[d].imm == want
+            }
+        }
+        machine is_term_op(op: u8) -> bool terminates? {
+            match op {
+                |fir|::OP_BRANCH -> true,
+                |fir|::OP_JUMP -> true,
+                |fir|::OP_RETURN -> true,
+                |fir|::OP_UNREACHABLE -> true,
+                _ -> false
+            }
+        }
+        machine is_pure_er_op(op: u8) -> bool terminates? {
+            match op {
+                |fir|::OP_CMP_LT -> true,
+                |fir|::OP_CMP_LE -> true,
+                |fir|::OP_CMP_EQ -> true,
+                |fir|::OP_CMP_NEQ -> true,
+                |fir|::OP_LOG_AND -> true,
+                |fir|::OP_LOG_OR -> true,
+                |fir|::OP_LOG_NOT -> true,
+                |fir|::OP_ADD_TRAP -> true,
+                |fir|::OP_SUB_TRAP -> true,
+                |fir|::OP_MUL_TRAP -> true,
+                |fir|::OP_CAST -> true,
+                _ -> false
+            }
+        }
+        machine scan(ir: @|fir|::FlatIR, k: u64, pid: u64, tag: u64, t: @mutable [u64; 8], cnt: u64, guarded: bool) -> bool
+        requires cnt <= 8 terminates? {
+            transition k <= ir.inst_count && k < |fir|::MAX_INSTS {
+                true -> step_s(ir, k, pid, tag, t, cnt, guarded),
+                _ -> guarded
+            }
+        }
+        machine step_s(ir: @|fir|::FlatIR, k: u64, pid: u64, tag: u64, t: @mutable [u64; 8], cnt: u64, guarded: bool) -> bool
+        requires k < |fir|::MAX_INSTS, cnt <= 8 terminates? {
+            let i0: |fir|::Inst = ir.insts[k];
+            let op: u8 = i0.op;
+            transition is_term_op(op) {
+                true -> guarded,
+                _ -> step_use(ir, k, i0, pid, tag, t, cnt, guarded)
+            }
+        }
+        machine step_use(ir: @|fir|::FlatIR, k: u64, i0: |fir|::Inst, pid: u64, tag: u64, t: @mutable [u64; 8], cnt: u64, guarded: bool) -> bool
+        requires k < |fir|::MAX_INSTS, cnt <= 8 terminates? {
+            let u0: bool = has_taint(t, cnt, i0.arg0, 0);
+            let u1: bool = has_taint(t, cnt, i0.arg1, 0);
+            transition u0 || u1 {
+                true -> step_tainted(ir, k, i0, u0, u1, pid, tag, t, cnt, guarded),
+                _ -> scan(ir, k + 1, pid, tag, t, cnt, guarded)
+            }
+        }
+        machine step_tainted(ir: @|fir|::FlatIR, k: u64, i0: |fir|::Inst, u0: bool, u1: bool, pid: u64, tag: u64, t: @mutable [u64; 8], cnt: u64, guarded: bool) -> bool
+        requires k < |fir|::MAX_INSTS, cnt <= 8 terminates? {
+            let is_er: bool = (ir.inst_flags[k] & |fir|::INST_ERASED) != 0;
+            transition is_er {
+                true -> step_er(ir, k, i0, u0, u1, pid, tag, t, cnt, guarded),
+                _ -> false
+            }
+        }
+        machine step_er(ir: @|fir|::FlatIR, k: u64, i0: |fir|::Inst, u0: bool, u1: bool, pid: u64, tag: u64, t: @mutable [u64; 8], cnt: u64, guarded: bool) -> bool
+        requires k < |fir|::MAX_INSTS, cnt <= 8 terminates? {
+            let is_and: bool = i0.op == |fir|::OP_LOG_AND;
+            let guard_ok: bool = is_and && ((u1 && !u0 && lhs_checks_tag(ir, i0.arg0, pid, tag, 0))
+                || (u0 && !u1 && lhs_checks_tag(ir, i0.arg1, pid, tag, 0)));
+            transition {
+                guard_ok -> scan(ir, k + 1, pid, tag, t, cnt, true),
+                i0.dst > 0 && is_pure_er_op(i0.op) && cnt < 8 -> {
+                    t[cnt] = i0.dst;
+                    scan(ir, k + 1, pid, tag, t, cnt + 1, guarded)
+                },
+                _ -> false
+            }
+        }
+    }
+    machine commit_cp(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, tag: u64, f_idx: u64, tag_ok: bool, same_sum: bool, next_lin: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
         cs.place_linear_mask[pid] = next_lin;
         match same_sum {
@@ -1128,7 +1248,159 @@ public machine check_case_payload_inst(prog: @|pops|::ProgramArena, ir: @|fir|::
             },
             _ -> {}
         };
-        |cint|::set_val_bounds(dst, |cint|::carrier_min_p(prog, ins.type_id), |cint|::carrier_max_sm_p(prog, ins.type_id), cs)
+        set_cp_bounds(prog, ir, ins, idx, dst, pid, tag, f_idx, tag_ok, cs)
+    }
+    machine set_cp_bounds(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, tag: u64, f_idx: u64, tag_ok: bool, cs: @mutable |cst|::CheckState) -> bool
+    requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
+        transition tag_ok {
+            true -> try_inherit_cp(prog, ir, ins, idx, dst, pid, tag, f_idx, cs),
+            _ -> |cint|::set_val_bounds(dst, |cint|::carrier_min_p(prog, ins.type_id), |cint|::carrier_max_sm_p(prog, ins.type_id), cs)
+        }
+        machine try_inherit_cp(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, tag: u64, f_idx: u64, cs: @mutable |cst|::CheckState) -> bool
+        requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
+            let mc_v: u64 = match idx < |fir|::MAX_INSTS { true -> find_make_case_arg(ir, idx, pid, tag, f_idx), _ -> 0 };
+            transition mc_v > 0 && mc_v < |fir|::MAX_VALS {
+                true -> apply_cp_src(prog, ins.type_id, dst, mc_v, false, cs),
+                _ -> try_entry_cp(prog, ir, ins, dst, pid, tag, cs)
+            }
+        }
+        machine try_entry_cp(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, dst: u64, pid: u64, tag: u64, cs: @mutable |cst|::CheckState) -> bool
+        requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
+            intersect_entry_cp(prog, ir, ins.type_id, dst, pid, tag, ins.imm, cs)
+        }
+        machine apply_cp_src(prog: @|pops|::ProgramArena, ty: u16, dst: u64, src_v: u64, add_rel: bool, cs: @mutable |cst|::CheckState) -> bool
+        requires dst < |fir|::MAX_VALS, src_v < |fir|::MAX_VALS terminates? {
+            let cmin: |cint|::SmInt = |cint|::carrier_min_p(prog, ty);
+            let cmax: |cint|::SmInt = |cint|::carrier_max_sm_p(prog, ty);
+            transition cs.val_known[src_v] == 1 {
+                true -> {
+                    let lo: |cint|::SmInt = |cint|::sm_max(cmin, |cint|::SmInt { neg: cs.val_lo_neg[src_v], mag: cs.val_lo[src_v] });
+                    let hi: |cint|::SmInt = |cint|::sm_min(cmax, |cint|::SmInt { neg: cs.val_hi_neg[src_v], mag: cs.val_hi[src_v] });
+                    match |cint|::sm_le(lo, hi) {
+                        true -> {
+                            let ok: bool = |cint|::set_val_bounds(dst, lo, hi, cs);
+                            match ok {
+                                true -> {
+                                    |crel|::record_val_alias(dst, src_v, cs);
+                                    match add_rel && src_v < 1024 {
+                                        true -> { |crel|::record_rel_le(dst, src_v, cs); |crel|::record_rel_le(src_v, dst, cs); },
+                                        _ -> {}
+                                    };
+                                },
+                                _ -> {}
+                            };
+                            ok
+                        },
+                        _ -> |cint|::set_val_bounds(dst, cmin, cmax, cs)
+                    }
+                },
+                _ -> |cint|::set_val_bounds(dst, cmin, cmax, cs)
+            }
+        }
+    }
+    machine find_make_case_arg(ir: @|fir|::FlatIR, cur: u64, pid: u64, tag: u64, f_idx: u64) -> u64 terminates? {
+        transition cur > 1 && cur <= |fir|::MAX_INSTS {
+            true -> step_mc(ir, cur - 1, pid, tag, f_idx),
+            _ -> 0
+        }
+        machine step_mc(ir: @|fir|::FlatIR, k: u64, pid: u64, tag: u64, f_idx: u64) -> u64
+        requires k < |fir|::MAX_INSTS terminates? {
+            let i0: |fir|::Inst = ir.insts[k];
+            let op: u8 = i0.op;
+            let is_end: bool = op == |fir|::OP_BRANCH || op == |fir|::OP_JUMP || op == |fir|::OP_RETURN || op == |fir|::OP_UNREACHABLE;
+            let hit: bool = op == |fir|::OP_MAKE_CASE && i0.dst == pid && i0.arg0 == tag
+                && f_idx < 256 && f_idx < (i0.imm & 255) && i0.arg1 > 0 && i0.arg1 < 512 && i0.arg1 + f_idx < 512;
+            let muts: bool = (op == |fir|::OP_STORE || op == |fir|::OP_FIELD_WRITE || op == |fir|::OP_MAKE_CASE) && i0.dst == pid;
+            transition {
+                hit && f_idx < 256 && i0.arg1 < 512 && i0.arg1 + f_idx < 512 -> ir.call_args[i0.arg1 + f_idx],
+                is_end || muts -> 0,
+                _ -> find_make_case_arg(ir, k, pid, tag, f_idx)
+            }
+        }
+    }
+}
+
+// Finds the first entry-block OP_CASE_PAYLOAD at index >= min_k for the same unmodified sum place,
+// variant tag, and payload offset. Calling twice intersects conjunctive bounds (e.g. `v >= 40 && v <= 80`).
+machine find_entry_cp_idx(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, min_k: u64, dst: u64, pid: u64, tag: u64, off: u64) -> u64
+requires pid < |fir|::MAX_PLACES terminates? {
+    let b1_first: u64 = match ir.block_count >= 1 { true -> ir.blocks[1].first_inst, _ -> 0 };
+    let b1_cnt: u64 = match ir.block_count >= 1 { true -> ir.blocks[1].inst_count, _ -> 0 };
+    let b1_end0: u64 = match b1_first < |fir|::MAX_INSTS && b1_cnt < |fir|::MAX_INSTS && b1_first + b1_cnt <= |fir|::MAX_INSTS { true -> b1_first + b1_cnt, _ -> |fir|::MAX_INSTS };
+    let b1_end: u64 = match b1_end0 <= ir.inst_count { true -> b1_end0, _ -> ir.inst_count };
+    let start_k: u64 = match min_k > b1_first { true -> min_k, _ -> b1_first };
+    let pid_id: u64 = cs.place_case[pid].identity;
+    transition b1_first > 0 {
+        true -> walk_ecp_idx(ir, cs, start_k, b1_end, dst, pid, pid_id, tag, off),
+        _ -> 0
+    }
+    machine walk_ecp_idx(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, k: u64, end_k: u64, dst: u64, pid: u64, pid_id: u64, tag: u64, off: u64) -> u64 terminates? {
+        transition k < end_k && k < |fir|::MAX_INSTS {
+            true -> step_ecp_idx(ir, cs, k, end_k, dst, pid, pid_id, tag, off),
+            _ -> 0
+        }
+    }
+    machine step_ecp_idx(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, k: u64, end_k: u64, dst: u64, pid: u64, pid_id: u64, tag: u64, off: u64) -> u64
+    requires k < |fir|::MAX_INSTS terminates? {
+        let i0: |fir|::Inst = ir.insts[k];
+        let p2: u64 = i0.arg0;
+        let same_p: bool = p2 > 0 && p2 < |fir|::MAX_PLACES && cs.place_ver[p2] == 0
+            && (p2 == pid || (pid_id != 0 && cs.place_case[p2].identity == pid_id));
+        let hit: bool = i0.op == |fir|::OP_CASE_PAYLOAD && same_p && i0.arg1 == tag && i0.imm == off
+            && i0.dst > 0 && i0.dst != dst && i0.dst < |fir|::MAX_VALS && cs.val_known[i0.dst] == 1;
+        transition hit {
+            true -> k,
+            _ -> walk_ecp_idx(ir, cs, k + 1, end_k, dst, pid, pid_id, tag, off)
+        }
+    }
+}
+
+machine intersect_entry_cp(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ty: u16, dst: u64, pid: u64, tag: u64, off: u64, cs: @mutable |cst|::CheckState) -> bool
+requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
+    let k1: u64 = find_entry_cp_idx(ir, cs, 0, dst, pid, tag, off);
+    let k2: u64 = match k1 > 0 && k1 < |fir|::MAX_INSTS {
+        true -> find_entry_cp_idx(ir, cs, k1 + 1, dst, pid, tag, off),
+        _ -> 0
+    };
+    let v1: u64 = match k1 > 0 && k1 < |fir|::MAX_INSTS { true -> ir.insts[k1].dst, _ -> 0 };
+    let v2: u64 = match k2 > 0 && k2 < |fir|::MAX_INSTS { true -> ir.insts[k2].dst, _ -> 0 };
+    transition v1 > 0 && v1 < |fir|::MAX_VALS {
+        true -> apply_two_cp(prog, ty, dst, v1, v2, cs),
+        _ -> |cint|::set_val_bounds(dst, |cint|::carrier_min_p(prog, ty), |cint|::carrier_max_sm_p(prog, ty), cs)
+    }
+}
+
+machine apply_two_cp(prog: @|pops|::ProgramArena, ty: u16, dst: u64, v1: u64, v2: u64, cs: @mutable |cst|::CheckState) -> bool
+requires dst < |fir|::MAX_VALS, v1 < |fir|::MAX_VALS terminates? {
+    let cmin: |cint|::SmInt = |cint|::carrier_min_p(prog, ty);
+    let cmax: |cint|::SmInt = |cint|::carrier_max_sm_p(prog, ty);
+    let lo1: |cint|::SmInt = |cint|::sm_max(cmin, |cint|::SmInt { neg: cs.val_lo_neg[v1], mag: cs.val_lo[v1] });
+    let hi1: |cint|::SmInt = |cint|::sm_min(cmax, |cint|::SmInt { neg: cs.val_hi_neg[v1], mag: cs.val_hi[v1] });
+    let has2: bool = v2 > 0 && v2 < |fir|::MAX_VALS && cs.val_known[v2] == 1;
+    let lo: |cint|::SmInt = match has2 && v2 < |fir|::MAX_VALS {
+        true -> |cint|::sm_max(lo1, |cint|::SmInt { neg: cs.val_lo_neg[v2], mag: cs.val_lo[v2] }),
+        _ -> lo1
+    };
+    let hi: |cint|::SmInt = match has2 && v2 < |fir|::MAX_VALS {
+        true -> |cint|::sm_min(hi1, |cint|::SmInt { neg: cs.val_hi_neg[v2], mag: cs.val_hi[v2] }),
+        _ -> hi1
+    };
+    transition |cint|::sm_le(lo, hi) {
+        true -> {
+            let ok: bool = |cint|::set_val_bounds(dst, lo, hi, cs);
+            match ok {
+                true -> {
+                    |crel|::record_val_alias(dst, v1, cs);
+                    match v1 < 1024 {
+                        true -> { |crel|::record_rel_le(dst, v1, cs); |crel|::record_rel_le(v1, dst, cs); },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            ok
+        },
+        _ -> |cint|::set_val_bounds(dst, cmin, cmax, cs)
     }
 }
 
@@ -1380,7 +1652,9 @@ public machine check_assert_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
         let eq_ok: bool = is_cmp_eq_struct_ok(ir, cs, cv);
         let proved: bool = (cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1)
             || eq_ok
-            || matches_entry_assume(ir, cs, cv);
+            || matches_entry_assume(ir, cs, cv)
+            || |crel|::is_bool_tautology(ir, cs, cv);
+
         let skip_recast_uninit: bool = is_req && ins.imm == |fir|::ASSERT_DATA_INV_CONDITIONAL
             && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0;
         let non_fatal: bool = is_req && (ins.imm == |fir|::EST_PROBE_CLAUSE

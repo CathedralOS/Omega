@@ -865,10 +865,10 @@ public machine check_recast_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
         let keep_def: bool = is_mut && !same_ty && (dst_lfl & |arena|::TYF_ALL_BITS_VALID) == 0 && (flags & |fir|::RECAST_FLAG_DEFERRED) != 0;
         cs.val_recast_def[dst] = match keep_def { true -> 1, _ -> 0 };
         cs.val_recast_init_mask[dst] = 0;
-        match is_mut && lid > 0 && (lid as u64) < 32 {
+        match (is_mut || !same_ty) && lid > 0 && (lid as u64) < 32 {
             true -> {
                 cs.loan_root_is_recast[lid as u64] = 1;
-                cs.loan_field_written[lid as u64] = 3;
+                match is_mut { true -> { cs.loan_field_written[lid as u64] = 3; }, _ -> {} };
             },
             _ -> {}
         };
@@ -1358,7 +1358,7 @@ public machine check_fcvt_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
             cv_kind == |fir|::FCVT_F2F -> chk_f2f(dst, src_ty, dst_ty, sflags, idx, ins.src_tok, cs),
             cv_kind == |fir|::FCVT_I2F -> chk_i2f(dst, src_ty, dst_ty, idx, ins.src_tok, cs),
             cv_kind == |fir|::FCVT_F2I -> chk_f2i(dst, a0, src_ty, dst_ty, pol, sflags, idx, ins.src_tok, cs),
-            cv_kind == |fir|::FCVT_TO_BITS -> chk_to_bits(dst, a0, src_ty, dst_ty, idx, ins.src_tok, cs),
+            cv_kind == |fir|::FCVT_TO_BITS -> chk_to_bits(ir, dst, a0, src_ty, dst_ty, idx, ins.src_tok, cs),
             cv_kind == |fir|::FCVT_FROM_BITS -> chk_from_bits(dst, a0, src_ty, dst_ty, idx, ins.src_tok, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }
@@ -1414,15 +1414,157 @@ public machine check_fcvt_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
             |cint|::set_val_bounds(dst, |cint|::carrier_min(dst_ty), |cint|::carrier_max_sm(dst_ty), cs)
         }
     }
-    machine chk_to_bits(dst: u64, a0: u64, src_ty: u16, dst_ty: u16, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine chk_to_bits(ir: @|fir|::FlatIR, dst: u64, a0: u64, src_ty: u16, dst_ty: u16, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS terminates? {
         let ok: bool = (src_ty == |fir|::TY_F32 && dst_ty == |fir|::TY_U32) || (src_ty == |fir|::TY_F64 && dst_ty == |fir|::TY_U64);
         let has_exact: bool = (cs.val_flt_flags[a0] & |cst|::FLT_KNOWN_CONST) != 0 && cs.val_lo_neg[a0] == 0 && cs.val_hi_neg[a0] == 0 && cs.val_lo[a0] == cs.val_hi[a0];
         let blo: |cint|::SmInt = match has_exact { true -> |cint|::SmInt { neg: 0, mag: cs.val_lo[a0] }, _ -> |cint|::carrier_min(dst_ty) };
         let bhi: |cint|::SmInt = match has_exact { true -> |cint|::SmInt { neg: 0, mag: cs.val_lo[a0] }, _ -> |cint|::carrier_max_sm(dst_ty) };
         transition ok {
-            true -> |cint|::set_val_bounds(dst, blo, bhi, cs),
+            true -> finish_tb(ir, dst, a0, dst_ty, has_exact, blo, bhi, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_FLOAT_TYPE_MISMATCH, idx, pos)
+        }
+        machine trace_recast_src_place(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, dst_ty: u16, depth: u64) -> u64 terminates? {
+            transition depth < 4 && v > 0 && v < |fir|::MAX_VALS {
+                true -> step_tr(ir, cs, v, dst_ty, depth),
+                _ -> 0
+            }
+            machine step_tr(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, dst_ty: u16, depth: u64) -> u64
+            requires v < |fir|::MAX_VALS, depth < 4 terminates? {
+                let di: u64 = ir.vals[v].def_inst;
+                transition di > 0 && di < |fir|::MAX_INSTS {
+                    true -> chk_tr(ir, cs, ir.insts[di], dst_ty, depth),
+                    _ -> 0
+                }
+            }
+            machine chk_tr(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ins: |fir|::Inst, dst_ty: u16, depth: u64) -> u64
+            requires depth < 4 terminates? {
+                transition {
+                    ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> {
+                        let sl: u64 = |cint|::place_slot(ir, ins.arg0);
+                        let pv: u64 = match sl > 0 && sl < |fir|::MAX_PLACES { true -> cs.place_val[sl], _ -> 0 };
+                        trace_recast_src_place(ir, cs, pv, dst_ty, depth + 1)
+                    },
+                    ins.op == |fir|::OP_DEREF_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> trace_deref_recast(ir, cs, ins.arg0, dst_ty),
+                    _ -> 0
+                }
+            }
+            machine trace_deref_recast(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, vpid: u64, dst_ty: u16) -> u64
+            requires vpid < |fir|::MAX_PLACES terminates? {
+                let vsl: u64 = |cint|::place_slot(ir, vpid);
+                transition vsl > 0 && vsl < |fir|::MAX_PLACES {
+                    true -> td_val(ir, cs, cs.place_val[vsl], dst_ty),
+                    _ -> 0
+                }
+            }
+            machine td_val(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, rv: u64, dst_ty: u16) -> u64 terminates? {
+                transition rv > 0 && rv < |fir|::MAX_VALS {
+                    true -> td_recast(ir, cs, ir.vals[rv].def_inst, dst_ty),
+                    _ -> 0
+                }
+            }
+            machine td_recast(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, rdi: u64, dst_ty: u16) -> u64 terminates? {
+                transition rdi > 0 && rdi < |fir|::MAX_INSTS && ir.insts[rdi].op == |fir|::OP_RECAST {
+                    true -> td_borrow_val(ir, cs, ir.insts[rdi].arg0, dst_ty),
+                    _ -> 0
+                }
+            }
+            machine td_borrow_val(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, bv: u64, dst_ty: u16) -> u64 terminates? {
+                transition bv > 0 && bv < |fir|::MAX_VALS {
+                    true -> td_borrow(ir, cs, ir.vals[bv].def_inst, dst_ty),
+                    _ -> 0
+                }
+            }
+            machine td_borrow(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, bdi: u64, dst_ty: u16) -> u64 terminates? {
+                transition bdi > 0 && bdi < |fir|::MAX_INSTS && ir.insts[bdi].op == |fir|::OP_BORROW {
+                    true -> td_check_pid(ir, cs, ir.insts[bdi].arg0, dst_ty),
+                    _ -> 0
+                }
+            }
+            machine td_check_pid(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, rpid: u64, dst_ty: u16) -> u64 terminates? {
+                transition rpid > 0 && rpid < |fir|::MAX_PLACES && ir.places[rpid].type_id == dst_ty && cs.place_ver[rpid] == 0 {
+                    true -> rpid,
+                    _ -> 0
+                }
+            }
+        }
+        machine trace_from_bits_val(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, depth: u64) -> u64 terminates? {
+            transition depth < 4 && v > 0 && v < |fir|::MAX_VALS {
+                true -> step_fb(ir, cs, v, depth),
+                _ -> 0
+            }
+            machine step_fb(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, depth: u64) -> u64
+            requires v < |fir|::MAX_VALS, depth < 4 terminates? {
+                let di: u64 = ir.vals[v].def_inst;
+                transition di > 0 && di < |fir|::MAX_INSTS {
+                    true -> chk_fb(ir, cs, ir.insts[di], depth),
+                    _ -> 0
+                }
+            }
+            machine chk_fb(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ins: |fir|::Inst, depth: u64) -> u64
+            requires depth < 4 terminates? {
+                transition {
+                    ins.op == |fir|::OP_FCVT && (ins.imm >> 4) == |fir|::FCVT_FROM_BITS -> ins.arg0,
+                    ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> {
+                        let sl: u64 = |cint|::place_slot(ir, ins.arg0);
+                        match sl > 0 && sl < |fir|::MAX_PLACES {
+                            true -> trace_from_bits_val(ir, cs, cs.place_val[sl], depth + 1),
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            }
+        }
+        machine finish_tb(ir: @|fir|::FlatIR, dst: u64, a0: u64, dst_ty: u16, has_exact: bool, blo: |cint|::SmInt, bhi: |cint|::SmInt, cs: @mutable |cst|::CheckState) -> bool
+        requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS terminates? {
+            transition has_exact {
+                true -> |cint|::set_val_bounds(dst, blo, bhi, cs),
+                _ -> try_rpid(ir, dst, a0, dst_ty, blo, bhi, cs)
+            }
+            machine try_rpid(ir: @|fir|::FlatIR, dst: u64, a0: u64, dst_ty: u16, blo: |cint|::SmInt, bhi: |cint|::SmInt, cs: @mutable |cst|::CheckState) -> bool
+            requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS terminates? {
+                let rpid: u64 = trace_recast_src_place(ir, cs, a0, dst_ty, 0);
+                transition rpid > 0 && rpid < |fir|::MAX_PLACES {
+                    true -> apply_rpid(ir, dst, rpid, blo, bhi, cs),
+                    _ -> try_fbv(ir, dst, a0, blo, bhi, cs)
+                }
+            }
+            machine apply_rpid(ir: @|fir|::FlatIR, dst: u64, rpid: u64, blo: |cint|::SmInt, bhi: |cint|::SmInt, cs: @mutable |cst|::CheckState) -> bool
+            requires dst < |fir|::MAX_VALS, rpid < |fir|::MAX_PLACES terminates? {
+                let rsl: u64 = |cint|::place_slot(ir, rpid);
+                transition rsl > 0 && rsl < |fir|::MAX_PLACES {
+                    true -> apply_rsl(dst, rsl, blo, bhi, cs),
+                    _ -> |cint|::set_val_bounds(dst, blo, bhi, cs)
+                }
+            }
+            machine apply_rsl(dst: u64, rsl: u64, blo: |cint|::SmInt, bhi: |cint|::SmInt, cs: @mutable |cst|::CheckState) -> bool
+            requires dst < |fir|::MAX_VALS, rsl < |fir|::MAX_PLACES terminates? {
+                let live: bool = cs.place_live[rsl] == 1;
+                let rlo: |cint|::SmInt = match live { true -> |cint|::SmInt { neg: cs.place_lo_neg[rsl], mag: cs.place_lo[rsl] }, _ -> blo };
+                let rhi: |cint|::SmInt = match live { true -> |cint|::SmInt { neg: cs.place_hi_neg[rsl], mag: cs.place_hi[rsl] }, _ -> bhi };
+                let ok_b: bool = |cint|::set_val_bounds(dst, rlo, rhi, cs);
+                cs.val_key[dst] = cs.place_key[rsl];
+                let pv: u64 = cs.place_val[rsl];
+                match pv > 0 && pv < 1024 {
+                    true -> { cs.val_alias[dst] = pv as u16; },
+                    _ -> {}
+                };
+                ok_b
+            }
+            machine try_fbv(ir: @|fir|::FlatIR, dst: u64, a0: u64, blo: |cint|::SmInt, bhi: |cint|::SmInt, cs: @mutable |cst|::CheckState) -> bool
+            requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS terminates? {
+                let fbv: u64 = trace_from_bits_val(ir, cs, a0, 0);
+                transition fbv > 0 && fbv < |fir|::MAX_VALS && cs.val_known[fbv] == 1 {
+                    true -> {
+                        let ok_b: bool = |cint|::set_val_bounds(dst, |cint|::SmInt { neg: cs.val_lo_neg[fbv], mag: cs.val_lo[fbv] }, |cint|::SmInt { neg: cs.val_hi_neg[fbv], mag: cs.val_hi[fbv] }, cs);
+                        cs.val_key[dst] = cs.val_key[fbv];
+                        cs.val_alias[dst] = fbv as u16;
+                        ok_b
+                    },
+                    _ -> |cint|::set_val_bounds(dst, blo, bhi, cs)
+                }
+            }
         }
     }
     machine chk_from_bits(dst: u64, a0: u64, src_ty: u16, dst_ty: u16, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool

@@ -478,7 +478,7 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: 
         let base_l: u64 = match base_e > s { true -> base_e - s, _ -> 0 };
         let args_s: u64 = lt_pos + 1;
         let max_d: u64 = match prog.decl_count < |arena|::MAX_DECLS { true -> prog.decl_count + 1, _ -> |arena|::MAX_DECLS };
-        let ls_tid: u16 = |lay|::resolve_layout_storage_type(src, prog, s, (gt_pos + 1) - s, max_d);
+        let ls_tid: u16 = |mcor|::resolve_layout_storage_with_subst(src, prog, s, (gt_pos + 1) - s, max_d, @stk.cur_sub);
         let acc_tid: u16 = match ls_tid == 0 { true -> |lay|::resolve_accessor_type(src, prog, s, (gt_pos + 1) - s, max_d), _ -> 0 };
         let qn: |ptab|::QualNameSpan = match base_l > 0 { true -> |arena|::split_file_qual_span(src, s, base_l), _ -> |ptab|::QualNameSpan { is_qual: false, alias_s: 0, alias_l: 0, name_s: s, name_l: base_l } };
         let is_atomic_app: bool = base_l > 0 && |mcor|::span_eq_lit(src, qn.name_s, qn.name_l, "Atomic");
@@ -867,7 +867,7 @@ public machine resolve_type_mono(
     };
     let max_d: u64 = match prog.decl_count < |arena|::MAX_DECLS { true -> prog.decl_count + 1, _ -> |arena|::MAX_DECLS };
     let ls_tid: u16 = match fast_ty == 0 && !fast_b.ok && !fast_d.ok && len > 8 {
-        true -> |lay|::resolve_layout_storage_type(src, prog, start, len, max_d),
+        true -> |mcor|::resolve_layout_storage_with_subst(src, prog, start, len, max_d, subst),
         _ -> 0
     };
     let acc_tid: u16 = match fast_ty == 0 && !fast_b.ok && !fast_d.ok && ls_tid == 0 && len > 8 {
@@ -1069,6 +1069,7 @@ machine trait_matches_or_inherits(
     start_trait: u64,
     start_as: u64,
     start_al: u64,
+    act_subst: @|mcor|::TypeSubst,
     want_trait: u64,
     exp_s: u64,
     exp_l: u64,
@@ -1077,23 +1078,24 @@ machine trait_matches_or_inherits(
 ) -> bool terminates? {
     mutable anc: |ptab|::TraitAncestorList;
     |arena|::collect_trait_ancestors(prog, start_trait, start_as, start_al, @mutable anc);
-    walk(src, prog, mono, want_trait, exp_s, exp_l, exp_subst, depth, @anc, 0)
+    walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, depth, @anc, 0)
 
-    machine walk(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, want_trait: u64, exp_s: u64, exp_l: u64, exp_subst: @|mcor|::TypeSubst, depth: u64, anc: @|ptab|::TraitAncestorList, head: u64) -> bool terminates? {
+    machine walk(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, act_subst: @|mcor|::TypeSubst, want_trait: u64, exp_s: u64, exp_l: u64, exp_subst: @|mcor|::TypeSubst, depth: u64, anc: @|ptab|::TraitAncestorList, head: u64) -> bool terminates? {
         transition head < anc.count && head < 8 {
-            true -> step(src, prog, mono, want_trait, exp_s, exp_l, exp_subst, depth, anc, head),
+            true -> step(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, depth, anc, head),
             _ -> false
         }
     }
 
-    machine step(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, want_trait: u64, exp_s: u64, exp_l: u64, exp_subst: @|mcor|::TypeSubst, depth: u64, anc: @|ptab|::TraitAncestorList, head: u64) -> bool
+    machine step(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, act_subst: @|mcor|::TypeSubst, want_trait: u64, exp_s: u64, exp_l: u64, exp_subst: @|mcor|::TypeSubst, depth: u64, anc: @|ptab|::TraitAncestorList, head: u64) -> bool
     requires head < 8 terminates? {
         let empty_s: |mcor|::TypeSubst = |mcor|::empty_subst();
-        let hit: bool = anc.did[head] == want_trait
-            && compare_trait_arg_lists(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], @empty_s, depth);
-        transition hit {
-            true -> true,
-            _ -> walk(src, prog, mono, want_trait, exp_s, exp_l, exp_subst, depth, anc, head + 1)
+        transition {
+            anc.did[head] == want_trait && head == 0
+                && compare_trait_arg_lists(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], act_subst, depth) -> true,
+            anc.did[head] == want_trait && head != 0
+                && compare_trait_arg_lists(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], @empty_s, depth) -> true,
+            _ -> walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, depth, anc, head + 1)
         }
     }
 }
@@ -1101,6 +1103,7 @@ machine trait_matches_or_inherits(
 machine compare_trait_arg_lists_tws(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
+    mono: @|mcor|::MonoTable,
     exp_s: u64,
     exp_l: u64,
     exp_subst: @|mcor|::TypeSubst,
@@ -1112,20 +1115,20 @@ machine compare_trait_arg_lists_tws(
         exp_l == 0 && act_l == 0 -> true,
         exp_l == 0 || act_l == 0 -> false,
         exp_s <= src.length && exp_l <= src.length - exp_s && act_s <= src.length && act_l <= src.length - act_s
-            -> walk(src, prog, exp_s, exp_s + exp_l, exp_subst, act_s, act_s + act_l, act_subst),
+            -> walk(src, prog, mono, exp_s, exp_s + exp_l, exp_subst, act_s, act_s + act_l, act_subst),
         _ -> false
     }
-    machine walk(src: @[u8], prog: @mutable |pops|::ProgramArena, ec: u64, ee: u64, esub: @|mcor|::TypeSubst, ac: u64, ae: u64, asub: @|mcor|::TypeSubst) -> bool
+    machine walk(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @|mcor|::MonoTable, ec: u64, ee: u64, esub: @|mcor|::TypeSubst, ac: u64, ae: u64, asub: @|mcor|::TypeSubst) -> bool
     requires ee <= src.length, ae <= src.length terminates? {
         let es: u64 = |mcor|::trim_start(src, ec, ee);
         let a_s: u64 = |mcor|::trim_start(src, ac, ae);
         transition {
             es >= ee && a_s >= ae -> true,
             es >= ee || a_s >= ae -> false,
-            _ -> step(src, prog, es, ee, esub, a_s, ae, asub)
+            _ -> step(src, prog, mono, es, ee, esub, a_s, ae, asub)
         }
     }
-    machine step(src: @[u8], prog: @mutable |pops|::ProgramArena, es: u64, ee: u64, esub: @|mcor|::TypeSubst, a_s: u64, ae: u64, asub: @|mcor|::TypeSubst) -> bool
+    machine step(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @|mcor|::MonoTable, es: u64, ee: u64, esub: @|mcor|::TypeSubst, a_s: u64, ae: u64, asub: @|mcor|::TypeSubst) -> bool
     requires es < ee, ee <= src.length, a_s < ae, ae <= src.length terminates? {
         let ecom: u64 = |mcor|::find_top_byte(src, es, ee, 44);
         let acom: u64 = |mcor|::find_top_byte(src, a_s, ae, 44);
@@ -1133,8 +1136,8 @@ machine compare_trait_arg_lists_tws(
         let a_end: u64 = |mcor|::trim_end(src, a_s, acom);
         let next_e: u64 = match ecom < ee { true -> ecom + 1, _ -> ee };
         let next_a: u64 = match acom < ae { true -> acom + 1, _ -> ae };
-        transition |mcor|::compare_one_trait_arg_tws(src, prog, es, e_end, esub, a_s, a_end, asub) {
-            true -> walk(src, prog, next_e, ee, esub, next_a, ae, asub),
+        transition |mcor|::compare_one_trait_arg_tws(src, prog, mono, es, e_end, esub, a_s, a_end, asub) {
+            true -> walk(src, prog, mono, next_e, ee, esub, next_a, ae, asub),
             _ -> false
         }
     }
@@ -1143,9 +1146,11 @@ machine compare_trait_arg_lists_tws(
 machine trait_matches_or_inherits_tws(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
+    mono: @|mcor|::MonoTable,
     start_trait: u64,
     start_as: u64,
     start_al: u64,
+    act_subst: @|mcor|::TypeSubst,
     want_trait: u64,
     exp_s: u64,
     exp_l: u64,
@@ -1153,21 +1158,22 @@ machine trait_matches_or_inherits_tws(
 ) -> bool terminates? {
     mutable anc: |ptab|::TraitAncestorList;
     |arena|::collect_trait_ancestors(prog, start_trait, start_as, start_al, @mutable anc);
-    walk(src, prog, want_trait, exp_s, exp_l, exp_subst, @anc, 0)
-    machine walk(src: @[u8], prog: @mutable |pops|::ProgramArena, want_trait: u64, exp_s: u64, exp_l: u64, exp_subst: @|mcor|::TypeSubst, anc: @|ptab|::TraitAncestorList, head: u64) -> bool terminates? {
+    walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, @anc, 0)
+    machine walk(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @|mcor|::MonoTable, act_subst: @|mcor|::TypeSubst, want_trait: u64, exp_s: u64, exp_l: u64, exp_subst: @|mcor|::TypeSubst, anc: @|ptab|::TraitAncestorList, head: u64) -> bool terminates? {
         transition head < anc.count && head < 8 {
-            true -> step(src, prog, want_trait, exp_s, exp_l, exp_subst, anc, head),
+            true -> step(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, anc, head),
             _ -> false
         }
     }
-    machine step(src: @[u8], prog: @mutable |pops|::ProgramArena, want_trait: u64, exp_s: u64, exp_l: u64, exp_subst: @|mcor|::TypeSubst, anc: @|ptab|::TraitAncestorList, head: u64) -> bool
+    machine step(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @|mcor|::MonoTable, act_subst: @|mcor|::TypeSubst, want_trait: u64, exp_s: u64, exp_l: u64, exp_subst: @|mcor|::TypeSubst, anc: @|ptab|::TraitAncestorList, head: u64) -> bool
     requires head < 8 terminates? {
         let empty_s: |mcor|::TypeSubst = |mcor|::empty_subst();
-        let hit: bool = anc.did[head] == want_trait
-            && compare_trait_arg_lists_tws(src, prog, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], @empty_s);
-        transition hit {
-            true -> true,
-            _ -> walk(src, prog, want_trait, exp_s, exp_l, exp_subst, anc, head + 1)
+        transition {
+            anc.did[head] == want_trait && head == 0
+                && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], act_subst) -> true,
+            anc.did[head] == want_trait && head != 0
+                && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], @empty_s) -> true,
+            _ -> walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, anc, head + 1)
         }
     }
 }
@@ -1202,7 +1208,9 @@ machine resolve_trait_impl_arg_tws(
     requires sat_did < |arena|::MAX_DECLS terminates? {
         let sd: |ptab|::Decl = prog.decls[sat_did];
         let tag_r: |mcor|::SatArgsTagRes = |mcor|::eval_sat_impl_args_tag(src, prog, sat_did, has_args, args_s, args_e, cur_subst);
-        let ok: bool = tag_r.ok && trait_matches_or_inherits_tws(src, prog, sd.const_val, sd.alias_type_start, sd.alias_type_len, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst);
+        mutable sat_sub: |mcor|::TypeSubst = |mcor|::empty_subst();
+        |mcor|::fill_sat_impl_subst(src, prog, sat_did, tag_r.ok && has_args, args_s, args_e, cur_subst, @mutable sat_sub);
+        let ok: bool = tag_r.ok && !|mcor|::sat_drops_trait_crash(src, prog, sat_did) && trait_matches_or_inherits_tws(src, prog, mono, sd.const_val, sd.alias_type_start, sd.alias_type_len, @sat_sub, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst);
         transition ok {
             true -> |mcor|::TraitImplArgRes { ok: true, kind: |arena|::GPARAM_TRAIT_IMPL, decl_id: sat_did, arg_tag: tag_r.tag },
             _ -> fail_ti(mono, pos)
@@ -1211,7 +1219,8 @@ machine resolve_trait_impl_arg_tws(
     machine check_sat_fwd(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, gp: |ptab|::GenericParam, sat_did: u64, tag: u16, pos: u64, out_subst: @|mcor|::TypeSubst) -> |mcor|::TraitImplArgRes
     requires sat_did < |arena|::MAX_DECLS terminates? {
         let sd: |ptab|::Decl = prog.decls[sat_did];
-        let ok: bool = trait_matches_or_inherits_tws(src, prog, sd.const_val, sd.alias_type_start, sd.alias_type_len, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst);
+        let esub: |mcor|::TypeSubst = |mcor|::empty_subst();
+        let ok: bool = trait_matches_or_inherits_tws(src, prog, mono, sd.const_val, sd.alias_type_start, sd.alias_type_len, @esub, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst);
         transition ok {
             true -> |mcor|::TraitImplArgRes { ok: true, kind: |arena|::GPARAM_TRAIT_IMPL, decl_id: sat_did, arg_tag: tag },
             _ -> fail_ti(mono, pos)
@@ -1219,7 +1228,8 @@ machine resolve_trait_impl_arg_tws(
     }
     machine check_bnd(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, gp: |ptab|::GenericParam, bnd_did: u64, pos: u64, out_subst: @|mcor|::TypeSubst) -> |mcor|::TraitImplArgRes
     requires bnd_did < |arena|::MAX_DECLS terminates? {
-        let ok: bool = trait_matches_or_inherits_tws(src, prog, bnd_did, 0, 0, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst);
+        let esub: |mcor|::TypeSubst = |mcor|::empty_subst();
+        let ok: bool = trait_matches_or_inherits_tws(src, prog, mono, bnd_did, 0, 0, @esub, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst);
         transition ok {
             true -> |mcor|::TraitImplArgRes { ok: true, kind: |arena|::GPARAM_BOUNDARY, decl_id: bnd_did, arg_tag: 0 },
             _ -> fail_ti(mono, pos)
@@ -1270,7 +1280,9 @@ public machine resolve_trait_impl_arg(
     requires sat_did < |arena|::MAX_DECLS terminates? {
         let sd: |ptab|::Decl = prog.decls[sat_did];
         let tag_r: |mcor|::SatArgsTagRes = |mcor|::eval_sat_impl_args_tag(src, prog, sat_did, has_args, args_s, args_e, cur_subst);
-        let ok: bool = tag_r.ok && trait_matches_or_inherits(src, prog, mono, sd.const_val, sd.alias_type_start, sd.alias_type_len, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst, depth);
+        mutable sat_sub: |mcor|::TypeSubst = |mcor|::empty_subst();
+        |mcor|::fill_sat_impl_subst(src, prog, sat_did, tag_r.ok && has_args, args_s, args_e, cur_subst, @mutable sat_sub);
+        let ok: bool = tag_r.ok && !|mcor|::sat_drops_trait_crash(src, prog, sat_did) && trait_matches_or_inherits(src, prog, mono, sd.const_val, sd.alias_type_start, sd.alias_type_len, @sat_sub, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst, depth);
         transition ok {
             true -> |mcor|::TraitImplArgRes { ok: true, kind: |arena|::GPARAM_TRAIT_IMPL, decl_id: sat_did, arg_tag: tag_r.tag },
             _ -> fail_ti(mono, pos)
@@ -1280,7 +1292,8 @@ public machine resolve_trait_impl_arg(
     machine check_sat_fwd(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, gp: |ptab|::GenericParam, sat_did: u64, tag: u16, pos: u64, out_subst: @|mcor|::TypeSubst, depth: u64) -> |mcor|::TraitImplArgRes
     requires sat_did < |arena|::MAX_DECLS terminates? {
         let sd: |ptab|::Decl = prog.decls[sat_did];
-        let ok: bool = trait_matches_or_inherits(src, prog, mono, sd.const_val, sd.alias_type_start, sd.alias_type_len, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst, depth);
+        let esub: |mcor|::TypeSubst = |mcor|::empty_subst();
+        let ok: bool = trait_matches_or_inherits(src, prog, mono, sd.const_val, sd.alias_type_start, sd.alias_type_len, @esub, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst, depth);
         transition ok {
             true -> |mcor|::TraitImplArgRes { ok: true, kind: |arena|::GPARAM_TRAIT_IMPL, decl_id: sat_did, arg_tag: tag },
             _ -> fail_ti(mono, pos)
@@ -1289,7 +1302,8 @@ public machine resolve_trait_impl_arg(
 
     machine check_bnd(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, gp: |ptab|::GenericParam, bnd_did: u64, pos: u64, out_subst: @|mcor|::TypeSubst, depth: u64) -> |mcor|::TraitImplArgRes
     requires bnd_did < |arena|::MAX_DECLS terminates? {
-        let ok: bool = trait_matches_or_inherits(src, prog, mono, bnd_did, 0, 0, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst, depth);
+        let esub: |mcor|::TypeSubst = |mcor|::empty_subst();
+        let ok: bool = trait_matches_or_inherits(src, prog, mono, bnd_did, 0, 0, @esub, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst, depth);
         transition ok {
             true -> |mcor|::TraitImplArgRes { ok: true, kind: |arena|::GPARAM_BOUNDARY, decl_id: bnd_did, arg_tag: 0 },
             _ -> fail_ti(mono, pos)
@@ -1401,12 +1415,14 @@ machine resolve_sat_callable(
         let is_req_trait: bool = req_trait > 0 && req_trait < |arena|::MAX_DECLS
             && (prog.decls[req_trait].kind == |arena|::DECL_TRAIT || prog.decls[req_trait].kind == |arena|::DECL_BOUNDARY);
         let sd: |ptab|::Decl = prog.decls[sat_did];
-        let tr_ok: bool = !is_req_trait || trait_matches_or_inherits(src, prog, mono, sd.const_val, sd.alias_type_start, sd.alias_type_len, req_trait, gp_as, gp_al, cur_subst, depth);
+        mutable sat_sub_r: |mcor|::TypeSubst = |mcor|::empty_subst();
+        |mcor|::fill_sat_impl_subst(src, prog, sat_did, is_req_trait && has_args, args_s, args_e, cur_subst, @mutable sat_sub_r);
+        let tr_ok: bool = !is_req_trait || trait_matches_or_inherits(src, prog, mono, sd.const_val, sd.alias_type_start, sd.alias_type_len, @sat_sub_r, req_trait, gp_as, gp_al, cur_subst, depth);
         let r_slot: u64 = match tr_ok {
             true -> walk_rows(src, prog, sat_did, op_s, op_l, want_req, is_req_trait, sd.const_val == req_trait, 1),
             _ -> 0
         };
-        transition r_slot > 0 && r_slot < |arena|::MAX_SAT_ROWS {
+        transition r_slot > 0 && r_slot < |arena|::MAX_SAT_ROWS && !|mcor|::sat_row_drops_crash(prog, r_slot, want_req, is_req_trait) {
             true -> finish_row(src, prog, mono, sat_did, r_slot, has_args, args_s, args_e, cur_subst, depth),
             _ -> 0
         }
@@ -2930,4 +2946,5 @@ public machine instantiate_sat_op(
         match ok { true -> new_did, _ -> impl_did }
     }
 }
+
 
