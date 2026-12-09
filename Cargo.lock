@@ -3752,6 +3752,7 @@ version = "0.1.0"
 dependencies = [
  "bounded-process",
  "libc",
+ "omega-source",
  "serde",
  "serde_json",
  "sha2",
