@@ -953,6 +953,188 @@ def block_let_match_and_literal_slice_extent_cases():
     )
 
 
+def nat_ranking_and_owned_record_cases():
+    nat_core = (
+        b"public machine Nat::Descending(value: u64) -> u64;\n"
+        b"public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;\n"
+    )
+    pos_nat_and_owned = (
+        b"use {omega}/language/core/math/nat.omg;\n"
+        b"const CAP: u64 = 4u64;\n"
+        b"data Boxed { len: u64; step: u64; acc: u64; }\n"
+        b"machine init() -> Boxed {\n"
+        b"    mutable b: Boxed;\n"
+        b"    b.len = 0u64;\n"
+        b"    b.step = 0u64;\n"
+        b"    b.acc = 0u64;\n"
+        b"    b\n"
+        b"}\n"
+        b"machine fill_const(b: @mutable Boxed) {\n"
+        b"    go(b, 0u64)\n"
+        b"    machine go(b: @mutable Boxed, idx: u64)\n"
+        b"    requires idx <= 4u64\n"
+        b"    terminates by idx -> |nat|::Nat::IncreasingTo(4u64) {\n"
+        b"        transition idx < 4u64 { true -> step(b, idx), _ -> done() }\n"
+        b"    }\n"
+        b"    machine step(b: @mutable Boxed, idx: u64)\n"
+        b"    requires idx < 4u64\n"
+        b"    terminates by idx -> |nat|::Nat::IncreasingTo(4u64) {\n"
+        b"        b.acc = idx;\n"
+        b"        go(b, idx + 1u64)\n"
+        b"    }\n"
+        b"    machine done() {}\n"
+        b"}\n"
+        b"machine sum_span(data: @[u8], start: u64, len: u64) -> u64 {\n"
+        b"    transition start <= data.length && len <= data.length - start {\n"
+        b"        true -> run(data, start, start + len, 0u64),\n"
+        b"        _ -> 0u64\n"
+        b"    }\n"
+        b"    machine run(data: @[u8], pos: u64, end: u64, acc: u64) -> u64\n"
+        b"    requires pos <= end && end <= data.length\n"
+        b"    terminates by pos -> |nat|::Nat::IncreasingTo(end) {\n"
+        b"        transition pos < end { true -> feed(data, pos, end, acc), _ -> acc }\n"
+        b"    }\n"
+        b"    machine feed(data: @[u8], pos: u64, end: u64, acc: u64) -> u64\n"
+        b"    requires pos < end && end <= data.length\n"
+        b"    terminates by pos -> |nat|::Nat::IncreasingTo(end) {\n"
+        b"        let next: u64 = pos + 1u64;\n"
+        b"        let add: u64 = acc +% (data[pos] as u64);\n"
+        b"        run(data, next, end, add)\n"
+        b"    }\n"
+        b"}\n"
+        b"machine countdown(rem: u64) -> u64\n"
+        b"requires rem >= 1u64 && rem <= 8u64\n"
+        b"terminates by rem -> |nat|::Nat::Descending {\n"
+        b"    transition rem == 1u64 { true -> 10u64, _ -> next(rem) }\n"
+        b"    machine next(r: u64) -> u64\n"
+        b"    requires r >= 2u64 && r <= 8u64\n"
+        b"    terminates by r -> |nat|::Nat::Descending {\n"
+        b"        let prev: u64 = r - 1u64;\n"
+        b"        countdown(prev)\n"
+        b"    }\n"
+        b"}\n"
+        b"machine touch_acc(b: @mutable Boxed) { b.acc = 9u64; }\n"
+        b"machine check_eq_and_excl(b: @mutable Boxed) -> u64\n"
+        b"requires b.len <= CAP && b.step < 16u64 {\n"
+        b"    transition b.len == CAP {\n"
+        b"        true -> at_cap(b),\n"
+        b"        _ -> below_cap(b)\n"
+        b"    }\n"
+        b"    machine at_cap(b: @mutable Boxed) -> u64\n"
+        b"    requires b.len == CAP && b.step < 16u64 {\n"
+        b"        transition b.step + 1u64 == 16u64 { true -> 99u64, _ -> adv(b) }\n"
+        b"    }\n"
+        b"    machine adv(b: @mutable Boxed) -> u64\n"
+        b"    requires b.step < 15u64 {\n"
+        b"        touch_acc(b);\n"
+        b"        b.step = b.step + 1u64;\n"
+        b"        b.step\n"
+        b"    }\n"
+        b"    machine below_cap(b: @mutable Boxed) -> u64\n"
+        b"    requires b.len < CAP {\n"
+        b"        b.len = b.len + 1u64;\n"
+        b"        b.len\n"
+        b"    }\n"
+        b"}\n"
+        b"machine run_eq(b: @mutable Boxed) -> u64 {\n"
+        b"    transition b.len <= CAP && b.step < 16u64 {\n"
+        b"        true -> check_eq_and_excl(b),\n"
+        b"        _ -> 0u64\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    mutable b: Boxed = init();\n"
+        b"    fill_const(@mutable b);\n"
+        b"    b.len = 0u64;\n"
+        b"    b.step = 0u64;\n"
+        b"    let r1: u64 = run_eq(@mutable b);\n"
+        b"    b.len = CAP;\n"
+        b"    b.step = 0u64;\n"
+        b"    let r2: u64 = run_eq(@mutable b);\n"
+        b"    let buf: [u8; 4] = \"abcd\";\n"
+        b"    let s: u64 = sum_span(@buf[..], 1u64, 2u64);\n"
+        b"    let c: u64 = countdown(4u64);\n"
+        b"    match b.acc == 9u64 && r1 == 1u64 && r2 == 1u64 && s == 197u64 && c == 10u64 { true -> 42, _ -> 7 }\n"
+        b"}\n"
+    )
+    neg_unbounded_inc = (
+        b"use {omega}/language/core/math/nat.omg;\n"
+        b"machine loop(idx: u64) -> u8\n"
+        b"requires idx <= 10u64\n"
+        b"terminates by idx -> |nat|::Nat::IncreasingTo(8u64) {\n"
+        b"    transition idx <= 8u64 { true -> loop(idx + 1u64), _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { loop(0u64) }\n"
+    )
+    neg_changed_limit = (
+        b"use {omega}/language/core/math/nat.omg;\n"
+        b"machine loop(idx: u64, limit: u64) -> u8\n"
+        b"requires idx <= limit && limit <= 10u64\n"
+        b"terminates by idx -> |nat|::Nat::IncreasingTo(limit) {\n"
+        b"    transition idx < limit && limit < 10u64 { true -> loop(idx + 1u64, limit + 1u64), _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { loop(0u64, 5u64) }\n"
+    )
+    neg_fake_nat = (
+        b"use fake_nat.omg as nat;\n"
+        b"machine loop(x: u64) -> u8\n"
+        b"terminates by x -> |nat|::Nat::Descending {\n"
+        b"    transition x == 0u64 { true -> 0, _ -> loop(x - 1u64) }\n"
+        b"}\n"
+        b"machine main() -> u8 { loop(2u64) }\n"
+    )
+    fake_nat_mod = b"public machine Nat::Descending(v: u64) -> u64;\n"
+    neg_copy_non_copy = (
+        b"data Boxed { len: u64; }\n"
+        b"machine init() -> Boxed { mutable b: Boxed; b.len = 1u64; b }\n"
+        b"machine main() -> u8 { let a: Boxed = init(); let b: Boxed = a; match b.len == 1u64 { true -> 42, _ -> 1 } }\n"
+    )
+    neg_wrong_boundary = (
+        b"machine need(x: u64) -> u8 requires x < 64u64 { 42 }\n"
+        b"machine bad(x: u64) -> u8 requires x <= 64u64 {\n"
+        b"    transition x == 63u64 { true -> 1, _ -> need(x) }\n"
+        b"}\n"
+        b"machine main() -> u8 { bad(64u64) }\n"
+    )
+    neg_sub_floor = (
+        b"machine need(x: u64) -> u8 requires x >= 1u64 { 42 }\n"
+        b"machine bad(r: u64) -> u8 requires r >= 1u64 && r <= 8u64 { need(r - 1u64) }\n"
+        b"machine main() -> u8 { bad(1u64) }\n"
+    )
+    neg_same_field_clobber = (
+        b"data Boxed { step: u64; acc: u64; }\n"
+        b"machine clobber_step(b: @mutable Boxed) { b.step = 18446744073709551615u64; }\n"
+        b"machine bad(b: @mutable Boxed) -> u64 requires b.step < 15u64 {\n"
+        b"    clobber_step(b);\n"
+        b"    b.step + 1u64\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable b: Boxed; _ = bad(@mutable b); 0 }\n"
+    )
+    pkgs = [("app", 0), ("omega", 1)]
+    return (
+        [
+            ("nat-ranking-views-and-owned-record-return",
+             encode(pkgs, [], [(0, pos_nat_and_owned), (1, nat_core)], 0, b"main", paths=["main.omg", "math/nat.omg"])[0], 42),
+        ],
+        [
+            ("nat-increasing-to-unbounded-step-refused",
+             encode(pkgs, [], [(0, neg_unbounded_inc), (1, nat_core)], 0, b"main", paths=["main.omg", "math/nat.omg"])[0], 2),
+            ("nat-increasing-to-changed-limit-refused",
+             encode(pkgs, [], [(0, neg_changed_limit), (1, nat_core)], 0, b"main", paths=["main.omg", "math/nat.omg"])[0], 2),
+            ("nat-fake-module-ranking-refused",
+             encode([("app", 0)], [], [(0, neg_fake_nat), (0, fake_nat_mod)], 0, b"main", paths=["main.omg", "fake_nat.omg"])[0], 2),
+            ("non-copy-record-copy-local-refused",
+             encode([("app", 1)], [], [(0, neg_copy_non_copy)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("place-not-equal-wrong-boundary-refused",
+             encode([("app", 1)], [], [(0, neg_wrong_boundary)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("subtraction-floor-insufficient-refused",
+             encode([("app", 1)], [], [(0, neg_sub_floor)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("callee-mutating-same-field-refused",
+             encode([("app", 1)], [], [(0, neg_same_field_clobber)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -983,4 +1165,7 @@ if __name__ == "__main__":
     block_pos, block_neg = block_let_match_and_literal_slice_extent_cases()
     programs.extend(block_pos)
     refusals.extend(block_neg)
+    nat_pos, nat_neg = nat_ranking_and_owned_record_cases()
+    programs.extend(nat_pos)
+    refusals.extend(nat_neg)
     run_cases(__doc__, programs, refusals)

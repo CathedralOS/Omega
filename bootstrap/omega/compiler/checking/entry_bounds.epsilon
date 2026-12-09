@@ -85,6 +85,25 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine other_side(row: OmegaBinaryExpressionSyntax) {
         transition self.slice_length_cell(source, state_index, 0, row.left) >= 0 {
             true -> left_slice_eq(row, self.u64_index_parameter(source, state_index, 0, row.right))
+            _ -> equality_dispatch(row, self.unsigned_formal(source, state_index, 0, row.left, 1))
+        }
+    }
+    machine equality_dispatch(row: OmegaBinaryExpressionSyntax, left_param: i32) {
+        transition (left_param >= 0) && (self.parameter_types[left_param] == 32) {
+            true -> return self.decode_unsigned_equality(source, state_index, row)
+            _ -> equality_place_or_equation(row)
+        }
+    }
+    machine equality_place_or_equation(row: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[row.right].kind {
+            OmegaExpressionKind::Integer -> equality_left_path(row)
+            OmegaExpressionKind::Path -> equality_left_path(row)
+            _ -> return self.decode_unsigned_equality(source, state_index, row)
+        }
+    }
+    machine equality_left_path(row: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[row.left].kind {
+            OmegaExpressionKind::Path -> subject(row)
             _ -> return self.decode_unsigned_equality(source, state_index, row)
         }
     }

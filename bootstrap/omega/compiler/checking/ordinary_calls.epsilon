@@ -36,7 +36,10 @@ machine OmegaScalarCompiler::check_ordinary_call(
         }
     }
     machine recorded(condition: i32, truth: i32) {
-        self.state_invocations[self.state_invocation_count - 1].ordinary_call = 1;
+        let edge: i32 = self.state_invocation_count - 1;
+        self.state_invocations[edge].ordinary_call = 1;
+        self.state_invocations[edge].rank_change =
+            self.terminal_rank_change(source, caller, target, before, first, count, condition, truth);
         transition target == self.parser.machine_items[self.state_owners[target]].first_state {
             true -> effects()
             _ -> arrival(condition, truth)
@@ -48,5 +51,38 @@ machine OmegaScalarCompiler::check_ordinary_call(
     }
     machine effects() {
         return self.retain_call_effects(caller, before, first, count, self.state_first_parameter(target));
+    }
+}
+
+machine OmegaScalarCompiler::call_borrows_local(@mutable self, first: i32, count: i32) -> i32 {
+    transition true { true -> next(0) }
+    machine next(index: i32) {
+        transition index < count { true -> check(index, self.parser.call_arguments[first + index]) _ -> return 0 }
+    }
+    machine check(index: i32, expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Borrow -> place(index, self.value_payloads[expr])
+            OmegaCheckedValueKind::SliceRange -> place(index, self.slice_ranges[expr].collection)
+            OmegaCheckedValueKind::SliceSubrange -> subrange(index, self.slice_subranges[expr].backing)
+            _ -> next(index + 1)
+        }
+    }
+    machine subrange(index: i32, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Array{place_expr, extent} -> place(index, place_expr)
+            OmegaSliceBacking::Descriptor{slot} -> root(index, slot)
+        }
+    }
+    machine place(index: i32, expr: i32) {
+        transition self.place_indirect[expr] == 0 {
+            true -> root(index, self.place_roots[expr])
+            _ -> next(index + 1)
+        }
+    }
+    machine root(index: i32, slot: i32) {
+        transition (slot >= 16384) && (slot < 32768) {
+            true -> return 1
+            _ -> next(index + 1)
+        }
     }
 }

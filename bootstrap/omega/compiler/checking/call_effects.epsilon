@@ -8,6 +8,7 @@ data OmegaCallEffect {
     root: i32;
     offset: i32;
     size: i32;
+    callee_param: i32;
 }
 
 data OmegaCallEffects {
@@ -16,7 +17,7 @@ data OmegaCallEffects {
     events: [OmegaCallEffect; 16384];
 }
 
-machine OmegaCallEffects::record(@mutable self, state: i32, before: i32, root: i32, offset: i32, size: i32) -> i32 {
+machine OmegaCallEffects::record(@mutable self, state: i32, before: i32, root: i32, offset: i32, size: i32, callee_param: i32) -> i32 {
     transition self.count < 16384 {
         true -> append(self.count)
         _ -> return 0
@@ -29,6 +30,7 @@ machine OmegaCallEffects::record(@mutable self, state: i32, before: i32, root: i
         event.root = root;
         event.offset = offset;
         event.size = size;
+        event.callee_param = callee_param;
         self.events[index] = event;
         self.latest[state] = index + 1;
         self.count = index + 1;
@@ -43,7 +45,7 @@ machine OmegaCallEffects::preserves_since(@mutable self, state: i32, since: i32,
     }
     machine event(effect: OmegaCallEffect) {
         transition (effect.before >= since) && (effect.before <= before) && (effect.root == root) &&
-            (effect.offset < offset + 8) && (offset < effect.offset + effect.size) {
+            (effect.size > 0) && (effect.offset < offset + 8) && (offset < effect.offset + effect.size) {
             true -> return 0
             _ -> next(effect.previous)
         }
@@ -67,4 +69,306 @@ machine OmegaCallEffects::rewind(@mutable self, mark: i32) {
         transition true { true -> next(index) }
     }
     machine finish() { self.count = mark; }
+}
+
+// Compute a conservative byte-range bounding box [start, end) for every
+// @mutable parameter of a checked machine's states. Bytes outside that range
+// are provably unmodified by calls to that machine.
+machine OmegaScalarCompiler::union_param_write(@mutable self, param: i32, off: i32, extent: i32) {
+    transition (param >= 0) && (param < 16384) && (self.param_write_start[param] >= 0) {
+        true -> apply()
+        _ -> return
+    }
+    machine apply() {
+        transition (off < 0) || (extent < 0) || (off > 2147483647 - extent) {
+            true -> mark_full()
+            _ -> non_empty()
+        }
+    }
+    machine non_empty() {
+        transition extent > 0 {
+            true -> merge(off, off + extent)
+            _ -> return
+        }
+    }
+    machine merge(start: i32, end: i32) {
+        transition start < self.param_write_start[param] {
+            true -> set_start(start, end)
+            _ -> check_end(end)
+        }
+    }
+    machine set_start(start: i32, end: i32) {
+        self.param_write_start[param] = start;
+        transition true { true -> check_end(end) }
+    }
+    machine check_end(end: i32) {
+        transition end > self.param_write_end[param] {
+            true -> set_end(end)
+            _ -> return
+        }
+    }
+    machine set_end(end: i32) {
+        self.param_write_end[param] = end;
+    }
+    machine mark_full() {
+        self.param_write_start[param] = -1;
+        self.param_write_end[param] = 0;
+    }
+}
+
+machine OmegaScalarCompiler::summarize_machine_writes(@mutable self, machine_index: i32, first_invocation: i32) {
+    let item: OmegaMachineSyntax = self.parser.machine_items[machine_index];
+    transition self.byte_observations[machine_index] {
+        OmegaByteObservation::Absent -> init_state(item.first_state, item.first_state, item.first_state + item.state_count)
+        _ -> return
+    }
+    machine init_state(first_state: i32, state: i32, end_state: i32) {
+        transition state < end_state {
+            true -> init_param(first_state, state, end_state, self.state_first_parameter(state),
+                self.state_first_parameter(state) + self.state_parameter_count(state))
+            _ -> scan_state(first_state, first_state, end_state)
+        }
+    }
+    machine init_param(first_state: i32, state: i32, end_state: i32, param: i32, end_param: i32) {
+        transition param < end_param {
+            true -> set_empty(first_state, state, end_state, param, end_param)
+            _ -> init_state(first_state, state + 1, end_state)
+        }
+    }
+    machine set_empty(first_state: i32, state: i32, end_state: i32, param: i32, end_param: i32) {
+        transition self.parameter_types[param] >= 500000 {
+            true -> clear_param(first_state, state, end_state, param, end_param)
+            _ -> init_param(first_state, state, end_state, param + 1, end_param)
+        }
+    }
+    machine clear_param(first_state: i32, state: i32, end_state: i32, param: i32, end_param: i32) {
+        self.param_write_start[param] = 2147483647;
+        self.param_write_end[param] = 0;
+        transition true { true -> init_param(first_state, state, end_state, param + 1, end_param) }
+    }
+    machine scan_state(first_state: i32, state: i32, end_state: i32) {
+        transition state < end_state {
+            true -> scan_stmts(first_state, state, end_state, self.parser.machine_states[self.local_state_row(state)])
+            _ -> propagate(0, end_state - first_state, first_state, end_state)
+        }
+    }
+    machine scan_stmts(first_state: i32, state: i32, end_state: i32, body: OmegaMachineStateSyntax) {
+        transition true { true -> stmt(first_state, state, end_state, body.first_statement, body.first_statement + body.statement_count) }
+    }
+    machine stmt(first_state: i32, state: i32, end_state: i32, cursor: i32, limit: i32) {
+        transition cursor < limit {
+            true -> stmt_kind(first_state, state, end_state, cursor, limit, self.parser.statements[cursor])
+            _ -> scan_ext_effects(first_state, state, end_state, self.call_effects.latest[state])
+        }
+    }
+    machine stmt_kind(first_state: i32, state: i32, end_state: i32, cursor: i32, limit: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::Assignment -> assignment(first_state, state, end_state, cursor, limit, self.parser.assignment_statements[row.item_index].target)
+            OmegaStatementKind::Assembly -> mark_state_full(first_state, state, end_state, cursor, limit)
+            _ -> stmt(first_state, state, end_state, cursor + 1, limit)
+        }
+    }
+    machine assignment(first_state: i32, state: i32, end_state: i32, cursor: i32, limit: i32, target: i32) {
+        let root: i32 = self.place_roots[target];
+        let first_p: i32 = self.state_first_parameter(state);
+        transition (root >= first_p) && (root < first_p + self.state_parameter_count(state)) &&
+            (self.parameter_types[root] >= 500000) {
+            true -> record_assign(first_state, state, end_state, cursor, limit, root, target)
+            _ -> stmt(first_state, state, end_state, cursor + 1, limit)
+        }
+    }
+    machine record_assign(first_state: i32, state: i32, end_state: i32, cursor: i32, limit: i32, root: i32, target: i32) {
+        self.union_param_write(root, self.place_offsets[target], self.place_extent[target]);
+        transition true { true -> stmt(first_state, state, end_state, cursor + 1, limit) }
+    }
+    machine mark_state_full(first_state: i32, state: i32, end_state: i32, cursor: i32, limit: i32) {
+        self.mark_all_mutable_params_full(state);
+        transition true { true -> stmt(first_state, state, end_state, cursor + 1, limit) }
+    }
+    machine scan_ext_effects(first_state: i32, state: i32, end_state: i32, link: i32) {
+        transition link > 0 {
+            true -> ext_effect(first_state, state, end_state, self.call_effects.events[link - 1])
+            _ -> scan_state(first_state, state + 1, end_state)
+        }
+    }
+    machine ext_effect(first_state: i32, state: i32, end_state: i32, eff: OmegaCallEffect) {
+        let first_p: i32 = self.state_first_parameter(state);
+        transition (eff.root >= first_p) && (eff.root < first_p + self.state_parameter_count(state)) &&
+            (self.parameter_types[eff.root] >= 500000) &&
+            (self.param_in_machine(eff.callee_param, first_state, end_state) == 0) {
+            true -> apply_ext(first_state, state, end_state, eff)
+            _ -> scan_ext_effects(first_state, state, end_state, eff.previous)
+        }
+    }
+    machine apply_ext(first_state: i32, state: i32, end_state: i32, eff: OmegaCallEffect) {
+        self.union_param_write(eff.root, eff.offset, eff.size);
+        transition true { true -> scan_ext_effects(first_state, state, end_state, eff.previous) }
+    }
+    machine propagate(round: i32, rounds: i32, first_state: i32, end_state: i32) {
+        transition round < rounds {
+            true -> prop_effects_state(round, rounds, first_state, end_state, first_state)
+            _ -> return
+        }
+    }
+    machine prop_effects_state(round: i32, rounds: i32, first_state: i32, end_state: i32, state: i32) {
+        transition state < end_state {
+            true -> prop_effects(round, rounds, first_state, end_state, state, self.call_effects.latest[state])
+            _ -> prop_invocations(round, rounds, first_state, end_state, first_invocation)
+        }
+    }
+    machine prop_effects(round: i32, rounds: i32, first_state: i32, end_state: i32, state: i32, link: i32) {
+        transition link > 0 {
+            true -> prop_one_effect(round, rounds, first_state, end_state, state, self.call_effects.events[link - 1])
+            _ -> prop_effects_state(round, rounds, first_state, end_state, state + 1)
+        }
+    }
+    machine prop_one_effect(round: i32, rounds: i32, first_state: i32, end_state: i32, state: i32, eff: OmegaCallEffect) {
+        let first_p: i32 = self.state_first_parameter(state);
+        transition (eff.root >= first_p) && (eff.root < first_p + self.state_parameter_count(state)) &&
+            (self.parameter_types[eff.root] >= 500000) &&
+            (self.param_in_machine(eff.callee_param, first_state, end_state) == 1) {
+            true -> prop_from_param(round, rounds, first_state, end_state, state, eff)
+            _ -> prop_effects(round, rounds, first_state, end_state, state, eff.previous)
+        }
+    }
+    machine prop_from_param(round: i32, rounds: i32, first_state: i32, end_state: i32, state: i32, eff: OmegaCallEffect) {
+        self.propagate_param_write(eff.root, eff.offset, eff.callee_param);
+        transition true { true -> prop_effects(round, rounds, first_state, end_state, state, eff.previous) }
+    }
+    machine prop_invocations(round: i32, rounds: i32, first_state: i32, end_state: i32, edge: i32) {
+        transition edge < self.state_invocation_count {
+            true -> prop_edge(round, rounds, first_state, end_state, edge, self.state_invocations[edge])
+            _ -> propagate(round + 1, rounds, first_state, end_state)
+        }
+    }
+    machine prop_edge(round: i32, rounds: i32, first_state: i32, end_state: i32, edge: i32, row: OmegaStateInvocation) {
+        transition (row.transition_row >= 0) && (row.caller >= first_state) && (row.caller < end_state) {
+            true -> prop_transition(round, rounds, first_state, end_state, edge, row, self.parser.transition_statements[row.transition_row])
+            _ -> prop_invocations(round, rounds, first_state, end_state, edge + 1)
+        }
+    }
+    machine prop_transition(round: i32, rounds: i32, first_state: i32, end_state: i32, edge: i32,
+        row: OmegaStateInvocation, trans: OmegaTransitionStatementSyntax) {
+        transition true { true -> prop_arg(round, rounds, first_state, end_state, edge, row, trans, 0) }
+    }
+    machine prop_arg(round: i32, rounds: i32, first_state: i32, end_state: i32, edge: i32,
+        row: OmegaStateInvocation, trans: OmegaTransitionStatementSyntax, idx: i32) {
+        transition idx < trans.argument_count {
+            true -> prop_arg_check(round, rounds, first_state, end_state, edge, row, trans, idx,
+                self.state_first_parameter(row.target) + idx)
+            _ -> prop_invocations(round, rounds, first_state, end_state, edge + 1)
+        }
+    }
+    machine prop_arg_check(round: i32, rounds: i32, first_state: i32, end_state: i32, edge: i32,
+        row: OmegaStateInvocation, trans: OmegaTransitionStatementSyntax, idx: i32, target_param: i32) {
+        transition self.parameter_types[target_param] >= 500000 {
+            true -> prop_arg_expr(round, rounds, first_state, end_state, edge, row, trans, idx, target_param,
+                self.parser.call_arguments[trans.first_argument + idx])
+            _ -> prop_arg(round, rounds, first_state, end_state, edge, row, trans, idx + 1)
+        }
+    }
+    machine prop_arg_expr(round: i32, rounds: i32, first_state: i32, end_state: i32, edge: i32,
+        row: OmegaStateInvocation, trans: OmegaTransitionStatementSyntax, idx: i32, target_param: i32, arg: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::Borrow -> prop_arg_place(round, rounds, first_state, end_state, edge, row, trans, idx, target_param, self.value_payloads[arg])
+            OmegaCheckedValueKind::ForwardedReference -> prop_arg_place(round, rounds, first_state, end_state, edge, row, trans, idx, target_param, arg)
+            _ -> prop_arg_conservative(round, rounds, first_state, end_state, edge, row, trans, idx)
+        }
+    }
+    machine prop_arg_place(round: i32, rounds: i32, first_state: i32, end_state: i32, edge: i32,
+        row: OmegaStateInvocation, trans: OmegaTransitionStatementSyntax, idx: i32, target_param: i32, place: i32) {
+        let root: i32 = self.place_roots[place];
+        let first_p: i32 = self.state_first_parameter(row.caller);
+        transition (root >= first_p) && (root < first_p + self.state_parameter_count(row.caller)) &&
+            (self.parameter_types[root] >= 500000) {
+            true -> prop_arg_target(round, rounds, first_state, end_state, edge, row, trans, idx, root, self.place_offsets[place], target_param)
+            _ -> prop_arg(round, rounds, first_state, end_state, edge, row, trans, idx + 1)
+        }
+    }
+    machine prop_arg_target(round: i32, rounds: i32, first_state: i32, end_state: i32, edge: i32,
+        row: OmegaStateInvocation, trans: OmegaTransitionStatementSyntax, idx: i32, root: i32, arg_off: i32, target_param: i32) {
+        transition (row.target >= first_state) && (row.target < end_state) {
+            true -> prop_arg_local(round, rounds, first_state, end_state, edge, row, trans, idx, root, arg_off, target_param)
+            _ -> prop_arg_ext(round, rounds, first_state, end_state, edge, row, trans, idx, root, arg_off, target_param)
+        }
+    }
+    machine prop_arg_local(round: i32, rounds: i32, first_state: i32, end_state: i32, edge: i32,
+        row: OmegaStateInvocation, trans: OmegaTransitionStatementSyntax, idx: i32, root: i32, arg_off: i32, target_param: i32) {
+        self.propagate_param_write(root, arg_off, target_param);
+        transition true { true -> prop_arg(round, rounds, first_state, end_state, edge, row, trans, idx + 1) }
+    }
+    machine prop_arg_ext(round: i32, rounds: i32, first_state: i32, end_state: i32, edge: i32,
+        row: OmegaStateInvocation, trans: OmegaTransitionStatementSyntax, idx: i32, root: i32, arg_off: i32, target_param: i32) {
+        self.propagate_param_write(root, arg_off, target_param);
+        transition true { true -> prop_arg(round, rounds, first_state, end_state, edge, row, trans, idx + 1) }
+    }
+    machine prop_arg_conservative(round: i32, rounds: i32, first_state: i32, end_state: i32, edge: i32,
+        row: OmegaStateInvocation, trans: OmegaTransitionStatementSyntax, idx: i32) {
+        self.mark_all_mutable_params_full(row.caller);
+        transition true { true -> prop_arg(round, rounds, first_state, end_state, edge, row, trans, idx + 1) }
+    }
+}
+
+machine OmegaScalarCompiler::propagate_param_write(@mutable self, caller_param: i32, arg_off: i32, callee_param: i32) {
+    transition (callee_param >= 0) && (callee_param < 16384) && (self.param_write_start[callee_param] >= 0) {
+        true -> apply(self.param_write_start[callee_param], self.param_write_end[callee_param])
+        _ -> full()
+    }
+    machine apply(start: i32, end: i32) {
+        transition start < end {
+            true -> checked(start, end)
+            _ -> return
+        }
+    }
+    machine checked(start: i32, end: i32) {
+        transition arg_off <= 2147483647 - end {
+            true -> merge(arg_off + start, end - start)
+            _ -> full()
+        }
+    }
+    machine merge(off: i32, len: i32) {
+        self.union_param_write(caller_param, off, len);
+    }
+    machine full() {
+        self.union_param_write(caller_param, -1, 0);
+    }
+}
+
+machine OmegaScalarCompiler::mark_all_mutable_params_full(@mutable self, state: i32) {
+    transition true {
+        true -> next(self.state_first_parameter(state), self.state_first_parameter(state) + self.state_parameter_count(state))
+    }
+    machine next(param: i32, limit: i32) {
+        transition param < limit {
+            true -> check(param, limit)
+            _ -> return
+        }
+    }
+    machine check(param: i32, limit: i32) {
+        transition self.parameter_types[param] >= 500000 {
+            true -> mark(param, limit)
+            _ -> next(param + 1, limit)
+        }
+    }
+    machine mark(param: i32, limit: i32) {
+        self.param_write_start[param] = -1;
+        self.param_write_end[param] = 0;
+        transition true { true -> next(param + 1, limit) }
+    }
+}
+
+machine OmegaScalarCompiler::param_in_machine(@mutable self, param: i32, first_state: i32, end_state: i32) -> i32 {
+    transition param >= 0 { true -> next(first_state) _ -> return 0 }
+    machine next(state: i32) {
+        transition state < end_state {
+            true -> check(state, self.state_first_parameter(state))
+            _ -> return 0
+        }
+    }
+    machine check(state: i32, first_p: i32) {
+        transition (param >= first_p) && (param < first_p + self.state_parameter_count(state)) {
+            true -> return 1
+            _ -> next(state + 1)
+        }
+    }
 }

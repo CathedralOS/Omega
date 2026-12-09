@@ -7,43 +7,187 @@ data OmegaRankChange {
 
 machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], state: i32, clause: i32) -> i32 {
     let row: OmegaMachineClauseSyntax = self.parser.machine_clauses[clause];
-    transition (row.member_count == 1) && (row.view_member_count == 0) &&
-        (self.rank_slots[state] < 0) && (self.state_may_diverge(state) == 0) {
-        true -> subject(self.parser.members[row.first_member])
+    transition (row.member_count == 1) && (self.rank_slots[state] < 0) &&
+        (self.state_may_diverge(state) == 0) {
+        true -> subject(row, self.parser.members[row.first_member])
         _ -> unsupported()
     }
-    machine subject(name: OmegaRelativeSpan) {
+    machine subject(row: OmegaMachineClauseSyntax, name: OmegaRelativeSpan) {
         let slot: i32 = self.value_cell(source, state, 0, name.start, name.end);
         transition (slot >= self.state_first_parameter(state)) &&
             (slot < self.state_first_parameter(state) + self.state_parameter_count(state)) {
-            true -> carrier(slot)
+            true -> carrier(row, slot)
             _ -> unsupported()
         }
     }
     // The canonical unsigned view compares the mathematical values of plain
-    // machine integers. A named user view requires separate checked evidence.
-    machine carrier(slot: i32) {
+    // machine integers. A named view must resolve to bundled math/nat.omg.
+    machine carrier(row: OmegaMachineClauseSyntax, slot: i32) {
         transition omega_unsigned_width(self.parameter_type(source, slot)) > 0 {
-            true -> remember(slot)
+            true -> view_shape(row, slot)
             _ -> unsupported()
         }
     }
-    machine remember(slot: i32) { self.rank_slots[state] = slot; return 1; }
+    machine view_shape(row: OmegaMachineClauseSyntax, slot: i32) {
+        transition row.view_member_count {
+            0 -> bare_view(row, slot)
+            2 -> nat_view(row, slot, self.parser.members[row.first_view_member],
+                self.parser.members[row.first_view_member + 1])
+            _ -> unsupported()
+        }
+    }
+    machine bare_view(row: OmegaMachineClauseSyntax, slot: i32) {
+        transition row.view_argument_count == 0 {
+            true -> remember(slot, 0, -1)
+            _ -> unsupported()
+        }
+    }
+    machine nat_view(row: OmegaMachineClauseSyntax, slot: i32, head: OmegaRelativeSpan, method: OmegaRelativeSpan) {
+        transition self.is_bundled_nat_type(source, head.start, head.end) {
+            1 -> nat_method(row, slot, method)
+            _ -> unsupported()
+        }
+    }
+    machine nat_method(row: OmegaMachineClauseSyntax, slot: i32, method: OmegaRelativeSpan) {
+        transition (row.view_argument_count == 0) &&
+            (self.span_equals(source, method.start, method.end, "Descending") == 1) {
+            true -> remember(slot, 0, -1)
+            _ -> nat_increasing(row, slot, method)
+        }
+    }
+    machine nat_increasing(row: OmegaMachineClauseSyntax, slot: i32, method: OmegaRelativeSpan) {
+        transition (row.view_argument_count == 1) &&
+            (self.span_equals(source, method.start, method.end, "IncreasingTo") == 1) {
+            true -> increasing_limit(slot, self.parser.call_arguments[row.first_view_argument])
+            _ -> unsupported()
+        }
+    }
+    machine increasing_limit(slot: i32, arg: i32) {
+        let expr: OmegaExpressionSyntax = self.parser.expressions[arg];
+        transition expr.kind {
+            OmegaExpressionKind::Integer -> increasing_integer(slot, expr)
+            OmegaExpressionKind::Path -> increasing_path(slot, expr)
+            _ -> unsupported()
+        }
+    }
+    machine increasing_integer(slot: i32, expr: OmegaExpressionSyntax) {
+        self.scan_integer(source, expr, 64);
+        transition (self.literal_status == 1) && (self.literal_value >= 0) {
+            true -> remember(slot, 1, self.literal_value)
+            _ -> unsupported()
+        }
+    }
+    machine increasing_path(slot: i32, expr: OmegaExpressionSyntax) {
+        transition expr.path_kind {
+            OmegaPathExpressionKind::Name -> increasing_name(slot, expr)
+            _ -> unsupported()
+        }
+    }
+    machine increasing_name(slot: i32, expr: OmegaExpressionSyntax) {
+        transition (expr.payload1 == 1) && (expr.payload2 == 0) && (expr.payload3 == 1) {
+            true -> increasing_symbol(slot, self.parser.members[expr.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine increasing_symbol(slot: i32, name: OmegaRelativeSpan) {
+        let limit_slot: i32 = self.value_cell(source, state, 0, name.start, name.end);
+        let first: i32 = self.state_first_parameter(state);
+        transition (limit_slot >= first) && (limit_slot < first + self.state_parameter_count(state)) &&
+            (limit_slot != slot) && (omega_unsigned_width(self.parameter_type(source, limit_slot)) > 0) {
+            true -> remember(slot, 2, limit_slot)
+            _ -> increasing_const(slot, limit_slot, self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const))
+        }
+    }
+    machine increasing_const(slot: i32, shadow: i32, const_idx: i32) {
+        transition (shadow < 0) && (const_idx >= 0) &&
+            (omega_unsigned_width(self.const_types[const_idx]) > 0) &&
+            (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= 0) {
+            true -> remember(slot, 1, self.const_lows[const_idx])
+            _ -> unsupported()
+        }
+    }
+    machine remember(slot: i32, kind: i32, limit: i32) {
+        self.rank_slots[state] = slot;
+        self.rank_kinds[state] = kind;
+        self.rank_limits[state] = limit;
+        return 1;
+    }
     machine unsupported() { self.record_incomplete(4, self.parser.machine_clauses[clause].start); return 0; }
 }
 
-machine OmegaScalarCompiler::terminal_rank_change(@mutable self, caller: i32, target: i32, before: i32, first: i32, count: i32) -> OmegaRankChange {
+machine OmegaScalarCompiler::is_bundled_nat_type(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+    transition (start >= 0) && (end > start) && (end <= source.len) {
+        true -> dispatch(self.parser.sources.unit_at(start))
+        _ -> return 0
+    }
+    machine dispatch(owner: i32) {
+        transition source[start] == '|' {
+            true -> selected(owner)
+            _ -> bare(owner)
+        }
+    }
+    machine selected(owner: i32) {
+        transition (owner >= 0) && (self.parser.file_selected_name(source[0..end], start) == 1) &&
+            (self.parser.scan.token_end == end) {
+            true -> import_row(owner, self.file_import_named(source, owner, self.parser.selector_alias),
+                self.parser.selector_member)
+            _ -> return 0
+        }
+    }
+    machine import_row(owner: i32, binding: i32, member: OmegaRelativeSpan) {
+        transition binding >= 0 {
+            true -> target_unit(self.imported_file(source, self.parser.uses[binding], owner), member)
+            _ -> return 0
+        }
+    }
+    machine target_unit(unit: i32, member: OmegaRelativeSpan) {
+        return (unit >= 0) &&
+            (self.parser.sources.packages[self.parser.sources.units[unit].package].role == 1) &&
+            (self.span_equals(source, self.parser.sources.units[unit].path.start,
+                self.parser.sources.units[unit].path.end, "math/nat.omg") == 1) &&
+            (self.span_equals(source, member.start, member.end, "Nat") == 1);
+    }
+    machine bare(owner: i32) {
+        return (owner >= 0) &&
+            (self.parser.sources.packages[self.parser.sources.units[owner].package].role == 1) &&
+            (self.span_equals(source, self.parser.sources.units[owner].path.start,
+                self.parser.sources.units[owner].path.end, "math/nat.omg") == 1) &&
+            (self.span_equals(source, start, end, "Nat") == 1);
+    }
+}
+
+machine OmegaScalarCompiler::terminal_rank_change(
+    @mutable self, source: @[u8], caller: i32, target: i32, before: i32,
+    first: i32, count: i32, guard: i32, truth: i32
+) -> OmegaRankChange {
     let current: i32 = self.rank_slots[caller];
     let offset: i32 = self.rank_slots[target] - self.state_first_parameter(target);
     transition (current >= 0) && (offset >= 0) && (offset < count) &&
+        (self.rank_kinds[caller] == self.rank_kinds[target]) &&
         (self.preserve_entry_place(caller, before, current, 0) == 1) {
-        true -> actual(self.parser.call_arguments[first + offset], current)
+        true -> dispatch(self.immutable_value_source(self.parser.call_arguments[first + offset]), current, self.rank_kinds[caller])
         _ -> return OmegaRankChange::Unknown
     }
-    machine actual(value: i32, current: i32) {
+    machine dispatch(value: i32, current: i32, kind: i32) {
+        transition kind {
+            0 -> descending(value, current)
+            1 -> increasing_const(value, current, self.rank_limits[caller])
+            2 -> increasing_param(value, current, self.rank_limits[caller],
+                self.rank_limits[target] - self.state_first_parameter(target))
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine descending(value: i32, current: i32) {
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[value]], current)
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(self.parser.binary_expressions[self.parser.expressions[value].payload0], current)
             OmegaCheckedValueKind::Place -> equal(value, current)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine word_difference(row: OmegaBinaryExpressionSyntax, current: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> difference(row, current)
             _ -> return OmegaRankChange::Unknown
         }
     }
@@ -54,11 +198,74 @@ machine OmegaScalarCompiler::terminal_rank_change(@mutable self, caller: i32, ta
         }
     }
     machine difference(row: OmegaBinaryExpressionSyntax, current: i32) {
-        transition (self.entry_rank_operand(row.left, current) == 1) && (self.interval_literal(row.right) > 0) {
+        transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) && (self.interval_literal(row.right) > 0) {
             true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }
     }
+    machine increasing_const(value: i32, current: i32, limit: i32) {
+        transition (limit >= 0) && (self.rank_limits[target] == limit) {
+            true -> increasing_const_actual(value, current, limit)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_const_actual(value: i32, current: i32, limit: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Place -> equal(value, current)
+            OmegaCheckedValueKind::ExactAddition -> increasing_const_add(self.parser.binary_expressions[self.value_payloads[value]], current, limit)
+            OmegaCheckedValueKind::ExactWordArithmetic -> increasing_const_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, limit)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> increasing_const_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, limit)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_const_word(row: OmegaBinaryExpressionSyntax, current: i32, limit: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> increasing_const_add(row, current, limit)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_const_add(row: OmegaBinaryExpressionSyntax, current: i32, limit: i32) {
+        transition (limit > 0) && (self.rank_positive_step(row, current) == 1) &&
+            (self.prove_place_bound(source, caller, before, current, 0, -1, self.parameter_types[current], 0, limit - 1, guard, truth) == 1) {
+            true -> return OmegaRankChange::Strict
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_param(value: i32, current: i32, caller_limit: i32, target_limit_offset: i32) {
+        transition (caller_limit >= 0) && (target_limit_offset >= 0) && (target_limit_offset < count) &&
+            (self.preserve_entry_place(caller, before, caller_limit, 0) == 1) &&
+            (self.entry_rank_operand(self.immutable_value_source(self.parser.call_arguments[first + target_limit_offset]), caller_limit) == 1) {
+            true -> increasing_param_actual(value, current, caller_limit)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_param_actual(value: i32, current: i32, caller_limit: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Place -> equal(value, current)
+            OmegaCheckedValueKind::ExactAddition -> increasing_param_add(self.parser.binary_expressions[self.value_payloads[value]], current, caller_limit)
+            OmegaCheckedValueKind::ExactWordArithmetic -> increasing_param_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_limit)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> increasing_param_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_limit)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_param_word(row: OmegaBinaryExpressionSyntax, current: i32, caller_limit: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> increasing_param_add(row, current, caller_limit)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_param_add(row: OmegaBinaryExpressionSyntax, current: i32, caller_limit: i32) {
+        transition (self.rank_positive_step(row, current) == 1) &&
+            (self.parameter_order(source, caller, before, current, 0, caller_limit, 0, guard, truth, 1) == 1) {
+            true -> return OmegaRankChange::Strict
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+}
+
+machine OmegaScalarCompiler::rank_positive_step(@mutable self, row: OmegaBinaryExpressionSyntax, current: i32) -> i32 {
+    return ((self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) && (self.interval_literal(row.right) > 0)) ||
+        ((self.entry_rank_operand(self.immutable_value_source(row.right), current) == 1) && (self.interval_literal(row.left) > 0));
 }
 
 machine OmegaScalarCompiler::same_rank_package(@mutable self, caller: i32, target: i32) -> i32 {

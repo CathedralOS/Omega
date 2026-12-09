@@ -78,9 +78,48 @@ machine OmegaScalarCompiler::return_origin(@mutable self, state: i32) -> OmegaVi
 machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], owner: i32,
     state: i32, before: i32, expression: i32, expected: i32) -> i32 {
     let floor: i32 = self.loan_count;
-    transition self.check_value(source, owner, state, before, expression, expected) {
-        1 -> backing(floor)
-        _ -> return 0
+    transition (expected >= 100000) && (expected < 104096) && (self.type_copy(source, expected) == 0) &&
+        (self.parser.data_items[expected - 100000].case_count == 0) && (self.state_types[state] == expected) {
+        true -> owned_move_candidate(floor)
+        _ -> ordinary(floor)
+    }
+    machine owned_move_candidate(floor: i32) {
+        transition self.parser.expressions[expression].kind {
+            OmegaExpressionKind::Path -> owned_move_place(floor)
+            _ -> ordinary(floor)
+        }
+    }
+    machine owned_move_place(floor: i32) {
+        transition self.check_place(source, state, before, expression, 0) {
+            1 -> owned_move_check(floor)
+            _ -> return 0
+        }
+    }
+    machine owned_move_check(floor: i32) {
+        transition (self.place_types[expression] == expected) &&
+            (self.place_indirect[expression] == 0) &&
+            (self.place_fields[expression] < 0) && (self.place_offsets[expression] == 0) &&
+            (self.place_roots[expression] >= 16384) && (self.place_roots[expression] < 32768) {
+            true -> owned_move_available(floor)
+            _ -> ordinary(floor)
+        }
+    }
+    machine owned_move_available(floor: i32) {
+        transition self.place_available(source, expression, 1) {
+            1 -> owned_move_retain(floor)
+            _ -> return 0
+        }
+    }
+    machine owned_move_retain(floor: i32) {
+        self.value_kinds[expression] = OmegaCheckedValueKind::Place;
+        self.loan_count = floor;
+        return 1;
+    }
+    machine ordinary(floor: i32) {
+        transition self.check_value(source, owner, state, before, expression, expected) {
+            1 -> backing(floor)
+            _ -> return 0
+        }
     }
     machine backing(floor: i32) {
         self.loan_count = floor;
