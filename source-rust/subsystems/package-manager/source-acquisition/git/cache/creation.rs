@@ -18,10 +18,6 @@ use platform_custody::capability::fs::FollowSymlinks;
 use platform_custody::capability::fs::{
     Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions,
 };
-#[cfg(unix)]
-use platform_custody::capability::fs::{
-    OpenOptionsExt as CapabilityOpenOptionsExt, PermissionsExt as CapabilityPermissionsExt,
-};
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::platform::verify_capability_cache_node_owner_and_mode;

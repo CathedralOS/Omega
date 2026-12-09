@@ -281,6 +281,7 @@ pub(crate) fn same_std_and_capability_file_identity(
 ) -> bool {
     #[cfg(unix)]
     {
+        use std::os::unix::fs::MetadataExt;
         left.dev() == right.dev() && left.ino() == right.ino()
     }
     #[cfg(windows)]

@@ -104,6 +104,10 @@ impl PermissionsInner {
         self.mode
     }
 
+    pub(super) fn set_mode(&mut self, mode: u32) {
+        self.mode = mode;
+    }
+
     pub(super) fn readonly(&self) -> bool {
         self.mode & 0o222 == 0
     }
@@ -133,6 +137,7 @@ pub(super) struct MetadataInner {
 }
 
 impl MetadataInner {
+    #[allow(clippy::unnecessary_cast)]
     fn from_stat(st: libc::stat) -> Self {
         Self {
             dev: st.st_dev as u64,
