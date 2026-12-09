@@ -922,3 +922,56 @@ machine lower_data_reqs_invokes_and_aliases(ts: @mutable |lex|::TokenStream, pro
 {
     require_true(test_data_reqs_invokes_and_aliases(ts, prog, mono, ir));
 }
+
+machine test_resources_borrows_and_slices(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+    mutable cs: |cst|::CheckState;
+
+    // 1. Slice return postcondition `ensures result.length == 2` (positive + negative twin).
+    let sl_ret_pos: [u8; 72] = "machine mk(b: @[u8; 3]) -> @[u8] ensures result.length == 2 { @b[0..2] }";
+    let ok_sl_ret_pos: bool = |index|::scan_file(@sl_ret_pos[..], ts, prog)
+        && lower_plain(@sl_ret_pos[..], prog, mono, 1, ts, ir) && ir.ok
+        && |chk|::check_machine(prog, ir, @mutable cs);
+    let sl_ret_neg: [u8; 72] = "machine mk(b: @[u8; 3]) -> @[u8] ensures result.length == 2 { @b[0..1] }";
+    let ok_sl_ret_neg: bool = |index|::scan_file(@sl_ret_neg[..], ts, prog)
+        && lower_plain(@sl_ret_neg[..], prog, mono, 1, ts, ir) && ir.ok
+        && !|chk|::check_machine(prog, ir, @mutable cs);
+    let ok_br: bool = ok_sl_ret_pos && ok_sl_ret_neg;
+
+    // 2. Slice field `.length` and `[idx]` in contract + body (positive + negative twin).
+    let sl_pos: [u8; 104] = "data Req<'a> { out: @'a [u8]; } machine ok<'a>(r: Req<'a>) -> u8 requires r.out.length >= 2 { r.out[1] }";
+    let ok_sl_pos: bool = |index|::scan_file(@sl_pos[..], ts, prog)
+        && lower_plain(@sl_pos[..], prog, mono, 2, ts, ir) && ir.ok;
+    let sl_neg: [u8; 78] = "data Req<'a> { out: @'a [u8]; } machine bad<'a>(r: Req<'a>) -> u8 { r.out[1] }";
+    let ok_sl_neg: bool = |index|::scan_file(@sl_neg[..], ts, prog)
+        && lower_plain(@sl_neg[..], prog, mono, 2, ts, ir) && ir.ok
+        && !|chk|::check_machine(prog, ir, @mutable cs);
+
+    // 3. Domain-qualified sum variant payload preserves domain qualification & assumes predicate (positive + negative twin).
+    let sum_dom_pos: [u8; 174] = "domain u64::Pos requires self > 0; data Opt { case None; case Full(v: u64 in Pos); } machine ok(o: Opt) -> u64 { match o { Opt::None -> 0, Opt::Full(v) -> (v as -Pos) - 1 } }";
+    let ok_sd_pos: bool = |index|::scan_file(@sum_dom_pos[..], ts, prog)
+        && lower_plain(@sum_dom_pos[..], prog, mono, 3, ts, ir) && ir.ok
+        && |chk|::check_machine(prog, ir, @mutable cs);
+    let sum_dom_neg: [u8; 144] = "domain u64::Pos requires self > 0; data Opt { case None; case Full(v: u64 in Pos); } machine bad() -> Opt { let x: Opt = Opt::Full { v: 1 }; x }";
+    let ok_sd_neg: bool = |index|::scan_file(@sum_dom_neg[..], ts, prog)
+        && !lower_plain(@sum_dom_neg[..], prog, mono, 3, ts, ir) && !ir.ok;
+
+    // 4. Contract helper with borrowed-array parameter (`installed(@x)`) proves bounds (positive + negative twin).
+    let hlp_pos: [u8; 127] = "machine ok_arr(a: @[u64; 2]) -> bool { a[0] == 7 } machine check_a(x: [u64; 2]) -> u64 requires ok_arr(@x) == true { x[0] - 7 }";
+    let ok_hlp_pos: bool = |index|::scan_file(@hlp_pos[..], ts, prog)
+        && lower_plain(@hlp_pos[..], prog, mono, 2, ts, ir) && ir.ok
+        && |chk|::check_machine(prog, ir, @mutable cs);
+    let hlp_neg: [u8; 97] = "machine ok_arr(a: @[u64; 2]) -> bool { a[0] == 7 } machine bad_a(x: [u64; 2]) -> u64 { x[0] - 7 }";
+    let ok_hlp_neg: bool = |index|::scan_file(@hlp_neg[..], ts, prog)
+        && lower_plain(@hlp_neg[..], prog, mono, 2, ts, ir) && ir.ok
+        && !|chk|::check_machine(prog, ir, @mutable cs);
+
+    ok_br && ok_sl_pos && ok_sl_neg && ok_sd_pos && ok_sd_neg && ok_hlp_pos && ok_hlp_neg
+}
+
+machine lower_resources_borrows_and_slices(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_resources_borrows_and_slices(ts, prog, mono, ir));
+}
