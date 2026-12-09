@@ -841,6 +841,8 @@ fn term_instruction(terminator: &SelectedTerminator) -> &SelectedInstruction {
         | SelectedTerminator::ConditionalBranchI64LessThan { instruction, .. }
         | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { instruction, .. }
         | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { instruction, .. }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual { instruction, .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan { instruction, .. }
         | SelectedTerminator::Return { instruction, .. }
         | SelectedTerminator::TailCall { instruction, .. } => instruction,
     }
@@ -877,6 +879,16 @@ fn term_successors(terminator: &SelectedTerminator) -> Vec<&SelectedSuccessor> {
         | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
             when_not_less: when_nonzero,
             when_less: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            when_less_or_equal: when_nonzero,
+            when_greater: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan {
+            when_greater: when_nonzero,
+            when_less_or_equal: when_zero,
             ..
         } => vec![when_nonzero, when_zero],
         _ => Vec::new(),

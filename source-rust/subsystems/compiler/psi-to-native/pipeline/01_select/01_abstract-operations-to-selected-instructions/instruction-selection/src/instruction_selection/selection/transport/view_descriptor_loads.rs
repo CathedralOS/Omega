@@ -42,9 +42,12 @@ SSA subexpressions right after `tail_call::promote`:
    terminator.
 */
 
+#[path = "float_constant_hoist.rs"]
+mod float_constant_hoist;
 #[path = "local_slot_forwarding.rs"]
 mod local_slot_forwarding;
 
+use float_constant_hoist::{delete_dead_pure_materializations, hoist_loop_float_constants};
 use local_slot_forwarding::{eliminate_dead_local_slot_stores, forward_local_slot_loads};
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -128,7 +131,31 @@ pub(crate) fn belongs_to_normalized_foreign_call(
         })
 }
 
+fn callee_saved_fp_registers(target: target::NativeTarget) -> usize {
+    match target.architecture {
+        // Windows x64 (`ObjectFormat::Coff`) preserves `xmm6..xmm15` across calls.
+        target::Architecture::X86_64 if target.object_format == target::ObjectFormat::Coff => 10,
+        // AArch64 preserves `d8..d15` across calls.
+        target::Architecture::Aarch64 => 8,
+        // System V x86-64 has no callee-saved XMM registers; Wasm has no callee-saved FP regs.
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn cleanup(function: &mut SelectedFunction) {
+    cleanup_inner(function, 0, false);
+}
+
+pub(crate) fn cleanup_for_target(function: &mut SelectedFunction, target: target::NativeTarget) {
+    cleanup_inner(function, callee_saved_fp_registers(target), true);
+}
+
+fn cleanup_inner(
+    function: &mut SelectedFunction,
+    callee_saved_fp_regs: usize,
+    enable_loop_float_hoist: bool,
+) {
     if function.blocks.is_empty() {
         return;
     }
@@ -294,8 +321,15 @@ pub(crate) fn cleanup(function: &mut SelectedFunction) {
     }
 
     // 5. Dominator-tree & within-block pure SSA expression reuse (within
-    //    call-free regions so live ranges never stretch across calls).
-    if reuse_pure_expressions(function) {
+    //    call-free regions, plus bounded cross-call scalar-float constant reuse
+    //    on targets with callee-saved FP registers).
+    if reuse_pure_expressions(function, callee_saved_fp_regs) {
+        any_changed = true;
+    }
+
+    // 6. Hoist loop-invariant scalar-float constants out of natural loops into
+    //    unique `Jump` preheaders when FP register headroom permits.
+    if enable_loop_float_hoist && hoist_loop_float_constants(function, callee_saved_fp_regs) {
         any_changed = true;
     }
 
@@ -355,11 +389,32 @@ fn remove_deleted_instructions(function: &mut SelectedFunction, deleted: &[bool]
 struct CfgDominators {
     entry_idx: Option<usize>,
     entry_has_preds: bool,
+    idom: Vec<usize>,
+    preds: Vec<Vec<usize>>,
+    succs: Vec<Vec<usize>>,
     dom_children: Vec<Vec<usize>>,
     in_loop: Vec<bool>,
 }
 
 impl CfgDominators {
+    fn dominates(&self, ancestor: usize, mut node: usize) -> bool {
+        let Some(entry) = self.entry_idx else {
+            return false;
+        };
+        if node >= self.idom.len() || self.idom[node] == usize::MAX {
+            return false;
+        }
+        loop {
+            if node == ancestor {
+                return true;
+            }
+            if node == entry {
+                return false;
+            }
+            node = self.idom[node];
+        }
+    }
+
     fn compute(function: &SelectedFunction) -> Self {
         let n = function.blocks.len();
         let max_block_id = function
@@ -396,6 +451,9 @@ impl CfgDominators {
             return Self {
                 entry_idx: None,
                 entry_has_preds: false,
+                idom: vec![usize::MAX; n],
+                preds,
+                succs,
                 dom_children: vec![Vec::new(); n],
                 in_loop: vec![false; n],
             };
@@ -513,6 +571,9 @@ impl CfgDominators {
         Self {
             entry_idx: Some(entry),
             entry_has_preds,
+            idom,
+            preds,
+            succs,
             dom_children,
             in_loop,
         }
@@ -2345,9 +2406,11 @@ fn is_cse_call_barrier(inst: &SelectedInstruction) -> bool {
 }
 
 /// Reuse identical pure SSA expressions across call-free regions in the
-/// dominator tree (for arithmetic/addressing) and within each call-free block
-/// segment (for constants and scalar-float conversions).
-fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
+/// dominator tree (for arithmetic/addressing), within each call-free block
+/// segment (for constants and scalar-float conversions), andâ€”when the target
+/// provides callee-saved FP registersâ€”for repeated scalar-float constants
+/// across ordinary calls within the same block.
+fn reuse_pure_expressions(function: &mut SelectedFunction, callee_saved_fp_regs: usize) -> bool {
     let vreg_count = function.virtual_registers.len();
     if vreg_count == 0 || function.blocks.is_empty() {
         return false;
@@ -2364,15 +2427,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
         .iter()
         .map(|block| block.instructions.iter().any(is_cse_call_barrier))
         .collect();
-    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); block_count];
-    for (block_idx, block) in function.blocks.iter().enumerate() {
-        for succ in terminator_successors(&block.terminator) {
-            let succ_idx = succ.block.0 as usize;
-            if succ_idx < block_count {
-                preds[succ_idx].push(block_idx);
-            }
-        }
-    }
+    let preds = &cfg.preds;
 
     let max_inst_id = function
         .blocks
@@ -2388,6 +2443,13 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
     > = vec![None; block_count];
     let mut any_reused = false;
     let mut visited = vec![false; block_count];
+    let max_cross_call_fp_consts = if callee_saved_fp_regs >= 10 {
+        3
+    } else if callee_saved_fp_regs > 0 {
+        2
+    } else {
+        0
+    };
 
     struct CseContext<'a> {
         function: &'a SelectedFunction,
@@ -2397,6 +2459,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
         cfg: &'a CfgDominators,
         preds: &'a [Vec<usize>],
         block_has_call: &'a [bool],
+        max_cross_call_fp_consts: usize,
         substitutions: &'a mut [Option<VirtualRegisterId>],
         deleted: &'a mut [bool],
         merged_term_prov:
@@ -2447,6 +2510,10 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
         dom_exprs: &mut Vec<(PureExpr, VirtualRegisterId)>,
     ) {
         let mut local_exprs: Vec<(PureExpr, VirtualRegisterId)> = Vec::new();
+        let mut imm64_of_vreg: Vec<(VirtualRegisterId, u64)> = Vec::new();
+        let mut cross_call_fp_consts: Vec<((u8, u64), VirtualRegisterId, usize)> = Vec::new();
+        let mut extended_fp_consts: Vec<VirtualRegisterId> = Vec::new();
+        let mut call_epoch = 0usize;
         let block = &ctx.function.blocks[block_idx];
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
 
@@ -2454,6 +2521,11 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
             if is_cse_call_barrier(inst) {
                 dom_exprs.clear();
                 local_exprs.clear();
+                if ctx.max_cross_call_fp_consts > 0 && inst.kind.call_target().is_some() {
+                    call_epoch += 1;
+                } else {
+                    cross_call_fp_consts.clear();
+                }
                 continue;
             }
 
@@ -2465,6 +2537,28 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
                 && !ctx.usage.has_tied_use(dst)
                 && !ctx.usage.has_fixed_operand(dst)
             {
+                if let PureExpr::MaterializeI64(bits) = expr {
+                    imm64_of_vreg.push((dst, bits));
+                }
+                let fp_const_key = if ctx.max_cross_call_fp_consts > 0 {
+                    match expr {
+                        PureExpr::MaterializeScalarFloatImm(fmt, bits) => Some((fmt, bits)),
+                        PureExpr::BitsToFloat64(src) => imm64_of_vreg
+                            .iter()
+                            .rev()
+                            .find(|&&(r, _)| r == src)
+                            .map(|&(_, bits)| (1u8, bits)),
+                        PureExpr::BitsToFloat32(src) => imm64_of_vreg
+                            .iter()
+                            .rev()
+                            .find(|&&(r, _)| r == src)
+                            .map(|&(_, bits)| (0u8, bits)),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+
                 let existing = if expr.is_same_block_only() {
                     local_exprs
                         .iter()
@@ -2472,6 +2566,30 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
                         .map(|&(_, r)| r)
                 } else {
                     dom_exprs.iter().find(|&&(k, _)| k == expr).map(|&(_, r)| r)
+                };
+
+                let (existing, crossed_call_reg) = if let Some(prev) = existing {
+                    (Some(prev), None)
+                } else if let Some(fp_key) = fp_const_key {
+                    let found = cross_call_fp_consts.iter().find_map(|&(k, r, epoch)| {
+                        (k == fp_key && same_register_class_and_type(ctx.function, r, dst))
+                            .then_some((r, epoch))
+                    });
+                    if let Some((prev, epoch)) = found {
+                        let crosses = epoch < call_epoch;
+                        let allowed = !crosses
+                            || extended_fp_consts.contains(&prev)
+                            || extended_fp_consts.len() < ctx.max_cross_call_fp_consts;
+                        if allowed {
+                            (Some(prev), crosses.then_some(prev))
+                        } else {
+                            (None, None)
+                        }
+                    } else {
+                        (None, None)
+                    }
+                } else {
+                    (None, None)
                 };
 
                 if let Some(prev_reg) = existing
@@ -2486,6 +2604,11 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
                         || (inst.provenance.work.is_empty()
                             && inst.provenance.obligations.is_empty()))
                 {
+                    if let Some(ext_reg) = crossed_call_reg
+                        && !extended_fp_consts.contains(&ext_reg)
+                    {
+                        extended_fp_consts.push(ext_reg);
+                    }
                     ctx.substitutions[dst.0 as usize] = Some(prev_reg);
                     ctx.deleted[inst.id.0 as usize] = true;
                     *ctx.any_reused = true;
@@ -2493,6 +2616,14 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
                         append_merged_provenance(&mut ctx.merged_term_prov[block_idx], inst);
                     }
                     continue;
+                }
+
+                if let Some(fp_key) = fp_const_key
+                    && !cross_call_fp_consts.iter().any(|&(k, r, _)| {
+                        k == fp_key && same_register_class_and_type(ctx.function, r, dst)
+                    })
+                {
+                    cross_call_fp_consts.push((fp_key, dst, call_epoch));
                 }
 
                 if expr.is_same_block_only() {
@@ -2530,8 +2661,9 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
         usage: &usage,
         edge_transported: &edge_transported,
         cfg: &cfg,
-        preds: &preds,
+        preds,
         block_has_call: &block_has_call,
+        max_cross_call_fp_consts,
         substitutions: &mut substitutions,
         deleted: &mut deleted,
         merged_term_prov: &mut merged_term_prov,
@@ -2561,6 +2693,10 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
     apply_substitutions(function, &substitutions);
     flush_merged_terminator_provenance(function, merged_term_prov);
     remove_deleted_instructions(function, &deleted);
+
+    // Clean up any pure `MaterializeI64` instructions that became dead after
+    // reusing downstream `BitsToFloat32`/`BitsToFloat64` constants.
+    delete_dead_pure_materializations(function);
     true
 }
 

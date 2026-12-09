@@ -2770,3 +2770,290 @@ fn terminator_accepts_merged_provenance_rejects_operation_continuation() {
     };
     assert!(super::terminator_accepts_merged_provenance(&semantic_jump));
 }
+
+#[test]
+fn cross_call_float_constant_reuse_respects_target_callee_saved_fp_abi() {
+    use semantic_vocabulary::{IeeeFloatFormat, IntegerValue, ScalarType};
+
+    let build_fn = || {
+        let bits = 0x3fc0_0000_0000_0000u128; // 0.125f64
+        let fp_class = RegisterClassId(1);
+        let mk_fp_vreg = |id: u32, inst_id: u32, val_id: u64| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+            class: fp_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(inst_id),
+                source_value: ValueId::new(val_id).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let insts = vec![
+            inst(
+                0,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(bits),
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                1,
+                SelectedInstructionKind::BitsToFloat64,
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                2,
+                SelectedInstructionKind::CallUnit {
+                    target: selected_instructions::SelectedCallTarget::Machine(
+                        MachineId::new(2).unwrap(),
+                    ),
+                },
+                Vec::new(),
+            ),
+            inst(
+                3,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(bits),
+                },
+                vec![op(0, 2, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                4,
+                SelectedInstructionKind::BitsToFloat64,
+                vec![
+                    op(0, 2, RegisterOperandAccess::Use),
+                    op(1, 3, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                5,
+                SelectedInstructionKind::Float64ToBits,
+                vec![
+                    op(0, 1, RegisterOperandAccess::Use),
+                    op(1, 4, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                6,
+                SelectedInstructionKind::Float64ToBits,
+                vec![
+                    op(0, 3, RegisterOperandAccess::Use),
+                    op(1, 5, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+        let vregs = vec![
+            vreg(
+                0,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            mk_fp_vreg(1, 1, 2),
+            vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(3),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+            mk_fp_vreg(3, 4, 4),
+            vreg(
+                4,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(5),
+                    source_value: ValueId::new(5).unwrap(),
+                },
+            ),
+            vreg(
+                5,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(6),
+                    source_value: ValueId::new(6).unwrap(),
+                },
+            ),
+        ];
+        make_view_function(insts, vregs, Vec::new(), 1)
+    };
+
+    // Windows x64 (`Coff`) has 10 callee-saved XMMs -> collapses the second
+    // `MaterializeI64` + `BitsToFloat64` across the call and deletes the dead `MaterializeI64`.
+    let mut win64_fn = build_fn();
+    super::cleanup_for_target(&mut win64_fn, target::NativeTarget::windows_x64());
+    let win64_convs = win64_fn.blocks[0]
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.kind, SelectedInstructionKind::BitsToFloat64))
+        .count();
+    let win64_mats = win64_fn.blocks[0]
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.kind, SelectedInstructionKind::MaterializeI64 { .. }))
+        .count();
+    assert_eq!(
+        win64_convs, 1,
+        "Win64 should reuse float constant across call"
+    );
+    assert_eq!(
+        win64_mats, 1,
+        "Win64 should delete dead MaterializeI64 after float constant reuse"
+    );
+
+    // System V x86-64 (`Elf`) has 0 callee-saved XMMs -> must NOT extend across calls.
+    let mut linux_fn = build_fn();
+    super::cleanup_for_target(&mut linux_fn, target::NativeTarget::linux_x64());
+    let linux_convs = linux_fn.blocks[0]
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.kind, SelectedInstructionKind::BitsToFloat64))
+        .count();
+    assert_eq!(
+        linux_convs, 2,
+        "System V x86-64 must not extend float constants across calls"
+    );
+}
+
+#[test]
+fn hoist_loop_float_constants_hoists_into_jump_preheader_when_abi_allows() {
+    use semantic_vocabulary::{IeeeFloatFormat, IntegerValue, ScalarType};
+
+    let make_succ = |target: u32, src_block: u64| selected_instructions::SelectedSuccessor {
+        role: selected_instructions::SelectedSuccessorRole::Semantic,
+        psi_edge: None,
+        block: SelectedBlockId(target),
+        source_target: BlockId::new(src_block).unwrap(),
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    };
+
+    let build_loop_fn = || {
+        let bits = 0x3fd0_0000_0000_0000u128; // 0.25f64
+        let fp_class = RegisterClassId(1);
+        let vregs = vec![
+            vreg(
+                0,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(1),
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+                class: fp_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: ValueId::new(2).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(4),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+        ];
+        // Block 0 (preheader): Jump -> Block 1
+        // Block 1 (loop header + self-loop): MaterializeI64 + BitsToFloat64 + CallUnit + Float64ToBits; branch back to 1 or exit to 2
+        // Block 2 (exit): Return
+        let mut func = make_view_function(Vec::new(), vregs, Vec::new(), 2);
+        func.blocks[0].instructions.clear();
+        let mut ret_term = func.blocks[0].terminator.clone();
+        selected_instructions::terminator_instruction_mut(&mut ret_term).id =
+            SelectedInstructionId(6);
+        func.blocks[0].terminator = SelectedTerminator::Jump {
+            instruction: inst(0, SelectedInstructionKind::Jump, Vec::new()),
+            successor: make_succ(1, 2),
+        };
+        func.blocks.push(SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![
+                inst(
+                    1,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(bits),
+                    },
+                    vec![op(0, 0, RegisterOperandAccess::Def)],
+                ),
+                inst(
+                    2,
+                    SelectedInstructionKind::BitsToFloat64,
+                    vec![
+                        op(0, 0, RegisterOperandAccess::Use),
+                        op(1, 1, RegisterOperandAccess::Def),
+                    ],
+                ),
+                inst(
+                    3,
+                    SelectedInstructionKind::CallUnit {
+                        target: selected_instructions::SelectedCallTarget::Machine(
+                            MachineId::new(2).unwrap(),
+                        ),
+                    },
+                    Vec::new(),
+                ),
+                inst(
+                    4,
+                    SelectedInstructionKind::Float64ToBits,
+                    vec![
+                        op(0, 1, RegisterOperandAccess::Use),
+                        op(1, 2, RegisterOperandAccess::Def),
+                    ],
+                ),
+            ],
+            terminator: SelectedTerminator::ConditionalBranchZero {
+                instruction: inst(
+                    5,
+                    SelectedInstructionKind::ConditionalBranchZero,
+                    vec![op(0, 2, RegisterOperandAccess::Use)],
+                ),
+                when_nonzero: make_succ(1, 2),
+                when_zero: make_succ(2, 3),
+            },
+        });
+        func.blocks.push(SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: Vec::new(),
+            terminator: ret_term,
+        });
+        func
+    };
+
+    // Win64 hoists the `MaterializeI64 + BitsToFloat64` pair into block 0 (preheader).
+    let mut win64_fn = build_loop_fn();
+    super::cleanup_for_target(&mut win64_fn, target::NativeTarget::windows_x64());
+    assert!(
+        win64_fn.blocks[0]
+            .instructions
+            .iter()
+            .any(|i| matches!(i.kind, SelectedInstructionKind::BitsToFloat64)),
+        "Win64 should hoist float constant into unique Jump preheader"
+    );
+    assert!(
+        !win64_fn.blocks[1]
+            .instructions
+            .iter()
+            .any(|i| matches!(i.kind, SelectedInstructionKind::BitsToFloat64)),
+        "Win64 loop body should no longer materialize hoisted float constant"
+    );
+
+    // System V x86-64 must NOT hoist across a call-containing loop.
+    let mut linux_fn = build_loop_fn();
+    super::cleanup_for_target(&mut linux_fn, target::NativeTarget::linux_x64());
+    assert!(
+        linux_fn.blocks[0].instructions.is_empty(),
+        "System V x86-64 must not hoist float constants out of call-containing loops"
+    );
+}

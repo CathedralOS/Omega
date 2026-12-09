@@ -1245,7 +1245,10 @@ pub(crate) fn select_function(
         catalog,
     )?;
     tail_call::promote(&mut selected, source, hardware_entry, environment)?;
-    crate::instruction_selection::selection::view_descriptor_loads::cleanup(&mut selected);
+    crate::instruction_selection::selection::view_descriptor_loads::cleanup_for_target(
+        &mut selected,
+        environment.target(),
+    );
     crate::instruction_selection::selection::jump_contraction::forward_fixed_views(
         &mut selected,
         environment.physical(),
