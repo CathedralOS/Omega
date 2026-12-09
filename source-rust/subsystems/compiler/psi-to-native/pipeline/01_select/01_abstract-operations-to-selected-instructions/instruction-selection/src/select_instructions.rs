@@ -43,15 +43,26 @@ pub fn select_instructions(
         .selections()
         .contains(optimization_core::Optimization::UnsignedPowerOfTwoRemainderMask);
     bound.scaled_loads = true;
-    // x86-64 packed vector encodings use VEX (AVX) prefixes, which firmware on
-    // freestanding UEFI targets does not guarantee to enable before entry, and
-    // callers that disable `SelectedPackedVectorPromotion` opt out of
-    // opportunistic 128-bit vector copies and zero-fill as well.
-    bound.allow_vector128_copy = installations.permits_opportunistic_vector_registers()
-        && !matches!(target.profile, Some(target::TargetProfile::UefiX64))
-        && program
-            .selections
-            .contains(optimization_core::Optimization::SelectedPackedVectorPromotion);
+    // Separate target/entry vector-register eligibility from opportunistic
+    // 128-bit VEX copies and zero-fill:
+    // - `allow_opportunistic_vector_registers` tracks whether the target and
+    //   installed interrupt/entry policy permit vector registers at all
+    //   (disallowing freestanding `UefiX64` where firmware leaves CR4.OSXSAVE=0
+    //   and no-vector interrupt bodies), so `normalize_baseline_simd` still
+    //   normalizes programs that explicitly author packed SIMD operations.
+    // - `allow_vector128_copy` additionally requires `SelectedPackedVectorPromotion`
+    //   so scalar/aggregate builds without that optimization stay free of
+    //   opportunistic 128-bit VEX copies and zero-fill.
+    let (allow_opportunistic_vector_registers, allow_vector128_copy) =
+        compute_vector_register_policy(
+            installations.permits_opportunistic_vector_registers(),
+            target.profile,
+            program
+                .selections
+                .contains(optimization_core::Optimization::SelectedPackedVectorPromotion),
+        );
+    bound.allow_opportunistic_vector_registers = allow_opportunistic_vector_registers;
+    bound.allow_vector128_copy = allow_vector128_copy;
     let selected = instruction_selection::select_bound_instructions(&bound, &register_environment)
         .map_err(OptimizedSelectionPipelineError::Selection)?;
     let custody = selected::selection_custody_core(&program, &register_environment, &bound);
@@ -78,4 +89,54 @@ pub fn select_instructions(
             budget_per_pass: program.budget_per_pass,
         },
     ))
+}
+
+/// Computes `(allow_opportunistic_vector_registers, allow_vector128_copy)`.
+///
+/// Freestanding `UefiX64` and no-vector interrupt entry policies disable both.
+/// Hosted targets keep `allow_opportunistic_vector_registers = true` even when
+/// `SelectedPackedVectorPromotion` is absent so `normalize_baseline_simd` can
+/// inline and promote explicitly authored packed SIMD wrappers, while gating
+/// opportunistic Stage-01 128-bit VEX copies/zero-fill on
+/// `SelectedPackedVectorPromotion`.
+fn compute_vector_register_policy(
+    permits_opportunistic_vector_registers: bool,
+    profile: Option<target::TargetProfile>,
+    selected_packed_vector_promotion: bool,
+) -> (bool, bool) {
+    let allow_opportunistic_vector_registers = permits_opportunistic_vector_registers
+        && !matches!(profile, Some(target::TargetProfile::UefiX64));
+    let allow_vector128_copy =
+        allow_opportunistic_vector_registers && selected_packed_vector_promotion;
+    (allow_opportunistic_vector_registers, allow_vector128_copy)
+}
+
+#[cfg(test)]
+mod vector_policy_tests {
+    use super::compute_vector_register_policy;
+    use target::TargetProfile;
+
+    #[test]
+    fn hosted_default_keeps_baseline_simd_eligible_without_opportunistic_vector128_copy() {
+        // Positive: hosted default build (no SelectedPackedVectorPromotion) keeps
+        // baseline SIMD normalization enabled while keeping Stage-01 VEX copies off.
+        assert_eq!(
+            compute_vector_register_policy(true, Some(TargetProfile::MacosX64), false),
+            (true, false)
+        );
+        assert_eq!(
+            compute_vector_register_policy(true, Some(TargetProfile::LinuxX64), true),
+            (true, true)
+        );
+        // Negative twins: freestanding UefiX64 and no-vector interrupt policies
+        // forbid both flags regardless of SelectedPackedVectorPromotion.
+        assert_eq!(
+            compute_vector_register_policy(true, Some(TargetProfile::UefiX64), true),
+            (false, false)
+        );
+        assert_eq!(
+            compute_vector_register_policy(false, Some(TargetProfile::MacosX64), true),
+            (false, false)
+        );
+    }
 }
