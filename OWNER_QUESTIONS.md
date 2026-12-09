@@ -65,21 +65,6 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-### 1. Launching executables produced during an `omega run` session
-
-**Decision needed:** Should `omega run` keep startup-only executable identity pinning for `ProgramLaunch`, or add an explicit opt-in grant allowing a script to execute a binary compiled inside a granted writable directory during the same run?
-
-**Why it matters:** Build-and-verify scripts replacing Python across `Squalr-Omega`, `Cathedral`, and `omega-prism` compile a target binary (via `omega build` or a host C compiler) and immediately run that freshly produced executable to verify its output. Under the current grant rule, a single `omega run` script cannot execute any binary that did not already exist with its final file identity before `omega run` started, forcing an outer shell script to split build and execution across separate `omega run` invocations.
-
-**Contracts checked:**
-- [Launching a program from a Build](wiki/spec/build/program_launch.md#grant-and-delegation) states: *"The host resolves the external locator at grant creation and pins the executable's identity and runtime files through launch; replacing the file at that path later cannot authorize the new binary."*
-- [Runtime Product launches](wiki/spec/build/program_launch.md#runtime-product-launches) applies the same startup-pinned grant model to `omega run --run-program`.
-- [Command-line tools](wiki/spec/build/command_line.md#runtime-directory-mappings) provides no opt-in grant for launching newly built outputs produced inside a granted writable mount.
-
-**Alternatives:**
-- **Option A (keep startup pinning):** Preserve the current trust boundary strictly: `omega run` can launch only pre-existing executables pinned at startup, and build-then-run workflows must either use `omega build --compare-tests` (for Omega targets) or split build and execution in an outer shell driver.
-- **Option B (explicit scoped build-output launch grant):** Keep `--run-program` startup-pinned by default, and add an explicit opt-in CLI grant (for example, `--run-allow-exec-dir <guest-dir>`) that permits launching newly created executables confined to a specific writable guest directory under the same timeout, no-ambient-env, and read/write confinement rules.
-
-**Dependent work:** Replacing build-then-run Python orchestration scripts in `Squalr-Omega` (`tools/native_probe_driver.py`, native execution leg of `tools/verify`), `Cathedral` (`tools/ports/*/check.py`, `tools/storage-lab/build.py`), and `omega-prism` (`tests/m4_aac/verify_*.py`, `tests/m2_frame_scale/run.sh` callers).
+None.
 
 

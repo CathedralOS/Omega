@@ -161,14 +161,24 @@ stderr into caller-borrowed `@mutable [u8]` buffers and returns a
 `stdout_truncated`, `stderr_truncated`, and OS-measured child `elapsed_ns`,
 `cpu_ns`, and `peak_rss_bytes`.
 
-`omega run --run-allow ProgramLaunch` raises the runtime Product's launch
-ceiling, and each `--run-program <logical-path> <executable>` pins one
-executable at grant creation using the same path validation, direct-launch
-confinement, optional `--run-program-read <path>` / `--run-program-write <path>`
-staging over the Product's mapped directories, and `--run-program-timeout <milliseconds>`
-ceiling as Build grants. Reaching `ProgramLaunch` without `--run-allow ProgramLaunch`
-refuses before guest entry, and calling an ungranted logical path refuses at
-runtime before starting any process. Build and runtime grants stay isolated
+`omega run --run-allow ProgramLaunch` gates the launch privilege directly for
+the runtime Product (named decision `runtime-program-launch-privilege-gate`).
+Reaching `ProgramLaunch` without `--run-allow ProgramLaunch` refuses before
+guest entry. Once granted, a runtime Product may launch executables located
+inside its mapped directories—including binaries compiled during the same run—
+under direct-launch confinement (no shell parsing, no `PATH` lookup, no ambient
+environment, and bounded wall-time timeout), without requiring a mandatory
+per-executable startup whitelist.
+
+Optional `--run-program <logical-path> <executable>` (with optional
+`--run-program-read <path>`, `--run-program-write <path>`, and
+`--run-program-timeout <milliseconds>`) remains available when a caller
+explicitly wants to bind a logical alias or pin specific executables for an
+untrusted `.psi` artifact; when explicit `--run-program` bindings are supplied,
+calls targeting those logical paths use the pinned executable identity, and
+ungranted paths outside the mapped directories still refuse before starting any
+process. Build-time `omega build` keeps mandatory per-executable `--program`
+pinning for third-party build scripts. Build and runtime grants stay isolated
 ([Embedding](embedding.md#products-and-composition)): `--run-allow ProgramLaunch`
 and `--run-program*` never grant authority to `build.omg`, and Build
 `--allow ProgramLaunch` grants never carry over into the runtime Product.
