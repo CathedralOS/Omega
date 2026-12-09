@@ -6,6 +6,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/mono.omg as mono;
 use representations/mono_core.omg as mcor;
+use representations/mono_fields.omg as mfld;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/record_omission.omg as ro;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/const_patterns.omg as cpat;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
@@ -2623,7 +2624,10 @@ public machine lower_one_match_arm(
         };
         let v_tok: u64 = match is_q { true -> cur + 6, _ -> cur + 2 };
         let after_v: u64 = match is_q { true -> cur + 7, _ -> cur + 3 };
-        let vi: |lcor|::VariantInfo = |lcor|::find_sum_variant(src, prog, sum_did, |lcor|::tok_abs_start(ts, v_tok, base), |lcor|::tok_len(ts, v_tok));
+        let v_s: u64 = |lcor|::tok_abs_start(ts, v_tok, base);
+        let v_l: u64 = |lcor|::tok_len(ts, v_tok);
+        let vi: |lcor|::VariantInfo = |lcor|::find_sum_variant(src, prog, sum_did, v_s, v_l);
+        let v_uninh: bool = vi.found && vi.slot > 0 && vi.slot < |arena|::MAX_VARIANTS && prog.variants[vi.slot].uninhabited != 0;
         let tv: u64 = match (named_did == sum_did || (sum_did < |arena|::MAX_DECLS && prog.decls[sum_did].mono_origin_decl == named_did)) && vi.found {
             true -> |lcor|::emit_val_inst(|fir|::OP_CONST_INT, match subj_pid == 0 { true -> subj.type_id, _ -> |fir|::TY_U8 }, 0, 0, vi.tag as u64, pos, ir),
             _ -> 0
@@ -2636,13 +2640,50 @@ public machine lower_one_match_arm(
         let closed: bool = br_id > 0 && |fir|::close_block(ir, br_id, pos);
         let arm_blk: u64 = match closed { true -> |fir|::open_block(ir, pos), _ -> 0 };
         let patched: bool = arm_blk > 0 && |fir|::patch_branch_true(ir, br_id, arm_blk);
-        transition patched {
-            true -> bind_sum_payload(src, prog, mono, prov, ts, after_v, br_id, subj_pid, vi, res_p, res_ty, pos, base, ir),
+        transition {
+            patched && v_uninh -> skip_dead_sum_arm(ts, after_v, br_id, res_p, res_ty, pos, ir),
+            patched -> bind_sum_payload(src, prog, mono, prov, ts, after_v, br_id, subj_pid, sum_did, v_s, v_l, vi, res_p, res_ty, pos, base, ir),
             _ -> err_arm()
+        }
+        machine skip_dead_sum_arm(ts: @|lex|::TokenStream, after_v: u64, br_id: u64, res_p: u64, res_ty: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::MatchArmStep terminates? {
+            let arrow_i: u64 = find_arrow_d(ts, after_v, 0);
+            let end_i: u64 = match arrow_i > 0 && arrow_i < 4094 { true -> find_arm_end_d(ts, arrow_i + 1, 0), _ -> 0 };
+            let after_e: u64 = match end_i > 0 && end_i < 4094 && |lcor|::tok_kind(ts, end_i) == |lex|::TOK_COMMA { true -> end_i + 1, _ -> end_i };
+            let u_id: u64 = match end_i > 0 {
+                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_UNREACHABLE, type_id: |fir|::TY_NEVER, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+                _ -> 0
+            };
+            let c_ok: bool = u_id > 0 && |fir|::close_block(ir, u_id, pos);
+            let next_blk: u64 = match c_ok { true -> |fir|::open_block(ir, pos), _ -> 0 };
+            let p_ok: bool = next_blk > 0 && |fir|::patch_branch_false(ir, br_id, next_blk);
+            transition p_ok {
+                true -> |lcor|::MatchArmStep { ok: true, next_tok: after_e, res_p: res_p, res_ty: res_ty, jmp_id: 0, is_irrefutable: 0 },
+                _ -> err_arm()
+            }
+            machine find_arrow_d(ts: @|lex|::TokenStream, i: u64, d: u64) -> u64 terminates? {
+                let k: u16 = |lcor|::tok_kind(ts, i);
+                transition {
+                    i >= 4094 || i > ts.count || k == |lex|::TOK_EOF -> 0,
+                    d == 0 && k == |lex|::TOK_ARROW -> i,
+                    (k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACE || k == |lex|::TOK_LBRACKET) && d < 32 -> find_arrow_d(ts, i + 1, d + 1),
+                    (k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACE || k == |lex|::TOK_RBRACKET) && d > 0 -> find_arrow_d(ts, i + 1, d - 1),
+                    _ -> find_arrow_d(ts, i + 1, d)
+                }
+            }
+            machine find_arm_end_d(ts: @|lex|::TokenStream, i: u64, d: u64) -> u64 terminates? {
+                let k: u16 = |lcor|::tok_kind(ts, i);
+                transition {
+                    i >= 4094 || i > ts.count || k == |lex|::TOK_EOF -> 0,
+                    d == 0 && (k == |lex|::TOK_COMMA || k == |lex|::TOK_RBRACE) -> i,
+                    (k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACE || k == |lex|::TOK_LBRACKET) && d < 32 -> find_arm_end_d(ts, i + 1, d + 1),
+                    (k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACE || k == |lex|::TOK_RBRACKET) && d > 0 -> find_arm_end_d(ts, i + 1, d - 1),
+                    _ -> find_arm_end_d(ts, i + 1, d)
+                }
+            }
         }
     }
 
-    machine bind_sum_payload(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, after_v: u64, br_id: u64, subj_pid: u64, vi: |lcor|::VariantInfo, res_p: u64, res_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::MatchArmStep terminates? {
+    machine bind_sum_payload(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, after_v: u64, br_id: u64, subj_pid: u64, sum_did: u64, v_s: u64, v_l: u64, vi: |lcor|::VariantInfo, res_p: u64, res_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::MatchArmStep terminates? {
         let saved_pc: u64 = ir.place_count;
         let k: u16 = |lcor|::tok_kind(ts, after_v);
         let after_pat: u64 = match k == |lex|::TOK_LPAREN && after_v < 4093 {
@@ -2652,18 +2693,45 @@ public machine lower_one_match_arm(
                 _ -> match vi.field_count == 0 { true -> after_v, _ -> 0 }
             }
         };
+        let sum_mid: u64 = match sum_did > 0 && sum_did < |arena|::MAX_DECLS { true -> prog.decls[sum_did].mono_id, _ -> 0 };
+        let sum_sub: |mcor|::TypeSubst = match sum_mid > 0 { true -> |mono|::load_subst(mono, sum_mid), _ -> |mono|::empty_subst() };
+        let rec_ty: u16 = |mfld|::recovered_case_type_eq(src, prog, sum_did, @sum_sub, v_s, v_l, res_ty);
         transition after_pat > 0 && after_pat < 4094 && |lcor|::tok_kind(ts, after_pat) == |lex|::TOK_ARROW {
-            true -> assume_and_finish_sum(src, prog, mono, prov, ts, br_id, after_pat + 1, subj_pid, res_p, res_ty, saved_pc, pos, base, ir),
+            true -> assume_and_finish_sum(src, prog, mono, prov, ts, br_id, after_pat + 1, subj_pid, res_p, res_ty, rec_ty, saved_pc, pos, base, ir),
             _ -> err_arm()
         }
     }
 
-    machine assume_and_finish_sum(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, br_id: u64, arm_i: u64, subj_pid: u64, res_p: u64, res_ty: u16, saved_pc: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::MatchArmStep terminates? {
+    machine assume_and_finish_sum(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, br_id: u64, arm_i: u64, subj_pid: u64, res_p: u64, res_ty: u16, rec_ty: u16, saved_pc: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::MatchArmStep terminates? {
         match subj_pid > 0 && subj_pid < |fir|::MAX_PLACES {
             true -> { _ = assume_sum_data_inv(src, prog, subj_pid, pos, ir); },
             _ -> {}
         };
-        finish_match_arm_body(src, prog, mono, prov, ts, br_id, arm_i, res_p, res_ty, saved_pc, 0, pos, base, ir)
+        transition rec_ty != res_ty && |mfld|::is_placeholder_ty(prog, res_ty) {
+            true -> finish_recovered_arm(src, prog, mono, prov, ts, br_id, arm_i, res_p, res_ty, rec_ty, saved_pc, pos, base, ir),
+            _ -> finish_match_arm_body(src, prog, mono, prov, ts, br_id, arm_i, res_p, res_ty, saved_pc, 0, pos, base, ir)
+        }
+        machine finish_recovered_arm(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, br_id: u64, arm_i: u64, res_p: u64, res_ty: u16, rec_ty: u16, saved_pc: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::MatchArmStep terminates? {
+            let e: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, arm_i, base, rec_ty, ir);
+            |lcor|::hide_scoped_places(saved_pc, ir);
+            let ok_e: bool = e.val_id > 0 && (e.type_id == rec_ty || e.type_id == |fir|::TY_NEVER)
+                && e.next_tok < |lex|::TOK_LAST
+                && (|lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA || |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_RBRACE);
+            let after_e: u64 = match e.next_tok < 4094 && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA { true -> e.next_tok + 1, _ -> e.next_tok };
+            let cv: u64 = match ok_e { true -> |lcor|::emit_val_inst(|fir|::OP_CAST, res_ty, e.val_id, 0, 0, pos, ir), _ -> 0 };
+            let rty_ret: u16 = ir.ret_type;
+            let ret_id: u64 = match cv > 0 && res_p == 999999 {
+                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: rty_ret, dst: 0, arg0: cv, arg1: 0, imm: 0, src_tok: pos }, pos),
+                _ -> 0
+            };
+            let c_ok: bool = ret_id > 0 && |fir|::close_block(ir, ret_id, pos);
+            let next_blk: u64 = match c_ok && br_id > 0 { true -> |fir|::open_block(ir, pos), _ -> 0 };
+            let p_ok: bool = match br_id > 0 { true -> (next_blk > 0 && |fir|::patch_branch_false(ir, br_id, next_blk)), _ -> c_ok };
+            transition p_ok {
+                true -> |lcor|::MatchArmStep { ok: true, next_tok: after_e, res_p: 999999, res_ty: res_ty, jmp_id: 0, is_irrefutable: 0 },
+                _ -> err_arm()
+            }
+        }
     }
 
     machine assume_sum_data_inv(src: @[u8], prog: @|pops|::ProgramArena, subj_pid: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool
@@ -2766,7 +2834,7 @@ requires k < 16, cur < 4093 terminates? {
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA { true -> e.next_tok + 1, _ -> e.next_tok };
         arg_vals[k] = e.val_id;
         arg_offs[k] = m.byte_offset;
-        transition e.val_id > 0 {
+        transition e.val_id > 0 && |lcor|::ret_ty_compat(prog, e.type_id, exp_ty) {
             true -> next_i,
             _ -> |lcor|::fail_zero_d(ir, 188, pos)
         }
@@ -2796,7 +2864,7 @@ machine lower_sum_paren_fields(src: @[u8], prog: @mutable |pops|::ProgramArena, 
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA { true -> e.next_tok + 1, _ -> e.next_tok };
         arg_vals[k] = e.val_id;
         arg_offs[k] = m.byte_offset;
-        transition e.val_id > 0 {
+        transition e.val_id > 0 && |lcor|::ret_ty_compat(prog, e.type_id, exp_ty) {
             true -> walk(src, prog, mono, prov, ts, next_i, pid, vi, k + 1, arg_vals, arg_offs, pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 189, pos)
         }

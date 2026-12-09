@@ -7,6 +7,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use representations/mono.omg as mono;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt_reduce.omg as lred;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
@@ -2248,7 +2249,7 @@ requires lhs.next_tok < 4093 terminates? {
         };
         let eff_base: u16 = match projected > 0 { true -> base_ty, _ -> |fir|::strip_domains(prog, actual) };
         let src_mask: u64 = |fir|::type_domain_mask(prog, actual);
-        let sc: |lcor|::DomCastScan = |llfp|::scan_domain_cast_ops(src, prog, ts, start_i, carrier, src_mask, base);
+        let sc: |lcor|::DomCastScan = |llfp|::scan_domain_cast_ops(src, prog, ts, start_i, ir.decl_id, carrier, src_mask, base);
         let survive_m: u64 = sc.keep_mask | sc.imp_keep_mask | sc.add_mask;
         let target_m: u64 = (src_mask & (~sc.rem_mask)) | sc.add_mask;
         let target_cl: u64 = |fir|::resolve_mask_cleanup(prog, eff_base, target_m);
@@ -2385,7 +2386,7 @@ public machine pratt_after_atom(
             true -> {
                 let frame: |lcor|::ExprFrame = stk.frames[sp - 1];
                 stk.sp = sp - 1;
-                |lcor|::pratt_reduce_frame(prog, frame, st, ir)
+                |lred|::pratt_reduce_frame(prog, frame, st, ir)
             },
             _ -> lower_in_after_atom(src, prog, ts, st, base, ir)
         }
@@ -2527,7 +2528,7 @@ public machine pratt_after_atom(
             // Reduce top frame if its bp >= incoming bp (left-assoc & unary `!`).
             top.kind != |lcor|::FRM_PAREN && top.bp >= bp -> {
                 stk.sp = top_i;
-                |lcor|::pratt_reduce_frame(prog, top, st, ir)
+                |lred|::pratt_reduce_frame(prog, top, st, ir)
             },
             // Close grouping `)` when top is FRM_PAREN and no infix op follows inside.
             top.kind == |lcor|::FRM_PAREN && bp == 0 && k == |lex|::TOK_RPAREN && st.tok < |lex|::TOK_LAST

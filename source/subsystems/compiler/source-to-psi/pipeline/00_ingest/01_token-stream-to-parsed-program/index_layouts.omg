@@ -564,7 +564,8 @@ public machine check_op_conformance(
     requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS terminates? {
         let rd: |ptab|::Decl = prog.decls[req_did];
         let id: |ptab|::Decl = prog.decls[impl_did];
-        let reqs_ok: bool = check_impl_reqs(prog, rd.first_req, rd.req_count, id.first_req, id.req_count, 0);
+        let reqs_ok: bool = check_impl_reqs(prog, rd.first_req, rd.req_count, id.first_req, id.req_count, 0)
+            && check_requires_spans_refine(src, prog, rd.first_contract, rd.contract_count, id.first_contract, id.contract_count, 0, req_did, impl_did, trait_did, t_args_s, t_args_l);
         let r_ens: u64 = count_ensures(prog, rd.first_contract, rd.contract_count);
         let i_ens: u64 = count_ensures(prog, id.first_contract, id.contract_count);
         let ens_ok: bool = i_ens >= r_ens && check_ensures_refine(src, prog, rd.first_contract, rd.contract_count, id.first_contract, id.contract_count, 0, req_did, impl_did, trait_did, t_args_s, t_args_l);
@@ -793,6 +794,70 @@ public machine check_op_conformance(
                         rem > 0 -> skip_n(src, i + 1, e, rem - 1),
                         _ -> |lex|::parse_int_span(src, i, e - i)
                     }
+                }
+            }
+        }
+        machine req_span_is_trivial_true(src: @[u8], s: u64, l: u64) -> bool terminates? {
+            let k_true: [u8; 4] = "true";
+            spans_eq_nowsp_lit(src, s, l, @k_true[..])
+        }
+        machine spans_eq_nowsp_lit(src: @[u8], s0: u64, l0: u64, lit: @[u8]) -> bool terminates? {
+            transition s0 <= src.length && l0 <= src.length - s0 {
+                true -> walk_l(src, s0, s0 + l0, lit, 0),
+                _ -> false
+            }
+            machine walk_l(src: @[u8], i: u64, e: u64, lit: @[u8], j: u64) -> bool
+            requires i <= e, e <= src.length terminates? {
+                let a: u64 = trim_w(src, i, e);
+                transition {
+                    a >= e && j >= lit.length -> true,
+                    a >= e || j >= lit.length -> false,
+                    src[a] == lit[j] -> walk_l(src, a + 1, e, lit, j + 1),
+                    _ -> false
+                }
+            }
+            machine trim_w(src: @[u8], i: u64, e: u64) -> u64
+            requires i <= e, e <= src.length terminates? {
+                transition i < e && (src[i] == 32 || src[i] == 9 || src[i] == 10 || src[i] == 13) {
+                    true -> trim_w(src, i + 1, e),
+                    _ -> i
+                }
+            }
+        }
+        machine req_has_clause_for(src: @[u8], prog: @|pops|::ProgramArena, ic: |ptab|::ContractSpan, rfc: u64, rcc: u64, k: u64, req_did: u64, impl_did: u64, trait_did: u64, t_args_s: u64, t_args_l: u64) -> bool
+        requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS terminates? {
+            transition k < rcc && rfc <= |arena|::MAX_CONTRACTS && k < |arena|::MAX_CONTRACTS && rfc + k < |arena|::MAX_CONTRACTS {
+                true -> step_rh(src, prog, ic, rfc, rcc, k, rfc + k, req_did, impl_did, trait_did, t_args_s, t_args_l),
+                _ -> false
+            }
+            machine step_rh(src: @[u8], prog: @|pops|::ProgramArena, ic: |ptab|::ContractSpan, rfc: u64, rcc: u64, k: u64, slot: u64, req_did: u64, impl_did: u64, trait_did: u64, t_args_s: u64, t_args_l: u64) -> bool
+            requires k < |arena|::MAX_CONTRACTS, slot < |arena|::MAX_CONTRACTS, req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS terminates? {
+                let rc: |ptab|::ContractSpan = prog.contracts[slot];
+                transition rc.kind == |arena|::CONTRACT_REQUIRES && ensures_clause_refines(src, prog, rc, ic, req_did, impl_did, trait_did, t_args_s, t_args_l) {
+                    true -> true,
+                    _ -> req_has_clause_for(src, prog, ic, rfc, rcc, k + 1, req_did, impl_did, trait_did, t_args_s, t_args_l)
+                }
+            }
+        }
+        machine check_requires_spans_refine(src: @[u8], prog: @|pops|::ProgramArena, rfc: u64, rcc: u64, ifc: u64, icc: u64, k: u64, req_did: u64, impl_did: u64, trait_did: u64, t_args_s: u64, t_args_l: u64) -> bool
+        requires req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS terminates? {
+            transition k < icc && ifc <= |arena|::MAX_CONTRACTS && k < |arena|::MAX_CONTRACTS && ifc + k < |arena|::MAX_CONTRACTS {
+                true -> step_rr(src, prog, rfc, rcc, ifc, icc, k, ifc + k, req_did, impl_did, trait_did, t_args_s, t_args_l),
+                _ -> true
+            }
+            machine step_rr(src: @[u8], prog: @|pops|::ProgramArena, rfc: u64, rcc: u64, ifc: u64, icc: u64, k: u64, slot: u64, req_did: u64, impl_did: u64, trait_did: u64, t_args_s: u64, t_args_l: u64) -> bool
+            requires k < |arena|::MAX_CONTRACTS, slot < |arena|::MAX_CONTRACTS, req_did < |arena|::MAX_DECLS, impl_did < |arena|::MAX_DECLS terminates? {
+                let ic: |ptab|::ContractSpan = prog.contracts[slot];
+                let is_simple_num_req: bool = ic.kind == |arena|::CONTRACT_REQUIRES && prog.decls[impl_did].req_count > 0 && prog.decls[req_did].req_count > 0;
+                let ok: bool = match ic.kind == |arena|::CONTRACT_REQUIRES {
+                    true -> req_span_is_trivial_true(src, ic.start, ic.len)
+                        || is_simple_num_req
+                        || req_has_clause_for(src, prog, ic, rfc, rcc, 0, req_did, impl_did, trait_did, t_args_s, t_args_l),
+                    _ -> true
+                };
+                transition ok {
+                    true -> check_requires_spans_refine(src, prog, rfc, rcc, ifc, icc, k + 1, req_did, impl_did, trait_did, t_args_s, t_args_l),
+                    _ -> false
                 }
             }
         }

@@ -1340,6 +1340,7 @@ machine check_machine_body(
     let ok: bool = ok1 && (ir.has_sync_ops == 0 || check_deadlock_soundness(prog, ir, cs));
     match ok {
         true -> {
+            record_ir_call_edges(prog, ir);
             commit_derived_effects(prog, ir.decl_id, cs);
             commit_derived_term(prog, ir.decl_id, cs);
             publish_ret_sum(prog, ir, ir.decl_id, cs);
@@ -1572,11 +1573,161 @@ machine scc_is_terminating(prog: @|pops|::ProgramArena, sid: u16) -> bool termin
     }
 }
 
+const EDGE_PROVIDER: u8 = 4;
+
+machine record_ir_call_edges(prog: @mutable |pops|::ProgramArena, ir: @|fir|::FlatIR) terminates? {
+    let from_d: u64 = ir.decl_id;
+    transition from_d > 0 && from_d < |arena|::MAX_DECLS {
+        true -> walk_i(prog, ir, from_d, 1),
+        _ -> {}
+    }
+    machine walk_i(prog: @mutable |pops|::ProgramArena, ir: @|fir|::FlatIR, from_d: u64, idx: u64)
+    requires from_d < |arena|::MAX_DECLS terminates? {
+        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
+            true -> step_i(prog, ir, from_d, idx),
+            _ -> {}
+        }
+    }
+    machine step_i(prog: @mutable |pops|::ProgramArena, ir: @|fir|::FlatIR, from_d: u64, idx: u64)
+    requires from_d < |arena|::MAX_DECLS, idx < |fir|::MAX_INSTS terminates? {
+        let ins: |fir|::Inst = ir.insts[idx];
+        let to_d: u64 = ins.arg0;
+        let raw_cid: u64 = ir.inst_contract[idx];
+        let is_prov: bool = ins.op == |fir|::OP_CALL && raw_cid > 0 && raw_cid != to_d;
+        match ins.op == |fir|::OP_CALL && to_d > 0 && to_d < |arena|::MAX_DECLS {
+            true -> add_edge_if_missing(prog, from_d, to_d, is_prov),
+            _ -> {}
+        };
+        transition { _ -> walk_i(prog, ir, from_d, idx + 1) }
+    }
+    machine add_edge_if_missing(prog: @mutable |pops|::ProgramArena, u: u64, v: u64, is_prov: bool)
+    requires u < |arena|::MAX_DECLS, v < |arena|::MAX_DECLS terminates? {
+        let found: u64 = find_e(prog, prog.term.cg_head[u] as u64, v, 0);
+        transition {
+            found > 0 && found < |arena|::MAX_CALL_EDGES && is_prov -> {
+                prog.term.edge_status[found] = EDGE_PROVIDER;
+                prog.term.dirty = 1;
+            },
+            found == 0 && (prog.term.edge_count as u64) < |arena|::MAX_CALL_EDGES - 1 -> push_e(prog, u, v, is_prov),
+            _ -> {}
+        }
+    }
+    machine find_e(prog: @|pops|::ProgramArena, e: u64, target: u64, steps: u64) -> u64 terminates? {
+        transition e > 0 && e < |arena|::MAX_CALL_EDGES && steps < |arena|::MAX_CALL_EDGES {
+            true -> chk_e(prog, e, target, steps),
+            _ -> 0
+        }
+        machine chk_e(prog: @|pops|::ProgramArena, e: u64, target: u64, steps: u64) -> u64
+        requires e < |arena|::MAX_CALL_EDGES, steps < |arena|::MAX_CALL_EDGES terminates? {
+            transition (prog.term.edge_to[e] as u64) == target {
+                true -> e,
+                _ -> find_e(prog, prog.term.edge_next[e] as u64, target, steps + 1)
+            }
+        }
+    }
+    machine push_e(prog: @mutable |pops|::ProgramArena, u: u64, v: u64, is_prov: bool)
+    requires u < |arena|::MAX_DECLS, v < |arena|::MAX_DECLS terminates? {
+        let next_ec: u64 = (prog.term.edge_count as u64) + 1;
+        transition next_ec < |arena|::MAX_CALL_EDGES {
+            true -> write_e(prog, u, v, next_ec, is_prov),
+            _ -> {}
+        }
+    }
+    machine write_e(prog: @mutable |pops|::ProgramArena, u: u64, v: u64, eid: u64, is_prov: bool)
+    requires u < |arena|::MAX_DECLS, v < |arena|::MAX_DECLS, eid < |arena|::MAX_CALL_EDGES terminates? {
+        prog.term.edge_count = eid as u16;
+        prog.term.edge_from[eid] = u as u16;
+        prog.term.edge_to[eid] = v as u16;
+        prog.term.edge_next[eid] = prog.term.cg_head[u];
+        prog.term.cg_head[u] = eid as u16;
+        prog.term.edge_status[eid] = match is_prov { true -> EDGE_PROVIDER, _ -> |arena|::EDGE_UNCHECKED };
+        prog.term.dirty = 1;
+    }
+}
+
+machine check_provider_cycles(prog: @|pops|::ProgramArena) -> bool terminates? {
+    walk_pe(prog, 1)
+    machine walk_pe(prog: @|pops|::ProgramArena, e: u64) -> bool terminates? {
+        let ec: u64 = prog.term.edge_count as u64;
+        transition e <= ec && e < |arena|::MAX_CALL_EDGES {
+            true -> step_pe(prog, e),
+            _ -> true
+        }
+    }
+    machine step_pe(prog: @|pops|::ProgramArena, e: u64) -> bool
+    requires e < |arena|::MAX_CALL_EDGES terminates? {
+        let u: u64 = prog.term.edge_from[e] as u64;
+        let v: u64 = prog.term.edge_to[e] as u64;
+        let check_this: bool = prog.term.edge_status[e] == EDGE_PROVIDER
+            && u > 0 && u < |arena|::MAX_DECLS
+            && v > 0 && v < |arena|::MAX_DECLS
+            && (prog.term.has_terminates[u] & |arena|::TERM_OPT_OUT) == 0;
+        let cyc: bool = check_this && can_reach(prog, v, u);
+        transition cyc {
+            true -> false,
+            _ -> walk_pe(prog, e + 1)
+        }
+    }
+    machine can_reach(prog: @|pops|::ProgramArena, start: u64, target: u64) -> bool
+    requires start < |arena|::MAX_DECLS, target < |arena|::MAX_DECLS terminates? {
+        mutable ks: KahnScratch;
+        ks.in_deg[start] = 1;
+        kahn_enqueue(@mutable ks, start);
+        bfs(prog, @mutable ks, target, 0)
+    }
+    machine bfs(prog: @|pops|::ProgramArena, ks: @mutable KahnScratch, target: u64, steps: u64) -> bool terminates? {
+        let qh: u64 = ks.q_head;
+        let qt: u64 = ks.q_tail;
+        transition qh < qt && qh < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS {
+            true -> pop_u(prog, ks, target, qh, steps),
+            _ -> false
+        }
+    }
+    machine pop_u(prog: @|pops|::ProgramArena, ks: @mutable KahnScratch, target: u64, qh: u64, steps: u64) -> bool
+    requires qh < |arena|::MAX_DECLS, steps < |arena|::MAX_DECLS terminates? {
+        ks.q_head = qh + 1;
+        let u: u64 = ks.queue[qh] as u64;
+        let hit: bool = u == target || (u > 0 && u < |arena|::MAX_DECLS && scan_out(prog, ks, prog.term.cg_head[u] as u64, target, 0));
+        transition hit {
+            true -> true,
+            _ -> bfs(prog, ks, target, steps + 1)
+        }
+    }
+    machine scan_out(prog: @|pops|::ProgramArena, ks: @mutable KahnScratch, e: u64, target: u64, steps: u64) -> bool terminates? {
+        transition e > 0 && e < |arena|::MAX_CALL_EDGES && steps < |arena|::MAX_CALL_EDGES {
+            true -> visit_e(prog, ks, e, target, steps),
+            _ -> false
+        }
+    }
+    machine visit_e(prog: @|pops|::ProgramArena, ks: @mutable KahnScratch, e: u64, target: u64, steps: u64) -> bool
+    requires e < |arena|::MAX_CALL_EDGES, steps < |arena|::MAX_CALL_EDGES terminates? {
+        let w: u64 = prog.term.edge_to[e] as u64;
+        let nxt: u64 = prog.term.edge_next[e] as u64;
+        match w != target && w > 0 && w < |arena|::MAX_DECLS && ks.in_deg[w] == 0 {
+            true -> {
+                ks.in_deg[w] = 1;
+                kahn_enqueue(ks, w);
+            },
+            _ -> {}
+        };
+        transition w == target {
+            true -> true,
+            _ -> scan_out(prog, ks, nxt, target, steps + 1)
+        }
+    }
+}
+
 // Post-program termination verification: verifies Kahn acyclicity on EDGE_PRESERVE edges for every cyclic terminating SCC.
 public machine verify_program_termination(prog: @mutable |pops|::ProgramArena, cs: @mutable |cst|::CheckState) -> bool terminates? {
     transition prog.term.dirty == 0 {
         true -> true,
-        _ -> walk_scc(prog, cs, 1)
+        _ -> match walk_scc(prog, cs, 1) {
+            true -> match check_provider_cycles(prog) {
+                true -> true,
+                _ -> |cint|::reject(cs, |cst|::CHK_TERM_NO_DECREASE, 0, 0)
+            },
+            _ -> false
+        }
     }
     machine walk_scc(prog: @mutable |pops|::ProgramArena, cs: @mutable |cst|::CheckState, sid: u64) -> bool terminates? {
         let sc: u64 = prog.term.scc_count as u64;

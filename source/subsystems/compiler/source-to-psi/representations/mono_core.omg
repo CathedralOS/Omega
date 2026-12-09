@@ -435,8 +435,29 @@ public machine find_non_lt_gparam(src: @[u8], prog: @|pops|::ProgramArena, did: 
     machine start_f(src: @[u8], prog: @|pops|::ProgramArena, did: u64, want_kind: u8, ns: u64, nl: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |ptab|::Decl = prog.decls[did];
-        transition d.first_gparam <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && d.first_gparam + d.gparam_count <= |arena|::MAX_GPARAMS {
+        let own: u64 = match d.first_gparam <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && d.first_gparam + d.gparam_count <= |arena|::MAX_GPARAMS {
             true -> walk(src, prog, d.first_gparam, d.gparam_count, 0, 0, want_kind, ns, nl),
+            _ -> 0
+        };
+        let par: u64 = d.parent_decl;
+        let try_par: bool = own == 0 && d.kind == |arena|::DECL_MACHINE && par > 0 && par < |arena|::MAX_DECLS
+            && prog.decls[par].kind == |arena|::DECL_TRAIT
+            && d.first_gparam != prog.decls[par].first_gparam;
+        transition try_par {
+            true -> find_in_par(src, prog, did, par, want_kind, ns, nl),
+            _ -> own
+        }
+    }
+    machine find_in_par(src: @[u8], prog: @|pops|::ProgramArena, did: u64, par: u64, want_kind: u8, ns: u64, nl: u64) -> u64
+    requires did < |arena|::MAX_DECLS, par < |arena|::MAX_DECLS terminates? {
+        let pd: |ptab|::Decl = prog.decls[par];
+        let own_cnt: u64 = count_non_lt_gparams(prog, did);
+        let p_hit: u64 = match pd.first_gparam <= |arena|::MAX_GPARAMS && pd.gparam_count <= |arena|::MAX_GPARAMS && pd.first_gparam + pd.gparam_count <= |arena|::MAX_GPARAMS {
+            true -> walk(src, prog, pd.first_gparam, pd.gparam_count, 0, 0, want_kind, ns, nl),
+            _ -> 0
+        };
+        match p_hit > 0 && own_cnt <= 16 && p_hit <= 16 && own_cnt + p_hit <= 16 {
+            true -> (own_cnt + p_hit),
             _ -> 0
         }
     }
@@ -2178,6 +2199,85 @@ public machine unify_type_span(
         transition gidx > 0 && gidx <= 16 {
             true -> bind_const_slot(gidx - 1, actual_val, out_subst, ust),
             _ -> true
+        }
+    }
+}
+
+// Resolve a const-generic domain atom `Dom<expr>` using seeded `GPARAM_CONST`s on monomorphized `owner_did`.
+public machine resolve_const_dom_for_owner(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    owner_did: u64,
+    base_ty: u16,
+    s: u64,
+    l: u64
+) -> u8 terminates? {
+    let raw_bit: u8 = |fir|::lookup_domain_bit(src, prog, base_ty, s, l);
+    transition raw_bit >= 4 && |fir|::dom_decl_has_const_gparam(prog, raw_bit) && owner_did > 0 && owner_did < |arena|::MAX_DECLS {
+        true -> run(src, prog, owner_did, raw_bit, s, l),
+        _ -> 0
+    }
+    machine run(src: @[u8], prog: @mutable |pops|::ProgramArena, owner_did: u64, raw_bit: u8, s: u64, l: u64) -> u8
+    requires owner_did < |arena|::MAX_DECLS terminates? {
+        let tpl: u64 = prog.decls[owner_did].mono_origin_decl;
+        transition tpl > 0 && tpl < |arena|::MAX_DECLS {
+            true -> build_and_eval(src, prog, owner_did, tpl, raw_bit, s, l),
+            _ -> 0
+        }
+    }
+    machine build_and_eval(src: @[u8], prog: @mutable |pops|::ProgramArena, owner_did: u64, tpl: u64, raw_bit: u8, s: u64, l: u64) -> u8
+    requires tpl < |arena|::MAX_DECLS terminates? {
+        mutable sub: TypeSubst = empty_subst();
+        sub.template_decl = tpl;
+        let td: |ptab|::Decl = prog.decls[tpl];
+        fill_consts(src, prog, owner_did, td.first_gparam, td.gparam_count, 0, 0, @mutable sub);
+        let in_b: bool = s <= src.length && l <= src.length - s;
+        let end: u64 = match in_b { true -> s + l, _ -> s };
+        let ok_e: bool = in_b && s <= end && end <= src.length;
+        let lt: u64 = match ok_e { true -> find_top_byte(src, s, end, 60), _ -> s };
+        transition ok_e && end >= 2 && lt >= s && lt < end - 1 && src[end - 1] == 62 {
+            true -> eval_arg(src, prog, raw_bit, lt + 1, end - 1, @sub),
+            _ -> 0
+        }
+    }
+    machine fill_consts(src: @[u8], prog: @|pops|::ProgramArena, owner_did: u64, fg: u64, gc: u64, k: u64, seen: u64, sub: @mutable TypeSubst) terminates? {
+        transition k < gc && fg <= |arena|::MAX_GPARAMS && k < |arena|::MAX_GPARAMS && fg + k < |arena|::MAX_GPARAMS && seen < 16 {
+            true -> step_fc(src, prog, owner_did, fg, gc, k, fg + k, seen, sub),
+            _ -> {}
+        }
+        machine step_fc(src: @[u8], prog: @|pops|::ProgramArena, owner_did: u64, fg: u64, gc: u64, k: u64, slot: u64, seen: u64, sub: @mutable TypeSubst)
+        requires k < |arena|::MAX_GPARAMS, slot < |arena|::MAX_GPARAMS, seen < 16 terminates? {
+            let gp: |ptab|::GenericParam = prog.gparams[slot];
+            let is_nl: bool = gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE && gp.kind != |arena|::GPARAM_SOME;
+            let next_seen: u64 = match is_nl { true -> seen + 1, _ -> seen };
+            match is_nl {
+                true -> {
+                    sub.arg_kinds[seen] = gp.kind;
+                    sub.arg_count = next_seen as u8;
+                    match gp.kind == |arena|::GPARAM_CONST && gp.name_len > 0 {
+                        true -> {
+                            let cid: u64 = |arena|::lookup_decl_scoped(src, prog, owner_did, 0, |arena|::DECL_CONST, false, gp.name_start, gp.name_len);
+                            match cid > 0 && cid < |arena|::MAX_DECLS {
+                                true -> { sub.arg_consts[seen] = prog.decls[cid].const_val; },
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            transition { _ -> fill_consts(src, prog, owner_did, fg, gc, k + 1, next_seen, sub) }
+        }
+    }
+    machine eval_arg(src: @[u8], prog: @mutable |pops|::ProgramArena, raw_bit: u8, as0: u64, ae0: u64, subst: @TypeSubst) -> u8
+    requires as0 <= ae0, ae0 <= src.length terminates? {
+        let as1: u64 = trim_start(src, as0, ae0);
+        let ae1: u64 = trim_end(src, as1, ae0);
+        let cv: ConstEvalRes = match ae1 > as1 { true -> eval_const_garg(src, prog, as1, ae1 - as1, subst), _ -> ConstEvalRes { ok: false, val: 0 } };
+        transition cv.ok {
+            true -> |fir|::intern_instantiated_domain(prog, raw_bit, cv.val),
+            _ -> 0
         }
     }
 }

@@ -1,0 +1,218 @@
+// Indexed-domain argument equivalence and trait equational-law checks for `let` bindings.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/mono_core.omg as mcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+
+data SpanPair [copy] {
+    ok: bool;
+    start: u64;
+    end: u64;
+}
+
+// Find `<...>` argument span inside a `... in Dom<...>` type span `s..e`.
+machine find_indexed_dom_arg(src: @[u8], s: u64, e: u64) -> SpanPair terminates? {
+    let empty: SpanPair = SpanPair { ok: false, start: 0, end: 0 };
+    transition s < e && e <= src.length {
+        true -> run(src, s, e, empty),
+        _ -> empty
+    }
+    machine run(src: @[u8], s: u64, e: u64, empty: SpanPair) -> SpanPair
+    requires s < e, e <= src.length terminates? {
+        let in_pos: u64 = |mcor|::find_in_kw_mono(src, s, e);
+        transition in_pos >= s && in_pos < e && (e - in_pos) > 4 {
+            true -> find_angles(src, in_pos + 4, e, empty),
+            _ -> empty
+        }
+    }
+    machine find_angles(src: @[u8], cur: u64, e: u64, empty: SpanPair) -> SpanPair
+    requires cur <= e, e <= src.length terminates? {
+        let lt: u64 = |mcor|::find_top_byte(src, cur, e, 60);
+        let gt: u64 = match lt < e && (e - lt) > 1 { true -> find_close(src, lt + 1, e, 1), _ -> e };
+        transition lt < gt && gt < e && (gt - lt) > 1 {
+            true -> SpanPair { ok: true, start: lt + 1, end: gt },
+            _ -> empty
+        }
+    }
+    machine find_close(src: @[u8], i: u64, e: u64, d: u64) -> u64
+    requires i <= e, e <= src.length terminates? {
+        transition {
+            i >= e -> e,
+            src[i] == 60 && d < 32 -> find_close(src, i + 1, e, d + 1),
+            src[i] == 62 && d == 1 -> i,
+            src[i] == 62 && d > 1 -> find_close(src, i + 1, e, d - 1),
+            _ -> find_close(src, i + 1, e, d)
+        }
+    }
+}
+
+// Find the type-annotation span after a bound place's name in `src` (stops at `=`, `,`, `)`, or `;`).
+machine find_place_type_end(src: @[u8], i: u64, lim: u64, d: u64) -> u64
+requires i <= lim, lim <= src.length terminates? {
+    transition {
+        i >= lim -> lim,
+        d == 0 && (src[i] == 61 || src[i] == 44 || src[i] == 41 || src[i] == 59) -> i,
+        (src[i] == 60 || src[i] == 40 || src[i] == 91) && d < 32 -> find_place_type_end(src, i + 1, lim, d + 1),
+        (src[i] == 62 || src[i] == 41 || src[i] == 93) && d > 0 -> find_place_type_end(src, i + 1, lim, d - 1),
+        _ -> find_place_type_end(src, i + 1, lim, d)
+    }
+}
+
+machine spans_eq_nowsp(src: @[u8], s1: u64, e1: u64, s2: u64, e2: u64) -> bool
+requires s1 <= e1, e1 <= src.length, s2 <= e2, e2 <= src.length terminates? {
+    let a: u64 = |mcor|::trim_start(src, s1, e1);
+    let b: u64 = |mcor|::trim_start(src, s2, e2);
+    transition {
+        a >= e1 && b >= e2 -> true,
+        a >= e1 || b >= e2 -> false,
+        src[a] == src[b] -> spans_eq_nowsp(src, a + 1, e1, b + 1, e2),
+        _ -> false
+    }
+}
+
+// Check if a trait `tr_did` declares an equational `ensures ... == ...` law on any member machine.
+machine trait_has_equational_law(src: @[u8], prog: @|pops|::ProgramArena, tr_did: u64) -> bool terminates? {
+    walk_d(src, prog, tr_did, 1)
+    machine walk_d(src: @[u8], prog: @|pops|::ProgramArena, tr_did: u64, d: u64) -> bool terminates? {
+        transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
+            true -> step_d(src, prog, tr_did, d),
+            _ -> false
+        }
+    }
+    machine step_d(src: @[u8], prog: @|pops|::ProgramArena, tr_did: u64, d: u64) -> bool
+    requires d < |arena|::MAX_DECLS terminates? {
+        let decl: |ptab|::Decl = prog.decls[d];
+        let hit: bool = decl.kind == |arena|::DECL_MACHINE
+            && decl.parent_decl == tr_did
+            && decl.contract_count > 0
+            && has_eq_ensures(src, prog, decl.first_contract, decl.contract_count, 0);
+        transition hit {
+            true -> true,
+            _ -> walk_d(src, prog, tr_did, d + 1)
+        }
+    }
+    machine has_eq_ensures(src: @[u8], prog: @|pops|::ProgramArena, fc: u64, cc: u64, k: u64) -> bool terminates? {
+        transition k < cc && fc <= |arena|::MAX_CONTRACTS && k < |arena|::MAX_CONTRACTS && fc + k < |arena|::MAX_CONTRACTS {
+            true -> step_c(src, prog, fc, cc, k, fc + k),
+            _ -> false
+        }
+    }
+    machine step_c(src: @[u8], prog: @|pops|::ProgramArena, fc: u64, cc: u64, k: u64, slot: u64) -> bool
+    requires k < |arena|::MAX_CONTRACTS, slot < |arena|::MAX_CONTRACTS terminates? {
+        let cs: |ptab|::ContractSpan = prog.contracts[slot];
+        let ok_eq: bool = cs.kind == |arena|::CONTRACT_ENSURES
+            && cs.len >= 4
+            && cs.start <= src.length && cs.len <= src.length - cs.start
+            && span_has_eq2(src, cs.start, cs.start + cs.len);
+        transition ok_eq {
+            true -> true,
+            _ -> has_eq_ensures(src, prog, fc, cc, k + 1)
+        }
+    }
+    machine span_has_eq2(src: @[u8], i: u64, e: u64) -> bool
+    requires i <= e, e <= src.length terminates? {
+        transition i < e && i < src.length {
+            true -> step_eq2(src, i, i + 1, e),
+            _ -> false
+        }
+        machine step_eq2(src: @[u8], i: u64, i1: u64, e: u64) -> bool
+        requires i < src.length, i1 <= e, e <= src.length terminates? {
+            transition {
+                i1 >= e -> false,
+                src[i] == 61 && i1 < src.length && src[i1] == 61 -> true,
+                _ -> span_has_eq2(src, i1, e)
+            }
+        }
+    }
+}
+
+// Find an open `GPARAM_TRAIT_IMPL` trait decl on `tpl_did` (0 if none).
+machine find_template_trait_bound(prog: @|pops|::ProgramArena, tpl_did: u64) -> u64 terminates? {
+    transition tpl_did > 0 && tpl_did < |arena|::MAX_DECLS {
+        true -> walk_gp(prog, prog.decls[tpl_did].first_gparam, prog.decls[tpl_did].gparam_count, 0),
+        _ -> 0
+    }
+    machine walk_gp(prog: @|pops|::ProgramArena, fg: u64, gc: u64, k: u64) -> u64 terminates? {
+        transition k < gc && fg <= |arena|::MAX_GPARAMS && k < 16 && fg + k < |arena|::MAX_GPARAMS {
+            true -> step_gp(prog, fg, gc, k, fg + k),
+            _ -> 0
+        }
+    }
+    machine step_gp(prog: @|pops|::ProgramArena, fg: u64, gc: u64, k: u64, slot: u64) -> u64
+    requires k < 16, slot < |arena|::MAX_GPARAMS terminates? {
+        let gp: |ptab|::GenericParam = prog.gparams[slot];
+        transition gp.kind == |arena|::GPARAM_TRAIT_IMPL && gp.trait_decl_id > 0 && gp.trait_decl_id < |arena|::MAX_DECLS {
+            true -> gp.trait_decl_id,
+            _ -> walk_gp(prog, fg, gc, k + 1)
+        }
+    }
+}
+
+// Check indexed domain argument compatibility when initializing `let x: T in Dom<E2> = y;`.
+public machine check_indexed_domain_let(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    mono: @|mcor|::MonoTable,
+    ts: @|lex|::TokenStream,
+    lhs_ty_s: u64,
+    lhs_ty_e: u64,
+    rhs_i: u64,
+    base: u64,
+    ir: @|fir|::FlatIR
+) -> bool terminates? {
+    let lhs_arg: SpanPair = find_indexed_dom_arg(src, lhs_ty_s, lhs_ty_e);
+    let rhs_is_id: bool = lhs_arg.ok && rhs_i < 4094
+        && |lcor|::tok_kind(ts, rhs_i) == |lex|::TOK_IDENT
+        && |lcor|::tok_kind(ts, rhs_i + 1) == |lex|::TOK_SEMI;
+    let src_pid: u64 = match rhs_is_id {
+        true -> |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, rhs_i, base), |lcor|::tok_len(ts, rhs_i)),
+        _ -> 0
+    };
+    transition src_pid > 0 && src_pid < |fir|::MAX_PLACES {
+        true -> check_pair(src, prog, mono, lhs_arg, src_pid, ir),
+        _ -> true
+    }
+
+    machine check_pair(src: @[u8], prog: @|pops|::ProgramArena, mono: @|mcor|::MonoTable, lhs_arg: SpanPair, src_pid: u64, ir: @|fir|::FlatIR) -> bool
+    requires src_pid < |fir|::MAX_PLACES terminates? {
+        let p: |fir|::Place = ir.places[src_pid];
+        let ns: u64 = p.name_start;
+        let nl: u64 = p.name_len;
+        let p_end_ok: bool = nl > 0 && ns <= src.length && nl <= src.length - ns;
+        let scan_s: u64 = match p_end_ok { true -> ns + nl, _ -> src.length };
+        let scan_lim: u64 = match src.length - scan_s >= 256 { true -> scan_s + 256, _ -> src.length };
+        let ty_end: u64 = match scan_s < scan_lim { true -> find_place_type_end(src, scan_s, scan_lim, 0), _ -> scan_s };
+        let rhs_arg: SpanPair = match scan_s < ty_end { true -> find_indexed_dom_arg(src, scan_s, ty_end), _ -> SpanPair { ok: false, start: 0, end: 0 } };
+        transition rhs_arg.ok && lhs_arg.start <= lhs_arg.end && lhs_arg.end <= src.length && rhs_arg.start <= rhs_arg.end && rhs_arg.end <= src.length {
+            true -> compare_indices(src, prog, mono, lhs_arg, rhs_arg),
+            _ -> true
+        }
+    }
+
+    machine compare_indices(src: @[u8], prog: @|pops|::ProgramArena, mono: @|mcor|::MonoTable, lhs_arg: SpanPair, rhs_arg: SpanPair) -> bool
+    requires lhs_arg.start <= lhs_arg.end, lhs_arg.end <= src.length, rhs_arg.start <= rhs_arg.end, rhs_arg.end <= src.length terminates? {
+        let exact: bool = spans_eq_nowsp(src, lhs_arg.start, lhs_arg.end, rhs_arg.start, rhs_arg.end);
+        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
+        let tr_did: u64 = match !exact && cur_s.template_decl > 0 {
+            true -> find_template_trait_bound(prog, cur_s.template_decl),
+            _ -> 0
+        };
+        let c1: |mcor|::ConstEvalRes = match !exact && tr_did == 0 {
+            true -> |mcor|::eval_const_u64(src, prog, lhs_arg.start, lhs_arg.end - lhs_arg.start, @cur_s),
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+        };
+        let c2: |mcor|::ConstEvalRes = match !exact && tr_did == 0 && c1.ok {
+            true -> |mcor|::eval_const_u64(src, prog, rhs_arg.start, rhs_arg.end - rhs_arg.start, @cur_s),
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+        };
+        transition {
+            exact -> true,
+            tr_did > 0 -> trait_has_equational_law(src, prog, tr_did),
+            c1.ok && c2.ok -> (c1.val == c2.val),
+            _ -> true
+        }
+    }
+}

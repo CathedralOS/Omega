@@ -405,7 +405,10 @@ machine release_one_call_loan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, s
                     _ -> |cown|::invalidate_root_facts_p(prog, ir, root, cs)
                 };
                 match root > 0 && root < 128 && (cs.loan_root_is_recast[lid] != 0 || rfidx < 65535) && |cown|::root_has_data_inv(prog, ir, root) {
-                    true -> { cs.place_inv_open[root] = 1; },
+                    true -> {
+                        cs.place_inv_open[root] = 1;
+                        |cown|::mark_param_field_written(prog, ir, root, rfidx, cs);
+                    },
                     _ -> {}
                 };
             },
@@ -467,7 +470,10 @@ machine release_one_call_loan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, s
                 _ -> |cown|::invalidate_root_facts_p(prog, ir, aroot, cs)
             };
             match aroot > 0 && aroot < 128 && (cs.loan_root_is_recast[alid] != 0 || arfidx < 65535) && |cown|::root_has_data_inv(prog, ir, aroot) {
-                true -> { cs.place_inv_open[aroot] = 1; },
+                true -> {
+                    cs.place_inv_open[aroot] = 1;
+                    |cown|::mark_param_field_written(prog, ir, aroot, arfidx, cs);
+                },
                 _ -> {}
             };
         }
@@ -1013,9 +1019,24 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
                     };
                     let got_is_br_arr_param: bool = dp_a > 0 && dp_a < |fir|::MAX_PLACES && ir.borrowed_array_params[dp_a]
                         && |fir|::is_borrow_type(bexp) && |fir|::strip_domains(prog, exp_elem) == |fir|::TY_ARRAY;
+                    let exp_eb: u16 = |fir|::strip_domains(prog, exp_elem);
+                    let exp_is_arr: bool = exp_eb == |fir|::TY_ARRAY
+                        || (exp_eb > 0 && (exp_eb as u64) < |arena|::MAX_TYPES && prog.types[exp_eb as u64].kind == |arena|::TYK_ARRAY);
+                    let exp_did: u64 = match |fir|::is_data_type(exp_eb) { true -> |fir|::data_decl_id(exp_eb), _ -> 0 };
+                    let got_did: u64 = match |fir|::is_data_type(got_eb) { true -> |fir|::data_decl_id(got_eb), _ -> 0 };
+                    let same_mono_d: bool = exp_did > 0 && got_did > 0
+                        && exp_did < |arena|::MAX_DECLS && got_did < |arena|::MAX_DECLS
+                        && (prog.decls[got_did].mono_origin_decl == exp_did || prog.decls[exp_did].mono_origin_decl == got_did);
+                    let elem_base_ok: bool = exp_eb == got_eb
+                        || exp_eb == |fir|::TY_NONE || got_eb == |fir|::TY_NONE
+                        || exp_eb == |fir|::TY_DATA_BASE || got_eb == |fir|::TY_DATA_BASE
+                        || (exp_is_arr && got_is_arr) || same_mono_d
+                        || |fir|::is_layout_storage_type(exp_eb) || |fir|::is_layout_storage_type(got_eb)
+                        || |fir|::is_atomic_type(exp_eb) || |fir|::is_atomic_type(got_eb);
                     let e_ok: bool = !|fir|::is_borrow_type(bexp) || br_arr_qual || br_arr_self || got_is_br_arr_param
                         || (exp_elem == |fir|::TY_NONE && (got_elem == |fir|::TY_NONE || |fir|::type_domain_mask(prog, got_elem) == 0))
                         || (exp_elem != |fir|::TY_NONE && got_elem != |fir|::TY_NONE
+                            && elem_base_ok
                             && |fir|::type_domain_mask(prog, got_elem) == |fir|::type_domain_mask(prog, exp_elem));
                     v_ok && e_ok
                 },
@@ -1255,10 +1276,12 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
     }
 
     machine record_ret(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, ret_lid: u8, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
+        let raw_cid: u64 = match idx < |fir|::MAX_INSTS { true -> ir.inst_contract[idx], _ -> 0 };
+        let is_contract_call: bool = raw_cid > 0 && raw_cid != ins.arg0;
         transition {
             ins.type_id == |fir|::TY_NEVER -> mark_never_call(cs),
             ins.dst == 0 -> true,
-            ins.dst < |fir|::MAX_VALS -> write_ret(prog, ir, ins.arg0, ins.arg1, ins.imm, ins.dst, match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ins.type_id), _ -> ins.type_id }, ret_lid, cs),
+            ins.dst < |fir|::MAX_VALS -> write_ret(prog, ir, ins.arg0, ins.arg1, ins.imm, ins.dst, match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ins.type_id), _ -> ins.type_id }, ret_lid, is_contract_call, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }
     }
@@ -1268,7 +1291,7 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         true
     }
 
-    machine write_ret(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, callee_id: u64, first_a: u64, argc: u64, dst: u64, ty: u16, ret_lid: u8, cs: @mutable |cst|::CheckState) -> bool
+    machine write_ret(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, callee_id: u64, first_a: u64, argc: u64, dst: u64, ty: u16, ret_lid: u8, is_contract_call: bool, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS terminates? {
         cs.val_loan_id[dst] = ret_lid;
         match ret_lid > 0 && (ret_lid as u64) < 32 && cs.loan_carrier[ret_lid as u64] == 0 {
@@ -1279,7 +1302,7 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let cmax: |cint|::SmInt = |cint|::carrier_max_sm(ty);
         let not_self_par: bool = callee_id != ir.decl_id
             && (ir.decl_id == 0 || ir.decl_id >= |arena|::MAX_DECLS || prog.decls[ir.decl_id].parent_decl != callee_id);
-        let gen_ok: bool = callee_id > 0 && callee_id < |arena|::MAX_DECLS && not_self_par
+        let gen_ok: bool = !is_contract_call && callee_id > 0 && callee_id < |arena|::MAX_DECLS && not_self_par
             && cs.ret_sum_dcount == prog.decl_count
             && prog.decl_count >= 1
             && prog.decls[1].body_start == cs.ret_sum_gen;
