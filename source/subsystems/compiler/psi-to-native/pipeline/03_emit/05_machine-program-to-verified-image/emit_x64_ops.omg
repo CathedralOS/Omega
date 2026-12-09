@@ -1688,7 +1688,18 @@ public machine patch_block_fixups(out: @mutable |obuf|::OutputBuffer, start_fixu
 
 // Patch all FIXUP_CALL entries across all emitted machines in OutputBuffer.
 public machine patch_call_fixups(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-    transition walk(out, 0) {
+    patch_call_fixups_mode(out, false)
+}
+
+// Single-machine variant used by `emit_x64`: patches emitted targets and fails on unemitted
+// direct `E8` calls, while permitting unemitted `48 8D 05` (`lea rax, [rip+disp32]`) descriptors
+// in single-machine isolation tests.
+public machine patch_call_fixups_single(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    patch_call_fixups_mode(out, true)
+}
+
+machine patch_call_fixups_mode(out: @mutable |obuf|::OutputBuffer, allow_unemitted_lea: bool) -> bool terminates? {
+    transition walk(out, 0, allow_unemitted_lea) {
         true -> mark_ok(out),
         _ -> fail_out(out)
     }
@@ -1700,27 +1711,32 @@ public machine patch_call_fixups(out: @mutable |obuf|::OutputBuffer) -> bool ter
         out.ok = false;
         false
     }
-    machine walk(out: @mutable |obuf|::OutputBuffer, i: u64) -> bool terminates? {
+    machine walk(out: @mutable |obuf|::OutputBuffer, i: u64, allow_lea: bool) -> bool terminates? {
         transition i < out.fixup_count && i < |obuf|::OUT_MAX_FIXUPS {
-            true -> step(out, i),
+            true -> step(out, i, allow_lea),
             _ -> true
         }
     }
-    machine step(out: @mutable |obuf|::OutputBuffer, i: u64) -> bool
+    machine step(out: @mutable |obuf|::OutputBuffer, i: u64, allow_lea: bool) -> bool
     requires i < |obuf|::OUT_MAX_FIXUPS terminates? {
         let f: |obuf|::Fixup = out.fixups[i];
         let pos: u64 = f.patch_pos as u64;
         let did: u64 = f.target_id as u64;
         transition {
-            f.kind != |obuf|::FIXUP_CALL -> walk(out, i + 1),
-            did > 0 && did < |arena|::MAX_DECLS && pos <= 65532 && pos + 4 <= out.len && patch_one_call(out, pos, did) -> walk(out, i + 1),
+            f.kind != |obuf|::FIXUP_CALL -> walk(out, i + 1, allow_lea),
+            did > 0 && did < |arena|::MAX_DECLS && pos <= 65532 && pos + 4 <= out.len && patch_one_call(out, pos, did, allow_lea) -> walk(out, i + 1, allow_lea),
             _ -> false
         }
     }
-    machine patch_one_call(out: @mutable |obuf|::OutputBuffer, pos: u64, did: u64) -> bool
+    machine patch_one_call(out: @mutable |obuf|::OutputBuffer, pos: u64, did: u64, allow_lea: bool) -> bool
     requires pos <= 65532, did < |arena|::MAX_DECLS terminates? {
         let tgt_off: u64 = out.decl_offsets[did];
-        out.decl_emitted[did] == 1 && tgt_off <= |obuf|::OUT_BUF_CAP && write_rel32_at(out, pos, tgt_off)
+        let is_lea: bool = allow_lea && pos >= 3
+            && out.bytes[pos - 3] == 72 && out.bytes[pos - 2] == 141 && out.bytes[pos - 1] == 5;
+        transition out.decl_emitted[did] == 1 {
+            true -> (tgt_off <= |obuf|::OUT_BUF_CAP && write_rel32_at(out, pos, tgt_off)),
+            _ -> is_lea
+        }
     }
 }
 
@@ -1757,9 +1773,19 @@ public machine emit_m16_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffe
     machine emit_sel_x64(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst: u64, tgt_did: u64) -> bool terminates? {
         // 48 8D 05 <disp32> => lea rax, [rip + disp32] (8-byte code-address descriptor)
         transition vb <= 16777216 && dst > 0 && dst <= |fir|::MAX_VALS {
-            true -> (push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 5) && push_u32_le(out, 0)
-                && emit_rbp_byte(out, 137, val_off(plan, vb, dst))),
+            true -> do_sel(out, plan, vb, dst, tgt_did),
             _ -> false
+        }
+        machine do_sel(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst: u64, tgt_did: u64) -> bool
+        requires vb <= 16777216, dst <= |fir|::MAX_VALS terminates? {
+            let ok_op: bool = push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 5);
+            let p_lea: u64 = out.len;
+            let ok_fix: bool = ok_op && push_u32_le(out, 0)
+                && match tgt_did > 0 && tgt_did < |arena|::MAX_DECLS {
+                    true -> push_fixup(out, |obuf|::FIXUP_CALL, p_lea, tgt_did),
+                    _ -> true
+                };
+            ok_fix && emit_rbp_byte(out, 137, val_off(plan, vb, dst))
         }
     }
     machine emit_saddr_x64(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst: u64, pid: u64) -> bool terminates? {

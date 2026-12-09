@@ -114,7 +114,7 @@ public machine emit_simd_un(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Ins
 }
 public machine emit_simd_lane(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let is_ins: bool = ((inst.imm >> 8) & 1) != 0;
-    let lidx: u32 = (inst.imm & 7) as u32;
+    let lidx: u32 = (inst.imm & 15) as u32;
     let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
     let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
     let vn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> |enc|::REG_V7 };
@@ -123,23 +123,67 @@ public machine emit_simd_lane(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc:
         true -> {
             let vd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> |enc|::REG_V7 };
             let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
-            let rs: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> |enc|::REG_X16 };
-            let ok1: bool = match r1 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg1, |enc|::REG_X16, out) };
-            ok0 && ok1
-                && |enc|::a64_mov_v16b(vd, vn, out)
-                && |enc|::emit_word(out, 1308761088u32 | (lidx << 18) | ((rs & 31) << 5) | (vd & 31)) // ins vd.h[lidx], ws
-                && match dr != |ra|::REG_NONE {
-                    true -> true,
-                    _ -> |enc|::a64_str_q_sp(|enc|::REG_V7, |enc|::val_off(plan, pc, inst.dst), out)
+            let is_fp1: bool = inst.arg1 > 0 && inst.arg1 < 1024 && (plan.val_flags[inst.arg1] & |ra|::VF_FLOAT) != 0;
+            let ety: u16 = |fir|::simd_elem_ty_of(inst.type_id);
+            let ebytes: u64 = |fir|::scalar_byte_size(ety);
+            let ok_op: bool = ok0 && |enc|::a64_mov_v16b(vd, vn, out) && match is_fp1 {
+                true -> {
+                    let is_f64: bool = ety == |fir|::TY_F64;
+                    let vs: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> |enc|::REG_V31 };
+                    let ok1: bool = match r1 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg1, |enc|::REG_V31, is_f64, out) };
+                    let w: u32 = match is_f64 {
+                        true -> (1846019072u32 | ((lidx & 1) << 20) | ((vs & 31) << 5) | (vd & 31)), // ins vd.d[lidx], vs.d[0]
+                        _ -> (1845756928u32 | ((lidx & 3) << 19) | ((vs & 31) << 5) | (vd & 31))     // ins vd.s[lidx], vs.s[0]
+                    };
+                    ok1 && |enc|::emit_word(out, w)
+                },
+                _ -> {
+                    let rs: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> |enc|::REG_X16 };
+                    let ok1: bool = match r1 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg1, |enc|::REG_X16, out) };
+                    let w: u32 = match ebytes {
+                        1 -> (1308695552u32 | ((lidx & 15) << 17) | ((rs & 31) << 5) | (vd & 31)), // ins vd.b[lidx], ws
+                        4 -> (1308892160u32 | ((lidx & 3) << 19) | ((rs & 31) << 5) | (vd & 31)),  // ins vd.s[lidx], ws
+                        8 -> (1309154304u32 | ((lidx & 1) << 20) | ((rs & 31) << 5) | (vd & 31)),  // ins vd.d[lidx], xs
+                        _ -> (1308761088u32 | ((lidx & 7) << 18) | ((rs & 31) << 5) | (vd & 31))   // ins vd.h[lidx], ws
+                    };
+                    ok1 && |enc|::emit_word(out, w)
                 }
+            };
+            ok_op && match dr != |ra|::REG_NONE {
+                true -> true,
+                _ -> |enc|::a64_str_q_sp(|enc|::REG_V7, |enc|::val_off(plan, pc, inst.dst), out)
+            }
         },
         _ -> {
-            let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> |enc|::REG_X16 };
-            ok0 && |enc|::emit_word(out, 235027456u32 | (lidx << 18) | ((vn & 31) << 5) | (rd & 31)) // umov wd, vn.h[lidx]
-                && match dr != |ra|::REG_NONE {
-                    true -> true,
-                    _ -> |enc|::a64_store_gpr_val(plan, pc, |enc|::REG_X16, inst.dst, out)
+            let is_fp: bool = |ra|::is_scalar_float_type(inst.type_id);
+            transition is_fp {
+                true -> {
+                    let is_f64: bool = inst.type_id == |fir|::TY_F64;
+                    let vd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> |enc|::REG_V7 };
+                    let w: u32 = match is_f64 {
+                        true -> (1577583616u32 | ((lidx & 1) << 20) | ((vn & 31) << 5) | (vd & 31)), // dup dd, vn.d[lidx]
+                        _ -> (1577321472u32 | ((lidx & 3) << 19) | ((vn & 31) << 5) | (vd & 31))     // dup sd, vn.s[lidx]
+                    };
+                    ok0 && |enc|::emit_word(out, w) && match dr != |ra|::REG_NONE {
+                        true -> true,
+                        _ -> |enc|::a64_store_fp_val(plan, pc, |enc|::REG_V7, inst.dst, is_f64, out)
+                    }
+                },
+                _ -> {
+                    let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> |enc|::REG_X16 };
+                    let ebytes: u64 = |fir|::scalar_byte_size(inst.type_id);
+                    let w: u32 = match ebytes {
+                        1 -> (234961920u32 | ((lidx & 15) << 17) | ((vn & 31) << 5) | (rd & 31)),  // umov wd, vn.b[lidx]
+                        4 -> (235158528u32 | ((lidx & 3) << 19) | ((vn & 31) << 5) | (rd & 31)),   // umov wd, vn.s[lidx]
+                        8 -> (1309162496u32 | ((lidx & 1) << 20) | ((vn & 31) << 5) | (rd & 31)),  // umov xd, vn.d[lidx]
+                        _ -> (235027456u32 | ((lidx & 7) << 18) | ((vn & 31) << 5) | (rd & 31))    // umov wd, vn.h[lidx]
+                    };
+                    ok0 && |enc|::emit_word(out, w) && match dr != |ra|::REG_NONE {
+                        true -> true,
+                        _ -> |enc|::a64_store_gpr_val(plan, pc, |enc|::REG_X16, inst.dst, out)
+                    }
                 }
+            }
         }
     }
 }

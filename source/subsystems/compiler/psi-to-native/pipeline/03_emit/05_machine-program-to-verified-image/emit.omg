@@ -227,7 +227,7 @@ machine emit_call(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::
     machine step(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, first_a: u64, k: u64, slot: u64, argc: u64, reg_k: u64, stk_k: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires vb <= 16777216, first_a <= 512, argc <= 512, first_a + argc <= 512, k < argc, slot < 512, reg_k <= 64, stk_k <= |xops|::X64_STACK_WORDS terminates? {
         let vid: u64 = ir.call_args[slot];
-        let is_er: bool = |xops|::is_callee_param_erased(prog, ins.arg0, k) || (vid > 0 && vid < |fir|::MAX_VALS && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
+        let is_er: bool = (ins.op == |fir|::OP_CALL && |xops|::is_callee_param_erased(prog, ins.arg0, k)) || (vid > 0 && vid < |fir|::MAX_VALS && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
         let cur: |xops|::ArgCursor = match is_er {
             true -> |xops|::ArgCursor { ok: true, reg_k: reg_k, stk_k: stk_k },
             _ -> match vid > 0 && vid < |fir|::MAX_VALS {
@@ -328,8 +328,8 @@ machine scan_frame_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, abi: u8
     requires i < |fir|::MAX_INSTS terminates? {
         let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
         let ins: |fir|::Inst = ir.insts[i];
-        let is_c: bool = !erased && (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_IO_CALL);
-        let sk: u64 = match !erased && ins.op == |fir|::OP_CALL {
+        let is_c: bool = !erased && (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_CALL_INDIRECT || ins.op == |fir|::OP_IO_CALL);
+        let sk: u64 = match !erased && (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_CALL_INDIRECT) {
             true -> |xpln|::count_call_stack_slots(prog, ir, ins, abi),
             _ -> 0
         };
@@ -1555,16 +1555,22 @@ machine emit_fclass_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: 
     }
 }
 
-// Register-aware non-self OP_CALL (parallel-copies scalar reg args, preserves stack/agg/slice ABI!).
+// Register-aware non-self OP_CALL and OP_CALL_INDIRECT (parallel-copies scalar reg args, preserves stack/agg/slice ABI!).
 machine emit_call_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    let is_ind: bool = ins.op == |fir|::OP_CALL_INDIRECT;
     let first_a: u64 = ins.arg1;
-    let argc: u64 = ins.imm;
-    let ret_sz: u64 = |xops|::aggregate_result_size(prog, ins.arg0, ins.type_id);
+    let argc: u64 = match is_ind { true -> (ins.imm & 255), _ -> ins.imm };
+    let cid: u64 = match is_ind { true -> 0, _ -> ins.arg0 };
+    let ret_sz: u64 = |xops|::aggregate_result_size(prog, cid, ins.type_id);
     let use_sret: bool = |xops|::needs_sret(abi, ret_sz);
     let start_rk: u64 = match use_sret { true -> 1, _ -> 0 };
     mutable pc: |xops|::ParCopySet;
     pc.count = 0;
-    transition vb <= 16777216 && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS && first_a <= 512 && argc <= 512 && first_a + argc <= 512 {
+    let tgt_ok: bool = match is_ind {
+        true -> (ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS),
+        _ -> (ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS)
+    };
+    transition vb <= 16777216 && tgt_ok && first_a <= 512 && argc <= 512 && first_a + argc <= 512 {
         true -> pass1_stk_and_collect(prog, ir, plan, vb, ins, abi, first_a, 0, argc, start_rk, 0, 0, @mutable pc, call_sret_off, ret_sz, use_sret, out),
         _ -> false
     }
@@ -1587,7 +1593,7 @@ machine emit_call_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
     ) -> bool
     requires vb <= 16777216, first_a <= 512, argc <= 512, first_a + argc <= 512, k < 512, slot < 512 terminates? {
         let vid: u64 = ir.call_args[slot];
-        let is_er: bool = |xops|::is_callee_param_erased(prog, ins.arg0, k) || (vid > 0 && vid < |fir|::MAX_VALS && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
+        let is_er: bool = (ins.op == |fir|::OP_CALL && |xops|::is_callee_param_erased(prog, ins.arg0, k)) || (vid > 0 && vid < |fir|::MAX_VALS && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
         transition is_er {
             true -> pass1_stk_and_collect(prog, ir, plan, vb, ins, abi, first_a, k + 1, argc, rk, vk, sk, pc, call_sret_off, ret_sz, use_sret, out),
             _ -> handle_arg1(prog, ir, plan, vb, ins, abi, first_a, k, argc, rk, vk, sk, vid, pc, call_sret_off, ret_sz, use_sret, out)
@@ -1723,7 +1729,7 @@ machine emit_call_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
     requires vb <= 16777216, first_a <= 512, argc <= 512, first_a + argc <= 512 terminates? {
         transition k < argc && first_a + k < 512 {
             true -> step2(prog, ir, plan, vb, ins, abi, first_a, k, first_a + k, argc, rk, sk, call_sret_off, ret_sz, use_sret, out),
-            _ -> finish_call(prog, plan, vb, ins, abi, call_sret_off, ret_sz, use_sret, out)
+            _ -> finish_call(prog, ir, plan, vb, ins, abi, call_sret_off, ret_sz, use_sret, out)
         }
     }
     machine step2(
@@ -1733,7 +1739,7 @@ machine emit_call_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
     ) -> bool
     requires vb <= 16777216, first_a <= 512, argc <= 512, first_a + argc <= 512, k < 512, slot < 512 terminates? {
         let vid: u64 = ir.call_args[slot];
-        let is_er: bool = |xops|::is_callee_param_erased(prog, ins.arg0, k) || (vid > 0 && vid < |fir|::MAX_VALS && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
+        let is_er: bool = (ins.op == |fir|::OP_CALL && |xops|::is_callee_param_erased(prog, ins.arg0, k)) || (vid > 0 && vid < |fir|::MAX_VALS && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
         let bty: u16 = match !is_er && vid > 0 && vid < |fir|::MAX_VALS { true -> |fir|::strip_domains(prog, ir.vals[vid].type_id), _ -> |fir|::TY_NONE };
         let is_agg: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_SLICE || bty == |fir|::TY_ARRAY;
         let is_vec: bool = |fir|::is_simd_type(bty);
@@ -1757,11 +1763,17 @@ machine emit_call_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> false
         }
     }
-    machine finish_call(prog: @|pops|::ProgramArena, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable |obuf|::OutputBuffer) -> bool
+    machine finish_call(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable |obuf|::OutputBuffer) -> bool
     requires vb <= 16777216 terminates? {
-        let ok_op: bool = |xops|::push_u8(out, 232); // E8 call rel32
-        let p_call: u64 = out.len;
-        let ok_call: bool = ok_op && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(out, |obuf|::FIXUP_CALL, p_call, ins.arg0);
+        let ok_call: bool = match ins.op == |fir|::OP_CALL_INDIRECT {
+            true -> (|xpln|::x64_load_val_gpr(ir, plan, out, vb, ins.arg0, 10)
+                && |xops|::push_u8(out, 65) && |xops|::push_u8(out, 255) && |xops|::push_u8(out, 210)), // mov r10, callee; call r10
+            _ -> {
+                let ok_op: bool = |xops|::push_u8(out, 232); // E8 call rel32
+                let p_call: u64 = out.len;
+                ok_op && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(out, |obuf|::FIXUP_CALL, p_call, ins.arg0)
+            }
+        };
         let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
         let is_vec: bool = |fir|::is_simd_type(bty);
         let is_fp: bool = |ra|::is_scalar_float_type(bty);
@@ -2314,7 +2326,7 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuf
             105 -> |xpln|::emit_simd_packed(ir, out, plan, vb, ins),                // OP_SIMD_PACKED
             106 -> emit_simd_packed_mem(ir, out, plan, vb, ins),        // OP_SIMD_PACKED_MEM
             110 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_SELECT_MACHINE
-            111 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_CALL_INDIRECT
+            111 -> emit_call_plan(prog, ir, plan, vb, ins, abi, call_sret_off, out), // OP_CALL_INDIRECT
             112 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_PACK_SOME
             113 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_OPEN_SOME
             114 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_REFLECT_QUERY
@@ -2371,7 +2383,7 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuf
 
 public machine emit_x64(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, abi: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     |obuf|::reset_output(out);
-    transition emit_x64_append(prog, ir, cs, abi, out) && |xops|::patch_call_fixups(out) {
+    transition emit_x64_append(prog, ir, cs, abi, out) && |xops|::patch_call_fixups_single(out) {
         true -> true,
         _ -> fail_clean(out)
     }
