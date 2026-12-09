@@ -4,8 +4,9 @@
 use super::lifetimes::{FlowPredecessors, root_bit};
 use super::live_positions::{DeadTailCutoff, DescriptorStart, LocationsByPosition};
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
+use arena::BuildIndexHasher;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 pub(super) fn transported_locations(
     steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
@@ -30,7 +31,7 @@ pub(super) fn transported_locations(
 }
 
 #[derive(Clone)]
-enum LocSet {
+pub(crate) enum LocSet {
     Small(u64),
     Large(Vec<u64>),
 }
@@ -71,7 +72,7 @@ impl LocSet {
     }
 
     #[inline]
-    fn contains(&self, id: u32) -> bool {
+    pub(crate) fn contains(&self, id: u32) -> bool {
         let idx = (id / 64) as usize;
         let bit = 1u64 << (id % 64);
         match self {
@@ -182,7 +183,7 @@ impl LocSet {
     }
 
     #[inline]
-    fn for_each_bit(&self, mut f: impl FnMut(u32)) {
+    pub(crate) fn for_each_bit(&self, mut f: impl FnMut(u32)) {
         match self {
             Self::Small(bits) => {
                 let mut bits = *bits;
@@ -250,11 +251,75 @@ impl LocSet {
     }
 }
 
+/// Compact per-position descriptor location sets using dense bitsets over
+/// a shared location table, avoiding per-position `BTreeSet` allocations.
+pub(crate) struct CompactLocations {
+    pub(crate) locs: Vec<DescriptorLocation>,
+    /// Entries `(pos_idx, loc_set)` sorted by `pos_idx`, with non-empty sets.
+    pub(crate) by_pos: Vec<(u32, LocSet)>,
+    /// Rare entries for positions outside `FlowPredecessors::positions`.
+    pub(crate) overflow: Vec<(DescriptorPosition, LocSet)>,
+}
+
+impl CompactLocations {
+    pub(crate) fn empty() -> Self {
+        Self {
+            locs: Vec::new(),
+            by_pos: Vec::new(),
+            overflow: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by_pos.is_empty() && self.overflow.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn loc_id(&self, loc: &DescriptorLocation) -> Option<u32> {
+        self.locs
+            .iter()
+            .position(|existing| existing == loc)
+            .map(|idx| idx as u32)
+    }
+
+    #[inline]
+    pub(crate) fn set_at_pos(&self, pos_idx: u32) -> Option<&LocSet> {
+        self.by_pos
+            .binary_search_by_key(&pos_idx, |&(p, _)| p)
+            .ok()
+            .map(|idx| &self.by_pos[idx].1)
+    }
+
+    #[inline]
+    pub(crate) fn set_at_overflow(&self, pos: DescriptorPosition) -> Option<&LocSet> {
+        self.overflow
+            .binary_search_by_key(&pos, |&(p, _)| p)
+            .ok()
+            .map(|idx| &self.overflow[idx].1)
+    }
+
+    pub(crate) fn to_btree_map(&self, positions: &[DescriptorPosition]) -> LocationsByPosition {
+        let mut out = BTreeMap::new();
+        for &(pos_idx, ref set) in &self.by_pos {
+            if !set.is_empty() {
+                out.insert(positions[pos_idx as usize], set.to_btree_set(&self.locs));
+            }
+        }
+        for &(pos, ref set) in &self.overflow {
+            if !set.is_empty() {
+                out.insert(pos, set.to_btree_set(&self.locs));
+            }
+        }
+        out
+    }
+}
+
 #[inline]
 fn intern_transport_loc(
     locs: &mut Vec<DescriptorLocation>,
     loc_root_bits: &mut Vec<u64>,
-    loc_ids: &mut BTreeMap<DescriptorLocation, u32>,
+    loc_ids: &mut HashMap<DescriptorLocation, u32, BuildIndexHasher>,
     loc: DescriptorLocation,
 ) -> u32 {
     if locs.len() <= 8 {
@@ -284,7 +349,7 @@ fn intern_transport_loc(
 #[inline]
 fn lookup_transport_loc(
     locs: &[DescriptorLocation],
-    loc_ids: &BTreeMap<DescriptorLocation, u32>,
+    loc_ids: &HashMap<DescriptorLocation, u32, BuildIndexHasher>,
     loc: &DescriptorLocation,
 ) -> Option<u32> {
     if locs.len() <= 8 {
@@ -301,7 +366,7 @@ struct TransportScratch {
     stamp: u32,
     locs: Vec<DescriptorLocation>,
     loc_root_bits: Vec<u64>,
-    loc_ids: BTreeMap<DescriptorLocation, u32>,
+    loc_ids: HashMap<DescriptorLocation, u32, BuildIndexHasher>,
     established: Vec<LocSet>,
     established_stamp: Vec<u32>,
     touched: Vec<u32>,
@@ -312,13 +377,13 @@ struct TransportScratch {
 }
 
 impl TransportScratch {
-    const fn new() -> Self {
+    fn new() -> Self {
         Self {
             pos_count: 0,
             stamp: 0,
             locs: Vec::new(),
             loc_root_bits: Vec::new(),
-            loc_ids: BTreeMap::new(),
+            loc_ids: HashMap::with_hasher(BuildIndexHasher),
             established: Vec::new(),
             established_stamp: Vec::new(),
             touched: Vec::new(),
@@ -367,6 +432,7 @@ impl TransportScratch {
         if self.locs.capacity() > 16_384 {
             self.locs = Vec::new();
             self.loc_root_bits = Vec::new();
+            self.loc_ids = HashMap::with_hasher(BuildIndexHasher);
         }
         if self.established.capacity() > 16_384 {
             self.pos_count = 0;
@@ -419,20 +485,20 @@ impl TransportScratch {
 }
 
 thread_local! {
-    static TRANSPORT_SCRATCH: RefCell<TransportScratch> = const {
-        RefCell::new(TransportScratch::new())
-    };
+    static TRANSPORT_SCRATCH: RefCell<TransportScratch> = RefCell::new(
+        TransportScratch::new()
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
 fn transport_authority_mask(
+    index: &FlowPredecessors<'_>,
+    pos_idx: usize,
     before: &LocSet,
     locs: &mut Vec<DescriptorLocation>,
     loc_root_bits: &mut Vec<u64>,
-    loc_ids: &mut BTreeMap<DescriptorLocation, u32>,
+    loc_ids: &mut HashMap<DescriptorLocation, u32, BuildIndexHasher>,
     candidates: &mut Vec<DescriptorLocation>,
-    definitions: &[DescriptorLocation],
-    derivations: &[(DescriptorLocation, DescriptorLocation)],
     def_root_mask: u64,
     deriv_root_mask: u64,
     invalidate_containers: bool,
@@ -446,10 +512,7 @@ fn transport_authority_mask(
                 return true;
             }
             let location = &locs[id as usize];
-            !definitions.iter().any(|definition| {
-                definition.contains(location)
-                    || (invalidate_containers && location.contains(definition))
-            })
+            !index.step_any_def_conflicts(pos_idx, location, invalidate_containers)
         })
     };
     if deriv_root_mask == 0 {
@@ -461,39 +524,149 @@ fn transport_authority_mask(
             return;
         }
         let location = &locs[id as usize];
-        for (source, destination) in derivations {
-            if let Some(derived) = location.transported(source, destination)
-                && !candidates.contains(&derived)
-            {
+        index.step_for_each_auth_from(pos_idx, location, |source, destination| {
+            if let Some(derived) = location.transported(source, destination) {
                 candidates.push(derived);
             }
-        }
+        });
     });
+    if may {
+        // Every candidate was derived directly from a `(source, destination)`
+        // whose `source` is present in `before`, so the existential `may`
+        // condition is already satisfied without re-scanning `derivations`.
+        for candidate in candidates.drain(..) {
+            let id = intern_transport_loc(locs, loc_root_bits, loc_ids, candidate);
+            after.insert(id);
+        }
+        return after;
+    }
+    if candidates.len() > 1 {
+        candidates.sort_unstable();
+        candidates.dedup();
+    }
     for candidate in candidates.drain(..) {
         let mut any_source = false;
-        let mut ok = !may;
-        for (source, destination) in derivations {
+        let mut ok = true;
+        index.step_for_each_auth_to(pos_idx, &candidate, |source, destination| {
             if let Some(src) = candidate.transported(destination, source) {
                 any_source = true;
                 let present =
                     lookup_transport_loc(locs, loc_ids, &src).is_some_and(|id| before.contains(id));
-                if may {
-                    if present {
-                        ok = true;
-                        break;
-                    }
-                } else if !present {
+                if !present {
                     ok = false;
-                    break;
+                    return false;
                 }
             }
-        }
+            true
+        });
         if any_source && ok {
             let id = intern_transport_loc(locs, loc_root_bits, loc_ids, candidate);
             after.insert(id);
         }
     }
     after
+}
+
+fn snapshot_compact_loc_sets(
+    scratch: &TransportScratch,
+    overflow: &BTreeMap<DescriptorPosition, LocSet>,
+) -> CompactLocations {
+    let mut by_pos = Vec::with_capacity(scratch.touched.len());
+    for &pos_idx in &scratch.touched {
+        let set = &scratch.established[pos_idx as usize];
+        if !set.is_empty() {
+            by_pos.push((pos_idx, set.clone()));
+        }
+    }
+    by_pos.sort_unstable_by_key(|&(pos_idx, _)| pos_idx);
+    let mut ov = Vec::with_capacity(overflow.len());
+    for (&pos, set) in overflow {
+        if !set.is_empty() {
+            ov.push((pos, set.clone()));
+        }
+    }
+    CompactLocations {
+        locs: scratch.locs.clone(),
+        by_pos,
+        overflow: ov,
+    }
+}
+
+fn take_compact_loc_sets(
+    scratch: &mut TransportScratch,
+    overflow: BTreeMap<DescriptorPosition, LocSet>,
+) -> CompactLocations {
+    let mut by_pos = Vec::with_capacity(scratch.touched.len());
+    for &pos_idx in &scratch.touched {
+        let set = std::mem::replace(&mut scratch.established[pos_idx as usize], LocSet::EMPTY);
+        if !set.is_empty() {
+            by_pos.push((pos_idx, set));
+        }
+    }
+    by_pos.sort_unstable_by_key(|&(pos_idx, _)| pos_idx);
+    let mut ov = Vec::with_capacity(overflow.len());
+    for (pos, set) in overflow {
+        if !set.is_empty() {
+            ov.push((pos, set));
+        }
+    }
+    let locs = std::mem::take(&mut scratch.locs);
+    CompactLocations {
+        locs,
+        by_pos,
+        overflow: ov,
+    }
+}
+
+/// Compact transport returning `(authorized, distinct_surviving)` without
+/// allocating per-position `BTreeSet`s. When `include_surviving` is true and
+/// `distinct_surviving` is `None`, surviving equals `authorized`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn transported_locations_compact_with_predecessors(
+    index: &FlowPredecessors<'_>,
+    cutoff: Option<&DeadTailCutoff>,
+    same_block_max: Option<DescriptorPosition>,
+    birth: DescriptorPosition,
+    descriptor: &DescriptorLocation,
+    start: DescriptorStart,
+    invalidate_containers: bool,
+    include_surviving: bool,
+) -> (CompactLocations, Option<CompactLocations>) {
+    TRANSPORT_SCRATCH
+        .try_with(|cell| match cell.try_borrow_mut() {
+            Ok(mut scratch) => {
+                let res = transported_locations_compact_with_scratch(
+                    &mut scratch,
+                    index,
+                    cutoff,
+                    same_block_max,
+                    birth,
+                    descriptor,
+                    start,
+                    invalidate_containers,
+                    include_surviving,
+                );
+                scratch.release_oversized();
+                Some(res)
+            }
+            Err(_) => None,
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| {
+            let mut scratch = TransportScratch::new();
+            transported_locations_compact_with_scratch(
+                &mut scratch,
+                index,
+                cutoff,
+                same_block_max,
+                birth,
+                descriptor,
+                start,
+                invalidate_containers,
+                include_surviving,
+            )
+        })
 }
 
 fn materialize_loc_sets(
@@ -589,10 +762,11 @@ pub(super) fn transported_locations_with_predecessors(
         })
 }
 
+/// Runs the forward `may` transport pass, populating `scratch` and returning
+/// `(desc_id, birth_idx, needs_must_pass, overflow)`.
 #[allow(clippy::too_many_arguments)]
-fn transported_locations_with_scratch(
+fn run_forward_may_pass(
     scratch: &mut TransportScratch,
-    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     index: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
     same_block_max: Option<DescriptorPosition>,
@@ -600,9 +774,7 @@ fn transported_locations_with_scratch(
     descriptor: &DescriptorLocation,
     start: DescriptorStart,
     invalidate_containers: bool,
-    pad_empty_positions: bool,
-    surviving: Option<&mut LocationsByPosition>,
-) -> LocationsByPosition {
+) -> (u32, Option<u32>, bool, BTreeMap<DescriptorPosition, LocSet>) {
     let pos_count = index.positions.len();
     scratch.reset(pos_count);
     let desc_id = intern_transport_loc(
@@ -660,13 +832,13 @@ fn transported_locations_with_scratch(
             LocSet::Small(bits)
         } else {
             transport_authority_mask(
+                index,
+                pos_idx as usize,
                 before,
                 &mut scratch.locs,
                 &mut scratch.loc_root_bits,
                 &mut scratch.loc_ids,
                 &mut scratch.candidates,
-                &step.definitions,
-                &step.authority_derivations,
                 masks.definitions,
                 masks.authority_derivations,
                 invalidate_containers,
@@ -780,23 +952,19 @@ fn transported_locations_with_scratch(
             }
         }
     }
+    (desc_id, birth_idx, needs_must_pass, overflow)
+}
 
-    // Start with every name this borrow can reach, then remove names missing
-    // on any arrival. When no reached node has multiple predecessors or
-    // multi-source derivations, `must` is identical to `may`.
-    if !needs_must_pass {
-        let authorized =
-            materialize_loc_sets(index, scratch, &overflow, steps, pad_empty_positions);
-        if let Some(surviving) = surviving {
-            *surviving = authorized.clone();
-        }
-        return authorized;
-    }
-
-    if let Some(surviving) = surviving {
-        *surviving = materialize_loc_sets(index, scratch, &overflow, steps, pad_empty_positions);
-    }
-
+#[allow(clippy::too_many_arguments)]
+fn run_must_refinement_pass(
+    scratch: &mut TransportScratch,
+    index: &FlowPredecessors<'_>,
+    cutoff: Option<&DeadTailCutoff>,
+    desc_id: u32,
+    birth_idx: Option<u32>,
+    start: DescriptorStart,
+    invalidate_containers: bool,
+) {
     for i in 0..scratch.must_seeds.len() {
         let pos_idx = scratch.must_seeds[i];
         if Some(pos_idx) != birth_idx
@@ -826,7 +994,6 @@ fn transported_locations_with_scratch(
             let mut current: Option<LocSet> = None;
             for &(pred_idx, edge) in preds {
                 let pred_pos = index.positions[pred_idx as usize];
-                let step = index.steps[pred_idx as usize];
                 let before = if scratch.established_stamp[pred_idx as usize] == scratch.stamp {
                     &scratch.established[pred_idx as usize]
                 } else {
@@ -846,13 +1013,13 @@ fn transported_locations_with_scratch(
                     LocSet::Small(bits)
                 } else {
                     transport_authority_mask(
+                        index,
+                        pred_idx as usize,
                         before,
                         &mut scratch.locs,
                         &mut scratch.loc_root_bits,
                         &mut scratch.loc_ids,
                         &mut scratch.candidates,
-                        &step.definitions,
-                        &step.authority_derivations,
                         masks.definitions,
                         masks.authority_derivations,
                         invalidate_containers,
@@ -924,7 +1091,90 @@ fn transported_locations_with_scratch(
             }
         }
     }
+}
 
+#[allow(clippy::too_many_arguments)]
+fn transported_locations_compact_with_scratch(
+    scratch: &mut TransportScratch,
+    index: &FlowPredecessors<'_>,
+    cutoff: Option<&DeadTailCutoff>,
+    same_block_max: Option<DescriptorPosition>,
+    birth: DescriptorPosition,
+    descriptor: &DescriptorLocation,
+    start: DescriptorStart,
+    invalidate_containers: bool,
+    include_surviving: bool,
+) -> (CompactLocations, Option<CompactLocations>) {
+    let (desc_id, birth_idx, needs_must_pass, overflow) = run_forward_may_pass(
+        scratch,
+        index,
+        cutoff,
+        same_block_max,
+        birth,
+        descriptor,
+        start,
+        invalidate_containers,
+    );
+    if !needs_must_pass {
+        return (take_compact_loc_sets(scratch, overflow), None);
+    }
+    let surviving = include_surviving.then(|| snapshot_compact_loc_sets(scratch, &overflow));
+    run_must_refinement_pass(
+        scratch,
+        index,
+        cutoff,
+        desc_id,
+        birth_idx,
+        start,
+        invalidate_containers,
+    );
+    (take_compact_loc_sets(scratch, overflow), surviving)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transported_locations_with_scratch(
+    scratch: &mut TransportScratch,
+    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    index: &FlowPredecessors<'_>,
+    cutoff: Option<&DeadTailCutoff>,
+    same_block_max: Option<DescriptorPosition>,
+    birth: DescriptorPosition,
+    descriptor: &DescriptorLocation,
+    start: DescriptorStart,
+    invalidate_containers: bool,
+    pad_empty_positions: bool,
+    surviving: Option<&mut LocationsByPosition>,
+) -> LocationsByPosition {
+    let (desc_id, birth_idx, needs_must_pass, overflow) = run_forward_may_pass(
+        scratch,
+        index,
+        cutoff,
+        same_block_max,
+        birth,
+        descriptor,
+        start,
+        invalidate_containers,
+    );
+    if !needs_must_pass {
+        let authorized =
+            materialize_loc_sets(index, scratch, &overflow, steps, pad_empty_positions);
+        if let Some(surviving) = surviving {
+            *surviving = authorized.clone();
+        }
+        return authorized;
+    }
+    if let Some(surviving) = surviving {
+        *surviving = materialize_loc_sets(index, scratch, &overflow, steps, pad_empty_positions);
+    }
+    run_must_refinement_pass(
+        scratch,
+        index,
+        cutoff,
+        desc_id,
+        birth_idx,
+        start,
+        invalidate_containers,
+    );
     materialize_loc_sets(index, scratch, &overflow, steps, pad_empty_positions)
 }
 

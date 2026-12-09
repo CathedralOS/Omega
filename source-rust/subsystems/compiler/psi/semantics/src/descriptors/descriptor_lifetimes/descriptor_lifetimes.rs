@@ -20,14 +20,15 @@ mod transport;
 
 #[cfg(test)]
 pub(crate) use lifetimes::descriptor_successor_lifetime;
+pub(crate) use lifetimes::{
+    CompactLifetime, ReturnedLoanOrigin, descriptor_continuation_locations_indexed,
+    descriptor_entry_lifetime, descriptor_entry_lifetime_compact_indexed,
+    descriptor_entry_lifetime_indexed, descriptor_location_lifetime_compact_indexed,
+    descriptor_location_lifetime_with_contents_indexed, value_locations,
+};
 pub use lifetimes::{
     DescriptorLifetime, FlowPredecessors, descriptor_location_lifetime,
     descriptor_location_lifetime_indexed, descriptor_successor_lifetime_indexed,
-};
-pub(crate) use lifetimes::{
-    ReturnedLoanOrigin, descriptor_continuation_locations_indexed, descriptor_entry_lifetime,
-    descriptor_entry_lifetime_indexed, descriptor_entry_lifetime_with_contents_indexed,
-    descriptor_location_lifetime_with_contents_indexed, value_locations,
 };
 pub use live_positions::DeadTailCutoff;
 #[cfg(test)]

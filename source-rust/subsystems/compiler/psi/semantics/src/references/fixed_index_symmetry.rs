@@ -459,32 +459,50 @@ impl<'t> SlotSymmetryExpansion<'t> {
         }
     }
 
-    pub(crate) fn insert_expanded_into(
+    pub(crate) fn for_each_expanded(
         &self,
-        locations: &BTreeSet<DescriptorLocation>,
-        target: &mut BTreeSet<DescriptorLocation>,
+        loc: &DescriptorLocation,
+        mut emit: impl FnMut(DescriptorLocation),
     ) {
         match self {
             Self::UnusedTail {
                 rep_tail,
                 extra_tails,
             } => {
-                for loc in locations {
-                    for &extra_tail in extra_tails {
-                        target.insert(substitute_tail(loc, rep_tail, extra_tail));
-                    }
+                for &extra_tail in extra_tails {
+                    emit(substitute_tail(loc, rep_tail, extra_tail));
                 }
             }
             Self::IndexSwap {
                 rep_index,
                 extra_indices,
             } => {
-                for loc in locations {
-                    for &extra_index in extra_indices {
-                        target.insert(swap_fixed_index(loc, *rep_index, extra_index));
-                    }
+                for &extra_index in extra_indices {
+                    emit(swap_fixed_index(loc, *rep_index, extra_index));
                 }
             }
+        }
+    }
+
+    pub(crate) fn matches_input(
+        &self,
+        input: &DescriptorLocation,
+        authorities: &BTreeSet<DescriptorLocation>,
+    ) -> bool {
+        match self {
+            Self::UnusedTail {
+                rep_tail,
+                extra_tails,
+            } => extra_tails.iter().any(|&extra_tail| {
+                input.path.ends_with(extra_tail)
+                    && authorities.contains(&substitute_tail(input, extra_tail, rep_tail))
+            }),
+            Self::IndexSwap {
+                rep_index,
+                extra_indices,
+            } => extra_indices.iter().any(|&extra_index| {
+                authorities.contains(&swap_fixed_index(input, extra_index, *rep_index))
+            }),
         }
     }
 

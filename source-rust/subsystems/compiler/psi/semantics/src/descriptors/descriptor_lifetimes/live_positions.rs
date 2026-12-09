@@ -3,8 +3,9 @@
 
 use super::lifetimes::root_bit;
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition, FlowPredecessors};
+use arena::BuildIndexHasher;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const SMALL_LOC_LINEAR_LIMIT: usize = 8;
 
@@ -34,7 +35,8 @@ struct LivePositionsScratch {
     occ_count: usize,
     locs: Vec<DescriptorLocation>,
     loc_root_bits: Vec<u64>,
-    loc_ids: BTreeMap<DescriptorLocation, u32>,
+    loc_ids: HashMap<DescriptorLocation, u32, BuildIndexHasher>,
+    derived: Vec<DescriptorLocation>,
     occ_pos: Vec<u32>,
     occ_loc: Vec<u32>,
     pred_head: Vec<u32>,
@@ -51,7 +53,7 @@ struct LivePositionsScratch {
 }
 
 impl LivePositionsScratch {
-    const fn new() -> Self {
+    fn new() -> Self {
         Self {
             pos_count: 0,
             stamp: 0,
@@ -60,7 +62,8 @@ impl LivePositionsScratch {
             occ_count: 0,
             locs: Vec::new(),
             loc_root_bits: Vec::new(),
-            loc_ids: BTreeMap::new(),
+            loc_ids: HashMap::with_hasher(BuildIndexHasher),
+            derived: Vec::new(),
             occ_pos: Vec::new(),
             occ_loc: Vec::new(),
             pred_head: Vec::new(),
@@ -81,6 +84,7 @@ impl LivePositionsScratch {
         self.locs.clear();
         self.loc_root_bits.clear();
         self.loc_ids.clear();
+        self.derived.clear();
         self.occ_pos.clear();
         self.occ_loc.clear();
         self.pred_head.clear();
@@ -114,9 +118,14 @@ impl LivePositionsScratch {
         self.locs.clear();
         self.loc_root_bits.clear();
         self.loc_ids.clear();
+        self.derived.clear();
         if self.locs.capacity() > SCRATCH_RETENTION_LIMIT {
             self.locs = Vec::new();
             self.loc_root_bits = Vec::new();
+            self.loc_ids = HashMap::with_hasher(BuildIndexHasher);
+        }
+        if self.derived.capacity() > SCRATCH_RETENTION_LIMIT {
+            self.derived = Vec::new();
         }
         if self.occ_keys.capacity() > SCRATCH_RETENTION_LIMIT {
             self.occ_keys = Vec::new();
@@ -230,9 +239,9 @@ impl LivePositionsScratch {
 }
 
 thread_local! {
-    static LIVE_POSITIONS_SCRATCH: RefCell<LivePositionsScratch> = const {
-        RefCell::new(LivePositionsScratch::new())
-    };
+    static LIVE_POSITIONS_SCRATCH: RefCell<LivePositionsScratch> = RefCell::new(
+        LivePositionsScratch::new()
+    );
 }
 
 pub(crate) fn descriptor_location_live_positions(
@@ -355,6 +364,70 @@ pub(super) fn location_live_positions(
         })
 }
 
+/// Compact version of `location_live_positions` returning sorted dense
+/// `pos_idx` values in `index.positions` instead of a `BTreeSet<DescriptorPosition>`.
+/// When `birth` is live without escape and `steps[birth].view_reborrow.is_some()`,
+/// returns the observed locations at `birth` for `final_view_reborrow`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn location_live_positions_compact_indexed(
+    index: &FlowPredecessors<'_>,
+    birth: DescriptorPosition,
+    descriptor: &DescriptorLocation,
+    start: DescriptorStart,
+    borrowed_authority: bool,
+    cutoff: Option<&DeadTailCutoff>,
+    needs_contents: &impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
+) -> (Vec<u32>, bool, Option<BTreeSet<DescriptorLocation>>) {
+    let run = |scratch: &mut LivePositionsScratch| {
+        let has_escape = run_live_positions_with_scratch(
+            scratch,
+            index,
+            birth,
+            descriptor,
+            start,
+            borrowed_authority,
+            cutoff,
+            needs_contents,
+        );
+        let stamp = scratch.stamp;
+        let mut live_pos = scratch.touched_live_pos.clone();
+        live_pos.sort_unstable();
+        let birth_names = if !has_escape
+            && let Some(birth_idx) = index.position_index(birth)
+            && scratch.live_pos_stamp[birth_idx as usize] == stamp
+            && index.steps[birth_idx as usize].view_reborrow.is_some()
+        {
+            let mut set = BTreeSet::new();
+            for (occ_id, (&pos_idx, &loc_idx)) in
+                scratch.occ_pos.iter().zip(&scratch.occ_loc).enumerate()
+            {
+                if pos_idx == birth_idx && scratch.observed[occ_id] {
+                    set.insert(scratch.locs[loc_idx as usize].clone());
+                }
+            }
+            (!set.is_empty()).then_some(set)
+        } else {
+            None
+        };
+        (live_pos, has_escape, birth_names)
+    };
+    LIVE_POSITIONS_SCRATCH
+        .try_with(|cell| match cell.try_borrow_mut() {
+            Ok(mut scratch) => {
+                let res = run(&mut scratch);
+                scratch.release_oversized();
+                Some(res)
+            }
+            Err(_) => None,
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| {
+            let mut scratch = LivePositionsScratch::new();
+            run(&mut scratch)
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn location_live_positions_with_scratch(
     scratch: &mut LivePositionsScratch,
@@ -367,6 +440,66 @@ fn location_live_positions_with_scratch(
     include_demanded: bool,
     needs_contents: &impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
 ) -> DescriptorDemand {
+    let has_escape = run_live_positions_with_scratch(
+        scratch,
+        index,
+        birth,
+        descriptor,
+        start,
+        borrowed_authority,
+        cutoff,
+        needs_contents,
+    );
+    let stamp = scratch.stamp;
+    let mut live = BTreeSet::new();
+    for &pos_idx in &scratch.touched_live_pos {
+        live.insert(index.positions[pos_idx as usize]);
+    }
+    let mut names = BTreeMap::<DescriptorPosition, BTreeSet<DescriptorLocation>>::new();
+    if include_demanded {
+        for (occ_id, (&pos_idx, &loc_idx)) in
+            scratch.occ_pos.iter().zip(&scratch.occ_loc).enumerate()
+        {
+            if scratch.observed[occ_id] || scratch.escaped_pos_stamp[pos_idx as usize] == stamp {
+                names
+                    .entry(index.positions[pos_idx as usize])
+                    .or_default()
+                    .insert(scratch.locs[loc_idx as usize].clone());
+            }
+        }
+    } else if !has_escape
+        && let Some(birth_idx) = index.position_index(birth)
+        && scratch.live_pos_stamp[birth_idx as usize] == stamp
+    {
+        for (occ_id, (&pos_idx, &loc_idx)) in
+            scratch.occ_pos.iter().zip(&scratch.occ_loc).enumerate()
+        {
+            if pos_idx == birth_idx && scratch.observed[occ_id] {
+                names
+                    .entry(birth)
+                    .or_default()
+                    .insert(scratch.locs[loc_idx as usize].clone());
+            }
+        }
+    }
+    DescriptorDemand {
+        live,
+        names,
+        escaped: has_escape,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_live_positions_with_scratch(
+    scratch: &mut LivePositionsScratch,
+    index: &FlowPredecessors<'_>,
+    birth: DescriptorPosition,
+    descriptor: &DescriptorLocation,
+    start: DescriptorStart,
+    borrowed_authority: bool,
+    cutoff: Option<&DeadTailCutoff>,
+    needs_contents: &impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
+) -> bool {
     let pos_count = index.positions.len();
     scratch.reset(pos_count);
     let stamp = scratch.stamp;
@@ -410,10 +543,7 @@ fn location_live_positions_with_scratch(
         let rbit = scratch.loc_root_bits[loc_idx as usize];
         {
             let name = &scratch.locs[loc_idx as usize];
-            if (masks.observed & rbit) != 0
-                && step
-                    .observed_inputs()
-                    .any(|input| input.contains(name) || name.contains(input))
+            if (masks.observed & rbit) != 0 && index.step_observes_location(pos_idx as usize, name)
             {
                 scratch.observations.push(occ_id);
                 if step.may_escape
@@ -426,26 +556,31 @@ fn location_live_positions_with_scratch(
             }
             scratch.outputs.clear();
             if (masks.definitions & rbit) == 0
-                || !step
-                    .definitions
-                    .iter()
-                    .any(|definition| definition.contains(name))
+                || !index.step_any_def_contains(pos_idx as usize, name)
             {
                 scratch.outputs.push(loc_idx);
             }
         }
         if (masks.derivations & rbit) != 0 {
-            let derived: Vec<DescriptorLocation> = {
+            scratch.derived.clear();
+            {
                 let name = &scratch.locs[loc_idx as usize];
-                step.derivations
-                    .iter()
-                    .filter_map(|(source, result)| name.transported(source, result))
-                    .collect()
-            };
-            for derived_loc in derived {
+                let derived = &mut scratch.derived;
+                index.step_for_each_deriv_from(pos_idx as usize, name, |source, result| {
+                    if let Some(loc) = name.transported(source, result) {
+                        derived.push(loc);
+                    }
+                });
+            }
+            for derived_idx in 0..scratch.derived.len() {
+                let derived_loc = std::mem::replace(
+                    &mut scratch.derived[derived_idx],
+                    DescriptorLocation::whole(semantic_vocabulary::PlaceId::new(1).expect("1")),
+                );
                 let derived_id = scratch.intern_loc(derived_loc);
                 scratch.outputs.push(derived_id);
             }
+            scratch.derived.clear();
         }
         let targets = &index.edge_targets[pos_idx as usize];
         let out_count = scratch.outputs.len();
@@ -531,40 +666,5 @@ fn location_live_positions_with_scratch(
             }
         }
     }
-    let mut live = BTreeSet::new();
-    for &pos_idx in &scratch.touched_live_pos {
-        live.insert(index.positions[pos_idx as usize]);
-    }
-    let mut names = BTreeMap::<DescriptorPosition, BTreeSet<DescriptorLocation>>::new();
-    if include_demanded {
-        for (occ_id, (&pos_idx, &loc_idx)) in
-            scratch.occ_pos.iter().zip(&scratch.occ_loc).enumerate()
-        {
-            if scratch.observed[occ_id] || scratch.escaped_pos_stamp[pos_idx as usize] == stamp {
-                names
-                    .entry(index.positions[pos_idx as usize])
-                    .or_default()
-                    .insert(scratch.locs[loc_idx as usize].clone());
-            }
-        }
-    } else if !has_escape
-        && let Some(birth_idx) = index.position_index(birth)
-        && scratch.live_pos_stamp[birth_idx as usize] == stamp
-    {
-        for (occ_id, (&pos_idx, &loc_idx)) in
-            scratch.occ_pos.iter().zip(&scratch.occ_loc).enumerate()
-        {
-            if pos_idx == birth_idx && scratch.observed[occ_id] {
-                names
-                    .entry(birth)
-                    .or_default()
-                    .insert(scratch.locs[loc_idx as usize].clone());
-            }
-        }
-    }
-    DescriptorDemand {
-        live,
-        names,
-        escaped: has_escape,
-    }
+    has_escape
 }

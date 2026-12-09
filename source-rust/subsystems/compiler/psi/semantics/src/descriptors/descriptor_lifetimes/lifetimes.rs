@@ -4,9 +4,13 @@
 use super::live_positions::{
     DeadTailCutoff, DescriptorDemand, DescriptorStart, LocationsByPosition,
     descriptor_location_live_positions, location_live_positions,
+    location_live_positions_compact_indexed,
 };
 use super::loan_choices::LoanChoiceLocation;
-use super::transport::{transported_locations, transported_locations_with_predecessors};
+use super::transport::{
+    CompactLocations, transported_locations, transported_locations_compact_with_predecessors,
+    transported_locations_with_predecessors,
+};
 use super::{DescriptorFlowEdge, DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -191,10 +195,128 @@ impl StepRootMasks {
     }
 }
 
+const STEP_INDEX_THRESHOLD: usize = 8;
+
+/// Sorted prefix/target indices for large flow steps (`>= 8` rows), avoiding
+/// O(N) scans over every field/array slot of large aggregates like `AccessPlan`.
+pub(super) struct StepIndex<'a> {
+    observed: Option<Box<[&'a DescriptorLocation]>>,
+    definitions: Option<Box<[&'a DescriptorLocation]>>,
+    derivations_by_src: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>,
+    auth_by_src: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>,
+    auth_by_dst: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>,
+}
+
+#[inline]
+fn loc_key(
+    loc: &DescriptorLocation,
+) -> (
+    semantic_vocabulary::PlaceId,
+    &[super::DescriptorPathSegment],
+) {
+    (loc.root, loc.path.as_slice())
+}
+
+fn sorted_locs<'a>(
+    locs: impl Iterator<Item = &'a DescriptorLocation>,
+) -> Box<[&'a DescriptorLocation]> {
+    let mut rows: Vec<&'a DescriptorLocation> = locs.collect();
+    rows.sort_unstable_by(|a, b| loc_key(a).cmp(&loc_key(b)));
+    rows.dedup();
+    rows.into_boxed_slice()
+}
+
+fn sorted_pairs_by_src<'a>(
+    pairs: &'a [(DescriptorLocation, DescriptorLocation)],
+) -> Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]> {
+    let mut rows: Vec<(&'a DescriptorLocation, &'a DescriptorLocation)> =
+        pairs.iter().map(|(s, d)| (s, d)).collect();
+    rows.sort_unstable_by(|(a, _), (b, _)| loc_key(a).cmp(&loc_key(b)));
+    rows.into_boxed_slice()
+}
+
+fn sorted_pairs_by_dst<'a>(
+    pairs: &'a [(DescriptorLocation, DescriptorLocation)],
+) -> Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]> {
+    let mut rows: Vec<(&'a DescriptorLocation, &'a DescriptorLocation)> =
+        pairs.iter().map(|(s, d)| (s, d)).collect();
+    rows.sort_unstable_by(|(_, a), (_, b)| loc_key(a).cmp(&loc_key(b)));
+    rows.into_boxed_slice()
+}
+
+#[inline]
+fn any_sorted_contains(sorted: &[&DescriptorLocation], loc: &DescriptorLocation) -> bool {
+    let root = loc.root;
+    let path = loc.path.as_slice();
+    for prefix_len in 0..=path.len() {
+        let key = (root, &path[..prefix_len]);
+        if sorted.binary_search_by(|d| loc_key(d).cmp(&key)).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+#[inline]
+fn any_sorted_contained_by(sorted: &[&DescriptorLocation], loc: &DescriptorLocation) -> bool {
+    let key = loc_key(loc);
+    let pos = sorted.partition_point(|d| loc_key(d) < key);
+    sorted.get(pos).is_some_and(|d| loc.contains(d))
+}
+
+#[inline]
+fn for_each_sorted_pair_containing<'a>(
+    sorted: &[(&'a DescriptorLocation, &'a DescriptorLocation)],
+    loc: &DescriptorLocation,
+    key_of: impl Fn(&(&'a DescriptorLocation, &'a DescriptorLocation)) -> &'a DescriptorLocation,
+    mut f: impl FnMut(&'a DescriptorLocation, &'a DescriptorLocation),
+) {
+    let root = loc.root;
+    let path = loc.path.as_slice();
+    for prefix_len in 0..=path.len() {
+        let prefix = &path[..prefix_len];
+        let key = (root, prefix);
+        let start = sorted.partition_point(|pair| loc_key(key_of(pair)) < key);
+        for pair in &sorted[start..] {
+            let k = key_of(pair);
+            if k.root != root || k.path.as_slice() != prefix {
+                break;
+            }
+            f(pair.0, pair.1);
+        }
+    }
+}
+
+impl<'a> StepIndex<'a> {
+    fn build(step: &'a DescriptorFlowStep) -> Option<Box<Self>> {
+        let obs_count = step.inputs.len();
+        let need_obs = obs_count >= STEP_INDEX_THRESHOLD;
+        let need_defs = step.definitions.len() >= STEP_INDEX_THRESHOLD;
+        let need_derivs = step.derivations.len() >= STEP_INDEX_THRESHOLD;
+        let need_auth = step.authority_derivations.len() >= STEP_INDEX_THRESHOLD;
+        if !need_obs && !need_defs && !need_derivs && !need_auth {
+            return None;
+        }
+        let observed = need_obs.then(|| sorted_locs(step.observed_inputs()));
+        let definitions = need_defs.then(|| sorted_locs(step.definitions.iter()));
+        let derivations_by_src = need_derivs.then(|| sorted_pairs_by_src(&step.derivations));
+        let auth_by_src = need_auth.then(|| sorted_pairs_by_src(&step.authority_derivations));
+        let auth_by_dst = need_auth.then(|| sorted_pairs_by_dst(&step.authority_derivations));
+        Some(Box::new(Self {
+            observed,
+            definitions,
+            derivations_by_src,
+            auth_by_src,
+            auth_by_dst,
+        }))
+    }
+}
+
 pub struct FlowPredecessors<'a> {
     pub(super) positions: Vec<DescriptorPosition>,
     pub(super) steps: Vec<&'a DescriptorFlowStep>,
     pub(super) root_masks: Vec<StepRootMasks>,
+    pub(super) step_indices: Vec<Option<Box<StepIndex<'a>>>>,
     pub(super) edge_targets: Vec<Vec<u32>>,
     pub(super) pred_edges: Vec<Vec<(u32, &'a DescriptorFlowEdge)>>,
 }
@@ -205,10 +327,12 @@ impl<'a> FlowPredecessors<'a> {
         let mut positions = Vec::with_capacity(count);
         let mut steps = Vec::with_capacity(count);
         let mut root_masks = Vec::with_capacity(count);
+        let mut step_indices = Vec::with_capacity(count);
         for (&position, step) in steps_map {
             positions.push(position);
             steps.push(step);
             root_masks.push(StepRootMasks::for_step(step));
+            step_indices.push(StepIndex::build(step));
         }
         let mut pred_edges: Vec<Vec<(u32, &'a DescriptorFlowEdge)>> = vec![Vec::new(); count];
         let mut edge_targets = Vec::with_capacity(count);
@@ -229,17 +353,140 @@ impl<'a> FlowPredecessors<'a> {
             positions,
             steps,
             root_masks,
+            step_indices,
             edge_targets,
             pred_edges,
         }
     }
 
     #[inline]
-    pub(super) fn position_index(&self, position: DescriptorPosition) -> Option<u32> {
+    pub(crate) fn positions(&self) -> &[DescriptorPosition] {
+        &self.positions
+    }
+
+    #[inline]
+    pub(crate) fn position_index(&self, position: DescriptorPosition) -> Option<u32> {
         self.positions
             .binary_search(&position)
             .ok()
             .map(|idx| idx as u32)
+    }
+
+    #[inline]
+    pub(super) fn step_observes_location(&self, pos_idx: usize, loc: &DescriptorLocation) -> bool {
+        if let Some(index) = self.step_indices[pos_idx].as_deref()
+            && let Some(obs) = index.observed.as_deref()
+        {
+            return any_sorted_contains(obs, loc) || any_sorted_contained_by(obs, loc);
+        }
+        self.steps[pos_idx]
+            .observed_inputs()
+            .any(|input| input.contains(loc) || loc.contains(input))
+    }
+
+    #[inline]
+    pub(super) fn step_any_def_contains(&self, pos_idx: usize, loc: &DescriptorLocation) -> bool {
+        if let Some(index) = self.step_indices[pos_idx].as_deref()
+            && let Some(defs) = index.definitions.as_deref()
+        {
+            return any_sorted_contains(defs, loc);
+        }
+        self.steps[pos_idx]
+            .definitions
+            .iter()
+            .any(|definition| definition.contains(loc))
+    }
+
+    #[inline]
+    pub(super) fn step_any_def_conflicts(
+        &self,
+        pos_idx: usize,
+        loc: &DescriptorLocation,
+        invalidate_containers: bool,
+    ) -> bool {
+        if let Some(index) = self.step_indices[pos_idx].as_deref()
+            && let Some(defs) = index.definitions.as_deref()
+        {
+            return any_sorted_contains(defs, loc)
+                || (invalidate_containers && any_sorted_contained_by(defs, loc));
+        }
+        self.steps[pos_idx].definitions.iter().any(|definition| {
+            definition.contains(loc) || (invalidate_containers && loc.contains(definition))
+        })
+    }
+
+    #[inline]
+    pub(super) fn step_for_each_deriv_from(
+        &self,
+        pos_idx: usize,
+        loc: &DescriptorLocation,
+        mut f: impl FnMut(&'a DescriptorLocation, &'a DescriptorLocation),
+    ) {
+        if let Some(index) = self.step_indices[pos_idx].as_deref()
+            && let Some(sorted) = index.derivations_by_src.as_deref()
+        {
+            for_each_sorted_pair_containing(sorted, loc, |pair| pair.0, f);
+            return;
+        }
+        for (src, dst) in &self.steps[pos_idx].derivations {
+            if src.contains(loc) {
+                f(src, dst);
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn step_for_each_auth_from(
+        &self,
+        pos_idx: usize,
+        loc: &DescriptorLocation,
+        mut f: impl FnMut(&'a DescriptorLocation, &'a DescriptorLocation),
+    ) {
+        if let Some(index) = self.step_indices[pos_idx].as_deref()
+            && let Some(sorted) = index.auth_by_src.as_deref()
+        {
+            for_each_sorted_pair_containing(sorted, loc, |pair| pair.0, f);
+            return;
+        }
+        for (src, dst) in &self.steps[pos_idx].authority_derivations {
+            if src.contains(loc) {
+                f(src, dst);
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn step_for_each_auth_to(
+        &self,
+        pos_idx: usize,
+        loc: &DescriptorLocation,
+        mut f: impl FnMut(&'a DescriptorLocation, &'a DescriptorLocation) -> bool,
+    ) {
+        if let Some(index) = self.step_indices[pos_idx].as_deref()
+            && let Some(sorted) = index.auth_by_dst.as_deref()
+        {
+            let root = loc.root;
+            let path = loc.path.as_slice();
+            for prefix_len in 0..=path.len() {
+                let prefix = &path[..prefix_len];
+                let key = (root, prefix);
+                let start = sorted.partition_point(|(_, dst)| loc_key(dst) < key);
+                for &(src, dst) in &sorted[start..] {
+                    if dst.root != root || dst.path.as_slice() != prefix {
+                        break;
+                    }
+                    if !f(src, dst) {
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+        for (src, dst) in &self.steps[pos_idx].authority_derivations {
+            if dst.contains(loc) && !f(src, dst) {
+                return;
+            }
+        }
     }
 
     pub(crate) fn count(&self, position: DescriptorPosition) -> usize {
@@ -321,27 +568,131 @@ pub(crate) fn descriptor_entry_lifetime_indexed(
     )
 }
 
-pub(crate) fn descriptor_entry_lifetime_with_contents_indexed(
+/// Compact per-position lifetime representation avoiding per-position `BTreeSet`
+/// allocations for high-cardinality slot queries (such as `reference_ends`).
+pub(crate) struct CompactLifetime {
+    /// Sorted dense `pos_idx` values in `FlowPredecessors::positions` where live.
+    pub(crate) live_pos: Vec<u32>,
+    /// Authorized locations per position.
+    pub(crate) authorized: CompactLocations,
+    /// Surviving locations when distinct from `authorized` (and requested).
+    /// When `None`, surviving equals `authorized` whenever surviving was requested.
+    pub(crate) surviving: Option<CompactLocations>,
+}
+
+pub(crate) fn descriptor_entry_lifetime_compact_indexed(
     steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     predecessors: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
     entry: DescriptorPosition,
     descriptor: &DescriptorLocation,
-    include_demanded: bool,
+    include_surviving: bool,
     needs_contents: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
-) -> DescriptorLifetime {
-    descriptor_lifetime_with_predecessors(
+) -> CompactLifetime {
+    descriptor_lifetime_compact_with_predecessors(
         steps,
-        Some(predecessors),
+        predecessors,
         cutoff,
         entry,
         descriptor,
         DescriptorStart::AtEntry,
-        true,
-        false,
-        include_demanded,
+        include_surviving,
         needs_contents,
     )
+}
+
+pub(crate) fn descriptor_location_lifetime_compact_indexed(
+    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    predecessors: &FlowPredecessors<'_>,
+    cutoff: Option<&DeadTailCutoff>,
+    birth: DescriptorPosition,
+    descriptor: &DescriptorLocation,
+    include_surviving: bool,
+    needs_contents: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
+) -> CompactLifetime {
+    descriptor_lifetime_compact_with_predecessors(
+        steps,
+        predecessors,
+        cutoff,
+        birth,
+        descriptor,
+        DescriptorStart::AfterDefinition,
+        include_surviving,
+        needs_contents,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn descriptor_lifetime_compact_with_predecessors(
+    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    predecessors: &FlowPredecessors<'_>,
+    cutoff: Option<&DeadTailCutoff>,
+    birth: DescriptorPosition,
+    descriptor: &DescriptorLocation,
+    start: DescriptorStart,
+    include_surviving: bool,
+    needs_contents: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
+) -> CompactLifetime {
+    let (live_pos, escaped, birth_names) = location_live_positions_compact_indexed(
+        predecessors,
+        birth,
+        descriptor,
+        start,
+        true,
+        cutoff,
+        &needs_contents,
+    );
+    let birth_idx = predecessors.position_index(birth);
+    let birth_is_live = birth_idx.is_some_and(|idx| live_pos.binary_search(&idx).is_ok());
+    let has_recurring = start == DescriptorStart::AfterDefinition
+        && birth_is_live
+        && !escaped
+        && birth_idx.is_some_and(|idx| predecessors.steps[idx as usize].view_reborrow.is_some())
+        && {
+            let demand = DescriptorDemand {
+                escaped,
+                live: live_pos
+                    .iter()
+                    .map(|&idx| predecessors.positions[idx as usize])
+                    .collect(),
+                names: birth_names
+                    .map(|names| BTreeMap::from([(birth, names)]))
+                    .unwrap_or_default(),
+            };
+            final_view_reborrow(
+                steps,
+                Some(predecessors),
+                birth,
+                descriptor,
+                &demand,
+                cutoff,
+                &needs_contents,
+            )
+            .is_some()
+        };
+    let fresh = !birth_is_live
+        && birth_idx
+            .is_some_and(|idx| predecessors.step_any_def_contains(idx as usize, descriptor));
+    let (authorized, surviving) =
+        if start == DescriptorStart::AfterDefinition && !has_recurring && !fresh {
+            (CompactLocations::empty(), None)
+        } else {
+            transported_locations_compact_with_predecessors(
+                predecessors,
+                cutoff,
+                None,
+                birth,
+                descriptor,
+                start,
+                false,
+                include_surviving,
+            )
+        };
+    CompactLifetime {
+        live_pos,
+        authorized,
+        surviving,
+    }
 }
 
 pub(crate) fn descriptor_location_lifetime_with_contents_indexed(
@@ -453,7 +804,7 @@ fn descriptor_lifetime_with_predecessors(
     let mut surviving = BTreeMap::new();
     let authorized = if start == DescriptorStart::AfterDefinition
         && recurring_authority.is_none()
-        && !is_fresh_definition(steps, birth, descriptor, &demand.live)
+        && !is_fresh_definition_indexed(steps, predecessors, birth, descriptor, &demand.live)
     {
         BTreeMap::new()
     } else {
@@ -575,13 +926,16 @@ fn returns_with_previous_authority(
         let mut pred_edges: Vec<Vec<(u32, &DescriptorFlowEdge)>> =
             vec![Vec::new(); reachable.len()];
         let mut edge_targets = Vec::with_capacity(reachable.len());
+        let mut step_indices = Vec::with_capacity(reachable.len());
         for (src_local, &global_idx) in reachable.iter().enumerate() {
             positions.push(index.positions[global_idx]);
             let step = index.steps[global_idx];
             step_refs.push(step);
             root_masks.push(index.root_masks[global_idx]);
+            step_indices.push(StepIndex::build(step));
             let mut targets = Vec::with_capacity(step.successors.len());
-            for (edge, &target_global) in step.successors.iter().zip(&index.edge_targets[global_idx])
+            for (edge, &target_global) in
+                step.successors.iter().zip(&index.edge_targets[global_idx])
             {
                 let target_local = remap[target_global as usize];
                 if target_local != u32::MAX {
@@ -595,6 +949,7 @@ fn returns_with_previous_authority(
             positions,
             steps: step_refs,
             root_masks,
+            step_indices,
             edge_targets,
             pred_edges,
         }
@@ -616,7 +971,12 @@ fn returns_with_previous_authority(
             .iter()
             .map(|step| StepRootMasks::for_step(step))
             .collect();
-        let mut pred_edges: Vec<Vec<(u32, &DescriptorFlowEdge)>> = vec![Vec::new(); positions.len()];
+        let step_indices: Vec<Option<Box<StepIndex<'_>>>> = step_refs
+            .iter()
+            .map(|step| StepIndex::build(step))
+            .collect();
+        let mut pred_edges: Vec<Vec<(u32, &DescriptorFlowEdge)>> =
+            vec![Vec::new(); positions.len()];
         let mut edge_targets = Vec::with_capacity(positions.len());
         for (src_idx, step) in step_refs.iter().enumerate() {
             let mut targets = Vec::with_capacity(step.successors.len());
@@ -635,6 +995,7 @@ fn returns_with_previous_authority(
             positions,
             steps: step_refs,
             root_masks,
+            step_indices,
             edge_targets,
             pred_edges,
         }
@@ -672,6 +1033,28 @@ fn returns_with_previous_authority(
     }
     permissions.insert(birth, BTreeSet::from([source.clone()]));
     Some(permissions)
+}
+
+fn is_fresh_definition_indexed(
+    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    predecessors: Option<&FlowPredecessors<'_>>,
+    birth: DescriptorPosition,
+    descriptor: &DescriptorLocation,
+    live: &BTreeSet<DescriptorPosition>,
+) -> bool {
+    if live.contains(&birth) {
+        return false;
+    }
+    if let Some(index) = predecessors {
+        return index
+            .position_index(birth)
+            .is_some_and(|idx| index.step_any_def_contains(idx as usize, descriptor));
+    }
+    steps.get(&birth).is_some_and(|step| {
+        step.definitions
+            .iter()
+            .any(|definition| definition.contains(descriptor))
+    })
 }
 
 pub(super) fn is_fresh_definition(

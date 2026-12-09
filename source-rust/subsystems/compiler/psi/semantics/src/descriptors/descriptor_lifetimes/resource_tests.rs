@@ -818,3 +818,270 @@ fn a_loop_can_hand_its_last_view_to_the_next_reborrow() {
     );
     assert!(!lifetime(&steps).reborrows_previous());
 }
+
+#[test]
+fn indexed_large_step_matches_unindexed_lifetimes_and_compact_representation() {
+    let field = |id: u64| {
+        DescriptorPathSegment::Field(semantic_vocabulary::StructuralFieldId::new(id).unwrap())
+    };
+    let slot = |place: u64, idx: u64| DescriptorLocation {
+        root: semantic_vocabulary::PlaceId::new(place).unwrap(),
+        path: vec![field(1), DescriptorPathSegment::FixedIndex(idx), field(2)],
+    };
+    let elem = |place: u64, idx: u64| DescriptorLocation {
+        root: semantic_vocabulary::PlaceId::new(place).unwrap(),
+        path: vec![field(1), DescriptorPathSegment::FixedIndex(idx)],
+    };
+
+    // Build a diamond CFG where every step has >= 16 entries on the same root
+    // place, exercising `StepIndex` for definitions, derivations,
+    // authority_derivations, and observed_inputs, plus a may-vs-must join.
+    // Step 0 defines `slot(1, i)`. Step 1 derives `slot(1, i) -> slot(2, i)`
+    // and branches to left (2) and right (3), which join at 4.
+    let mut birth_step = DescriptorFlowStep {
+        successors: vec![edge(1)],
+        ..Default::default()
+    };
+    let mut split_step = DescriptorFlowStep {
+        successors: vec![edge(2), edge(3)],
+        ..Default::default()
+    };
+    for i in 0..16u64 {
+        let s = slot(1, i);
+        let d = slot(2, i);
+        birth_step.definitions.push(s.clone());
+        split_step.definitions.push(d.clone());
+        split_step.derivations.push((s.clone(), d.clone()));
+        split_step.authority_derivations.push((s, d));
+    }
+
+    // Left arm keeps all slots in place 2, derives place 2 -> place 4,
+    // and observes a parent container of slot 7 (ancestor overlap) and exact slot 9.
+    let mut left_step = DescriptorFlowStep {
+        successors: vec![edge(4)],
+        ..Default::default()
+    };
+    for i in 0..16u64 {
+        let s = slot(2, i);
+        let d = slot(4, i);
+        left_step.definitions.push(d.clone());
+        left_step.derivations.push((s.clone(), d.clone()));
+        left_step.authority_derivations.push((s, d));
+    }
+    left_step.inputs.push((Some(elem(2, 7)), None));
+    left_step.inputs.push((Some(slot(2, 9)), None));
+    for i in 10..16u64 {
+        left_step.inputs.push((Some(slot(4, i)), None));
+    }
+
+    // Right arm overwrites container `elem(2, 3)` (killing `slot(2, 3)` via prefix
+    // definition) and overwrites exact `slot(2, 5)`, creating a may != must join at 4.
+    let mut right_step = DescriptorFlowStep {
+        successors: vec![edge(4)],
+        ..Default::default()
+    };
+    right_step.definitions.push(elem(2, 3));
+    right_step.definitions.push(slot(2, 5));
+    for i in 0..14u64 {
+        let d = slot(5, i);
+        right_step.definitions.push(d.clone());
+        right_step.derivations.push((slot(2, i), d.clone()));
+        right_step.authority_derivations.push((slot(2, i), d));
+    }
+
+    // Join step observes slot(2, 0..10).
+    let mut join_step = DescriptorFlowStep::default();
+    for i in 0..10u64 {
+        join_step.inputs.push((Some(slot(2, i)), None));
+    }
+
+    let mut steps = BTreeMap::new();
+    steps.insert(position(0), birth_step);
+    steps.insert(position(1), split_step);
+    steps.insert(position(2), left_step);
+    steps.insert(position(3), right_step);
+    steps.insert(position(4), join_step);
+
+    let predecessors = FlowPredecessors::new(&steps);
+    let positions = predecessors.positions();
+
+    for idx in [0u64, 3, 5, 7, 9, 15] {
+        let target = slot(1, idx);
+        let unindexed = descriptor_location_lifetime(&steps, position(0), &target);
+        let indexed =
+            descriptor_location_lifetime_indexed(&steps, &predecessors, None, position(0), &target);
+        let compact = descriptor_location_lifetime_compact_indexed(
+            &steps,
+            &predecessors,
+            None,
+            position(0),
+            &target,
+            true,
+            |_, _| false,
+        );
+
+        let expected_auth: BTreeMap<_, _> = unindexed
+            .authorized
+            .into_iter()
+            .filter(|(_, locs)| !locs.is_empty())
+            .collect();
+        let expected_surv: BTreeMap<_, _> = unindexed
+            .surviving
+            .into_iter()
+            .filter(|(_, locs)| !locs.is_empty())
+            .collect();
+
+        assert_eq!(
+            indexed.live, unindexed.live,
+            "indexed live mismatch for slot {idx}"
+        );
+        assert_eq!(
+            indexed.authorized, expected_auth,
+            "indexed auth mismatch for slot {idx}"
+        );
+        assert_eq!(
+            indexed.surviving, expected_surv,
+            "indexed surv mismatch for slot {idx}"
+        );
+
+        let compact_live: BTreeSet<_> = compact
+            .live_pos
+            .iter()
+            .map(|&p| positions[p as usize])
+            .collect();
+        let compact_auth = compact.authorized.to_btree_map(positions);
+        let compact_surv = compact
+            .surviving
+            .as_ref()
+            .map(|s| s.to_btree_map(positions))
+            .unwrap_or_else(|| compact_auth.clone());
+
+        assert_eq!(
+            compact_live, unindexed.live,
+            "compact live mismatch for slot {idx}"
+        );
+        assert_eq!(
+            compact_auth, expected_auth,
+            "compact auth mismatch for slot {idx}"
+        );
+        assert_eq!(
+            compact_surv, expected_surv,
+            "compact surv mismatch for slot {idx}"
+        );
+
+        // Negative checks on the join position(4):
+        // slot(2, 3) was killed by container prefix `elem(2, 3)` on the right arm,
+        // so at join position(4) it must NOT be must-authorized, while remaining in surviving.
+        if idx == 3 {
+            assert!(!compact_auth[&position(4)].contains(&slot(2, 3)));
+            assert!(compact_surv[&position(4)].contains(&slot(2, 3)));
+        }
+        // slot(2, 5) was killed directly on the right arm: absent from must-authorized at join,
+        // present in surviving.
+        if idx == 5 {
+            assert!(!compact_auth[&position(4)].contains(&slot(2, 5)));
+            assert!(compact_surv[&position(4)].contains(&slot(2, 5)));
+        }
+        // Positive check: slot(2, 0) was NOT killed on either arm, so it stays must-authorized at join.
+        if idx == 0 {
+            assert!(compact_auth[&position(4)].contains(&slot(2, 0)));
+            assert!(compact_surv[&position(4)].contains(&slot(2, 0)));
+        }
+    }
+
+    // Also verify entry lifetimes (AtEntry start) match between unindexed and compact.
+    for idx in [0u64, 3, 5, 7] {
+        let target = slot(2, idx);
+        let unindexed = descriptor_entry_lifetime(&steps, position(2), &target);
+        let compact = descriptor_entry_lifetime_compact_indexed(
+            &steps,
+            &predecessors,
+            None,
+            position(2),
+            &target,
+            true,
+            |_, _| false,
+        );
+        let expected_auth: BTreeMap<_, _> = unindexed
+            .authorized
+            .into_iter()
+            .filter(|(_, locs)| !locs.is_empty())
+            .collect();
+        let compact_live: BTreeSet<_> = compact
+            .live_pos
+            .iter()
+            .map(|&p| positions[p as usize])
+            .collect();
+        assert_eq!(compact_live, unindexed.live);
+        assert_eq!(compact.authorized.to_btree_map(positions), expected_auth);
+    }
+}
+
+#[test]
+fn compact_lifetime_preserves_view_reborrow_authority() {
+    let source = root(1);
+    let result = root(2);
+    let mut back = edge(0);
+    back.parameters.push(source.clone());
+    back.bindings.push(
+        DescriptorFlowBinding::new(
+            result.clone(),
+            source.clone(),
+            terminal_psi::StructuralAccess::MutableBorrow,
+            terminal_psi::StructuralAccess::MutableBorrow,
+        )
+        .unwrap(),
+    );
+    let mut steps = BTreeMap::new();
+    steps.insert(
+        position(0),
+        DescriptorFlowStep {
+            definitions: vec![result.clone()],
+            inputs: vec![(Some(source.clone()), None)],
+            derivations: vec![(source.clone(), result.clone())],
+            view_reborrow: Some(terminal_psi::StructuralAccess::MutableBorrow),
+            successors: vec![edge(1)],
+            ..Default::default()
+        },
+    );
+    steps.insert(
+        position(1),
+        DescriptorFlowStep {
+            successors: vec![back],
+            ..Default::default()
+        },
+    );
+
+    let predecessors = FlowPredecessors::new(&steps);
+    let positions = predecessors.positions();
+    let compact = descriptor_location_lifetime_compact_indexed(
+        &steps,
+        &predecessors,
+        None,
+        position(0),
+        &result,
+        false,
+        |_, _| false,
+    );
+    let compact_auth = compact.authorized.to_btree_map(positions);
+    assert!(compact_auth[&position(1)].contains(&result));
+
+    // Negative twin: observing the predecessor source independently prevents
+    // final view reborrow handoff, so authorized must be empty.
+    steps
+        .get_mut(&position(1))
+        .unwrap()
+        .inputs
+        .push((Some(source), None));
+    let predecessors_neg = FlowPredecessors::new(&steps);
+    let compact_neg = descriptor_location_lifetime_compact_indexed(
+        &steps,
+        &predecessors_neg,
+        None,
+        position(0),
+        &result,
+        false,
+        |_, _| false,
+    );
+    assert!(compact_neg.authorized.is_empty());
+}
