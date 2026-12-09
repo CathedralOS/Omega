@@ -9307,3 +9307,557 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
         assert_eq!(blocked_func.blocks.len(), 4);
     }
 }
+
+#[test]
+fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
+    use optimization_core::AcceptedObligationFactIdentity;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedFunction,
+        SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+        SelectedInstructionKind, SelectedInstructionProvenance, SelectedTerminator,
+        VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, ObligationId,
+        ScalarType, ValueId,
+    };
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let is_x86 = target == NativeTarget::linux_x64();
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+        let copy_row = env.constraint(keys.copy_i64).unwrap();
+        let div_row = env.constraint(keys.divide_u64).unwrap();
+        let rem_row = env.constraint(keys.remainder_u64).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: u64_ty,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: super::make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let build_fn = |is_rem: bool, divisor: u64| -> SelectedFunction {
+            let mut insts = vec![
+                mk_inst(
+                    0,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(u128::from(divisor)),
+                    },
+                    keys.materialize_i64,
+                    mat_row,
+                    &[VirtualRegisterId(1)],
+                ),
+                // Exercise CopyI64 constant propagation (used by x86-64 fixed-reg copies).
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::CopyI64,
+                    keys.copy_i64,
+                    copy_row,
+                    &[VirtualRegisterId(1), VirtualRegisterId(2)],
+                ),
+            ];
+            let mut vregs = vec![
+                mk_vreg(
+                    0,
+                    VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: 0,
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                ),
+                mk_vreg(
+                    1,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(0),
+                        operand: 0,
+                    },
+                ),
+                mk_vreg(
+                    2,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(1),
+                        operand: 1,
+                    },
+                ),
+                mk_vreg(
+                    3,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(3),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                ),
+            ];
+            let obligation = ObligationId::new(1).unwrap();
+            let accepted_fact = AcceptedObligationFactIdentity::from_bytes([7u8; 32]);
+            let (kind, key, row) = if is_rem {
+                (
+                    SelectedInstructionKind::ExactRemainderU64 {
+                        obligation,
+                        accepted_fact,
+                    },
+                    keys.remainder_u64,
+                    rem_row,
+                )
+            } else {
+                (
+                    SelectedInstructionKind::ExactDivideU64 {
+                        obligation,
+                        accepted_fact,
+                    },
+                    keys.divide_u64,
+                    div_row,
+                )
+            };
+            if is_x86 {
+                vregs.push(mk_vreg(
+                    4,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(2),
+                        operand: 0,
+                    },
+                ));
+                if !is_rem {
+                    insts.push(mk_inst(
+                        2,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(0),
+                        },
+                        keys.materialize_i64,
+                        mat_row,
+                        &[VirtualRegisterId(4)],
+                    ));
+                }
+                insts.push(mk_inst(
+                    3,
+                    kind,
+                    key,
+                    row,
+                    &[
+                        VirtualRegisterId(0),
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(3),
+                        VirtualRegisterId(4),
+                    ],
+                ));
+            } else {
+                insts.push(mk_inst(
+                    3,
+                    kind,
+                    key,
+                    row,
+                    &[
+                        VirtualRegisterId(0),
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(3),
+                    ],
+                ));
+            }
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    virtual_registers: vregs,
+                    structural_block_parameters: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: insts,
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            4,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(3)],
+                        ),
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]),
+            }
+        };
+
+        let mut div1024 = build_fn(false, 1024);
+        assert!(
+            super::strength_reduce::strength_reduce_constant_multiplies(
+                &mut div1024,
+                &env,
+                &keys,
+                gpr_class
+            ),
+            "{target:?}: u64 / 1024 must reduce to ShiftRightU64Immediate(10)"
+        );
+        assert_eq!(
+            div1024.blocks[0].instructions.last().unwrap().kind,
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 10 }
+        );
+
+        let mut div1 = build_fn(false, 1);
+        assert!(super::strength_reduce::strength_reduce_constant_multiplies(
+            &mut div1, &env, &keys, gpr_class
+        ));
+        assert_eq!(
+            div1.blocks[0].instructions.last().unwrap().kind,
+            SelectedInstructionKind::CopyI64
+        );
+
+        let mut rem1024 = build_fn(true, 1024);
+        assert!(
+            super::strength_reduce::strength_reduce_constant_multiplies(
+                &mut rem1024,
+                &env,
+                &keys,
+                gpr_class
+            ),
+            "{target:?}: u64 % 1024 must reduce to BitwiseAndI64Mask(10)"
+        );
+        assert_eq!(
+            rem1024.blocks[0].instructions.last().unwrap().kind,
+            SelectedInstructionKind::BitwiseAndI64Mask { width: 10 }
+        );
+
+        let mut rem1 = build_fn(true, 1);
+        assert!(super::strength_reduce::strength_reduce_constant_multiplies(
+            &mut rem1, &env, &keys, gpr_class
+        ));
+        assert_eq!(
+            rem1.blocks[0].instructions.last().unwrap().kind,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(0)
+            }
+        );
+
+        let mut rem2p32 = build_fn(true, 1u64 << 32);
+        assert!(super::strength_reduce::strength_reduce_constant_multiplies(
+            &mut rem2p32,
+            &env,
+            &keys,
+            gpr_class
+        ));
+        assert_eq!(
+            rem2p32.blocks[0].instructions.last().unwrap().kind,
+            if is_x86 {
+                SelectedInstructionKind::ZeroExtendU32
+            } else {
+                SelectedInstructionKind::BitwiseAndI64Mask { width: 32 }
+            }
+        );
+
+        let mut rem2p33 = build_fn(true, 1u64 << 33);
+        let reduced_2p33 = super::strength_reduce::strength_reduce_constant_multiplies(
+            &mut rem2p33,
+            &env,
+            &keys,
+            gpr_class,
+        );
+        assert_eq!(
+            reduced_2p33, !is_x86,
+            "{target:?}: u64 % 2^33 reduces on AArch64 only"
+        );
+
+        let mut div10 = build_fn(false, 10);
+        assert!(
+            !super::strength_reduce::strength_reduce_constant_multiplies(
+                &mut div10, &env, &keys, gpr_class
+            ),
+            "{target:?}: non-power-of-two u64 / 10 must stay untouched"
+        );
+        let mut rem10 = build_fn(true, 10);
+        assert!(
+            !super::strength_reduce::strength_reduce_constant_multiplies(
+                &mut rem10, &env, &keys, gpr_class
+            ),
+            "{target:?}: non-power-of-two u64 % 10 must stay untouched"
+        );
+    }
+}
+
+fn fuse_shifted_alu_and_adds_across_targets() {
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedFunction,
+        SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+        SelectedInstructionKind, SelectedInstructionProvenance, SelectedTerminator, ShiftDirection,
+        ShiftedAluOp, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+    };
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let is_aarch64 = target == NativeTarget::macos_arm64();
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let shift_row = env.constraint(keys.extend_integer_word).unwrap();
+        let gpr_class = shift_row.operands[0].class;
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: u64_ty,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: super::make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let build_pair = |sh_kind: SelectedInstructionKind,
+                          alu_kind: SelectedInstructionKind,
+                          alu_key: register_model::RegisterConstraintKey,
+                          shift_on_lhs: bool,
+                          extra_use: bool|
+         -> SelectedFunction {
+            let alu_row = env.constraint(alu_key).unwrap();
+            let (op0, op1) = if shift_on_lhs {
+                (VirtualRegisterId(2), VirtualRegisterId(1))
+            } else {
+                (VirtualRegisterId(1), VirtualRegisterId(2))
+            };
+            let mut insts = vec![
+                mk_inst(
+                    0,
+                    sh_kind,
+                    keys.extend_integer_word,
+                    shift_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(2)],
+                ),
+                mk_inst(
+                    1,
+                    alu_kind,
+                    alu_key,
+                    alu_row,
+                    &[op0, op1, VirtualRegisterId(3)],
+                ),
+            ];
+            if extra_use {
+                insts.push(mk_inst(
+                    2,
+                    SelectedInstructionKind::WrappingAddI64,
+                    keys.add_i64,
+                    add_row,
+                    &[
+                        VirtualRegisterId(3),
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(3),
+                    ],
+                ));
+            }
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    virtual_registers: vec![
+                        mk_vreg(
+                            0,
+                            VirtualRegisterOrigin::EntryParameter {
+                                parameter_index: 0,
+                                source_value: ValueId::new(1).unwrap(),
+                            },
+                        ),
+                        mk_vreg(
+                            1,
+                            VirtualRegisterOrigin::EntryParameter {
+                                parameter_index: 1,
+                                source_value: ValueId::new(2).unwrap(),
+                            },
+                        ),
+                        mk_vreg(
+                            2,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(0),
+                                operand: 1,
+                            },
+                        ),
+                        mk_vreg(
+                            3,
+                            VirtualRegisterOrigin::InstructionResult {
+                                instruction: SelectedInstructionId(1),
+                                source_value: ValueId::new(3).unwrap(),
+                            },
+                        ),
+                    ],
+                    structural_block_parameters: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: insts,
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            4,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(3)],
+                        ),
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]),
+            }
+        };
+
+        // lsl #3 + add -> AddShiftedLeftI64(3) on both targets.
+        let mut add3 = build_pair(
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: 3 },
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            false,
+            false,
+        );
+        assert!(super::strength_reduce::fuse_shifted_alu_and_adds(
+            &mut add3, &env, &keys, gpr_class
+        ));
+        assert_eq!(add3.blocks[0].instructions.len(), 1);
+        assert_eq!(
+            add3.blocks[0].instructions[0].kind,
+            SelectedInstructionKind::AddShiftedLeftI64 { shift: 3 }
+        );
+
+        // lsl #4 + ExactAddI64 -> AddShiftedLeftI64(4) on AArch64 only (exceeds x86-64 lea scale 8).
+        let mut add4 = build_pair(
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: 4 },
+            SelectedInstructionKind::ExactAddI64 {
+                obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [9u8; 32],
+                ),
+            },
+            keys.add_i64,
+            true,
+            false,
+        );
+        let fused_add4 =
+            super::strength_reduce::fuse_shifted_alu_and_adds(&mut add4, &env, &keys, gpr_class);
+        assert_eq!(fused_add4, is_aarch64);
+        if is_aarch64 {
+            assert_eq!(add4.blocks[0].instructions.len(), 1);
+            assert_eq!(
+                add4.blocks[0].instructions[0].kind,
+                SelectedInstructionKind::AddShiftedLeftI64 { shift: 4 }
+            );
+        }
+
+        // lsl #8 + orr -> ShiftedAluI64(BitwiseOr, Left, 8) on AArch64 only.
+        let mut or8 = build_pair(
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: 8 },
+            SelectedInstructionKind::BitwiseOrI64,
+            keys.add_i64,
+            true,
+            false,
+        );
+        let fused_or8 =
+            super::strength_reduce::fuse_shifted_alu_and_adds(&mut or8, &env, &keys, gpr_class);
+        assert_eq!(fused_or8, is_aarch64);
+        if is_aarch64 {
+            assert_eq!(or8.blocks[0].instructions.len(), 1);
+            assert_eq!(
+                or8.blocks[0].instructions[0].kind,
+                SelectedInstructionKind::ShiftedAluI64 {
+                    op: ShiftedAluOp::BitwiseOr,
+                    shift_kind: ShiftDirection::Left,
+                    shift: 8,
+                }
+            );
+        }
+
+        // Non-commutative subtract: RHS lsr #7 fuses on AArch64, LHS must not fuse.
+        let mut sub_rhs = build_pair(
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 7 },
+            SelectedInstructionKind::WrappingSubtractI64,
+            keys.add_i64,
+            false,
+            false,
+        );
+        assert_eq!(
+            super::strength_reduce::fuse_shifted_alu_and_adds(&mut sub_rhs, &env, &keys, gpr_class),
+            is_aarch64
+        );
+        let mut sub_lhs = build_pair(
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 7 },
+            SelectedInstructionKind::WrappingSubtractI64,
+            keys.add_i64,
+            true,
+            false,
+        );
+        assert!(
+            !super::strength_reduce::fuse_shifted_alu_and_adds(
+                &mut sub_lhs,
+                &env,
+                &keys,
+                gpr_class
+            ),
+            "{target:?}: non-commutative subtract must not fuse LHS shift"
+        );
+
+        // Multi-use shift stays unfused.
+        let mut multi_use = build_pair(
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: 3 },
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            false,
+            true,
+        );
+        assert!(
+            !super::strength_reduce::fuse_shifted_alu_and_adds(
+                &mut multi_use,
+                &env,
+                &keys,
+                gpr_class
+            ),
+            "{target:?}: multi-use shift must not fuse"
+        );
+    }
+}

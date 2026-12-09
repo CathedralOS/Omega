@@ -2415,7 +2415,8 @@ fn promote_function(
             environment,
             keys,
             gpr64_class,
-        ) | strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
+        ) | strength_reduce::fuse_shifted_alu_and_adds(function, environment, keys, gpr64_class)
+            | strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
     let cse_addr = address_cse::cse_same_block_address_offsets_and_immediates(function);
     if folded_addr || folded_mem_alu || strength_reduced || cse_addr {
         let post_fold_multi_def = collect_multi_def_vregs(function);
@@ -2609,6 +2610,11 @@ pub(crate) fn normalize_baseline_addressing(
             }
             let strength_reduced =
                 strength_reduce::strength_reduce_constant_multiplies(
+                    function,
+                    environment,
+                    &keys,
+                    gpr64_class,
+                ) | strength_reduce::fuse_shifted_alu_and_adds(
                     function,
                     environment,
                     &keys,
