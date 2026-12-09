@@ -65,6 +65,14 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-None.
+### 1. Named aliases for `reaches` capability sets
+
+**Context:** Machines that want an explicit `reaches` ceiling over several leaf boundary services (for example, `FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataMutation + FilesystemNamespaceMutation` or `Network + NetworkInitiateContact + NetworkServe + NetworkSend + NetworkReceive`) must repeat the full `+`-separated list on every signature (or omit `reaches` and rely on inference). Parent boundary traits (`Filesystem`, `Network`) are not themselves ceilings that subsume their children: reaching a child implies reaching its parent, not the reverse.
+
+**Contracts checked and found silent:**
+- [wiki/spec/language/effects.md](wiki/spec/language/effects.md#declarations): defines `reaches A + B` and `reaches none` over boundary-trait service identities and their boundary parents, with no declaration form for naming a reusable set of boundary services.
+- [wiki/spec/build/platform_services.md](wiki/spec/build/platform_services.md): defines the filesystem and network capability hierarchies (where reaching any child also reaches the parent) without a shorthand or alias mechanism for bundling sibling capabilities.
+
+**Question:** Should Omega provide a compile-time alias mechanism for a set of `reaches` boundary services (e.g. a named reach-set alias that expands to `A + B + ...` at compile time without introducing a new service identity or weakening manifest permission checks), or should explicit ceilings always list individual boundary services?
 
 
