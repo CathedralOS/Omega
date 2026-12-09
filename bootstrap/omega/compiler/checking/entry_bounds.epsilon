@@ -193,7 +193,19 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine destination(left: i32, right: i32, kind: OmegaEntryBoundKind, slice: i32) {
         transition slice >= 0 {
             true -> slice_pair(left, slice, kind, self.u64_index_parameter(source, state_index, 0, left))
+            _ -> left_slice_destination(left, right, kind, self.slice_length_cell(source, state_index, 0, left))
+        }
+    }
+    machine left_slice_destination(left: i32, right: i32, kind: OmegaEntryBoundKind, left_slice: i32) {
+        transition left_slice >= 0 {
+            true -> slice_to_scalar(left_slice, self.u64_index_parameter(source, state_index, 0, right), kind)
             _ -> endpoint_kind(self.unsigned_formal(source, state_index, 0, left, 1), right, kind, self.parser.expressions[right])
+        }
+    }
+    machine slice_to_scalar(left_slice: i32, right: i32, kind: OmegaEntryBoundKind) {
+        transition right >= 0 {
+            true -> retain_order(left_slice, 8, right, 0, -1, kind)
+            _ -> unsupported()
         }
     }
     machine endpoint_kind(left: i32, right: i32, kind: OmegaEntryBoundKind, value: OmegaExpressionSyntax) {
@@ -366,7 +378,15 @@ machine OmegaScalarCompiler::stable_bound_argument(@mutable self, state: i32, ex
         OmegaCheckedValueKind::WideLiteral -> return 1
         OmegaCheckedValueKind::NegativeI32Literal -> return 1
         OmegaCheckedValueKind::Place -> return self.immutable_integer_place(state, expression)
+        OmegaCheckedValueKind::ForwardedReference -> slice(self.value_payloads[expression], self.state_first_parameter(state))
         _ -> return 0
+    }
+    machine slice(slot: i32, first: i32) {
+        transition (slot >= first) && (slot - first < self.state_parameter_count(state)) {
+            true -> return (omega_shared_slice_element(self.parameter_types[slot]) > 0) &&
+                (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0)
+            _ -> return 0
+        }
     }
 }
 
@@ -459,8 +479,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
         let other: i32 = bound.right - self.state_first_parameter(target);
         transition (other >= 0) && (other < count) &&
             ((stable_only == 0) || (self.stable_bound_argument(state_index, self.parser.call_arguments[first_argument + other]) == 1)) {
-            true -> proved_order(index, self.prove_sum_ceiling(source, state_index, before, argument,
-                self.parser.call_arguments[first_argument + other], bound.maximum, guard, truth))
+            true -> proved_order(index, self.prove_sum_ceiling_at(source, state_index, before, argument, bound.offset,
+                self.parser.call_arguments[first_argument + other], bound.right_offset, bound.maximum, guard, truth))
             _ -> unsupported()
         }
     }
@@ -516,6 +536,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine slice_length_order(index: i32, left: i32, right: i32, offset: i32, strict: i32) {
         transition offset {
+            0 -> proved_order(index, self.prove_actual_slice_length_to_scalar(source, state_index, before, left, right, guard, truth, strict))
             8 -> proved_order(index, self.prove_actual_slice_length_order(source, state_index, before, left, right, guard, truth, strict))
             _ -> unsupported()
         }

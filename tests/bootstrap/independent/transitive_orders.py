@@ -717,6 +717,151 @@ def indexed_floor_and_discard_match_cases():
     )
 
 
+def slice_sum_ceiling_and_scalar_upper_cases():
+    pos_slice_sum = (
+        b"machine append(dst: @mutable [u8; 16], pos: @mutable u64, s: @[u8]) terminates? {\n"
+        b"    let base: u64 = $pos;\n"
+        b"    transition base <= 16 && s.length <= 16 - base {\n"
+        b"        true -> walk(dst, base, s, 0, pos),\n"
+        b"        _ -> {}\n"
+        b"    }\n"
+        b"    machine walk(dst: @mutable [u8; 16], base: u64, s: @[u8], i: u64, pos: @mutable u64)\n"
+        b"    requires base <= 16, s.length <= 16 - base terminates? {\n"
+        b"        transition i < s.length {\n"
+        b"            true -> step(dst, base, s, i, pos),\n"
+        b"            _ -> { $pos = base + s.length; }\n"
+        b"        }\n"
+        b"    }\n"
+        b"    machine step(dst: @mutable [u8; 16], base: u64, s: @[u8], i: u64, pos: @mutable u64)\n"
+        b"    requires base <= 16, s.length <= 16 - base, i < s.length terminates? {\n"
+        b"        dst[base + i] = s[i];\n"
+        b"        transition { _ -> walk(dst, base, s, i + 1, pos) }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 terminates? {\n"
+        b"    mutable out: [u8; 16];\n"
+        b"    mutable p: u64 = 0;\n"
+        b"    append(@mutable out, @mutable p, \"ab\");\n"
+        b"    append(@mutable out, @mutable p, \"cd\");\n"
+        b"    match p == 4 && out[0] == 97 && out[3] == 100 { true -> 42, _ -> 7 }\n"
+        b"}\n"
+    )
+    pos_slice_scalar_and_match = (
+        b"machine match_at(buf: @[u8], lim: u64, pos: u64, lit: @[u8]) -> bool terminates? {\n"
+        b"    transition lim <= buf.length && pos <= lim && lit.length <= lim - pos && lit.length <= buf.length - pos {\n"
+        b"        true -> walk(buf, pos, lit, 0),\n"
+        b"        _ -> false\n"
+        b"    }\n"
+        b"    machine walk(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool\n"
+        b"    requires pos <= buf.length, lit.length <= buf.length - pos terminates? {\n"
+        b"        transition i < lit.length { true -> step(buf, pos, lit, i), _ -> true }\n"
+        b"    }\n"
+        b"    machine step(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool\n"
+        b"    requires pos <= buf.length, lit.length <= buf.length - pos, i < lit.length terminates? {\n"
+        b"        transition buf[pos + i] == lit[i] { true -> walk(buf, pos, lit, i + 1), _ -> false }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine find_from(buf: @[u8], lim: u64, start: u64, lit: @[u8]) -> u64 terminates? {\n"
+        b"    transition lim <= buf.length && lit.length > 0 && start <= lim && lit.length <= lim - start {\n"
+        b"        true -> walk(buf, lim, start, lit),\n"
+        b"        _ -> lim\n"
+        b"    }\n"
+        b"    machine walk(buf: @[u8], lim: u64, pos: u64, lit: @[u8]) -> u64\n"
+        b"    requires lim <= buf.length, lit.length > 0, lit.length <= lim terminates? {\n"
+        b"        transition pos <= lim - lit.length {\n"
+        b"            true -> {\n"
+        b"                match match_at(buf, lim, pos, lit) {\n"
+        b"                    true -> pos,\n"
+        b"                    _ -> walk(buf, lim, pos + 1, lit)\n"
+        b"                }\n"
+        b"            },\n"
+        b"            _ -> lim\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine accept_span(lim: u64, ns: u64, nlen: u64, off: u64) -> u64\n"
+        b"requires lim <= 64, ns <= lim, nlen <= lim, off <= 128 terminates? {\n"
+        b"    let rem: u64 = lim - nlen;\n"
+        b"    rem + ns + off\n"
+        b"}\n"
+        b"machine clamp_and_splice(lim: u64, ns: u64, ne0: u64, s0: u64, sl: u64) -> u64\n"
+        b"requires lim <= 64, ns < lim, s0 <= lim, sl <= lim - s0 terminates? {\n"
+        b"    let ne: u64 = match ne0 <= lim { true -> ne0, _ -> lim };\n"
+        b"    let nlen: u64 = match ne >= ns { true -> ne - ns, _ -> 0 };\n"
+        b"    let s1: u64 = s0 + sl;\n"
+        b"    let tail: u64 = lim - s1;\n"
+        b"    let a: u64 = accept_span(lim, ns, nlen, ne + 8);\n"
+        b"    match a == 22 && tail == 3 { true -> 25, _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 terminates? {\n"
+        b"    let hay: [u8; 6] = \"abcdef\";\n"
+        b"    let pos: u64 = find_from(@hay[..], 6, 1, \"de\");\n"
+        b"    let v: u64 = clamp_and_splice(10, 2, 7, 3, 4);\n"
+        b"    match pos == 3 && v == 25 { true -> 42, _ -> 7 }\n"
+        b"}\n"
+    )
+    neg_sum_inclusive_oob = (
+        b"machine bad(dst: @mutable [u8; 16], base: u64, s: @[u8], i: u64)\n"
+        b"requires base <= 16, s.length <= 16 - base, i <= s.length terminates? {\n"
+        b"    dst[base + i] = 1;\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable d: [u8; 16]; bad(@mutable d, 0, \"a\", 1); 0 }\n"
+    )
+    neg_sum_unguarded_call = (
+        b"machine need(base: u64, s: @[u8]) -> u64 requires base <= 16, s.length <= 16 - base { base }\n"
+        b"machine bad(base: u64, s: @[u8]) -> u64 requires base <= 16 { need(base, s) }\n"
+        b"machine main() -> u8 { _ = bad(8, \"abcdefghij\"); 0 }\n"
+    )
+    neg_slice_to_scalar_unguarded = (
+        b"machine need(lim: u64, lit: @[u8]) -> u64 requires lit.length <= lim { lim }\n"
+        b"machine bad(lim: u64, lit: @[u8]) -> u64 { need(lim, lit) }\n"
+        b"machine main() -> u8 { _ = bad(1, \"abc\"); 0 }\n"
+    )
+    neg_u64_below_max_zero_sub = (
+        b"machine bad(lim: u64, pos: u64, step: u64) -> u64 requires step <= lim {\n"
+        b"    transition pos <= lim - step { true -> pos + 1, _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { _ = bad(10, 5, 0); 0 }\n"
+    )
+    neg_match_upper_weak_arm = (
+        b"machine need(lim: u64, x: u64) -> u64 requires x <= lim { x }\n"
+        b"machine bad(lim: u64, ne0: u64) -> u64 {\n"
+        b"    let ne: u64 = match ne0 <= lim { true -> ne0, _ -> ne0 };\n"
+        b"    need(lim, ne)\n"
+        b"}\n"
+        b"machine main() -> u8 { _ = bad(5, 9); 0 }\n"
+    )
+    neg_var_sum_left_unguarded = (
+        b"machine bad(src_len: u64, s0: u64, sl: u64) -> u64 requires s0 <= 10, sl <= 10 {\n"
+        b"    let s1: u64 = s0 + sl;\n"
+        b"    src_len - s1\n"
+        b"}\n"
+        b"machine main() -> u8 { _ = bad(5, 4, 4); 0 }\n"
+    )
+    neg_transitive_guard_inclusive_strict = (
+        b"machine need(buf: @[u8], pos: u64) -> u8 requires pos < buf.length { buf[pos] }\n"
+        b"machine bad(buf: @[u8], lim: u64, pos: u64) -> u8 {\n"
+        b"    transition lim <= buf.length && pos <= lim { true -> need(buf, pos), _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { _ = bad(\"ab\", 2, 2); 0 }\n"
+    )
+    return (
+        [
+            ("slice-sum-ceiling-and-strict-slack", encode([("app", 1)], [], [(0, pos_slice_sum)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("slice-length-to-scalar-and-match-upper", encode([("app", 1)], [], [(0, pos_slice_scalar_and_match)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("slice-sum-ceiling-inclusive-oob-refused", encode([("app", 1)], [], [(0, neg_sum_inclusive_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-sum-ceiling-unguarded-call-refused", encode([("app", 1)], [], [(0, neg_sum_unguarded_call)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-length-to-scalar-unguarded-refused", encode([("app", 1)], [], [(0, neg_slice_to_scalar_unguarded)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("u64-below-max-zero-subtrahend-refused", encode([("app", 1)], [], [(0, neg_u64_below_max_zero_sub)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("match-upper-weak-arm-refused", encode([("app", 1)], [], [(0, neg_match_upper_weak_arm)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("variable-sum-left-sum-unguarded-refused", encode([("app", 1)], [], [(0, neg_var_sum_left_unguarded)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("transitive-guard-order-inclusive-strict-refused", encode([("app", 1)], [], [(0, neg_transitive_guard_inclusive_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -741,4 +886,7 @@ if __name__ == "__main__":
     floor_pos, floor_neg = indexed_floor_and_discard_match_cases()
     programs.extend(floor_pos)
     refusals.extend(floor_neg)
+    sum_scalar_pos, sum_scalar_neg = slice_sum_ceiling_and_scalar_upper_cases()
+    programs.extend(sum_scalar_pos)
+    refusals.extend(sum_scalar_neg)
     run_cases(__doc__, programs, refusals)

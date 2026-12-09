@@ -196,10 +196,33 @@ machine OmegaScalarCompiler::sum_implies_scalar_order(@mutable self, state: i32,
     let value: i32 = self.immutable_value_source(right);
     transition self.value_kinds[value] {
         OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[value]])
-        _ -> return self.variable_sum_fact(state, OmegaSumQuery::Addend(self.sum_operand(state, left),
-            self.sum_operand(state, right), omega_sum_relation(strict)))
+        _ -> left_sum(self.immutable_value_source(left))
     }
     machine difference(row: OmegaBinaryExpressionSyntax) {
         return self.prove_variable_sum(state, left, row.right, row.left, omega_sum_relation(strict), guard, truth);
+    }
+    machine left_sum(lval: i32) {
+        transition self.value_kinds[lval] {
+            OmegaCheckedValueKind::ExactAddition -> add(self.parser.binary_expressions[self.value_payloads[lval]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> add(self.parser.binary_expressions[self.parser.expressions[lval].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> add(self.parser.binary_expressions[self.parser.expressions[lval].payload0])
+            _ -> fallback()
+        }
+    }
+    machine add(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> prove_add(row)
+            _ -> fallback()
+        }
+    }
+    machine prove_add(row: OmegaBinaryExpressionSyntax) {
+        transition self.prove_variable_sum(state, row.left, row.right, right, omega_sum_relation(strict), guard, truth) {
+            1 -> return 1
+            _ -> fallback()
+        }
+    }
+    machine fallback() {
+        return self.variable_sum_fact(state, OmegaSumQuery::Addend(self.sum_operand(state, left),
+            self.sum_operand(state, right), omega_sum_relation(strict)));
     }
 }
