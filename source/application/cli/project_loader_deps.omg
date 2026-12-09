@@ -681,10 +681,12 @@ public machine parse_build_deps_loader(
     out: @mutable |sa_cor|::BuildDepList
 ) -> bool terminates? {
     |cli|::reset_build_dep_list(out);
+    out.is_sum_case_call = false;
     mutable dvs: |pl_pool|::DepVarBindState;
     dvs.cur_var_s = 0;
     dvs.cur_var_l = 0;
     dvs.var_count = 0;
+    dvs.alias_target_idx = 0;
     transition ts.ok && ts.count <= 4095 {
         true -> walk(buf, ts, 1, out, @mutable dvs),
         _ -> false
@@ -824,10 +826,17 @@ public machine parse_build_deps_loader(
                 _ -> match is_inp_mod || is_inp_pkg { true -> fn_target, _ -> 99 }
             }
         };
+        let wa_target: u64 = match dot_dep_idx < out.count {
+            true -> dot_dep_idx,
+            _ -> fn_target
+        };
         let next_i2: u64 = i + 2;
         transition {
             is_src -> check_src_variant(buf, ts, i, out, dvs),
-            is_wa -> scan_alias_arg(buf, ts, next_i2, next_i2, out, dvs),
+            is_wa && wa_target < out.count && out.count <= 16 -> {
+                dvs.alias_target_idx = wa_target;
+                scan_alias_arg(buf, ts, next_i2, next_i2, out, dvs)
+            },
             inp_target < out.count && out.count <= 16 && next_i2 < 4092 -> scan_input_arg(buf, ts, next_i2, next_i2, inp_target, out, dvs),
             _ -> walk(buf, ts, i + 1, out, dvs)
         }
@@ -886,18 +895,19 @@ public machine parse_build_deps_loader(
         machine step_aa(buf: @[u8], ts: @|lex|::TokenStream, base_i: u64, cur: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
         requires base_i < 4092, cur < 4092, out.count > 0, out.count <= 16 terminates? {
             let t: |lex|::Token = ts.tokens[cur];
+            let idx: u64 = match dvs.alias_target_idx < out.count { true -> dvs.alias_target_idx, _ -> out.count - 1 };
             mutable as_s: u64 = 0;
             mutable as_l: u64 = 0;
             transition {
                 t.kind == |lex|::TOK_STRING && t.len >= 2 && t.start < |pl_pool|::POOL_CAP -> {
-                    out.entries[out.count - 1].alias_start = t.start + 1;
-                    out.entries[out.count - 1].alias_len = t.len - 2;
+                    out.entries[idx].alias_start = t.start + 1;
+                    out.entries[idx].alias_len = t.len - 2;
                     walk(buf, ts, cur + 1, out, dvs)
                 },
                 t.kind == |lex|::TOK_COMMA && cur + 1 <= ts.count
                     && eval_str_tok(buf, ts, base_i, cur + 1, @mutable as_s, @mutable as_l) && as_l > 0 -> {
-                    out.entries[out.count - 1].alias_start = as_s;
-                    out.entries[out.count - 1].alias_len = as_l;
+                    out.entries[idx].alias_start = as_s;
+                    out.entries[idx].alias_len = as_l;
                     walk(buf, ts, cur + 2, out, dvs)
                 },
                 t.kind == |lex|::TOK_SEMI || t.kind == |lex|::TOK_RPAREN -> walk(buf, ts, cur + 1, out, dvs),
@@ -964,8 +974,14 @@ public machine parse_build_deps_loader(
         transition {
             (is_path || is_bund) && has_lb -> scan_path_or_bund_fields(buf, ts, i, i + 4, 1, is_path, 0, 0, 0, 0, out, dvs),
             is_git && has_lb -> scan_git_fields(buf, ts, i, i + 4, 1, false, false, true, out),
-            is_git -> fail_dep(out, |pl_pool|::LOAD_ERR_BUILD_PARSE),
-            is_path || is_bund -> fail_dep(out, |pl_pool|::LOAD_ERR_BUILD_PARSE),
+            is_git -> {
+                out.is_sum_case_call = ts.tokens[i + 3].kind == |lex|::TOK_LPAREN;
+                fail_dep(out, |pl_pool|::LOAD_ERR_BUILD_PARSE)
+            },
+            is_path || is_bund -> {
+                out.is_sum_case_call = ts.tokens[i + 3].kind == |lex|::TOK_LPAREN;
+                fail_dep(out, |pl_pool|::LOAD_ERR_BUILD_PARSE)
+            },
             _ -> walk(buf, ts, i + 1, out, dvs)
         }
     }
@@ -1129,6 +1145,10 @@ public machine parse_build_deps_loader(
             && ts.tokens[j + 3].kind == |lex|::TOK_COLON2
             && ts.tokens[j + 4].kind == |lex|::TOK_IDENT
             && ts.tokens[j + 5].kind != |lex|::TOK_LBRACE;
+        match bad_sel && ts.tokens[j + 5].kind == |lex|::TOK_LPAREN {
+            true -> { out.is_sum_case_call = true; },
+            _ -> {}
+        };
         let nso: bool = match bad_sel { true -> false, _ -> sel_ok };
         scan_git_fields(buf, ts, src_i, j + 1, nd, nhu, nhr, nso, out)
     }

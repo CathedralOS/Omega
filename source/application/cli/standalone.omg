@@ -23,6 +23,7 @@ use {system}/filesystem_host.omg as fshost;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use cli/standalone_core.omg as sa_cor;
 use cli/standalone_build.omg as sa_bld;
+use cli/build_checks.omg as bchk;
 use cli/diagnostics.omg as diag;
 use cli/wasm_emit.omg as we;
 
@@ -150,12 +151,14 @@ requires k < 64 terminates? {
                 |sa_cor|::span_eq(bsrc, sns, snl, "TaskLifecycle") && |sa_cor|::span_eq(bsrc, ins, inl, "SplitTaskLifecycle") -> 16,
                 _ -> 0
             };
-            match slot_did > 0 && impl_did > 0 {
+            let bind_tgt: u8 = match tgt > 250 { true -> 0u8, _ -> tgt };
+            let tgt_active: bool = bind_tgt == 0 || bind_tgt == 250 || prov.active_target == 0 || bind_tgt == prov.active_target;
+            match slot_did > 0 && impl_did > 0 && tgt_active {
                 true -> {
-                    let dup: bool = |sa_cor|::pol_has_prov_binding(prov, slot_did, tgt);
+                    let dup: bool = |sa_cor|::pol_has_prov_binding(prov, slot_did, bind_tgt);
                     match !dup {
                         true -> {
-                            let _ok: bool = |arena|::bind_provider(prov, slot_did, 0, tgt, |arena|::PROV_CHECKED, impl_did);
+                            let _ok: bool = |arena|::bind_provider(prov, slot_did, 0, bind_tgt, |arena|::PROV_CHECKED, impl_did);
                             prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | tm_bit;
                         },
                         _ -> {}
@@ -1438,8 +1441,11 @@ requires did < |arena|::MAX_DECLS terminates? {
     };
     mt.used_unbound_bnd = false;
     mt.unbound_pos = 0;
-    let ok: bool = |lower|::lower_machine_mono_prov(src, prog, mt, prov, did, @sub, 0, ts, ir)
+    let fo: u8 = cs.floor_only_mode;
+    let ok_c: bool = |lower|::lower_machine_mono_prov(src, prog, mt, prov, did, @sub, 0, ts, ir)
         && |chk|::check_machine_prov(prog, prov, ir, cs);
+    cs.floor_only_mode = fo;
+    let ok: bool = ok_c && (fo == 0 || |bchk|::check_floor_only_machine(ir, cs));
     match ok {
         true -> {
             record_excl_facts_from_ir(src, prog, ir, cs, did, ef);
@@ -1596,7 +1602,7 @@ public machine cli_check_loaded_prog_prov_excl_entry(
     let orig_dc: u64 = prog.decl_count;
     let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress_prov(src, 0, 0, 0, true, ts, prog, @check_prov, ir, cs);
     let ok0: bool = match ok_pp && prov.ok {
-        true -> walk(src, ts, prog, @check_prov, ef, @mutable mt, 1, orig_dc, ir, cs)
+        true -> walk(src, ts, prog, @check_prov, ef, @mutable mt, 1, ir, cs)
             && check_uninst_user_tpls(src, ts, prog, @check_prov, ef, @mutable mt, 1, orig_dc, 0, ir, cs)
             && |chk|::verify_program_termination(prog, cs),
         _ -> match !prov.ok {
@@ -1624,10 +1630,10 @@ public machine cli_check_loaded_prog_prov_excl_entry(
         src: @[u8], ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena, prov: @|ptab|::ProviderTable,
         ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
-        did: u64, lim: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
+        did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
     ) -> bool terminates? {
-        transition did <= lim && did < |arena|::MAX_DECLS {
-            true -> step(src, ts, prog, prov, ef, mt, did, lim, ir, cs),
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> step(src, ts, prog, prov, ef, mt, did, ir, cs),
             _ -> true
         }
     }
@@ -1635,13 +1641,13 @@ public machine cli_check_loaded_prog_prov_excl_entry(
         src: @[u8], ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena, prov: @|ptab|::ProviderTable,
         ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
-        did: u64, lim: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
+        did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let ok: bool = !|driver|::selects_body(prog, did, true)
             || check_one_prog(src, prog, mt, prov, ef, did, ts, ir, cs);
         transition ok {
-            true -> walk(src, ts, prog, prov, ef, mt, did + 1, lim, ir, cs),
+            true -> walk(src, ts, prog, prov, ef, mt, did + 1, ir, cs),
             _ -> false
         }
     }

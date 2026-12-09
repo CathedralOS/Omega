@@ -591,6 +591,11 @@ public data BuildPolicyState {
     unqual_unsafe_mask: u64;
     unsafe_parent_rejected: bool;
     loaded_sys_dep: bool;
+    allow_program_launch: bool;
+    is_build_entry: bool;
+    floor_only: bool;
+    bad_opt_name: [u8; 64];
+    bad_opt_name_len: u64;
     err_code: u8;
     err_msg_kind: u8;
     err_pos: u64;
@@ -608,9 +613,25 @@ reaches |process_authority|::StandardError terminates? {
         pol.err_msg_kind == 6 || pol.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED -> report_err_policy_chk(path, |arena|::CHK_BEHAVIOR_EXCLUDED, pol.err_pos, "Build::exclude_service operand or syntax invalid"),
         pol.err_msg_kind == 8 -> report_err_simple("build", path, "this interpreted successor has an unsupported executable selection or setting"),
         pol.err_msg_kind == 9 -> report_err_simple("build", path, "dependency `system` is unavailable in the product scope"),
+        pol.err_msg_kind == 10 -> report_err_bad_opt(path, pol),
+        pol.err_msg_kind == 11 -> report_err_policy_chk(path, 162, pol.err_pos, "Build uses ProgramLaunch without permission (pass --allow ProgramLaunch)"),
+        pol.err_msg_kind == 12 -> report_err_policy_chk(path, 2, pol.err_pos, "caller lends only immutable access"),
         pol.err_code != 0 -> report_err_policy_chk(path, pol.err_code, pol.err_pos, |diag|::chk_message(pol.err_code)),
         _ -> report_err_simple("build", path, "cannot parse build.omg")
     };
+    machine report_err_bad_opt(path: @[u8], pol: @BuildPolicyState)
+    reaches |process_authority|::StandardError terminates? {
+        |stderr_svc|::ErrorConsole::write("error: build ");
+        |stderr_svc|::ErrorConsole::write(path);
+        |stderr_svc|::ErrorConsole::write(" (err=189, stage=check, pos=");
+        write_err_u64(pol.err_pos);
+        |stderr_svc|::ErrorConsole::write("): the Build selected Psi optimization `");
+        match pol.bad_opt_name_len <= 64 {
+            true -> |stderr_svc|::ErrorConsole::write(@pol.bad_opt_name[0..pol.bad_opt_name_len]),
+            _ -> |stderr_svc|::ErrorConsole::write("unknown")
+        };
+        |stderr_svc|::ErrorConsole::write_line("`, which this compiler does not implement");
+    }
     machine report_err_policy_chk(path: @[u8], code: u8, pos: u64, msg: @[u8])
     reaches |process_authority|::StandardError terminates? {
         |stderr_svc|::ErrorConsole::write("error: build ");
@@ -2223,6 +2244,28 @@ reaches |process_authority|::StandardError terminates? {
         |stderr_svc|::ErrorConsole::write(" msg=");
         write_stream_failure_message(st.fail_stage, st.fail_err_kind)
     }
+}
+
+public machine report_stream_fail_error(cmd_name: @[u8], path: @[u8], st: @|pl_pool|::StreamPassStats)
+reaches |process_authority|::StandardError terminates? {
+    let stg: @[u8] = match {
+        st.fail_stage == |loader|::STREAM_FAIL_INDEX -> "index",
+        st.fail_stage == |loader|::STREAM_FAIL_LOWER || st.fail_stage == |loader|::STREAM_FAIL_LOWER_DETAIL -> "lower",
+        st.fail_stage == |loader|::STREAM_FAIL_EMIT -> "emit",
+        _ -> "check"
+    };
+    |stderr_svc|::ErrorConsole::write("error: ");
+    |stderr_svc|::ErrorConsole::write(cmd_name);
+    |stderr_svc|::ErrorConsole::write(" ");
+    |stderr_svc|::ErrorConsole::write(path);
+    |stderr_svc|::ErrorConsole::write(" (err=");
+    write_err_u64(st.fail_err_kind as u64);
+    |stderr_svc|::ErrorConsole::write(", stage=");
+    |stderr_svc|::ErrorConsole::write(stg);
+    |stderr_svc|::ErrorConsole::write(", pos=");
+    write_err_u64(st.fail_pos);
+    |stderr_svc|::ErrorConsole::write("): ");
+    write_stream_failure_message(st.fail_stage, st.fail_err_kind);
 }
 
 public machine report_scan_stats(pool: @|pl_pool|::ProjectPool, sidx: @|pops|::StreamDeclIndex, st: @|pl_pool|::StreamPassStats, verbose: bool)

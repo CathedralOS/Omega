@@ -343,6 +343,7 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         200 -> "overlapping or out-of-bounds sections in published executable",
         201 -> "published executable violates W^X section/segment permissions",
         202 -> "invalid entry point, relocation target, or code signature",
+        221 -> "obligation is beyond the required automatic discharge floor",
         _   -> "unknown compiler diagnostic code"
     }
     }

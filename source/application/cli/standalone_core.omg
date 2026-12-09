@@ -35,6 +35,7 @@ public const TGT_WASM32_FREESTANDING: u8  = 8;
 public const TGT_WASM32_WASI_P2: u8       = 9;
 public const TGT_WASM64_WASI: u8          = 10;
 public const TGT_WASM64_FREESTANDING: u8  = 11;
+public const TGT_UEFI_X86_64: u8          = 12;
 
 public const CHK_BUILD_UNKNOWN_TARGET: u8 = 77;
 public const CHK_BUILD_DUP_ENTRY: u8      = 78;
@@ -65,8 +66,8 @@ public data BuildConfig {
     entry_src_start: u64;
     entry_src_len: u64;
     bound_targets: u16;           // Bitmask (1 << TGT_*) of bound ProgramEntry targets
-    target_entry_start: [u64; 12];
-    target_entry_len: [u64; 12];
+    target_entry_start: [u64; 16];
+    target_entry_len: [u64; 16];
     provider_count: u64;
     native_bind_count: u64;
     admitted_unsafe_mask: u64;
@@ -106,6 +107,21 @@ public data BuildConfig {
     sel_owner_m: [u8; 64];
     has_system_dep: bool;
     has_interp_disallowed_policy: bool;
+    uses_program_launch: bool;
+    prog_launch_pos: u64;
+    bad_opt_start: u64;
+    bad_opt_len: u64;
+    bad_opt_pos: u64;
+    nat_bind_count: u64;
+    nat_slot_alias_start: [u64; 32];
+    nat_slot_alias_len: [u64; 32];
+    nat_slot_name_start: [u64; 32];
+    nat_slot_name_len: [u64; 32];
+    nat_op_name_start: [u64; 32];
+    nat_op_name_len: [u64; 32];
+    nat_target: [u8; 32];
+    nat_owner_m: [u8; 32];
+    owner_pkg_id: u16;
     err_code: u8;
     err_pos: u64;
     ok: bool;
@@ -247,6 +263,13 @@ public machine reset_build_config(cfg: @mutable BuildConfig) terminates? {
     cfg.sel_prov_count = 0;
     cfg.has_system_dep = false;
     cfg.has_interp_disallowed_policy = false;
+    cfg.uses_program_launch = false;
+    cfg.prog_launch_pos = 0;
+    cfg.bad_opt_start = 0;
+    cfg.bad_opt_len = 0;
+    cfg.bad_opt_pos = 0;
+    cfg.nat_bind_count = 0;
+    cfg.owner_pkg_id = 0;
     cfg.err_code = 0;
     cfg.err_pos = 0;
     cfg.ok = false;
@@ -262,6 +285,10 @@ public machine reset_build_config(cfg: @mutable BuildConfig) terminates? {
     cfg.target_entry_start[9] = 0; cfg.target_entry_len[9] = 0;
     cfg.target_entry_start[10] = 0; cfg.target_entry_len[10] = 0;
     cfg.target_entry_start[11] = 0; cfg.target_entry_len[11] = 0;
+    cfg.target_entry_start[12] = 0; cfg.target_entry_len[12] = 0;
+    cfg.target_entry_start[13] = 0; cfg.target_entry_len[13] = 0;
+    cfg.target_entry_start[14] = 0; cfg.target_entry_len[14] = 0;
+    cfg.target_entry_start[15] = 0; cfg.target_entry_len[15] = 0;
 }
 
 // --- Span matching helpers ---
@@ -291,6 +318,37 @@ public machine parse_target_name(src: @[u8], start: u64, len: u64) -> u8 termina
     |tn|::parse_target_name(src, start, len)
 }
 
+public machine parse_build_target_or_mode(src: @[u8], start: u64, len: u64) -> u8 terminates? {
+    |tn|::parse_build_target_or_mode(src, start, len)
+}
+
+public machine is_supported_psi_opt_name(src: @[u8], s: u64, l: u64) -> bool terminates? {
+    let core: bool = span_eq(src, s, l, "ControlFlowCleanup")
+        || span_eq(src, s, l, "SparseConditionalConstantPropagation")
+        || span_eq(src, s, l, "CopyPropagation")
+        || span_eq(src, s, l, "GlobalValueNumbering")
+        || span_eq(src, s, l, "DeadPureScalarElimination")
+        || span_eq(src, s, l, "ProofCheckElision")
+        || span_eq(src, s, l, "LoopInvariantScalarMotion");
+    let target_and_sel: bool = span_eq(src, s, l, "UnsignedPowerOfTwoRemainderMask")
+        || span_eq(src, s, l, "SelectedAcyclicCallInlining")
+        || span_eq(src, s, l, "SelectedPackedVectorPromotion")
+        || span_eq(src, s, l, "X86ScaledIndexedLoad")
+        || span_eq(src, s, l, "X86ThreadDirectBranches")
+        || span_eq(src, s, l, "X86ElideFallthroughJumps");
+    let prealloc: bool = span_eq(src, s, l, "SelectedSameBlockCopyI64Removal")
+        || span_eq(src, s, l, "SelectedRedundantExtensionRemoval")
+        || span_eq(src, s, l, "SelectedAddressOffsetFold")
+        || span_eq(src, s, l, "SelectedConstantBooleanFold")
+        || span_eq(src, s, l, "SelectedConstantBranchFold")
+        || span_eq(src, s, l, "SelectedDeadCompareRemoval")
+        || span_eq(src, s, l, "SelectedRedundantCompareRemoval")
+        || span_eq(src, s, l, "SelectedEquivalentCompareRemoval")
+        || span_eq(src, s, l, "SelectedCopiedCallOperandFold")
+        || span_eq(src, s, l, "SelectedStoredLoadForwarding");
+    core || target_and_sel || prealloc
+}
+
 public machine target_bit(tgt: u8) -> u8 terminates? {
     |tn|::target_bit(tgt)
 }
@@ -309,7 +367,7 @@ public machine target_addr_bytes(tgt: u8) -> u8 terminates? {
 
 public machine validate_build_target(cfg: @BuildConfig, target: u8) -> u8 terminates? {
     transition {
-        target < 1 || target > 11 -> CHK_BUILD_UNKNOWN_TARGET,
+        target < 1 || target > 12 -> CHK_BUILD_UNKNOWN_TARGET,
         (cfg.bound_targets & target_bit16(target)) == 0 -> CHK_BUILD_MISSING_ENTRY,
         _ -> 0
     }
@@ -375,6 +433,7 @@ public data TypeRefRes [copy] {
     name_start: u64;
     name_len: u64;
     next_tok: u64;
+    closed_outer_gt: bool;
 }
 
 public data BuildScanState {
@@ -395,6 +454,14 @@ public data BuildScanState {
     dep_reg_m_hi: u64;
     non_prov_m_lo: u64;
     non_prov_m_hi: u64;
+    prog_launch_m_lo: u64;
+    prog_launch_m_hi: u64;
+    prog_launch_pos: u64;
+    bad_opt_count: u64;
+    bad_opt_owner_m: [u8; 16];
+    bad_opt_start: [u64; 16];
+    bad_opt_len: [u64; 16];
+    bad_opt_pos: [u64; 16];
     allow_dup_bind: bool;
     interp_cand_count: u64;
     interp_cand_owner_m: [u8; 32];
@@ -423,17 +490,56 @@ public machine reset_build_scan(st: @mutable BuildScanState) terminates? {
     st.dep_reg_m_hi = 0;
     st.non_prov_m_lo = 0;
     st.non_prov_m_hi = 0;
+    st.prog_launch_m_lo = 0;
+    st.prog_launch_m_hi = 0;
+    st.prog_launch_pos = 0;
+    st.bad_opt_count = 0;
     st.allow_dup_bind = false;
     st.interp_cand_count = 0;
     st.bind_count = 0;
     st.nat_bind_count = 0;
 }
 
-// Parse `<Ident>`, `<|alias|::Ident>`, or `<alias::Ident>` starting at token `i` (after `<`).
+// Parse `<Ident>`, `<|alias|::Ident>`, or `<alias::Ident>` starting at token `i` (after `<`),
+// skipping any balanced generic arguments `<...>` (including trailing `>>` lexed as `TOK_SHR`).
 public machine parse_type_ref(ts: @|lex|::TokenStream, i: u64) -> TypeRefRes terminates? {
     transition i <= ts.count && i < 4096 {
         true -> check_first(ts, i),
-        _ -> TypeRefRes { ok: false, alias_start: 0, alias_len: 0, name_start: 0, name_len: 0, next_tok: 0 }
+        _ -> empty_tr()
+    }
+    machine empty_tr() -> TypeRefRes terminates? {
+        TypeRefRes { ok: false, alias_start: 0, alias_len: 0, name_start: 0, name_len: 0, next_tok: 0, closed_outer_gt: false }
+    }
+    machine finish_tr(ts: @|lex|::TokenStream, as0: u64, al0: u64, ns: u64, nl: u64, next: u64) -> TypeRefRes terminates? {
+        transition next <= ts.count && next < 4095 && ts.tokens[next].kind == |lex|::TOK_LT {
+            true -> skip_gen(ts, as0, al0, ns, nl, next + 1, 1, 0),
+            _ -> TypeRefRes { ok: true, alias_start: as0, alias_len: al0, name_start: ns, name_len: nl, next_tok: next, closed_outer_gt: false }
+        }
+    }
+    machine skip_gen(ts: @|lex|::TokenStream, as0: u64, al0: u64, ns: u64, nl: u64, k: u64, depth: u64, steps: u64) -> TypeRefRes terminates? {
+        transition k <= ts.count && k < 4095 && steps < 128 {
+            true -> step_g(ts, as0, al0, ns, nl, k, depth, steps),
+            _ -> empty_tr()
+        }
+    }
+    machine step_g(ts: @|lex|::TokenStream, as0: u64, al0: u64, ns: u64, nl: u64, k: u64, depth: u64, steps: u64) -> TypeRefRes
+    requires k < 4095, steps < 128 terminates? {
+        let tk: u16 = ts.tokens[k].kind;
+        transition {
+            tk == |lex|::TOK_LT && depth < 32 -> skip_gen(ts, as0, al0, ns, nl, k + 1, depth + 1, steps + 1),
+            tk == |lex|::TOK_GT && depth == 1 -> TypeRefRes {
+                ok: true, alias_start: as0, alias_len: al0, name_start: ns, name_len: nl, next_tok: k + 1, closed_outer_gt: false
+            },
+            tk == |lex|::TOK_GT && depth > 1 -> skip_gen(ts, as0, al0, ns, nl, k + 1, depth - 1, steps + 1),
+            tk == |lex|::TOK_SHR && depth == 1 -> TypeRefRes {
+                ok: true, alias_start: as0, alias_len: al0, name_start: ns, name_len: nl, next_tok: k + 1, closed_outer_gt: true
+            },
+            tk == |lex|::TOK_SHR && depth == 2 -> TypeRefRes {
+                ok: true, alias_start: as0, alias_len: al0, name_start: ns, name_len: nl, next_tok: k + 1, closed_outer_gt: false
+            },
+            tk == |lex|::TOK_SHR && depth > 2 -> skip_gen(ts, as0, al0, ns, nl, k + 1, depth - 2, steps + 1),
+            _ -> skip_gen(ts, as0, al0, ns, nl, k + 1, depth, steps + 1)
+        }
     }
     machine check_first(ts: @|lex|::TokenStream, i: u64) -> TypeRefRes
     requires i < 4096 terminates? {
@@ -441,11 +547,8 @@ public machine parse_type_ref(ts: @|lex|::TokenStream, i: u64) -> TypeRefRes ter
         transition {
             t0.kind == |lex|::TOK_PIPE && i < 4091 && i + 4 <= ts.count -> parse_pipe_qual(ts, i),
             t0.kind == |lex|::TOK_IDENT && i < 4093 && i + 2 <= ts.count && ts.tokens[i + 1].kind == |lex|::TOK_COLON2 -> parse_ident_qual(ts, i),
-            t0.kind == |lex|::TOK_IDENT -> TypeRefRes {
-                ok: true, alias_start: 0, alias_len: 0,
-                name_start: t0.start, name_len: t0.len, next_tok: i + 1
-            },
-            _ -> TypeRefRes { ok: false, alias_start: 0, alias_len: 0, name_start: 0, name_len: 0, next_tok: 0 }
+            t0.kind == |lex|::TOK_IDENT -> finish_tr(ts, 0, 0, t0.start, t0.len, i + 1),
+            _ -> empty_tr()
         }
     }
     machine parse_pipe_qual(ts: @|lex|::TokenStream, i: u64) -> TypeRefRes
@@ -459,11 +562,8 @@ public machine parse_type_ref(ts: @|lex|::TokenStream, i: u64) -> TypeRefRes ter
             && tc2.kind == |lex|::TOK_COLON2
             && tn.kind == |lex|::TOK_IDENT;
         transition ok {
-            true -> TypeRefRes {
-                ok: true, alias_start: ta.start, alias_len: ta.len,
-                name_start: tn.start, name_len: tn.len, next_tok: i + 5
-            },
-            _ -> TypeRefRes { ok: false, alias_start: 0, alias_len: 0, name_start: 0, name_len: 0, next_tok: 0 }
+            true -> finish_tr(ts, ta.start, ta.len, tn.start, tn.len, i + 5),
+            _ -> empty_tr()
         }
     }
     machine parse_ident_qual(ts: @|lex|::TokenStream, i: u64) -> TypeRefRes
@@ -471,11 +571,8 @@ public machine parse_type_ref(ts: @|lex|::TokenStream, i: u64) -> TypeRefRes ter
         let ta: |lex|::Token = ts.tokens[i];
         let tn: |lex|::Token = ts.tokens[i + 2];
         transition tn.kind == |lex|::TOK_IDENT {
-            true -> TypeRefRes {
-                ok: true, alias_start: ta.start, alias_len: ta.len,
-                name_start: tn.start, name_len: tn.len, next_tok: i + 3
-            },
-            _ -> TypeRefRes { ok: false, alias_start: 0, alias_len: 0, name_start: 0, name_len: 0, next_tok: 0 }
+            true -> finish_tr(ts, ta.start, ta.len, tn.start, tn.len, i + 3),
+            _ -> empty_tr()
         }
     }
 }
@@ -1964,6 +2061,7 @@ public data BuildDepEntry [copy] {
 public data BuildDepList {
     count: u64;
     entries: [BuildDepEntry; 16];
+    is_sum_case_call: bool;
     err_code: u8;
     ok: bool;
 }
