@@ -87,8 +87,8 @@ machine is_valid_alloc_gpr(arch: u8, r: u8) -> bool terminates? {
 // Legal allocatable FP/SIMD register for `arch`.
 machine is_valid_alloc_fp(arch: u8, r: u8) -> bool terminates? {
     transition arch {
-        1 -> (r <= 4),                      // Win64: xmm0..xmm4
-        2 -> (r <= 4 || r == 6),            // SysV64: xmm0..xmm4, xmm6
+        1 -> (r <= 3),                      // Win64: xmm0..xmm3 (xmm4/xmm5 scratch)
+        2 -> (r <= 4 || r == 6),            // SysV64: xmm0..xmm4, xmm6 (xmm5/xmm7 scratch)
         3 -> (r <= 6 || (r >= 8 && r <= 29)), // AArch64: v0..v6, d8..d15, v16..v29 (NEVER v7/v30/v31)
         _ -> false
     }

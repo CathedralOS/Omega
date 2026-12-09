@@ -893,7 +893,7 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         105 -> |a64s|::emit_simd_packed(plan, pc, inst, out),         // OP_SIMD_PACKED
         106 -> |a64s|::emit_simd_packed_mem(ir, plan, pc, inst, out), // OP_SIMD_PACKED_MEM
         110 -> emit_m16_sel(plan, pc, inst, out),     // OP_SELECT_MACHINE: adr x9, #0
-        111 -> emit_m16_call_ind(plan, pc, inst, out),// OP_CALL_INDIRECT: ldr x9; blr x9
+        111 -> emit_call(ir, plan, pc, inst, out),     // OP_CALL_INDIRECT: parallel args + ldr x9; blr x9
         115 -> emit_m16_saddr(ir, plan, pc, inst, out), // OP_STORAGE_ADDR: add x9, sp, #off
         116 -> emit_m16_sel(plan, pc, inst, out),     // OP_MACHINE_ADDR: adr x9, #0
         117 -> emit_m16_imm(plan, pc, inst.dst, 64, out),       // OP_CODE_LAYOUT
@@ -1310,18 +1310,14 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         }
     }
     machine emit_m16_sel(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-        // ADR x9, #0 = 0x10000009 (268435465)
-        emit_word(out, 268435465u32)
+        // ADR x9, #0 = 0x10000009 (268435465); patched by FIXUP_A64_BL26 when target is emitted.
+        let p_adr: u64 = out.len;
+        let ok_fix: bool = match inst.arg0 > 0 && inst.arg0 < |arena|::MAX_DECLS {
+            true -> push_a64_fixup(out, FIXUP_A64_BL26, p_adr, inst.arg0),
+            _ -> true
+        };
+        ok_fix && emit_word(out, 268435465u32)
             && emit_word(out, enc_str_uimm(REG_X9, REG_SP, |enc|::val_off(plan, pc, inst.dst)))
-    }
-    machine emit_m16_call_ind(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-        // BLR x9 = 0xD63F0120 (3594453280)
-        let ok: bool = emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, |enc|::val_off(plan, pc, inst.arg0)))
-            && emit_word(out, 3594453280u32);
-        transition ok && inst.dst > 0 {
-            true -> emit_word(out, enc_str_uimm(REG_X0, REG_SP, |enc|::val_off(plan, pc, inst.dst))),
-            _ -> ok
-        }
     }
     machine emit_m16_saddr(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         // ADD x9, sp, #off
@@ -1898,16 +1894,21 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         }
     }
     machine emit_call(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+        let is_ind: bool = inst.op == |fir|::OP_CALL_INDIRECT;
+        let argc: u64 = match is_ind { true -> (inst.imm & 255), _ -> inst.imm };
         mutable apc: |enc|::A64ParCopy;
         apc.count = 0;
         mutable vpc: |enc|::A64ParCopy;
         vpc.count = 0;
-        let ok_c: bool = collect_ca(ir, plan, pc, inst.arg1, inst.imm, 0, 0, 0, @mutable apc, @mutable vpc);
+        let ok_c: bool = collect_ca(ir, plan, pc, inst.arg1, argc, 0, 0, 0, @mutable apc, @mutable vpc);
         let ok_args: bool = ok_c && emit_parallel_copy_gpr_a64(@mutable apc, out) && emit_parallel_copy_vec_a64(@mutable vpc, out);
-        let p_bl: u64 = out.len;
-        let ok_bl: bool = ok_args
-            && push_a64_fixup(out, FIXUP_A64_BL26, p_bl, inst.arg0)
-            && emit_word(out, enc_bl(0));
+        let ok_bl: bool = ok_args && match is_ind {
+            true -> (|enc|::a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X9, out) && emit_word(out, 3594453280u32)), // ldr x9; blr x9
+            _ -> {
+                let p_bl: u64 = out.len;
+                push_a64_fixup(out, FIXUP_A64_BL26, p_bl, inst.arg0) && emit_word(out, enc_bl(0))
+            }
+        };
         let is_vec: bool = |fir|::is_simd_type(inst.type_id);
         let is_fp: bool = |ra|::is_scalar_float_type(inst.type_id);
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
@@ -2214,14 +2215,14 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
 
 // --- Fixup Patching (2-state loop, fail-closed range & alignment checks) ---
 
-machine patch_one_a64_fixup(out: @mutable |obuf|::OutputBuffer, fidx: u64, include_calls: bool) -> bool
+machine patch_one_a64_fixup(out: @mutable |obuf|::OutputBuffer, fidx: u64, include_calls: bool, allow_adr: bool) -> bool
 requires fidx < 2048 terminates? {
     let f: |obuf|::Fixup = out.fixups[fidx];
     let p: u64 = f.patch_pos as u64;
     let tid: u64 = f.target_id as u64;
     transition f.kind {
         4 -> do_p4(out, fidx, p, tid),
-        5 -> do_p5(out, fidx, p, tid, include_calls),
+        5 -> do_p5(out, fidx, p, tid, include_calls, allow_adr),
         6 -> do_p6(out, fidx, p, tid),
         _ -> true
     }
@@ -2230,16 +2231,16 @@ requires fidx < 2048 terminates? {
         let ok: bool = patch_b26_blk(out, p, tid);
         finish_patch(out, fidx, ok)
     }
-    machine do_p5(out: @mutable |obuf|::OutputBuffer, fidx: u64, p: u64, tid: u64, include_calls: bool) -> bool
+    machine do_p5(out: @mutable |obuf|::OutputBuffer, fidx: u64, p: u64, tid: u64, include_calls: bool, allow_adr: bool) -> bool
     requires fidx < 2048 terminates? {
         transition include_calls {
-            true -> do_p5_run(out, fidx, p, tid),
+            true -> do_p5_run(out, fidx, p, tid, allow_adr),
             _ -> true
         }
     }
-    machine do_p5_run(out: @mutable |obuf|::OutputBuffer, fidx: u64, p: u64, tid: u64) -> bool
+    machine do_p5_run(out: @mutable |obuf|::OutputBuffer, fidx: u64, p: u64, tid: u64, allow_adr: bool) -> bool
     requires fidx < 2048 terminates? {
-        let ok: bool = patch_bl26_decl(out, p, tid);
+        let ok: bool = patch_bl26_decl(out, p, tid, allow_adr);
         finish_patch(out, fidx, ok)
     }
     machine do_p6(out: @mutable |obuf|::OutputBuffer, fidx: u64, p: u64, tid: u64) -> bool
@@ -2270,17 +2271,18 @@ requires fidx < 2048 terminates? {
         let tgt: u64 = out.block_offsets[tid];
         do_b26(out, p, tgt)
     }
-    machine patch_bl26_decl(out: @mutable |obuf|::OutputBuffer, p: u64, tid: u64) -> bool terminates? {
+    machine patch_bl26_decl(out: @mutable |obuf|::OutputBuffer, p: u64, tid: u64, allow_adr: bool) -> bool terminates? {
         transition tid > 0 && tid < |arena|::MAX_DECLS && p <= 65532 {
-            true -> check_decl(out, p, tid),
+            true -> check_decl(out, p, tid, allow_adr),
             _ -> false
         }
     }
-    machine check_decl(out: @mutable |obuf|::OutputBuffer, p: u64, tid: u64) -> bool
+    machine check_decl(out: @mutable |obuf|::OutputBuffer, p: u64, tid: u64, allow_adr: bool) -> bool
     requires tid < |arena|::MAX_DECLS, p <= 65532 terminates? {
+        let old_w: u32 = (out.bytes[p] as u32) | ((out.bytes[p + 1] as u32) << 8) | ((out.bytes[p + 2] as u32) << 16) | ((out.bytes[p + 3] as u32) << 24);
         transition out.decl_emitted[tid] == 1 {
             true -> do_bl26_decl(out, p, tid),
-            _ -> false
+            _ -> (allow_adr && (old_w & 2667577344u32) == 268435456u32)
         }
     }
     machine do_bl26_decl(out: @mutable |obuf|::OutputBuffer, p: u64, tid: u64) -> bool
@@ -2322,16 +2324,25 @@ requires fidx < 2048 terminates? {
             | ((out.bytes[p + 1] as u32) << 8)
             | ((out.bytes[p + 2] as u32) << 16)
             | ((out.bytes[p + 3] as u32) << 24);
+        let is_adr: bool = (old_w & 2667577344u32) == 268435456u32;
         let tw: u64 in |numeric_policy|::Wrapping = tgt as + |numeric_policy|::Wrapping;
         let pw: u64 in |numeric_policy|::Wrapping = p as + |numeric_policy|::Wrapping;
-        let diff_w: u64 in |numeric_policy|::Wrapping = tw - pw;
-        let simm26: u32 = (((diff_w as - |numeric_policy|::Wrapping) >> 2) & 67108863) as u32;
-        let new_w: u32 = (old_w & 4227858432) | simm26; // preserve top 6 opcode bits (0xFC000000)
-        out.bytes[p]     = (new_w & 255) as u8;
-        out.bytes[p + 1] = ((new_w >> 8) & 255) as u8;
-        out.bytes[p + 2] = ((new_w >> 16) & 255) as u8;
-        out.bytes[p + 3] = ((new_w >> 24) & 255) as u8;
-        true
+        let diff: u64 = (tw - pw) as - |numeric_policy|::Wrapping;
+        let new_w: u32 = match is_adr {
+            true -> ((old_w & 2667577375u32) | (((diff & 3) as u32) << 29) | ((((diff >> 2) & 524287) as u32) << 5)),
+            _ -> ((old_w & 4227858432u32) | (((diff >> 2) & 67108863) as u32))
+        };
+        let mag: u64 = match tgt >= p { true -> tgt - p, _ -> p - tgt };
+        transition !is_adr || mag < 1048576 {
+            true -> {
+                out.bytes[p]     = (new_w & 255) as u8;
+                out.bytes[p + 1] = ((new_w >> 8) & 255) as u8;
+                out.bytes[p + 2] = ((new_w >> 16) & 255) as u8;
+                out.bytes[p + 3] = ((new_w >> 24) & 255) as u8;
+                true
+            },
+            _ -> false
+        }
     }
     machine do_b19(out: @mutable |obuf|::OutputBuffer, p: u64, tgt: u64) -> bool
     requires p <= 65532 terminates? {
@@ -2370,17 +2381,21 @@ requires fidx < 2048 terminates? {
 }
 
 public machine patch_arm64_fixups(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-    walk(out, 0)
-    machine walk(out: @mutable |obuf|::OutputBuffer, i: u64) -> bool terminates? {
+    patch_arm64_fixups_mode(out, false)
+}
+
+machine patch_arm64_fixups_mode(out: @mutable |obuf|::OutputBuffer, allow_adr: bool) -> bool terminates? {
+    walk(out, 0, allow_adr)
+    machine walk(out: @mutable |obuf|::OutputBuffer, i: u64, allow_adr: bool) -> bool terminates? {
         transition i < out.fixup_count && i < 2048 {
-            true -> step(out, i),
+            true -> step(out, i, allow_adr),
             _ -> true
         }
     }
-    machine step(out: @mutable |obuf|::OutputBuffer, i: u64) -> bool
+    machine step(out: @mutable |obuf|::OutputBuffer, i: u64, allow_adr: bool) -> bool
     requires i < 2048 terminates? {
-        transition patch_one_a64_fixup(out, i, true) {
-            true -> walk(out, i + 1),
+        transition patch_one_a64_fixup(out, i, true, allow_adr) {
+            true -> walk(out, i + 1, allow_adr),
             _ -> fail_p(out)
         }
     }
@@ -2400,7 +2415,7 @@ machine patch_arm64_block_fixups(out: @mutable |obuf|::OutputBuffer) -> bool ter
     }
     machine step(out: @mutable |obuf|::OutputBuffer, i: u64) -> bool
     requires i < 2048 terminates? {
-        transition patch_one_a64_fixup(out, i, false) {
+        transition patch_one_a64_fixup(out, i, false, false) {
             true -> walk(out, i + 1),
             _ -> fail_p(out)
         }
@@ -2668,7 +2683,7 @@ public machine emit_arm64(
     out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     |emit|::reset_output(out);
-    emit_arm64_append(prog, ir, cs, abi, out) && patch_arm64_fixups(out)
+    emit_arm64_append(prog, ir, cs, abi, out) && patch_arm64_fixups_mode(out, true)
 }
 
 // --- M22 Debug & Unwind Recording Wrapper (`emit_arm64_append_debug`) ---
@@ -2900,12 +2915,23 @@ public machine patch_call_site(site: @mutable [u8], clen: u64, pos: u64, target:
     }
     machine write_bl(site: @mutable [u8], pos: u64, dest: u64) -> bool
     requires site.length == 4 terminates? {
+        let old_w: u32 = (site[0] as u32) | ((site[1] as u32) << 8) | ((site[2] as u32) << 16) | ((site[3] as u32) << 24);
+        let is_adr: bool = (old_w & 2667577344u32) == 268435456u32;
         let delta: u64 = ((dest as + |numeric_policy|::Wrapping) - (pos as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-        let imm: u32 = ((delta >> 2) & 67108863) as u32;
-        site[0] = (imm & 255) as u8;
-        site[1] = ((imm >> 8) & 255) as u8;
-        site[2] = ((imm >> 16) & 255) as u8;
-        site[3] = (site[3] & 252) | (((imm >> 24) & 3) as u8);
-        true
+        let mag: u64 = match dest >= pos { true -> dest - pos, _ -> pos - dest };
+        transition !is_adr || mag < 1048576 {
+            true -> {
+                let w: u32 = match is_adr {
+                    true -> ((old_w & 2667577375u32) | (((delta & 3) as u32) << 29) | ((((delta >> 2) & 524287) as u32) << 5)),
+                    _ -> ((old_w & 4227858432u32) | (((delta >> 2) & 67108863) as u32))
+                };
+                site[0] = (w & 255) as u8;
+                site[1] = ((w >> 8) & 255) as u8;
+                site[2] = ((w >> 16) & 255) as u8;
+                site[3] = ((w >> 24) & 255) as u8;
+                true
+            },
+            _ -> false
+        }
     }
 }

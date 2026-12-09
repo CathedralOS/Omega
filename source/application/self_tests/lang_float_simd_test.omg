@@ -125,23 +125,59 @@ machine has_x64_seq4(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8)
     }
 }
 
-machine has_a64_word(out: @|obuf|::OutputBuffer, want: u32) -> bool terminates? {
-    walk(out, want, 0)
-    machine walk(out: @|obuf|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
-        transition i < 65532 && i + 3 < out.len {
-            true -> step(out, want, i),
+machine has_x64_rr_op2(out: @|obuf|::OutputBuffer, b0: u8, b1: u8) -> bool terminates? {
+    walk(out, b0, b1, 0)
+    machine walk(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool terminates? {
+        transition i < 65534 && i + 2 < out.len {
+            true -> step(out, b0, b1, i),
             _ -> false
         }
     }
-    machine step(out: @|obuf|::OutputBuffer, want: u32, i: u64) -> bool
+    machine step(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool
+    requires i < 65534 terminates? {
+        transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] >= 192 {
+            true -> true,
+            _ -> walk(out, b0, b1, i + 1)
+        }
+    }
+}
+
+machine has_x64_pmovmskb(out: @|obuf|::OutputBuffer) -> bool terminates? {
+    walk(out, 0)
+    machine walk(out: @|obuf|::OutputBuffer, i: u64) -> bool terminates? {
+        transition i < 65532 && i + 3 < out.len {
+            true -> step(out, i),
+            _ -> false
+        }
+    }
+    machine step(out: @|obuf|::OutputBuffer, i: u64) -> bool
+    requires i < 65532 terminates? {
+        let base_ok: bool = out.bytes[i] == 102 && out.bytes[i + 1] == 15 && out.bytes[i + 2] == 215 && out.bytes[i + 3] >= 192;
+        let rex_ok: bool = i + 4 < out.len && out.bytes[i] == 102 && out.bytes[i + 1] == 68 && out.bytes[i + 2] == 15 && out.bytes[i + 3] == 215 && out.bytes[i + 4] >= 192;
+        transition base_ok || rex_ok {
+            true -> true,
+            _ -> walk(out, i + 1)
+        }
+    }
+}
+
+machine has_a64_masked(out: @|obuf|::OutputBuffer, mask: u32, want: u32) -> bool terminates? {
+    walk(out, mask, want, 0)
+    machine walk(out: @|obuf|::OutputBuffer, mask: u32, want: u32, i: u64) -> bool terminates? {
+        transition i < 65532 && i + 3 < out.len {
+            true -> step(out, mask, want, i),
+            _ -> false
+        }
+    }
+    machine step(out: @|obuf|::OutputBuffer, mask: u32, want: u32, i: u64) -> bool
     requires i < 65532 terminates? {
         let w: u32 = (out.bytes[i] as u32)
             | ((out.bytes[i + 1] as u32) << 8)
             | ((out.bytes[i + 2] as u32) << 16)
             | ((out.bytes[i + 3] as u32) << 24);
-        transition w == want {
+        transition (w & mask) == want {
             true -> true,
-            _ -> walk(out, want, i + 4)
+            _ -> walk(out, mask, want, i + 4)
         }
     }
 }
@@ -452,10 +488,10 @@ machine test_g9_x64_sse2_emit(
     let src_flt: [u8; 161] = "machine main() -> u32 { let a: f32x4 = Simd::splat(1.5f32); let b: f32x4 = a + a; let c: f64 = 1.0 + 2.0; let x: f32 = Simd::extract(b, 0); |float|::to_bits(x) }";
     let ok_chk: bool = compile_and_check(@src_flt[..], ts, prog, mono, ir, cs, 1);
     let ok_emit: bool = ok_chk && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
-    // Verify SSE2 `addsd` (F2 0F 58) and packed `addps` (0F 58 C1) bytes in emitted stream:
+    // Verify SSE2 `addsd` (F2 0F 58) and packed `addps` (0F 58 ModRM_rr) bytes in emitted stream:
     let has_sse2: bool = ok_emit
         && has_x64_seq3(out, 242, 15, 88) // F2 0F 58 = addsd
-        && has_x64_seq3(out, 15, 88, 193); // 0F 58 C1 = addps xmm0, xmm1
+        && has_x64_rr_op2(out, 15, 88);   // 0F 58 ModRM(11, xd, xs) = addps xmmD, xmmS
     let pe_ok: bool = has_sse2 && |pe64|::emit_pe64(out, 1, @mutable img) && img.ok && img.len >= 512;
 
     // Negative twin: unchecked IR (`cs.ok = false`) is refused by emit_x64
@@ -474,7 +510,7 @@ machine test_g9_x64_sse2_emit(
         && has_x64_seq4(out, 102, 15, 239, 193) // 66 0F EF C1 = pxor xmm0, xmm1
         && has_x64_seq4(out, 102, 15, 252, 193) // 66 0F FC C1 = paddb xmm0, xmm1
         && has_x64_seq4(out, 102, 15, 254, 193) // 66 0F FE C1 = paddd xmm0, xmm1
-        && has_x64_seq4(out, 102, 15, 215, 192); // 66 0F D7 C0 = pmovmskb eax, xmm0
+        && has_x64_pmovmskb(out);               // 66 [44] 0F D7 ModRM_rr = pmovmskb rD, xmmS
 
     // Positive packed x86-64: vpaddw, vpsraw, vudot, vclmul_step
     let src_pk2: [u8; 213] = "machine main() -> u64 { let a: i16x8 = Simd::splat(1i16); let b: i16x8 = Simd::splat(2i16); mutable c: i16x8 = a; asm { vpaddw c, a, b } asm { vpsraw c, c, 2 } asm { vudot c, a, b } asm { vclmul_step c, a, b } 0 }";
@@ -527,8 +563,8 @@ machine test_g10_arm64_neon_emit(
     let w_fadd_v4s: u32 = |a64|::enc_fadd_v4s(|a64|::REG_V0, |a64|::REG_V0, |a64|::REG_V1);
     let words_ok: bool = ok_emit
         && (out.len & 3) == 0
-        && has_a64_word(out, w_fadd_d)
-        && has_a64_word(out, w_fadd_v4s)
+        && has_a64_masked(out, 4292934656u32, 509618176u32)  // fadd dD, dN, dM (0x1E602800)
+        && has_a64_masked(out, 4292934656u32, 1310774272u32) // fadd vD.4s, vN.4s, vM.4s (0x4E20D400)
         && w_fadd_d == 509683712u32       // 0x1E612800
         && w_fadd_v4s == 1310839808u32;   // 0x4E21D400
 
