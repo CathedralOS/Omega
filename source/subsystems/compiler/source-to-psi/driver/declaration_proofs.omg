@@ -4,6 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_math_kernel}/certificate.omg as kernel;
+use {compiler_math_kernel}/decl_expr.omg as dexpr;
 use {compiler_math_kernel}/levels.omg as levels;
 
 public data SupportDecl [copy] {
@@ -15,6 +16,8 @@ public data SupportDecl [copy] {
     name_len: u32;
     ret_start: u32;
     ret_len: u32;
+    first_gparam: u32;
+    gparam_count: u32;
     first_item: u32;
     item_count: u32;
 }
@@ -31,15 +34,15 @@ public data DeclarationProofs {
     length: u64;
     declarations: [|kernel|::MathDeclDesc; 64];
     count: u64;
-    parameters: [|kernel|::MathParameter; 1024];
+    parameters: [|dexpr|::MathParameter; 1024];
     parameter_count: u64;
-    aliases: [|kernel|::MathImport; 128];
+    aliases: [|dexpr|::MathImport; 128];
     alias_count: u64;
     sup_decls: [SupportDecl; 512];
     sup_decl_count: u64;
     sup_items: [SupportItem; 1024];
     sup_item_count: u64;
-    sup_imports: [|kernel|::MathImport; 512];
+    sup_imports: [|dexpr|::MathImport; 512];
     sup_import_count: u64;
 }
 
@@ -92,7 +95,7 @@ machine retain_parameters(proofs: @mutable DeclarationProofs, source: @[u8], pro
             let ty: u32 = retain(proofs, source, p.type_start, p.type_len);
             match name < INVALID && ty < INVALID && p.name_len <= 262144 && p.type_len <= 262144 {
                 true -> {
-                    proofs.parameters[out] = |kernel|::MathParameter { name_start: name, name_len: p.name_len as u32,
+                    proofs.parameters[out] = |dexpr|::MathParameter { name_start: name, name_len: p.name_len as u32,
                         type_start: ty, type_len: p.type_len as u32 };
                     proofs.parameter_count = out + 1;
                     retain_parameters(proofs, source, program, i + 1, end)
@@ -100,6 +103,188 @@ machine retain_parameters(proofs: @mutable DeclarationProofs, source: @[u8], pro
             }
         },
         _ -> false
+    }
+}
+
+data ParsedGenericParam [copy] {
+    ok: bool;
+    skip: bool;
+    name_start: u64;
+    name_len: u64;
+    type_start: u64;
+    type_len: u64;
+}
+
+machine is_ws_b(c: u8) -> bool terminates? {
+    c == 32 || c == 9 || c == 10 || c == 13
+}
+
+machine skip_ws_in(src: @[u8], p: u64, end: u64) -> u64
+requires p <= end, end <= src.length
+ensures result <= end terminates? {
+    transition p < end && is_ws_b(src[p]) {
+        true -> skip_ws_in(src, p + 1, end),
+        false -> p
+    }
+}
+
+machine trim_end_in(src: @[u8], start: u64, end: u64) -> u64
+requires start <= end, end <= src.length
+ensures result >= start, result <= end terminates? {
+    transition end > start && is_ws_b(src[end - 1]) {
+        true -> trim_end_in(src, start, end - 1),
+        false -> end
+    }
+}
+
+machine scan_ident_in(src: @[u8], p: u64, end: u64) -> u64
+requires p <= end, end <= src.length
+ensures result >= p, result <= end terminates? {
+    transition p < end && is_ident_cont_b(src[p]) {
+        true -> scan_ident_in(src, p + 1, end),
+        false -> p
+    }
+}
+
+// Find the opening `<` (skipping whitespace) and its matching `>` right after a
+// declaration name. Returns `close` (> 0) when a balanced `<...>` list exists.
+machine find_generic_open(src: @[u8], pos: u64) -> u64 terminates? {
+    let p: u64 = match pos <= src.length { true -> skip_ws_in(src, pos, src.length), false -> src.length };
+    transition p < src.length && src[p] == 60 {
+        true -> p,
+        false -> src.length
+    }
+}
+
+machine find_generic_close(src: @[u8], open: u64) -> u64 terminates? {
+    transition open < src.length && src[open] == 60 {
+        true -> scan(src, open + 1, 1),
+        false -> 0
+    }
+    machine scan(src: @[u8], i: u64, depth: u64) -> u64 terminates? {
+        transition i < src.length && depth > 0 && depth <= 16 {
+            true -> {
+                let b: u8 = src[i];
+                match {
+                    b == 60 || b == 40 || b == 91 -> match depth < 16 { true -> scan(src, i + 1, depth + 1), false -> 0 },
+                    b == 62 && depth == 1 -> i,
+                    b == 62 || b == 41 || b == 93 -> scan(src, i + 1, depth - 1),
+                    _ -> scan(src, i + 1, depth)
+                }
+            },
+            false -> 0
+        }
+    }
+}
+
+machine find_generic_comma(src: @[u8], i: u64, close: u64) -> u64
+requires close <= src.length terminates? {
+    walk(src, i, close, 0)
+    machine walk(src: @[u8], p: u64, close: u64, depth: u64) -> u64
+    requires close <= src.length terminates? {
+        transition p < close {
+            true -> {
+                let b: u8 = src[p];
+                match {
+                    depth == 0 && b == 44 -> p,
+                    b == 60 || b == 40 || b == 91 -> walk(src, p + 1, close, match depth < 16 { true -> depth + 1, false -> depth }),
+                    (b == 62 || b == 41 || b == 93) && depth > 0 -> walk(src, p + 1, close, depth - 1),
+                    _ -> walk(src, p + 1, close, depth)
+                }
+            },
+            false -> close
+        }
+    }
+}
+
+machine parse_generic_param(src: @[u8], start0: u64, end0: u64) -> ParsedGenericParam
+requires start0 <= end0, end0 <= src.length terminates? {
+    let start: u64 = skip_ws_in(src, start0, end0);
+    let end: u64 = trim_end_in(src, start, end0);
+    transition {
+        start >= end -> ParsedGenericParam { ok: true, skip: true, name_start: 0, name_len: 0, type_start: 0, type_len: 0 },
+        src[start] == 39 -> ParsedGenericParam { ok: true, skip: true, name_start: 0, name_len: 0, type_start: 0, type_len: 0 },
+        _ -> parse_body(src, start, end)
+    }
+    machine has_const_prefix(src: @[u8], start: u64, end: u64) -> bool
+    requires start < end, end <= src.length terminates? {
+        transition src.length >= 6 && start <= src.length - 6 && end - start >= 6 {
+            true -> (bytes_equal(@src[start..start + 5], "const") && is_ws_b(src[start + 5])),
+            false -> false
+        }
+    }
+    machine parse_body(src: @[u8], start: u64, end: u64) -> ParsedGenericParam
+    requires start < end, end <= src.length terminates? {
+        let ns: u64 = match end - start >= 6 && has_const_prefix(src, start, end) {
+            true -> skip_ws_in(src, start + 6, end),
+            false -> start
+        };
+        transition ns < end && is_ident_start_b(src[ns]) {
+            true -> {
+                let ne: u64 = scan_ident_in(src, ns, end);
+                let nl: u64 = ne - ns;
+                let after: u64 = skip_ws_in(src, ne, end);
+                match {
+                    nl == 0 -> ParsedGenericParam { ok: false, skip: false, name_start: 0, name_len: 0, type_start: 0, type_len: 0 },
+                    after < end && src[after] == 58 -> {
+                        let ts: u64 = skip_ws_in(src, after + 1, end);
+                        let te: u64 = trim_end_in(src, ts, end);
+                        match te > ts {
+                            true -> ParsedGenericParam { ok: true, skip: false, name_start: ns, name_len: nl, type_start: ts, type_len: te - ts },
+                            false -> ParsedGenericParam { ok: false, skip: false, name_start: 0, name_len: 0, type_start: 0, type_len: 0 }
+                        }
+                    },
+                    after == end || (after < end && src[after] == 91) ->
+                        ParsedGenericParam { ok: true, skip: false, name_start: ns, name_len: nl, type_start: 0, type_len: 0 },
+                    _ -> ParsedGenericParam { ok: false, skip: false, name_start: 0, name_len: 0, type_start: 0, type_len: 0 }
+                }
+            },
+            false -> ParsedGenericParam { ok: false, skip: false, name_start: 0, name_len: 0, type_start: 0, type_len: 0 }
+        }
+    }
+}
+
+machine retain_generic_params(proofs: @mutable DeclarationProofs, source: @[u8], after_name: u64) -> bool terminates? {
+    let open: u64 = find_generic_open(source, after_name);
+    let close: u64 = find_generic_close(source, open);
+    transition open < source.length && close > open && close < source.length {
+        true -> walk(proofs, source, open + 1, close),
+        false -> (open == source.length)
+    }
+    machine walk(proofs: @mutable DeclarationProofs, source: @[u8], i: u64, close: u64) -> bool
+    requires close <= source.length terminates? {
+        transition i < close {
+            true -> step(proofs, source, i, close),
+            false -> true
+        }
+    }
+    machine step(proofs: @mutable DeclarationProofs, source: @[u8], i: u64, close: u64) -> bool
+    requires i < close, close <= source.length terminates? {
+        let comma: u64 = find_generic_comma(source, i, close);
+        let item_end: u64 = match comma >= i && comma <= close { true -> comma, false -> close };
+        let next: u64 = match item_end < close { true -> item_end + 1, false -> close };
+        let gp: ParsedGenericParam = parse_generic_param(source, i, item_end);
+        let out: u64 = proofs.parameter_count;
+        transition {
+            !gp.ok -> false,
+            gp.skip -> walk(proofs, source, next, close),
+            out < 1024 && gp.name_len <= 262144 && gp.type_len <= 262144 -> {
+                let name: u32 = retain(proofs, source, gp.name_start, gp.name_len);
+                let ty: u32 = match gp.type_len > 0 { true -> retain(proofs, source, gp.type_start, gp.type_len), false -> 0 };
+                match name < INVALID && (gp.type_len == 0 || ty < INVALID) {
+                    true -> {
+                        proofs.parameters[out] = |dexpr|::MathParameter {
+                            name_start: name, name_len: gp.name_len as u32,
+                            type_start: ty, type_len: gp.type_len as u32
+                        };
+                        proofs.parameter_count = out + 1;
+                        walk(proofs, source, next, close)
+                    },
+                    false -> false
+                }
+            },
+            _ -> false
+        }
     }
 }
 
@@ -112,10 +297,16 @@ requires did < |arena|::MAX_DECLS terminates? {
     let ty: u32 = retain(proofs, source, d.ret_type_start, d.ret_type_len);
     let body: u32 = retain(proofs, source, d.body_start, d.body_len);
     let axiom: bool = (program.decl_proof_flags[did] & |arena|::FLAG_IS_AXIOM) != 0;
+    let after_name: u64 = match d.name_start <= source.length && d.name_len <= source.length - d.name_start {
+        true -> d.name_start + d.name_len,
+        false -> source.length
+    };
     transition out < 64 && name < INVALID && ty < INVALID && body < INVALID
         && d.name_len <= 262144 && d.ret_type_len <= 262144 && d.body_len <= 262144
+        && retain_generic_params(proofs, source, after_name)
         && d.first_param <= |arena|::MAX_PARAMS && d.param_count <= |arena|::MAX_PARAMS - d.first_param
-        && retain_parameters(proofs, source, program, d.first_param, d.first_param + d.param_count) {
+        && retain_parameters(proofs, source, program, d.first_param, d.first_param + d.param_count)
+        && proofs.parameter_count >= first {
         true -> {
             mutable decl: |kernel|::MathDeclDesc = match axiom {
                 true -> |kernel|::math_decl_axiom(name, d.name_len as u32, ty, d.ret_type_len as u32),
@@ -125,7 +316,7 @@ requires did < |arena|::MAX_DECLS terminates? {
             decl.exported = (d.flags & |arena|::FLAG_PUBLIC) != 0;
             decl.file_id = match owner > 0 { true -> owner, false -> d.file_id };
             decl.first_parameter = first;
-            decl.parameter_count = d.param_count;
+            decl.parameter_count = proofs.parameter_count - first;
             proofs.declarations[out] = decl;
             proofs.count = out + 1;
             true
@@ -246,7 +437,7 @@ public machine resolve_indexed_imports(source: @[u8], program: @|pops|::ProgramA
 machine remember_alias(proofs: @mutable DeclarationProofs, name: @[u8], file: u64, target_file: u64, public_only: bool, i: u64) -> bool terminates? {
     transition {
         i < proofs.alias_count && i < 128 -> {
-            let row: |kernel|::MathImport = proofs.aliases[i];
+            let row: |dexpr|::MathImport = proofs.aliases[i];
             let start: u64 = row.name_start as u64;
             let size: u64 = row.name_len as u64;
             let found: bool = row.file_id == file && start <= 262144 && size <= 262144 - start
@@ -257,7 +448,7 @@ machine remember_alias(proofs: @mutable DeclarationProofs, name: @[u8], file: u6
             let start: u32 = retain(proofs, name, 0, name.length);
             match start < INVALID {
                 true -> {
-                    proofs.aliases[i] = |kernel|::MathImport { file_id: file, name_start: start, name_len: name.length as u32, target_file: target_file, public_only: public_only };
+                    proofs.aliases[i] = |dexpr|::MathImport { file_id: file, name_start: start, name_len: name.length as u32, target_file: target_file, public_only: public_only };
                     proofs.alias_count = i + 1;
                     true
                 }, false -> false
@@ -380,7 +571,7 @@ machine retain_capped(proofs: @mutable DeclarationProofs, source: @[u8], start: 
 machine remember_sup_import(proofs: @mutable DeclarationProofs, name: @[u8], file: u64, target_file: u64, public_only: bool, max_bytes: u64, i: u64) terminates? {
     transition {
         i < proofs.sup_import_count && i < 512 -> {
-            let row: |kernel|::MathImport = proofs.sup_imports[i];
+            let row: |dexpr|::MathImport = proofs.sup_imports[i];
             let s: u64 = row.name_start as u64;
             let l: u64 = row.name_len as u64;
             let found: bool = row.file_id == file && s <= 262144 && l <= 262144 - s
@@ -394,7 +585,7 @@ machine remember_sup_import(proofs: @mutable DeclarationProofs, name: @[u8], fil
             let start: u32 = retain_capped(proofs, name, 0, name.length, max_bytes);
             match start < INVALID {
                 true -> {
-                    proofs.sup_imports[i] = |kernel|::MathImport {
+                    proofs.sup_imports[i] = |dexpr|::MathImport {
                         file_id: file, name_start: start, name_len: name.length as u32,
                         target_file: target_file, public_only: public_only
                     };
@@ -449,9 +640,10 @@ machine stage_support(proofs: @mutable DeclarationProofs, source: @[u8], program
         transition did <= program.decl_count && did < |arena|::MAX_DECLS && proofs.sup_decl_count < max_decls && proofs.length < max_bytes {
             true -> {
                 let d: |ptab|::Decl = program.decls[did];
-                let top_non_gen: bool = d.parent_decl == 0 && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0 && d.name_len > 0 && d.name_len <= 128;
+                let top_base: bool = d.parent_decl == 0 && d.mono_id == 0 && d.name_len > 0 && d.name_len <= 128;
+                let top_non_gen: bool = top_base && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0;
                 match {
-                    top_non_gen && d.kind == |arena|::DECL_DATA && d.member_count <= 32
+                    top_base && d.kind == |arena|::DECL_DATA && d.member_count <= 32
                         -> stage_data(proofs, source, program, d, owner, max_decls, max_bytes),
                     top_non_gen && d.kind == |arena|::DECL_MACHINE && d.param_count <= 16
                         && span_is_value_type(source, d.ret_type_start, d.ret_type_len)
@@ -465,14 +657,72 @@ machine stage_support(proofs: @mutable DeclarationProofs, source: @[u8], program
             false -> {}
         }
     }
+    machine stage_generic_params(proofs: @mutable DeclarationProofs, source: @[u8], after_name: u64, max_bytes: u64) -> bool terminates? {
+        let open: u64 = find_generic_open(source, after_name);
+        let close: u64 = find_generic_close(source, open);
+        transition open < source.length && close > open && close < source.length {
+            true -> walk(proofs, source, open + 1, close, max_bytes),
+            false -> (open == source.length)
+        }
+        machine walk(proofs: @mutable DeclarationProofs, source: @[u8], i: u64, close: u64, max_bytes: u64) -> bool
+        requires close <= source.length terminates? {
+            transition i < close {
+                true -> step(proofs, source, i, close, max_bytes),
+                false -> true
+            }
+        }
+        machine step(proofs: @mutable DeclarationProofs, source: @[u8], i: u64, close: u64, max_bytes: u64) -> bool
+        requires i < close, close <= source.length terminates? {
+            let comma: u64 = find_generic_comma(source, i, close);
+            let item_end: u64 = match comma >= i && comma <= close { true -> comma, false -> close };
+            let next: u64 = match item_end < close { true -> item_end + 1, false -> close };
+            let gp: ParsedGenericParam = parse_generic_param(source, i, item_end);
+            transition {
+                !gp.ok -> false,
+                gp.skip -> walk(proofs, source, next, close, max_bytes),
+                gp.type_len == 0 -> match push_bare_item(proofs, source, gp.name_start, gp.name_len, max_bytes) {
+                    true -> walk(proofs, source, next, close, max_bytes),
+                    false -> false
+                },
+                _ -> match push_item(proofs, source, gp.name_start, gp.name_len, gp.type_start, gp.type_len, max_bytes) {
+                    true -> walk(proofs, source, next, close, max_bytes),
+                    false -> false
+                }
+            }
+        }
+        machine push_bare_item(proofs: @mutable DeclarationProofs, source: @[u8], ns: u64, nl: u64, max_bytes: u64) -> bool terminates? {
+            let out: u64 = proofs.sup_item_count;
+            transition out < 1024 && nl <= 262144 {
+                true -> {
+                    let n: u32 = retain_capped(proofs, source, ns, nl, max_bytes);
+                    match n < INVALID {
+                        true -> {
+                            proofs.sup_items[out] = SupportItem { name_start: n, name_len: nl as u32, type_start: 0, type_len: 0 };
+                            proofs.sup_item_count = out + 1;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
     machine stage_data(proofs: @mutable DeclarationProofs, source: @[u8], program: @|pops|::ProgramArena, d: |ptab|::Decl, owner: u64, max_decls: u64, max_bytes: u64) terminates? {
         let out: u64 = proofs.sup_decl_count;
         let is_sum: bool = (d.flags & |arena|::FLAG_IS_SUM) != 0;
         let name: u32 = retain_capped(proofs, source, d.name_start, d.name_len, max_bytes);
+        let first_gp: u64 = proofs.sup_item_count;
+        let after_name: u64 = match d.name_start <= source.length && d.name_len <= source.length - d.name_start {
+            true -> d.name_start + d.name_len,
+            false -> source.length
+        };
+        let gp_ok: bool = name < INVALID && stage_generic_params(proofs, source, after_name, max_bytes);
+        let gp_cnt: u64 = match gp_ok && proofs.sup_item_count >= first_gp { true -> proofs.sup_item_count - first_gp, false -> 0 };
         let first_item: u64 = proofs.sup_item_count;
-        let fields_ok: bool = is_sum || (d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS - d.first_member
-            && stage_fields(proofs, source, program, d.first_member, d.first_member + d.member_count, max_bytes));
-        transition out < max_decls && out < 512 && name < INVALID && d.name_len <= 262144 && fields_ok && first_item <= proofs.sup_item_count && proofs.sup_item_count <= 1024 {
+        let fields_ok: bool = gp_ok && (is_sum || gp_cnt > 0 || (d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS - d.first_member
+            && stage_fields(proofs, source, program, d.first_member, d.first_member + d.member_count, max_bytes)));
+        transition out < max_decls && out < 512 && name < INVALID && d.name_len <= 262144 && fields_ok && first_gp <= 1024 && gp_cnt <= 1024 && first_item <= proofs.sup_item_count && proofs.sup_item_count <= 1024 {
             true -> {
                 proofs.sup_decls[out] = SupportDecl {
                     kind: |arena|::DECL_DATA,
@@ -483,6 +733,8 @@ machine stage_support(proofs: @mutable DeclarationProofs, source: @[u8], program
                     name_len: d.name_len as u32,
                     ret_start: 0,
                     ret_len: 0,
+                    first_gparam: first_gp as u32,
+                    gparam_count: gp_cnt as u32,
                     first_item: first_item as u32,
                     item_count: (proofs.sup_item_count - first_item) as u32
                 };
@@ -523,6 +775,8 @@ machine stage_support(proofs: @mutable DeclarationProofs, source: @[u8], program
                     name_len: d.name_len as u32,
                     ret_start: ret,
                     ret_len: d.ret_type_len as u32,
+                    first_gparam: 0,
+                    gparam_count: 0,
                     first_item: first_item as u32,
                     item_count: (proofs.sup_item_count - first_item) as u32
                 };
@@ -570,9 +824,9 @@ machine stage_support(proofs: @mutable DeclarationProofs, source: @[u8], program
 data VerifyPlan {
     decls: [|kernel|::MathDeclDesc; 64];
     decl_count: u64;
-    params: [|kernel|::MathParameter; 1024];
+    params: [|dexpr|::MathParameter; 1024];
     param_count: u64;
-    aliases: [|kernel|::MathImport; 128];
+    aliases: [|dexpr|::MathImport; 128];
     alias_count: u64;
     needed: [bool; 512];
     scanned: [bool; 512];
@@ -595,10 +849,10 @@ machine src_span_eq(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bool 
     }
 }
 
-machine plan_add_alias(proofs: @DeclarationProofs, plan: @mutable VerifyPlan, imp: |kernel|::MathImport, i: u64) terminates? {
+machine plan_add_alias(proofs: @DeclarationProofs, plan: @mutable VerifyPlan, imp: |dexpr|::MathImport, i: u64) terminates? {
     transition {
         i < plan.alias_count && i < 128 -> {
-            let cur: |kernel|::MathImport = plan.aliases[i];
+            let cur: |dexpr|::MathImport = plan.aliases[i];
             let dup: bool = cur.file_id == imp.file_id
                 && src_span_eq(@proofs.source[..], cur.name_start as u64, cur.name_len as u64, imp.name_start as u64, imp.name_len as u64);
             match dup {
@@ -617,7 +871,7 @@ machine plan_add_alias(proofs: @DeclarationProofs, plan: @mutable VerifyPlan, im
 machine plan_copy_file_imports(proofs: @DeclarationProofs, plan: @mutable VerifyPlan, file: u64, i: u64) terminates? {
     transition i < proofs.sup_import_count && i < 512 {
         true -> {
-            let imp: |kernel|::MathImport = proofs.sup_imports[i];
+            let imp: |dexpr|::MathImport = proofs.sup_imports[i];
             match imp.file_id == file {
                 true -> plan_add_alias(proofs, plan, imp, 0),
                 false -> {}
@@ -631,7 +885,7 @@ machine plan_copy_file_imports(proofs: @DeclarationProofs, plan: @mutable Verify
 machine find_sup_import(proofs: @DeclarationProofs, file: u64, as_s: u64, as_l: u64, i: u64) -> u64 terminates? {
     transition i < proofs.sup_import_count && i < 512 {
         true -> {
-            let imp: |kernel|::MathImport = proofs.sup_imports[i];
+            let imp: |dexpr|::MathImport = proofs.sup_imports[i];
             match imp.file_id == file && src_span_eq(@proofs.source[..], imp.name_start as u64, imp.name_len as u64, as_s, as_l) {
                 true -> i,
                 false -> find_sup_import(proofs, file, as_s, as_l, i + 1)
@@ -697,7 +951,7 @@ machine plan_mark_span(proofs: @DeclarationProofs, plan: @mutable VerifyPlan, st
                 let imp_i: u64 = find_sup_import(proofs, scope_file, p + 1, ae - (p + 1), 0);
                 match imp_i < 512 && ml > 0 {
                     true -> {
-                        let imp: |kernel|::MathImport = proofs.sup_imports[imp_i];
+                        let imp: |dexpr|::MathImport = proofs.sup_imports[imp_i];
                         match imp.target_file != |kernel|::FOUNDATION_FILE && imp.target_file != |kernel|::NAT_CORE_FILE && imp.target_file > 0 {
                             true -> {
                                 let si: u64 = find_sup_decl(proofs, imp.target_file, ms, ml, imp.public_only, 0);
@@ -763,7 +1017,7 @@ machine plan_span_deps_ready(proofs: @DeclarationProofs, plan: @VerifyPlan, star
                 let imp_i: u64 = find_sup_import(proofs, scope_file, p + 1, ae - (p + 1), 0);
                 let ready: bool = match imp_i < 512 && ml > 0 {
                     true -> {
-                        let imp: |kernel|::MathImport = proofs.sup_imports[imp_i];
+                        let imp: |dexpr|::MathImport = proofs.sup_imports[imp_i];
                         match imp.target_file != |kernel|::FOUNDATION_FILE && imp.target_file != |kernel|::NAT_CORE_FILE && imp.target_file > 0 {
                             true -> {
                                 let si: u64 = find_sup_decl(proofs, imp.target_file, ms, ml, imp.public_only, 0);
@@ -804,24 +1058,46 @@ requires sidx < 512 terminates? {
         false -> emit_machine(proofs, plan, sd)
     };
     machine emit_data(proofs: @DeclarationProofs, plan: @mutable VerifyPlan, sd: SupportDecl) terminates? {
+        let gfi: u64 = sd.first_gparam as u64;
+        let gfc: u64 = sd.gparam_count as u64;
+        let gp_first: u64 = plan.param_count;
+        let gp_ok: bool = gfi <= 1024 && gfc <= 1024 - gfi && copy_data_gparams(proofs, plan, gfi, gfi + gfc);
         let fi: u64 = sd.first_item as u64;
         let fc: u64 = sd.item_count as u64;
         let out: u64 = plan.decl_count;
-        match out < 64 && plan.ok {
+        match gp_ok && out < 64 && plan.ok {
             true -> {
                 mutable td: |kernel|::MathDeclDesc = |kernel|::math_decl_axiom(sd.name_start, sd.name_len, 0, 0);
                 td.authored = true;
                 td.exported = sd.exported;
                 td.file_id = sd.file_id;
                 td.flags = |kernel|::MATH_AXIOM_TYPE0;
+                td.first_parameter = gp_first;
+                td.parameter_count = gfc;
                 plan.decls[out] = td;
                 plan.decl_count = out + 1;
-                match !sd.is_sum && fi <= 1024 && fc <= 1024 - fi {
+                match !sd.is_sum && gfc == 0 && fi <= 1024 && fc <= 1024 - fi {
                     true -> emit_fields(proofs, plan, sd, fi, fi + fc),
                     false -> {}
                 };
             },
             false -> { plan.ok = false; }
+        }
+    }
+    machine copy_data_gparams(proofs: @DeclarationProofs, plan: @mutable VerifyPlan, i: u64, end: u64) -> bool terminates? {
+        transition {
+            i == end -> true,
+            i < end && i < 1024 && plan.param_count < 1024 -> {
+                let it: SupportItem = proofs.sup_items[i];
+                let pout: u64 = plan.param_count;
+                plan.params[pout] = |dexpr|::MathParameter {
+                    name_start: it.name_start, name_len: it.name_len,
+                    type_start: it.type_start, type_len: it.type_len
+                };
+                plan.param_count = pout + 1;
+                copy_data_gparams(proofs, plan, i + 1, end)
+            },
+            _ -> false
         }
     }
     machine emit_fields(proofs: @DeclarationProofs, plan: @mutable VerifyPlan, sd: SupportDecl, i: u64, end: u64) terminates? {
@@ -832,7 +1108,7 @@ requires sidx < 512 terminates? {
                 let dout: u64 = plan.decl_count;
                 match pout < 1024 && dout < 64 {
                     true -> {
-                        plan.params[pout] = |kernel|::MathParameter {
+                        plan.params[pout] = |dexpr|::MathParameter {
                             name_start: 0, name_len: 0,
                             type_start: sd.name_start, type_len: sd.name_len
                         };
@@ -880,7 +1156,7 @@ requires sidx < 512 terminates? {
             i < end && i < 1024 && plan.param_count < 1024 -> {
                 let it: SupportItem = proofs.sup_items[i];
                 let pout: u64 = plan.param_count;
-                plan.params[pout] = |kernel|::MathParameter {
+                plan.params[pout] = |dexpr|::MathParameter {
                     name_start: 0, name_len: 0,
                     type_start: it.type_start, type_len: it.type_len
                 };
@@ -934,7 +1210,7 @@ public machine verify(proofs: @DeclarationProofs) -> bool terminates? {
     machine mark_decl_params(proofs: @DeclarationProofs, plan: @mutable VerifyPlan, file: u64, i: u64, end: u64) terminates? {
         transition i < end && i < 1024 {
             true -> {
-                let p: |kernel|::MathParameter = proofs.parameters[i];
+                let p: |dexpr|::MathParameter = proofs.parameters[i];
                 plan_mark_span(proofs, plan, p.type_start as u64, p.type_len as u64, file);
                 mark_decl_params(proofs, plan, file, i + 1, end)
             },
@@ -980,9 +1256,15 @@ public machine verify(proofs: @DeclarationProofs) -> bool terminates? {
                     true -> {
                         plan.scanned[i] = true;
                         let sd: SupportDecl = proofs.sup_decls[i];
+                        let gfi: u64 = sd.first_gparam as u64;
+                        let gfc: u64 = sd.gparam_count as u64;
+                        match gfc > 0 && gfi <= 1024 && gfc <= 1024 - gfi {
+                            true -> mark_sup_items(proofs, plan, sd.file_id, gfi, gfi + gfc),
+                            false -> {}
+                        };
                         let fi: u64 = sd.first_item as u64;
                         let fc: u64 = sd.item_count as u64;
-                        match !(sd.kind == |arena|::DECL_DATA && sd.is_sum) && fi <= 1024 && fc <= 1024 - fi {
+                        match !(sd.kind == |arena|::DECL_DATA && (sd.is_sum || gfc > 0)) && fi <= 1024 && fc <= 1024 - fi {
                             true -> mark_sup_items(proofs, plan, sd.file_id, fi, fi + fc),
                             false -> {}
                         };
@@ -1019,13 +1301,16 @@ public machine verify(proofs: @DeclarationProofs) -> bool terminates? {
     machine sup_is_ready(proofs: @DeclarationProofs, plan: @VerifyPlan, sidx: u64) -> bool
     requires sidx < 512 terminates? {
         let sd: SupportDecl = proofs.sup_decls[sidx];
+        let gfi: u64 = sd.first_gparam as u64;
+        let gfc: u64 = sd.gparam_count as u64;
+        let gp_ok: bool = gfc == 0 || (gfi <= 1024 && gfc <= 1024 - gfi && items_ready(proofs, plan, sd.file_id, sidx, gfi, gfi + gfc));
         let fi: u64 = sd.first_item as u64;
         let fc: u64 = sd.item_count as u64;
-        let items_ok: bool = (sd.kind == |arena|::DECL_DATA && sd.is_sum)
+        let items_ok: bool = (sd.kind == |arena|::DECL_DATA && (sd.is_sum || gfc > 0))
             || (fi <= 1024 && fc <= 1024 - fi && items_ready(proofs, plan, sd.file_id, sidx, fi, fi + fc));
         let ret_ok: bool = sd.kind != |arena|::DECL_MACHINE
             || plan_span_deps_ready(proofs, plan, sd.ret_start as u64, sd.ret_len as u64, sd.file_id, sidx);
-        items_ok && ret_ok
+        gp_ok && items_ok && ret_ok
     }
     machine emit_ready_pass(proofs: @DeclarationProofs, plan: @mutable VerifyPlan, i: u64, progressed: bool) -> bool terminates? {
         transition i < proofs.sup_decl_count && i < 512 && plan.ok {
