@@ -81,7 +81,15 @@ pub(crate) fn parameter_homes(
                         .result
                         .as_ref()
                         .map(|placement| placement.shape.class);
-                    if return_class != Some(parameter.target.placement.shape.class) {
+                    let needs_indirect_home = source
+                        .call_plan
+                        .result
+                        .as_ref()
+                        .is_some_and(|placement| indirect_result(placement).is_some())
+                        && !owned_parameter_has_incoming_memory(parameter);
+                    if return_class != Some(parameter.target.placement.shape.class)
+                        || needs_indirect_home
+                    {
                         record(*place, None);
                     }
                 }
