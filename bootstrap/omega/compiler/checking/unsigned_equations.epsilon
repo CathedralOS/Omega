@@ -3,6 +3,7 @@
 data OmegaEquationTerm {
     case Constant(value: i32);
     case Parameter(slot: i32);
+    case SliceLength(slot: i32);
     case Addition(left: i32, right: i32);
     case Product(left: i32, right: i32);
 }
@@ -87,6 +88,19 @@ machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8],
     machine formal(slot: i32) {
         transition (slot >= 0) && (self.parameter_types[slot] == width) {
             true -> save(OmegaEquationTerm::Parameter(slot))
+            _ -> slice_length()
+        }
+    }
+    machine slice_length() {
+        transition width == 64 {
+            true -> slice_slot(self.slice_length_cell(source, state, 0, expression))
+            _ -> return -1
+        }
+    }
+    machine slice_slot(slot: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (slot >= first) && (slot - first < self.state_parameter_count(state)) {
+            true -> save(OmegaEquationTerm::SliceLength(slot))
             _ -> return -1
         }
     }
@@ -179,6 +193,7 @@ data OmegaEquationHead {
     case Unknown;
     case Constant(value: i32);
     case Cell(slot: i32);
+    case SliceLength(slot: i32);
     case Addition(left: OmegaEquationValue, right: OmegaEquationValue);
     case Product(left: OmegaEquationValue, right: OmegaEquationValue);
 }
@@ -192,6 +207,7 @@ machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: Omeg
         transition term {
             OmegaEquationTerm::Constant{value} -> return OmegaEquationHead::Constant(value)
             OmegaEquationTerm::Parameter{slot} -> return OmegaEquationHead::Cell(slot)
+            OmegaEquationTerm::SliceLength{slot} -> return OmegaEquationHead::SliceLength(slot)
             OmegaEquationTerm::Addition{left, right} -> return OmegaEquationHead::Addition(OmegaEquationValue::Captured(left), OmegaEquationValue::Captured(right))
             OmegaEquationTerm::Product{left, right} -> return OmegaEquationHead::Product(OmegaEquationValue::Captured(left), OmegaEquationValue::Captured(right))
         }
@@ -199,7 +215,7 @@ machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: Omeg
     machine checked(expression: i32) {
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Literal -> constant(self.value_payloads[expression])
-            OmegaCheckedValueKind::Place -> cell(self.sum_operand(state, expression))
+            OmegaCheckedValueKind::Place -> place(expression, self.sum_operand(state, expression))
             OmegaCheckedValueKind::ExactAddition -> binary(expression)
             OmegaCheckedValueKind::ExactWordArithmetic -> binary(expression)
             OmegaCheckedValueKind::WidthBoundArithmetic -> binary(expression)
@@ -209,8 +225,14 @@ machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: Omeg
     machine constant(value: i32) {
         transition value >= 0 { true -> return OmegaEquationHead::Constant(value) _ -> return OmegaEquationHead::Unknown }
     }
-    machine cell(slot: i32) {
-        transition slot >= 0 { true -> return OmegaEquationHead::Cell(slot) _ -> return OmegaEquationHead::Unknown }
+    machine place(expression: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> return OmegaEquationHead::Cell(slot)
+            _ -> slice_length(self.checked_slice_length_slot(expression))
+        }
+    }
+    machine slice_length(slot: i32) {
+        transition slot >= 0 { true -> return OmegaEquationHead::SliceLength(slot) _ -> return OmegaEquationHead::Unknown }
     }
     machine binary(expression: i32) {
         let op: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
@@ -233,6 +255,7 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
     transition self.equation_terms[term] {
         OmegaEquationTerm::Constant{value} -> constant(head, value)
         OmegaEquationTerm::Parameter{slot} -> parameter(head, slot)
+        OmegaEquationTerm::SliceLength{slot} -> slice_length(head, slot)
         OmegaEquationTerm::Addition{left, right} -> addition(head, left, right)
         OmegaEquationTerm::Product{left, right} -> product(head, left, right)
     }
@@ -244,6 +267,27 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
             OmegaEquationBindings::Current -> return (self.immutable_integer_cell(state, slot, 32) == 1) && (self.equation_is_cell(head, slot) == 1)
             OmegaEquationBindings::Call{first, count, target} -> argument(head, self.equation_argument(slot, first, count, target))
         }
+    }
+    machine slice_length(head: OmegaEquationHead, slot: i32) {
+        transition bindings {
+            OmegaEquationBindings::Current -> return self.equation_is_slice_length(head, slot)
+            OmegaEquationBindings::Call{first, count, target} -> slice_argument(head, self.equation_argument(slot, first, count, target))
+        }
+    }
+    machine slice_argument(head: OmegaEquationHead, expression: i32) {
+        transition expression >= 0 {
+            true -> slice_kind(head, expression)
+            _ -> return 0
+        }
+    }
+    machine slice_kind(head: OmegaEquationHead, expression: i32) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::ForwardedReference -> return self.equation_is_slice_length(head, self.value_payloads[expression])
+            _ -> slice_known(head, self.checked_known_slice_length(expression))
+        }
+    }
+    machine slice_known(head: OmegaEquationHead, count: i32) {
+        transition count >= 0 { true -> constant(head, count) _ -> return 0 }
     }
     machine argument(head: OmegaEquationHead, expression: i32) {
         transition expression >= 0 {
@@ -266,6 +310,7 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
         transition self.equation_head(state, OmegaEquationValue::Checked(expression)) {
             OmegaEquationHead::Constant{value} -> constant(head, value)
             OmegaEquationHead::Cell{slot} -> return self.equation_is_cell(head, slot)
+            OmegaEquationHead::SliceLength{slot} -> return self.equation_is_slice_length(head, slot)
             _ -> return 0
         }
     }
@@ -292,6 +337,7 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
 machine OmegaScalarCompiler::atomic_equation_term(@mutable self, term: i32) -> i32 {
     transition self.equation_terms[term] {
         OmegaEquationTerm::Parameter{slot} -> return 1
+        OmegaEquationTerm::SliceLength{slot} -> return 1
         OmegaEquationTerm::Constant{value} -> return 1
         _ -> return 0
     }
@@ -301,16 +347,22 @@ machine OmegaScalarCompiler::equation_is_cell(@mutable self, node: OmegaEquation
     transition node { OmegaEquationHead::Cell{slot} -> return slot == expected _ -> return 0 }
 }
 
+machine OmegaScalarCompiler::equation_is_slice_length(@mutable self, node: OmegaEquationHead, expected: i32) -> i32 {
+    transition node { OmegaEquationHead::SliceLength{slot} -> return slot == expected _ -> return 0 }
+}
+
 // Evaluate only nonnegative inputs whose exact product or sum also fits the
 // evaluator's positive i32 range. An unrepresented u32 cannot become evidence.
 machine OmegaScalarCompiler::evaluate_equation_term(@mutable self, term: i32, first: i32, count: i32, target: i32) -> i32 {
     transition self.equation_terms[term] {
         OmegaEquationTerm::Constant{n} -> return n
         OmegaEquationTerm::Parameter{slot} -> literal(self.equation_argument(slot, first, count, target))
+        OmegaEquationTerm::SliceLength{slot} -> slice_literal(self.equation_argument(slot, first, count, target))
         OmegaEquationTerm::Addition{a,b} -> add(self.evaluate_equation_term(a, first, count, target), self.evaluate_equation_term(b, first, count, target))
         OmegaEquationTerm::Product{a,b} -> multiply(self.evaluate_equation_term(a, first, count, target), self.evaluate_equation_term(b, first, count, target))
     }
     machine literal(expression: i32) { transition expression >= 0 { true -> return self.interval_literal(expression) _ -> return -1 } }
+    machine slice_literal(expression: i32) { transition expression >= 0 { true -> return self.checked_known_slice_length(expression) _ -> return -1 } }
     machine add(a: i32, b: i32) { return omega_small_unsigned_sum(a, b); }
     machine multiply(a: i32, b: i32) { return omega_small_unsigned_product(a, b); }
 }

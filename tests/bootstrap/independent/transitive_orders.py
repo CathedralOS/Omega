@@ -423,6 +423,129 @@ def slice_length_order_cases():
     )
 
 
+def slice_length_extent_cases():
+    # 7. Slice-length addends in slice-extent bounds (`suf.length <= s.length - base`,
+    #    `i <= buf.length - needle.length`), exact subtraction cancellation
+    #    (`s.length - suf.length`), `SliceExtent` successor bounds (`needle.length > 0`),
+    #    and offset slice reads (`s[base + i]`).
+    pos_ends_with_ci = (
+        b"machine to_lower(c: u8) -> u8 { transition c >= 65 && c <= 90 { true -> ((c as u64) + 32) as u8, _ -> c } }\n"
+        b"machine ends_with_ci(s: @[u8], suf: @[u8]) -> bool terminates? {\n"
+        b"    transition suf.length <= s.length { true -> walk(s, suf, s.length - suf.length, 0), _ -> false }\n"
+        b"    machine walk(s: @[u8], suf: @[u8], base: u64, i: u64) -> bool\n"
+        b"    requires base <= s.length, suf.length <= s.length - base terminates? {\n"
+        b"        transition i < suf.length { true -> step(s, suf, base, i), _ -> true }\n"
+        b"    }\n"
+        b"    machine step(s: @[u8], suf: @[u8], base: u64, i: u64) -> bool\n"
+        b"    requires base <= s.length, suf.length <= s.length - base, i < suf.length terminates? {\n"
+        b"        transition to_lower(s[base + i]) == to_lower(suf[i]) { true -> walk(s, suf, base, i + 1), _ -> false }\n"
+        b"    }\n"
+        b"}\n"
+        b'machine main() -> u8 terminates? {\n'
+        b'    let a: bool = ends_with_ci("tool.BAT", ".bat");\n'
+        b'    let b: bool = ends_with_ci("tool.exe", ".bat");\n'
+        b'    let c: bool = ends_with_ci("ab", ".bat");\n'
+        b"    match a && !b && !c { true -> 42, _ -> 7 }\n"
+        b"}\n"
+    )
+    pos_contains_substr = (
+        b"machine has_prefix_at(buf: @[u8], pos: u64, lit: @[u8]) -> bool terminates? {\n"
+        b"    transition pos <= buf.length && lit.length <= buf.length - pos { true -> walk(buf, pos, lit, 0), _ -> false }\n"
+        b"    machine walk(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool\n"
+        b"    requires pos <= buf.length, lit.length <= buf.length - pos terminates? {\n"
+        b"        transition i < lit.length { true -> step(buf, pos, lit, i), _ -> true }\n"
+        b"    }\n"
+        b"    machine step(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool\n"
+        b"    requires pos <= buf.length, lit.length <= buf.length - pos, i < lit.length terminates? {\n"
+        b"        transition buf[pos + i] == lit[i] { true -> walk(buf, pos, lit, i + 1), _ -> false }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine contains_substr(buf: @[u8], needle: @[u8]) -> bool terminates? {\n"
+        b"    transition needle.length > 0 && needle.length <= buf.length { true -> walk(buf, needle, 0), _ -> false }\n"
+        b"    machine walk(buf: @[u8], needle: @[u8], i: u64) -> bool\n"
+        b"    requires needle.length > 0, needle.length <= buf.length terminates? {\n"
+        b"        transition i <= buf.length - needle.length { true -> step(buf, needle, i), _ -> false }\n"
+        b"    }\n"
+        b"    machine step(buf: @[u8], needle: @[u8], i: u64) -> bool\n"
+        b"    requires needle.length > 0, needle.length <= buf.length, i <= buf.length - needle.length terminates? {\n"
+        b"        transition has_prefix_at(buf, i, needle) { true -> true, _ -> walk(buf, needle, i + 1) }\n"
+        b"    }\n"
+        b"}\n"
+        b'machine main() -> u8 terminates? {\n'
+        b'    let a: bool = contains_substr("version = 4; assumed_binding", "assumed_binding");\n'
+        b'    let b: bool = contains_substr("version = 4", "assumed_binding");\n'
+        b'    let c: bool = contains_substr("abc", "xyz");\n'
+        b"    match a && !b && !c { true -> 42, _ -> 7 }\n"
+        b"}\n"
+    )
+    pos_known_sub = (
+        b"machine last_eq(s: @[u8], suf: @[u8], base: u64, i: u64) -> u8\n"
+        b"requires base <= s.length, suf.length <= s.length - base, i < suf.length {\n"
+        b"    match s[base + i] == suf[i] { true -> 42, _ -> 7 }\n"
+        b"}\n"
+        b"machine check(s: @[u8]) -> u8 {\n"
+        b'    transition s.length >= 3 { true -> last_eq(s, "abc", s.length - 3, 2), _ -> 7 }\n'
+        b"}\n"
+        b'machine main() -> u8 { check("xxabc") }\n'
+    )
+    neg_incl_index = (
+        b"machine bad(s: @[u8], suf: @[u8], base: u64, i: u64) -> u8\n"
+        b"requires base <= s.length, suf.length <= s.length - base, i <= suf.length {\n"
+        b"    s[base + i]\n"
+        b"}\n"
+        b'machine main() -> u8 { bad("abcd", "cd", 2, 0) }\n'
+    )
+    neg_wrong_slice = (
+        b"machine bad(s: @[u8], other: @[u8], suf: @[u8], base: u64, i: u64) -> u8\n"
+        b"requires base <= s.length, suf.length <= other.length - base, i < suf.length {\n"
+        b"    s[base + i]\n"
+        b"}\n"
+        b'machine main() -> u8 { bad("abcd", "abcd", "cd", 2, 0) }\n'
+    )
+    neg_cancel_strict = (
+        b"machine need_lt(s: @[u8], suf: @[u8], base: u64) -> u8\n"
+        b"requires base <= s.length, suf.length < s.length - base { 42 }\n"
+        b"machine bad(s: @[u8], suf: @[u8]) -> u8 {\n"
+        b"    transition suf.length <= s.length { true -> need_lt(s, suf, s.length - suf.length), _ -> 7 }\n"
+        b"}\n"
+        b'machine main() -> u8 { bad("abcd", "cd") }\n'
+    )
+    neg_cancel_unproved = (
+        b"machine need_le(s: @[u8], suf: @[u8], base: u64) -> u8\n"
+        b"requires base <= s.length, suf.length <= s.length - base { 42 }\n"
+        b"machine bad(s: @[u8], suf: @[u8]) -> u8 {\n"
+        b"    transition s.length >= 1 { true -> need_le(s, suf, s.length - 1), _ -> 7 }\n"
+        b"}\n"
+        b'machine main() -> u8 { bad("abcd", "cd") }\n'
+    )
+    neg_succ_zero = (
+        b"machine bad(buf: @[u8], needle: @[u8], i: u64) -> u64\n"
+        b"requires needle.length <= buf.length, i <= buf.length - needle.length {\n"
+        b"    i + 1\n"
+        b"}\n"
+        b'machine main() -> u8 { match bad("abcd", "ab", 0) == 1 { true -> 42, _ -> 7 } }\n'
+    )
+    neg_sub_unguarded = (
+        b"machine bad(buf: @[u8], needle: @[u8]) -> u64 { buf.length - needle.length }\n"
+        b'machine main() -> u8 { match bad("abcd", "ab") == 2 { true -> 42, _ -> 7 } }\n'
+    )
+    return (
+        [
+            ("slice-extent-ends-with-ci", encode([("app", 1)], [], [(0, pos_ends_with_ci)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("slice-extent-has-prefix-and-contains-substr", encode([("app", 1)], [], [(0, pos_contains_substr)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("slice-extent-known-slice-subtraction", encode([("app", 1)], [], [(0, pos_known_sub)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("slice-extent-inclusive-index-refused", encode([("app", 1)], [], [(0, neg_incl_index)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-extent-wrong-slice-refused", encode([("app", 1)], [], [(0, neg_wrong_slice)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-extent-cancel-strict-refused", encode([("app", 1)], [], [(0, neg_cancel_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-extent-cancel-unproved-subtrahend-refused", encode([("app", 1)], [], [(0, neg_cancel_unproved)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-extent-successor-without-positive-refused", encode([("app", 1)], [], [(0, neg_succ_zero)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-extent-subtraction-without-order-refused", encode([("app", 1)], [], [(0, neg_sub_unguarded)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -438,4 +561,7 @@ if __name__ == "__main__":
     slice_pos, slice_neg = slice_length_order_cases()
     programs.extend(slice_pos)
     refusals.extend(slice_neg)
+    extent_pos, extent_neg = slice_length_extent_cases()
+    programs.extend(extent_pos)
+    refusals.extend(extent_neg)
     run_cases(__doc__, programs, refusals)
