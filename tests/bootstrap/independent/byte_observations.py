@@ -71,5 +71,68 @@ refusals = [
      "machine main()->u8 {42}", 1),
 ]
 
+INT_PATH = "numeric/integer.omg"
+INT_CATALOG = (ROOT / "source/library/core" / INT_PATH).read_bytes()
+INT_IMPORT = "use {omega}/language/core/numeric/integer.omg as ints;"
+
+programs.append((
+    "core-integer-bit-primitives",
+    packet(
+        INT_IMPORT + """
+machine main() -> u8 terminates? {
+    let ok_ctz32: bool = |ints|::trailing_zeros_u32(0u32) == 32u32
+        && |ints|::trailing_zeros_u32(1u32) == 0u32
+        && |ints|::trailing_zeros_u32(16u32) == 4u32
+        && |ints|::trailing_zeros_u32(2147483648u32) == 31u32;
+    let ok_ctz64: bool = |ints|::trailing_zeros_u64(0u64) == 64u64
+        && |ints|::trailing_zeros_u64(1u64) == 0u64
+        && |ints|::trailing_zeros_u64(9223372036854775808u64) == 63u64
+        && |ints|::trailing_zeros_u64(18446744073709551615u64) == 0u64;
+    let ok_clz32: bool = |ints|::leading_zeros_u32(0u32) == 32u32
+        && |ints|::leading_zeros_u32(1u32) == 31u32
+        && |ints|::leading_zeros_u32(2147483648u32) == 0u32;
+    let ok_clz64: bool = |ints|::leading_zeros_u64(0u64) == 64u64
+        && |ints|::leading_zeros_u64(1u64) == 63u64
+        && |ints|::leading_zeros_u64(9223372036854775808u64) == 0u64
+        && |ints|::leading_zeros_u64(18446744073709551615u64) == 0u64;
+    let ok_bswap32: bool = |ints|::swap_bytes_u32(305419896u32) == 2018915346u32
+        && |ints|::swap_bytes_u32(2147483649u32) == 16777344u32;
+    let ok_bswap64: bool = |ints|::swap_bytes_u64(81985529216486895u64) == 17279655951921914625u64
+        && |ints|::swap_bytes_u64(9223372036854775809u64) == 72057594037928064u64;
+    match ok_ctz32 && ok_ctz64 && ok_clz32 && ok_clz64 && ok_bswap32 && ok_bswap64 {
+        true -> 42,
+        _ -> 7
+    }
+}
+""",
+        source=INT_CATALOG,
+        path=INT_PATH,
+    ),
+    42,
+))
+refusals.extend([
+    (
+        "integer-primitive-non-core-owner",
+        packet(
+            'use {dep}/numeric/integer.omg as ints; machine main()->u8 { match |ints|::trailing_zeros_u32(1u32) == 0u32 { true -> 42, _ -> 7 } }',
+            source=b"public machine trailing_zeros_u32(value: u32) -> u32 reaches none;\n",
+            path=INT_PATH,
+            role=0,
+            edges=[(0, 1, "dep")],
+        ),
+        1,
+    ),
+    (
+        "integer-primitive-wrong-signature",
+        packet(
+            INT_IMPORT + 'machine main()->u8 { match |ints|::trailing_zeros_u32(1u8) == 0u8 { true -> 42, _ -> 7 } }',
+            source=b"public machine trailing_zeros_u32(value: u8) -> u8 reaches none;\n",
+            path=INT_PATH,
+            role=1,
+        ),
+        2,
+    ),
+])
+
 if __name__ == "__main__":
     run_cases(__doc__, programs, refusals)

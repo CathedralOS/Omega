@@ -1,13 +1,24 @@
 // The ordinary parameter cell contains the shared descriptor (address, length).
 // No byte is read until the remaining length has been checked.
 machine OmegaScalarCompiler::emit_byte_observation(@mutable self, kind: OmegaByteObservation, parameter: i32) -> i32 {
-    let good: i32 = self.tape.new_label();
-    let bad: i32 = self.tape.new_label();
-    transition (good >= 0) && (bad >= 0) && (self.emit_value_load(parameter) == 1) &&
-        (self.tape.emit_rr(10, 2, 0) == 1) && (self.tape.emit_imm(1, 8, 0) == 1) &&
-        (self.tape.emit_rr(3, 0, 1) == 1) && (self.tape.emit_rr(10, 3, 0) == 1) {
-        true -> select(good, bad)
-        _ -> return 0
+    transition kind {
+        OmegaByteObservation::TrailingZerosU64 -> return self.emit_integer_bit_primitive(kind, parameter)
+        OmegaByteObservation::TrailingZerosU32 -> return self.emit_integer_bit_primitive(kind, parameter)
+        OmegaByteObservation::LeadingZerosU64 -> return self.emit_integer_bit_primitive(kind, parameter)
+        OmegaByteObservation::LeadingZerosU32 -> return self.emit_integer_bit_primitive(kind, parameter)
+        OmegaByteObservation::SwapBytesU64 -> return self.emit_integer_bit_primitive(kind, parameter)
+        OmegaByteObservation::SwapBytesU32 -> return self.emit_integer_bit_primitive(kind, parameter)
+        _ -> slice_observation()
+    }
+    machine slice_observation() {
+        let good: i32 = self.tape.new_label();
+        let bad: i32 = self.tape.new_label();
+        transition (good >= 0) && (bad >= 0) && (self.emit_value_load(parameter) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) && (self.tape.emit_imm(1, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 1) == 1) && (self.tape.emit_rr(10, 3, 0) == 1) {
+            true -> select(good, bad)
+            _ -> return 0
+        }
     }
     machine select(good: i32, bad: i32) {
         transition kind {
@@ -109,4 +120,119 @@ machine OmegaScalarCompiler::utf8_lead(@mutable self, label: i32, tails: i32, lo
     return (self.tape.define_label(label) == 1) && (self.tape.emit_imm(6, tails, 0) == 1) &&
         (self.tape.emit_imm(7, low, 0) == 1) && (self.tape.emit_imm(8, high, 0) == 1) &&
         (self.tape.emit_jump_label(12, loop_label) == 1);
+}
+
+// Core unsigned scalar bit-count and byte-swap primitives from numeric/integer.omg.
+// Uses exact unsigned halving/byte-stepping so bit 63 is handled identically to native instructions.
+machine OmegaScalarCompiler::emit_integer_bit_primitive(@mutable self, kind: OmegaByteObservation, parameter: i32) -> i32 {
+    transition self.emit_value_load(parameter) {
+        1 -> select()
+        _ -> return 0
+    }
+    machine select() {
+        transition kind {
+            OmegaByteObservation::TrailingZerosU64 -> ctz(64)
+            OmegaByteObservation::TrailingZerosU32 -> ctz(32)
+            OmegaByteObservation::LeadingZerosU64 -> clz(64)
+            OmegaByteObservation::LeadingZerosU32 -> clz(32)
+            OmegaByteObservation::SwapBytesU64 -> bswap(8)
+            OmegaByteObservation::SwapBytesU32 -> bswap(4)
+            _ -> return 0
+        }
+    }
+    machine ctz(width: i32) {
+        let lp: i32 = self.tape.new_label();
+        let neg: i32 = self.tape.new_label();
+        let next: i32 = self.tape.new_label();
+        let dn: i32 = self.tape.new_label();
+        return (lp >= 0) && (neg >= 0) && (next >= 0) && (dn >= 0) &&
+            (self.tape.emit_imm(1, width, 0) == 1) &&
+            (self.tape.emit_rx_label(13, 0, dn) == 1) &&
+            (self.tape.emit_imm(1, 0, 0) == 1) &&
+            (self.tape.emit_imm(2, 2, 0) == 1) &&
+            (self.tape.emit_imm(3, 1, 0) == 1) &&
+            (self.tape.emit_imm(4, 0, 0) == 1) &&
+            (self.tape.emit_imm(5, 0, -2147483648) == 1) &&
+            (self.tape.emit_imm(6, 0, 1073741824) == 1) &&
+            (self.tape.define_label(lp) == 1) &&
+            (self.tape.emit_rr(2, 7, 0) == 1) &&
+            (self.tape.emit_rr(7, 7, 2) == 1) &&
+            (self.tape.emit_rx_label(14, 7, dn) == 1) &&
+            (self.tape.emit_rrx_label(15, 0, 4, neg) == 1) &&
+            (self.tape.emit_rr(6, 0, 2) == 1) &&
+            (self.tape.emit_jump_label(12, next) == 1) &&
+            (self.tape.define_label(neg) == 1) &&
+            (self.tape.emit_rr(3, 0, 5) == 1) &&
+            (self.tape.emit_rr(6, 0, 2) == 1) &&
+            (self.tape.emit_rr(3, 0, 6) == 1) &&
+            (self.tape.define_label(next) == 1) &&
+            (self.tape.emit_rr(3, 1, 3) == 1) &&
+            (self.tape.emit_jump_label(12, lp) == 1) &&
+            (self.tape.define_label(dn) == 1) &&
+            (self.tape.emit_rr(2, 0, 1) == 1) &&
+            (self.tape.emit_ret() == 1);
+    }
+    machine clz(width: i32) {
+        let lp: i32 = self.tape.new_label();
+        let neg: i32 = self.tape.new_label();
+        let next: i32 = self.tape.new_label();
+        let dn: i32 = self.tape.new_label();
+        return (lp >= 0) && (neg >= 0) && (next >= 0) && (dn >= 0) &&
+            (self.tape.emit_imm(1, width, 0) == 1) &&
+            (self.tape.emit_imm(2, 2, 0) == 1) &&
+            (self.tape.emit_imm(3, 1, 0) == 1) &&
+            (self.tape.emit_imm(4, 0, 0) == 1) &&
+            (self.tape.emit_imm(5, 0, -2147483648) == 1) &&
+            (self.tape.emit_imm(6, 0, 1073741824) == 1) &&
+            (self.tape.define_label(lp) == 1) &&
+            (self.tape.emit_rx_label(13, 0, dn) == 1) &&
+            (self.tape.emit_rr(4, 1, 3) == 1) &&
+            (self.tape.emit_rrx_label(15, 0, 4, neg) == 1) &&
+            (self.tape.emit_rr(6, 0, 2) == 1) &&
+            (self.tape.emit_jump_label(12, next) == 1) &&
+            (self.tape.define_label(neg) == 1) &&
+            (self.tape.emit_rr(3, 0, 5) == 1) &&
+            (self.tape.emit_rr(6, 0, 2) == 1) &&
+            (self.tape.emit_rr(3, 0, 6) == 1) &&
+            (self.tape.define_label(next) == 1) &&
+            (self.tape.emit_jump_label(12, lp) == 1) &&
+            (self.tape.define_label(dn) == 1) &&
+            (self.tape.emit_rr(2, 0, 1) == 1) &&
+            (self.tape.emit_ret() == 1);
+    }
+    machine bswap(bytes: i32) {
+        let lp: i32 = self.tape.new_label();
+        let neg: i32 = self.tape.new_label();
+        let acc: i32 = self.tape.new_label();
+        let dn: i32 = self.tape.new_label();
+        return (lp >= 0) && (neg >= 0) && (acc >= 0) && (dn >= 0) &&
+            (self.tape.emit_imm(1, 0, 0) == 1) &&
+            (self.tape.emit_imm(2, 256, 0) == 1) &&
+            (self.tape.emit_imm(3, 1, 0) == 1) &&
+            (self.tape.emit_imm(4, 0, 0) == 1) &&
+            (self.tape.emit_imm(5, bytes, 0) == 1) &&
+            (self.tape.emit_imm(6, 0, -2147483648) == 1) &&
+            (self.tape.emit_imm(8, 0, 8388608) == 1) &&
+            (self.tape.define_label(lp) == 1) &&
+            (self.tape.emit_rx_label(13, 5, dn) == 1) &&
+            (self.tape.emit_rrx_label(15, 0, 4, neg) == 1) &&
+            (self.tape.emit_rr(2, 7, 0) == 1) &&
+            (self.tape.emit_rr(7, 7, 2) == 1) &&
+            (self.tape.emit_rr(6, 0, 2) == 1) &&
+            (self.tape.emit_jump_label(12, acc) == 1) &&
+            (self.tape.define_label(neg) == 1) &&
+            (self.tape.emit_rr(3, 0, 6) == 1) &&
+            (self.tape.emit_rr(2, 7, 0) == 1) &&
+            (self.tape.emit_rr(7, 7, 2) == 1) &&
+            (self.tape.emit_rr(6, 0, 2) == 1) &&
+            (self.tape.emit_rr(3, 0, 8) == 1) &&
+            (self.tape.define_label(acc) == 1) &&
+            (self.tape.emit_rr(5, 1, 2) == 1) &&
+            (self.tape.emit_rr(3, 1, 7) == 1) &&
+            (self.tape.emit_rr(4, 5, 3) == 1) &&
+            (self.tape.emit_jump_label(12, lp) == 1) &&
+            (self.tape.define_label(dn) == 1) &&
+            (self.tape.emit_rr(2, 0, 1) == 1) &&
+            (self.tape.emit_ret() == 1);
+    }
 }
