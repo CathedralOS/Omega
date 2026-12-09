@@ -345,6 +345,9 @@ pub(super) fn validate_encoded_effects(
             | MachineSemanticKind::PackedSubI32x4
             | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
             | MachineSemanticKind::PackedConcatU8x8
+            | MachineSemanticKind::PackedWidenAddU8x8ToI16x8
+            | MachineSemanticKind::PackedWidenAddLowU8x16ToI16x8
+            | MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8
             | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
     ) && (declaration.memory != crate::MachineMemoryEffect::PackedBinary16BytesV1
         || !matches!(

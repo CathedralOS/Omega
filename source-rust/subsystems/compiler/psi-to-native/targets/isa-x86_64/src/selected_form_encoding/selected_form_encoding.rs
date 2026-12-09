@@ -416,7 +416,14 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedFmaF32x8Reg
             | SelectedInstructionKind::PackedHsumF32x8ToF32Reg
             | SelectedInstructionKind::PackedConcatU8x8
+            | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
+            | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
+            | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8
             | SelectedInstructionKind::PackedConcatU8x8Reg
+            | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
+            | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
+            | SelectedInstructionKind::PackedMulAddI16x8Reg
+            | SelectedInstructionKind::PackedMulSubI16x8Reg
             | SelectedInstructionKind::PackedBitSelectI16x8Reg
             | SelectedInstructionKind::PackedClmulXorU64x2Reg
             | SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }

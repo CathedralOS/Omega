@@ -139,6 +139,9 @@ impl SelectedInstructionKind {
             | Self::PackedInterleave4U8x16
             | Self::PackedInterleave4U8x8
             | Self::PackedConcatU8x8
+            | Self::PackedWidenAddU8x8ToI16x8
+            | Self::PackedWidenAddLowU8x16ToI16x8
+            | Self::PackedWidenAddHighU8x16ToI16x8
             | Self::PackedNarrowPairI16x8ToU8x16Saturating
             | Self::PackedWidenDupU8x4ToI16x8
             | Self::PackedRoundingShiftRightArithmeticI32x4 { .. }
@@ -368,6 +371,8 @@ impl SelectedInstructionKind {
             | Self::PackedConvertI32x4ToF32x4Reg
             | Self::PackedConvertF32x4ToI32x4SaturatingReg
             | Self::PackedMulAddI32x4Reg
+            | Self::PackedMulAddI16x8Reg
+            | Self::PackedMulSubI16x8Reg
             | Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
             | Self::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
             | Self::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
@@ -380,6 +385,8 @@ impl SelectedInstructionKind {
             | Self::PackedFmaF32x8Reg
             | Self::PackedHsumF32x8ToF32Reg
             | Self::PackedConcatU8x8Reg
+            | Self::PackedWidenAddU8x8ToI16x8Reg
+            | Self::PackedWidenAddHighU8x16ToI16x8Reg
             | Self::PackedShuffleGeneralI16x8Reg { .. } => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
@@ -847,6 +854,9 @@ impl SelectedInstructionKind {
             | Self::PackedInterleave4U8x16
             | Self::PackedInterleave4U8x8
             | Self::PackedConcatU8x8
+            | Self::PackedWidenAddU8x8ToI16x8
+            | Self::PackedWidenAddLowU8x16ToI16x8
+            | Self::PackedWidenAddHighU8x16ToI16x8
             | Self::PackedNarrowPairI16x8ToU8x16Saturating
             | Self::PackedWidenDupU8x4ToI16x8
             | Self::PackedRoundingShiftRightArithmeticI32x4 { .. }
@@ -1054,6 +1064,8 @@ impl SelectedInstructionKind {
             | Self::PackedConvertI32x4ToF32x4Reg
             | Self::PackedConvertF32x4ToI32x4SaturatingReg
             | Self::PackedMulAddI32x4Reg
+            | Self::PackedMulAddI16x8Reg
+            | Self::PackedMulSubI16x8Reg
             | Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
             | Self::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
             | Self::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
@@ -1067,6 +1079,8 @@ impl SelectedInstructionKind {
             | Self::PackedFmaF32x8Reg
             | Self::PackedHsumF32x8ToF32Reg
             | Self::PackedConcatU8x8Reg
+            | Self::PackedWidenAddU8x8ToI16x8Reg
+            | Self::PackedWidenAddHighU8x16ToI16x8Reg
             | Self::PackedShuffleGeneralI16x8Reg { .. }
             | Self::PackedDeinterleave3U8x16MemToRegs
             | Self::PackedInterleave3U8x16RegsToMem

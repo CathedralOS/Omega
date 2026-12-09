@@ -4,6 +4,9 @@ use selected_instructions::scratch::StampMap;
 
 /// AArch64 post-promotion NEON register-level fusion:
 /// - `PackedMulI32x4Reg(a, b) + PackedAddU32x4Reg(c, prod)` -> `PackedMulAddI32x4Reg(a, b, c)` (`mla.4s`)
+/// - `PackedMulI16x8Reg(a, b) + PackedAddI16x8Reg(c, prod)` -> `PackedMulAddI16x8Reg(a, b, c)` (`mla.8h`)
+/// - `PackedMulI16x8Reg(a, b) + PackedSubI16x8Reg(c, prod)` -> `PackedMulSubI16x8Reg(a, b, c)` (`mls.8h`)
+/// - `2x PackedWidenU8x8ToI16x8Reg + PackedAddI16x8Reg` -> `PackedWidenAddU8x8ToI16x8Reg` (`uaddl.8h`)
 /// - `2x PackedRoundingShiftRightArithmeticI32x4Reg { count } + PackedPackI32x4PairToI16x8SaturatingReg`
 ///   -> `PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count }` (`sqrshrn.4h` + `sqrshrn2.8h`)
 /// - `2x PackedShiftRightArithmeticI16x8Reg { count } + PackedNarrowPairI16x8ToU8x16SaturatingReg`
@@ -21,6 +24,10 @@ pub(super) fn fuse_neon_reg_ops(
     }
     let fma_key = packed_keys.fma_f32x4_reg;
     let fma_row = fma_key.and_then(|k| environment.constraint(k));
+    let mla16_key = packed_keys.mul_add_i16x8_reg;
+    let mla16_row = mla16_key.and_then(|k| environment.constraint(k));
+    let uaddl_key = packed_keys.abs_diff_i16x8_reg;
+    let uaddl_row = uaddl_key.and_then(|k| environment.constraint(k));
     let pack_key = packed_keys.pack_i32x4_pair_to_i16x8_reg;
     let pack_row = pack_key.and_then(|k| environment.constraint(k));
     let narrow_pair_key = packed_keys.narrow_pair_i16x8_to_u8x16_reg;
@@ -28,6 +35,8 @@ pub(super) fn fuse_neon_reg_ops(
     let narrow_u8x8_key = packed_keys.narrow_u8x8_reg;
     let narrow_u8x8_row = environment.constraint(narrow_u8x8_key);
     if fma_row.is_none()
+        && mla16_row.is_none()
+        && uaddl_row.is_none()
         && pack_row.is_none()
         && narrow_pair_row.is_none()
         && narrow_u8x8_row.is_none()
@@ -36,13 +45,24 @@ pub(super) fn fuse_neon_reg_ops(
     }
 
     let use_counts = collect_vreg_use_counts(function);
+    let max_vreg = function
+        .virtual_registers
+        .iter()
+        .map(|v| v.id.0 as usize)
+        .max()
+        .map_or(0, |m| m + 1);
     let mut fused_transfers: Vec<(usize, usize, usize)> = Vec::new();
     let mut mul_defs: StampMap<(usize, VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
+    let mut mul16_defs: Vec<Option<(usize, VirtualRegisterId, VirtualRegisterId)>> =
+        vec![None; max_vreg];
+    let mut widen_u8x8_defs: Vec<Option<(usize, VirtualRegisterId)>> = vec![None; max_vreg];
     let mut srshr_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
     let mut sshr16_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
 
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
         mul_defs.clear();
+        mul16_defs.fill(None);
+        widen_u8x8_defs.fill(None);
         srshr_defs.clear();
         sshr16_defs.clear();
 
@@ -59,6 +79,32 @@ pub(super) fn fuse_neon_reg_ops(
                         && use_counts.get(dst.0).copied() == Some(1)
                     {
                         mul_defs.insert(dst.0, (i_idx, a, b));
+                    }
+                }
+                SelectedInstructionKind::PackedMulI16x8Reg if inst.operands.len() == 3 => {
+                    let a = inst.operands[0].virtual_register;
+                    let b = inst.operands[1].virtual_register;
+                    let dst = inst.operands[2].virtual_register;
+                    if inst.provenance.edges.is_empty()
+                        && !multi_def_vregs.contains(&dst)
+                        && !multi_def_vregs.contains(&a)
+                        && !multi_def_vregs.contains(&b)
+                        && use_counts.get(dst.0).copied() == Some(1)
+                        && let Some(slot) = mul16_defs.get_mut(dst.0 as usize)
+                    {
+                        *slot = Some((i_idx, a, b));
+                    }
+                }
+                SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg if inst.operands.len() == 2 => {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if inst.provenance.edges.is_empty()
+                        && !multi_def_vregs.contains(&dst)
+                        && !multi_def_vregs.contains(&src)
+                        && use_counts.get(dst.0).copied() == Some(1)
+                        && let Some(slot) = widen_u8x8_defs.get_mut(dst.0 as usize)
+                    {
+                        *slot = Some((i_idx, src));
                     }
                 }
                 SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { count }
@@ -103,6 +149,66 @@ pub(super) fn fuse_neon_reg_ops(
                             inst.kind = SelectedInstructionKind::PackedMulAddI32x4Reg;
                             inst.constraint = key;
                             inst.operands = make_operands(row, &[a, b, c, dst]);
+                            inst.implicit_uses = row.implicit_uses.clone();
+                            inst.implicit_defs = row.implicit_defs.clone();
+                            inst.clobbers = row.clobbers.clone();
+                            fused_transfers.push((b_idx, mul_idx, i_idx));
+                        }
+                    }
+                }
+                SelectedInstructionKind::PackedAddI16x8Reg if inst.operands.len() == 3 => {
+                    let lhs = inst.operands[0].virtual_register;
+                    let rhs = inst.operands[1].virtual_register;
+                    let dst = inst.operands[2].virtual_register;
+                    if lhs != rhs
+                        && let (Some(key), Some(row)) = (uaddl_key, uaddl_row)
+                        && let (Some((l_idx, l_src)), Some((r_idx, r_src))) = (
+                            widen_u8x8_defs.get(lhs.0 as usize).copied().flatten(),
+                            widen_u8x8_defs.get(rhs.0 as usize).copied().flatten(),
+                        )
+                    {
+                        inst.kind = SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg;
+                        inst.constraint = key;
+                        inst.operands = make_operands(row, &[l_src, r_src, dst]);
+                        inst.implicit_uses = row.implicit_uses.clone();
+                        inst.implicit_defs = row.implicit_defs.clone();
+                        inst.clobbers = row.clobbers.clone();
+                        fused_transfers.push((b_idx, l_idx, i_idx));
+                        fused_transfers.push((b_idx, r_idx, i_idx));
+                    } else if let (Some(key), Some(row)) = (mla16_key, mla16_row) {
+                        let matched = if let Some((mul_idx, a, b)) =
+                            mul16_defs.get(rhs.0 as usize).copied().flatten()
+                        {
+                            Some((mul_idx, a, b, lhs))
+                        } else if let Some((mul_idx, a, b)) =
+                            mul16_defs.get(lhs.0 as usize).copied().flatten()
+                        {
+                            Some((mul_idx, a, b, rhs))
+                        } else {
+                            None
+                        };
+                        if let Some((mul_idx, a, b, c)) = matched {
+                            inst.kind = SelectedInstructionKind::PackedMulAddI16x8Reg;
+                            inst.constraint = key;
+                            inst.operands = make_operands(row, &[a, b, c, dst]);
+                            inst.implicit_uses = row.implicit_uses.clone();
+                            inst.implicit_defs = row.implicit_defs.clone();
+                            inst.clobbers = row.clobbers.clone();
+                            fused_transfers.push((b_idx, mul_idx, i_idx));
+                        }
+                    }
+                }
+                SelectedInstructionKind::PackedSubI16x8Reg if inst.operands.len() == 3 => {
+                    if let (Some(key), Some(row)) = (mla16_key, mla16_row) {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let Some((mul_idx, a, b)) =
+                            mul16_defs.get(rhs.0 as usize).copied().flatten()
+                        {
+                            inst.kind = SelectedInstructionKind::PackedMulSubI16x8Reg;
+                            inst.constraint = key;
+                            inst.operands = make_operands(row, &[a, b, lhs, dst]);
                             inst.implicit_uses = row.implicit_uses.clone();
                             inst.implicit_defs = row.implicit_defs.clone();
                             inst.clobbers = row.clobbers.clone();

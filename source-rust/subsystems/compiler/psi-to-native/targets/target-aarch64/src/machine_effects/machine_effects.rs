@@ -274,6 +274,9 @@ fn declaration(
                 | MachineSemanticKind::PackedSubI32x4
                 | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
                 | MachineSemanticKind::PackedConcatU8x8
+                | MachineSemanticKind::PackedWidenAddU8x8ToI16x8
+                | MachineSemanticKind::PackedWidenAddLowU8x16ToI16x8
+                | MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8
                 | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
                 | MachineSemanticKind::PackedCmpEqU8x16
                 | MachineSemanticKind::PackedCmpGtI8x16
@@ -494,6 +497,9 @@ fn declaration(
                 | MachineSemanticKind::PackedSubI32x4
                 | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
                 | MachineSemanticKind::PackedConcatU8x8
+                | MachineSemanticKind::PackedWidenAddU8x8ToI16x8
+                | MachineSemanticKind::PackedWidenAddLowU8x16ToI16x8
+                | MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8
                 | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
                 | MachineSemanticKind::PackedCmpEqU8x16
                 | MachineSemanticKind::PackedCmpGtI8x16
@@ -1090,7 +1096,10 @@ fn encoded_effects(
         | S::PackedSubI32x4
         | S::PackedPackI32x4PairToI16x8Saturating
         | S::PackedNarrowPairI16x8ToU8x16Saturating
-        | S::PackedConcatU8x8 => {
+        | S::PackedConcatU8x8
+        | S::PackedWidenAddU8x8ToI16x8
+        | S::PackedWidenAddLowU8x16ToI16x8
+        | S::PackedWidenAddHighU8x16ToI16x8 => {
             let mut effects = memory(
                 vec![0, 1, 2],
                 vec![],
@@ -1384,7 +1393,11 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
-        S::PackedFmaF32x4Reg | S::PackedFmaF64x2Reg | S::PackedMulAddI32x4Reg => {
+        S::PackedFmaF32x4Reg
+        | S::PackedFmaF64x2Reg
+        | S::PackedMulAddI32x4Reg
+        | S::PackedMulAddI16x8Reg
+        | S::PackedMulSubI16x8Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
             effects.implicit_unit_clobbers = units("q31")?;
             effects
@@ -1400,6 +1413,8 @@ fn encoded_effects(
         }
         S::PackedBitSelectF32x4Reg => plain(vec![0, 1, 2], vec![3]),
         S::PackedAbsDiffI16x8Reg
+        | S::PackedWidenAddU8x8ToI16x8Reg
+        | S::PackedWidenAddHighU8x16ToI16x8Reg
         | S::PackedMulI16x8Reg
         | S::PackedTblU8x16Reg
         | S::PackedAlignRightBytesU8x16Reg
@@ -1830,6 +1845,9 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedMulI32x4
         | MachineSemanticKind::PackedSubI32x4
         | MachineSemanticKind::PackedConcatU8x8
+        | MachineSemanticKind::PackedWidenAddU8x8ToI16x8
+        | MachineSemanticKind::PackedWidenAddLowU8x16ToI16x8
+        | MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8
         | MachineSemanticKind::PackedShiftLeftBytesU8x16
         | MachineSemanticKind::PackedShiftRightBytesU8x16 => MachineSizeKnowledge::ExactBytes(16),
@@ -1854,7 +1872,9 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::TrailingZerosU32 => MachineSizeKnowledge::ExactBytes(8),
         MachineSemanticKind::PackedFmaF32x4Reg
         | MachineSemanticKind::PackedFmaF64x2Reg
-        | MachineSemanticKind::PackedMulAddI32x4Reg => MachineSizeKnowledge::EncoderResolved {
+        | MachineSemanticKind::PackedMulAddI32x4Reg
+        | MachineSemanticKind::PackedMulAddI16x8Reg
+        | MachineSemanticKind::PackedMulSubI16x8Reg => MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 4,
             maximum_bytes: Some(12),
         },

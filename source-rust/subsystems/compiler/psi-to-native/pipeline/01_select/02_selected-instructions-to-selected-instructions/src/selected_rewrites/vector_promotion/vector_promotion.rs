@@ -197,6 +197,7 @@ struct PackedRegKeys {
     sub_f32x4_reg: Option<RegisterConstraintKey>,
     mul_f32x4_reg: Option<RegisterConstraintKey>,
     fma_f32x4_reg: Option<RegisterConstraintKey>,
+    mul_add_i16x8_reg: Option<RegisterConstraintKey>,
     bit_select_f32x4_reg: Option<RegisterConstraintKey>,
     abs_diff_i16x8_reg: Option<RegisterConstraintKey>,
     bit_select_i16x8_reg: Option<RegisterConstraintKey>,
@@ -336,6 +337,7 @@ impl PackedRegKeys {
             sub_f32x4_reg: keys.packed_sub_f32x4_reg,
             mul_f32x4_reg: keys.packed_mul_f32x4_reg,
             fma_f32x4_reg: keys.packed_fma_f32x4_reg,
+            mul_add_i16x8_reg: keys.packed_mul_add_i16x8_reg,
             bit_select_f32x4_reg: keys.packed_bit_select_f32x4_reg,
             abs_diff_i16x8_reg: keys.packed_abs_diff_i16x8_reg,
             bit_select_i16x8_reg: keys.packed_bit_select_i16x8_reg,
@@ -739,12 +741,15 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
             in_count: 1,
             out_bytes: 4,
         }),
-        SelectedInstructionKind::PackedConcatU8x8 => Some(PackedOpSpec {
+        SelectedInstructionKind::PackedConcatU8x8
+        | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8 => Some(PackedOpSpec {
             in_widths: [8, 8, 0],
             in_count: 2,
             out_bytes: 16,
         }),
-        SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => Some(PackedOpSpec {
+        SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
+        | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8
+        | SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => Some(PackedOpSpec {
             in_widths: [16, 16, 0],
             in_count: 2,
             out_bytes: 16,
@@ -802,6 +807,11 @@ struct VecBlockParam {
 fn can_promote_packed_keys(packed_keys: &PackedRegKeys, kind: &SelectedInstructionKind) -> bool {
     match kind {
         SelectedInstructionKind::PackedConcatU8x8 => packed_keys.concat_u8x8_reg.is_some(),
+        SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
+        | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
+        | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8 => {
+            packed_keys.abs_diff_i16x8_reg.is_some()
+        }
         SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => {
             packed_keys.shuffle_general_i16x8_reg.is_some()
         }

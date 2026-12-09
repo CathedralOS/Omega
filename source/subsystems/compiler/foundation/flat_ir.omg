@@ -1772,6 +1772,11 @@ public const SIMD_PK_VPUNPCKLDQ_I32X4: u64            = 140;
 public const SIMD_PK_VPUNPCKHDQ_I32X4: u64            = 141;
 public const SIMD_PK_VPUNPCKLQDQ_I32X4: u64           = 142;
 public const SIMD_PK_VPUNPCKHQDQ_I32X4: u64           = 143;
+public const SIMD_PK_VPMULADDW: u64                   = 144;
+public const SIMD_PK_VPMULSUBW: u64                   = 145;
+public const SIMD_PK_VUADDL_U8X8: u64                 = 146;
+public const SIMD_PK_VUADDL_LOW_U8X16: u64            = 147;
+public const SIMD_PK_VUADDL_HIGH_U8X16: u64           = 148;
 
 // Packed SIMD operand shape: 1 = unary, 2 = binary, 3 = shift-imm, 4 = ternary, 5 = binary+shift, 0 = invalid.
 public machine simd_pk_shape(pk: u64) -> u64 terminates? {
@@ -1784,6 +1789,7 @@ public machine simd_pk_shape(pk: u64) -> u64 terminates? {
         76 -> 2, 77 -> 2, 78 -> 2, 79 -> 2, 80 -> 2,
         133 -> 2, 134 -> 2, 135 -> 2, 136 -> 2,
         140 -> 2, 141 -> 2, 142 -> 2, 143 -> 2,
+        146 -> 2, 147 -> 2, 148 -> 2,
         81 -> 2, 82 -> 2,
         83 -> 2, 84 -> 2, 85 -> 2, 86 -> 2, 87 -> 2,
         88 -> 2, 89 -> 2, 90 -> 2, 91 -> 2, 92 -> 2,
@@ -1793,7 +1799,7 @@ public machine simd_pk_shape(pk: u64) -> u64 terminates? {
         104 -> 2, 105 -> 2, 106 -> 2, 107 -> 2, 108 -> 2, 109 -> 2,
         116 -> 2, 117 -> 2, 118 -> 2, 119 -> 2, 120 -> 2, 121 -> 2,
         15 -> 3, 21 -> 3, 43 -> 3, 60 -> 3, 61 -> 3, 112 -> 3, 113 -> 3, 114 -> 3, 115 -> 3, 125 -> 3, 126 -> 3, 130 -> 3, 132 -> 3,
-        40 -> 4, 53 -> 4, 54 -> 4, 122 -> 4, 137 -> 4, 139 -> 4,
+        40 -> 4, 53 -> 4, 54 -> 4, 122 -> 4, 137 -> 4, 139 -> 4, 144 -> 4, 145 -> 4,
         55 -> 5, 129 -> 5, 131 -> 5,
         _ -> match pk >= 1 && pk <= 45 { true -> 2, _ -> 0 }
     }

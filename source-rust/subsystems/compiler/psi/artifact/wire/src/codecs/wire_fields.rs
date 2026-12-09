@@ -322,6 +322,9 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             BitXorI8x16 => writer.u8(85),
             BitAndNotU8x16 => writer.u8(86),
             AvgU8x8 => writer.u8(87),
+            WidenAddU8x8ToI16x8 => writer.u8(88),
+            WidenAddLowU8x16ToI16x8 => writer.u8(89),
+            WidenAddHighU8x16ToI16x8 => writer.u8(90),
         }
         Ok(())
     }
@@ -434,6 +437,9 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             85 => BitXorI8x16,
             86 => BitAndNotU8x16,
             87 => AvgU8x8,
+            88 => WidenAddU8x8ToI16x8,
+            89 => WidenAddLowU8x16ToI16x8,
+            90 => WidenAddHighU8x16ToI16x8,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -790,6 +796,8 @@ impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedInteger
         use semantic_vocabulary::PackedIntegerTernaryOperation::*;
         match value {
             TableLookup2U8x16 => writer.u8(0),
+            MulAddI16x8 => writer.u8(1),
+            MulSubI16x8 => writer.u8(2),
         }
         Ok(())
     }
@@ -799,6 +807,8 @@ impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedInteger
         use semantic_vocabulary::PackedIntegerTernaryOperation::*;
         Ok(match reader.u8()? {
             0 => TableLookup2U8x16,
+            1 => MulAddI16x8,
+            2 => MulSubI16x8,
             tag => {
                 return Err(CodecError::InvalidTag("PackedIntegerTernaryOperation", tag));
             }

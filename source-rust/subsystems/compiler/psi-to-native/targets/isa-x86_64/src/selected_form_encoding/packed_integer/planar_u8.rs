@@ -372,6 +372,103 @@ pub(super) fn spec(
                 BINARY_MEM,
             ))
         }
+        Kind::PackedWidenAddU8x8ToI16x8
+        | Kind::PackedWidenAddLowU8x16ToI16x8
+        | Kind::PackedWidenAddHighU8x16ToI16x8 => {
+            let family = match kind {
+                Kind::PackedWidenAddU8x8ToI16x8 => Family::PackedWidenAddU8x8ToI16x8,
+                Kind::PackedWidenAddLowU8x16ToI16x8 => Family::PackedWidenAddLowU8x16ToI16x8,
+                Kind::PackedWidenAddHighU8x16ToI16x8 => Family::PackedWidenAddHighU8x16ToI16x8,
+                _ => unreachable!(),
+            };
+            let [left, right, dst] =
+                byte_loop_registers::<3>(physical, alternative, family, operands, 3)?;
+            let mut insns = Vec::with_capacity(8);
+            match kind {
+                Kind::PackedWidenAddU8x8ToI16x8 => {
+                    insns.push(Insn::VmovqLoad {
+                        destination_xmm: 0,
+                        base: left,
+                        disp: 0,
+                    });
+                    insns.push(Insn::Vpmovzxbw {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                    });
+                    insns.push(Insn::VmovqLoad {
+                        destination_xmm: 1,
+                        base: right,
+                        disp: 0,
+                    });
+                    insns.push(Insn::Vpmovzxbw {
+                        destination_xmm: 1,
+                        source_xmm: 1,
+                    });
+                }
+                Kind::PackedWidenAddLowU8x16ToI16x8 => {
+                    insns.push(Insn::VmovdquLoad {
+                        destination_xmm: 0,
+                        base: left,
+                        disp: 0,
+                    });
+                    insns.push(Insn::Vpmovzxbw {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                    });
+                    insns.push(Insn::VmovdquLoad {
+                        destination_xmm: 1,
+                        base: right,
+                        disp: 0,
+                    });
+                    insns.push(Insn::Vpmovzxbw {
+                        destination_xmm: 1,
+                        source_xmm: 1,
+                    });
+                }
+                Kind::PackedWidenAddHighU8x16ToI16x8 => {
+                    insns.push(Insn::VmovdquLoad {
+                        destination_xmm: 0,
+                        base: left,
+                        disp: 0,
+                    });
+                    insns.push(Insn::Vpunpckhqdq {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 0,
+                    });
+                    insns.push(Insn::Vpmovzxbw {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                    });
+                    insns.push(Insn::VmovdquLoad {
+                        destination_xmm: 1,
+                        base: right,
+                        disp: 0,
+                    });
+                    insns.push(Insn::Vpunpckhqdq {
+                        destination_xmm: 1,
+                        left_xmm: 1,
+                        right_xmm: 1,
+                    });
+                    insns.push(Insn::Vpmovzxbw {
+                        destination_xmm: 1,
+                        source_xmm: 1,
+                    });
+                }
+                _ => unreachable!(),
+            }
+            insns.push(Insn::Vpaddw {
+                destination_xmm: 0,
+                left_xmm: 0,
+                right_xmm: 1,
+            });
+            insns.push(Insn::VmovdquStore {
+                base: dst,
+                disp: 0,
+                source_xmm: 0,
+            });
+            Ok(mem_spec(insns, operands, &["xmm0", "xmm1"], BINARY_MEM))
+        }
         Kind::PackedDeinterleave3U8x16MemToRegs => {
             check_alt(
                 physical,

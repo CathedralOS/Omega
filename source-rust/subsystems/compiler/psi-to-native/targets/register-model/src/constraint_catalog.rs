@@ -322,6 +322,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_sub_f32x4_reg: Option<RegisterConstraintKey>,
     pub packed_mul_f32x4_reg: Option<RegisterConstraintKey>,
     pub packed_fma_f32x4_reg: Option<RegisterConstraintKey>,
+    pub packed_mul_add_i16x8_reg: Option<RegisterConstraintKey>,
     pub packed_abs_diff_i16x8_reg: Option<RegisterConstraintKey>,
     pub packed_bit_select_i16x8_reg: Option<RegisterConstraintKey>,
     pub packed_mul_i16x8_reg: Option<RegisterConstraintKey>,

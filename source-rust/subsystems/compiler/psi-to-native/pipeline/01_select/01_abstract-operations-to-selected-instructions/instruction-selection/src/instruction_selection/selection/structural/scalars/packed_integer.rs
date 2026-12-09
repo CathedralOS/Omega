@@ -607,6 +607,30 @@ pub(crate) fn emit(
                         .packed_concat_u8x8
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 => (
+                    SelectedInstructionKind::PackedWidenAddU8x8ToI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_concat_u8x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8 => (
+                    SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_concat_u8x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 => (
+                    SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_concat_u8x8
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => (
                     SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
                     builder
@@ -618,7 +642,8 @@ pub(crate) fn emit(
             };
             let (left_bytes, right_bytes) = match operation {
                 PackedIntegerBinaryOperation::ConcatU8x8
-                | PackedIntegerBinaryOperation::AvgU8x8 => (8, 8),
+                | PackedIntegerBinaryOperation::AvgU8x8
+                | PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 => (8, 8),
                 _ => (16, 16),
             };
             (
@@ -1222,6 +1247,24 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
                 ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8 => (
+                    SelectedInstructionKind::PackedMulAddI16x8Reg,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_add_i16x8_reg
+                        .ok_or_else(invalid)?,
+                    vec![(a, 16), (b, 16), (c, 16)],
+                ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8 => (
+                    SelectedInstructionKind::PackedMulSubI16x8Reg,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_add_i16x8_reg
+                        .ok_or_else(invalid)?,
+                    vec![(a, 16), (b, 16), (c, 16)],
+                ),
             };
             (result, inputs, kind, key)
         }
@@ -1504,6 +1547,10 @@ pub(crate) fn emit(
             LegalizedScalarInstructionKind::PackedIntegerBinary {
                 operation: PackedIntegerBinaryOperation::AvgU8x8,
                 ..
+            } | LegalizedScalarInstructionKind::PackedIntegerTernary {
+                operation: semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8
+                    | semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8,
+                ..
             }
         );
         if returns_in_gprs
@@ -1669,6 +1716,10 @@ pub(crate) fn emit(
             LegalizedScalarInstructionKind::PackedIntegerBinary {
                 operation: PackedIntegerBinaryOperation::AvgU8x8,
                 ..
+            } | LegalizedScalarInstructionKind::PackedIntegerTernary {
+                operation: semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8
+                    | semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8,
+                ..
             }
         )
     {
@@ -1808,6 +1859,16 @@ fn packed_reg_equivalent(
             keys.packed_narrow_pair_i16x8_to_u8x16_saturating_reg?,
         )),
         K::PackedConcatU8x8 => Some((K::PackedConcatU8x8Reg, keys.packed_concat_u8x8_reg?)),
+        K::PackedWidenAddU8x8ToI16x8 | K::PackedWidenAddLowU8x16ToI16x8 => Some((
+            K::PackedWidenAddU8x8ToI16x8Reg,
+            keys.packed_abs_diff_i16x8_reg?,
+        )),
+        K::PackedWidenAddHighU8x16ToI16x8 => Some((
+            K::PackedWidenAddHighU8x16ToI16x8Reg,
+            keys.packed_abs_diff_i16x8_reg?,
+        )),
+        K::PackedMulAddI16x8Reg => Some((K::PackedMulAddI16x8Reg, keys.packed_mul_add_i16x8_reg?)),
+        K::PackedMulSubI16x8Reg => Some((K::PackedMulSubI16x8Reg, keys.packed_mul_add_i16x8_reg?)),
         K::PackedMulHighI16x8 => Some((K::PackedMulHighI16x8Reg, keys.packed_mul_high_i16x8_reg?)),
         K::PackedMulHighRoundScaleI16x8 => Some((
             K::PackedMulHighRoundScaleI16x8Reg,
@@ -2083,6 +2144,11 @@ fn packed_instruction_primitive(
                     P::PackI32x4PairToI16x8Saturating
                 }
                 PackedIntegerBinaryOperation::ConcatU8x8 => P::ConcatU8x8,
+                PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 => P::WidenAddU8x8ToI16x8,
+                PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8 => P::WidenAddLowU8x16ToI16x8,
+                PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 => {
+                    P::WidenAddHighU8x16ToI16x8
+                }
                 PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => {
                     P::NarrowPairI16x8ToU8x16Saturating
                 }
@@ -2181,6 +2247,8 @@ fn packed_instruction_primitive(
                 semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16 => {
                     P::TableLookup2U8x16
                 }
+                semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8 => P::MulAddI16x8,
+                semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8 => P::MulSubI16x8,
             })
         }
         LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
@@ -2464,6 +2532,19 @@ fn packed_consumer_admits_vector(
                 PackedIntegerBinaryOperation::ConcatU8x8 => {
                     (SelectedInstructionKind::PackedConcatU8x8, 8, 8)
                 }
+                PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 => {
+                    (SelectedInstructionKind::PackedWidenAddU8x8ToI16x8, 8, 8)
+                }
+                PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8 => (
+                    SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8,
+                    16,
+                    16,
+                ),
+                PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 => (
+                    SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8,
+                    16,
+                    16,
+                ),
                 PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => (
                     SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
                     16,
@@ -2773,6 +2854,12 @@ fn packed_consumer_admits_vector(
             let sel_kind = match operation {
                 semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16 => {
                     SelectedInstructionKind::PackedTableLookup2U8x16
+                }
+                semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8 => {
+                    SelectedInstructionKind::PackedMulAddI16x8Reg
+                }
+                semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8 => {
+                    SelectedInstructionKind::PackedMulSubI16x8Reg
                 }
             };
             packed_reg_equivalent(sel_kind, keys).is_some()

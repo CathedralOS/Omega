@@ -6563,3 +6563,163 @@ public machine main() crashes? Trap {
         );
     }
 }
+
+#[test]
+fn packed_i16x8_mul_add_sub_widen_add_and_u8x16_ext_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+use {system}/simd/u8x8.omg as u8x8;
+
+public machine main() crashes? Trap {
+    // 1. i16x8::mul_add and i16x8::mul_sub (including negative values and wrapping overflow)
+    let acc_arr: [i16; 8] = [100i16, -50i16, 32760i16, -32760i16, 10i16, 20i16, 30i16, 40i16];
+    let a_arr: [i16; 8]   = [5i16, -3i16, 4i16, 5i16, 20i16, -20i16, 0i16, 100i16];
+    let b_arr: [i16; 8]   = [7i16, 10i16, 4i16, 4i16, 3i16, 3i16, 123i16, -2i16];
+    let acc: |simd|::Lanes<i16, 8> = |i16x8|::load(@acc_arr);
+    let a: |simd|::Lanes<i16, 8> = |i16x8|::load(@a_arr);
+    let b: |simd|::Lanes<i16, 8> = |i16x8|::load(@b_arr);
+
+    let mla: |simd|::Lanes<i16, 8> = |i16x8|::mul_add(@acc, @a, @b);
+    let mls: |simd|::Lanes<i16, 8> = |i16x8|::mul_sub(@acc, @a, @b);
+
+    // Automatic NEON fusion paths: wrapping_add(acc, wrapping_mul(a, b)) and wrapping_sub(acc, wrapping_mul(a, b))
+    let prod_add: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_mul(@a, @b);
+    let fused_mla: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@acc, @prod_add);
+    let prod_sub: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_mul(@a, @b);
+    let fused_mls: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_sub(@acc, @prod_sub);
+
+    // 2. i16x8::widen_add_u8x8, widen_add_u8x8_lanes, and automatic widen_u8x8 + wrapping_add fusion
+    let p0: [u8; 8] = [0u8, 1u8, 127u8, 128u8, 200u8, 255u8, 10u8, 42u8];
+    let p1: [u8; 8] = [0u8, 255u8, 128u8, 128u8, 100u8, 255u8, 20u8, 58u8];
+    let wa: |simd|::Lanes<i16, 8> = |i16x8|::widen_add_u8x8(@p0, @p1);
+    let p0_lanes: |simd|::Lanes<u8, 8> = |u8x8|::load(@p0);
+    let p1_lanes: |simd|::Lanes<u8, 8> = |u8x8|::load(@p1);
+    let wa_lanes: |simd|::Lanes<i16, 8> = |i16x8|::widen_add_u8x8_lanes(@p0_lanes, @p1_lanes);
+    let w0: |simd|::Lanes<i16, 8> = |i16x8|::widen_u8x8(@p0);
+    let w1: |simd|::Lanes<i16, 8> = |i16x8|::widen_u8x8(@p1);
+    let wa_fused: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@w0, @w1);
+
+    // 3. u8x16::ext::<Imm> + i16x8::widen_add_low_u8x16 / widen_add_high_u8x16 (H.264 6-tap MC pattern)
+    let lo_arr: [u8; 16] = [
+        10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8, 80u8,
+        90u8, 100u8, 110u8, 120u8, 130u8, 140u8, 150u8, 160u8
+    ];
+    let hi_arr: [u8; 16] = [
+        170u8, 180u8, 190u8, 200u8, 210u8, 220u8, 230u8, 240u8,
+        250u8, 255u8, 5u8, 15u8, 25u8, 35u8, 45u8, 55u8
+    ];
+    let v_lo: |simd|::Lanes<u8, 16> = |u8x16|::load(@lo_arr);
+    let v_hi: |simd|::Lanes<u8, 16> = |u8x16|::load(@hi_arr);
+    let t1: |simd|::Lanes<u8, 16> = |u8x16|::ext::<1u64>(@v_lo, @v_hi);
+    let t2: |simd|::Lanes<u8, 16> = |u8x16|::ext::<2u64>(@v_lo, @v_hi);
+    let t3: |simd|::Lanes<u8, 16> = |u8x16|::ext::<3u64>(@v_lo, @v_hi);
+    let t4: |simd|::Lanes<u8, 16> = |u8x16|::ext::<4u64>(@v_lo, @v_hi);
+    let t5: |simd|::Lanes<u8, 16> = |u8x16|::ext::<5u64>(@v_lo, @v_hi);
+    let e15: |simd|::Lanes<u8, 16> = |u8x16|::ext::<15u64>(@v_lo, @v_hi);
+
+    let k5: |simd|::Lanes<i16, 8> = |i16x8|::splat(5i16);
+    let k20: |simd|::Lanes<i16, 8> = |i16x8|::splat(20i16);
+
+    // 6-tap filter: (t0 + t5) - 5*(t1 + t4) + 20*(t2 + t3)
+    let s05_lo: |simd|::Lanes<i16, 8> = |i16x8|::widen_add_low_u8x16(@v_lo, @t5);
+    let s14_lo: |simd|::Lanes<i16, 8> = |i16x8|::widen_add_low_u8x16(@t1, @t4);
+    let s23_lo: |simd|::Lanes<i16, 8> = |i16x8|::widen_add_low_u8x16(@t2, @t3);
+    let tmp_lo: |simd|::Lanes<i16, 8> = |i16x8|::mul_sub(@s05_lo, @s14_lo, @k5);
+    let tap_lo: |simd|::Lanes<i16, 8> = |i16x8|::mul_add(@tmp_lo, @s23_lo, @k20);
+
+    let s05_hi: |simd|::Lanes<i16, 8> = |i16x8|::widen_add_high_u8x16(@v_lo, @t5);
+    let s14_hi: |simd|::Lanes<i16, 8> = |i16x8|::widen_add_high_u8x16(@t1, @t4);
+    let s23_hi: |simd|::Lanes<i16, 8> = |i16x8|::widen_add_high_u8x16(@t2, @t3);
+    let tmp_hi: |simd|::Lanes<i16, 8> = |i16x8|::mul_sub(@s05_hi, @s14_hi, @k5);
+    let tap_hi: |simd|::Lanes<i16, 8> = |i16x8|::mul_add(@tmp_hi, @s23_hi, @k20);
+
+    let ok_mla: bool =
+        mla.values[0] == 135i16 && mla.values[1] == -80i16
+        && mla.values[2] == -32760i16 && mla.values[3] == -32740i16
+        && mla.values[4] == 70i16 && mla.values[5] == -40i16
+        && mla.values[6] == 30i16 && mla.values[7] == -160i16
+        && fused_mla.values[0] == mla.values[0] && fused_mla.values[2] == mla.values[2]
+        && fused_mla.values[7] == mla.values[7];
+
+    let ok_mls: bool =
+        mls.values[0] == 65i16 && mls.values[1] == -20i16
+        && mls.values[2] == 32744i16 && mls.values[3] == 32756i16
+        && mls.values[4] == -50i16 && mls.values[5] == 80i16
+        && mls.values[6] == 30i16 && mls.values[7] == 240i16
+        && fused_mls.values[0] == mls.values[0] && fused_mls.values[3] == mls.values[3]
+        && fused_mls.values[7] == mls.values[7];
+
+    let ok_wa: bool =
+        wa.values[0] == 0i16 && wa.values[1] == 256i16 && wa.values[2] == 255i16
+        && wa.values[3] == 256i16 && wa.values[4] == 300i16 && wa.values[5] == 510i16
+        && wa.values[6] == 30i16 && wa.values[7] == 100i16
+        && wa_lanes.values[5] == 510i16 && wa_lanes.values[7] == 100i16
+        && wa_fused.values[0] == 0i16 && wa_fused.values[5] == 510i16;
+
+    // For linear ramp step 10: (10+60) - 5*(20+50) + 20*(30+40) = 70 - 350 + 1400 = 1120 = 32 * 35
+    // Lane 0 of tap_lo: 1120, lane 7 of tap_lo (base=80): 32 * 105 = 3360
+    // Lane 0 of tap_hi (base=90): 32 * 115 = 3680
+    // e15 = [160, 170, 180, ..., 250, 255, 5, 15, 25, 35, 45]
+    let ok_ext_mc: bool =
+        t1.values[0] == 20u8 && t1.values[15] == 170u8
+        && t5.values[0] == 60u8 && t5.values[15] == 210u8
+        && e15.values[0] == 160u8 && e15.values[1] == 170u8 && e15.values[15] == 45u8
+        && s05_lo.values[0] == 70i16 && s05_hi.values[0] == 230i16
+        && tap_lo.values[0] == 1120i16 && tap_lo.values[7] == 3360i16
+        && tap_hi.values[0] == 3680i16;
+
+    transition ok_mla && ok_mls && ok_wa && ok_ext_mc {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) = observations::run(
+                &scratch,
+                &["--every-validator", "--target", target],
+                &["build.omg"],
+            );
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn packed_u8x16_ext_rejects_out_of_range_imm() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() {
+    let a: |simd|::Lanes<u8, 16> = |u8x16|::splat(1u8);
+    let b: |simd|::Lanes<u8, 16> = |u8x16|::splat(2u8);
+    let _bad: |simd|::Lanes<u8, 16> = |u8x16|::ext::<16u64>(@a, @b);
+}
+"#;
+    let scratch = project_source(source);
+    let (output, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
+    assert!(
+        !output.status.success(),
+        "out-of-range u8x16::ext::<16> must be refused at compile time:\n{report}"
+    );
+}

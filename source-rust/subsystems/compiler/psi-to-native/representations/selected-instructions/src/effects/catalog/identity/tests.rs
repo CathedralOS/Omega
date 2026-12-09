@@ -174,6 +174,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_sub_f32x4_reg: Some(instruction(971)),
             packed_mul_f32x4_reg: Some(instruction(972)),
             packed_fma_f32x4_reg: Some(instruction(973)),
+            packed_mul_add_i16x8_reg: Some(instruction(1258)),
             packed_abs_diff_i16x8: Some(instruction(974)),
             packed_mul_i16x8: Some(instruction(975)),
             packed_tbl_u8x16: Some(instruction(976)),
@@ -1081,7 +1082,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 486] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 493] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1280,6 +1281,19 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 486] = [
     (MachineAlternativeFamily::BitwiseAndI64Immediate, 611),
     (MachineAlternativeFamily::BitwiseXorI64Immediate, 612),
     (MachineAlternativeFamily::PackedMulAddI32x4Reg, 371),
+    (MachineAlternativeFamily::PackedMulAddI16x8Reg, 615),
+    (MachineAlternativeFamily::PackedMulSubI16x8Reg, 616),
+    (MachineAlternativeFamily::PackedWidenAddU8x8ToI16x8, 617),
+    (MachineAlternativeFamily::PackedWidenAddLowU8x16ToI16x8, 618),
+    (
+        MachineAlternativeFamily::PackedWidenAddHighU8x16ToI16x8,
+        619,
+    ),
+    (MachineAlternativeFamily::PackedWidenAddU8x8ToI16x8Reg, 620),
+    (
+        MachineAlternativeFamily::PackedWidenAddHighU8x16ToI16x8Reg,
+        621,
+    ),
     (
         MachineAlternativeFamily::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
         372,

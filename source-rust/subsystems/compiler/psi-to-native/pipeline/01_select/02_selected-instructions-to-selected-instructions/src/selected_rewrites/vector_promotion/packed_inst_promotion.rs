@@ -16,6 +16,11 @@ impl<'a> BlockCtx<'a> {
         };
         match &inst.kind {
             SelectedInstructionKind::PackedConcatU8x8 => self.packed_keys.concat_u8x8_reg.is_some(),
+            SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
+            | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
+            | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8 => {
+                self.packed_keys.abs_diff_i16x8_reg.is_some()
+            }
             SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => {
                 self.packed_keys.shuffle_general_i16x8_reg.is_some()
             }
@@ -425,6 +430,30 @@ impl<'a> BlockCtx<'a> {
                 let (id, v) = self.emit_def_inst(
                     out,
                     SelectedInstructionKind::PackedConcatU8x8Reg,
+                    key,
+                    &[inputs[0], inputs[1]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
+            | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
+            | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8 => {
+                let key = self
+                    .packed_keys
+                    .abs_diff_i16x8_reg
+                    .ok_or_else(StructuralRewriteError::custody)?;
+                let reg_kind = match inst.kind {
+                    SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8 => {
+                        SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
+                    }
+                    _ => SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg,
+                };
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    reg_kind,
                     key,
                     &[inputs[0], inputs[1]],
                     true,

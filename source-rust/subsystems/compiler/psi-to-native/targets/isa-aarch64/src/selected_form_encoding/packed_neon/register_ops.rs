@@ -433,6 +433,8 @@ pub(super) fn encode(
         | Kind::PackedAvgU16x8Reg
         | Kind::PackedCmpEqU64x2Reg
         | Kind::PackedCmpGtI64x2Reg
+        | Kind::PackedWidenAddU8x8ToI16x8Reg
+        | Kind::PackedWidenAddHighU8x16ToI16x8Reg
         | Kind::PackedAlignRightBytesU8x16Reg { .. } => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Fam::PackedAddI16x8Reg,
@@ -504,6 +506,8 @@ pub(super) fn encode(
                 Kind::PackedAvgU16x8Reg => Fam::PackedAvgU16x8Reg,
                 Kind::PackedCmpEqU64x2Reg => Fam::PackedCmpEqU64x2Reg,
                 Kind::PackedCmpGtI64x2Reg => Fam::PackedCmpGtI64x2Reg,
+                Kind::PackedWidenAddU8x8ToI16x8Reg => Fam::PackedWidenAddU8x8ToI16x8Reg,
+                Kind::PackedWidenAddHighU8x16ToI16x8Reg => Fam::PackedWidenAddHighU8x16ToI16x8Reg,
                 Kind::PackedAlignRightBytesU8x16Reg { .. } => Fam::PackedAlignRightBytesU8x16Reg,
                 _ => Fam::PackedBitAndNotI16x8Reg,
             };
@@ -588,6 +592,10 @@ pub(super) fn encode(
                 Kind::PackedAvgU16x8Reg => neon_rrr(0x6e60_1400, d, l, r),
                 Kind::PackedCmpEqU64x2Reg => neon_rrr(0x6ee0_8c00, d, l, r),
                 Kind::PackedCmpGtI64x2Reg => neon_rrr(0x4ee0_3400, d, l, r),
+                // uaddl.8h vd, vl.8b, vr.8b
+                Kind::PackedWidenAddU8x8ToI16x8Reg => neon_rrr(0x2e20_0000, d, l, r),
+                // uaddl2.8h vd, vl.16b, vr.16b
+                Kind::PackedWidenAddHighU8x16ToI16x8Reg => neon_rrr(0x6e20_0000, d, l, r),
                 // ext vd.16b, vr.16b (low=right), vl.16b (high=left), #count
                 Kind::PackedAlignRightBytesU8x16Reg { count } => {
                     if count >= 16 {
@@ -667,9 +675,15 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
-        Kind::PackedFmaF32x4Reg | Kind::PackedFmaF64x2Reg | Kind::PackedMulAddI32x4Reg => {
+        Kind::PackedFmaF32x4Reg
+        | Kind::PackedFmaF64x2Reg
+        | Kind::PackedMulAddI32x4Reg
+        | Kind::PackedMulAddI16x8Reg
+        | Kind::PackedMulSubI16x8Reg => {
             let (fam, acc_op) = match kind {
                 Kind::PackedMulAddI32x4Reg => (Fam::PackedMulAddI32x4Reg, 0x4ea0_9400_u32), // mla vd.4s, va.4s, vb.4s
+                Kind::PackedMulAddI16x8Reg => (Fam::PackedMulAddI16x8Reg, 0x4e60_9400_u32), // mla vd.8h, va.8h, vb.8h
+                Kind::PackedMulSubI16x8Reg => (Fam::PackedMulSubI16x8Reg, 0x6e60_9400_u32), // mls vd.8h, va.8h, vb.8h
                 Kind::PackedFmaF32x4Reg => (Fam::PackedFmaF32x4Reg, 0x4e20_cc00_u32), // fmla vd.4s, va.4s, vb.4s
                 Kind::PackedFmaF64x2Reg => (Fam::PackedFmaF64x2Reg, 0x4e60_cc00_u32), // fmla vd.2d, va.2d, vb.2d
                 _ => unreachable!(),

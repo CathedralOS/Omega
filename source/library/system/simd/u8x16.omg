@@ -383,6 +383,18 @@ requires Count < 16u64 {
     |simd|::Lanes { values: out }
 }
 
+// Extract 16 bytes starting at byte offset `Imm` from the 32-byte concatenation `[lo, hi]`:
+// `out[i] = lo[i + Imm]` when `i + Imm < 16`, else `hi[i + Imm - 16]`.
+public machine ext<const Imm: u64>(
+    lo: @|simd|::Lanes<u8, 16>,
+    hi: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16>
+requires Imm < 16u64 {
+    mutable out: [u8; 16];
+    asm { vpalignr out, hi.values, lo.values, Imm }
+    |simd|::Lanes { values: out }
+}
+
 // Rotate lanes left by a compile-time count (`out[i] = input[(i + Count) % 16]`).
 public machine rotate_elements_left_const<const Count: u64>(
     input: @|simd|::Lanes<u8, 16>

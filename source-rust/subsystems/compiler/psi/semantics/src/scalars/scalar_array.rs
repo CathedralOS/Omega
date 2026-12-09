@@ -39,13 +39,18 @@ pub fn packed_integer_array_type<'types>(
             | AlignRightBytesU8x16 { count: 0..=15 },
             _,
         )
-        | (UdotU8x16ToU32x4, PackedArrayRole::Input | PackedArrayRole::RightInput)
+        | (
+            UdotU8x16ToU32x4 | WidenAddLowU8x16ToI16x8 | WidenAddHighU8x16ToI16x8,
+            PackedArrayRole::Input | PackedArrayRole::RightInput,
+        )
         | (ConcatU8x8 | NarrowPairI16x8ToU8x16Saturating, PackedArrayRole::Result) => {
             (IntegerSign::Unsigned, 8, 16)
         }
-        (ConcatU8x8, PackedArrayRole::Input | PackedArrayRole::RightInput) | (AvgU8x8, _) => {
-            (IntegerSign::Unsigned, 8, 8)
-        }
+        (
+            ConcatU8x8 | WidenAddU8x8ToI16x8,
+            PackedArrayRole::Input | PackedArrayRole::RightInput,
+        )
+        | (AvgU8x8, _) => (IntegerSign::Unsigned, 8, 8),
         (
             WrappingAddU32x4
             | BitAndU32x4
@@ -116,7 +121,13 @@ pub fn packed_integer_array_type<'types>(
             NarrowPairI16x8ToU8x16Saturating | MulAddWordsToI32x4,
             PackedArrayRole::Input | PackedArrayRole::RightInput,
         )
-        | (PackI32x4PairToI16x8Saturating, PackedArrayRole::Result) => (IntegerSign::Signed, 16, 8),
+        | (
+            PackI32x4PairToI16x8Saturating
+            | WidenAddU8x8ToI16x8
+            | WidenAddLowU8x16ToI16x8
+            | WidenAddHighU8x16ToI16x8,
+            PackedArrayRole::Result,
+        ) => (IntegerSign::Signed, 16, 8),
         (ShuffleI16x8 { lanes }, _) if lanes.iter().all(|&index| index < 16) => {
             (IntegerSign::Signed, 16, 8)
         }
@@ -140,6 +151,7 @@ pub fn packed_integer_ternary_array_type<'types>(
     use semantic_vocabulary::{IntegerSign, PackedIntegerTernaryOperation::*};
     let (sign, bits, lanes) = match operation {
         TableLookup2U8x16 => (IntegerSign::Unsigned, 8, 16),
+        MulAddI16x8 | MulSubI16x8 => (IntegerSign::Signed, 16, 8),
     };
     packed_array_lane_type(types, root, sign, bits, lanes)
 }

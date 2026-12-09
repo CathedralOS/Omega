@@ -2842,6 +2842,11 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             141 -> |xops|::emit_sse2_rr(out, 106, 193), // vpunpckhdq_i32x4: punpckhdq xmm0, xmm1 (66 0F 6A C1)
             142 -> |xops|::emit_sse2_rr(out, 108, 193), // vpunpcklqdq_i32x4: punpcklqdq xmm0, xmm1 (66 0F 6C C1)
             143 -> |xops|::emit_sse2_rr(out, 109, 193), // vpunpckhqdq_i32x4: punpckhqdq xmm0, xmm1 (66 0F 6D C1)
+            144 -> (|xops|::emit_sse2_rr(out, 213, 193) && |xops|::emit_sse2_rr(out, 253, 194)), // vpmuladdw: pmullw xmm0, xmm1; paddw xmm0, xmm2
+            145 -> (|xops|::emit_sse2_rr(out, 213, 193) && |xops|::emit_sse2_rr(out, 249, 208) && |xops|::emit_sse2_rr(out, 111, 194)), // vpmulsubw: pmullw xmm0, xmm1; psubw xmm2, xmm0; movdqa xmm0, xmm2
+            146 -> (|xops|::emit_sse2_rr(out, 239, 210) && |xops|::emit_sse2_rr(out, 96, 194) && |xops|::emit_sse2_rr(out, 96, 202) && |xops|::emit_sse2_rr(out, 253, 193)), // vuaddl_u8x8: zero-extend low 8B + paddw
+            147 -> (|xops|::emit_sse2_rr(out, 239, 210) && |xops|::emit_sse2_rr(out, 96, 194) && |xops|::emit_sse2_rr(out, 96, 202) && |xops|::emit_sse2_rr(out, 253, 193)), // vuaddl_low_u8x16: zero-extend low 8B + paddw
+            148 -> (|xops|::emit_sse2_rr(out, 239, 210) && |xops|::emit_sse2_rr(out, 104, 194) && |xops|::emit_sse2_rr(out, 104, 202) && |xops|::emit_sse2_rr(out, 253, 193)), // vuaddl_high_u8x16: zero-extend high 8B + paddw
             _ -> false
         }
     }

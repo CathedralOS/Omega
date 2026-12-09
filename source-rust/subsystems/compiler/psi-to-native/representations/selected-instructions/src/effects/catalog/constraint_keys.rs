@@ -470,7 +470,12 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedInterleave3U8x16 => {
                 return self.rows.packed_interleave3_u8x16;
             }
-            MachineSemanticKind::PackedConcatU8x8 => return self.rows.packed_concat_u8x8,
+            MachineSemanticKind::PackedConcatU8x8
+            | MachineSemanticKind::PackedWidenAddU8x8ToI16x8
+            | MachineSemanticKind::PackedWidenAddLowU8x16ToI16x8
+            | MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8 => {
+                return self.rows.packed_concat_u8x8;
+            }
             MachineSemanticKind::PackedDeinterleave4U8x16 => {
                 return self.rows.packed_deinterleave4_u8x16;
             }
@@ -791,6 +796,10 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_widen_high_i16x8_to_i32x4_reg;
             }
             MachineSemanticKind::PackedMulAddI32x4Reg => return self.rows.packed_fma_f32x4_reg,
+            MachineSemanticKind::PackedMulAddI16x8Reg
+            | MachineSemanticKind::PackedMulSubI16x8Reg => {
+                return self.rows.packed_mul_add_i16x8_reg;
+            }
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
                 return self.rows.packed_pack_i32x4_pair_to_i16x8_saturating_reg;
             }
@@ -814,6 +823,10 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_hsum_f32x8_to_f32_reg;
             }
             MachineSemanticKind::PackedConcatU8x8Reg => return self.rows.packed_concat_u8x8_reg,
+            MachineSemanticKind::PackedWidenAddU8x8ToI16x8Reg
+            | MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8Reg => {
+                return self.rows.packed_abs_diff_i16x8_reg;
+            }
             MachineSemanticKind::PackedShuffleGeneralI16x8Reg => {
                 return self.rows.packed_shuffle_general_i16x8_reg;
             }
