@@ -93,6 +93,7 @@ mbx test -p <crate> --test <test> < /dev/null
 mbx xtask sample-gate --filter <sample_path> < /dev/null
 
 # Pre-push rules, formatting, lint, boundary, perf gate, and review packet:
+omega source format <edited_source_omg>...
 mbx xtask check-rules --base origin/main --title "<lane>: <subject>" --body-file <path>
 mbx xtask fmt --check --base origin/main
 mbx clippy -p <crate> --all-targets -- -D warnings
@@ -100,6 +101,8 @@ mbx xtask check-boundary
 mbx xtask bench gate --baseline wiki/benchmarks/data/<host>.json --only <workload>
 mbx xtask audit-diff --no-diff
 ```
+
+Format any `source/**/*.omg` files you edit or add with `omega source format <path>...` before committing (`mbx xtask fmt --check --base origin/main` checks both changed Rust hunks and touched `source/**/*.omg` files; do not bulk-reformat untouched `.omg` files).
 
 <a id="heavy-checks-run-on-the-lan-vms"></a>
 **Heavy checks run on the LAN VMs, never on a GitHub runner.** Run full-workspace tests and Clippy via `mbx xtask vm` under `~/omega-agent/bin/vm-heavy` ([build_slot.md](wiki/development/build_slot.md#on-the-test-vms)); keep one heavy job per VM. The required [admission workflow](.github/workflows/admission.yml) stays light and compiles no Rust. Run affected crates' all-target Clippy early before long runtime/perf runs, and check all consumers when changing shared Rust APIs. Run builds and tests through `mbx` so the host CPU budget (`mbx xtask doctor`) prevents machine saturation.

@@ -215,6 +215,89 @@ pub(super) fn invocations(
     Ok(invocations)
 }
 
+/// Check `.omg` files under `source/` added or modified since `base` (plus
+/// untracked `.omg` files under `source/`), excluding test fixtures.
+/// Unmodified files are never inspected or modified.
+pub(super) fn check_omega_files(root: &Path, base: &str, verbose: bool) -> Result<usize, String> {
+    let commit = git(
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{base}^{{commit}}"),
+        ],
+    )?;
+    let ancestor = git(root, &["merge-base", commit.trim(), "HEAD"])?;
+    let ancestor = ancestor.trim();
+    let tracked = git(
+        root,
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--diff-filter=ACMT",
+            "--no-renames",
+            ancestor,
+            "--",
+            "*.omg",
+        ],
+    )?;
+    let untracked = git(
+        root,
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            "*.omg",
+        ],
+    )?;
+
+    let mut paths = BTreeSet::new();
+    paths.extend(tracked.split_terminator('\0'));
+    paths.extend(untracked.split_terminator('\0'));
+
+    let mut failures = 0usize;
+    for relative in paths {
+        if !is_checked_omega_path(relative) {
+            continue;
+        }
+        let path = root.join(relative);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if verbose {
+            println!("omega source format --check {relative}");
+        }
+        match omega_source::format_file(&path, true) {
+            Ok(omega_source::FormatOutcome::Unchanged) => {}
+            Ok(omega_source::FormatOutcome::Changed) => {
+                eprintln!(
+                    "fmt: needs formatting: {relative} (run `omega source format {relative}`)"
+                );
+                failures += 1;
+            }
+            Err(error) => {
+                eprintln!("fmt: {error}");
+                failures += 1;
+            }
+        }
+    }
+    Ok(failures)
+}
+
+fn is_checked_omega_path(relative: &str) -> bool {
+    let normalized = relative.replace('\\', "/");
+    normalized.starts_with("source/")
+        && normalized.ends_with(".omg")
+        && !normalized.contains("/tests/fixtures/")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +389,61 @@ mod tests {
         let malformed = added.replace("StorageCase { case: u32 },", "StorageCase{case:u32},");
         std::fs::write(&path, malformed).unwrap();
         assert!(super::super::run(&args).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn omega_check_only_enforces_edited_or_added_source_files() {
+        let (root, _, args) = committed_fixture("omega-changed", "pub fn ok() {}\n");
+        let source_dir = root.join("source/library");
+        let fixture_dir = root.join("source/subsystems/tests/fixtures");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::create_dir_all(&fixture_dir).unwrap();
+
+        // Commit an intentionally unformatted baseline `.omg` file under `source/`.
+        let untouched = source_dir.join("untouched.omg");
+        let edited = source_dir.join("edited.omg");
+        std::fs::write(&untouched, "machine old(a: u64) -> u64 { a }\n").unwrap();
+        std::fs::write(&edited, "machine cur(a: u64) -> u64 { a }\n").unwrap();
+        git(&root, &["add", "source"]).unwrap();
+        git(
+            &root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qm",
+                "add baseline omg",
+                "--no-gpg-sign",
+            ],
+        )
+        .unwrap();
+
+        // Untouched unformatted `.omg` files must not trigger a failure.
+        assert!(super::super::run(&args).is_ok());
+
+        // Editing `edited.omg` without formatting must fail.
+        std::fs::write(&edited, "machine cur(a: u64) -> u64 { a + 1u64 }\n").unwrap();
+        assert!(super::super::run(&args).is_err());
+
+        // Formatting `edited.omg` makes the check pass even while `untouched.omg` stays unformatted.
+        omega_source::format_file(&edited, false).unwrap();
+        assert!(super::super::run(&args).is_ok());
+
+        // Adding a new unformatted `.omg` file under `source/` must fail until formatted.
+        let added = source_dir.join("added.omg");
+        std::fs::write(&added, "machine added(x: u64) -> u64 { x }\n").unwrap();
+        assert!(super::super::run(&args).is_err());
+        omega_source::format_file(&added, false).unwrap();
+        assert!(super::super::run(&args).is_ok());
+
+        // Negative fixtures under `tests/fixtures/` are ignored even if unformatted or invalid syntax.
+        let fixture = fixture_dir.join("bad.omg");
+        std::fs::write(&fixture, "machine broken( {\n").unwrap();
+        assert!(super::super::run(&args).is_ok());
+
         std::fs::remove_dir_all(root).unwrap();
     }
 }
