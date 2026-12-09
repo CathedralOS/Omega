@@ -10,6 +10,7 @@ pub struct PackageHandoffDeclarations {
     pub providers: Vec<RetainedProviderSelection>,
     pub native: Vec<CapturedNativeDeclaration>,
     pub intents: Vec<CapturedNativeIntent>,
+    pub deferred_services: Vec<(String, Vec<String>)>,
 }
 
 /// The providers selected for one immediate interpreted product. Keep overrides
@@ -189,6 +190,7 @@ pub fn package_handoff_declarations_with_timings(
                 providers,
                 native,
                 intents,
+                deferred_services: admitted.declarations.deferred_services,
             })
         },
     )

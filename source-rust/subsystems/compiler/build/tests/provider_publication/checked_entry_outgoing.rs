@@ -503,3 +503,159 @@ machine main() reaches |process|::StandardOutput {
         .unwrap();
     assert!(pure.is_complete_empty(), "{pure:#?}");
 }
+
+#[test]
+fn transitive_dependency_deferred_service_ceiling_is_resolved_on_middle_edge() {
+    let target = TargetProfile::LinuxX64;
+    let _ = package_compilation::toolchain_library::configure(
+        &super::fixture_repository::root().join("source/library"),
+    );
+
+    // 1. Leaf package defines a custom boundary service and a replaceable
+    //    boundary operation whose contract reaches that service.
+    let leaf_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "transitive-deferred-service-leaf",
+        false,
+    )
+    .unwrap();
+    std::fs::write(
+        leaf_dir.path().join("build.omg"),
+        r#"use main.omg as leaf;
+machine build(b: @mutable BuildPlan) {
+    b.product = BuildProduct::Package { name: "leaf_pkg" };
+    Build::select_provider::<|leaf|::LeafOp, |leaf|::LeafImpl>(b, linux_x86_64);
+}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        leaf_dir.path().join("main.omg"),
+        r#"public boundary trait LeafService {}
+
+public boundary trait LeafOp {
+    machine ping() reaches LeafService;
+}
+
+public LeafImpl satisfies LeafOp {
+    machine ping() reaches none {}
+}
+
+public machine invoke_leaf() reaches LeafOp + LeafService {
+    LeafOp::ping();
+}"#,
+    )
+    .unwrap();
+
+    let run_case = |mid_grants_service: bool| {
+        let mid_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+            if mid_grants_service {
+                "transitive-deferred-service-mid-allow"
+            } else {
+                "transitive-deferred-service-mid-deny"
+            },
+            false,
+        )
+        .unwrap();
+        let mid_allowed = if mid_grants_service {
+            r#"let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|leaf|::LeafOp>(b),
+        Build::service::<|leaf|::LeafService>(b)
+    ];"#
+        } else {
+            r#"let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|leaf|::LeafOp>(b)
+    ];"#
+        };
+        std::fs::write(
+            mid_dir.path().join("build.omg"),
+            format!(
+                r#"use {{omega}}/build/dependency.omg as dep;
+use {{leaf_pkg}}/main.omg as leaf;
+machine build(b: @mutable BuildPlan) {{
+    b.product = BuildProduct::Package {{ name: "mid_pkg" }};
+    let leaf_desc: DependencyDescription = |dep|::from_source(Source::Path {{ location: "{}" }});
+    {mid_allowed}
+    _ = |dep|::add(b, leaf_desc, @allowed[..]);
+}}"#,
+                leaf_dir.path().display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            mid_dir.path().join("main.omg"),
+            r#"use {leaf_pkg}/main.omg as leaf;
+
+public machine forward() reaches |leaf|::LeafOp + |leaf|::LeafService {
+    |leaf|::invoke_leaf();
+}"#,
+        )
+        .unwrap();
+
+        let app_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+            if mid_grants_service {
+                "transitive-deferred-service-app-allow"
+            } else {
+                "transitive-deferred-service-app-deny"
+            },
+            false,
+        )
+        .unwrap();
+        let app_build = app_dir.path().join("build.omg");
+        std::fs::write(
+            &app_build,
+            format!(
+                r#"use {{omega}}/build/dependency.omg as dep;
+use {{leaf_pkg}}/main.omg as leaf;
+use main.omg as app;
+machine build(b: @mutable BuildPlan) {{
+    b.product = BuildProduct::Application {{ name: "transitive_deferred_app" }};
+    let leaf_desc: DependencyDescription = |dep|::from_source(Source::Path {{ location: "{}" }});
+    _ = |dep|::add(b, leaf_desc);
+    let mid_desc: DependencyDescription = |dep|::from_source(Source::Path {{ location: "{}" }});
+    let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|leaf|::LeafOp>(b),
+        Build::service::<|leaf|::LeafService>(b)
+    ];
+    _ = |dep|::add(b, mid_desc, @allowed[..]);
+    Build::bind(b, linux_x86_64::ProgramEntry, |app|::main);
+}}"#,
+                leaf_dir.path().display(),
+                mid_dir.path().display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            app_dir.path().join("main.omg"),
+            r#"use {leaf_pkg}/main.omg as leaf;
+use {mid_pkg}/main.omg as mid;
+
+machine main() reaches |leaf|::LeafOp + |leaf|::LeafService {
+    |mid|::forward();
+}"#,
+        )
+        .unwrap();
+
+        let build_out = app_dir.path().join(".omega-build");
+        let product =
+            package_manager::project::open_product(&app_build, target, true, &build_out, None)
+                .unwrap_or_else(|err| panic!("opening app failed: {err:?}"));
+        let stage = product.product_stage(&[target]).unwrap();
+        let mut timings = source_compiler::CompileTimings::default();
+        stage.check(target, &mut timings)
+    };
+
+    // Positive twin: mid grants LeafOp + LeafService via deferred Build::service
+    // references on the mid -> leaf edge; the whole app passes checking.
+    run_case(true).unwrap_or_else(|errors| {
+        panic!("expected transitive deferred service ceiling to pass, got: {errors:#?}")
+    });
+
+    // Negative twin: mid omits LeafService from its mid -> leaf ceiling;
+    // checking must refuse the reach ceiling violation on that edge.
+    let errors = run_case(false).expect_err("expected mid -> leaf reach ceiling refusal");
+    let rendered = format!("{errors:?}");
+    assert!(
+        rendered.contains("LeafService") && rendered.contains("reach ceiling"),
+        "expected reach ceiling diagnostic mentioning LeafService, got: {rendered}"
+    );
+}
+

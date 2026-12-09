@@ -490,7 +490,17 @@ pub fn write_build_handoff(
         write_option_with(handoff.native_evaluation(), output, |eval, output| {
             eval.write(output)
         })?;
-        handoff.enabled_unsafe_atoms().write(output)
+        handoff.enabled_unsafe_atoms().write(output)?;
+        write_slice_with(
+            handoff.deferred_services(),
+            output,
+            |(path, identities), output| {
+                output.record(|output| {
+                    path.write(output)?;
+                    identities.write(output)
+                })
+            },
+        )
     })
 }
 
@@ -511,6 +521,13 @@ pub fn read_build_handoff<Context>(
         let intents = read_vec_with(input, read_captured_native_intent)?;
         let evaluation = Option::<Arc<NativeBuildEvaluation>>::read(input)?;
         let enabled_unsafe_atoms = BTreeSet::<UnsafeAtom>::read(input)?;
+        let deferred_services = read_vec_with(input, |input| {
+            input.record(|input| {
+                let path = String::read(input)?;
+                let identities = Vec::<String>::read(input)?;
+                Ok((path, identities))
+            })
+        })?;
         let handoff = PackageBuildHandoff::from_source_consumption(
             package,
             purpose,
@@ -524,7 +541,8 @@ pub fn read_build_handoff<Context>(
         .map_err(|reason| input.error(reason))?
         .with_native_binding_outputs(declarations, intents, evaluation)
         .map_err(|reason| input.error(reason))?
-        .with_enabled_unsafe_atoms(enabled_unsafe_atoms);
+        .with_enabled_unsafe_atoms(enabled_unsafe_atoms)
+        .with_deferred_services(deferred_services);
         Ok(handoff)
     })
 }

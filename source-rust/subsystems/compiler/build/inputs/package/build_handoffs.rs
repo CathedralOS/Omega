@@ -35,6 +35,7 @@ struct PackageBuildHandoffContents {
     selection_observation: Option<[u8; 32]>,
     native: super::native_bindings::NativeBuildOutputs,
     enabled_unsafe_atoms: BTreeSet<language_core::core_vocabulary::UnsafeAtom>,
+    deferred_services: Vec<(String, Vec<String>)>,
 }
 
 impl PackageBuildHandoff {
@@ -81,6 +82,7 @@ impl PackageBuildHandoff {
                 selection_observation: None,
                 native: Default::default(),
                 enabled_unsafe_atoms: BTreeSet::new(),
+                deferred_services: Vec::new(),
             }),
         }
     }
@@ -94,6 +96,18 @@ impl PackageBuildHandoff {
         atoms: BTreeSet<language_core::core_vocabulary::UnsafeAtom>,
     ) -> Self {
         Arc::make_mut(&mut self.contents).enabled_unsafe_atoms = atoms;
+        self
+    }
+
+    pub fn deferred_services(&self) -> &[(String, Vec<String>)] {
+        &self.contents.deferred_services
+    }
+
+    pub fn with_deferred_services(
+        mut self,
+        deferred_services: Vec<(String, Vec<String>)>,
+    ) -> Self {
+        Arc::make_mut(&mut self.contents).deferred_services = deferred_services;
         self
     }
 
@@ -265,6 +279,41 @@ impl PackageCompilationInputs {
         &self,
         purpose: DependencyPurpose,
     ) -> semantic_vocabulary::dependency_reach::ExecutionReachPolicy {
+        let mut edges = self.execution_service_edges(purpose);
+        let deferred_by_requester: BTreeMap<_, _> = self
+            .dependency_build_handoff_instances()
+            .filter(|(scope, _)| *scope == purpose)
+            .filter(|(_, handoff)| !handoff.deferred_services().is_empty())
+            .map(|(_, handoff)| (Some(handoff.package()), handoff.deferred_services()))
+            .collect();
+        for edge in &mut edges {
+            if edge.requester == Some(self.root())
+                || edge.max_reach.deferred_service_paths().next().is_none()
+            {
+                continue;
+            }
+            let Some(resolved) = deferred_by_requester.get(&edge.requester) else {
+                continue;
+            };
+            // Replace deferred service paths resolved by the requester's own
+            // Build handoff; leave any unresolved path intact so product
+            // compilation refuses it with a diagnostic.
+            if let Ok(updated) = edge.max_reach.resolve_deferred(|path| {
+                Ok(resolved
+                    .iter()
+                    .find(|(authored, _)| authored == path)
+                    .map(|(_, identities)| identities.clone())
+                    .unwrap_or_else(|| {
+                        vec![
+                            semantic_vocabulary::dependency_reach::DependencyReach::deferred_service(
+                                path,
+                            ),
+                        ]
+                    }))
+            }) {
+                edge.max_reach = updated;
+            }
+        }
         semantic_vocabulary::dependency_reach::ExecutionReachPolicy {
             root: Some(self.root()),
             package_names: self
@@ -273,7 +322,7 @@ impl PackageCompilationInputs {
                 .iter()
                 .map(|(&package, record)| (package, record.canonical_name.clone()))
                 .collect(),
-            edges: self.execution_service_edges(purpose),
+            edges,
             enabled_unsafe: self
                 .dependency_build_handoff_instances()
                 .filter(|(scope, _)| *scope == purpose)
