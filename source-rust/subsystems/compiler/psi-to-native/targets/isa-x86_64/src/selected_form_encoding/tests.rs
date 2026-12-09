@@ -2480,6 +2480,55 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
             enc
         );
     }
+
+    // Sub-32-bit int-to-float uses packed VEX.128.F3.0F E6 (vcvtdq2pd), whose vvvv must be 1111 (0xfa), not !LEFT (0xda).
+    for carrier in [
+        selected_instructions::IeeeFloatIntegerCarrier::U8,
+        selected_instructions::IeeeFloatIntegerCarrier::I8,
+        selected_instructions::IeeeFloatIntegerCarrier::U16,
+        selected_instructions::IeeeFloatIntegerCarrier::I16,
+    ] {
+        for format in [
+            selected_instructions::IeeeFloatFormat::Binary32,
+            selected_instructions::IeeeFloatFormat::Binary64,
+        ] {
+            let form = IeeeFloatArithmeticForm {
+                operation: selected_instructions::IeeeFloatArithmeticOperation::FromInteger(
+                    carrier,
+                ),
+                format,
+            };
+            let kind = Kind::NearestIeeeFloatArithmetic { form };
+            let key = Key {
+                family: Family::NearestIeeeFloatArithmetic(form),
+                variant: 0,
+            };
+            let ops = views(p, &["rax", "rcx"]);
+            let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            assert!(
+                enc.bytes()
+                    .windows(4)
+                    .any(|w| w == [0xc5, 0xfa, 0xe6, 0xe4]),
+                "missing valid vcvtdq2pd (vvvv=1111) for {:?}/{:?}: {:02x?}",
+                carrier,
+                format,
+                enc.bytes()
+            );
+            assert!(
+                !enc.bytes()
+                    .windows(4)
+                    .any(|w| w == [0xc5, 0xda, 0xe6, 0xe4]),
+                "invalid vcvtdq2pd vvvv leaked for {:?}/{:?}: {:02x?}",
+                carrier,
+                format,
+                enc.bytes()
+            );
+            assert_eq!(
+                validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+                enc
+            );
+        }
+    }
 }
 
 #[test]
