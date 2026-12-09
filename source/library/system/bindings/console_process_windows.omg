@@ -92,4 +92,9 @@ machine configure_windows_console_process(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" } });
     Build::bind_native::<|win_cp_native|::WindowsConsoleProcessIo::close_handle>(builder, windows_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" } });
+
+    Build::bind_native::<|win_cp_native|::WindowsConsoleProcessIo::get_environment_variable>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetEnvironmentVariableW" } });
+    Build::bind_native::<|win_cp_native|::WindowsConsoleProcessIo::get_environment_variable>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetEnvironmentVariableW" } });
 }

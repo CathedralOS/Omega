@@ -56,20 +56,7 @@ fn collect_protected_sets(
     Vec<VirtualRegisterId>,
     Vec<VirtualRegisterId>,
 ) {
-    let mut protected_foreign_ops: Vec<semantic_vocabulary::OperationId> = function
-        .blocks
-        .iter()
-        .flat_map(|b| b.instructions.iter())
-        .filter(|inst| {
-            matches!(
-                inst.kind,
-                SelectedInstructionKind::NormalizedForeignCall { .. }
-            )
-        })
-        .flat_map(|inst| inst.provenance.operations.iter().copied())
-        .collect();
-    protected_foreign_ops.sort_unstable();
-    protected_foreign_ops.dedup();
+    let protected_foreign_ops = super::cleanup::collect_protected_foreign_ops(function);
 
     let mut protected_structural_obs_insts: Vec<SelectedInstructionId> = function
         .virtual_registers

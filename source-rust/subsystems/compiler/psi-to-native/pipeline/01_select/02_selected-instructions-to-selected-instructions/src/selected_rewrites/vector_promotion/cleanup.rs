@@ -1318,6 +1318,68 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
     true
 }
 
+/// Collect every `OperationId` pinned by a `NormalizedForeignCall` in
+/// `function`: the foreign call's own operations (argument setup, stack
+/// restore, and result normalization) plus each scalar argument's
+/// `defining_operation` whose exact producer Stage 03 (`foreign_call_plans`)
+/// validates.
+pub(super) fn collect_protected_foreign_ops(
+    function: &SelectedFunction,
+) -> Vec<semantic_vocabulary::OperationId> {
+    use target_vocabulary::TargetUnitScalarArgumentSource as Src;
+
+    let mut ops: Vec<semantic_vocabulary::OperationId> = function
+        .blocks
+        .iter()
+        .flat_map(|b| b.instructions.iter())
+        .filter(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            )
+        })
+        .flat_map(|inst| inst.provenance.operations.iter().copied())
+        .collect();
+    for record in &function.normalized_foreign_calls {
+        if let Some(op) = record.invocation_site.operation() {
+            ops.push(op);
+        }
+        for arg in &record.call.scalar_arguments {
+            let op = match arg.source {
+                Src::Home(home) => Some(home.defining_operation),
+                Src::IntegerImmediate {
+                    defining_operation, ..
+                }
+                | Src::BooleanImmediate {
+                    defining_operation, ..
+                }
+                | Src::IeeeFloatImmediate {
+                    defining_operation, ..
+                } => Some(defining_operation),
+                Src::BlockParameter(_) | Src::Parameter { .. } => None,
+            };
+            if let Some(op) = op {
+                ops.push(op);
+            }
+        }
+    }
+    ops.sort_unstable();
+    ops.dedup();
+    ops
+}
+
+pub(super) fn has_protected_foreign_op(
+    inst: &SelectedInstruction,
+    protected_foreign_ops: &[semantic_vocabulary::OperationId],
+) -> bool {
+    !protected_foreign_ops.is_empty()
+        && inst
+            .provenance
+            .operations
+            .iter()
+            .any(|op| protected_foreign_ops.binary_search(op).is_ok())
+}
+
 pub(super) fn dce_and_copy_prop(
     function: &mut SelectedFunction,
     slot_sizes: &HashMap<LocalStorageSlotId, usize>,
@@ -1572,25 +1634,10 @@ pub(super) fn dce_and_copy_prop_with_policy(
         }
 
         // Protect every instruction belonging to a NormalizedForeignCall operation
-        // (argument setup, stack restore, and scalar/structural result normalization
-        // CopyI64) so Stage 09 foreign-call return_transport::resolve always sees the
-        // intact contiguous normalization instruction even when the result is unused.
-        // A function holds few foreign calls, so a sorted slice answers
-        // membership without a map keyed by dense operation IDs.
-        let mut protected_foreign_ops: Vec<semantic_vocabulary::OperationId> = function
-            .blocks
-            .iter()
-            .flat_map(|b| b.instructions.iter())
-            .filter(|inst| {
-                matches!(
-                    inst.kind,
-                    SelectedInstructionKind::NormalizedForeignCall { .. }
-                )
-            })
-            .flat_map(|inst| inst.provenance.operations.iter().copied())
-            .collect();
-        protected_foreign_ops.sort_unstable();
-        protected_foreign_ops.dedup();
+        // (argument setup, stack restore, scalar/structural result normalization,
+        // and each scalar argument's pinned `defining_operation`) so Stage 03
+        // `foreign_call_plans` always sees the exact producer and transport.
+        let protected_foreign_ops = collect_protected_foreign_ops(function);
 
         // Compute exact live-out sets for `fixed_entry_vregs` (excluding hard operand-fixed
         // vregs) so copy propagation can eliminate `Copy(param -> tmp)` when `param` is
@@ -1865,6 +1912,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
                     && is_pure_provenance(&inst.provenance)
+                    && !has_protected_foreign_op(inst, &protected_foreign_ops)
                 {
                     let is_f64 = matches!(inst.kind, SelectedInstructionKind::BitsToFloat64);
                     let expected_ty = if is_f64 {
@@ -1906,11 +1954,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             SelectedInstructionKind::PackedCopy128Reg
                                 | SelectedInstructionKind::PackedCopy256Reg
                         ) && inst.provenance.edges.is_empty()))
-                    && !inst
-                        .provenance
-                        .operations
-                        .iter()
-                        .any(|op| protected_foreign_ops.binary_search(op).is_ok())
+                    && !has_protected_foreign_op(inst, &protected_foreign_ops)
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
@@ -1953,6 +1997,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     && inst.operands[2].fixed_view.is_none()
                     && inst.operands[2].tied_to.is_none()
                     && is_pure_scalar_provenance(&inst.provenance)
+                    && !has_protected_foreign_op(inst, &protected_foreign_ops)
                 {
                     let a = copy_map
                         .get(&inst.operands[0].virtual_register)
@@ -1996,6 +2041,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             )
                         })
                         && is_pure_provenance(&inst.provenance)
+                        && !has_protected_foreign_op(inst, &protected_foreign_ops)
                     {
                         let dst = inst.operands[0].virtual_register;
                         if !multi_def_vregs.contains(&dst) && !is_fixed_entry(dst) {
@@ -2031,6 +2077,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         && inst.operands[1].fixed_view.is_none()
                         && inst.operands[1].tied_to.is_none()
                         && is_pure_provenance(&inst.provenance)
+                        && !has_protected_foreign_op(inst, &protected_foreign_ops)
                     {
                         let dst = inst.operands[1].virtual_register;
                         if let Some(&(slot, base_off)) =

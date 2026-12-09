@@ -3526,3 +3526,285 @@ fn unknown_slot_does_not_alias_unknown_gpr_via_match_gpr32_lane() {
         );
     }
 }
+
+#[test]
+fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy() {
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
+    use operation_evidence::provenance::EffectLink;
+    use semantic_vocabulary::OperationId;
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let copy_key = keys.copy_i64;
+    let add_key = keys.add_i64;
+    let ret_key = keys.return_unit;
+    let copy_row = env.constraint(copy_key).unwrap();
+    let add_row = env.constraint(add_key).unwrap();
+    let gp_class = copy_row.operands[0].class;
+
+    let u32_ty = ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
+            .unwrap(),
+    );
+    let shape = ValueShape::integer(4, 4);
+    let boundary_entry_plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+        CallingPolicy::MicrosoftX64,
+        &CallSignature {
+            parameters: vec![shape],
+            result: None,
+        },
+    )
+    .unwrap()
+    .plan()
+    .clone();
+    let placement = boundary_entry_plan.call.parameters[0].clone();
+
+    let v_src = VirtualRegisterId(0);
+    let v_pinned = VirtualRegisterId(1);
+    let v_foreign_arg = VirtualRegisterId(2);
+    let v_unpinned = VirtualRegisterId(3);
+    let v_sum = VirtualRegisterId(4);
+
+    let pinned_op = OperationId::new(8).unwrap();
+    let unpinned_op = OperationId::new(9).unwrap();
+    let foreign_op = OperationId::new(10).unwrap();
+    let add_op = OperationId::new(11).unwrap();
+
+    let vregs = vec![
+        VirtualRegister {
+            id: v_src,
+            scalar_type: i64_ty(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: 0,
+                source_value: ValueId::new(7).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: v_pinned,
+            scalar_type: u32_ty,
+            class: gp_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: ValueId::new(9).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: v_foreign_arg,
+            scalar_type: u32_ty,
+            class: gp_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(1),
+                source_value: ValueId::new(9).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: v_unpinned,
+            scalar_type: i64_ty(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(3),
+                source_value: ValueId::new(10).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: v_sum,
+            scalar_type: i64_ty(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(4),
+                source_value: ValueId::new(11).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    let prov = |op: OperationId, val: u64| {
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![op],
+                values: vec![ValueId::new(val).unwrap()],
+                ..Default::default()
+            },
+        )
+    };
+
+    let insts = vec![
+        // Narrowing exact-cast CopyI64 pinned as a NormalizedForeignCall scalar home.
+        SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: copy_key,
+            operands: vec![op_from(copy_row, 0, v_src), op_from(copy_row, 1, v_pinned)],
+            implicit_uses: copy_row.implicit_uses.clone(),
+            implicit_defs: copy_row.implicit_defs.clone(),
+            clobbers: copy_row.clobbers.clone(),
+            provenance: prov(pinned_op, 9),
+        },
+        // Foreign-call argument transport CopyI64 reading `v_pinned`.
+        SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: copy_key,
+            operands: vec![
+                op_from(copy_row, 0, v_pinned),
+                op_from(copy_row, 1, v_foreign_arg),
+            ],
+            implicit_uses: copy_row.implicit_uses.clone(),
+            implicit_defs: copy_row.implicit_defs.clone(),
+            clobbers: copy_row.clobbers.clone(),
+            provenance: prov(foreign_op, 9),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(2),
+            kind: SelectedInstructionKind::NormalizedForeignCall {
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                ordinal: 0,
+            },
+            constraint: ret_key,
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: v_foreign_arg,
+                access: RegisterOperandAccess::Use,
+                class: gp_class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: prov(foreign_op, 9),
+        },
+        // Unrelated CopyI64 that should still copy-propagate into the add below.
+        SelectedInstruction {
+            id: SelectedInstructionId(3),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: copy_key,
+            operands: vec![
+                op_from(copy_row, 0, v_src),
+                op_from(copy_row, 1, v_unpinned),
+            ],
+            implicit_uses: copy_row.implicit_uses.clone(),
+            implicit_defs: copy_row.implicit_defs.clone(),
+            clobbers: copy_row.clobbers.clone(),
+            provenance: prov(unpinned_op, 10),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(4),
+            kind: SelectedInstructionKind::WrappingAddI64,
+            constraint: add_key,
+            operands: vec![
+                op_from(add_row, 0, v_unpinned),
+                op_from(add_row, 1, v_src),
+                op_from(add_row, 2, v_sum),
+            ],
+            implicit_uses: add_row.implicit_uses.clone(),
+            implicit_defs: add_row.implicit_defs.clone(),
+            clobbers: add_row.clobbers.clone(),
+            provenance: prov(add_op, 11),
+        },
+    ];
+
+    let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(5), ret_key);
+    Arc::make_mut(&mut func.contracts)
+        .normalized_foreign_calls
+        .push(selected_instructions::SelectedNormalizedForeignCall {
+            instruction: SelectedInstructionId(2),
+            invocation_site: semantic_vocabulary::InvocationSite::Operation(foreign_op),
+            call: target_vocabulary::LegalizedNormalizedForeignCall {
+                suspension_crossing: None,
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                provider_execution:
+                    target_vocabulary::ProviderExecutionBinding::from_execution_record(
+                        target_vocabulary::ProviderPlanReportIdentity::new(1).unwrap(),
+                        1,
+                        2,
+                        3,
+                        4,
+                    )
+                    .unwrap()
+                    .into(),
+                binding: target_vocabulary::NormalizedForeignCallBinding {
+                    boundary_entry_plan,
+                    mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
+                        stack: target_vocabulary::NativeBindingStack::Hosted,
+                        locator: target::normalize_foreign_locator(
+                            target::ForeignLocatorCandidate::PeByName {
+                                library: b"kernel32.dll".to_vec(),
+                                export: b"ReadFile".to_vec(),
+                            },
+                            target::TargetProfile::WindowsX64,
+                        )
+                        .unwrap(),
+                        receipt: [0u8; 32],
+                        requirement_identity: "ReadFile".to_string(),
+                    },
+                },
+                scalar_arguments: vec![target_vocabulary::TargetUnitScalarCallArgument {
+                    parameter_index: 0,
+                    source: target_vocabulary::TargetUnitScalarArgumentSource::Home(
+                        target_vocabulary::TargetUnitScalarHomeRequirement {
+                            defining_operation: pinned_op,
+                            source_value: ValueId::new(9).unwrap(),
+                            scalar_type: u32_ty,
+                            shape,
+                        },
+                    ),
+                    placement,
+                }],
+                structural_arguments: Vec::new(),
+                structural_indices: Vec::new(),
+                descriptor_input: None,
+                result: target_vocabulary::TargetBoundaryResult::Unit,
+                callbacks: Vec::new(),
+            },
+            effect: EffectLink {
+                input: 1,
+                output: 2,
+            },
+            ownership: Vec::new(),
+        });
+
+    let multi_def =
+        crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(&func);
+    crate::selected_rewrites::vector_promotion::cleanup::dce_and_copy_prop_with_policy(
+        &mut func,
+        &HashMap::new(),
+        &HashSet::new(),
+        &HashMap::new(),
+        &multi_def,
+        &HashSet::new(),
+        false,
+    );
+
+    let block_insts = &func.blocks[0].instructions;
+    let pinned_copy = block_insts
+        .iter()
+        .find(|i| i.id == SelectedInstructionId(0))
+        .expect("foreign-call scalar home producer CopyI64 must survive DCE and copy propagation");
+    assert_eq!(pinned_copy.provenance.operations, vec![pinned_op]);
+    let arg_transport = block_insts
+        .iter()
+        .find(|i| i.id == SelectedInstructionId(1))
+        .expect("foreign-call argument transport CopyI64 must remain");
+    assert_eq!(
+        arg_transport.operands[0].virtual_register, v_pinned,
+        "foreign-call argument transport must still read the pinned scalar home producer"
+    );
+    assert!(
+        !block_insts.iter().any(|i| i.id == SelectedInstructionId(3)),
+        "unrelated CopyI64 should still be copy-propagated and eliminated"
+    );
+}

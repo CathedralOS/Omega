@@ -161,6 +161,13 @@ boundary trait WindowsConsoleProcessIo {
 
     machine close_handle(handle: u64) -> i32
     reaches none;
+
+    machine get_environment_variable(
+        name: @[u16; 32],
+        buffer: @mutable [u16; 4096],
+        size: u32
+    ) -> u32
+    reaches none;
 }
 
 machine clamp_u64(v: u64, hi: u64) -> u64
@@ -460,6 +467,169 @@ reaches none {
     }
 }
 
+machine ascii_lower(b: u8) -> u8
+reaches none {
+    match b >= 65 && b <= 90 {
+        true -> b + 32,
+        false -> b
+    }
+}
+
+machine entry_matches_key_ci(entry: @[u8], key: @[u8]) -> bool
+reaches none {
+    transition entry.length > key.length {
+        true -> match entry[key.length] == 61 {
+            true -> walk(entry, key, key.length),
+            false -> false
+        },
+        false -> false
+    }
+    machine walk(entry: @[u8], key: @[u8], rem: u64) -> bool
+    requires entry.length > key.length && rem <= key.length
+    reaches none
+    terminates by rem {
+        transition rem > 0 {
+            true -> match ascii_lower(entry[rem - 1]) == ascii_lower(key[rem - 1]) {
+                true -> walk(entry, key, rem - 1),
+                false -> false
+            },
+            false -> true
+        }
+    }
+}
+
+machine env_has_key_ci(env: @[@[u8]], key: @[u8]) -> bool
+reaches none {
+    walk(env, key, env.length)
+    machine walk(env: @[@[u8]], key: @[u8], rem: u64) -> bool
+    requires rem <= env.length
+    reaches none
+    terminates by rem {
+        transition rem > 0 {
+            true -> match entry_matches_key_ci(env[rem - 1], key) {
+                true -> true,
+                false -> walk(env, key, rem - 1)
+            },
+            false -> false
+        }
+    }
+}
+
+machine copy_ascii_key_to_u16_32(key: @[u8], dst: @mutable [u16; 32])
+requires key.length < 32
+reaches none {
+    walk(key, dst, 0)
+    machine walk(key: @[u8], dst: @mutable [u16; 32], i: u64)
+    requires key.length < 32 && i <= key.length
+    reaches none
+    terminates by key.length - i {
+        transition i < key.length {
+            true -> {
+                dst[i] = key[i] as u16;
+                walk(key, dst, i + 1)
+            },
+            false -> {
+                dst[i] = 0;
+            }
+        }
+    }
+}
+
+machine copy_ascii_key_to_env(key: @[u8], dst: @mutable [u16; 16384], start_o: u64)
+requires start_o <= 16384 && key.length < 32 && start_o + key.length <= 16384
+reaches none {
+    walk(key, dst, start_o, 0)
+    machine walk(key: @[u8], dst: @mutable [u16; 16384], start_o: u64, i: u64)
+    requires start_o <= 16384 && key.length < 32 && start_o + key.length <= 16384 && i <= key.length
+    reaches none
+    terminates by key.length - i {
+        transition i < key.length {
+            true -> {
+                dst[start_o + i] = key[i] as u16;
+                walk(key, dst, start_o, i + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine copy_u16_4k_to_env(src: @[u16; 4096], dst: @mutable [u16; 16384], start_o: u64, n: u64)
+requires start_o <= 16384 && n < 4096 && start_o + n <= 16384
+reaches none {
+    walk(src, dst, start_o, 0, n)
+    machine walk(src: @[u16; 4096], dst: @mutable [u16; 16384], start_o: u64, i: u64, n: u64)
+    requires start_o <= 16384 && n < 4096 && start_o + n <= 16384 && i <= n
+    reaches none
+    terminates by n - i {
+        transition i < n {
+            true -> {
+                dst[start_o + i] = src[i];
+                walk(src, dst, start_o, i + 1, n)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Preserve essential Windows runtime variables (temp directory, OS root, search
+// path) when building a custom `CreateProcessW` environment block unless the
+// caller already supplied an explicit override for that key.
+machine append_inherited_env_var(
+    env: @[@[u8]],
+    key: @[u8],
+    dst: @mutable [u16; 16384],
+    start_o: u64
+) -> u64
+requires key.length < 32 && start_o <= 16383
+reaches none
+ensures result <= 16383 {
+    transition env_has_key_ci(env, key) {
+        true -> start_o,
+        false -> query_and_append(key, dst, start_o)
+    }
+
+    machine query_and_append(key: @[u8], dst: @mutable [u16; 16384], start_o: u64) -> u64
+    requires key.length < 32 && start_o <= 16383
+    reaches none
+    ensures result <= 16383 {
+        mutable name_w: [u16; 32];
+        copy_ascii_key_to_u16_32(key, @mutable name_w);
+        mutable val_w: [u16; 4096];
+        let val_len_u32: u32 = WindowsConsoleProcessIo::get_environment_variable(@name_w, @mutable val_w, 4096);
+        let val_len: u64 = val_len_u32 as u64;
+        transition val_len > 0 && val_len < 4096 {
+            true -> write_if_fits(key, @val_w, val_len, dst, start_o),
+            false -> start_o
+        }
+    }
+
+    machine write_if_fits(
+        key: @[u8],
+        val_w: @[u16; 4096],
+        val_len: u64,
+        dst: @mutable [u16; 16384],
+        start_o: u64
+    ) -> u64
+    requires key.length < 32 && val_len > 0 && val_len < 4096 && start_o <= 16383
+    reaches none
+    ensures result <= 16383 {
+        let eq_pos: u64 = start_o + key.length;
+        let val_pos: u64 = eq_pos + 1;
+        let nul_pos: u64 = val_pos + val_len;
+        let next_o: u64 = nul_pos + 1;
+        transition eq_pos < 16383 && nul_pos < 16383 && next_o <= 16383 {
+            true -> {
+                copy_ascii_key_to_env(key, dst, start_o);
+                dst[eq_pos] = 61;
+                copy_u16_4k_to_env(val_w, dst, val_pos, val_len);
+                dst[nul_pos] = 0;
+                next_o
+            },
+            false -> start_o
+        }
+    }
+}
+
 machine encode_env_block_16k(env: @[@[u8]], dst: @mutable [u16; 16384]) -> bool
 reaches none {
     walk_entries(env, dst, 0, 0)
@@ -475,14 +645,27 @@ reaches none {
                     false -> false
                 }
             },
-            false -> match i == env.length && o < 16384 {
-                true -> {
-                    dst[o] = 0;
-                    true
-                },
+            false -> match i == env.length && o <= 16383 {
+                true -> finish_with_windows_baseline(env, dst, o),
                 false -> false
             }
         }
+    }
+
+    machine finish_with_windows_baseline(env: @[@[u8]], dst: @mutable [u16; 16384], o0: u64) -> bool
+    requires o0 <= 16383
+    reaches none {
+        let o1: u64 = append_inherited_env_var(env, "TEMP", dst, o0);
+        let o2: u64 = append_inherited_env_var(env, "TMP", dst, o1);
+        let o3: u64 = append_inherited_env_var(env, "USERPROFILE", dst, o2);
+        let o4: u64 = append_inherited_env_var(env, "LOCALAPPDATA", dst, o3);
+        let o5: u64 = append_inherited_env_var(env, "SystemRoot", dst, o4);
+        let o6: u64 = append_inherited_env_var(env, "WINDIR", dst, o5);
+        let o7: u64 = append_inherited_env_var(env, "SYSTEMDRIVE", dst, o6);
+        let o8: u64 = append_inherited_env_var(env, "ComSpec", dst, o7);
+        let o9: u64 = append_inherited_env_var(env, "PATH", dst, o8);
+        dst[o9] = 0;
+        true
     }
 
     machine append_env_entry(src: @[u8], dst: @mutable [u16; 16384], start_o: u64) -> U16Cursor
