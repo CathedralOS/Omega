@@ -1,0 +1,1004 @@
+// Native Win32 (`kernel32.dll`) implementation of `WindowsConsoleProcessHost`
+// shared by `windows_x86_64` and `windows_arm64`.
+//
+// Encodes UTF-8 arguments into a MSVCRT/`CommandLineToArgvW`-compatible UTF-16
+// command line, builds optional UTF-16 working directory and Unicode
+// environment blocks, wires `Inherit`/`Null`/`Pipe` standard handles via
+// `STARTUPINFOW` (`STARTF_USESTDHANDLES`) with non-inheritable parent pipe
+// ends, and maps pipe-EOF (`ERROR_BROKEN_PIPE`) on `ReadFile` to `0` bytes.
+
+use families/windows/console_process_host.omg as raw_cp;
+use families/windows/filesystem/raw/paths.omg as win_paths;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/process/program_launch.omg as authority;
+
+const STD_INPUT_HANDLE: u32           = 4294967286;
+const STD_OUTPUT_HANDLE: u32          = 4294967285;
+const STD_ERROR_HANDLE: u32           = 4294967284;
+const INVALID_HANDLE_VALUE: u64       = 18446744073709551615;
+const HANDLE_FLAG_INHERIT: u32        = 1;
+const STARTF_USESTDHANDLES: u64       = 256;
+const CREATE_NEW_PROCESS_GROUP: u32   = 512;
+const CREATE_UNICODE_ENVIRONMENT: u32 = 1024;
+const WAIT_OBJECT_0: u32              = 0;
+const INFINITE: u32                   = 4294967295;
+const GENERIC_READ: u32               = 2147483648;
+const GENERIC_WRITE: u32              = 1073741824;
+const FILE_SHARE_RW: u32              = 3;
+const OPEN_EXISTING: u32              = 3;
+const FILE_ATTRIBUTE_NORMAL: u32      = 128;
+
+boundary trait WindowsConsoleProcessIo {
+    machine get_last_error() -> u32
+    reaches none;
+
+    machine get_std_handle(std_id: u32) -> u64
+    reaches none;
+
+    machine create_pipe(
+        read_pipe: @mutable u64,
+        write_pipe: @mutable u64,
+        security_attrs: @[u64; 3],
+        size: u32
+    ) -> i32
+    reaches none;
+
+    machine set_handle_information(handle: u64, mask: u32, flags: u32) -> i32
+    reaches none;
+
+    machine open_nul_device(
+        path: @[u16; 4],
+        desired_access: u32,
+        share_mode: u32,
+        security_attrs: @[u64; 3],
+        creation_disposition: u32,
+        flags_and_attributes: u32,
+        template: u64
+    ) -> u64
+    requires template == 0
+    reaches none
+    blocks?;
+
+    machine create_process_inherit(
+        app_name: u64,
+        cmd_line: @mutable [u16; 32768],
+        proc_attrs: u64,
+        thread_attrs: u64,
+        inherit_handles: i32,
+        creation_flags: u32,
+        environment: u64,
+        current_dir: u64,
+        startup_info: @[u64; 13],
+        process_info: @mutable [u64; 3]
+    ) -> i32
+    requires app_name == 0 && proc_attrs == 0 && thread_attrs == 0 && environment == 0 && current_dir == 0
+    reaches |authority|::ProgramLaunch
+    blocks?;
+
+    machine create_process_cwd(
+        app_name: u64,
+        cmd_line: @mutable [u16; 32768],
+        proc_attrs: u64,
+        thread_attrs: u64,
+        inherit_handles: i32,
+        creation_flags: u32,
+        environment: u64,
+        current_dir: @[u16; 4096],
+        startup_info: @[u64; 13],
+        process_info: @mutable [u64; 3]
+    ) -> i32
+    requires app_name == 0 && proc_attrs == 0 && thread_attrs == 0 && environment == 0
+    reaches |authority|::ProgramLaunch
+    blocks?;
+
+    machine create_process_env(
+        app_name: u64,
+        cmd_line: @mutable [u16; 32768],
+        proc_attrs: u64,
+        thread_attrs: u64,
+        inherit_handles: i32,
+        creation_flags: u32,
+        environment: @[u16; 16384],
+        current_dir: u64,
+        startup_info: @[u64; 13],
+        process_info: @mutable [u64; 3]
+    ) -> i32
+    requires app_name == 0 && proc_attrs == 0 && thread_attrs == 0 && current_dir == 0
+    reaches |authority|::ProgramLaunch
+    blocks?;
+
+    machine create_process_env_cwd(
+        app_name: u64,
+        cmd_line: @mutable [u16; 32768],
+        proc_attrs: u64,
+        thread_attrs: u64,
+        inherit_handles: i32,
+        creation_flags: u32,
+        environment: @[u16; 16384],
+        current_dir: @[u16; 4096],
+        startup_info: @[u64; 13],
+        process_info: @mutable [u64; 3]
+    ) -> i32
+    requires app_name == 0 && proc_attrs == 0 && thread_attrs == 0
+    reaches |authority|::ProgramLaunch
+    blocks?;
+
+    machine wait_for_single_object(handle: u64, timeout_ms: u32) -> u32
+    reaches none
+    blocks?;
+
+    machine wait_for_single_object_poll(handle: u64, timeout_ms: u32) -> u32
+    requires timeout_ms == 0
+    reaches none;
+
+    machine get_exit_code_process(handle: u64, exit_code: @mutable u32) -> i32
+    reaches none;
+
+    machine terminate_process(handle: u64, exit_code: u32) -> i32
+    reaches none;
+
+    machine read_file(
+        handle: u64,
+        buf: @mutable [u8; 16384],
+        len: u32,
+        transferred: @mutable u32,
+        overlapped: u64
+    ) -> i32
+    requires overlapped == 0
+    reaches none
+    blocks?;
+
+    machine write_file(
+        handle: u64,
+        buf: @[u8; 16384],
+        len: u32,
+        transferred: @mutable u32,
+        overlapped: u64
+    ) -> i32
+    requires overlapped == 0
+    reaches none
+    blocks?;
+
+    machine close_handle(handle: u64) -> i32
+    reaches none;
+}
+
+machine clamp_u64(v: u64, hi: u64) -> u64
+reaches none
+ensures result <= v && result <= hi {
+    transition v <= hi {
+        true -> v,
+        false -> hi
+    }
+}
+
+machine close_if_valid(h: u64)
+reaches none {
+    match h != 0 && h != INVALID_HANDLE_VALUE {
+        true -> { _ = WindowsConsoleProcessIo::close_handle(h); },
+        false -> {}
+    };
+}
+
+// --- UTF-8 to UTF-16LE encoders ---
+
+data U16Cursor [copy] {
+    ok: bool;
+    pos: u64;
+}
+
+machine push_u16_32k(buf: @mutable [u16; 32768], pos: u64, unit: u16) -> U16Cursor
+reaches none {
+    transition pos < 32767 {
+        true -> {
+            buf[pos] = unit;
+            U16Cursor { ok: true, pos: pos + 1 }
+        },
+        false -> U16Cursor { ok: false, pos: pos }
+    }
+}
+
+machine push_repeat_u16_32k(buf: @mutable [u16; 32768], pos: u64, unit: u16, count: u64) -> U16Cursor
+reaches none {
+    walk(buf, pos, unit, count)
+    machine walk(buf: @mutable [u16; 32768], pos: u64, unit: u16, rem: u64) -> U16Cursor
+    reaches none
+    terminates by rem {
+        transition rem > 0 {
+            true -> {
+                let c: U16Cursor = push_u16_32k(buf, pos, unit);
+                match c.ok {
+                    true -> walk(buf, c.pos, unit, rem - 1),
+                    false -> c
+                }
+            },
+            false -> U16Cursor { ok: true, pos: pos }
+        }
+    }
+}
+
+machine push_scalar_32k(buf: @mutable [u16; 32768], pos: u64, point: u32) -> U16Cursor
+reaches none {
+    transition point < 65536 {
+        true -> push_u16_32k(buf, pos, |numeric|::narrow_u32_to_u16_wrapping(point)),
+        false -> {
+            let above: u32 = point - 65536;
+            let hi: u16 = |numeric|::narrow_u32_to_u16_wrapping(55296 + (above / 1024));
+            let lo: u16 = |numeric|::narrow_u32_to_u16_wrapping(56320 + (above % 1024));
+            let c1: U16Cursor = push_u16_32k(buf, pos, hi);
+            match c1.ok {
+                true -> push_u16_32k(buf, c1.pos, lo),
+                false -> c1
+            }
+        }
+    }
+}
+
+machine arg_needs_quotes(s: @[u8]) -> bool
+reaches none {
+    transition s.length == 0 {
+        true -> true,
+        false -> walk(s, 0, s.length)
+    }
+    machine walk(s: @[u8], i: u64, fuel: u64) -> bool
+    reaches none
+    terminates by fuel {
+        transition i < s.length && fuel > 0 {
+            true -> {
+                let b: u8 = s[i];
+                match b == 32 || b == 9 || b == 34 {
+                    true -> true,
+                    false -> walk(s, i + 1, fuel - 1)
+                }
+            },
+            false -> false
+        }
+    }
+}
+
+// Append one argument following Microsoft's `CommandLineToArgvW` quoting rules.
+machine append_quoted_arg(buf: @mutable [u16; 32768], start_pos: u64, arg: @[u8]) -> U16Cursor
+reaches none {
+    let quote: bool = arg_needs_quotes(arg);
+    transition quote {
+        true -> {
+            let c0: U16Cursor = push_u16_32k(buf, start_pos, 34);
+            match c0.ok {
+                true -> walk_quoted(buf, c0.pos, arg, 0, arg.length, 0),
+                false -> c0
+            }
+        },
+        false -> walk_plain(buf, start_pos, arg, 0, arg.length)
+    }
+
+    machine walk_plain(buf: @mutable [u16; 32768], pos: u64, s: @[u8], i: u64, fuel: u64) -> U16Cursor
+    reaches none
+    terminates by fuel {
+        transition i < s.length && fuel > 0 {
+            true -> {
+                let ch: |win_paths|::WindowsPathCharacter = |win_paths|::windows_path_character(s, i);
+                match ch.valid {
+                    true -> {
+                        let c: U16Cursor = push_scalar_32k(buf, pos, ch.point);
+                        match c.ok {
+                            true -> walk_plain(buf, c.pos, s, ch.next_input, fuel - 1),
+                            false -> c
+                        }
+                    },
+                    false -> U16Cursor { ok: false, pos: pos }
+                }
+            },
+            false -> U16Cursor { ok: i == s.length, pos: pos }
+        }
+    }
+
+    machine walk_quoted(
+        buf: @mutable [u16; 32768],
+        pos: u64,
+        s: @[u8],
+        i: u64,
+        fuel: u64,
+        slashes: u64
+    ) -> U16Cursor
+    reaches none
+    terminates by fuel {
+        transition i < s.length && fuel > 0 {
+            true -> {
+                let ch: |win_paths|::WindowsPathCharacter = |win_paths|::windows_path_character(s, i);
+                match ch.valid {
+                    true -> match ch.point == 92 {
+                        true -> match slashes < 32767 {
+                            true -> walk_quoted(buf, pos, s, ch.next_input, fuel - 1, slashes + 1),
+                            false -> U16Cursor { ok: false, pos: pos }
+                        },
+                        false -> match ch.point == 34 {
+                            true -> {
+                                // Emit 2 * slashes + 1 backslashes, then '"'.
+                                let c1: U16Cursor = push_repeat_u16_32k(buf, pos, 92, slashes);
+                                match c1.ok {
+                                    true -> {
+                                        let c2: U16Cursor = push_repeat_u16_32k(buf, c1.pos, 92, slashes);
+                                        match c2.ok {
+                                            true -> {
+                                                let c3: U16Cursor = push_u16_32k(buf, c2.pos, 92);
+                                                match c3.ok {
+                                                    true -> {
+                                                        let c4: U16Cursor = push_u16_32k(buf, c3.pos, 34);
+                                                        match c4.ok {
+                                                            true -> walk_quoted(buf, c4.pos, s, ch.next_input, fuel - 1, 0),
+                                                            false -> c4
+                                                        }
+                                                    },
+                                                    false -> c3
+                                                }
+                                            },
+                                            false -> c2
+                                        }
+                                    },
+                                    false -> c1
+                                }
+                            },
+                            false -> {
+                                let c1: U16Cursor = push_repeat_u16_32k(buf, pos, 92, slashes);
+                                match c1.ok {
+                                    true -> {
+                                        let c2: U16Cursor = push_scalar_32k(buf, c1.pos, ch.point);
+                                        match c2.ok {
+                                            true -> walk_quoted(buf, c2.pos, s, ch.next_input, fuel - 1, 0),
+                                            false -> c2
+                                        }
+                                    },
+                                    false -> c1
+                                }
+                            }
+                        }
+                    },
+                    false -> U16Cursor { ok: false, pos: pos }
+                }
+            },
+            false -> match i == s.length {
+                true -> {
+                    // Emit 2 * slashes backslashes, then closing '"'.
+                    let c1: U16Cursor = push_repeat_u16_32k(buf, pos, 92, slashes);
+                    match c1.ok {
+                        true -> {
+                            let c2: U16Cursor = push_repeat_u16_32k(buf, c1.pos, 92, slashes);
+                            match c2.ok {
+                                true -> push_u16_32k(buf, c2.pos, 34),
+                                false -> c2
+                            }
+                        },
+                        false -> c1
+                    }
+                },
+                false -> U16Cursor { ok: false, pos: pos }
+            }
+        }
+    }
+}
+
+machine encode_command_line(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    cmd: @mutable [u16; 32768]
+) -> bool
+reaches none {
+    let c0: U16Cursor = append_quoted_arg(cmd, 0, executable);
+    transition c0.ok {
+        true -> walk_args(arguments, cmd, c0.pos, 0),
+        false -> false
+    }
+
+    machine walk_args(arguments: @[@[u8]], cmd: @mutable [u16; 32768], pos: u64, i: u64) -> bool
+    requires i <= 127
+    reaches none
+    terminates by 127 - i {
+        transition i < arguments.length && i < 127 {
+            true -> {
+                let sp: U16Cursor = push_u16_32k(cmd, pos, 32);
+                match sp.ok {
+                    true -> {
+                        let next: U16Cursor = append_quoted_arg(cmd, sp.pos, arguments[i]);
+                        match next.ok {
+                            true -> walk_args(arguments, cmd, next.pos, i + 1),
+                            false -> false
+                        }
+                    },
+                    false -> false
+                }
+            },
+            false -> match i == arguments.length && pos < 32768 {
+                true -> {
+                    cmd[pos] = 0;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine encode_utf16_4k(src: @[u8], dst: @mutable [u16; 4096]) -> bool
+reaches none {
+    walk(src, dst, 0, 0, src.length)
+    machine walk(src: @[u8], dst: @mutable [u16; 4096], i: u64, o: u64, fuel: u64) -> bool
+    reaches none
+    terminates by fuel {
+        transition i < src.length && fuel > 0 {
+            true -> {
+                let ch: |win_paths|::WindowsPathCharacter = |win_paths|::windows_path_character(src, i);
+                match ch.valid {
+                    true -> match ch.point < 65536 {
+                        true -> match o < 4095 {
+                            true -> {
+                                dst[o] = |numeric|::narrow_u32_to_u16_wrapping(ch.point);
+                                walk(src, dst, ch.next_input, o + 1, fuel - 1)
+                            },
+                            false -> false
+                        },
+                        false -> match o < 4094 {
+                            true -> {
+                                let above: u32 = ch.point - 65536;
+                                dst[o] = |numeric|::narrow_u32_to_u16_wrapping(55296 + (above / 1024));
+                                dst[o + 1] = |numeric|::narrow_u32_to_u16_wrapping(56320 + (above % 1024));
+                                walk(src, dst, ch.next_input, o + 2, fuel - 1)
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> false
+                }
+            },
+            false -> match i == src.length && o < 4096 {
+                true -> {
+                    dst[o] = 0;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine encode_env_block_16k(env: @[@[u8]], dst: @mutable [u16; 16384]) -> bool
+reaches none {
+    walk_entries(env, dst, 0, 0)
+    machine walk_entries(env: @[@[u8]], dst: @mutable [u16; 16384], i: u64, o: u64) -> bool
+    requires i <= 64
+    reaches none
+    terminates by 64 - i {
+        transition i < env.length && i < 64 {
+            true -> {
+                let c: U16Cursor = append_env_entry(env[i], dst, o);
+                match c.ok {
+                    true -> walk_entries(env, dst, i + 1, c.pos),
+                    false -> false
+                }
+            },
+            false -> match i == env.length && o < 16384 {
+                true -> {
+                    dst[o] = 0;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+
+    machine append_env_entry(src: @[u8], dst: @mutable [u16; 16384], start_o: u64) -> U16Cursor
+    reaches none {
+        walk(src, dst, 0, start_o, src.length)
+        machine walk(src: @[u8], dst: @mutable [u16; 16384], i: u64, o: u64, fuel: u64) -> U16Cursor
+        reaches none
+        terminates by fuel {
+            transition i < src.length && fuel > 0 {
+                true -> {
+                    let ch: |win_paths|::WindowsPathCharacter = |win_paths|::windows_path_character(src, i);
+                    match ch.valid {
+                        true -> match ch.point < 65536 {
+                            true -> match o < 16382 {
+                                true -> {
+                                    dst[o] = |numeric|::narrow_u32_to_u16_wrapping(ch.point);
+                                    walk(src, dst, ch.next_input, o + 1, fuel - 1)
+                                },
+                                false -> U16Cursor { ok: false, pos: o }
+                            },
+                            false -> match o < 16381 {
+                                true -> {
+                                    let above: u32 = ch.point - 65536;
+                                    dst[o] = |numeric|::narrow_u32_to_u16_wrapping(55296 + (above / 1024));
+                                    dst[o + 1] = |numeric|::narrow_u32_to_u16_wrapping(56320 + (above % 1024));
+                                    walk(src, dst, ch.next_input, o + 2, fuel - 1)
+                                },
+                                false -> U16Cursor { ok: false, pos: o }
+                            }
+                        },
+                        false -> U16Cursor { ok: false, pos: o }
+                    }
+                },
+                false -> match i == src.length && o < 16383 {
+                    true -> {
+                        dst[o] = 0;
+                        U16Cursor { ok: true, pos: o + 1 }
+                    },
+                    false -> U16Cursor { ok: false, pos: o }
+                }
+            }
+        }
+    }
+}
+
+machine copy_to_16k(src: @[u8], dst: @mutable [u8; 16384], n: u64)
+requires n <= src.length && n <= 16384
+reaches none {
+    walk(src, dst, 0, n)
+    machine walk(src: @[u8], dst: @mutable [u8; 16384], i: u64, n: u64)
+    requires n <= src.length && n <= 16384 && i <= n
+    reaches none
+    terminates by n - i {
+        transition i < n {
+            true -> step(src, dst, i, n),
+            false -> {}
+        }
+    }
+    machine step(src: @[u8], dst: @mutable [u8; 16384], i: u64, n: u64)
+    requires n <= src.length && n <= 16384 && i < n
+    reaches none
+    terminates by n - i {
+        dst[i] = src[i];
+        walk(src, dst, i + 1, n)
+    }
+}
+
+machine copy_from_16k(src: @[u8; 16384], dst: @mutable [u8], n: u64)
+requires n <= dst.length && n <= 16384
+reaches none {
+    walk(src, dst, 0, n)
+    machine walk(src: @[u8; 16384], dst: @mutable [u8], i: u64, n: u64)
+    requires n <= dst.length && n <= 16384 && i <= n
+    reaches none
+    terminates by n - i {
+        transition i < n {
+            true -> step(src, dst, i, n),
+            false -> {}
+        }
+    }
+    machine step(src: @[u8; 16384], dst: @mutable [u8], i: u64, n: u64)
+    requires n <= dst.length && n <= 16384 && i < n
+    reaches none
+    terminates by n - i {
+        dst[i] = src[i];
+        walk(src, dst, i + 1, n)
+    }
+}
+
+data StreamPair [copy] {
+    ok: bool;
+    child_handle: u64;
+    parent_handle: u64;
+    close_child: bool;
+    error_code: u32;
+}
+
+machine setup_stream(mode: i32, is_input: bool, std_id: u32, sa_inherit: @[u64; 3]) -> StreamPair
+blocks?
+reaches none {
+    transition mode {
+        0 -> StreamPair {
+            ok: true,
+            child_handle: WindowsConsoleProcessIo::get_std_handle(std_id),
+            parent_handle: 0,
+            close_child: false,
+            error_code: 0,
+        },
+        1 -> blocks? open_nul(is_input, sa_inherit),
+        2 -> open_pipe(is_input, sa_inherit),
+        _ -> StreamPair { ok: false, child_handle: 0, parent_handle: 0, close_child: false, error_code: |raw_cp|::WIN_ERR_INVALID_PARAMETER }
+    }
+
+    machine open_nul(is_input: bool, sa_inherit: @[u64; 3]) -> StreamPair
+    blocks?
+    reaches none {
+        let nul_path: [u16; 4] = [78, 85, 76, 0];
+        let access: u32 = match is_input {
+            true -> GENERIC_READ,
+            false -> GENERIC_WRITE
+        };
+        let h: u64 = blocks? WindowsConsoleProcessIo::open_nul_device(
+            @nul_path, access, FILE_SHARE_RW, sa_inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0
+        );
+        transition h != INVALID_HANDLE_VALUE && h != 0 {
+            true -> StreamPair { ok: true, child_handle: h, parent_handle: 0, close_child: true, error_code: 0 },
+            false -> StreamPair { ok: false, child_handle: 0, parent_handle: 0, close_child: false, error_code: WindowsConsoleProcessIo::get_last_error() }
+        }
+    }
+
+    machine open_pipe(is_input: bool, sa_inherit: @[u64; 3]) -> StreamPair
+    reaches none {
+        mutable rd: u64 = 0;
+        mutable wr: u64 = 0;
+        let rc: i32 = WindowsConsoleProcessIo::create_pipe(@mutable rd, @mutable wr, sa_inherit, 0);
+        transition rc != 0 {
+            true -> {
+                let parent_h: u64 = match is_input { true -> wr, false -> rd };
+                let child_h: u64  = match is_input { true -> rd, false -> wr };
+                // Ensure the parent's end of the pipe is NOT inherited by the child.
+                let ih: i32 = WindowsConsoleProcessIo::set_handle_information(parent_h, HANDLE_FLAG_INHERIT, 0);
+                match ih != 0 {
+                    true -> StreamPair {
+                        ok: true,
+                        child_handle: child_h,
+                        parent_handle: parent_h,
+                        close_child: true,
+                        error_code: 0,
+                    },
+                    false -> {
+                        let e: u32 = WindowsConsoleProcessIo::get_last_error();
+                        close_if_valid(rd);
+                        close_if_valid(wr);
+                        StreamPair { ok: false, child_handle: 0, parent_handle: 0, close_child: false, error_code: e }
+                    }
+                }
+            },
+            false -> StreamPair { ok: false, child_handle: 0, parent_handle: 0, close_child: false, error_code: WindowsConsoleProcessIo::get_last_error() }
+        }
+    }
+}
+
+machine cleanup_stream_pair(p: StreamPair, close_parent: bool)
+reaches none {
+    match p.close_child {
+        true -> { close_if_valid(p.child_handle); },
+        false -> {}
+    };
+    match close_parent {
+        true -> { close_if_valid(p.parent_handle); },
+        false -> {}
+    };
+}
+
+machine fail_spawn(err: u32) -> |raw_cp|::WindowsSpawnRaw
+reaches none {
+    |raw_cp|::WindowsSpawnRaw {
+        process_handle: 0,
+        stdin_handle: 0,
+        stdout_handle: 0,
+        stderr_handle: 0,
+        error_code: err,
+    }
+}
+
+machine neg_win_err_i32(e: u32) -> i32
+reaches none {
+    transition e > 0 && e <= 2147483647 {
+        true -> (0 - (e as i32)),
+        false -> (0 - (|raw_cp|::WIN_ERR_INVALID_PARAMETER as i32))
+    }
+}
+
+public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost {
+    machine spawn_raw(
+        executable: @[u8],
+        arguments: @[@[u8]],
+        working_directory: @[u8],
+        environment: @[@[u8]],
+        stdin_mode: i32,
+        stdout_mode: i32,
+        stderr_mode: i32
+    ) -> |raw_cp|::WindowsSpawnRaw
+    blocks?
+    reaches |authority|::ProgramLaunch {
+        mutable cmd: [u16; 32768];
+        let cmd_ok: bool = encode_command_line(executable, arguments, @mutable cmd);
+        transition cmd_ok {
+            true -> blocks? with_cmd(@mutable cmd, working_directory, environment, stdin_mode, stdout_mode, stderr_mode),
+            false -> fail_spawn(|raw_cp|::WIN_ERR_INVALID_PARAMETER)
+        }
+
+        machine with_cmd(
+            cmd: @mutable [u16; 32768],
+            working_directory: @[u8],
+            environment: @[@[u8]],
+            stdin_mode: i32,
+            stdout_mode: i32,
+            stderr_mode: i32
+        ) -> |raw_cp|::WindowsSpawnRaw
+        blocks?
+        reaches |authority|::ProgramLaunch {
+            let sa_inherit: [u64; 3] = [24, 0, 1];
+            let s_in: StreamPair = blocks? setup_stream(stdin_mode, true, STD_INPUT_HANDLE, @sa_inherit);
+            transition s_in.ok {
+                true -> blocks? with_in(cmd, working_directory, environment, stdout_mode, stderr_mode, @sa_inherit, s_in),
+                false -> fail_spawn(s_in.error_code)
+            }
+        }
+
+        machine with_in(
+            cmd: @mutable [u16; 32768],
+            working_directory: @[u8],
+            environment: @[@[u8]],
+            stdout_mode: i32,
+            stderr_mode: i32,
+            sa_inherit: @[u64; 3],
+            s_in: StreamPair
+        ) -> |raw_cp|::WindowsSpawnRaw
+        blocks?
+        reaches |authority|::ProgramLaunch {
+            let s_out: StreamPair = blocks? setup_stream(stdout_mode, false, STD_OUTPUT_HANDLE, sa_inherit);
+            transition s_out.ok {
+                true -> blocks? with_out(cmd, working_directory, environment, stderr_mode, sa_inherit, s_in, s_out),
+                false -> {
+                    cleanup_stream_pair(s_in, true);
+                    fail_spawn(s_out.error_code)
+                }
+            }
+        }
+
+        machine with_out(
+            cmd: @mutable [u16; 32768],
+            working_directory: @[u8],
+            environment: @[@[u8]],
+            stderr_mode: i32,
+            sa_inherit: @[u64; 3],
+            s_in: StreamPair,
+            s_out: StreamPair
+        ) -> |raw_cp|::WindowsSpawnRaw
+        blocks?
+        reaches |authority|::ProgramLaunch {
+            let s_err: StreamPair = blocks? setup_stream(stderr_mode, false, STD_ERROR_HANDLE, sa_inherit);
+            transition s_err.ok {
+                true -> blocks? launch(cmd, working_directory, environment, s_in, s_out, s_err),
+                false -> {
+                    cleanup_stream_pair(s_out, true);
+                    cleanup_stream_pair(s_in, true);
+                    fail_spawn(s_err.error_code)
+                }
+            }
+        }
+
+        machine launch(
+            cmd: @mutable [u16; 32768],
+            working_directory: @[u8],
+            environment: @[@[u8]],
+            s_in: StreamPair,
+            s_out: StreamPair,
+            s_err: StreamPair
+        ) -> |raw_cp|::WindowsSpawnRaw
+        blocks?
+        reaches |authority|::ProgramLaunch {
+            let custom_stdio: bool = s_in.close_child || s_out.close_child || s_err.close_child;
+            mutable si: [u64; 13];
+            si[0] = 104;
+            match custom_stdio {
+                true -> {
+                    si[7]  = STARTF_USESTDHANDLES << 32;
+                    si[10] = s_in.child_handle;
+                    si[11] = s_out.child_handle;
+                    si[12] = s_err.child_handle;
+                },
+                false -> {}
+            };
+            let inherit_flag: i32 = match custom_stdio { true -> 1, false -> 0 };
+            let has_cwd: bool = working_directory.length > 0;
+            let has_env: bool = environment.length > 0;
+            let base_flags: u32 = match has_env {
+                true -> (CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT),
+                false -> CREATE_NEW_PROCESS_GROUP
+            };
+            mutable pi: [u64; 3];
+            let ok: i32 = blocks? dispatch_create(
+                cmd, working_directory, environment, inherit_flag, base_flags, @si, @mutable pi, has_cwd, has_env
+            );
+            let err: u32 = match ok != 0 {
+                true -> 0,
+                false -> WindowsConsoleProcessIo::get_last_error()
+            };
+            // Always close child-side pipe/NUL handles in the parent.
+            cleanup_stream_pair(s_err, ok == 0);
+            cleanup_stream_pair(s_out, ok == 0);
+            cleanup_stream_pair(s_in, ok == 0);
+            transition ok != 0 {
+                true -> {
+                    // Close the initial thread handle; we track lifecycle via `hProcess`.
+                    close_if_valid(pi[1]);
+                    |raw_cp|::WindowsSpawnRaw {
+                        process_handle: pi[0],
+                        stdin_handle: match s_in.parent_handle != INVALID_HANDLE_VALUE { true -> s_in.parent_handle, false -> 0 },
+                        stdout_handle: match s_out.parent_handle != INVALID_HANDLE_VALUE { true -> s_out.parent_handle, false -> 0 },
+                        stderr_handle: match s_err.parent_handle != INVALID_HANDLE_VALUE { true -> s_err.parent_handle, false -> 0 },
+                        error_code: 0,
+                    }
+                },
+                false -> fail_spawn(match err != 0 { true -> err, false -> |raw_cp|::WIN_ERR_INVALID_PARAMETER })
+            }
+        }
+
+        machine dispatch_create(
+            cmd: @mutable [u16; 32768],
+            working_directory: @[u8],
+            environment: @[@[u8]],
+            inherit_flag: i32,
+            flags: u32,
+            si: @[u64; 13],
+            pi: @mutable [u64; 3],
+            has_cwd: bool,
+            has_env: bool
+        ) -> i32
+        blocks?
+        reaches |authority|::ProgramLaunch {
+            transition has_env {
+                true -> blocks? dispatch_with_env(cmd, working_directory, environment, inherit_flag, flags, si, pi, has_cwd),
+                false -> blocks? dispatch_no_env(cmd, working_directory, inherit_flag, flags, si, pi, has_cwd)
+            }
+        }
+
+        machine dispatch_no_env(
+            cmd: @mutable [u16; 32768],
+            working_directory: @[u8],
+            inherit_flag: i32,
+            flags: u32,
+            si: @[u64; 13],
+            pi: @mutable [u64; 3],
+            has_cwd: bool
+        ) -> i32
+        blocks?
+        reaches |authority|::ProgramLaunch {
+            transition has_cwd {
+                true -> {
+                    mutable cwd_w: [u16; 4096];
+                    match encode_utf16_4k(working_directory, @mutable cwd_w) {
+                        true -> blocks? WindowsConsoleProcessIo::create_process_cwd(
+                            0, cmd, 0, 0, inherit_flag, flags, 0, @cwd_w, si, pi
+                        ),
+                        false -> 0
+                    }
+                },
+                false -> blocks? WindowsConsoleProcessIo::create_process_inherit(
+                    0, cmd, 0, 0, inherit_flag, flags, 0, 0, si, pi
+                )
+            }
+        }
+
+        machine dispatch_with_env(
+            cmd: @mutable [u16; 32768],
+            working_directory: @[u8],
+            environment: @[@[u8]],
+            inherit_flag: i32,
+            flags: u32,
+            si: @[u64; 13],
+            pi: @mutable [u64; 3],
+            has_cwd: bool
+        ) -> i32
+        blocks?
+        reaches |authority|::ProgramLaunch {
+            mutable env_w: [u16; 16384];
+            let env_ok: bool = encode_env_block_16k(environment, @mutable env_w);
+            transition env_ok {
+                true -> match has_cwd {
+                    true -> {
+                        mutable cwd_w: [u16; 4096];
+                        match encode_utf16_4k(working_directory, @mutable cwd_w) {
+                            true -> blocks? WindowsConsoleProcessIo::create_process_env_cwd(
+                                0, cmd, 0, 0, inherit_flag, flags, @env_w, @cwd_w, si, pi
+                            ),
+                            false -> 0
+                        }
+                    },
+                    false -> blocks? WindowsConsoleProcessIo::create_process_env(
+                        0, cmd, 0, 0, inherit_flag, flags, @env_w, 0, si, pi
+                    )
+                },
+                false -> 0
+            }
+        }
+    }
+
+    machine wait_nonblocking_raw(process_handle: u64) -> |raw_cp|::WindowsWaitRaw
+    reaches none {
+        let wr: u32 = WindowsConsoleProcessIo::wait_for_single_object_poll(process_handle, 0);
+        transition wr {
+            258 -> |raw_cp|::WindowsWaitRaw { state: 0, exit_code: 0, error_code: 0 },
+            0 -> finish_exited(process_handle),
+            _ -> {
+                let e: u32 = WindowsConsoleProcessIo::get_last_error();
+                close_if_valid(process_handle);
+                |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: e }
+            }
+        }
+    }
+
+    machine wait_blocking_raw(process_handle: u64) -> |raw_cp|::WindowsWaitRaw
+    blocks?
+    reaches none {
+        let wr: u32 = blocks? WindowsConsoleProcessIo::wait_for_single_object(process_handle, INFINITE);
+        transition wr == WAIT_OBJECT_0 {
+            true -> finish_exited(process_handle),
+            false -> {
+                let e: u32 = WindowsConsoleProcessIo::get_last_error();
+                close_if_valid(process_handle);
+                |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: e }
+            }
+        }
+    }
+
+    machine terminate_and_wait_raw(process_handle: u64) -> |raw_cp|::WindowsWaitRaw
+    blocks?
+    reaches none {
+        _ = WindowsConsoleProcessIo::terminate_process(process_handle, 1);
+        let wr: u32 = blocks? WindowsConsoleProcessIo::wait_for_single_object(process_handle, INFINITE);
+        transition wr == WAIT_OBJECT_0 {
+            true -> finish_exited(process_handle),
+            false -> {
+                let e: u32 = WindowsConsoleProcessIo::get_last_error();
+                close_if_valid(process_handle);
+                |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: e }
+            }
+        }
+    }
+
+    machine pipe_write_raw(handle: u64, bytes: @[u8]) -> i64
+    blocks?
+    reaches none {
+        let n: u64 = clamp_u64(bytes.length, 16384);
+        mutable buf: [u8; 16384];
+        copy_to_16k(bytes, @mutable buf, n);
+        mutable written: u32 = 0;
+        let ok: i32 = blocks? WindowsConsoleProcessIo::write_file(handle, @buf, n as u32, @mutable written, 0);
+        transition ok != 0 {
+            true -> written as i64,
+            false -> {
+                let e: u32 = WindowsConsoleProcessIo::get_last_error();
+                0 - (e as i64)
+            }
+        }
+    }
+
+    machine pipe_read_raw(handle: u64, buffer: @mutable [u8], count: u64) -> i64
+    blocks?
+    reaches none {
+        let cap: u64 = clamp_u64(count, buffer.length);
+        let n: u64 = clamp_u64(cap, 16384);
+        mutable buf: [u8; 16384];
+        mutable got: u32 = 0;
+        let ok: i32 = blocks? WindowsConsoleProcessIo::read_file(handle, @mutable buf, n as u32, @mutable got, 0);
+        transition ok != 0 {
+            true -> {
+                let safe_got: u64 = clamp_u64(clamp_u64(got as u64, cap), 16384);
+                copy_from_16k(@buf, buffer, safe_got);
+                safe_got as i64
+            },
+            false -> {
+                let e: u32 = WindowsConsoleProcessIo::get_last_error();
+                // Win32 reports anonymous pipe EOF as ERROR_BROKEN_PIPE (109).
+                match e == |raw_cp|::WIN_ERR_BROKEN_PIPE {
+                    true -> 0,
+                    false -> (0 - (e as i64))
+                }
+            }
+        }
+    }
+
+    machine close_handle_raw(handle: u64) -> i32
+    reaches none {
+        let ok: i32 = WindowsConsoleProcessIo::close_handle(handle);
+        transition ok != 0 {
+            true -> 0,
+            false -> neg_win_err_i32(WindowsConsoleProcessIo::get_last_error())
+        }
+    }
+}
+
+machine finish_exited(h: u64) -> |raw_cp|::WindowsWaitRaw
+reaches none {
+    mutable code: u32 = 0;
+    let ok: i32 = WindowsConsoleProcessIo::get_exit_code_process(h, @mutable code);
+    let e: u32 = match ok != 0 {
+        true -> 0,
+        false -> WindowsConsoleProcessIo::get_last_error()
+    };
+    close_if_valid(h);
+    transition ok != 0 {
+        true -> |raw_cp|::WindowsWaitRaw { state: 1, exit_code: code, error_code: 0 },
+        false -> |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: e }
+    }
+}

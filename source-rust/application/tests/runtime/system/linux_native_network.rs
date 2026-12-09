@@ -30,6 +30,8 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }
 "#;
 
@@ -243,7 +245,13 @@ fn linux_native_network_loopback_tcp_udp_and_refused() {
     );
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "linux-net ok");
 
-    for target in ["linux_arm64", "macos_arm64", "macos_x86_64"] {
+    for target in [
+        "linux_arm64",
+        "macos_arm64",
+        "macos_x86_64",
+        "windows_x86_64",
+        "windows_arm64",
+    ] {
         let out_dir = format!("out-{target}");
         let cross = project::omega(
             dir,
