@@ -941,14 +941,16 @@ impl IntegerTheory {
 pub enum IntegerTheoryTier {
     /// Base `Nat`, `Int`, arithmetic operators, numerals, and `<`/`<=`.
     Core,
-    /// `Core` plus additive group, subtraction, order, and discreteness theorems.
+    /// `Core` plus additive group, subtraction, order, clamp, binary-add, and discreteness theorems.
     Order,
-    /// `Order` plus comparison, clamping, and multiplication theorems.
+    /// `Order` plus comparison, multiplication, and power-of-two theorems.
     Standard,
     /// `Standard` plus division, remainder, wrapping, and floor-division theorems.
     Div,
-    /// `Standard` plus power-of-two, binary-addition, and bitwise theorems.
+    /// `Standard` plus bitwise operator and law theorems.
     Bitwise,
+    /// `Div` plus bitwise operator and law theorems for certificates using both.
+    DivBitwise,
     /// `Core` plus the binary integer bridge, checked IEEE-754 arithmetic, and
     /// the widening-narrowing roundtrip theorem.
     IeeeArith,
@@ -984,6 +986,7 @@ impl CheckedIntegerPrefix {
             IntegerTheoryTier::Standard => checked_standard_prefix(),
             IntegerTheoryTier::Div => checked_div_prefix(),
             IntegerTheoryTier::Bitwise => checked_bitwise_prefix(),
+            IntegerTheoryTier::DivBitwise => checked_div_bitwise_prefix(),
             IntegerTheoryTier::IeeeArith => checked_ieee_arith_prefix(),
             IntegerTheoryTier::IeeeDivSqrt => checked_ieee_div_sqrt_prefix(),
         }
@@ -1178,6 +1181,17 @@ fn checked_bitwise_prefix() -> &'static CheckedIntegerPrefix {
                     .expect("emit integer bitwise laws");
             },
         )
+    })
+}
+
+fn checked_div_bitwise_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        CheckedIntegerPrefix::extend_from(checked_div_prefix(), |theory, arena, declarations| {
+            theory
+                .ensure_bitwise_laws(arena, declarations)
+                .expect("emit integer bitwise laws");
+        })
     })
 }
 

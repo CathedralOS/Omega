@@ -1375,3 +1375,13 @@ fn frozen_prefix_overlay_shares_terms_and_round_trips_wire_format() {
     assert_eq!(decoded.prefix_id(), 0);
     assert_eq!(decoded.get(fresh), arena.get(fresh));
 }
+
+#[test]
+fn checked_div_bitwise_prefix_prechecks_both_theories() {
+    let (_, _, div_bitwise) =
+        CheckedIntegerPrefix::get(IntegerTheoryTier::DivBitwise).instantiate();
+    assert!(div_bitwise.div.is_some());
+    assert!(div_bitwise.wrap.is_some());
+    assert!(div_bitwise.floor_div.is_some());
+    assert!(div_bitwise.bitwise.is_some());
+}
