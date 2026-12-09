@@ -1,5 +1,5 @@
 //! In-tree cryptographic primitives shared across `source-rust/` crates,
-//! mirroring `source/library/core/crypto/` (`blake3`, `sha256`) plus
+//! mirroring `source/library/core/cryptography/` (`blake3`, `sha256`) plus
 //! collision-checked SHA-1 for Git object verification.
 
 pub mod blake3;

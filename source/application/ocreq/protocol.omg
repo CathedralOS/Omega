@@ -14,7 +14,7 @@
 //               `native_artifact` = 3 and `alpha_bootstrap_tape` = 4 -> provision 25)
 
 use {wire}/codec.omg;
-use {omega}/language/core/crypto/blake3.omg as blake3;
+use {omega}/language/core/cryptography/blake3.omg as blake3;
 use emit_psi.omg as emit;
 use build_route.omg as route;
 use expansion_check.omg as expand;

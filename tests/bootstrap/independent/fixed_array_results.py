@@ -4,7 +4,7 @@ from file_local_constants import constants
 
 
 def block_words():
-    source = (ROOT / "source/library/core/crypto/blake3.omg").read_text()
+    source = (ROOT / "source/library/core/cryptography/blake3.omg").read_text()
     hasher = source[source.index("public data Hasher {"):source.index("\n}", source.index("public data Hasher {")) + 2]
     start = source.index("machine read_le_u32_hasher(")
     end = source.index("\n}", source.index("machine load_block_words_into(", start)) + 2

@@ -2,7 +2,7 @@
 //! with single-block/single-chunk fast paths and 8-way lane-parallel chunk
 //! compression that auto-vectorizes cleanly under `opt-level = 3`.
 //!
-//! Mirrors `source/library/core/crypto/blake3.omg` and implements the full
+//! Mirrors `source/library/core/cryptography/blake3.omg` and implements the full
 //! BLAKE3 specification (up to 2^64 bytes via the 54-level binary Merkle tree).
 
 use core::fmt;

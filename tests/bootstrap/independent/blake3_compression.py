@@ -5,7 +5,7 @@ from independent.construct import encode
 
 
 def compression(message, digest):
-    source = (ROOT / "source/library/core/crypto/blake3.omg").read_text()
+    source = (ROOT / "source/library/core/cryptography/blake3.omg").read_text()
     ivs = source[source.index("const IV0:"):source.index("\n\n", source.index("const IV7:"))]
     hasher = source[source.index("public data Hasher {"):source.index("\n}", source.index("public data Hasher {")) + 2]
     set_iv = source[source.index("machine set_iv("):source.index("\n}", source.index("machine set_iv(")) + 2]

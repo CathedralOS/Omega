@@ -1,4 +1,4 @@
-use {omega}/language/core/crypto/blake3.omg as blake3;
+use {omega}/language/core/cryptography/blake3.omg as blake3;
 use {omega}/language/core/math/nat.omg;
 
 machine eq32(a: @[u8; 32], b: @[u8; 32]) -> bool reaches none {

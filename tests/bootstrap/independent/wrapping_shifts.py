@@ -3,7 +3,7 @@ from compiler_cases import ROOT, run_cases
 
 
 def rotation():
-    source = (ROOT / "source/library/core/crypto/blake3.omg").read_text()
+    source = (ROOT / "source/library/core/cryptography/blake3.omg").read_text()
     start = source.index("machine rotr32(")
     end = source.index("\n}", start) + 2
     return source[start:end] + """
