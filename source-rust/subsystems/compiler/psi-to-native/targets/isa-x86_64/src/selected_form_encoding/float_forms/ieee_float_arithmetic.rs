@@ -50,6 +50,11 @@ enum Op {
         dst: u8,
         src: u8,
     },
+    /// VEX.128.F3.0F.WIG E6 /r (`vcvtdq2pd xmm, xmm`): 2-operand packed convert requires `vvvv = 1111`.
+    CvtDq2Pd {
+        dst: u8,
+        src: u8,
+    },
     AllOnes(u8),
     ShlXmm {
         quad: bool,
@@ -183,6 +188,10 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
         } => {
             let pp = if double { 3 } else { 2 };
             bytes.extend([0xc5, 0x80 | ((!dst & 0xf) << 3) | pp, opcode, mr(dst, src)]);
+        }
+        Op::CvtDq2Pd { dst, src } => {
+            // VEX.128.F3.0F.WIG E6 /r: vvvv must be 1111 (unused); any other value raises #UD.
+            bytes.extend([0xc5, 0xfa, 0xe6, mr(dst, src)]);
         }
         Op::AllOnes(xmm) => {
             bytes.extend([0xc5, 0x80 | ((!xmm & 0xf) << 3) | 1, 0x76, mr(xmm, xmm)]);
@@ -991,7 +1000,10 @@ fn program(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<Op>, Error>
                     xmm: LEFT,
                     count: shift,
                 },
-                in_place(false, 0xe6),
+                Op::CvtDq2Pd {
+                    dst: LEFT,
+                    src: LEFT,
+                },
             ];
             if !double {
                 p.push(in_place(true, 0x5a));
