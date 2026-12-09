@@ -4,7 +4,201 @@ writer and `EmittedImageOutput`, which also carries the final-image counts that
 native artifacts bind into their identity.
 */
 
-pub use bytes::Bytes as ImageBytes;
+use std::fmt;
+use std::ops::{Bound, Deref, RangeBounds};
+use std::sync::Arc;
+
+/// Reference-counted immutable byte buffer supporting O(1) zero-copy cloning
+/// and O(1) zero-copy sub-slicing (`slice`).
+#[derive(Clone)]
+pub struct ImageBytes {
+    backing: ImageBytesBacking,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Clone)]
+enum ImageBytesBacking {
+    Shared(Arc<[u8]>),
+    Static(&'static [u8]),
+}
+
+impl ImageBytes {
+    pub const fn new() -> Self {
+        Self::from_static(&[])
+    }
+
+    pub const fn from_static(bytes: &'static [u8]) -> Self {
+        Self {
+            backing: ImageBytesBacking::Static(bytes),
+            start: 0,
+            end: bytes.len(),
+        }
+    }
+
+    pub fn copy_from_slice(bytes: &[u8]) -> Self {
+        if bytes.is_empty() {
+            return Self::new();
+        }
+        let shared: Arc<[u8]> = Arc::from(bytes);
+        let len = shared.len();
+        Self {
+            backing: ImageBytesBacking::Shared(shared),
+            start: 0,
+            end: len,
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u8] {
+        let full: &[u8] = match &self.backing {
+            ImageBytesBacking::Shared(arc) => arc,
+            ImageBytesBacking::Static(slice) => slice,
+        };
+        &full[self.start..self.end]
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.end - self.start
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.start == self.end
+    }
+
+    /// Shortens the view in place to at most `len` bytes without copying.
+    #[inline]
+    pub fn truncate(&mut self, len: usize) {
+        if len < self.len() {
+            self.end = self.start + len;
+        }
+    }
+
+    /// Returns a zero-copy sub-view sharing the same underlying buffer.
+    pub fn slice(&self, range: impl RangeBounds<usize>) -> Self {
+        let len = self.len();
+        let begin = match range.start_bound() {
+            Bound::Included(&n) => n,
+            Bound::Excluded(&n) => n.checked_add(1).expect("slice start overflow"),
+            Bound::Unbounded => 0,
+        };
+        let finish = match range.end_bound() {
+            Bound::Included(&n) => n.checked_add(1).expect("slice end overflow"),
+            Bound::Excluded(&n) => n,
+            Bound::Unbounded => len,
+        };
+        assert!(
+            begin <= finish && finish <= len,
+            "ImageBytes::slice range {begin}..{finish} out of bounds for len {len}"
+        );
+        if begin == finish {
+            return Self::new();
+        }
+        Self {
+            backing: self.backing.clone(),
+            start: self.start + begin,
+            end: self.start + finish,
+        }
+    }
+}
+
+impl Default for ImageBytes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Deref for ImageBytes {
+    type Target = [u8];
+
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[u8]> for ImageBytes {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl From<Vec<u8>> for ImageBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        if bytes.is_empty() {
+            return Self::new();
+        }
+        let shared: Arc<[u8]> = Arc::from(bytes);
+        let len = shared.len();
+        Self {
+            backing: ImageBytesBacking::Shared(shared),
+            start: 0,
+            end: len,
+        }
+    }
+}
+
+impl From<&'static [u8]> for ImageBytes {
+    fn from(bytes: &'static [u8]) -> Self {
+        Self::from_static(bytes)
+    }
+}
+
+impl PartialEq for ImageBytes {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for ImageBytes {}
+
+impl PartialEq<[u8]> for ImageBytes {
+    #[inline]
+    fn eq(&self, other: &[u8]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl PartialEq<&[u8]> for ImageBytes {
+    #[inline]
+    fn eq(&self, other: &&[u8]) -> bool {
+        self.as_slice() == *other
+    }
+}
+
+impl PartialEq<Vec<u8>> for ImageBytes {
+    #[inline]
+    fn eq(&self, other: &Vec<u8>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl fmt::Debug for ImageBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_slice(), f)
+    }
+}
+
+#[cfg(test)]
+mod image_bytes_tests {
+    use super::ImageBytes;
+
+    #[test]
+    fn slice_and_clone_share_underlying_buffer_without_copying() {
+        let original = ImageBytes::from(vec![10u8, 20, 30, 40, 50, 60]);
+        let cloned = original.clone();
+        let sub = original.slice(2..5);
+        assert_eq!(&*cloned, &[10, 20, 30, 40, 50, 60]);
+        assert_eq!(&*sub, &[30, 40, 50]);
+        assert_eq!(original.as_ptr(), cloned.as_ptr());
+        assert_eq!(original.as_ptr().wrapping_add(2), sub.as_ptr());
+        assert!(original.slice(3..3).is_empty());
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutableImageOutput {

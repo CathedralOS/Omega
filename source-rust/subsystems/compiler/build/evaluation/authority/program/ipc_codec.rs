@@ -1,0 +1,212 @@
+//! Compact binary IPC codec for the Linux confined Build program supervisor.
+//! Compiled and unit-tested on every host so format changes stay verified across OSes.
+
+use super::RunStatus;
+use std::io;
+use wire::{codec_bytes, cursor::Cursor};
+
+const REQUEST_MAGIC: &[u8; 8] = b"OMGBREQ\0";
+const STATUS_MAGIC: &[u8; 8] = b"OMGBSTS\0";
+const IPC_VERSION: u32 = 1;
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct SupervisorRequest {
+    pub(super) arguments: Vec<String>,
+    pub(super) inputs: Vec<Vec<u8>>,
+    pub(super) outputs: Vec<Vec<u8>>,
+    pub(super) observation_socket: i32,
+    pub(super) admission_probe: bool,
+}
+
+fn invalid_ipc(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn push_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    codec_bytes::push_count_u32(out, bytes.len());
+    out.extend_from_slice(bytes);
+}
+
+fn read_bytes(cursor: &mut Cursor<'_>) -> io::Result<Vec<u8>> {
+    let len = cursor
+        .counted(1)
+        .map_err(|_| invalid_ipc("truncated IPC byte field length"))?;
+    let bytes = cursor
+        .take(len)
+        .map_err(|_| invalid_ipc("truncated IPC byte field payload"))?;
+    Ok(bytes.to_vec())
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn encode_request(request: &SupervisorRequest) -> Vec<u8> {
+    let mut out = Vec::new();
+    codec_bytes::encode_header(&mut out, REQUEST_MAGIC, IPC_VERSION);
+    codec_bytes::push_count_u32(&mut out, request.arguments.len());
+    for arg in &request.arguments {
+        push_bytes(&mut out, arg.as_bytes());
+    }
+    codec_bytes::push_count_u32(&mut out, request.inputs.len());
+    for input in &request.inputs {
+        push_bytes(&mut out, input);
+    }
+    codec_bytes::push_count_u32(&mut out, request.outputs.len());
+    for output in &request.outputs {
+        push_bytes(&mut out, output);
+    }
+    codec_bytes::push_encoded(&mut out, request.observation_socket.to_le_bytes());
+    out.push(u8::from(request.admission_probe));
+    out
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn decode_request(bytes: &[u8]) -> io::Result<SupervisorRequest> {
+    let mut cursor = Cursor::new(bytes);
+    if cursor
+        .take(REQUEST_MAGIC.len())
+        .map_err(|_| invalid_ipc("truncated IPC request header"))?
+        != REQUEST_MAGIC.as_slice()
+    {
+        return Err(invalid_ipc("invalid IPC request header"));
+    }
+    if cursor
+        .u32()
+        .map_err(|_| invalid_ipc("truncated IPC request version"))?
+        != IPC_VERSION
+    {
+        return Err(invalid_ipc("unsupported IPC request version"));
+    }
+    let arg_count = cursor
+        .counted(4)
+        .map_err(|_| invalid_ipc("truncated IPC argument count"))?;
+    let mut arguments = Vec::with_capacity(arg_count);
+    for _ in 0..arg_count {
+        let raw = read_bytes(&mut cursor)?;
+        let text =
+            String::from_utf8(raw).map_err(|_| invalid_ipc("invalid UTF-8 in IPC argument"))?;
+        arguments.push(text);
+    }
+    let input_count = cursor
+        .counted(4)
+        .map_err(|_| invalid_ipc("truncated IPC input count"))?;
+    let mut inputs = Vec::with_capacity(input_count);
+    for _ in 0..input_count {
+        inputs.push(read_bytes(&mut cursor)?);
+    }
+    let output_count = cursor
+        .counted(4)
+        .map_err(|_| invalid_ipc("truncated IPC output count"))?;
+    let mut outputs = Vec::with_capacity(output_count);
+    for _ in 0..output_count {
+        outputs.push(read_bytes(&mut cursor)?);
+    }
+    let observation_socket = i32::from_le_bytes(
+        cursor
+            .u32()
+            .map_err(|_| invalid_ipc("truncated IPC socket fd"))?
+            .to_le_bytes(),
+    );
+    let admission_probe = match cursor
+        .byte()
+        .map_err(|_| invalid_ipc("truncated IPC probe flag"))?
+    {
+        0 => false,
+        1 => true,
+        _ => return Err(invalid_ipc("invalid IPC probe flag")),
+    };
+    if cursor.remaining() != 0 {
+        return Err(invalid_ipc("trailing bytes in IPC request"));
+    }
+    Ok(SupervisorRequest {
+        arguments,
+        inputs,
+        outputs,
+        observation_socket,
+        admission_probe,
+    })
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn encode_status(status: &RunStatus) -> Vec<u8> {
+    let mut out = Vec::with_capacity(17);
+    codec_bytes::encode_header(&mut out, STATUS_MAGIC, IPC_VERSION);
+    match *status {
+        RunStatus::Exited(code) => {
+            out.push(0);
+            codec_bytes::write_u32(&mut out, code);
+        }
+        RunStatus::StartFailed => out.push(1),
+        RunStatus::AbnormalExit => out.push(2),
+        RunStatus::TimedOut => out.push(3),
+    }
+    out
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn decode_status(bytes: &[u8]) -> io::Result<RunStatus> {
+    let mut cursor = Cursor::new(bytes);
+    if cursor
+        .take(STATUS_MAGIC.len())
+        .map_err(|_| invalid_ipc("truncated IPC status header"))?
+        != STATUS_MAGIC.as_slice()
+    {
+        return Err(invalid_ipc("invalid IPC status header"));
+    }
+    if cursor
+        .u32()
+        .map_err(|_| invalid_ipc("truncated IPC status version"))?
+        != IPC_VERSION
+    {
+        return Err(invalid_ipc("unsupported IPC status version"));
+    }
+    let status = match cursor
+        .byte()
+        .map_err(|_| invalid_ipc("truncated IPC status tag"))?
+    {
+        0 => RunStatus::Exited(
+            cursor
+                .u32()
+                .map_err(|_| invalid_ipc("truncated IPC exit code"))?,
+        ),
+        1 => RunStatus::StartFailed,
+        2 => RunStatus::AbnormalExit,
+        3 => RunStatus::TimedOut,
+        _ => return Err(invalid_ipc("invalid IPC status tag")),
+    };
+    if cursor.remaining() != 0 {
+        return Err(invalid_ipc("trailing bytes in IPC status"));
+    }
+    Ok(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SupervisorRequest, decode_request, decode_status, encode_request, encode_status};
+    use crate::RunStatus;
+
+    #[test]
+    fn request_and_status_round_trip_through_wire_codec() {
+        let req = SupervisorRequest {
+            arguments: vec!["--flag".into(), "value".into()],
+            inputs: vec![b"in/a.txt".to_vec(), b"in/b.bin".to_vec()],
+            outputs: vec![b"out/result".to_vec()],
+            observation_socket: 7,
+            admission_probe: true,
+        };
+        let encoded = encode_request(&req);
+        assert_eq!(decode_request(&encoded).unwrap(), req);
+        assert!(decode_request(&encoded[..encoded.len() - 1]).is_err());
+
+        for status in [
+            RunStatus::Exited(0),
+            RunStatus::Exited(42),
+            RunStatus::StartFailed,
+            RunStatus::AbnormalExit,
+            RunStatus::TimedOut,
+        ] {
+            let encoded = encode_status(&status);
+            assert_eq!(decode_status(&encoded).unwrap(), status);
+            assert!(decode_status(&encoded[..encoded.len() - 1]).is_err());
+        }
+    }
+}

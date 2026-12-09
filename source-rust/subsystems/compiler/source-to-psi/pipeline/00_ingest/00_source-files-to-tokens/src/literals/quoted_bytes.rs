@@ -14,13 +14,8 @@ impl ByteScanner<'_> {
         let bytes = self.source.as_bytes();
         while self.offset < bytes.len() {
             let rest = &bytes[self.offset..];
-            let next = memchr::memchr3(b'"', b'\\', b'\n', rest).unwrap_or(rest.len());
-            let chunk = &rest[..next];
-            if let Some(cr) = memchr::memchr(b'\r', chunk) {
-                let pos = self.offset + cr;
-                return Err(LexError::outside_lexical_profile(Span::new(pos, pos + 1)));
-            }
-            out.extend_from_slice(chunk);
+            let next = crate::find_byte4(b'"', b'\\', b'\n', b'\r', rest).unwrap_or(rest.len());
+            out.extend_from_slice(&rest[..next]);
             self.offset += next;
             let Some(&delim) = bytes.get(self.offset) else {
                 break;
@@ -30,7 +25,7 @@ impl ByteScanner<'_> {
                     self.offset += 1;
                     return Ok(Span::new(start, self.offset));
                 }
-                b'\n' => {
+                b'\n' | b'\r' => {
                     return Err(LexError::outside_lexical_profile(Span::new(
                         self.offset,
                         self.offset + 1,
