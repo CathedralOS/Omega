@@ -259,40 +259,78 @@ fn required_integer_theory_tier(
     use crate::PrimitiveJudgment;
     use mathematical_kernel::arithmetic::IntegerTheoryTier;
 
-    let mut tier: Option<IntegerTheoryTier> = None;
-    fn bump(
-        slot: &mut Option<mathematical_kernel::arithmetic::IntegerTheoryTier>,
-        next: mathematical_kernel::arithmetic::IntegerTheoryTier,
-    ) {
-        *slot = Some(match *slot {
-            None => next,
-            Some(prev) => prev.max(next),
-        });
+    #[derive(Default)]
+    struct TierNeeds {
+        base: Option<IntegerTheoryTier>,
+        div: bool,
+        bitwise: bool,
+        ieee_arith: bool,
+        ieee_div_sqrt: bool,
     }
 
-    fn scan_scalars(
-        work: &mut Vec<&ScalarTerm>,
-        tier: &mut Option<mathematical_kernel::arithmetic::IntegerTheoryTier>,
-    ) {
+    impl TierNeeds {
+        fn bump_base(&mut self, next: IntegerTheoryTier) {
+            self.base = Some(match self.base {
+                None => next,
+                Some(prev) => prev.max(next),
+            });
+        }
+
+        fn need(&mut self, next: IntegerTheoryTier) {
+            match next {
+                IntegerTheoryTier::Core
+                | IntegerTheoryTier::Order
+                | IntegerTheoryTier::Standard => self.bump_base(next),
+                IntegerTheoryTier::Div => self.div = true,
+                IntegerTheoryTier::Bitwise => self.bitwise = true,
+                IntegerTheoryTier::DivBitwise => {
+                    self.div = true;
+                    self.bitwise = true;
+                }
+                IntegerTheoryTier::IeeeArith => self.ieee_arith = true,
+                IntegerTheoryTier::IeeeDivSqrt => self.ieee_div_sqrt = true,
+            }
+        }
+
+        fn resolve(self) -> Option<IntegerTheoryTier> {
+            if self.ieee_div_sqrt {
+                Some(IntegerTheoryTier::IeeeDivSqrt)
+            } else if self.ieee_arith {
+                Some(IntegerTheoryTier::IeeeArith)
+            } else if self.div && self.bitwise {
+                Some(IntegerTheoryTier::DivBitwise)
+            } else if self.bitwise {
+                Some(IntegerTheoryTier::Bitwise)
+            } else if self.div {
+                Some(IntegerTheoryTier::Div)
+            } else {
+                self.base
+            }
+        }
+    }
+
+    let mut needs = TierNeeds::default();
+
+    fn scan_scalars(work: &mut Vec<&ScalarTerm>, needs: &mut TierNeeds) {
         use mathematical_kernel::arithmetic::IntegerTheoryTier;
         while let Some(term) = work.pop() {
             match term {
                 ScalarTerm::IntegerBitwiseAnd { left, right, .. }
                 | ScalarTerm::IntegerBitwiseOr { left, right, .. }
                 | ScalarTerm::IntegerBitwiseXor { left, right, .. } => {
-                    bump(tier, IntegerTheoryTier::Bitwise);
+                    needs.need(IntegerTheoryTier::Bitwise);
                     work.push(left);
                     work.push(right);
                 }
                 ScalarTerm::IntegerBitwiseNot { operand, .. } => {
-                    bump(tier, IntegerTheoryTier::Bitwise);
+                    needs.need(IntegerTheoryTier::Bitwise);
                     work.push(operand);
                 }
                 ScalarTerm::WrappingIntegerShiftLeft { value, count, .. }
                 | ScalarTerm::WrappingIntegerShiftRight { value, count, .. }
                 | ScalarTerm::ExactIntegerShiftLeft { value, count, .. }
                 | ScalarTerm::ExactIntegerShiftRight { value, count, .. } => {
-                    bump(tier, IntegerTheoryTier::Div);
+                    needs.need(IntegerTheoryTier::Div);
                     work.push(value);
                     work.push(count);
                 }
@@ -305,7 +343,7 @@ fn required_integer_theory_tier(
                 | ScalarTerm::WrappingIntegerAdd { left, right, .. }
                 | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
                 | ScalarTerm::WrappingIntegerMultiply { left, right, .. } => {
-                    bump(tier, IntegerTheoryTier::Div);
+                    needs.need(IntegerTheoryTier::Div);
                     work.push(left);
                     work.push(right);
                 }
@@ -316,32 +354,43 @@ fn required_integer_theory_tier(
                 | ScalarTerm::IntegerEqual { left, right, .. }
                 | ScalarTerm::IntegerLessThan { left, right, .. }
                 | ScalarTerm::IntegerLessOrEqual { left, right, .. } => {
-                    bump(tier, IntegerTheoryTier::Standard);
+                    needs.need(IntegerTheoryTier::Standard);
                     work.push(left);
                     work.push(right);
                 }
                 ScalarTerm::ExactIntegerAdd { left, right, .. }
                 | ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
-                    bump(tier, IntegerTheoryTier::Order);
+                    needs.need(IntegerTheoryTier::Order);
                     work.push(left);
                     work.push(right);
                 }
                 ScalarTerm::IntegerWiden { operand, .. }
                 | ScalarTerm::IntegerExactCast { operand, .. } => {
-                    bump(tier, IntegerTheoryTier::Core);
+                    needs.need(IntegerTheoryTier::Core);
                     work.push(operand);
                 }
                 ScalarTerm::Integer { .. }
                 | ScalarTerm::WideInteger { .. }
                 | ScalarTerm::IntegerField { .. }
                 | ScalarTerm::ViewExtent { .. } => {
-                    bump(tier, IntegerTheoryTier::Core);
+                    needs.need(IntegerTheoryTier::Core);
                 }
                 ScalarTerm::Value { scalar_type, .. }
-                | ScalarTerm::Application { scalar_type, .. }
-                | ScalarTerm::StructuralRead { scalar_type, .. } => {
+                | ScalarTerm::Application { scalar_type, .. } => {
                     if matches!(scalar_type, ScalarType::Integer(_)) {
-                        bump(tier, IntegerTheoryTier::Core);
+                        needs.need(IntegerTheoryTier::Core);
+                    }
+                }
+                ScalarTerm::StructuralRead {
+                    path, scalar_type, ..
+                } => {
+                    if matches!(scalar_type, ScalarType::Integer(_)) {
+                        needs.need(IntegerTheoryTier::Core);
+                    }
+                    for step in path {
+                        if let semantic_vocabulary::ScalarReadProjection::Index(index) = step {
+                            work.push(index);
+                        }
                     }
                 }
                 ScalarTerm::DeclarationApplication {
@@ -350,7 +399,7 @@ fn required_integer_theory_tier(
                     ..
                 } => {
                     if matches!(scalar_type, ScalarType::Integer(_)) {
-                        bump(tier, IntegerTheoryTier::Core);
+                        needs.need(IntegerTheoryTier::Core);
                     }
                     work.extend(arguments.iter());
                 }
@@ -370,29 +419,88 @@ fn required_integer_theory_tier(
         }
     }
 
+    fn scan_math<'a>(
+        math_work: &mut Vec<&'a IntegerMathTerm>,
+        scalar_work: &mut Vec<&'a ScalarTerm>,
+        needs: &mut TierNeeds,
+    ) {
+        use mathematical_kernel::arithmetic::IntegerTheoryTier;
+        while let Some(term) = math_work.pop() {
+            match term {
+                IntegerMathTerm::IntegerLiteral(_) | IntegerMathTerm::MathValue { .. } => {
+                    needs.need(IntegerTheoryTier::Core);
+                }
+                IntegerMathTerm::Embed(scalar) => {
+                    needs.need(IntegerTheoryTier::Core);
+                    scalar_work.push(scalar);
+                }
+                IntegerMathTerm::Add(left, right) | IntegerMathTerm::Subtract(left, right) => {
+                    needs.need(IntegerTheoryTier::Order);
+                    math_work.push(left);
+                    math_work.push(right);
+                }
+                IntegerMathTerm::Multiply(left, right)
+                | IntegerMathTerm::ShiftLeft {
+                    value: left,
+                    count: right,
+                } => {
+                    needs.need(IntegerTheoryTier::Standard);
+                    math_work.push(left);
+                    math_work.push(right);
+                }
+                IntegerMathTerm::Quotient(left, right)
+                | IntegerMathTerm::Remainder(left, right) => {
+                    needs.need(IntegerTheoryTier::Div);
+                    math_work.push(left);
+                    math_work.push(right);
+                }
+            }
+        }
+        scan_scalars(scalar_work, needs);
+    }
+
     fn scan_props<'a>(
         prop_work: &mut Vec<&'a Proposition>,
         scalar_work: &mut Vec<&'a ScalarTerm>,
-        tier: &mut Option<mathematical_kernel::arithmetic::IntegerTheoryTier>,
+        math_work: &mut Vec<&'a IntegerMathTerm>,
+        needs: &mut TierNeeds,
     ) {
         use mathematical_kernel::arithmetic::IntegerTheoryTier;
         while let Some(prop) = prop_work.pop() {
             match prop {
                 Proposition::LessThan(l, r) | Proposition::LessOrEqual(l, r) => {
-                    bump(tier, IntegerTheoryTier::Core);
+                    needs.need(IntegerTheoryTier::Core);
                     scalar_work.push(l);
                     scalar_work.push(r);
-                    scan_scalars(scalar_work, tier);
+                    scan_scalars(scalar_work, needs);
                 }
                 Proposition::Equal(l, r) => {
                     scalar_work.push(l);
                     scalar_work.push(r);
-                    scan_scalars(scalar_work, tier);
+                    scan_scalars(scalar_work, needs);
                 }
-                Proposition::IntegerMathEqual(_, _)
-                | Proposition::IntegerMathLessThan(_, _)
-                | Proposition::IntegerMathLessOrEqual(_, _) => {
-                    bump(tier, IntegerTheoryTier::Core);
+                Proposition::IntegerMathEqual(l, r)
+                | Proposition::IntegerMathLessThan(l, r)
+                | Proposition::IntegerMathLessOrEqual(l, r) => {
+                    needs.need(IntegerTheoryTier::Core);
+                    math_work.push(l);
+                    math_work.push(r);
+                    scan_math(math_work, scalar_work, needs);
+                }
+                Proposition::ScalarIeeeFloatComparison { left, right, .. } => {
+                    scalar_work.push(left);
+                    scalar_work.push(right);
+                    scan_scalars(scalar_work, needs);
+                }
+                Proposition::FloatIntegerConversion(conv) => {
+                    scalar_work.push(&conv.source);
+                    scalar_work.push(&conv.result);
+                    scan_scalars(scalar_work, needs);
+                }
+                Proposition::IeeeFloatIntegerExact { source, .. }
+                | Proposition::IntegerIeeeFloatExact { source, .. } => {
+                    scalar_work.push(source);
+                    scan_scalars(scalar_work, needs);
                 }
                 Proposition::Conjunction(items) | Proposition::Disjunction(items) => {
                     prop_work.extend(items.iter());
@@ -403,6 +511,24 @@ fn required_integer_theory_tier(
                 } => {
                     prop_work.push(premise);
                     prop_work.push(conclusion);
+                }
+                Proposition::IsMere(inner)
+                | Proposition::Squash(inner)
+                | Proposition::Boxed(inner)
+                | Proposition::Universal { body: inner, .. } => {
+                    prop_work.push(inner);
+                }
+                Proposition::PortWritten {
+                    port: left,
+                    byte: right,
+                }
+                | Proposition::ModelSpecificWritten {
+                    index: left,
+                    value: right,
+                } => {
+                    scalar_work.push(left);
+                    scalar_work.push(right);
+                    scan_scalars(scalar_work, needs);
                 }
                 Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
                     use numerics::float_semantics::{FloatSemanticName, FloatSemanticOperation};
@@ -425,7 +551,7 @@ fn required_integer_theory_tier(
                                 | "square_root_toward_zero"
                                 | "square_root_toward_positive"
                                 | "square_root_toward_negative",
-                            ) => bump(tier, IntegerTheoryTier::IeeeDivSqrt),
+                            ) => needs.need(IntegerTheoryTier::IeeeDivSqrt),
                             FloatSemanticName::FromInteger
                             | FloatSemanticName::Fixed(
                                 "add"
@@ -445,7 +571,7 @@ fn required_integer_theory_tier(
                                 | "fused_multiply_add_toward_zero"
                                 | "fused_multiply_add_toward_positive"
                                 | "fused_multiply_add_toward_negative",
-                            ) => bump(tier, IntegerTheoryTier::IeeeArith),
+                            ) => needs.need(IntegerTheoryTier::IeeeArith),
                             _ => {}
                         }
                     }
@@ -456,7 +582,7 @@ fn required_integer_theory_tier(
                             scalar_work.push(term);
                         }
                     }
-                    scan_scalars(scalar_work, tier);
+                    scan_scalars(scalar_work, needs);
                 }
                 _ => {}
             }
@@ -464,12 +590,13 @@ fn required_integer_theory_tier(
     }
 
     let mut scalar_work = Vec::<&ScalarTerm>::new();
+    let mut math_work = Vec::<&IntegerMathTerm>::new();
     let mut prop_work = Vec::<&Proposition>::new();
 
     prop_work.push(goal);
     prop_work.extend(assumptions.iter());
     prop_work.extend(semantic_axioms.iter());
-    scan_props(&mut prop_work, &mut scalar_work, &mut tier);
+    scan_props(&mut prop_work, &mut scalar_work, &mut math_work, &mut needs);
 
     let mut nodes = vec![proof];
     let mut visited: std::collections::HashSet<*const ProofNode, arena::BuildIndexHasher> =
@@ -479,31 +606,36 @@ fn required_integer_theory_tier(
             continue;
         }
         prop_work.push(&node.conclusion);
-        scan_props(&mut prop_work, &mut scalar_work, &mut tier);
+        scan_props(&mut prop_work, &mut scalar_work, &mut math_work, &mut needs);
         match &node.rule {
             ProofRule::Primitive(
                 PrimitiveJudgment::ClosedIntegerRelation | PrimitiveJudgment::IntegerCarrierBound,
-            ) => bump(&mut tier, IntegerTheoryTier::Order),
+            ) => needs.need(IntegerTheoryTier::Order),
             ProofRule::IntegerOrderWeakening { relation }
-            | ProofRule::IntegerOrderDiscreteness { relation }
-            | ProofRule::IntegerMathOrderTranslation { relation, .. } => {
-                bump(&mut tier, IntegerTheoryTier::Order);
+            | ProofRule::IntegerOrderDiscreteness { relation } => {
+                needs.need(IntegerTheoryTier::Order);
+                nodes.push(relation);
+            }
+            ProofRule::IntegerMathOrderTranslation { relation, addend } => {
+                needs.need(IntegerTheoryTier::Order);
+                math_work.push(addend);
+                scan_math(&mut math_work, &mut scalar_work, &mut needs);
                 nodes.push(relation);
             }
             ProofRule::IntegerPowerOfTwoOrder { order } => {
-                bump(&mut tier, IntegerTheoryTier::Standard);
+                needs.need(IntegerTheoryTier::Standard);
                 nodes.push(order);
             }
             ProofRule::IntegerMultiplyOrder {
                 nonnegative,
                 relation,
             } => {
-                bump(&mut tier, IntegerTheoryTier::Standard);
+                needs.need(IntegerTheoryTier::Standard);
                 nodes.push(nonnegative);
                 nodes.push(relation);
             }
             ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
-                bump(&mut tier, IntegerTheoryTier::Order);
+                needs.need(IntegerTheoryTier::Order);
                 nodes.push(forward);
                 nodes.push(backward);
             }
@@ -511,12 +643,12 @@ fn required_integer_theory_tier(
                 difference,
                 positive,
             } => {
-                bump(&mut tier, IntegerTheoryTier::Order);
+                needs.need(IntegerTheoryTier::Order);
                 nodes.push(difference);
                 nodes.push(positive);
             }
             ProofRule::IntegerAddOrder { sum, positive } => {
-                bump(&mut tier, IntegerTheoryTier::Order);
+                needs.need(IntegerTheoryTier::Order);
                 nodes.push(sum);
                 nodes.push(positive);
             }
@@ -525,7 +657,7 @@ fn required_integer_theory_tier(
                 larger,
                 order,
             } => {
-                bump(&mut tier, IntegerTheoryTier::Order);
+                needs.need(IntegerTheoryTier::Order);
                 nodes.push(smaller);
                 nodes.push(larger);
                 nodes.push(order);
@@ -534,7 +666,7 @@ fn required_integer_theory_tier(
                 left_less_or_equal_middle,
                 middle_less_or_equal_right,
             } => {
-                bump(&mut tier, IntegerTheoryTier::Order);
+                needs.need(IntegerTheoryTier::Order);
                 nodes.push(left_less_or_equal_middle);
                 nodes.push(middle_less_or_equal_right);
             }
@@ -542,20 +674,35 @@ fn required_integer_theory_tier(
                 left_to_middle,
                 middle_to_right,
             } => {
-                bump(&mut tier, IntegerTheoryTier::Order);
+                needs.need(IntegerTheoryTier::Order);
                 nodes.push(left_to_middle);
                 nodes.push(middle_to_right);
             }
             ProofRule::IntegerOrderSubstitution {
                 relation, equality, ..
             } => {
-                bump(&mut tier, IntegerTheoryTier::Order);
+                needs.need(IntegerTheoryTier::Order);
                 nodes.push(relation);
                 nodes.push(equality);
             }
-            ProofRule::IntegerAffineBound { root_bound, .. }
-            | ProofRule::IntegerCastBound { root_bound, .. } => {
-                bump(&mut tier, IntegerTheoryTier::Standard);
+            ProofRule::IntegerAffineBound {
+                root_bound,
+                witness,
+            } => {
+                needs.need(IntegerTheoryTier::Standard);
+                scalar_work.push(&witness.root);
+                scalar_work.push(&witness.target);
+                scan_scalars(&mut scalar_work, &mut needs);
+                nodes.push(root_bound);
+            }
+            ProofRule::IntegerCastBound {
+                root_bound,
+                witness,
+            } => {
+                needs.need(IntegerTheoryTier::Standard);
+                scalar_work.push(&witness.root);
+                scalar_work.push(&witness.target);
+                scan_scalars(&mut scalar_work, &mut needs);
                 nodes.push(root_bound);
             }
             ProofRule::IntegerExactAddDefinitionBound {
@@ -568,12 +715,19 @@ fn required_integer_theory_tier(
                 right_bound,
                 ..
             } => {
-                bump(&mut tier, IntegerTheoryTier::Order);
+                needs.need(IntegerTheoryTier::Order);
                 nodes.push(left_bound);
                 nodes.push(right_bound);
             }
-            ProofRule::IntegerCorrelatedForbiddenRoots { .. } => {
-                bump(&mut tier, IntegerTheoryTier::Standard);
+            ProofRule::IntegerCorrelatedForbiddenRoots { witness } => {
+                needs.need(IntegerTheoryTier::Standard);
+                scalar_work.push(&witness.dividend.root);
+                scalar_work.push(&witness.dividend.target);
+                scalar_work.push(&witness.divisor.root);
+                scalar_work.push(&witness.divisor.target);
+                scan_scalars(&mut scalar_work, &mut needs);
+                prop_work.push(&witness.conclusion);
+                scan_props(&mut prop_work, &mut scalar_work, &mut math_work, &mut needs);
             }
             ProofRule::ValueEqualityTransport {
                 premise,
@@ -632,7 +786,7 @@ fn required_integer_theory_tier(
             | ProofRule::Assumption { .. } => {}
         }
     }
-    tier
+    needs.resolve()
 }
 
 #[path = "arithmetic/bounds.rs"]
@@ -697,3 +851,53 @@ impl BoundedDenotation {
 #[cfg(test)]
 #[path = "tests/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod tier_tests {
+    use super::*;
+    use mathematical_kernel::arithmetic::IntegerTheoryTier;
+
+    #[test]
+    fn required_tier_separates_div_bitwise_and_combined_div_bitwise() {
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let x = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u32_ty));
+        let mask = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(0xff)).unwrap();
+        let shift = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(4)).unwrap();
+        let bit_and = ScalarTerm::integer_bitwise_and(u32_ty, x.clone(), mask.clone()).unwrap();
+        let shr = ScalarTerm::exact_integer_shift_right(u32_ty, u32_ty, x, shift).unwrap();
+        let leaf = ProofNode {
+            conclusion: Proposition::Truth,
+            rule: ProofRule::Primitive(crate::PrimitiveJudgment::Truth),
+        };
+
+        assert_eq!(
+            required_integer_theory_tier(
+                &Proposition::Equal(bit_and.clone(), bit_and.clone()),
+                &[],
+                &[],
+                &leaf,
+            ),
+            Some(IntegerTheoryTier::Bitwise)
+        );
+        assert_eq!(
+            required_integer_theory_tier(
+                &Proposition::Equal(shr.clone(), shr.clone()),
+                &[],
+                &[],
+                &leaf,
+            ),
+            Some(IntegerTheoryTier::Div)
+        );
+        let math_comb = Proposition::IntegerMathEqual(
+            IntegerMathTerm::Embed(Box::new(bit_and)),
+            IntegerMathTerm::Quotient(
+                Box::new(IntegerMathTerm::Embed(Box::new(shr))),
+                Box::new(IntegerMathTerm::Embed(Box::new(mask))),
+            ),
+        );
+        assert_eq!(
+            required_integer_theory_tier(&math_comb, &[], &[], &leaf),
+            Some(IntegerTheoryTier::DivBitwise)
+        );
+    }
+}

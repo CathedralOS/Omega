@@ -185,6 +185,12 @@ impl Signature {
         Arc::make_mut(&mut self.declarations).push(declaration);
     }
 
+    pub(crate) fn reserve(&mut self, additional: usize) {
+        if additional > 0 {
+            Arc::make_mut(&mut self.declarations).reserve(additional);
+        }
+    }
+
     pub(crate) fn register_constructor(&mut self, index: u32, info: ConstructorInfo) {
         Arc::make_mut(&mut self.constructors).insert(index, info);
     }
@@ -278,6 +284,11 @@ fn check_from(
     inferred: &mut crate::typing::InferredTypes,
 ) -> Result<Signature, SignatureCheckError> {
     let mut context = Context::empty().with_signature(signature);
+    if position < declarations.len() {
+        context
+            .signature_mut()
+            .reserve(declarations.len() - position);
+    }
     let mut pending = crate::typing::JudgmentStack::new();
     while position < declarations.len() {
         let declaration = &declarations[position];
