@@ -1036,9 +1036,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::ExactMultiplyI64 => self.rows.multiply_i64,
             MachineSemanticKind::WrappingMultiplyI64 => self.rows.multiply_i64,
             MachineSemanticKind::ExactDivideU64 => self.rows.divide_u64,
-            MachineSemanticKind::ExactRemainderU64 | MachineSemanticKind::MultiplyHighU64 => {
-                self.rows.remainder_u64
-            }
+            MachineSemanticKind::ExactRemainderU64
+            | MachineSemanticKind::MultiplyHighU64
+            | MachineSemanticKind::MultiplyHighI64 => self.rows.remainder_u64,
             MachineSemanticKind::WrappingRemainderI64 => self.rows.remainder_i64,
             MachineSemanticKind::WrappingDivideI64 => self.rows.divide_i64,
             MachineSemanticKind::ExactDivideI64 => self.rows.divide_i64,
