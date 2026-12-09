@@ -50,6 +50,8 @@ pub const SUBOP_I8X16_EQ: u32 = 0x23;
 pub const SUBOP_I8X16_GT_S: u32 = 0x27;
 pub const SUBOP_I16X8_EQ: u32 = 0x2D;
 pub const SUBOP_I16X8_GT_S: u32 = 0x31;
+pub const SUBOP_I16X8_GT_U: u32 = 0x32;
+pub const SUBOP_I16X8_GE_U: u32 = 0x36;
 pub const SUBOP_I32X4_EQ: u32 = 0x37;
 pub const SUBOP_I32X4_GT_S: u32 = 0x3B;
 pub const SUBOP_F32X4_EQ: u32 = 0x41;
@@ -144,6 +146,7 @@ pub const SUBOP_I64X2_SUB: u32 = 0xD1;
 pub const SUBOP_I64X2_EQ: u32 = 0xD6;
 pub const SUBOP_I64X2_GT_S: u32 = 0xDA;
 
+pub const SUBOP_F32X4_ABS: u32 = 0xE0;
 pub const SUBOP_F32X4_NEG: u32 = 0xE1;
 pub const SUBOP_F32X4_SQRT: u32 = 0xE3;
 pub const SUBOP_F32X4_ADD: u32 = 0xE4;
@@ -152,6 +155,8 @@ pub const SUBOP_F32X4_MUL: u32 = 0xE6;
 pub const SUBOP_F32X4_DIV: u32 = 0xE7;
 pub const SUBOP_F32X4_MIN: u32 = 0xE8;
 pub const SUBOP_F32X4_MAX: u32 = 0xE9;
+pub const SUBOP_F64X2_ABS: u32 = 0xEC;
+pub const SUBOP_F64X2_NEG: u32 = 0xED;
 pub const SUBOP_F64X2_SQRT: u32 = 0xEF;
 pub const SUBOP_F64X2_ADD: u32 = 0xF0;
 pub const SUBOP_F64X2_SUB: u32 = 0xF1;
@@ -187,6 +192,10 @@ pub fn simd_instruction(
 
 pub fn simd_op(subopcode: u32) -> Instruction {
     simd_instruction(subopcode, None, None)
+}
+
+pub fn simd_lane_op(subopcode: u32, lane: u8) -> Instruction {
+    simd_instruction(subopcode, None, Some(vec![lane]))
 }
 
 pub fn v128_load(offset: u64) -> Instruction {
@@ -536,13 +545,71 @@ pub fn emit_packed_integer_unary(
                 v128_store64_lane(0, 0),
             ]);
         }
-        PackedIntegerUnaryOperation::LoadLeU32x4 => {
+        PackedIntegerUnaryOperation::LoadLeU32x4
+        | PackedIntegerUnaryOperation::LoadLeI16x8
+        | PackedIntegerUnaryOperation::StoreLeI16x8
+        | PackedIntegerUnaryOperation::LoadLeU16x8
+        | PackedIntegerUnaryOperation::StoreLeU16x8
+        | PackedIntegerUnaryOperation::LoadLeI32x4
+        | PackedIntegerUnaryOperation::StoreLeI32x4
+        | PackedIntegerUnaryOperation::StoreLeU32x4
+        | PackedIntegerUnaryOperation::CastU16x8ToI16x8
+        | PackedIntegerUnaryOperation::CastI16x8ToU16x8
+        | PackedIntegerUnaryOperation::CastU32x4ToI32x4
+        | PackedIntegerUnaryOperation::CastI32x4ToU32x4 => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
                 Instruction::LocalGet(src_ptr),
                 v128_load(0),
                 v128_store(0),
             ]);
+        }
+        PackedIntegerUnaryOperation::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating {
+            count,
+        } => {
+            let shifted = alloc.alloc_local(ValType::V128);
+            if count == 0 {
+                out.extend([
+                    Instruction::LocalGet(src_ptr),
+                    v128_load(0),
+                    Instruction::LocalSet(shifted),
+                ]);
+            } else {
+                out.extend([
+                    Instruction::LocalGet(src_ptr),
+                    v128_load(0),
+                    v128_const([0; 16]),
+                    simd_op(SUBOP_I16X8_MAX_S),
+                    Instruction::I32Const(1i32 << (count - 1)),
+                    simd_op(SUBOP_I16X8_SPLAT),
+                    simd_op(SUBOP_I16X8_ADD),
+                    Instruction::I32Const(i32::from(count)),
+                    simd_op(SUBOP_I16X8_SHR_U),
+                    Instruction::LocalSet(shifted),
+                ]);
+            }
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(shifted),
+                Instruction::LocalGet(shifted),
+                simd_op(SUBOP_I8X16_NARROW_I16X8_U),
+                v128_store64_lane(0, 0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::ReduceAddU8x16
+        | PackedIntegerUnaryOperation::ReduceMinU8x16
+        | PackedIntegerUnaryOperation::ReduceMaxU8x16
+        | PackedIntegerUnaryOperation::ReduceAddI16x8
+        | PackedIntegerUnaryOperation::ReduceMinI16x8
+        | PackedIntegerUnaryOperation::ReduceMaxI16x8
+        | PackedIntegerUnaryOperation::ReduceMinU16x8
+        | PackedIntegerUnaryOperation::ReduceMaxU16x8
+        | PackedIntegerUnaryOperation::ReduceAddI32x4
+        | PackedIntegerUnaryOperation::ReduceMinI32x4
+        | PackedIntegerUnaryOperation::ReduceMaxI32x4
+        | PackedIntegerUnaryOperation::ReduceMinU32x4
+        | PackedIntegerUnaryOperation::ReduceMaxU32x4 => {
+            emit_reduce_int_wasm(alloc, op, src_ptr, dst_ptr, out);
         }
         PackedIntegerUnaryOperation::ShiftRightArithmeticI16x16 { count } => {
             for off in [0u64, 16u64] {
@@ -1328,6 +1395,45 @@ pub fn emit_packed_integer_binary(
                 v128_store(0),
             ]);
         }
+        PackedIntegerBinaryOperation::CmpGeU16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_GE_U, out);
+        }
+        PackedIntegerBinaryOperation::CmpGtU16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_GT_U, out);
+        }
+        PackedIntegerBinaryOperation::SubHalvingU16x8 => {
+            let a = alloc.alloc_local(ValType::V128);
+            let b = alloc.alloc_local(ValType::V128);
+            out.extend([
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalSet(a),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                Instruction::LocalSet(b),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(a),
+                Instruction::I32Const(1),
+                simd_op(SUBOP_I16X8_SHR_U),
+                Instruction::LocalGet(b),
+                Instruction::I32Const(1),
+                simd_op(SUBOP_I16X8_SHR_U),
+                simd_op(SUBOP_I16X8_SUB),
+                Instruction::LocalGet(b),
+                Instruction::LocalGet(a),
+                simd_op(SUBOP_V128_ANDNOT),
+                Instruction::I32Const(1),
+                simd_op(SUBOP_I16X8_SPLAT),
+                simd_op(SUBOP_V128_AND),
+                simd_op(SUBOP_I16X8_SUB),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::ShiftLanesI16x8
+        | PackedIntegerBinaryOperation::ShiftLanesU16x8 => {
+            let signed = matches!(op, PackedIntegerBinaryOperation::ShiftLanesI16x8);
+            emit_shift_lanes_16x8_wasm(alloc, signed, left_ptr, right_ptr, dst_ptr, out);
+        }
     }
 }
 
@@ -1561,6 +1667,52 @@ pub fn emit_packed_float_unary(
         }
         PackedFloatUnaryOperation::ShuffleF32x4 { control } => {
             emit_shuffle_4x32(alloc, control, src_ptr, dst_ptr, out);
+        }
+        PackedFloatUnaryOperation::AbsF32x4 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_F32X4_ABS),
+                v128_store(0),
+            ]);
+        }
+        PackedFloatUnaryOperation::AbsF64x2 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_F64X2_ABS),
+                v128_store(0),
+            ]);
+        }
+        PackedFloatUnaryOperation::NegF64x2 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_F64X2_NEG),
+                v128_store(0),
+            ]);
+        }
+        PackedFloatUnaryOperation::LoadLeF32x4
+        | PackedFloatUnaryOperation::StoreLeF32x4
+        | PackedFloatUnaryOperation::LoadLeF64x2
+        | PackedFloatUnaryOperation::StoreLeF64x2 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                v128_store(0),
+            ]);
+        }
+        PackedFloatUnaryOperation::HsumF32x4
+        | PackedFloatUnaryOperation::HminF32x4
+        | PackedFloatUnaryOperation::HmaxF32x4
+        | PackedFloatUnaryOperation::HsumF64x2
+        | PackedFloatUnaryOperation::HminF64x2
+        | PackedFloatUnaryOperation::HmaxF64x2 => {
+            emit_reduce_float_wasm(alloc, op, src_ptr, dst_ptr, out);
         }
     }
 }
@@ -2161,4 +2313,306 @@ fn emit_clmul_step_u64x2(
         Instruction::LocalGet(hi),
         Instruction::I64Store(MemArg::new(1, 8)),
     ]);
+}
+
+fn emit_shift_lanes_16x8_wasm(
+    alloc: &mut impl SimdScratchAlloc,
+    signed: bool,
+    left_ptr: u32,
+    right_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    let vl = alloc.alloc_local(ValType::V128);
+    let vr = alloc.alloc_local(ValType::V128);
+    let res = alloc.alloc_local(ValType::V128);
+    let val = alloc.alloc_local(ValType::I32);
+    let sh = alloc.alloc_local(ValType::I32);
+    let lane_out = alloc.alloc_local(ValType::I32);
+    out.extend([
+        Instruction::LocalGet(left_ptr),
+        v128_load(0),
+        Instruction::LocalSet(vl),
+        Instruction::LocalGet(right_ptr),
+        v128_load(0),
+        Instruction::LocalSet(vr),
+        v128_const([0; 16]),
+        Instruction::LocalSet(res),
+    ]);
+    let extract_val = if signed {
+        SUBOP_I16X8_EXTRACT_LANE_S
+    } else {
+        SUBOP_I16X8_EXTRACT_LANE_U
+    };
+    for lane in 0u8..8 {
+        out.extend([
+            Instruction::LocalGet(vl),
+            simd_lane_op(extract_val, lane),
+            Instruction::LocalSet(val),
+            // Sign-extend low 8 bits of shift lane to i32.
+            Instruction::LocalGet(vr),
+            simd_lane_op(SUBOP_I16X8_EXTRACT_LANE_U, lane),
+            Instruction::I32Const(24),
+            Instruction::I32Shl,
+            Instruction::I32Const(24),
+            Instruction::I32ShrS,
+            Instruction::LocalTee(sh),
+            Instruction::I32Const(0),
+            Instruction::I32GeS,
+            Instruction::If(BlockType::Empty),
+            Instruction::LocalGet(sh),
+            Instruction::I32Const(16),
+            Instruction::I32GeS,
+            Instruction::If(BlockType::Empty),
+            Instruction::I32Const(0),
+            Instruction::LocalSet(lane_out),
+            Instruction::Else,
+            Instruction::LocalGet(val),
+            Instruction::LocalGet(sh),
+            Instruction::I32Shl,
+            Instruction::LocalSet(lane_out),
+            Instruction::End,
+            Instruction::Else,
+            Instruction::I32Const(0),
+            Instruction::LocalGet(sh),
+            Instruction::I32Sub,
+            Instruction::LocalTee(sh),
+            Instruction::I32Const(16),
+            Instruction::I32GeS,
+            Instruction::If(BlockType::Empty),
+        ]);
+        if signed {
+            out.extend([
+                Instruction::LocalGet(val),
+                Instruction::I32Const(15),
+                Instruction::I32ShrS,
+                Instruction::LocalSet(lane_out),
+            ]);
+        } else {
+            out.extend([Instruction::I32Const(0), Instruction::LocalSet(lane_out)]);
+        }
+        out.extend([
+            Instruction::Else,
+            Instruction::LocalGet(val),
+            Instruction::LocalGet(sh),
+            if signed {
+                Instruction::I32ShrS
+            } else {
+                Instruction::I32ShrU
+            },
+            Instruction::LocalSet(lane_out),
+            Instruction::End,
+            Instruction::End,
+            Instruction::LocalGet(res),
+            Instruction::LocalGet(lane_out),
+            simd_lane_op(SUBOP_I16X8_REPLACE_LANE, lane),
+            Instruction::LocalSet(res),
+        ]);
+    }
+    out.extend([
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(res),
+        v128_store(0),
+    ]);
+}
+
+fn emit_reduce_int_wasm(
+    alloc: &mut impl SimdScratchAlloc,
+    op: PackedIntegerUnaryOperation,
+    src_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    use PackedIntegerUnaryOperation as U;
+    let v = alloc.alloc_local(ValType::V128);
+    out.extend([
+        Instruction::LocalGet(src_ptr),
+        v128_load(0),
+        Instruction::LocalSet(v),
+    ]);
+    let (shifts, combine, extract, mask): (&[u8], u32, u32, Option<i32>) = match op {
+        U::ReduceAddU8x16 => (
+            &[8, 4, 2, 1],
+            SUBOP_I8X16_ADD,
+            SUBOP_I8X16_EXTRACT_LANE_U,
+            Some(0xFF),
+        ),
+        U::ReduceMinU8x16 => (
+            &[8, 4, 2, 1],
+            SUBOP_I8X16_MIN_U,
+            SUBOP_I8X16_EXTRACT_LANE_U,
+            Some(0xFF),
+        ),
+        U::ReduceMaxU8x16 => (
+            &[8, 4, 2, 1],
+            SUBOP_I8X16_MAX_U,
+            SUBOP_I8X16_EXTRACT_LANE_U,
+            Some(0xFF),
+        ),
+        U::ReduceAddI16x8 => (
+            &[8, 4, 2],
+            SUBOP_I16X8_ADD,
+            SUBOP_I16X8_EXTRACT_LANE_U,
+            Some(0xFFFF),
+        ),
+        U::ReduceMinI16x8 => (
+            &[8, 4, 2],
+            SUBOP_I16X8_MIN_S,
+            SUBOP_I16X8_EXTRACT_LANE_U,
+            Some(0xFFFF),
+        ),
+        U::ReduceMaxI16x8 => (
+            &[8, 4, 2],
+            SUBOP_I16X8_MAX_S,
+            SUBOP_I16X8_EXTRACT_LANE_U,
+            Some(0xFFFF),
+        ),
+        U::ReduceMinU16x8 => (
+            &[8, 4, 2],
+            SUBOP_I16X8_MIN_U,
+            SUBOP_I16X8_EXTRACT_LANE_U,
+            Some(0xFFFF),
+        ),
+        U::ReduceMaxU16x8 => (
+            &[8, 4, 2],
+            SUBOP_I16X8_MAX_U,
+            SUBOP_I16X8_EXTRACT_LANE_U,
+            Some(0xFFFF),
+        ),
+        U::ReduceAddI32x4 => (&[8, 4], SUBOP_I32X4_ADD, SUBOP_I32X4_EXTRACT_LANE, None),
+        U::ReduceMinI32x4 => (&[8, 4], SUBOP_I32X4_MIN_S, SUBOP_I32X4_EXTRACT_LANE, None),
+        U::ReduceMaxI32x4 => (&[8, 4], SUBOP_I32X4_MAX_S, SUBOP_I32X4_EXTRACT_LANE, None),
+        U::ReduceMinU32x4 => (&[8, 4], SUBOP_I32X4_MIN_U, SUBOP_I32X4_EXTRACT_LANE, None),
+        U::ReduceMaxU32x4 => (&[8, 4], SUBOP_I32X4_MAX_U, SUBOP_I32X4_EXTRACT_LANE, None),
+        _ => unreachable!(),
+    };
+    for &shift in shifts {
+        let shuf: [u8; 16] = std::array::from_fn(|i| ((i as u8) + shift) & 15);
+        out.extend([
+            Instruction::LocalGet(v),
+            Instruction::LocalGet(v),
+            Instruction::LocalGet(v),
+            i8x16_shuffle(shuf),
+            simd_op(combine),
+            Instruction::LocalSet(v),
+        ]);
+    }
+    out.push(Instruction::LocalGet(dst_ptr));
+    out.push(Instruction::LocalGet(v));
+    out.push(simd_lane_op(extract, 0));
+    if let Some(m) = mask {
+        out.push(Instruction::I32Const(m));
+        out.push(Instruction::I32And);
+    }
+    out.push(Instruction::I32Store(MemArg::new(2, 0)));
+}
+
+fn emit_reduce_float_wasm(
+    alloc: &mut impl SimdScratchAlloc,
+    op: PackedFloatUnaryOperation,
+    src_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    use PackedFloatUnaryOperation as F;
+    let a = alloc.alloc_local(ValType::V128);
+    let b = alloc.alloc_local(ValType::V128);
+    let emit_minmax_pair =
+        |a_loc: u32, b_loc: u32, mm: u32, eq: u32, out: &mut Vec<Instruction>| {
+            out.extend([
+                Instruction::LocalGet(a_loc),
+                Instruction::LocalGet(b_loc),
+                simd_op(mm),
+                Instruction::LocalGet(a_loc),
+                Instruction::LocalGet(b_loc),
+                Instruction::LocalGet(b_loc),
+                simd_op(eq),
+                simd_op(SUBOP_V128_BITSELECT),
+                Instruction::LocalGet(b_loc),
+                Instruction::LocalGet(a_loc),
+                Instruction::LocalGet(a_loc),
+                simd_op(eq),
+                simd_op(SUBOP_V128_BITSELECT),
+            ]);
+        };
+    out.extend([
+        Instruction::LocalGet(src_ptr),
+        v128_load(0),
+        Instruction::LocalSet(a),
+    ]);
+    match op {
+        F::HsumF32x4 => {
+            out.extend([
+                Instruction::LocalGet(a),
+                Instruction::LocalGet(a),
+                Instruction::LocalGet(a),
+                i8x16_shuffle([4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11]),
+                simd_op(SUBOP_F32X4_ADD),
+                Instruction::LocalTee(a),
+                Instruction::LocalGet(a),
+                Instruction::LocalGet(a),
+                i8x16_shuffle([8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7]),
+                simd_op(SUBOP_F32X4_ADD),
+                Instruction::LocalSet(a),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(a),
+                v128_store32_lane(0, 0),
+            ]);
+        }
+        F::HminF32x4 | F::HmaxF32x4 => {
+            let mm = if matches!(op, F::HmaxF32x4) {
+                SUBOP_F32X4_MAX
+            } else {
+                SUBOP_F32X4_MIN
+            };
+            out.extend([
+                Instruction::LocalGet(a),
+                Instruction::LocalGet(a),
+                i8x16_shuffle([4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11]),
+                Instruction::LocalSet(b),
+            ]);
+            emit_minmax_pair(a, b, mm, SUBOP_F32X4_EQ, out);
+            out.extend([
+                Instruction::LocalTee(a),
+                Instruction::LocalGet(a),
+                i8x16_shuffle([8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7]),
+                Instruction::LocalSet(b),
+            ]);
+            emit_minmax_pair(a, b, mm, SUBOP_F32X4_EQ, out);
+            out.extend([
+                Instruction::LocalSet(a),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(a),
+                v128_store32_lane(0, 0),
+            ]);
+        }
+        F::HsumF64x2 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(a),
+                Instruction::LocalGet(a),
+                Instruction::LocalGet(a),
+                i8x16_shuffle([8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7]),
+                simd_op(SUBOP_F64X2_ADD),
+                v128_store64_lane(0, 0),
+            ]);
+        }
+        F::HminF64x2 | F::HmaxF64x2 => {
+            let mm = if matches!(op, F::HmaxF64x2) {
+                SUBOP_F64X2_MAX
+            } else {
+                SUBOP_F64X2_MIN
+            };
+            out.extend([
+                Instruction::LocalGet(a),
+                Instruction::LocalGet(a),
+                i8x16_shuffle([8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7]),
+                Instruction::LocalSet(b),
+            ]);
+            out.push(Instruction::LocalGet(dst_ptr));
+            emit_minmax_pair(a, b, mm, SUBOP_F64X2_EQ, out);
+            out.push(v128_store64_lane(0, 0));
+        }
+        _ => unreachable!(),
+    }
 }

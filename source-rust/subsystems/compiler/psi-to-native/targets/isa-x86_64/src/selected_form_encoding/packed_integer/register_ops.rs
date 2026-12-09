@@ -779,15 +779,18 @@ pub(super) fn spec(
                 1,
             ))
         }
-        Kind::PackedBroadcastGpr { lane_bytes } => {
+        Kind::PackedBroadcastGpr {
+            lane_bytes,
+            half_width,
+        } => {
             check_alt(physical, alternative, Family::PackedBroadcastGpr)?;
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
             let src = resolve_gpr(physical, src_id)?;
             let dst = resolve_xmm(physical, dst_id)?;
-            let insns = match lane_bytes {
-                1 => vec![
+            let insns = match (lane_bytes, half_width) {
+                (1, _) => vec![
                     Insn::VmovqFromGpr {
                         destination_xmm: dst,
                         source_gpr: src,
@@ -808,7 +811,7 @@ pub(super) fn spec(
                         control: 0x00,
                     },
                 ],
-                2 => vec![
+                (2, _) => vec![
                     Insn::VmovqFromGpr {
                         destination_xmm: dst,
                         source_gpr: src,
@@ -824,7 +827,7 @@ pub(super) fn spec(
                         control: 0x00,
                     },
                 ],
-                4 => vec![
+                (4, _) => vec![
                     Insn::VmovqFromGpr {
                         destination_xmm: dst,
                         source_gpr: src,
@@ -835,7 +838,7 @@ pub(super) fn spec(
                         control: 0x00,
                     },
                 ],
-                8 => vec![
+                (8, false) => vec![
                     Insn::VmovqFromGpr {
                         destination_xmm: dst,
                         source_gpr: src,
@@ -1778,6 +1781,764 @@ pub(super) fn spec(
             spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
             Ok(spec)
         }
+        Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count } => {
+            if count > 8 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
+            )?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (s, d) = (
+                resolve_xmm(physical, src_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut insns = Vec::with_capacity(9);
+            if s != 0 {
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 0,
+                    source_xmm: s,
+                });
+            }
+            if count == 0 {
+                insns.push(Insn::Vpackuswb {
+                    destination_xmm: d,
+                    left_xmm: 0,
+                    right_xmm: 0,
+                });
+            } else {
+                insns.push(Insn::Vpxor {
+                    destination_xmm: 1,
+                    left_xmm: 1,
+                    right_xmm: 1,
+                });
+                insns.push(Insn::Vpmaxsw {
+                    destination_xmm: 0,
+                    left_xmm: 0,
+                    right_xmm: 1,
+                });
+                insns.push(Insn::Vpcmpeqw {
+                    destination_xmm: 2,
+                    left_xmm: 2,
+                    right_xmm: 2,
+                });
+                insns.push(Insn::VpsrlwImm {
+                    destination_xmm: 2,
+                    source_xmm: 2,
+                    count: 15,
+                });
+                if count > 1 {
+                    insns.push(Insn::VpsllwImm {
+                        destination_xmm: 2,
+                        source_xmm: 2,
+                        count: count - 1,
+                    });
+                }
+                insns.push(Insn::Vpaddw {
+                    destination_xmm: 0,
+                    left_xmm: 0,
+                    right_xmm: 2,
+                });
+                insns.push(Insn::VpsrlwImm {
+                    destination_xmm: 0,
+                    source_xmm: 0,
+                    count,
+                });
+                insns.push(Insn::Vpackuswb {
+                    destination_xmm: d,
+                    left_xmm: 0,
+                    right_xmm: 0,
+                });
+            }
+            let mut spec = pure_spec(insns, operands, 1);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
+        Kind::PackedCmpGeU16x8Reg | Kind::PackedCmpGtU16x8Reg | Kind::PackedSubHalvingU16x8Reg => {
+            let fam = match kind {
+                Kind::PackedCmpGeU16x8Reg => Family::PackedCmpGeU16x8Reg,
+                Kind::PackedCmpGtU16x8Reg => Family::PackedCmpGtU16x8Reg,
+                Kind::PackedSubHalvingU16x8Reg => Family::PackedSubHalvingU16x8Reg,
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, fam)?;
+            let &[left_id, right_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, d) = (
+                resolve_xmm(physical, left_id)?,
+                resolve_xmm(physical, right_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut insns = Vec::with_capacity(11);
+            push_pair_to_xmm01(&mut insns, l, r);
+            match kind {
+                Kind::PackedCmpGeU16x8Reg => {
+                    insns.push(Insn::Vpsubusw {
+                        destination_xmm: 2,
+                        left_xmm: 1,
+                        right_xmm: 0,
+                    });
+                    insns.push(Insn::Vpxor {
+                        destination_xmm: 3,
+                        left_xmm: 3,
+                        right_xmm: 3,
+                    });
+                    insns.push(Insn::Vpcmpeqw {
+                        destination_xmm: d,
+                        left_xmm: 2,
+                        right_xmm: 3,
+                    });
+                }
+                Kind::PackedCmpGtU16x8Reg => {
+                    insns.push(Insn::Vpsubusw {
+                        destination_xmm: 2,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                    insns.push(Insn::Vpxor {
+                        destination_xmm: 3,
+                        left_xmm: 3,
+                        right_xmm: 3,
+                    });
+                    insns.push(Insn::Vpcmpeqw {
+                        destination_xmm: 2,
+                        left_xmm: 2,
+                        right_xmm: 3,
+                    });
+                    insns.push(Insn::Vpcmpeqw {
+                        destination_xmm: 3,
+                        left_xmm: 3,
+                        right_xmm: 3,
+                    });
+                    insns.push(Insn::Vpxor {
+                        destination_xmm: d,
+                        left_xmm: 2,
+                        right_xmm: 3,
+                    });
+                }
+                Kind::PackedSubHalvingU16x8Reg => {
+                    insns.push(Insn::VpsrlwImm {
+                        destination_xmm: 2,
+                        source_xmm: 0,
+                        count: 1,
+                    });
+                    insns.push(Insn::VpsrlwImm {
+                        destination_xmm: 3,
+                        source_xmm: 1,
+                        count: 1,
+                    });
+                    insns.push(Insn::Vpsubw {
+                        destination_xmm: 2,
+                        left_xmm: 2,
+                        right_xmm: 3,
+                    });
+                    insns.push(Insn::Vpandn {
+                        destination_xmm: 3,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                    insns.push(Insn::VpsllwImm {
+                        destination_xmm: 3,
+                        source_xmm: 3,
+                        count: 15,
+                    });
+                    insns.push(Insn::VpsrlwImm {
+                        destination_xmm: 3,
+                        source_xmm: 3,
+                        count: 15,
+                    });
+                    insns.push(Insn::Vpsubw {
+                        destination_xmm: d,
+                        left_xmm: 2,
+                        right_xmm: 3,
+                    });
+                }
+                _ => unreachable!(),
+            }
+            let mut spec = pure_spec(insns, operands, 2);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
+        Kind::PackedShiftLanesI16x8Reg | Kind::PackedShiftLanesU16x8Reg => {
+            let signed = matches!(kind, Kind::PackedShiftLanesI16x8Reg);
+            let fam = if signed {
+                Family::PackedShiftLanesI16x8Reg
+            } else {
+                Family::PackedShiftLanesU16x8Reg
+            };
+            check_alt(physical, alternative, fam)?;
+            let &[left_id, right_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, d) = (
+                resolve_xmm(physical, left_id)?,
+                resolve_xmm(physical, right_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut insns = Vec::with_capacity(68);
+            push_pair_to_xmm01(&mut insns, l, r);
+            // Sign-extend low byte of shift lanes (matches AArch64 sshl/ushl).
+            insns.push(Insn::VpsllwImm {
+                destination_xmm: 1,
+                source_xmm: 1,
+                count: 8,
+            });
+            insns.push(Insn::VpsrawImm {
+                destination_xmm: 1,
+                source_xmm: 1,
+                count: 8,
+            });
+            // Left-shift path in xmm2.
+            insns.push(Insn::VmovapsReg {
+                destination_xmm: 2,
+                source_xmm: 0,
+            });
+            insns.push(Insn::Vpcmpeqw {
+                destination_xmm: 3,
+                left_xmm: 3,
+                right_xmm: 3,
+            });
+            insns.push(Insn::VpsrlwImm {
+                destination_xmm: 3,
+                source_xmm: 3,
+                count: 12,
+            });
+            insns.push(Insn::Vpcmpgtw {
+                destination_xmm: 3,
+                left_xmm: 1,
+                right_xmm: 3,
+            });
+            insns.push(Insn::Vpandn {
+                destination_xmm: 2,
+                left_xmm: 3,
+                right_xmm: 2,
+            });
+            for (bit, k) in [(0u8, 1u8), (1, 2), (2, 4), (3, 8)] {
+                insns.push(Insn::VpsllwImm {
+                    destination_xmm: 4,
+                    source_xmm: 1,
+                    count: 15 - bit,
+                });
+                insns.push(Insn::VpsrawImm {
+                    destination_xmm: 4,
+                    source_xmm: 4,
+                    count: 15,
+                });
+                insns.push(Insn::VpsllwImm {
+                    destination_xmm: 5,
+                    source_xmm: 2,
+                    count: k,
+                });
+                insns.push(Insn::Vpand {
+                    destination_xmm: 5,
+                    left_xmm: 4,
+                    right_xmm: 5,
+                });
+                insns.push(Insn::Vpandn {
+                    destination_xmm: 2,
+                    left_xmm: 4,
+                    right_xmm: 2,
+                });
+                insns.push(Insn::Vpor {
+                    destination_xmm: 2,
+                    left_xmm: 2,
+                    right_xmm: 5,
+                });
+            }
+            // Right-shift path in xmm0 (rshift = -s in xmm3).
+            insns.push(Insn::Vpxor {
+                destination_xmm: 4,
+                left_xmm: 4,
+                right_xmm: 4,
+            });
+            insns.push(Insn::Vpsubw {
+                destination_xmm: 3,
+                left_xmm: 4,
+                right_xmm: 1,
+            });
+            insns.push(Insn::Vpcmpeqw {
+                destination_xmm: 4,
+                left_xmm: 4,
+                right_xmm: 4,
+            });
+            insns.push(Insn::VpsrlwImm {
+                destination_xmm: 4,
+                source_xmm: 4,
+                count: 12,
+            });
+            if signed {
+                insns.push(Insn::Vpminsw {
+                    destination_xmm: 3,
+                    left_xmm: 3,
+                    right_xmm: 4,
+                });
+            } else {
+                insns.push(Insn::Vpcmpgtw {
+                    destination_xmm: 4,
+                    left_xmm: 3,
+                    right_xmm: 4,
+                });
+                insns.push(Insn::Vpandn {
+                    destination_xmm: 0,
+                    left_xmm: 4,
+                    right_xmm: 0,
+                });
+            }
+            for (bit, k) in [(0u8, 1u8), (1, 2), (2, 4), (3, 8)] {
+                insns.push(Insn::VpsllwImm {
+                    destination_xmm: 4,
+                    source_xmm: 3,
+                    count: 15 - bit,
+                });
+                insns.push(Insn::VpsrawImm {
+                    destination_xmm: 4,
+                    source_xmm: 4,
+                    count: 15,
+                });
+                insns.push(if signed {
+                    Insn::VpsrawImm {
+                        destination_xmm: 5,
+                        source_xmm: 0,
+                        count: k,
+                    }
+                } else {
+                    Insn::VpsrlwImm {
+                        destination_xmm: 5,
+                        source_xmm: 0,
+                        count: k,
+                    }
+                });
+                insns.push(Insn::Vpand {
+                    destination_xmm: 5,
+                    left_xmm: 4,
+                    right_xmm: 5,
+                });
+                insns.push(Insn::Vpandn {
+                    destination_xmm: 0,
+                    left_xmm: 4,
+                    right_xmm: 0,
+                });
+                insns.push(Insn::Vpor {
+                    destination_xmm: 0,
+                    left_xmm: 0,
+                    right_xmm: 5,
+                });
+            }
+            // Select right-shift when s < 0, left-shift when s >= 0.
+            insns.push(Insn::VpsrawImm {
+                destination_xmm: 4,
+                source_xmm: 1,
+                count: 15,
+            });
+            insns.push(Insn::Vpand {
+                destination_xmm: 0,
+                left_xmm: 4,
+                right_xmm: 0,
+            });
+            insns.push(Insn::Vpandn {
+                destination_xmm: 2,
+                left_xmm: 4,
+                right_xmm: 2,
+            });
+            insns.push(Insn::Vpor {
+                destination_xmm: d,
+                left_xmm: 0,
+                right_xmm: 2,
+            });
+            let mut spec = pure_spec(insns, operands, 2);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+            Ok(spec)
+        }
+        Kind::PackedAbsF32x4Reg | Kind::PackedAbsF64x2Reg | Kind::PackedNegF64x2Reg => {
+            let fam = match kind {
+                Kind::PackedAbsF32x4Reg => Family::PackedAbsF32x4Reg,
+                Kind::PackedAbsF64x2Reg => Family::PackedAbsF64x2Reg,
+                Kind::PackedNegF64x2Reg => Family::PackedNegF64x2Reg,
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, fam)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (s, d) = (
+                resolve_xmm(physical, src_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut insns = Vec::with_capacity(4);
+            if s != 0 {
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 0,
+                    source_xmm: s,
+                });
+            }
+            insns.push(Insn::Vpcmpeqd {
+                destination_xmm: 1,
+                left_xmm: 1,
+                right_xmm: 1,
+            });
+            match kind {
+                Kind::PackedAbsF32x4Reg => {
+                    insns.push(Insn::VpsrldImm {
+                        destination_xmm: 1,
+                        source_xmm: 1,
+                        count: 1,
+                    });
+                    insns.push(Insn::Vpand {
+                        destination_xmm: d,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                }
+                Kind::PackedAbsF64x2Reg => {
+                    insns.push(Insn::VpsrlqImm {
+                        destination_xmm: 1,
+                        source_xmm: 1,
+                        count: 1,
+                    });
+                    insns.push(Insn::Vpand {
+                        destination_xmm: d,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                }
+                Kind::PackedNegF64x2Reg => {
+                    insns.push(Insn::VpsllqImm {
+                        destination_xmm: 1,
+                        source_xmm: 1,
+                        count: 63,
+                    });
+                    insns.push(Insn::Vpxor {
+                        destination_xmm: d,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                }
+                _ => unreachable!(),
+            }
+            let mut spec = pure_spec(insns, operands, 1);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
+        Kind::PackedReduceIntReg { op } => {
+            use selected_instructions::PackedIntReduceOp as R;
+            check_alt(physical, alternative, Family::PackedReduceIntReg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_xmm(physical, src_id)?;
+            let d = resolve_gpr(physical, dst_id)?;
+            let mut insns = Vec::with_capacity(24);
+            if s != 0 {
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 0,
+                    source_xmm: s,
+                });
+            }
+            match op {
+                R::AddU8x16 | R::MinU8x16 | R::MaxU8x16 => {
+                    for shift in [8u8, 4, 2, 1] {
+                        insns.push(Insn::VpsrldqImm {
+                            destination_xmm: 1,
+                            source_xmm: 0,
+                            count: shift,
+                        });
+                        insns.push(match op {
+                            R::AddU8x16 => Insn::Vpaddb {
+                                destination_xmm: 0,
+                                left_xmm: 0,
+                                right_xmm: 1,
+                            },
+                            R::MinU8x16 => Insn::Vpminub {
+                                destination_xmm: 0,
+                                left_xmm: 0,
+                                right_xmm: 1,
+                            },
+                            R::MaxU8x16 => Insn::Vpmaxub {
+                                destination_xmm: 0,
+                                left_xmm: 0,
+                                right_xmm: 1,
+                            },
+                            _ => unreachable!(),
+                        });
+                    }
+                    insns.push(Insn::Vpxor {
+                        destination_xmm: 1,
+                        left_xmm: 1,
+                        right_xmm: 1,
+                    });
+                    insns.push(Insn::Vpunpcklbw {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                    insns.push(Insn::Vpunpcklwd {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                    insns.push(Insn::Vpunpckldq {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                }
+                R::AddI16x8 | R::MinI16x8 | R::MaxI16x8 | R::MinU16x8 | R::MaxU16x8 => {
+                    for shift in [8u8, 4, 2] {
+                        insns.push(Insn::VpsrldqImm {
+                            destination_xmm: 1,
+                            source_xmm: 0,
+                            count: shift,
+                        });
+                        match op {
+                            R::AddI16x8 => insns.push(Insn::Vpaddw {
+                                destination_xmm: 0,
+                                left_xmm: 0,
+                                right_xmm: 1,
+                            }),
+                            R::MinI16x8 => insns.push(Insn::Vpminsw {
+                                destination_xmm: 0,
+                                left_xmm: 0,
+                                right_xmm: 1,
+                            }),
+                            R::MaxI16x8 => insns.push(Insn::Vpmaxsw {
+                                destination_xmm: 0,
+                                left_xmm: 0,
+                                right_xmm: 1,
+                            }),
+                            R::MinU16x8 => {
+                                insns.push(Insn::Vpsubusw {
+                                    destination_xmm: 2,
+                                    left_xmm: 0,
+                                    right_xmm: 1,
+                                });
+                                insns.push(Insn::Vpsubw {
+                                    destination_xmm: 0,
+                                    left_xmm: 0,
+                                    right_xmm: 2,
+                                });
+                            }
+                            R::MaxU16x8 => {
+                                insns.push(Insn::Vpsubusw {
+                                    destination_xmm: 2,
+                                    left_xmm: 0,
+                                    right_xmm: 1,
+                                });
+                                insns.push(Insn::Vpaddw {
+                                    destination_xmm: 0,
+                                    left_xmm: 1,
+                                    right_xmm: 2,
+                                });
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                    insns.push(Insn::Vpxor {
+                        destination_xmm: 1,
+                        left_xmm: 1,
+                        right_xmm: 1,
+                    });
+                    insns.push(Insn::Vpunpcklwd {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                    insns.push(Insn::Vpunpckldq {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                }
+                R::AddI32x4 | R::MinI32x4 | R::MaxI32x4 | R::MinU32x4 | R::MaxU32x4 => {
+                    let unsigned = matches!(op, R::MinU32x4 | R::MaxU32x4);
+                    if unsigned {
+                        insns.push(Insn::Vpcmpeqd {
+                            destination_xmm: 3,
+                            left_xmm: 3,
+                            right_xmm: 3,
+                        });
+                        insns.push(Insn::VpslldImm {
+                            destination_xmm: 3,
+                            source_xmm: 3,
+                            count: 31,
+                        });
+                        insns.push(Insn::Vpxor {
+                            destination_xmm: 0,
+                            left_xmm: 0,
+                            right_xmm: 3,
+                        });
+                    }
+                    for shift in [8u8, 4] {
+                        insns.push(Insn::VpsrldqImm {
+                            destination_xmm: 1,
+                            source_xmm: 0,
+                            count: shift,
+                        });
+                        match op {
+                            R::AddI32x4 => insns.push(Insn::Vpaddd {
+                                destination_xmm: 0,
+                                left_xmm: 0,
+                                right_xmm: 1,
+                            }),
+                            R::MinI32x4 | R::MinU32x4 => {
+                                insns.push(Insn::Vpcmpgtd {
+                                    destination_xmm: 2,
+                                    left_xmm: 1,
+                                    right_xmm: 0,
+                                });
+                                insns.push(Insn::Vpand {
+                                    destination_xmm: 0,
+                                    left_xmm: 2,
+                                    right_xmm: 0,
+                                });
+                                insns.push(Insn::Vpandn {
+                                    destination_xmm: 1,
+                                    left_xmm: 2,
+                                    right_xmm: 1,
+                                });
+                                insns.push(Insn::Vpor {
+                                    destination_xmm: 0,
+                                    left_xmm: 0,
+                                    right_xmm: 1,
+                                });
+                            }
+                            R::MaxI32x4 | R::MaxU32x4 => {
+                                insns.push(Insn::Vpcmpgtd {
+                                    destination_xmm: 2,
+                                    left_xmm: 0,
+                                    right_xmm: 1,
+                                });
+                                insns.push(Insn::Vpand {
+                                    destination_xmm: 0,
+                                    left_xmm: 2,
+                                    right_xmm: 0,
+                                });
+                                insns.push(Insn::Vpandn {
+                                    destination_xmm: 1,
+                                    left_xmm: 2,
+                                    right_xmm: 1,
+                                });
+                                insns.push(Insn::Vpor {
+                                    destination_xmm: 0,
+                                    left_xmm: 0,
+                                    right_xmm: 1,
+                                });
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                    if unsigned {
+                        insns.push(Insn::Vpxor {
+                            destination_xmm: 0,
+                            left_xmm: 0,
+                            right_xmm: 3,
+                        });
+                    }
+                    insns.push(Insn::Vpxor {
+                        destination_xmm: 1,
+                        left_xmm: 1,
+                        right_xmm: 1,
+                    });
+                    insns.push(Insn::Vpunpckldq {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                }
+            }
+            insns.push(Insn::VmovqToGpr {
+                destination_gpr: d,
+                source_xmm: 0,
+            });
+            let mut spec = pure_spec(insns, operands, 1);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
+        Kind::PackedReduceFloatReg { op } => {
+            use selected_instructions::PackedFloatReduceOp as R;
+            check_alt(physical, alternative, Family::PackedReduceFloatReg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (s, d) = (
+                resolve_xmm(physical, src_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut insns = Vec::with_capacity(28);
+            if s != 0 {
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 0,
+                    source_xmm: s,
+                });
+            }
+            match op {
+                R::SumF32x4 => {
+                    insns.push(Insn::Vpshufd {
+                        destination_xmm: 1,
+                        source_xmm: 0,
+                        control: 0xB1,
+                    });
+                    insns.push(Insn::Vaddps {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                    insns.push(Insn::Vpshufd {
+                        destination_xmm: 1,
+                        source_xmm: 0,
+                        control: 0x4E,
+                    });
+                    insns.push(Insn::Vaddps {
+                        destination_xmm: d,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                }
+                R::MinF32x4 | R::MaxF32x4 => {
+                    let is_max = matches!(op, R::MaxF32x4);
+                    insns.push(Insn::Vpshufd {
+                        destination_xmm: 1,
+                        source_xmm: 0,
+                        control: 0xB1,
+                    });
+                    insns.extend(float_minmax_num_insns(is_max, false, 0));
+                    insns.push(Insn::Vpshufd {
+                        destination_xmm: 1,
+                        source_xmm: 0,
+                        control: 0x4E,
+                    });
+                    insns.extend(float_minmax_num_insns(is_max, false, d));
+                }
+                R::SumF64x2 => {
+                    insns.push(Insn::Vpshufd {
+                        destination_xmm: 1,
+                        source_xmm: 0,
+                        control: 0x4E,
+                    });
+                    insns.push(Insn::Vaddpd {
+                        destination_xmm: d,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    });
+                }
+                R::MinF64x2 | R::MaxF64x2 => {
+                    let is_max = matches!(op, R::MaxF64x2);
+                    insns.push(Insn::Vpshufd {
+                        destination_xmm: 1,
+                        source_xmm: 0,
+                        control: 0x4E,
+                    });
+                    insns.extend(float_minmax_num_insns(is_max, true, d));
+                }
+            }
+            let mut spec = pure_spec(insns, operands, 1);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
         Kind::PackedCopy128Reg => {
             check_alt(physical, alternative, Family::PackedCopy128Reg)?;
             let &[src_id, dst_id] = operands else {
@@ -1798,5 +2559,57 @@ pub(super) fn spec(
             Ok(pure_spec(insns, operands, 1))
         }
         _ => Err(Error::EncodedFormMismatch),
+    }
+}
+
+fn push_pair_to_xmm01(insns: &mut Vec<Insn>, l: u8, r: u8) {
+    if l == 1 && r == 0 {
+        insns.push(Insn::VmovapsReg {
+            destination_xmm: 2,
+            source_xmm: 0,
+        });
+        insns.push(Insn::VmovapsReg {
+            destination_xmm: 0,
+            source_xmm: 1,
+        });
+        insns.push(Insn::VmovapsReg {
+            destination_xmm: 1,
+            source_xmm: 2,
+        });
+    } else if l == 1 {
+        insns.push(Insn::VmovapsReg {
+            destination_xmm: 0,
+            source_xmm: 1,
+        });
+        if r != 1 {
+            insns.push(Insn::VmovapsReg {
+                destination_xmm: 1,
+                source_xmm: r,
+            });
+        }
+    } else if r == 0 {
+        insns.push(Insn::VmovapsReg {
+            destination_xmm: 1,
+            source_xmm: 0,
+        });
+        if l != 0 {
+            insns.push(Insn::VmovapsReg {
+                destination_xmm: 0,
+                source_xmm: l,
+            });
+        }
+    } else {
+        if l != 0 {
+            insns.push(Insn::VmovapsReg {
+                destination_xmm: 0,
+                source_xmm: l,
+            });
+        }
+        if r != 1 {
+            insns.push(Insn::VmovapsReg {
+                destination_xmm: 1,
+                source_xmm: r,
+            });
+        }
     }
 }

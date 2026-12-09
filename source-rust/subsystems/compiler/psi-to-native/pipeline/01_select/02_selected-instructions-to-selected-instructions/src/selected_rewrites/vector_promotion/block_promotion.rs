@@ -268,6 +268,7 @@ impl<'a> BlockCtx<'a> {
                                     SymByte::Const(_) => SymByte::Const(0),
                                     SymByte::VecLaneByte { .. }
                                     | SymByte::GprByte { .. }
+                                    | SymByte::FprByte { .. }
                                     | SymByte::Unknown => SymByte::Unknown,
                                 }
                             } else {
@@ -632,8 +633,34 @@ impl<'a> BlockCtx<'a> {
                         } else {
                             None
                         };
+                        let forward_gpr_splat8 = if forward_gpr.is_none()
+                            && forward_vec_half.is_none()
+                            && width == 8
+                            && can_forward_base
+                            && let Some(broadcast_key) = self.packed_keys.broadcast_gpr
+                            && let Some(extract_key) = self.keys.packed_to_gpr64
+                            && let Some((g, lane_bytes)) =
+                                block_state::match_gpr_splat_bytes(&bytes)
+                            && lane_bytes < 8
+                            && !self.multi_def_vregs.contains(&g)
+                            && {
+                                // Leave 16-byte splat halves to external store coalescing so a pair
+                                // of 8-byte stores merges into a single 16-byte broadcast + store128.
+                                let peer_off = (total_off as usize) ^ 8;
+                                let slot_len = self.slot_bytes[&slot].len();
+                                !(total_off.is_multiple_of(8)
+                                    && peer_off + 8 <= slot_len
+                                    && block_state::match_gpr_splat_bytes(
+                                        &self.slot_bytes[&slot][peer_off..peer_off + 8],
+                                    ) == Some((g, lane_bytes)))
+                            } {
+                            Some((g, lane_bytes, broadcast_key, extract_key))
+                        } else {
+                            None
+                        };
                         let can_elide_flush = forward_gpr.is_some()
                             || forward_vec_half.is_some()
+                            || forward_gpr_splat8.is_some()
                             || (self.load_overlaps_pending(slot, total_off, width)
                                 && self.dst_consumed_only_symbolically(
                                     &orig_insts[(idx + 1)..],
@@ -686,6 +713,46 @@ impl<'a> BlockCtx<'a> {
                                     clobbers: extract_row.clobbers.clone(),
                                     provenance: inst.provenance.clone(),
                                 });
+                                self.mem_delete.insert(inst.id);
+                                continue;
+                            }
+                            if let Some((g, lane_bytes, broadcast_key, extract_key)) =
+                                forward_gpr_splat8
+                            {
+                                let (_, splat_vec) = self.emit_def_inst(
+                                    &mut out,
+                                    SelectedInstructionKind::PackedBroadcastGpr {
+                                        lane_bytes,
+                                        half_width: true,
+                                    },
+                                    broadcast_key,
+                                    &[g],
+                                    true,
+                                    SelectedInstructionProvenance::default(),
+                                )?;
+                                self.vec_high8_zero.insert(
+                                    splat_vec,
+                                    matches!(
+                                        self.environment.physical().model().architecture,
+                                        target::Architecture::Aarch64
+                                    ),
+                                );
+                                let extract_row = constraint_row(self.environment, extract_key)?;
+                                out.push(SelectedInstruction {
+                                    id: inst.id,
+                                    kind: SelectedInstructionKind::PackedToGpr64,
+                                    constraint: extract_key,
+                                    operands: make_operands(extract_row, &[splat_vec, dst]),
+                                    implicit_uses: extract_row.implicit_uses.clone(),
+                                    implicit_defs: extract_row.implicit_defs.clone(),
+                                    clobbers: extract_row.clobbers.clone(),
+                                    provenance: inst.provenance.clone(),
+                                });
+                                let vec_bytes = std::array::from_fn(|i| SymByte::VecLaneByte {
+                                    vreg: splat_vec,
+                                    byte_index: i as u8,
+                                });
+                                self.gpr_bytes.insert(dst, vec_bytes);
                                 self.mem_delete.insert(inst.id);
                                 continue;
                             }
@@ -852,7 +919,12 @@ impl<'a> BlockCtx<'a> {
                             && let Some(copy_key) = self.packed_keys.copy_128_reg
                         {
                             let (_, resolved_v) = self.resolve_packed_local_slice(
-                                &mut out, slot, total_off, width, false, None,
+                                &mut out,
+                                slot,
+                                total_off,
+                                width,
+                                width <= 8,
+                                None,
                             )?;
                             if width <= 8 {
                                 self.vec_high8_zero.insert(dst, true);
@@ -916,6 +988,25 @@ impl<'a> BlockCtx<'a> {
                     }
                     out.push(inst.clone());
                 }
+                SelectedInstructionKind::CopyFloat64 => {
+                    if inst.operands.len() == 2 {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst)
+                            && !self.multi_def_vregs.contains(&src)
+                        {
+                            let root = self.fpr_copy_origin.get(&src).copied().unwrap_or(src);
+                            self.fpr_copy_origin.insert(dst, root);
+                            if let Some(&g) = self.bits_to_f32_origin.get(&src) {
+                                self.bits_to_f32_origin.insert(dst, g);
+                            }
+                            if let Some(&g) = self.bits_to_f64_origin.get(&src) {
+                                self.bits_to_f64_origin.insert(dst, g);
+                            }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
                 SelectedInstructionKind::BitsToFloat32 => {
                     if inst.operands.len() == 2 {
                         let src = inst.operands[0].virtual_register;
@@ -924,6 +1015,18 @@ impl<'a> BlockCtx<'a> {
                             && !self.multi_def_vregs.contains(&dst)
                         {
                             self.bits_to_f32_origin.insert(dst, src);
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::BitsToFloat64 => {
+                    if inst.operands.len() == 2 {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&src)
+                            && !self.multi_def_vregs.contains(&dst)
+                        {
+                            self.bits_to_f64_origin.insert(dst, src);
                         }
                     }
                     out.push(inst.clone());
@@ -942,14 +1045,109 @@ impl<'a> BlockCtx<'a> {
                                     self.ext_load4_origin.insert(dst, orig);
                                 }
                             } else if !self.multi_def_vregs.contains(&src) {
+                                let root_fpr =
+                                    self.fpr_copy_origin.get(&src).copied().unwrap_or(src);
                                 // Unify repeated Float32ToBits of the same f32 vreg so `[x, x, x, x]`
                                 // splat patterns see identical GPR bytes across all 4 lanes.
-                                let canon = *self.bits_to_f32_origin.entry(src).or_insert(dst);
+                                let canon = self.bits_to_f32_origin.get_or_insert(root_fpr, dst);
                                 if canon != dst {
                                     let bytes = self.gpr_bytes_or_symbolic(canon);
                                     self.gpr_bytes.insert(dst, bytes);
                                 }
+                                self.gpr_to_fpr_origin.insert(canon, (root_fpr, false));
                             }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::Float64ToBits => {
+                    if inst.operands.len() == 2 {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst) {
+                            if let Some(&g_raw) = self.bits_to_f64_origin.get(&src)
+                                && !self.multi_def_vregs.contains(&g_raw)
+                            {
+                                let bytes = self.gpr_bytes_or_symbolic(g_raw);
+                                self.gpr_bytes.insert(dst, bytes);
+                                if let Some(&orig) = self.ext_load8_origin.get(&g_raw) {
+                                    self.ext_load8_origin.insert(dst, orig);
+                                }
+                            } else if !self.multi_def_vregs.contains(&src) {
+                                let root_fpr =
+                                    self.fpr_copy_origin.get(&src).copied().unwrap_or(src);
+                                // Unify repeated Float64ToBits of the same f64 vreg so `[x, x]`
+                                // splat patterns see identical GPR bytes across both lanes.
+                                let canon = self.bits_to_f64_origin.get_or_insert(root_fpr, dst);
+                                if canon != dst {
+                                    let bytes = self.gpr_bytes_or_symbolic(canon);
+                                    self.gpr_bytes.insert(dst, bytes);
+                                }
+                                self.gpr_to_fpr_origin.insert(canon, (root_fpr, true));
+                            }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::PackedBitAndI16x8Reg
+                | SelectedInstructionKind::PackedBitAndU32x4Reg
+                | SelectedInstructionKind::PackedBitAndU8x16Reg => {
+                    if inst.operands.len() == 3 {
+                        let a = inst.operands[0].virtual_register;
+                        let b = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst) {
+                            self.bit_and_origin.insert(dst, (a, b));
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::PackedBitAndNotI16x8Reg
+                | SelectedInstructionKind::PackedBitAndNotU32x4Reg => {
+                    if inst.operands.len() == 3 {
+                        let mask = inst.operands[0].virtual_register;
+                        let val = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst) {
+                            self.bit_andnot_origin.insert(dst, (mask, val));
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::PackedBitOrU32x4Reg
+                | SelectedInstructionKind::PackedBitOrU8x16Reg => {
+                    if inst.operands.len() == 3
+                        && let Some(bsl_key) = self.packed_keys.bit_select_i16x8_reg
+                        && let Some(bsl_row) = self.environment.constraint(bsl_key)
+                    {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        let match_pair = |and_v: VirtualRegisterId, andn_v: VirtualRegisterId| {
+                            let &(a, b) = self.bit_and_origin.get(&and_v)?;
+                            let &(mask, if_false) = self.bit_andnot_origin.get(&andn_v)?;
+                            if a == mask {
+                                Some((mask, b, if_false))
+                            } else if b == mask {
+                                Some((mask, a, if_false))
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some((mask, if_true, if_false)) =
+                            match_pair(lhs, rhs).or_else(|| match_pair(rhs, lhs))
+                        {
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::PackedBitSelectI16x8Reg,
+                                constraint: bsl_key,
+                                operands: make_operands(bsl_row, &[mask, if_true, if_false, dst]),
+                                implicit_uses: bsl_row.implicit_uses.clone(),
+                                implicit_defs: bsl_row.implicit_defs.clone(),
+                                clobbers: bsl_row.clobbers.clone(),
+                                provenance: inst.provenance.clone(),
+                            });
+                            continue;
                         }
                     }
                     out.push(inst.clone());
@@ -958,12 +1156,23 @@ impl<'a> BlockCtx<'a> {
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset,
                 } if self.local_slots.contains(slot) => {
+                    let val = inst.operands[0].virtual_register;
                     self.flush_pending_overlap(&mut out, *slot, *byte_offset, 8, true)?;
                     if let Some(target) = self.slot_bytes.get_mut(slot)
                         && (*byte_offset as usize) + 8 <= target.len()
                     {
-                        target[(*byte_offset as usize)..(*byte_offset as usize + 8)]
-                            .fill(SymByte::Unknown);
+                        let root_fpr = self.fpr_copy_origin.get(&val).copied().unwrap_or(val);
+                        if !self.multi_def_vregs.contains(&root_fpr) {
+                            for i in 0..8usize {
+                                target[(*byte_offset as usize) + i] = SymByte::FprByte {
+                                    vreg: root_fpr,
+                                    byte_index: i as u8,
+                                };
+                            }
+                        } else {
+                            target[(*byte_offset as usize)..(*byte_offset as usize + 8)]
+                                .fill(SymByte::Unknown);
+                        }
                     }
                     out.push(inst.clone());
                 }
@@ -1258,6 +1467,7 @@ impl<'a> BlockCtx<'a> {
                                     SymByte::Const(_) => SymByte::Const(0),
                                     SymByte::VecLaneByte { .. }
                                     | SymByte::GprByte { .. }
+                                    | SymByte::FprByte { .. }
                                     | SymByte::Unknown => SymByte::Unknown,
                                 }
                             } else {
@@ -1621,12 +1831,13 @@ impl<'a> BlockCtx<'a> {
                 0 => SymByte::Const(0),
                 _ => match src_bytes[i] {
                     SymByte::Const(c) => SymByte::Const(c & bm),
-                    SymByte::VecLaneByte { .. } | SymByte::GprByte { .. } | SymByte::Unknown => {
-                        SymByte::GprByte {
-                            vreg: dst,
-                            byte_index: i as u8,
-                        }
-                    }
+                    SymByte::VecLaneByte { .. }
+                    | SymByte::GprByte { .. }
+                    | SymByte::FprByte { .. }
+                    | SymByte::Unknown => SymByte::GprByte {
+                        vreg: dst,
+                        byte_index: i as u8,
+                    },
                 },
             };
         }
@@ -1854,9 +2065,10 @@ fn shift_bytes_const(
             let fill = match src_bytes[7] {
                 SymByte::Const(b) if (b & 0x80) != 0 => SymByte::Const(0xff),
                 SymByte::Const(_) => SymByte::Const(0),
-                SymByte::VecLaneByte { .. } | SymByte::GprByte { .. } | SymByte::Unknown => {
-                    SymByte::Unknown
-                }
+                SymByte::VecLaneByte { .. }
+                | SymByte::GprByte { .. }
+                | SymByte::FprByte { .. }
+                | SymByte::Unknown => SymByte::Unknown,
             };
             bytes.fill(fill);
             bytes[..(8 - byte_shift)].copy_from_slice(&src_bytes[byte_shift..8]);

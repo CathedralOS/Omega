@@ -264,7 +264,10 @@ fn folds_quad_external_load32_and_splat_to_packed_f32x4_on_x86_64_and_aarch64() 
             "{target:?}: expected 4x Load32 to coalesce into PackedLoad128: kinds={kinds:?}"
         );
         assert!(
-            kinds.contains(&SelectedInstructionKind::PackedBroadcastGpr { lane_bytes: 4 }),
+            kinds.contains(&SelectedInstructionKind::PackedBroadcastGpr {
+                lane_bytes: 4,
+                half_width: false,
+            }),
             "{target:?}: expected 4-lane splat to promote to PackedBroadcastGpr(4): kinds={kinds:?}"
         );
         assert!(
@@ -2375,7 +2378,10 @@ fn promotes_local_gpr_splat_for_1_2_4_8_byte_lanes_to_packed_broadcast_gpr() {
 
             let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
             assert!(
-                kinds.contains(&SelectedInstructionKind::PackedBroadcastGpr { lane_bytes }),
+                kinds.contains(&SelectedInstructionKind::PackedBroadcastGpr {
+                    lane_bytes,
+                    half_width: false,
+                }),
                 "{target:?} lane_bytes={lane_bytes}: expected PackedBroadcastGpr({lane_bytes}): kinds={kinds:?}"
             );
             assert!(
@@ -2564,7 +2570,10 @@ fn coalesces_gpr_splat_external_store_pair_to_broadcast_and_packed_store128() {
 
             let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
             assert!(
-                kinds.contains(&SelectedInstructionKind::PackedBroadcastGpr { lane_bytes }),
+                kinds.contains(&SelectedInstructionKind::PackedBroadcastGpr {
+                    lane_bytes,
+                    half_width: false,
+                }),
                 "{target:?} lane_bytes={lane_bytes}: expected PackedBroadcastGpr({lane_bytes}): kinds={kinds:?}"
             );
             assert!(
@@ -4889,4 +4898,299 @@ fn cleanup_invalidates_cached_ptr_load_on_store32_frame_to_escaped_slot() {
             "target {target:?}: Store32Frame to escaped slot must invalidate cached pointer loads: {out_insts:?}"
         );
     }
+}
+
+#[test]
+fn promotes_dynamic_fpr_f32x4_f64x2_splats_and_8byte_u8x8_splat_without_stack_stores() {
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let fa_key = keys.frame_address.unwrap();
+    let store_key = keys.store.unwrap();
+    let f32_to_bits_key = keys.float32_to_bits.unwrap();
+    let store_f64_frame_key = keys.store_float64_frame.unwrap();
+    let load128_key = keys.packed_load_128.unwrap();
+    let widen_u8x8_key = keys.packed_widen_u8x8_to_i16x8.unwrap();
+    let store128_key = keys.packed_store_128.unwrap();
+    let ret_key = keys.return_unit;
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let f32_to_bits_row = env.constraint(f32_to_bits_key).unwrap();
+    let store_f64_frame_row = env.constraint(store_f64_frame_key).unwrap();
+    let load128_row = env.constraint(load128_key).unwrap();
+    let widen_u8x8_row = env.constraint(widen_u8x8_key).unwrap();
+    let store128_row = env.constraint(store128_key).unwrap();
+
+    let gpr_class = fa_row.operands[0].class;
+    let fpr_class = store_f64_frame_row.operands[0].class;
+    let vec_class = load128_row.operands[1].class;
+    let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+    let f32_ty = ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32);
+    let f64_ty = ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64);
+
+    let slot_f32 = LocalStorageSlotId::Structural {
+        operation: OperationId::new(1).unwrap(),
+        place: PlaceId::new(1).unwrap(),
+    };
+    let slot_f64 = LocalStorageSlotId::Structural {
+        operation: OperationId::new(2).unwrap(),
+        place: PlaceId::new(2).unwrap(),
+    };
+    let slot_u8 = LocalStorageSlotId::Structural {
+        operation: OperationId::new(3).unwrap(),
+        place: PlaceId::new(3).unwrap(),
+    };
+
+    let v_f32 = VirtualRegisterId(0);
+    let v_f64 = VirtualRegisterId(1);
+    let v_u8 = VirtualRegisterId(2);
+    let out_ptr = VirtualRegisterId(3);
+    let p_f32 = VirtualRegisterId(4);
+    let p_f64 = VirtualRegisterId(5);
+    let p_u8 = VirtualRegisterId(6);
+    let bits_f32 = VirtualRegisterId(7);
+    let vec_f32 = VirtualRegisterId(8);
+    let vec_f64 = VirtualRegisterId(9);
+
+    let param = |id: VirtualRegisterId,
+                 class: register_model::RegisterClassId,
+                 scalar_type: ScalarType,
+                 idx: u64| VirtualRegister {
+        id,
+        class,
+        scalar_type,
+        origin: VirtualRegisterOrigin::EntryParameter {
+            source_value: ValueId::new(idx + 1).unwrap(),
+            parameter_index: idx as usize,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let scratch = |id: VirtualRegisterId,
+                   class: register_model::RegisterClassId,
+                   scalar_type: ScalarType,
+                   inst: u32,
+                   operand: u16| VirtualRegister {
+        id,
+        class,
+        scalar_type,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: SelectedInstructionId(inst),
+            operand,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk = |id: u32,
+              kind: SelectedInstructionKind,
+              constraint: register_model::RegisterConstraintKey,
+              row: &RegisterInstructionConstraint,
+              ops: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint,
+        operands: ops
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| op_from(row, i, v))
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let vregs = vec![
+        param(v_f32, fpr_class, f32_ty, 0),
+        param(v_f64, fpr_class, f64_ty, 1),
+        param(v_u8, gpr_class, i64_ty(), 2),
+        param(out_ptr, gpr_class, i64_ty(), 3),
+        scratch(p_f32, gpr_class, i64_ty(), 0, 0),
+        scratch(p_f64, gpr_class, i64_ty(), 1, 0),
+        scratch(p_u8, gpr_class, i64_ty(), 2, 0),
+        scratch(bits_f32, gpr_class, i64_ty(), 3, 1),
+        scratch(vec_f32, vec_class, u128_ty, 18, 1),
+        scratch(vec_f64, vec_class, u128_ty, 19, 1),
+    ];
+
+    let mut insts = vec![
+        mk(
+            0,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot_f32),
+                byte_offset: 0,
+            },
+            fa_key,
+            fa_row,
+            &[p_f32],
+        ),
+        mk(
+            1,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot_f64),
+                byte_offset: 0,
+            },
+            fa_key,
+            fa_row,
+            &[p_f64],
+        ),
+        mk(
+            2,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot_u8),
+                byte_offset: 0,
+            },
+            fa_key,
+            fa_row,
+            &[p_u8],
+        ),
+        mk(
+            3,
+            SelectedInstructionKind::Float32ToBits,
+            f32_to_bits_key,
+            f32_to_bits_row,
+            &[v_f32, bits_f32],
+        ),
+    ];
+    let mut id = 4u32;
+    for off in [0u32, 4, 8, 12] {
+        insts.push(mk(
+            id,
+            SelectedInstructionKind::Store {
+                byte_offset: off,
+                byte_size: 4,
+            },
+            store_key,
+            store_row,
+            &[p_f32, bits_f32],
+        ));
+        id += 1;
+    }
+    for off in [0u32, 8] {
+        insts.push(mk(
+            id,
+            SelectedInstructionKind::StoreFloat64Frame {
+                slot: FrameStorageSlotId::Local(slot_f64),
+                byte_offset: off,
+            },
+            store_f64_frame_key,
+            store_f64_frame_row,
+            &[v_f64],
+        ));
+        id += 1;
+    }
+    for off in 0..8u32 {
+        insts.push(mk(
+            id,
+            SelectedInstructionKind::Store {
+                byte_offset: off,
+                byte_size: 1,
+            },
+            store_key,
+            store_row,
+            &[p_u8, v_u8],
+        ));
+        id += 1;
+    }
+    insts.extend([
+        mk(
+            id,
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            load128_key,
+            load128_row,
+            &[p_f32, vec_f32],
+        ),
+        mk(
+            id + 1,
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            load128_key,
+            load128_row,
+            &[p_f64, vec_f64],
+        ),
+        mk(
+            id + 2,
+            SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+            store128_key,
+            store128_row,
+            &[out_ptr, vec_f32],
+        ),
+        mk(
+            id + 3,
+            SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
+            store128_key,
+            store128_row,
+            &[out_ptr, vec_f64],
+        ),
+        mk(
+            id + 4,
+            SelectedInstructionKind::PackedWidenU8x8ToI16x8,
+            widen_u8x8_key,
+            widen_u8x8_row,
+            &[p_u8, out_ptr],
+        ),
+    ]);
+
+    let mut func = base_function(
+        vec![
+            SelectedLocalStorageSlot {
+                id: slot_f32,
+                byte_size: 16,
+                alignment: 16,
+            },
+            SelectedLocalStorageSlot {
+                id: slot_f64,
+                byte_size: 16,
+                alignment: 16,
+            },
+            SelectedLocalStorageSlot {
+                id: slot_u8,
+                byte_size: 8,
+                alignment: 8,
+            },
+        ],
+        vregs,
+        insts,
+        SelectedInstructionId(id + 5),
+        ret_key,
+    );
+
+    promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+    let out = &func.blocks[0].instructions;
+    assert!(
+        out.iter().any(|i| matches!(
+            i.kind,
+            SelectedInstructionKind::PackedShuffleU32x4Reg { control: 0x00 }
+        )),
+        "expected dynamic f32x4 splat to promote to PackedShuffleU32x4Reg(0x00): {out:?}"
+    );
+    assert!(
+        out.iter().any(|i| matches!(
+            i.kind,
+            SelectedInstructionKind::PackedShuffleU32x4Reg { control: 0x44 }
+        )),
+        "expected dynamic f64x2 splat to promote to PackedShuffleU32x4Reg(0x44): {out:?}"
+    );
+    assert!(
+        out.iter().any(|i| matches!(
+            i.kind,
+            SelectedInstructionKind::PackedBroadcastGpr {
+                lane_bytes: 1,
+                half_width: true
+            }
+        )),
+        "expected dynamic u8x8 splat to promote to PackedBroadcastGpr(1, half_width=true): {out:?}"
+    );
+    assert!(
+        !out.iter().any(|i| matches!(
+            i.kind,
+            SelectedInstructionKind::Store { .. }
+                | SelectedInstructionKind::StoreFloat64Frame { .. }
+        )),
+        "expected zero scalar stack stores after splat promotion: {out:?}"
+    );
 }

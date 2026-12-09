@@ -248,6 +248,8 @@ fn keys() -> SelectedConstraintKeys {
             packed_bit_xor_u32x4_reg: Some(instruction(1029)),
             packed_bit_or_u32x4_reg: Some(instruction(1030)),
             packed_copy_128_reg: Some(instruction(1031)),
+            packed_reduce_int_reg: Some(instruction(1901)),
+            packed_shift_lanes_i16x8_reg: Some(instruction(1902)),
             packed_concat_u8x8_reg: Some(instruction(1032)),
             packed_shuffle_general_i16x8_reg: Some(instruction(1033)),
             packed_deinterleave3_u8x16_mem_to_regs: Some(instruction(1034)),
@@ -1096,7 +1098,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 544] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 555] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1325,6 +1327,20 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 544] = [
     (MachineAlternativeFamily::PackedUdotAddU8x16ToU32x4Reg, 665),
     (MachineAlternativeFamily::PackedSdotAddI8x16ToI32x4, 666),
     (MachineAlternativeFamily::PackedSdotAddI8x16ToI32x4Reg, 667),
+    (MachineAlternativeFamily::PackedCmpGeU16x8Reg, 673),
+    (MachineAlternativeFamily::PackedCmpGtU16x8Reg, 674),
+    (MachineAlternativeFamily::PackedSubHalvingU16x8Reg, 675),
+    (MachineAlternativeFamily::PackedShiftLanesI16x8Reg, 676),
+    (MachineAlternativeFamily::PackedShiftLanesU16x8Reg, 677),
+    (
+        MachineAlternativeFamily::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
+        678,
+    ),
+    (MachineAlternativeFamily::PackedAbsF32x4Reg, 679),
+    (MachineAlternativeFamily::PackedAbsF64x2Reg, 680),
+    (MachineAlternativeFamily::PackedNegF64x2Reg, 681),
+    (MachineAlternativeFamily::PackedReduceIntReg, 682),
+    (MachineAlternativeFamily::PackedReduceFloatReg, 683),
     (
         MachineAlternativeFamily::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
         372,

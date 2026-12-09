@@ -1053,3 +1053,187 @@ reaches none
 public machine vpackuswb_in_lanes_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [u8; 32]
 reaches none
 ;
+
+// Unsigned 16-bit lane compare greater-or-equal (`cmhs.8h`): 0xFFFF when left[i] >= right[i], else 0.
+public machine vpcmpgeuw<'left, 'right>(left: @'left [u16; 8], right: @'right [u16; 8]) -> [u16; 8]
+reaches none
+;
+
+// Unsigned 16-bit lane compare strictly greater (`cmhi.8h`): 0xFFFF when left[i] > right[i], else 0.
+public machine vpcmpgtuw<'left, 'right>(left: @'left [u16; 8], right: @'right [u16; 8]) -> [u16; 8]
+reaches none
+;
+
+// Unsigned 16-bit halving subtract (`uhsub.8h`): (((left[i] as i32) - (right[i] as i32)) >> 1) as u16.
+public machine vuhsubw<'left, 'right>(left: @'left [u16; 8], right: @'right [u16; 8]) -> [u16; 8]
+reaches none
+;
+
+// Signed 16-bit per-lane variable shift (`sshl.8h`): low signed byte of shifts[i] shifts left (>=0) or arithmetic right (<0).
+public machine vsshlw<'val, 'shift>(values: @'val [i16; 8], shifts: @'shift [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// Unsigned 16-bit per-lane variable shift (`ushl.8h`): low signed byte of shifts[i] shifts left (>=0) or logical right (<0).
+public machine vushlw<'val, 'shift>(values: @'val [u16; 8], shifts: @'shift [i16; 8]) -> [u16; 8]
+reaches none
+;
+
+// Signed-to-unsigned saturating rounding narrowing right shift of eight i16 lanes by Count in 0..9:
+// Count == 0: clamp(source[i], 0, 255) as u8 (`sqxtun.8b`);
+// 1 <= Count <= 8: clamp(((source[i] as i32) + (1 << (Count - 1))) >> Count, 0, 255) as u8 (`sqrshrun.8b`).
+public machine vsqrshrun_i16x8<'input, const Count: u64>(source: @'input [i16; 8]) -> [u8; 8]
+reaches none
+requires Count < 9u64
+;
+
+// Horizontal integer reductions returning the scalar lane value zero-extended in [u32; 1].
+public machine vaddv_u8x16<'input>(source: @'input [u8; 16]) -> [u32; 1]
+reaches none
+;
+
+public machine vuminv_u8x16<'input>(source: @'input [u8; 16]) -> [u32; 1]
+reaches none
+;
+
+public machine vumaxv_u8x16<'input>(source: @'input [u8; 16]) -> [u32; 1]
+reaches none
+;
+
+public machine vaddv_i16x8<'input>(source: @'input [i16; 8]) -> [u32; 1]
+reaches none
+;
+
+public machine vsminv_i16x8<'input>(source: @'input [i16; 8]) -> [u32; 1]
+reaches none
+;
+
+public machine vsmaxv_i16x8<'input>(source: @'input [i16; 8]) -> [u32; 1]
+reaches none
+;
+
+public machine vuminv_u16x8<'input>(source: @'input [u16; 8]) -> [u32; 1]
+reaches none
+;
+
+public machine vumaxv_u16x8<'input>(source: @'input [u16; 8]) -> [u32; 1]
+reaches none
+;
+
+public machine vaddv_i32x4<'input>(source: @'input [i32; 4]) -> [u32; 1]
+reaches none
+;
+
+public machine vsminv_i32x4<'input>(source: @'input [i32; 4]) -> [u32; 1]
+reaches none
+;
+
+public machine vsmaxv_i32x4<'input>(source: @'input [i32; 4]) -> [u32; 1]
+reaches none
+;
+
+public machine vuminv_u32x4<'input>(source: @'input [u32; 4]) -> [u32; 1]
+reaches none
+;
+
+public machine vumaxv_u32x4<'input>(source: @'input [u32; 4]) -> [u32; 1]
+reaches none
+;
+
+// Zero-cost 16-byte little-endian byte loads/stores and vector lane reinterpretations.
+public machine vload_le_i16x8<'input>(source: @'input [u8; 16]) -> [i16; 8]
+reaches none
+;
+
+public machine vstore_le_i16x8<'input>(source: @'input [i16; 8]) -> [u8; 16]
+reaches none
+;
+
+public machine vload_le_u16x8<'input>(source: @'input [u8; 16]) -> [u16; 8]
+reaches none
+;
+
+public machine vstore_le_u16x8<'input>(source: @'input [u16; 8]) -> [u8; 16]
+reaches none
+;
+
+public machine vload_le_i32x4<'input>(source: @'input [u8; 16]) -> [i32; 4]
+reaches none
+;
+
+public machine vstore_le_i32x4<'input>(source: @'input [i32; 4]) -> [u8; 16]
+reaches none
+;
+
+public machine vstore_le_u32x4<'input>(source: @'input [u32; 4]) -> [u8; 16]
+reaches none
+;
+
+public machine vcast_u16x8_to_i16x8<'input>(source: @'input [u16; 8]) -> [i16; 8]
+reaches none
+;
+
+public machine vcast_i16x8_to_u16x8<'input>(source: @'input [i16; 8]) -> [u16; 8]
+reaches none
+;
+
+public machine vcast_u32x4_to_i32x4<'input>(source: @'input [u32; 4]) -> [i32; 4]
+reaches none
+;
+
+public machine vcast_i32x4_to_u32x4<'input>(source: @'input [i32; 4]) -> [u32; 4]
+reaches none
+;
+
+// IEEE-754 packed abs/neg, horizontal reductions, and 16-byte LE byte loads/stores.
+public machine vabsps<'input>(source: @'input [f32; 4]) -> [f32; 4]
+reaches none
+;
+
+public machine vabspd<'input>(source: @'input [f64; 2]) -> [f64; 2]
+reaches none
+;
+
+public machine vnegpd<'input>(source: @'input [f64; 2]) -> [f64; 2]
+reaches none
+;
+
+public machine hsum_f32x4<'input>(source: @'input [f32; 4]) -> [f32; 1]
+reaches none
+;
+
+public machine hmin_f32x4<'input>(source: @'input [f32; 4]) -> [f32; 1]
+reaches none
+;
+
+public machine hmax_f32x4<'input>(source: @'input [f32; 4]) -> [f32; 1]
+reaches none
+;
+
+public machine hsum_f64x2<'input>(source: @'input [f64; 2]) -> [f64; 1]
+reaches none
+;
+
+public machine hmin_f64x2<'input>(source: @'input [f64; 2]) -> [f64; 1]
+reaches none
+;
+
+public machine hmax_f64x2<'input>(source: @'input [f64; 2]) -> [f64; 1]
+reaches none
+;
+
+public machine vload_le_f32x4<'input>(source: @'input [u8; 16]) -> [f32; 4]
+reaches none
+;
+
+public machine vstore_le_f32x4<'input>(source: @'input [f32; 4]) -> [u8; 16]
+reaches none
+;
+
+public machine vload_le_f64x2<'input>(source: @'input [u8; 16]) -> [f64; 2]
+reaches none
+;
+
+public machine vstore_le_f64x2<'input>(source: @'input [f64; 2]) -> [u8; 16]
+reaches none
+;

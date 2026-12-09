@@ -2309,15 +2309,21 @@ fn packed_to_gpr64_encodes_fmov_x_from_d_and_rejects_bad_operands() {
 #[test]
 fn packed_broadcast_gpr_encodes_dup_for_all_lane_widths_and_rejects_bad_inputs() {
     let p = phys();
-    for (lane_bytes, names, word) in [
-        (1u8, &["x0", "q0"][..], 0x4e01_0c00_u32),
-        (1u8, &["x5", "q3"], 0x4e01_0ca3),
-        (2u8, &["x0", "q0"], 0x4e02_0c00),
-        (2u8, &["x19", "q15"], 0x4e02_0e6f),
-        (4u8, &["x1", "q2"], 0x4e04_0c22),
-        (8u8, &["x7", "q4"], 0x4e08_0ce4),
+    for (lane_bytes, half_width, names, word) in [
+        (1u8, false, &["x0", "q0"][..], 0x4e01_0c00_u32),
+        (1u8, false, &["x5", "q3"], 0x4e01_0ca3),
+        (2u8, false, &["x0", "q0"], 0x4e02_0c00),
+        (2u8, false, &["x19", "q15"], 0x4e02_0e6f),
+        (4u8, false, &["x1", "q2"], 0x4e04_0c22),
+        (8u8, false, &["x7", "q4"], 0x4e08_0ce4),
+        (1u8, true, &["x0", "q0"], 0x0e01_0c00),
+        (2u8, true, &["x1", "q2"], 0x0e02_0c22),
+        (4u8, true, &["x7", "q4"], 0x0e04_0ce4),
     ] {
-        let kind = Kind::PackedBroadcastGpr { lane_bytes };
+        let kind = Kind::PackedBroadcastGpr {
+            lane_bytes,
+            half_width,
+        };
         let ops = vs(p, names);
         let expected = word.to_le_bytes();
         let encoded =
@@ -2349,12 +2355,13 @@ fn packed_broadcast_gpr_encodes_dup_for_all_lane_widths_and_rejects_bad_inputs()
             );
         }
     }
-    for bad_width in [0u8, 3, 16] {
+    for (bad_width, half_width) in [(0u8, false), (3, false), (16, false), (8, true)] {
         assert_eq!(
             encode_aarch64_selected_form(
                 p,
                 Kind::PackedBroadcastGpr {
                     lane_bytes: bad_width,
+                    half_width,
                 },
                 key(Fam::PackedBroadcastGpr),
                 &vs(p, &["x0", "q0"]),
@@ -2365,7 +2372,10 @@ fn packed_broadcast_gpr_encodes_dup_for_all_lane_widths_and_rejects_bad_inputs()
     assert_eq!(
         encode_aarch64_selected_form(
             p,
-            Kind::PackedBroadcastGpr { lane_bytes: 2 },
+            Kind::PackedBroadcastGpr {
+                lane_bytes: 2,
+                half_width: false,
+            },
             key(Fam::PackedBroadcastGpr),
             &vs(p, &["q0", "x0"]),
         ),
@@ -2376,7 +2386,10 @@ fn packed_broadcast_gpr_encodes_dup_for_all_lane_widths_and_rejects_bad_inputs()
     assert_eq!(
         encode_aarch64_selected_form(
             p,
-            Kind::PackedBroadcastGpr { lane_bytes: 2 },
+            Kind::PackedBroadcastGpr {
+                lane_bytes: 2,
+                half_width: false,
+            },
             key(Fam::PackedBroadcastGpr),
             &vs(p, &["x0"]),
         ),
@@ -4597,5 +4610,173 @@ fn aarch64_paired_128_loads_stores_and_dot_add_encode_validate_and_reject_invali
                 enc
             );
         }
+    }
+}
+
+#[test]
+fn wave_z2_simd_reg_ops_and_half_width_broadcast_encode_exact_neon_words() {
+    use selected_instructions::{PackedFloatReduceOp as FR, PackedIntReduceOp as IR};
+    let p = phys();
+
+    // 1. Half-width dup.{8b,4h,2s} for PackedBroadcastGpr { half_width: true }.
+    let dup_key = key(Fam::PackedBroadcastGpr);
+    let dup_ops = vs(p, &["x1", "q2"]);
+    for (lane_bytes, expected_word) in [
+        (1u8, 0x0e01_0c22_u32), // dup v2.8b, w1
+        (2u8, 0x0e02_0c22_u32), // dup v2.4h, w1
+        (4u8, 0x0e04_0c22_u32), // dup v2.2s, w1
+    ] {
+        let kind = Kind::PackedBroadcastGpr {
+            lane_bytes,
+            half_width: true,
+        };
+        let enc = encode_aarch64_selected_form(p, kind, dup_key, &dup_ops).unwrap();
+        assert_eq!(enc.bytes(), &expected_word.to_le_bytes());
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, dup_key, &dup_ops, enc.bytes())
+                .unwrap(),
+            enc
+        );
+    }
+
+    // 2. 1-insn dup.2d for shuffle_u32x4 0x44 (lane 0) and 0xee (lane 1).
+    let shuf_key = key(Fam::PackedShuffleU32x4Reg);
+    let shuf_ops = vs(p, &["q1", "q2"]);
+    for (control, expected_word) in [
+        (0x44u8, 0x4e08_0422_u32), // dup v2.2d, v1.d[0]
+        (0xeeu8, 0x4e18_0422_u32), // dup v2.2d, v1.d[1]
+    ] {
+        let kind = Kind::PackedShuffleU32x4Reg { control };
+        let enc = encode_aarch64_selected_form(p, kind, shuf_key, &shuf_ops).unwrap();
+        assert_eq!(enc.bytes(), &expected_word.to_le_bytes());
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, shuf_key, &shuf_ops, enc.bytes())
+                .unwrap(),
+            enc
+        );
+    }
+
+    // 3. Binary & unary AV1/FP NEON ops (1-insn exact words).
+    let bin_ops = vs(p, &["q1", "q2", "q0"]);
+    for (kind, fam, expected_word) in [
+        (
+            Kind::PackedCmpGeU16x8Reg,
+            Fam::PackedCmpGeU16x8Reg,
+            0x6e62_3c20_u32, // cmhs v0.8h, v1.8h, v2.8h
+        ),
+        (
+            Kind::PackedCmpGtU16x8Reg,
+            Fam::PackedCmpGtU16x8Reg,
+            0x6e62_3420_u32, // cmhi v0.8h, v1.8h, v2.8h
+        ),
+        (
+            Kind::PackedSubHalvingU16x8Reg,
+            Fam::PackedSubHalvingU16x8Reg,
+            0x6e62_2420_u32, // uhsub v0.8h, v1.8h, v2.8h
+        ),
+        (
+            Kind::PackedShiftLanesI16x8Reg,
+            Fam::PackedShiftLanesI16x8Reg,
+            0x4e62_4420_u32, // sshl v0.8h, v1.8h, v2.8h
+        ),
+        (
+            Kind::PackedShiftLanesU16x8Reg,
+            Fam::PackedShiftLanesU16x8Reg,
+            0x6e62_4420_u32, // ushl v0.8h, v1.8h, v2.8h
+        ),
+    ] {
+        let k = key(fam);
+        let enc = encode_aarch64_selected_form(p, kind, k, &bin_ops).unwrap();
+        assert_eq!(enc.bytes(), &expected_word.to_le_bytes(), "{kind:?}");
+        rejects_every_bit_flip(p, kind, k, &bin_ops, enc.bytes());
+    }
+
+    let un_ops = vs(p, &["q1", "q0"]);
+    for (kind, fam, expected_word) in [
+        (
+            Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: 4 },
+            Fam::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
+            0x2f0c_8c20_u32, // sqrshrun v0.8b, v1.8h, #4 (immh=1, immm=4 -> imm=12)
+        ),
+        (
+            Kind::PackedAbsF32x4Reg,
+            Fam::PackedAbsF32x4Reg,
+            0x4ea0_f820_u32, // fabs v0.4s, v1.4s
+        ),
+        (
+            Kind::PackedAbsF64x2Reg,
+            Fam::PackedAbsF64x2Reg,
+            0x4ee0_f820_u32, // fabs v0.2d, v1.2d
+        ),
+        (
+            Kind::PackedNegF64x2Reg,
+            Fam::PackedNegF64x2Reg,
+            0x6ee0_f820_u32, // fneg v0.2d, v1.2d
+        ),
+    ] {
+        let k = key(fam);
+        let enc = encode_aarch64_selected_form(p, kind, k, &un_ops).unwrap();
+        assert_eq!(enc.bytes(), &expected_word.to_le_bytes(), "{kind:?}");
+        rejects_every_bit_flip(p, kind, k, &un_ops, enc.bytes());
+    }
+
+    // 4. All 13 integer reductions (q1 -> x0) and 6 float reductions (q1 -> q0).
+    let int_red_ops = vs(p, &["q1", "x0"]);
+    let int_red_key = key(Fam::PackedReduceIntReg);
+    for op in [
+        IR::AddU8x16,
+        IR::MinU8x16,
+        IR::MaxU8x16,
+        IR::AddI16x8,
+        IR::MinI16x8,
+        IR::MaxI16x8,
+        IR::MinU16x8,
+        IR::MaxU16x8,
+        IR::AddI32x4,
+        IR::MinI32x4,
+        IR::MaxI32x4,
+        IR::MinU32x4,
+        IR::MaxU32x4,
+    ] {
+        let kind = Kind::PackedReduceIntReg { op };
+        let enc = encode_aarch64_selected_form(p, kind, int_red_key, &int_red_ops).unwrap();
+        assert_eq!(enc.bytes().len(), 8, "{op:?}: 2 NEON words (across + umov)");
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(
+                p,
+                kind,
+                int_red_key,
+                &int_red_ops,
+                enc.bytes()
+            )
+            .unwrap(),
+            enc
+        );
+    }
+
+    let flt_red_ops = vs(p, &["q1", "q0"]);
+    let flt_red_key = key(Fam::PackedReduceFloatReg);
+    for (op, expected_words) in [
+        (FR::SumF32x4, 2usize),
+        (FR::MinF32x4, 1),
+        (FR::MaxF32x4, 1),
+        (FR::SumF64x2, 1),
+        (FR::MinF64x2, 1),
+        (FR::MaxF64x2, 1),
+    ] {
+        let kind = Kind::PackedReduceFloatReg { op };
+        let enc = encode_aarch64_selected_form(p, kind, flt_red_key, &flt_red_ops).unwrap();
+        assert_eq!(enc.bytes().len(), expected_words * 4, "{op:?}");
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(
+                p,
+                kind,
+                flt_red_key,
+                &flt_red_ops,
+                enc.bytes()
+            )
+            .unwrap(),
+            enc
+        );
     }
 }

@@ -113,7 +113,10 @@ fn materialize_coalesced_vec(
                 }
                 let b_inst = SelectedInstruction {
                     id: b_id,
-                    kind: SelectedInstructionKind::PackedBroadcastGpr { lane_bytes },
+                    kind: SelectedInstructionKind::PackedBroadcastGpr {
+                        lane_bytes,
+                        half_width: false,
+                    },
                     constraint: b_key,
                     operands: make_operands(b_row, &vregs),
                     implicit_uses: b_row.implicit_uses.clone(),

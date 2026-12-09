@@ -1,5 +1,49 @@
 use super::*;
 
+#[derive(Clone)]
+pub(super) struct VregMap<T> {
+    slots: Vec<Option<T>>,
+}
+
+impl<T> Default for VregMap<T> {
+    fn default() -> Self {
+        Self { slots: Vec::new() }
+    }
+}
+
+impl<T> VregMap<T> {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn get(&self, key: &VirtualRegisterId) -> Option<&T> {
+        self.slots.get(key.0 as usize).and_then(Option::as_ref)
+    }
+
+    pub(super) fn insert(&mut self, key: VirtualRegisterId, value: T) {
+        let idx = key.0 as usize;
+        if idx >= self.slots.len() {
+            self.slots.resize_with(idx + 1, || None);
+        }
+        self.slots[idx] = Some(value);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.slots.clear();
+    }
+}
+
+impl<T: Copy> VregMap<T> {
+    pub(super) fn get_or_insert(&mut self, key: VirtualRegisterId, default: T) -> T {
+        if let Some(&existing) = self.get(&key) {
+            existing
+        } else {
+            self.insert(key, default);
+            default
+        }
+    }
+}
+
 pub(super) struct BlockCtx<'a> {
     pub(super) environment: &'a ValidatedTargetRegisterEnvironment,
     pub(super) keys: &'a SelectedConstraintKeys,
@@ -47,12 +91,15 @@ pub(super) struct BlockCtx<'a> {
         ),
         VirtualRegisterId,
     >,
-    pub(super) gpr_splat_vec: HashMap<(VirtualRegisterId, u8), VirtualRegisterId>,
-    pub(super) bits_to_f32_origin: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) gpr_splat_vec: HashMap<(VirtualRegisterId, u8, bool), VirtualRegisterId>,
+    pub(super) fpr_splat_vec: VregMap<[Option<VirtualRegisterId>; 2]>,
+    pub(super) bits_to_f32_origin: VregMap<VirtualRegisterId>,
+    pub(super) bits_to_f64_origin: VregMap<VirtualRegisterId>,
+    pub(super) gpr_to_fpr_origin: VregMap<(VirtualRegisterId, bool)>,
+    pub(super) fpr_copy_origin: VregMap<VirtualRegisterId>,
     pub(super) clmul_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
-    pub(super) bit_and_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
-    pub(super) bit_andnot_origin:
-        HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
+    pub(super) bit_and_origin: VregMap<(VirtualRegisterId, VirtualRegisterId)>,
+    pub(super) bit_andnot_origin: VregMap<(VirtualRegisterId, VirtualRegisterId)>,
     pub(super) folded_ext_load_groups: &'a mut Vec<FoldedExtLoadGroup>,
     pub(super) mem_remap:
         &'a mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
@@ -141,15 +188,100 @@ pub(super) struct SavedBlockCtxState {
         ),
         VirtualRegisterId,
     >,
-    pub(super) gpr_splat_vec: HashMap<(VirtualRegisterId, u8), VirtualRegisterId>,
-    pub(super) bits_to_f32_origin: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) gpr_splat_vec: HashMap<(VirtualRegisterId, u8, bool), VirtualRegisterId>,
+    pub(super) fpr_splat_vec: VregMap<[Option<VirtualRegisterId>; 2]>,
+    pub(super) bits_to_f32_origin: VregMap<VirtualRegisterId>,
+    pub(super) bits_to_f64_origin: VregMap<VirtualRegisterId>,
+    pub(super) gpr_to_fpr_origin: VregMap<(VirtualRegisterId, bool)>,
+    pub(super) fpr_copy_origin: VregMap<VirtualRegisterId>,
     pub(super) clmul_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
-    pub(super) bit_and_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
-    pub(super) bit_andnot_origin:
-        HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
+    pub(super) bit_and_origin: VregMap<(VirtualRegisterId, VirtualRegisterId)>,
+    pub(super) bit_andnot_origin: VregMap<(VirtualRegisterId, VirtualRegisterId)>,
 }
 
 impl<'a> BlockCtx<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        environment: &'a ValidatedTargetRegisterEnvironment,
+        keys: &'a SelectedConstraintKeys,
+        packed_keys: &'a PackedRegKeys,
+        vec128_class: RegisterClassId,
+        gpr64_class: RegisterClassId,
+        current_block_idx: usize,
+        local_slots: &'a HashSet<LocalStorageSlotId>,
+        slot_sizes: &HashMap<LocalStorageSlotId, usize>,
+        raw_read_blocks: &'a HashMap<LocalStorageSlotId, HashSet<usize>>,
+        structural_edge_read_slots: &'a HashMap<usize, HashSet<LocalStorageSlotId>>,
+        multi_def_vregs: &'a HashSet<VirtualRegisterId>,
+        vreg_use_blocks: &'a HashMap<VirtualRegisterId, HashSet<usize>>,
+        next_inst_id: &'a mut u32,
+        next_vreg_id: &'a mut u32,
+        added_vregs: &'a mut Vec<VirtualRegister>,
+        folded_ext_load_groups: &'a mut Vec<FoldedExtLoadGroup>,
+        mem_remap: &'a mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
+        mem_delete: &'a mut HashSet<SelectedInstructionId>,
+        rehomed_origins: &'a mut Vec<(
+            VirtualRegisterId,
+            SelectedInstructionId,
+            SelectedInstructionId,
+            u16,
+        )>,
+    ) -> Self {
+        Self {
+            environment,
+            keys,
+            packed_keys,
+            vec128_class,
+            gpr64_class,
+            current_block_idx,
+            local_slots,
+            raw_read_blocks,
+            structural_edge_read_slots,
+            multi_def_vregs,
+            vreg_use_blocks,
+            next_inst_id,
+            next_vreg_id,
+            added_vregs,
+            slot_bytes: local_slots
+                .iter()
+                .map(|&s| (s, vec![SymByte::Unknown; slot_sizes[&s]]))
+                .collect(),
+            pending_vec_writes: HashMap::new(),
+            ptr_origin: HashMap::new(),
+            gpr_const: HashMap::new(),
+            gpr_bytes: HashMap::new(),
+            vec_high8_zero: HashMap::new(),
+            materialized_zero_xmm: None,
+            materialized_const_xmm: HashMap::new(),
+            materialized_const_gpr: HashMap::new(),
+            materialized_local_addr: HashMap::new(),
+            gpr_linear_offset: HashMap::new(),
+            gpr_scaled: HashMap::new(),
+            materialized_scaled_mul: HashMap::new(),
+            materialized_indexed_base: HashMap::new(),
+            ext_store_info: HashMap::new(),
+            ext_load8_origin: HashMap::new(),
+            ext_load4_origin: HashMap::new(),
+            ext_load_pair_vec: HashMap::new(),
+            ext_load_single_vec: HashMap::new(),
+            ext_load16_vec: HashMap::new(),
+            ext_load4_quad_vec: HashMap::new(),
+            gpr_splat_vec: HashMap::new(),
+            fpr_splat_vec: VregMap::new(),
+            bits_to_f32_origin: VregMap::new(),
+            bits_to_f64_origin: VregMap::new(),
+            gpr_to_fpr_origin: VregMap::new(),
+            fpr_copy_origin: VregMap::new(),
+            clmul_origin: HashMap::new(),
+            bit_and_origin: VregMap::new(),
+            bit_andnot_origin: VregMap::new(),
+            folded_ext_load_groups,
+            mem_remap,
+            mem_delete,
+            rehomed_origins,
+        }
+    }
+
     pub(super) fn save_state(&self) -> SavedBlockCtxState {
         SavedBlockCtxState {
             slot_bytes: self.slot_bytes.clone(),
@@ -174,7 +306,11 @@ impl<'a> BlockCtx<'a> {
             ext_load16_vec: self.ext_load16_vec.clone(),
             ext_load4_quad_vec: self.ext_load4_quad_vec.clone(),
             gpr_splat_vec: self.gpr_splat_vec.clone(),
+            fpr_splat_vec: self.fpr_splat_vec.clone(),
             bits_to_f32_origin: self.bits_to_f32_origin.clone(),
+            bits_to_f64_origin: self.bits_to_f64_origin.clone(),
+            gpr_to_fpr_origin: self.gpr_to_fpr_origin.clone(),
+            fpr_copy_origin: self.fpr_copy_origin.clone(),
             clmul_origin: self.clmul_origin.clone(),
             bit_and_origin: self.bit_and_origin.clone(),
             bit_andnot_origin: self.bit_andnot_origin.clone(),
@@ -204,7 +340,11 @@ impl<'a> BlockCtx<'a> {
         self.ext_load16_vec = state.ext_load16_vec;
         self.ext_load4_quad_vec = state.ext_load4_quad_vec;
         self.gpr_splat_vec = state.gpr_splat_vec;
+        self.fpr_splat_vec = state.fpr_splat_vec;
         self.bits_to_f32_origin = state.bits_to_f32_origin;
+        self.bits_to_f64_origin = state.bits_to_f64_origin;
+        self.gpr_to_fpr_origin = state.gpr_to_fpr_origin;
+        self.fpr_copy_origin = state.fpr_copy_origin;
         self.clmul_origin = state.clmul_origin;
         self.bit_and_origin = state.bit_and_origin;
         self.bit_andnot_origin = state.bit_andnot_origin;
@@ -522,6 +662,11 @@ impl<'a> BlockCtx<'a> {
         self.materialized_const_xmm.clear();
         self.materialized_const_gpr.clear();
         self.gpr_splat_vec.clear();
+        self.fpr_splat_vec.clear();
+        self.gpr_to_fpr_origin.clear();
+        self.fpr_copy_origin.clear();
+        self.bits_to_f32_origin.clear();
+        self.bits_to_f64_origin.clear();
         self.materialized_local_addr.clear();
         self.clmul_origin.clear();
         self.bit_and_origin.clear();
@@ -938,27 +1083,99 @@ impl<'a> BlockCtx<'a> {
             }
         }
 
-        // 2b. Single-GPR splat across all 16 bytes (16x8, 8x16, 4x32, or 2x64) ->
-        //     single `PackedBroadcastGpr` (AArch64 `dup.{16b,8h,4s,2d}`; x86-64 `vmovq` +
-        //     unpack/shuffle), avoiding stack stores, STLF stalls, and shuffle masks.
+        // 2a. Single-FPR splat across all 16 bytes (4x f32 or 2x f64) directly from
+        //     `SymByte::FprByte` (StoreFloat64Frame) or a unified `Float{32,64}ToBits`
+        //     origin -> 1-insn `dup.4s`/`dup.2d` (`vpshufd 0x00`/`0x44` on x86-64) with
+        //     zero GPR round-trip and zero STLF stack stores.
         if width == 16
-            && let Some(broadcast_key) = self.packed_keys.broadcast_gpr
-            && let Some((g, lane_bytes)) = match_gpr_splat(&slice)
+            && let Some(shuffle_key) = self.packed_keys.shuffle_u32x4_reg
         {
-            if p_pure && let Some(&v) = self.gpr_splat_vec.get(&(g, lane_bytes)) {
+            let fpr_splat = match_fpr_splat(&slice).or_else(|| {
+                let (g, lane_bytes) = match_gpr_splat(&slice)?;
+                let &(fpr, is_f64) = self.gpr_to_fpr_origin.get(&g)?;
+                let expected_bytes = if is_f64 { 8 } else { 4 };
+                (lane_bytes == expected_bytes && !self.multi_def_vregs.contains(&fpr))
+                    .then_some((fpr, lane_bytes))
+            });
+            if let Some((fpr, lane_bytes)) = fpr_splat {
+                let slot_idx = usize::from(lane_bytes == 8);
+                if p_pure
+                    && let Some(v) = self.fpr_splat_vec.get(&fpr).and_then(|pair| pair[slot_idx])
+                {
+                    return Ok((None, v));
+                }
+                let control = if lane_bytes == 8 { 0x44u8 } else { 0x00u8 };
+                let src_vec = if let Some(f2v_key) = self.keys.float64_to_vector128 {
+                    let (_, tmp) = self.emit_def_inst(
+                        out,
+                        SelectedInstructionKind::Float64ToVector128,
+                        f2v_key,
+                        &[fpr],
+                        true,
+                        SelectedInstructionProvenance::default(),
+                    )?;
+                    tmp
+                } else {
+                    fpr
+                };
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShuffleU32x4Reg { control },
+                    shuffle_key,
+                    &[src_vec],
+                    true,
+                    prov_for_only_op.unwrap_or_default(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                if p_pure {
+                    let mut pair = self
+                        .fpr_splat_vec
+                        .get(&fpr)
+                        .copied()
+                        .unwrap_or([None, None]);
+                    pair[slot_idx] = Some(v);
+                    self.fpr_splat_vec.insert(fpr, pair);
+                }
+                return Ok((Some(id), v));
+            }
+        }
+
+        // 2b. Single-GPR splat across all 16 bytes (16x8, 8x16, 4x32, or 2x64) or 8 bytes
+        //     (8x8, 4x16, 2x32 -> `dup.{8b,4h,2s}` on AArch64) -> single `PackedBroadcastGpr`,
+        //     avoiding stack stores, STLF stalls, and shuffle masks.
+        if (width == 16 || (width == 8 && !need_zero_ext_to_16))
+            && let Some(broadcast_key) = self.packed_keys.broadcast_gpr
+            && let Some((g, lane_bytes)) = if width == 16 {
+                match_gpr_splat(&slice)
+            } else {
+                match_gpr_splat_bytes(&slice).filter(|&(_, lb)| lb < 8)
+            }
+        {
+            let half_width = width == 8;
+            if p_pure && let Some(&v) = self.gpr_splat_vec.get(&(g, lane_bytes, half_width)) {
                 return Ok((None, v));
             }
             let (id, v) = self.emit_def_inst(
                 out,
-                SelectedInstructionKind::PackedBroadcastGpr { lane_bytes },
+                SelectedInstructionKind::PackedBroadcastGpr {
+                    lane_bytes,
+                    half_width,
+                },
                 broadcast_key,
                 &[g],
                 true,
                 prov_for_only_op.unwrap_or_default(),
             )?;
-            self.vec_high8_zero.insert(v, false);
+            self.vec_high8_zero.insert(
+                v,
+                half_width
+                    && matches!(
+                        self.environment.physical().model().architecture,
+                        target::Architecture::Aarch64
+                    ),
+            );
             if p_pure {
-                self.gpr_splat_vec.insert((g, lane_bytes), v);
+                self.gpr_splat_vec.insert((g, lane_bytes, half_width), v);
             }
             return Ok((Some(id), v));
         }
@@ -1224,7 +1441,10 @@ impl<'a> BlockCtx<'a> {
         }
         let max_byte = |b: SymByte| match b {
             SymByte::Const(v) => v,
-            SymByte::VecLaneByte { .. } | SymByte::GprByte { .. } | SymByte::Unknown => u8::MAX,
+            SymByte::VecLaneByte { .. }
+            | SymByte::GprByte { .. }
+            | SymByte::FprByte { .. }
+            | SymByte::Unknown => u8::MAX,
         };
         Some(u32::from_le_bytes([
             max_byte(bytes[0]),
@@ -1372,6 +1592,49 @@ impl<'a> BlockCtx<'a> {
 enum Gpr32Lane {
     Reg(VirtualRegisterId),
     Const(u32),
+}
+
+/// Match a contiguous slice of bytes originating from a single FPR (`byte_index == 0..len`).
+fn match_fpr_bytes(slice: &[SymByte]) -> Option<VirtualRegisterId> {
+    let SymByte::FprByte {
+        vreg,
+        byte_index: 0,
+    } = slice.first().copied()?
+    else {
+        return None;
+    };
+    for (i, b) in slice.iter().enumerate() {
+        let SymByte::FprByte {
+            vreg: v,
+            byte_index,
+        } = *b
+        else {
+            return None;
+        };
+        if v != vreg || usize::from(byte_index) != i {
+            return None;
+        }
+    }
+    Some(vreg)
+}
+
+/// Match a 16-byte slice that repeats the low `4` or `8` bytes of a single FPR
+/// across all lanes (`[f32; 4]` or `[f64; 2]`).
+fn match_fpr_splat(slice: &[SymByte]) -> Option<(VirtualRegisterId, u8)> {
+    if slice.len() != 16 {
+        return None;
+    }
+    for lane_bytes in [4usize, 8] {
+        if let Some(f) = match_fpr_bytes(&slice[..lane_bytes])
+            && slice
+                .chunks_exact(lane_bytes)
+                .skip(1)
+                .all(|chunk| match_fpr_bytes(chunk) == Some(f))
+        {
+            return Some((f, lane_bytes as u8));
+        }
+    }
+    None
 }
 
 /// Match a 16-byte slice that repeats the low `1`, `2`, `4`, or `8` bytes of a

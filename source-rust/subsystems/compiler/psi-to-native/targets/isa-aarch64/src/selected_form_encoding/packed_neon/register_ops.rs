@@ -267,19 +267,25 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
-        Kind::PackedBroadcastGpr { lane_bytes } => {
+        Kind::PackedBroadcastGpr {
+            lane_bytes,
+            half_width,
+        } => {
             check_alt(physical, alternative, Fam::PackedBroadcastGpr)?;
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
             let s = resolve_gpr(physical, src_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            // dup v(d).<16b|8h|4s|2d>, <w|x>(s)
-            let opcode = match lane_bytes {
-                1 => 0x4e01_0c00,
-                2 => 0x4e02_0c00,
-                4 => 0x4e04_0c00,
-                8 => 0x4e08_0c00,
+            // dup v(d).<16b|8h|4s|2d> (Q=1) or <8b|4h|2s> (Q=0, zero-extending high 64 bits)
+            let opcode = match (lane_bytes, half_width) {
+                (1, false) => 0x4e01_0c00,
+                (2, false) => 0x4e02_0c00,
+                (4, false) => 0x4e04_0c00,
+                (8, false) => 0x4e08_0c00,
+                (1, true) => 0x0e01_0c00,
+                (2, true) => 0x0e02_0c00,
+                (4, true) => 0x0e04_0c00,
                 _ => return Err(Error::MalformedEncoding),
             };
             Ok(make_encoded(
@@ -613,6 +619,11 @@ pub(super) fn encode(
         | Kind::PackedWidenAddU8x8ToI16x8Reg
         | Kind::PackedWidenAddHighU8x16ToI16x8Reg
         | Kind::PackedWidenMulU8x8ToU16x8Reg
+        | Kind::PackedCmpGeU16x8Reg
+        | Kind::PackedCmpGtU16x8Reg
+        | Kind::PackedSubHalvingU16x8Reg
+        | Kind::PackedShiftLanesI16x8Reg
+        | Kind::PackedShiftLanesU16x8Reg
         | Kind::PackedAlignRightBytesU8x16Reg { .. } => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Fam::PackedAddI16x8Reg,
@@ -687,6 +698,11 @@ pub(super) fn encode(
                 Kind::PackedWidenAddU8x8ToI16x8Reg => Fam::PackedWidenAddU8x8ToI16x8Reg,
                 Kind::PackedWidenAddHighU8x16ToI16x8Reg => Fam::PackedWidenAddHighU8x16ToI16x8Reg,
                 Kind::PackedWidenMulU8x8ToU16x8Reg => Fam::PackedWidenMulU8x8ToU16x8Reg,
+                Kind::PackedCmpGeU16x8Reg => Fam::PackedCmpGeU16x8Reg,
+                Kind::PackedCmpGtU16x8Reg => Fam::PackedCmpGtU16x8Reg,
+                Kind::PackedSubHalvingU16x8Reg => Fam::PackedSubHalvingU16x8Reg,
+                Kind::PackedShiftLanesI16x8Reg => Fam::PackedShiftLanesI16x8Reg,
+                Kind::PackedShiftLanesU16x8Reg => Fam::PackedShiftLanesU16x8Reg,
                 Kind::PackedAlignRightBytesU8x16Reg { .. } => Fam::PackedAlignRightBytesU8x16Reg,
                 _ => Fam::PackedBitAndNotI16x8Reg,
             };
@@ -777,6 +793,16 @@ pub(super) fn encode(
                 Kind::PackedWidenAddHighU8x16ToI16x8Reg => neon_rrr(0x6e20_0000, d, l, r),
                 // umull.8h vd, vl.8b, vr.8b
                 Kind::PackedWidenMulU8x8ToU16x8Reg => neon_rrr(0x2e20_c000, d, l, r),
+                // cmhs.8h vd, vl.8h, vr.8h
+                Kind::PackedCmpGeU16x8Reg => neon_rrr(0x6e60_3c00, d, l, r),
+                // cmhi.8h vd, vl.8h, vr.8h
+                Kind::PackedCmpGtU16x8Reg => neon_rrr(0x6e60_3400, d, l, r),
+                // uhsub.8h vd, vl.8h, vr.8h
+                Kind::PackedSubHalvingU16x8Reg => neon_rrr(0x6e60_2400, d, l, r),
+                // sshl.8h vd, vl.8h, vr.8h
+                Kind::PackedShiftLanesI16x8Reg => neon_rrr(0x4e60_4400, d, l, r),
+                // ushl.8h vd, vl.8h, vr.8h
+                Kind::PackedShiftLanesU16x8Reg => neon_rrr(0x6e60_4400, d, l, r),
                 // ext vd.16b, vr.16b (low=right), vl.16b (high=left), #count
                 Kind::PackedAlignRightBytesU8x16Reg { count } => {
                     if count >= 16 {
@@ -1493,6 +1519,10 @@ pub(super) fn encode(
         | Kind::PackedNarrowI16x8ToU8x8SaturatingReg
         | Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
         | Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
+        | Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+        | Kind::PackedAbsF32x4Reg
+        | Kind::PackedAbsF64x2Reg
+        | Kind::PackedNegF64x2Reg
         | Kind::PackedNarrowI32x4ToI16x4SaturatingReg => {
             let family = match kind {
                 Kind::PackedAbsI16x8Reg => Fam::PackedAbsI16x8Reg,
@@ -1539,6 +1569,12 @@ pub(super) fn encode(
                 Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. } => {
                     Fam::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg
                 }
+                Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. } => {
+                    Fam::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
+                }
+                Kind::PackedAbsF32x4Reg => Fam::PackedAbsF32x4Reg,
+                Kind::PackedAbsF64x2Reg => Fam::PackedAbsF64x2Reg,
+                Kind::PackedNegF64x2Reg => Fam::PackedNegF64x2Reg,
                 _ => Fam::PackedNarrowI32x4ToI16x4SaturatingReg,
             };
             check_alt(physical, alternative, family)?;
@@ -1706,11 +1742,98 @@ pub(super) fn encode(
                             | u32::from(d)
                     }
                 }
+                Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count } => {
+                    if count > 8 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    if count == 0 {
+                        // sqxtun v(d).8b, v(s).8h
+                        neon_rr(0x2e21_2800, d, s)
+                    } else {
+                        // sqrshrun v(d).8b, v(s).8h, #count
+                        0x2f00_8c00
+                            | (u32::from(16 - count) << 16)
+                            | (u32::from(s) << 5)
+                            | u32::from(d)
+                    }
+                }
+                // fabs v(d).4s, v(s).4s
+                Kind::PackedAbsF32x4Reg => neon_rr(0x4ea0_f800, d, s),
+                // fabs v(d).2d, v(s).2d
+                Kind::PackedAbsF64x2Reg => neon_rr(0x4ee0_f800, d, s),
+                // fneg v(d).2d, v(s).2d
+                Kind::PackedNegF64x2Reg => neon_rr(0x6ee0_f800, d, s),
                 Kind::PackedNarrowI32x4ToI16x4SaturatingReg => neon_rr(0x0e61_4800, d, s),
                 _ => unreachable!(),
             };
             Ok(make_encoded(
                 &[word],
+                operands,
+                vec![0],
+                vec![1],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedReduceIntReg { op } => {
+            use selected_instructions::PackedIntReduceOp as R;
+            check_alt(physical, alternative, Fam::PackedReduceIntReg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_vec(physical, src_id)?;
+            let d = resolve_gpr(physical, dst_id)?;
+            let (reduce_base, extract_base) = match op {
+                R::AddU8x16 => (0x4e31_b800_u32, 0x0e01_3c00_u32), // addv b31, vs.16b; umov wd, v31.b[0]
+                R::MinU8x16 => (0x6e31_a800_u32, 0x0e01_3c00_u32), // uminv b31, vs.16b
+                R::MaxU8x16 => (0x6e30_a800_u32, 0x0e01_3c00_u32), // umaxv b31, vs.16b
+                R::AddI16x8 => (0x4e71_b800_u32, 0x0e02_3c00_u32), // addv h31, vs.8h; umov wd, v31.h[0]
+                R::MinI16x8 => (0x4e71_a800_u32, 0x0e02_3c00_u32), // sminv h31, vs.8h
+                R::MaxI16x8 => (0x4e70_a800_u32, 0x0e02_3c00_u32), // smaxv h31, vs.8h
+                R::MinU16x8 => (0x6e71_a800_u32, 0x0e02_3c00_u32), // uminv h31, vs.8h
+                R::MaxU16x8 => (0x6e70_a800_u32, 0x0e02_3c00_u32), // umaxv h31, vs.8h
+                R::AddI32x4 => (0x4eb1_b800_u32, 0x1e26_0000_u32), // addv s31, vs.4s; fmov wd, s31
+                R::MinI32x4 => (0x4eb1_a800_u32, 0x1e26_0000_u32), // sminv s31, vs.4s
+                R::MaxI32x4 => (0x4eb0_a800_u32, 0x1e26_0000_u32), // smaxv s31, vs.4s
+                R::MinU32x4 => (0x6eb1_a800_u32, 0x1e26_0000_u32), // uminv s31, vs.4s
+                R::MaxU32x4 => (0x6eb0_a800_u32, 0x1e26_0000_u32), // umaxv s31, vs.4s
+            };
+            let words = [neon_rr(reduce_base, 31, s), neon_rr(extract_base, d, 31)];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0],
+                vec![1],
+                &["q31"],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedReduceFloatReg { op } => {
+            use selected_instructions::PackedFloatReduceOp as R;
+            check_alt(physical, alternative, Fam::PackedReduceFloatReg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_vec(physical, src_id)?;
+            let d = resolve_vec(physical, dst_id)?;
+            let words: Vec<u32> = match op {
+                // faddp vd.4s, vs.4s, vs.4s; faddp sd, vd.2s
+                R::SumF32x4 => vec![neon_rrr(0x6e20_d400, d, s, s), neon_rr(0x7e30_d800, d, d)],
+                // fminnmv sd, vs.4s
+                R::MinF32x4 => vec![neon_rr(0x6eb0_c800, d, s)],
+                // fmaxnmv sd, vs.4s
+                R::MaxF32x4 => vec![neon_rr(0x6e30_c800, d, s)],
+                // faddp dd, vs.2d
+                R::SumF64x2 => vec![neon_rr(0x7e70_d800, d, s)],
+                // fminnmp dd, vs.2d
+                R::MinF64x2 => vec![neon_rr(0x7ef0_c800, d, s)],
+                // fmaxnmp dd, vs.2d
+                R::MaxF64x2 => vec![neon_rr(0x7e70_c800, d, s)],
+            };
+            Ok(make_encoded(
+                &words,
                 operands,
                 vec![0],
                 vec![1],

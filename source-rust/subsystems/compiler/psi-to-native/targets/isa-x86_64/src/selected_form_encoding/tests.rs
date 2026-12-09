@@ -2575,9 +2575,20 @@ fn packed_broadcast_gpr_encodes_and_validates_all_lane_widths() {
         family: Family::PackedBroadcastGpr,
         variant: 0,
     };
-    for lane_bytes in [1u8, 2, 4, 8] {
+    for (lane_bytes, half_width) in [
+        (1u8, false),
+        (2, false),
+        (4, false),
+        (8, false),
+        (1, true),
+        (2, true),
+        (4, true),
+    ] {
         for names in [&["rax", "xmm0"][..], &["r12", "xmm15"][..]] {
-            let kind = Kind::PackedBroadcastGpr { lane_bytes };
+            let kind = Kind::PackedBroadcastGpr {
+                lane_bytes,
+                half_width,
+            };
             let ops = views(p, names);
             let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
             assert!(
@@ -2594,12 +2605,13 @@ fn packed_broadcast_gpr_encodes_and_validates_all_lane_widths() {
             assert!(validate_x86_64_selected_form_encoding(p, kind, key, &ops, &mutated).is_err());
         }
     }
-    for bad_width in [0u8, 3, 16] {
+    for (bad_width, half_width) in [(0u8, false), (3, false), (16, false), (8, true)] {
         assert_eq!(
             encode_x86_64_selected_form(
                 p,
                 Kind::PackedBroadcastGpr {
                     lane_bytes: bad_width,
+                    half_width,
                 },
                 key,
                 &views(p, &["rax", "xmm0"]),
@@ -2610,7 +2622,10 @@ fn packed_broadcast_gpr_encodes_and_validates_all_lane_widths() {
     assert_eq!(
         encode_x86_64_selected_form(
             p,
-            Kind::PackedBroadcastGpr { lane_bytes: 2 },
+            Kind::PackedBroadcastGpr {
+                lane_bytes: 2,
+                half_width: false,
+            },
             key,
             &views(p, &["rax"]),
         ),
@@ -3056,5 +3071,102 @@ fn memory_and_accessor_encodings_fit_declared_catalog_size_bounds() {
         };
         let enc = encode_x86_64_selected_form(p, Kind::ZeroBytes, key, &ops).unwrap();
         check_size(key, enc.bytes().len(), &format!("ZeroBytes {names:?}"));
+    }
+}
+
+#[test]
+fn wave_z2_simd_reg_ops_encode_validate_and_fit_max_bytes() {
+    use selected_instructions::{PackedFloatReduceOp as FR, PackedIntReduceOp as IR};
+    let p = phys();
+
+    let check = |kind: Kind, family: Family, names: &[&str]| {
+        let key = Key { family, variant: 0 };
+        let ops = views(p, names);
+        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        assert!(!enc.bytes().is_empty(), "{kind:?} {names:?}");
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+            enc
+        );
+    };
+
+    for names in [
+        &["xmm1", "xmm2", "xmm0"][..],
+        &["xmm14", "xmm15", "xmm13"][..],
+    ] {
+        check(
+            Kind::PackedCmpGeU16x8Reg,
+            Family::PackedCmpGeU16x8Reg,
+            names,
+        );
+        check(
+            Kind::PackedCmpGtU16x8Reg,
+            Family::PackedCmpGtU16x8Reg,
+            names,
+        );
+        check(
+            Kind::PackedSubHalvingU16x8Reg,
+            Family::PackedSubHalvingU16x8Reg,
+            names,
+        );
+        check(
+            Kind::PackedShiftLanesI16x8Reg,
+            Family::PackedShiftLanesI16x8Reg,
+            names,
+        );
+        check(
+            Kind::PackedShiftLanesU16x8Reg,
+            Family::PackedShiftLanesU16x8Reg,
+            names,
+        );
+    }
+
+    for names in [&["xmm1", "xmm0"][..], &["xmm14", "xmm15"][..]] {
+        check(
+            Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: 4 },
+            Family::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
+            names,
+        );
+        check(Kind::PackedAbsF32x4Reg, Family::PackedAbsF32x4Reg, names);
+        check(Kind::PackedAbsF64x2Reg, Family::PackedAbsF64x2Reg, names);
+        check(Kind::PackedNegF64x2Reg, Family::PackedNegF64x2Reg, names);
+        for op in [
+            FR::SumF32x4,
+            FR::MinF32x4,
+            FR::MaxF32x4,
+            FR::SumF64x2,
+            FR::MinF64x2,
+            FR::MaxF64x2,
+        ] {
+            check(
+                Kind::PackedReduceFloatReg { op },
+                Family::PackedReduceFloatReg,
+                names,
+            );
+        }
+    }
+
+    for names in [&["xmm1", "rax"][..], &["xmm15", "r12"][..]] {
+        for op in [
+            IR::AddU8x16,
+            IR::MinU8x16,
+            IR::MaxU8x16,
+            IR::AddI16x8,
+            IR::MinI16x8,
+            IR::MaxI16x8,
+            IR::MinU16x8,
+            IR::MaxU16x8,
+            IR::AddI32x4,
+            IR::MinI32x4,
+            IR::MaxI32x4,
+            IR::MinU32x4,
+            IR::MaxU32x4,
+        ] {
+            check(
+                Kind::PackedReduceIntReg { op },
+                Family::PackedReduceIntReg,
+                names,
+            );
+        }
     }
 }

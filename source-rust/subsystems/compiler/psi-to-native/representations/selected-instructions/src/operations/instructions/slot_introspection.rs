@@ -421,6 +421,17 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
         | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
         | SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
+        | SelectedInstructionKind::PackedCmpGeU16x8Reg
+        | SelectedInstructionKind::PackedCmpGtU16x8Reg
+        | SelectedInstructionKind::PackedSubHalvingU16x8Reg
+        | SelectedInstructionKind::PackedShiftLanesI16x8Reg
+        | SelectedInstructionKind::PackedShiftLanesU16x8Reg
+        | SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+        | SelectedInstructionKind::PackedAbsF32x4Reg
+        | SelectedInstructionKind::PackedAbsF64x2Reg
+        | SelectedInstructionKind::PackedNegF64x2Reg
+        | SelectedInstructionKind::PackedReduceIntReg { .. }
+        | SelectedInstructionKind::PackedReduceFloatReg { .. }
         | SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
         | SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
         | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem

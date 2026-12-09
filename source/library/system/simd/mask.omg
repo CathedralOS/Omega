@@ -137,17 +137,11 @@ public machine select_u8x16(
     when_true: @|simd|::Lanes<u8, 16>,
     when_false: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16> {
-    let ones: [u8; 16] = [
-        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
-        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
-    ];
-    mutable inv_mask: [u8; 16];
     mutable t_part: [u8; 16];
     mutable f_part: [u8; 16];
     mutable out: [u8; 16];
-    asm { vpxor inv_mask, mask.lanes, ones }
-    asm { vpand_u8x16 t_part, when_true.values, mask.lanes }
-    asm { vpand_u8x16 f_part, when_false.values, inv_mask }
+    asm { vpand_u8x16 t_part, mask.lanes, when_true.values }
+    asm { vpandn_u8x16 f_part, mask.lanes, when_false.values }
     asm { vpor out, t_part, f_part }
     |simd|::Lanes { values: out }
 }
@@ -177,20 +171,6 @@ requires shift < 64u64 {
     }
 }
 
-machine select_one_u16(m: u16, t: u16, f: u16) -> u16 {
-    transition (m & 32768u16) != 0u16 {
-        true -> (t),
-        false -> (f)
-    }
-}
-
-machine select_one_i16(m: u16, t: i16, f: i16) -> i16 {
-    transition (m & 32768u16) != 0u16 {
-        true -> (t),
-        false -> (f)
-    }
-}
-
 public machine splat_u16x8(value: bool) -> Mask<u16, 8> {
     let lane: u16 = bool_to_u16_lane(value);
     Mask { lanes: [lane, lane, lane, lane, lane, lane, lane, lane] }
@@ -212,63 +192,28 @@ public machine from_bools_u16x8(flags: @[bool; 8]) -> Mask<u16, 8> {
 }
 
 public machine and_u16x8(left: @Mask<u16, 8>, right: @Mask<u16, 8>) -> Mask<u16, 8> {
-    Mask {
-        lanes: [
-            left.lanes[0] & right.lanes[0],
-            left.lanes[1] & right.lanes[1],
-            left.lanes[2] & right.lanes[2],
-            left.lanes[3] & right.lanes[3],
-            left.lanes[4] & right.lanes[4],
-            left.lanes[5] & right.lanes[5],
-            left.lanes[6] & right.lanes[6],
-            left.lanes[7] & right.lanes[7]
-        ]
-    }
+    mutable out: [u16; 8];
+    asm { vpand_u16x8 out, left.lanes, right.lanes }
+    Mask { lanes: out }
 }
 
 public machine or_u16x8(left: @Mask<u16, 8>, right: @Mask<u16, 8>) -> Mask<u16, 8> {
-    Mask {
-        lanes: [
-            left.lanes[0] | right.lanes[0],
-            left.lanes[1] | right.lanes[1],
-            left.lanes[2] | right.lanes[2],
-            left.lanes[3] | right.lanes[3],
-            left.lanes[4] | right.lanes[4],
-            left.lanes[5] | right.lanes[5],
-            left.lanes[6] | right.lanes[6],
-            left.lanes[7] | right.lanes[7]
-        ]
-    }
+    mutable out: [u16; 8];
+    asm { vpor_u16x8 out, left.lanes, right.lanes }
+    Mask { lanes: out }
 }
 
 public machine xor_u16x8(left: @Mask<u16, 8>, right: @Mask<u16, 8>) -> Mask<u16, 8> {
-    Mask {
-        lanes: [
-            left.lanes[0] ^ right.lanes[0],
-            left.lanes[1] ^ right.lanes[1],
-            left.lanes[2] ^ right.lanes[2],
-            left.lanes[3] ^ right.lanes[3],
-            left.lanes[4] ^ right.lanes[4],
-            left.lanes[5] ^ right.lanes[5],
-            left.lanes[6] ^ right.lanes[6],
-            left.lanes[7] ^ right.lanes[7]
-        ]
-    }
+    mutable out: [u16; 8];
+    asm { vpxor_u16x8 out, left.lanes, right.lanes }
+    Mask { lanes: out }
 }
 
 public machine not_u16x8(mask: @Mask<u16, 8>) -> Mask<u16, 8> {
-    Mask {
-        lanes: [
-            mask.lanes[0] ^ 65535u16,
-            mask.lanes[1] ^ 65535u16,
-            mask.lanes[2] ^ 65535u16,
-            mask.lanes[3] ^ 65535u16,
-            mask.lanes[4] ^ 65535u16,
-            mask.lanes[5] ^ 65535u16,
-            mask.lanes[6] ^ 65535u16,
-            mask.lanes[7] ^ 65535u16
-        ]
-    }
+    let ones: [u16; 8] = [65535u16, 65535u16, 65535u16, 65535u16, 65535u16, 65535u16, 65535u16, 65535u16];
+    mutable out: [u16; 8];
+    asm { vpxor_u16x8 out, mask.lanes, ones }
+    Mask { lanes: out }
 }
 
 public machine to_bitmask_u16x8(mask: @Mask<u16, 8>) -> u64 {
@@ -298,11 +243,19 @@ public machine from_bitmask_u16x8(bits: u64) -> Mask<u16, 8> {
 }
 
 public machine any_u16x8(mask: @Mask<u16, 8>) -> bool {
-    to_bitmask_u16x8(mask) != 0u64
+    mutable signed_lanes: [i16; 8];
+    mutable bits: [u32; 1];
+    asm { vcast_u16x8_to_i16x8 signed_lanes, mask.lanes }
+    asm { vsminv_i16x8 bits, signed_lanes }
+    (bits[0] & 32768u32) != 0u32
 }
 
 public machine all_u16x8(mask: @Mask<u16, 8>) -> bool {
-    to_bitmask_u16x8(mask) == 255u64
+    mutable signed_lanes: [i16; 8];
+    mutable bits: [u32; 1];
+    asm { vcast_u16x8_to_i16x8 signed_lanes, mask.lanes }
+    asm { vsmaxv_i16x8 bits, signed_lanes }
+    (bits[0] & 32768u32) != 0u32
 }
 
 public machine test_u16x8(mask: @Mask<u16, 8>, index: u64) -> bool
@@ -315,18 +268,13 @@ public machine select_u16x8(
     when_true: @|simd|::Lanes<u16, 8>,
     when_false: @|simd|::Lanes<u16, 8>
 ) -> |simd|::Lanes<u16, 8> {
-    |simd|::Lanes {
-        values: [
-            select_one_u16(mask.lanes[0], when_true.values[0], when_false.values[0]),
-            select_one_u16(mask.lanes[1], when_true.values[1], when_false.values[1]),
-            select_one_u16(mask.lanes[2], when_true.values[2], when_false.values[2]),
-            select_one_u16(mask.lanes[3], when_true.values[3], when_false.values[3]),
-            select_one_u16(mask.lanes[4], when_true.values[4], when_false.values[4]),
-            select_one_u16(mask.lanes[5], when_true.values[5], when_false.values[5]),
-            select_one_u16(mask.lanes[6], when_true.values[6], when_false.values[6]),
-            select_one_u16(mask.lanes[7], when_true.values[7], when_false.values[7])
-        ]
-    }
+    mutable t_part: [u16; 8];
+    mutable f_part: [u16; 8];
+    mutable out: [u16; 8];
+    asm { vpand_u16x8 t_part, mask.lanes, when_true.values }
+    asm { vpandn_u16x8 f_part, mask.lanes, when_false.values }
+    asm { vpor_u16x8 out, t_part, f_part }
+    |simd|::Lanes { values: out }
 }
 
 public machine select_i16x8(
@@ -334,18 +282,15 @@ public machine select_i16x8(
     when_true: @|simd|::Lanes<i16, 8>,
     when_false: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
-    |simd|::Lanes {
-        values: [
-            select_one_i16(mask.lanes[0], when_true.values[0], when_false.values[0]),
-            select_one_i16(mask.lanes[1], when_true.values[1], when_false.values[1]),
-            select_one_i16(mask.lanes[2], when_true.values[2], when_false.values[2]),
-            select_one_i16(mask.lanes[3], when_true.values[3], when_false.values[3]),
-            select_one_i16(mask.lanes[4], when_true.values[4], when_false.values[4]),
-            select_one_i16(mask.lanes[5], when_true.values[5], when_false.values[5]),
-            select_one_i16(mask.lanes[6], when_true.values[6], when_false.values[6]),
-            select_one_i16(mask.lanes[7], when_true.values[7], when_false.values[7])
-        ]
-    }
+    mutable mask_i16: [i16; 8];
+    mutable t_part: [i16; 8];
+    mutable f_part: [i16; 8];
+    mutable out: [i16; 8];
+    asm { vcast_u16x8_to_i16x8 mask_i16, mask.lanes }
+    asm { vpand t_part, mask_i16, when_true.values }
+    asm { vpandn f_part, mask_i16, when_false.values }
+    asm { vpor_i16x8 out, t_part, f_part }
+    |simd|::Lanes { values: out }
 }
 
 // --- Mask<u32, 4> (hardware-backed bitwise via u32x4 packed ops) ---
@@ -362,20 +307,6 @@ requires shift < 64u64 {
     transition ((bits >> shift) & 1u64) != 0u64 {
         true -> (4294967295u32),
         false -> (0u32)
-    }
-}
-
-machine select_one_i32(m: u32, t: i32, f: i32) -> i32 {
-    transition (m & 2147483648u32) != 0u32 {
-        true -> (t),
-        false -> (f)
-    }
-}
-
-machine select_one_f32(m: u32, t: f32, f: f32) -> f32 {
-    transition (m & 2147483648u32) != 0u32 {
-        true -> (t),
-        false -> (f)
     }
 }
 
@@ -469,14 +400,15 @@ public machine select_i32x4(
     when_true: @|simd|::Lanes<i32, 4>,
     when_false: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4> {
-    |simd|::Lanes {
-        values: [
-            select_one_i32(mask.lanes[0], when_true.values[0], when_false.values[0]),
-            select_one_i32(mask.lanes[1], when_true.values[1], when_false.values[1]),
-            select_one_i32(mask.lanes[2], when_true.values[2], when_false.values[2]),
-            select_one_i32(mask.lanes[3], when_true.values[3], when_false.values[3])
-        ]
-    }
+    mutable mask_i32: [i32; 4];
+    mutable t_part: [i32; 4];
+    mutable f_part: [i32; 4];
+    mutable out: [i32; 4];
+    asm { vcast_u32x4_to_i32x4 mask_i32, mask.lanes }
+    asm { vpand_i32x4 t_part, mask_i32, when_true.values }
+    asm { vpandn_i32x4 f_part, mask_i32, when_false.values }
+    asm { vpor_i32x4 out, t_part, f_part }
+    |simd|::Lanes { values: out }
 }
 
 public machine select_f32x4(

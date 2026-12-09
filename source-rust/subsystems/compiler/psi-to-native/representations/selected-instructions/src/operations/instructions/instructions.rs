@@ -21,6 +21,35 @@ use optimization_core::AcceptedObligationFactIdentity;
 use register_model::{RegisterConstraintKey, RegisterUnitId};
 use semantic_vocabulary::{IntegerValue, MachineId, ObligationId, OperationId, PlaceId};
 
+/// Parameterized horizontal integer lane reduction producing a zero-extended 32-bit GPR result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PackedIntReduceOp {
+    AddU8x16,
+    MinU8x16,
+    MaxU8x16,
+    AddI16x8,
+    MinI16x8,
+    MaxI16x8,
+    MinU16x8,
+    MaxU16x8,
+    AddI32x4,
+    MinI32x4,
+    MaxI32x4,
+    MinU32x4,
+    MaxU32x4,
+}
+
+/// Parameterized horizontal IEEE-754 float lane reduction producing the scalar result in lane 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PackedFloatReduceOp {
+    SumF32x4,
+    MinF32x4,
+    MaxF32x4,
+    SumF64x2,
+    MinF64x2,
+    MaxF64x2,
+}
+
 /// 64-bit integer ALU operation eligible for AArch64 shifted-register fusion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ShiftedAluOp {
@@ -542,6 +571,7 @@ pub enum SelectedInstructionKind {
     PackedFromGpr64ZeroExtend,
     PackedBroadcastGpr {
         lane_bytes: u8,
+        half_width: bool,
     },
     PackedToGpr64,
     PackedHighToGpr64,
@@ -765,6 +795,23 @@ pub enum SelectedInstructionKind {
     PackedSdotAddI8x16ToI32x4Reg,
     PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg {
         count: u8,
+    },
+    PackedCmpGeU16x8Reg,
+    PackedCmpGtU16x8Reg,
+    PackedSubHalvingU16x8Reg,
+    PackedShiftLanesI16x8Reg,
+    PackedShiftLanesU16x8Reg,
+    PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+        count: u8,
+    },
+    PackedAbsF32x4Reg,
+    PackedAbsF64x2Reg,
+    PackedNegF64x2Reg,
+    PackedReduceIntReg {
+        op: PackedIntReduceOp,
+    },
+    PackedReduceFloatReg {
+        op: PackedFloatReduceOp,
     },
     PackedShuffleGeneralI16x8Reg {
         lanes: [u8; 8],
@@ -1559,6 +1606,17 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
             | $crate::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
+            | $crate::SelectedInstructionKind::PackedCmpGeU16x8Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtU16x8Reg
+            | $crate::SelectedInstructionKind::PackedSubHalvingU16x8Reg
+            | $crate::SelectedInstructionKind::PackedShiftLanesI16x8Reg
+            | $crate::SelectedInstructionKind::PackedShiftLanesU16x8Reg
+            | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+            | $crate::SelectedInstructionKind::PackedAbsF32x4Reg
+            | $crate::SelectedInstructionKind::PackedAbsF64x2Reg
+            | $crate::SelectedInstructionKind::PackedNegF64x2Reg
+            | $crate::SelectedInstructionKind::PackedReduceIntReg { .. }
+            | $crate::SelectedInstructionKind::PackedReduceFloatReg { .. }
             | $crate::SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
             | $crate::SelectedInstructionKind::PackedInterleave3U8x16RegsToMem

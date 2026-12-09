@@ -69,6 +69,8 @@ pub(crate) fn function_has_packed_op(function: &SelectedFunction) -> bool {
                         | SelectedInstructionKind::PackedMovemaskU8x16Reg
                         | SelectedInstructionKind::PackedMovemaskU32x4Reg
                         | SelectedInstructionKind::PackedMovemaskU64x2Reg
+                        | SelectedInstructionKind::PackedReduceIntReg { .. }
+                        | SelectedInstructionKind::PackedReduceFloatReg { .. }
                         | SelectedInstructionKind::PackedFromGpr64Pair
                 )
         })
@@ -524,6 +526,10 @@ enum SymByte {
         byte_index: u8,
     },
     GprByte {
+        vreg: VirtualRegisterId,
+        byte_index: u8,
+    },
+    FprByte {
         vreg: VirtualRegisterId,
         byte_index: u8,
     },
@@ -1657,56 +1663,27 @@ fn promote_function(
         u16,
     )> = Vec::new();
     for &block_idx in &cfg.rpo {
-        let mut ctx = BlockCtx {
+        let mut ctx = BlockCtx::new(
             environment,
             keys,
             packed_keys,
             vec128_class,
             gpr64_class,
-            current_block_idx: block_idx,
-            local_slots: &slot_analysis.non_escaping_slots,
-            raw_read_blocks: &raw_read_blocks,
-            structural_edge_read_slots: &slot_analysis.structural_edge_read_slots,
-            multi_def_vregs: &multi_def_vregs,
-            vreg_use_blocks: &vreg_use_blocks,
-            next_inst_id: &mut next_inst_id,
-            next_vreg_id: &mut next_vreg_id,
-            added_vregs: &mut new_vregs,
-            slot_bytes: slot_analysis
-                .non_escaping_slots
-                .iter()
-                .map(|&s| (s, vec![SymByte::Unknown; slot_sizes[&s]]))
-                .collect(),
-            pending_vec_writes: HashMap::new(),
-            ptr_origin: HashMap::new(),
-            gpr_const: HashMap::new(),
-            gpr_bytes: HashMap::new(),
-            vec_high8_zero: HashMap::new(),
-            materialized_zero_xmm: None,
-            materialized_const_xmm: HashMap::new(),
-            materialized_const_gpr: HashMap::new(),
-            materialized_local_addr: HashMap::new(),
-            gpr_linear_offset: HashMap::new(),
-            gpr_scaled: HashMap::new(),
-            materialized_scaled_mul: HashMap::new(),
-            materialized_indexed_base: HashMap::new(),
-            ext_store_info: HashMap::new(),
-            ext_load8_origin: HashMap::new(),
-            ext_load4_origin: HashMap::new(),
-            ext_load_pair_vec: HashMap::new(),
-            ext_load_single_vec: HashMap::new(),
-            ext_load16_vec: HashMap::new(),
-            ext_load4_quad_vec: HashMap::new(),
-            gpr_splat_vec: HashMap::new(),
-            bits_to_f32_origin: HashMap::new(),
-            clmul_origin: HashMap::new(),
-            bit_and_origin: HashMap::new(),
-            bit_andnot_origin: HashMap::new(),
-            folded_ext_load_groups: &mut folded_ext_load_groups,
-            mem_remap: &mut mem_remap,
-            mem_delete: &mut mem_delete,
-            rehomed_origins: &mut rehomed_origins,
-        };
+            block_idx,
+            &slot_analysis.non_escaping_slots,
+            &slot_sizes,
+            &raw_read_blocks,
+            &slot_analysis.structural_edge_read_slots,
+            &multi_def_vregs,
+            &vreg_use_blocks,
+            &mut next_inst_id,
+            &mut next_vreg_id,
+            &mut new_vregs,
+            &mut folded_ext_load_groups,
+            &mut mem_remap,
+            &mut mem_delete,
+            &mut rehomed_origins,
+        );
 
         if let Some(saved) = forwarded_state.remove(&block_idx) {
             ctx.restore_state(saved);

@@ -423,6 +423,8 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_cmpeq_u64x2_reg: Option<RegisterConstraintKey>,
     pub packed_cmpgt_i64x2_reg: Option<RegisterConstraintKey>,
     pub packed_copy_128_reg: Option<RegisterConstraintKey>,
+    pub packed_reduce_int_reg: Option<RegisterConstraintKey>,
+    pub packed_shift_lanes_i16x8_reg: Option<RegisterConstraintKey>,
     pub packed_concat_u8x8_reg: Option<RegisterConstraintKey>,
     pub packed_shuffle_general_i16x8_reg: Option<RegisterConstraintKey>,
     pub packed_deinterleave3_u8x16_mem_to_regs: Option<RegisterConstraintKey>,

@@ -1430,6 +1430,11 @@ fn encoded_effects(
         | S::PackedConvertI32x4ToF32x4Reg
         | S::PackedConvertF32x4ToI32x4SaturatingReg
         | S::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg
+        | S::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
+        | S::PackedAbsF32x4Reg
+        | S::PackedAbsF64x2Reg
+        | S::PackedNegF64x2Reg
+        | S::PackedReduceFloatReg
         | S::PackedShiftRightArithmeticI32x4Reg
         | S::PackedRoundingShiftRightArithmeticI32x4Reg
         | S::PackedShiftLeftU32x4Reg
@@ -1457,7 +1462,12 @@ fn encoded_effects(
         | S::PackedBitXorU64x2Reg
         | S::PackedAddF32x4Reg
         | S::PackedSubF32x4Reg
-        | S::PackedMulF32x4Reg => plain(vec![0, 1], vec![2]),
+        | S::PackedMulF32x4Reg
+        | S::PackedCmpGeU16x8Reg
+        | S::PackedCmpGtU16x8Reg
+        | S::PackedSubHalvingU16x8Reg
+        | S::PackedShiftLanesI16x8Reg
+        | S::PackedShiftLanesU16x8Reg => plain(vec![0, 1], vec![2]),
         S::ScalarFloatBinaryReg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_uses = units("fpcr")?;
@@ -1520,6 +1530,11 @@ fn encoded_effects(
                 clobbers.dedup();
                 effects.implicit_unit_clobbers = clobbers;
             }
+            effects
+        }
+        S::PackedReduceIntReg => {
+            let mut effects = plain(vec![0], vec![1]);
+            effects.implicit_unit_clobbers = units("q31")?;
             effects
         }
         S::PackedMovemaskU8x16Reg | S::PackedMovemaskU32x4Reg | S::PackedMovemaskU64x2Reg => {
@@ -2088,9 +2103,12 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         MachineSemanticKind::PackedMovemaskU32x4Reg => MachineSizeKnowledge::ExactBytes(40),
         MachineSemanticKind::PackedMovemaskU64x2 => MachineSizeKnowledge::ExactBytes(36),
         MachineSemanticKind::PackedMovemaskU64x2Reg => MachineSizeKnowledge::ExactBytes(32),
-        MachineSemanticKind::PackedFromGpr64Pair => MachineSizeKnowledge::ExactBytes(8),
+        MachineSemanticKind::PackedFromGpr64Pair | MachineSemanticKind::PackedReduceIntReg => {
+            MachineSizeKnowledge::ExactBytes(8)
+        }
         MachineSemanticKind::PackedShuffleI16x8Reg
-        | MachineSemanticKind::PackedBitSelectI16x8Reg => MachineSizeKnowledge::EncoderResolved {
+        | MachineSemanticKind::PackedBitSelectI16x8Reg
+        | MachineSemanticKind::PackedReduceFloatReg => MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 4,
             maximum_bytes: Some(8),
         },

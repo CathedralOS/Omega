@@ -212,12 +212,53 @@ pub const fn packed_primitive_features(
         | P::WidenMulAddU8x8ToU16x8
         | P::UdotAddU8x16ToU32x4
         | P::SdotAddI8x16ToI32x4
-        | P::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating => {
-            SimdTargetFeatureRequirement {
-                x86_64: sse2,
-                aarch64: neon,
-            }
-        }
+        | P::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating
+        | P::CmpGeU16x8
+        | P::CmpGtU16x8
+        | P::SubHalvingU16x8
+        | P::ShiftLanesI16x8
+        | P::ShiftLanesU16x8
+        | P::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating
+        | P::ReduceAddU8x16
+        | P::ReduceMinU8x16
+        | P::ReduceMaxU8x16
+        | P::ReduceAddI16x8
+        | P::ReduceMinI16x8
+        | P::ReduceMaxI16x8
+        | P::ReduceMinU16x8
+        | P::ReduceMaxU16x8
+        | P::ReduceAddI32x4
+        | P::ReduceMinI32x4
+        | P::ReduceMaxI32x4
+        | P::ReduceMinU32x4
+        | P::ReduceMaxU32x4
+        | P::LoadLeI16x8
+        | P::StoreLeI16x8
+        | P::LoadLeU16x8
+        | P::StoreLeU16x8
+        | P::LoadLeI32x4
+        | P::StoreLeI32x4
+        | P::StoreLeU32x4
+        | P::CastU16x8ToI16x8
+        | P::CastI16x8ToU16x8
+        | P::CastU32x4ToI32x4
+        | P::CastI32x4ToU32x4
+        | P::AbsF32x4
+        | P::AbsF64x2
+        | P::NegF64x2
+        | P::HsumF32x4
+        | P::HminF32x4
+        | P::HmaxF32x4
+        | P::HsumF64x2
+        | P::HminF64x2
+        | P::HmaxF64x2
+        | P::LoadLeF32x4
+        | P::StoreLeF32x4
+        | P::LoadLeF64x2
+        | P::StoreLeF64x2 => SimdTargetFeatureRequirement {
+            x86_64: sse2,
+            aarch64: neon,
+        },
 
         // SSSE3: pshufb / pabsb / pabsw / pabsd / pmulhrsw.
         P::AbsI16x8
