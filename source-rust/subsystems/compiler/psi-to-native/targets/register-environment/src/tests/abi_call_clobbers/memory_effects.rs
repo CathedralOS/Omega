@@ -669,7 +669,7 @@ fn expected_size(
     match architecture {
         Architecture::X86_64 => match semantic {
             CopyBytes => MachineSizeKnowledge::ExactBytes(60),
-            ZeroBytes => MachineSizeKnowledge::ExactBytes(54),
+            ZeroBytes => MachineSizeKnowledge::ExactBytes(105),
             LoadPacked3 | LoadPacked5 | LoadPacked6 | LoadPacked7 => {
                 let width = packed_load_width(semantic);
                 resolved(width * 8 + (width - 1) * 7, width * 9 + (width - 1) * 7)
@@ -704,7 +704,7 @@ fn expected_size(
         },
         Architecture::Aarch64 => match semantic {
             CopyBytes => MachineSizeKnowledge::ExactBytes(68),
-            ZeroBytes => MachineSizeKnowledge::ExactBytes(60),
+            ZeroBytes => MachineSizeKnowledge::ExactBytes(124),
             LoadPacked3 | LoadPacked5 | LoadPacked6 | LoadPacked7 => {
                 MachineSizeKnowledge::ExactBytes((2 * packed_load_width(semantic) - 1) * 4)
             }
@@ -844,15 +844,23 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
                 },
                 "{key:?}"
             );
-            assert_eq!(
-                row.clobbers,
-                if row_clobbers_flags(*semantic, case.target.architecture) {
-                    flags.units.clone()
-                } else {
-                    Vec::new()
-                },
-                "{key:?}"
-            );
+            let expected_clobbers = if *semantic == MachineSemanticKind::ZeroBytes {
+                let scratch_name = match case.target.architecture {
+                    Architecture::X86_64 => "xmm0",
+                    Architecture::Aarch64 => "q31",
+                    Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+                };
+                let mut units = flags.units.clone();
+                units.extend(&model.view_named(scratch_name).unwrap().units);
+                units.sort_unstable();
+                units.dedup();
+                units
+            } else if row_clobbers_flags(*semantic, case.target.architecture) {
+                flags.units.clone()
+            } else {
+                Vec::new()
+            };
+            assert_eq!(row.clobbers, expected_clobbers, "{key:?}");
             assert!(
                 row.implicit_uses
                     .iter()

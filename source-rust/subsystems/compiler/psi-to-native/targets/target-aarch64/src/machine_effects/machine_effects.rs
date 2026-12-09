@@ -711,14 +711,20 @@ fn encoded_effects(
                 count_operand: 2,
             },
         )?,
-        S::ZeroBytes => bulk(
-            vec![0, 1],
-            vec![2],
-            MachineEncodedMemoryEffect::ZeroBytesV1 {
-                destination_pointer_operand: 0,
-                count_operand: 1,
-            },
-        )?,
+        S::ZeroBytes => {
+            let mut effects = bulk(
+                vec![0, 1],
+                vec![2],
+                MachineEncodedMemoryEffect::ZeroBytesV1 {
+                    destination_pointer_operand: 0,
+                    count_operand: 1,
+                },
+            )?;
+            effects.implicit_unit_clobbers.extend(units("q31")?);
+            effects.implicit_unit_clobbers.sort_unstable();
+            effects.implicit_unit_clobbers.dedup();
+            effects
+        }
         S::ScanByteSequence => bulk(
             vec![0, 1],
             vec![2, 3, 4],
@@ -1774,7 +1780,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
             }
         }
         MachineSemanticKind::CopyBytes => MachineSizeKnowledge::ExactBytes(68),
-        MachineSemanticKind::ZeroBytes => MachineSizeKnowledge::ExactBytes(60),
+        MachineSemanticKind::ZeroBytes => MachineSizeKnowledge::ExactBytes(124),
         MachineSemanticKind::PackedAddI16x8
         | MachineSemanticKind::PackedSubI16x8
         | MachineSemanticKind::PackedAddU8x16

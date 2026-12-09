@@ -314,6 +314,20 @@ pub(super) fn analyze_non_escaping_slots(
                             && (off as usize) + (*byte_offset as usize) + (*byte_size as usize)
                                 <= size
                     }
+                    SelectedInstructionKind::ZeroBytes
+                        if op_pos == 0 && inst.operands.len() == 3 =>
+                    {
+                        const_vregs
+                            .get(inst.operands[1].virtual_register.0 as usize)
+                            .copied()
+                            .flatten()
+                            .is_some_and(|len| {
+                                len > 0
+                                    && (off as usize)
+                                        .checked_add(len as usize)
+                                        .is_some_and(|end| end <= size)
+                            })
+                    }
                     SelectedInstructionKind::LoadEncodedScalar
                     | SelectedInstructionKind::StoreEncodedScalar
                         if op_pos == 0 && inst.operands.len() == 6 =>

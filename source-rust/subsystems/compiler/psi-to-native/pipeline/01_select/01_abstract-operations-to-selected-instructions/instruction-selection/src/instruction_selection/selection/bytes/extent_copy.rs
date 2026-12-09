@@ -13,10 +13,6 @@ pub(crate) const INLINE_MAX_BYTES: u32 = 64;
 /// lane writes or two-GPR aggregate returns).
 pub(crate) const VECTOR128_MIN_BYTES: u32 = 32;
 
-pub(crate) fn chunks(byte_size: u32) -> impl Iterator<Item = (u32, u8)> {
-    chunks_with_max(byte_size, 8)
-}
-
 pub(crate) fn chunks_with_max(byte_size: u32, max_width: u32) -> impl Iterator<Item = (u32, u8)> {
     let mut offset = 0;
     std::iter::from_fn(move || {

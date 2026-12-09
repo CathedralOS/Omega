@@ -871,10 +871,15 @@ impl<'a> BlockCtx<'a> {
                         if let Some(target) = self.slot_bytes.get_mut(&slot)
                             && (total_off as usize) + (width as usize) <= target.len()
                         {
+                            let is_zero = self.materialized_zero_xmm == Some(src_v);
                             for i in 0..(width as usize) {
-                                target[(total_off as usize) + i] = SymByte::VecLaneByte {
-                                    vreg: src_v,
-                                    byte_index: i as u8,
+                                target[(total_off as usize) + i] = if is_zero {
+                                    SymByte::Const(0)
+                                } else {
+                                    SymByte::VecLaneByte {
+                                        vreg: src_v,
+                                        byte_index: i as u8,
+                                    }
                                 };
                             }
                             self.maybe_complete_local_vec_chunk(slot, total_off, width);
@@ -952,10 +957,15 @@ impl<'a> BlockCtx<'a> {
                     if let Some(target) = self.slot_bytes.get_mut(slot)
                         && (*byte_offset as usize) + 16 <= target.len()
                     {
+                        let is_zero = self.materialized_zero_xmm == Some(src_v);
                         for i in 0..16 {
-                            target[(*byte_offset as usize) + i] = SymByte::VecLaneByte {
-                                vreg: src_v,
-                                byte_index: i as u8,
+                            target[(*byte_offset as usize) + i] = if is_zero {
+                                SymByte::Const(0)
+                            } else {
+                                SymByte::VecLaneByte {
+                                    vreg: src_v,
+                                    byte_index: i as u8,
+                                }
                             };
                         }
                         self.maybe_complete_local_vec_chunk(*slot, *byte_offset, 16);
@@ -1017,8 +1027,30 @@ impl<'a> BlockCtx<'a> {
                     if matches!(inst.kind, SelectedInstructionKind::PackedMaterializeZero)
                         && inst.operands.len() == 1
                     {
-                        self.vec_high8_zero
-                            .insert(inst.operands[0].virtual_register, true);
+                        let dst = inst.operands[0].virtual_register;
+                        self.vec_high8_zero.insert(dst, true);
+                        if !self.multi_def_vregs.contains(&dst)
+                            && self.materialized_zero_xmm.is_none()
+                        {
+                            self.materialized_zero_xmm = Some(dst);
+                        }
+                        out.push(inst.clone());
+                    } else if matches!(inst.kind, SelectedInstructionKind::ZeroBytes)
+                        && inst.operands.len() == 3
+                        && let Some(PtrOrigin::Local { slot, offset }) =
+                            self.resolve_ptr(inst.operands[0].virtual_register)
+                        && let Some(&len) = self.gpr_const.get(&inst.operands[1].virtual_register)
+                        && let Ok(len_u32) = u32::try_from(len)
+                        && let Some(end) = offset.checked_add(len_u32)
+                        && self
+                            .slot_bytes
+                            .get(&slot)
+                            .is_some_and(|b| (end as usize) <= b.len())
+                    {
+                        self.flush_pending_overlap(&mut out, slot, offset, len_u32, true)?;
+                        if let Some(target) = self.slot_bytes.get_mut(&slot) {
+                            target[(offset as usize)..(end as usize)].fill(SymByte::Const(0));
+                        }
                         out.push(inst.clone());
                     } else if is_call_like_inst(&inst.kind)
                         || matches!(

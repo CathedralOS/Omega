@@ -1,11 +1,7 @@
-use super::super::{
-    Builder, LegalizedScalarInstruction, SelectedMemoryAccessRole, memory, transport_register,
-};
+use super::super::{Builder, LegalizedScalarInstruction, SelectedMemoryAccessRole};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
-use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
-use selected_instructions::VirtualRegisterId;
-use semantic_vocabulary::{IntegerValue, PlaceId};
+use crate::instruction_selection::selection::extent_copy;
 
 const INLINE_MAX_LEAF_STORES: usize = 8;
 
@@ -29,16 +25,26 @@ pub(crate) fn establish(
             .extend(row.work.iter().cloned());
         return Ok(());
     }
-    let leaf_stores = (shape.byte_size <= super::super::zero_fill::INLINE_HOME_MAX_BYTES)
+    let has_vec128 = super::super::zero_fill::vector128_zero_keys(builder).is_some();
+    let (max_width, inline_max_bytes, inline_max_stores) = if has_vec128 {
+        (
+            16u32,
+            super::super::zero_fill::INLINE_HOME_MAX_BYTES,
+            super::super::zero_fill::INLINE_VECTOR_MAX_STORES,
+        )
+    } else {
+        (8u32, extent_copy::INLINE_MAX_BYTES, INLINE_MAX_LEAF_STORES)
+    };
+    let leaf_stores = (shape.byte_size <= inline_max_bytes)
         .then(|| {
             crate::instruction_selection::selection::zeroed_structural_input::storage(
                 source,
                 established,
             )
-            .map(coalesce_leaf_stores)
+            .map(|stores| coalesce_leaf_stores_with_max(stores, max_width))
         })
         .flatten()
-        .filter(|stores| stores.len() <= INLINE_MAX_LEAF_STORES);
+        .filter(|stores| stores.len() <= inline_max_stores);
     let slot = builder.transport.push_structural_local_slot(
         row.operation,
         established.place,
@@ -53,7 +59,14 @@ pub(crate) fn establish(
             .is_overwritten_before_read(row.operation, established.place)
     {
         match leaf_stores {
-            Some(stores) => store_each_leaf(builder, row, established.place, pointer, &stores)?,
+            Some(stores) => super::super::zero_fill::emit_zero_chunks(
+                builder,
+                row,
+                established.place,
+                pointer,
+                &stores,
+                SelectedMemoryAccessRole::WritePlace,
+            )?,
             None => super::super::zero_fill::whole_home(
                 builder,
                 row,
@@ -71,37 +84,21 @@ pub(crate) fn establish(
     Ok(())
 }
 
-fn store_each_leaf(
-    builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
-    place: PlaceId,
-    pointer: VirtualRegisterId,
-    stores: &[(u32, u8)],
-) -> Result<(), SelectedInstructionError> {
-    let zero = transport_register(builder, place, 0)?;
-    builder.emit_materialize_i64(IntegerValue::Unsigned(0), zero, provenance(row))?;
-    for &(offset, width) in stores {
-        let (pointer, displacement) =
-            super::super::memory_pointer(builder, row, place, pointer, offset, u32::from(width))?;
-        memory(
-            builder,
-            row,
-            place,
-            offset,
-            u32::from(width),
-            SelectedMemoryAccessRole::WritePlace,
-        )?;
-        builder.emit_store(displacement, width, pointer, zero, provenance(row))?;
-    }
-    Ok(())
+// Coalesce contiguous leaf zero writes into 16/8/4/2/1-byte chunks (or 8/4/2/1
+// on scalar-only targets) before checking the inline store limit so arrays up
+// to 256 bytes lower to straight-line SIMD zero stores instead of `ZeroBytes`
+// loops (and expose their local slot cleanly to `SelectedPackedVectorPromotion`
+// and dead-zero-init elision), without spanning across padding gaps between
+// separated fields.
+#[cfg(test)]
+fn coalesce_leaf_stores(stores: Vec<(u32, u8)>) -> Vec<(u32, u8)> {
+    coalesce_leaf_stores_with_max(stores, 8)
 }
 
-// Coalesce contiguous leaf zero writes into 8/4/2/1-byte chunks before checking
-// `INLINE_MAX_LEAF_STORES` so small byte arrays such as `[u8; 16]` lower to
-// straight-line zero stores instead of `ZeroBytes` loops (and expose their local
-// slot cleanly to `SelectedPackedVectorPromotion`), without spanning across
-// padding gaps between separated fields.
-fn coalesce_leaf_stores(mut stores: Vec<(u32, u8)>) -> Vec<(u32, u8)> {
+pub(crate) fn coalesce_leaf_stores_with_max(
+    mut stores: Vec<(u32, u8)>,
+    max_width: u32,
+) -> Vec<(u32, u8)> {
     if stores.len() <= 1 {
         return stores;
     }
@@ -117,9 +114,7 @@ fn coalesce_leaf_stores(mut stores: Vec<(u32, u8)>) -> Vec<(u32, u8)> {
                 run_end = run_end.max(end);
             } else {
                 for (chunk_off, chunk_width) in
-                    crate::instruction_selection::selection::extent_copy::chunks(
-                        run_end - run_start,
-                    )
+                    extent_copy::chunks_with_max(run_end - run_start, max_width)
                 {
                     coalesced.push((run_start + chunk_off, chunk_width));
                 }
@@ -127,8 +122,7 @@ fn coalesce_leaf_stores(mut stores: Vec<(u32, u8)>) -> Vec<(u32, u8)> {
                 run_end = end;
             }
         }
-        for (chunk_off, chunk_width) in
-            crate::instruction_selection::selection::extent_copy::chunks(run_end - run_start)
+        for (chunk_off, chunk_width) in extent_copy::chunks_with_max(run_end - run_start, max_width)
         {
             coalesced.push((run_start + chunk_off, chunk_width));
         }
@@ -304,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn u8x16_zero_init_selects_two_8_byte_stores_without_zero_bytes_loop() {
+    fn u8x16_zero_init_selects_packed_16_byte_store_without_zero_bytes_loop() {
         let kinds = run_zeroed_u8_array(16);
         assert!(
             !kinds
@@ -312,22 +306,60 @@ mod tests {
                 .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
             "16-byte array zero-init must not fall back to ZeroBytes: {kinds:?}"
         );
-        let stores: Vec<(u32, u8)> = kinds
+        assert!(
+            kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::PackedMaterializeZero)),
+            "16-byte array zero-init should materialize a zero vector: {kinds:?}"
+        );
+        let packed_stores: Vec<u32> = kinds
             .iter()
             .filter_map(|k| match *k {
-                SelectedInstructionKind::Store {
-                    byte_offset,
-                    byte_size,
-                } => Some((byte_offset, byte_size)),
+                SelectedInstructionKind::PackedStore128 { byte_offset } => Some(byte_offset),
                 _ => None,
             })
             .collect();
-        assert_eq!(stores, vec![(0, 8), (8, 8)]);
+        assert_eq!(packed_stores, vec![0]);
+    }
+
+    #[test]
+    fn u8x64_and_256b_zero_init_select_packed_16_byte_stores() {
+        let kinds64 = run_zeroed_u8_array(64);
+        assert!(
+            !kinds64
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
+            "64-byte array zero-init must unroll PackedStore128: {kinds64:?}"
+        );
+        let offsets64: Vec<u32> = kinds64
+            .iter()
+            .filter_map(|k| match *k {
+                SelectedInstructionKind::PackedStore128 { byte_offset } => Some(byte_offset),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(offsets64, vec![0, 16, 32, 48]);
+
+        let kinds256 = run_zeroed_u8_array(256);
+        assert!(
+            !kinds256
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
+            "256-byte array zero-init must unroll PackedStore128: {kinds256:?}"
+        );
+        let offsets256: Vec<u32> = kinds256
+            .iter()
+            .filter_map(|k| match *k {
+                SelectedInstructionKind::PackedStore128 { byte_offset } => Some(byte_offset),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(offsets256, (0..16).map(|i| i * 16).collect::<Vec<_>>());
     }
 
     #[test]
     fn oversized_byte_array_still_uses_zero_bytes_loop() {
-        let kinds = run_zeroed_u8_array(80);
+        let kinds = run_zeroed_u8_array(320);
         assert!(
             kinds
                 .iter()

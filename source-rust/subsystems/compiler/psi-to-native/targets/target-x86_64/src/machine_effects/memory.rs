@@ -748,7 +748,7 @@ pub(super) fn declaration(
                 destination_pointer_operand: 0,
                 count_operand: 1,
             },
-            Size::ExactBytes(54),
+            Size::ExactBytes(105),
         ),
         Semantic::LoadEncodedScalar => (
             MachineMemoryEffect::ReadEncodedScalarV1,

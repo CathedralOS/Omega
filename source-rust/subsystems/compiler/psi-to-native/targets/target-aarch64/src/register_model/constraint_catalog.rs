@@ -2127,11 +2127,14 @@ pub fn aarch64_register_constraint_catalog(
         AARCH64_COPY_BYTES,
         use_then_early_clobber(5, 3),
     ));
-    constraints.push(nzcv_clobbering_row(
-        RegisterConstraintId(0),
-        AARCH64_ZERO_BYTES,
-        use_then_early_clobber(3, 2),
-    ));
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: AARCH64_ZERO_BYTES,
+        operands: use_then_early_clobber(3, 2),
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: units(&["nzcv", "q31"]),
+    });
     for (key, input_count) in [
         (AARCH64_LOAD_ENCODED_SCALAR, 2),
         (AARCH64_STORE_ENCODED_SCALAR, 3),

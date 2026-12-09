@@ -1302,11 +1302,14 @@ pub fn x86_64_register_constraint_catalog(
         X86_64_COPY_BYTES,
         super::operand_lane(5, 3),
     ));
-    constraints.push(condition_clobbering_row(
-        RegisterConstraintId(0),
-        X86_64_ZERO_BYTES,
-        super::operand_lane(3, 2),
-    ));
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: X86_64_ZERO_BYTES,
+        operands: super::operand_lane(3, 2),
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: units(&["condition_flags", "xmm0"]),
+    });
     for (key, input_count) in [
         (X86_64_LOAD_ENCODED_SCALAR, 2),
         (X86_64_STORE_ENCODED_SCALAR, 3),
