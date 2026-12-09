@@ -1027,6 +1027,7 @@ data OmegaExpressionKind {
     case AssemblyInstruction;
     case Match;
     case CaseMatch;
+    case JoinedMatchValue;
 }
 
 data OmegaBinaryOperatorKind {

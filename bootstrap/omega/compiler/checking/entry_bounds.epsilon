@@ -106,6 +106,13 @@ machine OmegaScalarCompiler::decode_entry_predicate(
             OmegaExpressionKind::Path -> place(row)
             OmegaExpressionKind::Cast -> widened_index(row)
             OmegaExpressionKind::Binary -> return self.decode_sum_bound(source, state_index, row)
+            OmegaExpressionKind::Integer -> literal_subject(row)
+            _ -> unsupported()
+        }
+    }
+    machine literal_subject(row: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[row.right].kind {
+            OmegaExpressionKind::Binary -> return self.decode_sum_bound(source, state_index, row)
             _ -> unsupported()
         }
     }

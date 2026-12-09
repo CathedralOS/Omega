@@ -9,8 +9,9 @@ machine OmegaScalarCompiler::next_transition_offset(@mutable self, state: i32, o
     }
 }
 
-// A tail match inherits the result contract of its containing arm. An
-// ordinary semicolon-terminated match always requires Unit on each branch.
+// A tail match inherits the result contract of its containing arm. A block-armed
+// let initializer inherits the declared scalar/copy type of its LocalData statement.
+// An ordinary semicolon-terminated match always requires Unit on each branch.
 machine OmegaScalarCompiler::arm_returns_result(@mutable self, statement: i32) -> i32 {
     transition true { true -> parent(self.enclosing_match_edges[statement]) }
     machine parent(edge: i32) {
@@ -28,9 +29,71 @@ machine OmegaScalarCompiler::arm_returns_result(@mutable self, statement: i32) -
     }
 }
 
+machine OmegaScalarCompiler::arm_value_expected(@mutable self, source: @[u8], state: i32, statement: i32) -> i32 {
+    transition true { true -> parent(self.enclosing_match_edges[statement]) }
+    machine parent(edge: i32) {
+        transition edge { 0 -> return 2 _ -> match_edge(edge) }
+    }
+    machine match_edge(edge: i32) {
+        transition edge > 0 { true -> ending(edge - 1) _ -> ending(-1 - edge) }
+    }
+    machine ending(test: i32) {
+        let end: i32 = self.parser.match_ends[test];
+        transition self.parser.statements[end].kind {
+            OmegaStatementKind::MatchEnd -> after_end(test, end + 1)
+            OmegaStatementKind::ArmJoin -> parent(self.enclosing_match_edges[test])
+            _ -> return 2
+        }
+    }
+    machine after_end(test: i32, next_stmt: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition next_stmt < body.first_statement + body.statement_count {
+            true -> check_next(test, self.parser.statements[next_stmt])
+            _ -> return 2
+        }
+    }
+    machine check_next(test: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> check_local(test, self.parser.local_data_statements[row.item_index])
+            _ -> return 2
+        }
+    }
+    machine check_local(test: i32, local: OmegaLocalDataStatementSyntax) {
+        transition local.has_initial_value {
+            1 -> check_init(test, local, self.parser.expressions[local.initial_value])
+            _ -> return 2
+        }
+    }
+    machine check_init(test: i32, local: OmegaLocalDataStatementSyntax, init: OmegaExpressionSyntax) {
+        transition init.kind {
+            OmegaExpressionKind::JoinedMatchValue -> check_owner(test, local, init)
+            _ -> return 2
+        }
+    }
+    machine check_owner(test: i32, local: OmegaLocalDataStatementSyntax, init: OmegaExpressionSyntax) {
+        transition init.payload0 == test {
+            true -> local_type(self.scalar_type(source, local.type_reference))
+            _ -> return 2
+        }
+    }
+    machine local_type(kind: i32) {
+        transition (kind > 0) && (kind != 2) && (self.type_copy(source, kind) == 1) && (self.type_size(source, kind) == 8) {
+            true -> return kind
+            _ -> return -1
+        }
+    }
+}
+
 machine OmegaScalarCompiler::check_arm_value(@mutable self, source: @[u8], owner: i32,
     state: i32, before: i32, expression: i32, terminal: i32, at: i32) -> i32 {
-    transition terminal { 0 -> result(2) _ -> result(self.state_types[state]) }
+    let statement: i32 = self.parser.machine_states[self.local_state_row(state)].first_statement + before;
+    transition terminal {
+        0 -> check_nonterminal(self.arm_value_expected(source, state, statement))
+        _ -> result(self.state_types[state])
+    }
+    machine check_nonterminal(expected: i32) {
+        transition expected > 0 { true -> result(expected) _ -> unsupported() }
+    }
     machine result(expected: i32) {
         transition expression >= 0 { true -> value(expected) _ -> unit(expected) }
     }
@@ -45,6 +108,7 @@ machine OmegaScalarCompiler::check_arm_value(@mutable self, source: @[u8], owner
         }
     }
     machine reject() { self.record_reject(-1, 4, at); return 0; }
+    machine unsupported() { self.record_incomplete(4, at); return 0; }
 }
 
 machine OmegaScalarCompiler::check_transition_body(@mutable self, source: @[u8], owner: i32,
