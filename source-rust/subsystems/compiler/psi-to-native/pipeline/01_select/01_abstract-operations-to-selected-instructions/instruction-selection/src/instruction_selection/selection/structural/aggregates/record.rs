@@ -112,7 +112,14 @@ pub(crate) fn establish(
         let forwarded_is_vector128 = forwarded
             .iter()
             .any(|fragment| builder.registers[fragment.register.0 as usize].class != builder.class);
-        if !forwarded.is_empty() && !forwarded_is_vector128 && !result_is_vector128 {
+        if !forwarded.is_empty()
+            && !forwarded_is_vector128
+            && !result_is_vector128
+            && builder
+                .transport
+                .place_aliasing
+                .is_fragment_eligible(result.place)
+        {
             builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
