@@ -286,7 +286,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
     let (max_add_shift, max_mask_width): (u8, u8) = match arch {
         target::Architecture::Aarch64 => (63, 63),
         target::Architecture::X86_64 => (3, 31),
-        _ => return false,
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => return false,
     };
     let Some(add_row) = environment.constraint(keys.add_i64) else {
         return false;
@@ -591,6 +591,8 @@ pub(crate) fn strength_reduce_constant_multiplies(
                     && c.is_power_of_two()
                 {
                     let k = c.trailing_zeros() as u8;
+                    #[allow(clippy::wildcard_enum_match_arm)]
+                    // Targeted constant multiply/divide/rem strength-reduction match; other instructions are left unchanged.
                     match inst.kind {
                         SelectedInstructionKind::ExactDivideU64 { .. } => {
                             if k == 0 {
@@ -794,7 +796,18 @@ fn decompose_cmp_branch(term: &SelectedTerminator) -> Option<CmpBranchView<'_>> 
             signed: true,
             prefer_ge: true,
         }),
-        _ => None,
+        SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::Jump { .. }
+        | SelectedTerminator::ConditionalBranch { .. }
+        | SelectedTerminator::ConditionalBranchZero { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => None,
     }
 }
 
@@ -862,7 +875,16 @@ fn conditional_fallthrough_block(term: &SelectedTerminator) -> Option<SelectedBl
         | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { when_less, .. } => {
             Some(when_less.block)
         }
-        _ => None,
+        SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::Jump { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => None,
     }
 }
 
@@ -1637,6 +1659,8 @@ pub(crate) fn fold_range_checks(
 }
 
 fn immediate_shift_kind(kind: SelectedInstructionKind) -> Option<(ShiftDirection, u8)> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Recognizes only 64-bit immediate shifts; all other kinds return None.
     match kind {
         SelectedInstructionKind::ShiftLeftI64Immediate { shift } if (1..=63).contains(&shift) => {
             Some((ShiftDirection::Left, shift))
@@ -1666,7 +1690,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     let max_add_shift: u8 = match arch {
         target::Architecture::Aarch64 => 63,
         target::Architecture::X86_64 => 3,
-        _ => return false,
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => return false,
     };
     let Some(add_row) = environment.constraint(keys.add_i64) else {
         return false;
@@ -1709,6 +1733,8 @@ pub(crate) fn fuse_shifted_alu_and_adds(
             if is_aarch64 && let Some(erow) = ext_row {
                 let mask_match = {
                     let inst = &block.instructions[k];
+                    #[allow(clippy::wildcard_enum_match_arm)]
+                    // Targeted bit-mask recognizer for ubfx fusion; other instructions return None.
                     let width = match inst.kind {
                         SelectedInstructionKind::BitwiseAndI64Mask { width }
                             if (1..=63).contains(&width) =>
@@ -1890,6 +1916,8 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                 {
                     continue;
                 }
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted shifted-ALU fusion consumer recognizer; other instructions are skipped.
                 let spec: Option<(Option<ShiftedAluOp>, bool)> = match inst.kind {
                     SelectedInstructionKind::WrappingAddI64
                     | SelectedInstructionKind::ExactAddI64 { .. }

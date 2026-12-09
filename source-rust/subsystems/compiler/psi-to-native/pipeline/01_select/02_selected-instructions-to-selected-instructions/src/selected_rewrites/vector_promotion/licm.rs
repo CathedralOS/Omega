@@ -14,6 +14,8 @@ const GPR_PRESSURE_RESERVE: usize = 6;
 const CHEAP_ADDRESS_OFFSET_EXTRA_RESERVE: usize = 2;
 
 fn scalar_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted scalar-load recognizer for LICM; non-scalar-load kinds return None.
     match kind {
         SelectedInstructionKind::Load64 { byte_offset } => Some((*byte_offset, 8)),
         SelectedInstructionKind::Load32 { byte_offset } => Some((*byte_offset, 4)),
@@ -82,7 +84,13 @@ pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<P
             } if is_borrowed_descriptor_type(structural_type) => {
                 push_unique_place(&mut places, decl.id);
             }
-            _ => {}
+            StructuralPlaceKind::OperationResult { .. }
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::Parameter { .. }
+            | StructuralPlaceKind::BlockParameter { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. }
+            | StructuralPlaceKind::Result => {}
         }
     }
     places.sort_unstable();
@@ -90,6 +98,8 @@ pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<P
 }
 
 fn packed_vec_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted packed-vector-load recognizer for LICM; other kinds return None.
     match *kind {
         SelectedInstructionKind::PackedLoad128 { byte_offset } => Some((byte_offset, 16)),
         SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset } => Some((byte_offset, 8)),
@@ -190,7 +200,14 @@ pub(super) fn build_pointer_origins(
             VirtualRegisterOrigin::EntryParameter { .. } => {
                 origins.insert(r.id, (LicmPtrRoot::External(r.id), 0));
             }
-            _ => {}
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::BlockParameter { .. }
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. }
+            | VirtualRegisterOrigin::InstructionResult { .. } => {}
         }
     }
 
@@ -251,7 +268,7 @@ pub(super) fn build_pointer_origins(
                             );
                         }
                     }
-                    _ => {}
+                    FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Outgoing(_) => {}
                 }
             }
         }
@@ -288,6 +305,8 @@ pub(super) fn build_pointer_origins(
         let prev_len = origins.len();
         for block in &function.blocks {
             for inst in &block.instructions {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Pointer-origin propagation tracks only CopyI64 and AddressOffset.
                 match inst.kind {
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let dst = inst.operands[1].virtual_register;
@@ -454,74 +473,62 @@ fn analyze_loop_writes(
     for &b in loop_blocks {
         for inst in &function.blocks[b].instructions {
             loop_inst_ids.insert(inst.id);
-            match inst.kind {
-                _ if matches!(direct_frame_access(&inst.kind), Some((_, true, ..))) => {
-                    summary.has_any_write = true;
-                    match direct_frame_access(&inst.kind) {
-                        Some((FrameStorageSlotId::Local(s), ..)) => {
-                            summary.written_locals.insert(s);
-                        }
-                        Some((
-                            FrameStorageSlotId::Incoming {
-                                parameter_index,
-                                abi_stack_byte_offset,
-                            },
-                            ..,
-                        )) => {
-                            summary
-                                .written_incoming
-                                .insert((parameter_index, abi_stack_byte_offset));
-                        }
-                        _ => {
-                            summary.has_unknown_write = true;
-                        }
+            if let Some((slot, true, ..)) = direct_frame_access(&inst.kind) {
+                summary.has_any_write = true;
+                match slot {
+                    FrameStorageSlotId::Local(s) => {
+                        summary.written_locals.insert(s);
                     }
-                }
-                SelectedInstructionKind::CopyBytes => {
-                    summary.has_any_write = true;
-                    if let Some(dst) = inst.operands.get(1) {
-                        record_ptr_write(dst.virtual_register, &mut summary);
-                    } else {
+                    FrameStorageSlotId::Incoming {
+                        parameter_index,
+                        abi_stack_byte_offset,
+                    } => {
+                        summary
+                            .written_incoming
+                            .insert((parameter_index, abi_stack_byte_offset));
+                    }
+                    FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Outgoing(_) => {
                         summary.has_unknown_write = true;
                     }
                 }
+            } else if matches!(inst.kind, SelectedInstructionKind::CopyBytes) {
+                summary.has_any_write = true;
+                if let Some(dst) = inst.operands.get(1) {
+                    record_ptr_write(dst.virtual_register, &mut summary);
+                } else {
+                    summary.has_unknown_write = true;
+                }
+            } else if matches!(
+                inst.kind,
                 SelectedInstructionKind::ZeroBytes
-                | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
-                | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
-                | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
-                | SelectedInstructionKind::StorePacked { .. }
-                | SelectedInstructionKind::StoreEncodedScalar => {
-                    summary.has_any_write = true;
-                    if let Some(dst) = inst.operands.first() {
-                        record_ptr_write(dst.virtual_register, &mut summary);
-                    } else {
-                        summary.has_unknown_write = true;
-                    }
+                    | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
+                    | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
+                    | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
+                    | SelectedInstructionKind::StorePacked { .. }
+                    | SelectedInstructionKind::StoreEncodedScalar
+            ) || pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
+            {
+                summary.has_any_write = true;
+                if let Some(dst) = inst.operands.first() {
+                    record_ptr_write(dst.virtual_register, &mut summary);
+                } else {
+                    summary.has_unknown_write = true;
                 }
-                _ if pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes) => {
-                    summary.has_any_write = true;
-                    if let Some(dst) = inst.operands.first() {
-                        record_ptr_write(dst.virtual_register, &mut summary);
-                    } else {
-                        summary.has_unknown_write = true;
-                    }
+            } else if let Some(spec) = packed_op_spec(&inst.kind) {
+                summary.has_any_write = true;
+                if let Some(dst) = inst.operands.get(spec.in_count) {
+                    record_ptr_write(dst.virtual_register, &mut summary);
+                } else {
+                    summary.has_unknown_write = true;
                 }
-                _ if packed_op_spec(&inst.kind).is_some() => {
-                    let spec = packed_op_spec(&inst.kind).unwrap();
-                    summary.has_any_write = true;
-                    if let Some(dst) = inst.operands.get(spec.in_count) {
-                        record_ptr_write(dst.virtual_register, &mut summary);
-                    } else {
-                        summary.has_unknown_write = true;
-                    }
-                }
-                _ => match unrostered_reach(inst) {
+            } else {
+                match unrostered_reach(inst) {
                     UnrosteredReach::Private => {}
                     UnrosteredReach::Store | UnrosteredReach::Unaccounted => {
                         summary.has_any_write = true;
                         summary.has_unknown_write = true;
                     }
-                },
+                }
             }
         }
     }
@@ -553,7 +560,18 @@ fn analyze_loop_writes(
                 summary.has_any_write = true;
                 push_unique_place(&mut summary.written_places, access.place);
             }
-            _ => {}
+            SelectedMemoryAccessRole::ReadReturnedView { .. }
+            | SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::ReadElementView { .. }
+            | SelectedMemoryAccessRole::ReadPlace
+            | SelectedMemoryAccessRole::ReadBacking
+            | SelectedMemoryAccessRole::ReadBackingSpan
+            | SelectedMemoryAccessRole::ReadLocal { .. }
+            | SelectedMemoryAccessRole::AddressLocal { .. }
+            | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
         }
     }
 
@@ -1205,6 +1223,8 @@ pub(super) fn hoist_loop_invariants(
                 let prev = loop_ptr_origins.len();
                 for &b in &loop_blocks {
                     for inst in &function.blocks[b].instructions {
+                        #[allow(clippy::wildcard_enum_match_arm)]
+                        // Loop pointer-origin propagation tracks only CopyI64 and AddressOffset.
                         match inst.kind {
                             SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                                 let dst = inst.operands[1].virtual_register;
@@ -1507,7 +1527,7 @@ pub(super) fn hoist_loop_invariants(
                                 !loop_defs.contains(&o.virtual_register)
                                     || invariant_header_params.contains_key(&o.virtual_register)
                             }
-                            _ => true,
+                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef => true,
                         });
 
                     let def_vreg = inst

@@ -580,6 +580,8 @@ fn collect_non_escaping_frame_addrs(
         let mut changed = false;
         for block in &function.blocks {
             for inst in &block.instructions {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Frame-pointer propagation tracks only AddressOffset and CopyI64.
                 match inst.kind {
                     SelectedInstructionKind::AddressOffset { byte_offset }
                         if inst.operands.len() == 2 =>
@@ -1074,6 +1076,8 @@ pub(super) fn promote_scalar_floats(
 
         for mut inst in std::mem::take(&mut function.blocks[b_idx].instructions) {
             if !has_fixed_or_tied(&inst) {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted scalar-float rewrite arms; unmatched instructions fall through to conservative invalidation below.
                 match inst.kind {
                     SelectedInstructionKind::ShiftLeftI64Immediate { shift }
                         if inst.operands.len() == 2 =>
@@ -1940,7 +1944,27 @@ pub(super) fn promote_scalar_floats(
                         let src_double = match form.operation {
                             FloatOp::SquareRoot => dst_double,
                             FloatOp::ConvertFormat => !dst_double,
-                            _ => unreachable!(),
+                            FloatOp::DirectedBinary { .. }
+                            | FloatOp::DirectedSquareRoot { .. }
+                            | FloatOp::DirectedFusedMultiplyAdd { .. }
+                            | FloatOp::Add
+                            | FloatOp::Subtract
+                            | FloatOp::Multiply
+                            | FloatOp::Divide
+                            | FloatOp::Minimum
+                            | FloatOp::Maximum
+                            | FloatOp::Negate
+                            | FloatOp::FromInteger(_)
+                            | FloatOp::TruncateToInteger { .. }
+                            | FloatOp::MultiplyThenAdd
+                            | FloatOp::FusedMultiplyAdd
+                            | FloatOp::IsNan
+                            | FloatOp::IsInfinite
+                            | FloatOp::IsFinite
+                            | FloatOp::IsNormal
+                            | FloatOp::IsSubnormal
+                            | FloatOp::Classify
+                            | FloatOp::Compare(_) => unreachable!(),
                         };
                         let src_gpr = inst.operands[0].virtual_register;
                         let dst_gpr = inst.operands[1].virtual_register;
@@ -2276,39 +2300,15 @@ pub(super) fn promote_scalar_floats(
                     );
                 }
             }
-            if register_op_purity(&inst.kind).is_none()
-                && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
-            {
+            if !inst.kind.preserves_external_loads() {
                 pending_loads.clear();
                 for op in &inst.operands {
                     if let Some(&(slot, _)) = global_frame_addrs.get(&op.virtual_register) {
                         local_vec128_stores.retain(|&(s, _), _| s != slot);
                     }
                 }
-                match inst.kind {
-                    SelectedInstructionKind::Store8Frame {
-                        slot: FrameStorageSlotId::Local(slot),
-                        ..
-                    }
-                    | SelectedInstructionKind::Store16Frame {
-                        slot: FrameStorageSlotId::Local(slot),
-                        ..
-                    }
-                    | SelectedInstructionKind::Store32Frame {
-                        slot: FrameStorageSlotId::Local(slot),
-                        ..
-                    }
-                    | SelectedInstructionKind::Store64 {
-                        slot: FrameStorageSlotId::Local(slot),
-                        ..
-                    }
-                    | SelectedInstructionKind::PackedStore128Frame {
-                        slot: FrameStorageSlotId::Local(slot),
-                        ..
-                    } => {
-                        local_vec128_stores.retain(|&(s, _), _| s != slot);
-                    }
-                    _ => {}
+                if let Some(FrameStorageSlotId::Local(slot)) = inst.kind.writes_frame_slot() {
+                    local_vec128_stores.retain(|&(s, _), _| s != slot);
                 }
             }
             out.push(inst);
@@ -2452,7 +2452,12 @@ pub(super) fn promote_scalar_floats(
                         *operand = 1;
                     }
                 }
-                _ => {}
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. } => {}
             }
         }
     }
@@ -2517,7 +2522,15 @@ pub(super) fn promote_scalar_floats(
                             } => {
                                 used_outside_self.insert(r);
                             }
-                            _ => {}
+                            selected_instructions::SelectedStructuralTransport::Address {
+                                base: selected_instructions::SelectedAddressBase::Local(_),
+                                ..
+                            }
+                            | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                                base: selected_instructions::SelectedAddressBase::Local(_),
+                                ..
+                            }
+                            | selected_instructions::SelectedStructuralTransport::Unused => {}
                         }
                     }
                 }

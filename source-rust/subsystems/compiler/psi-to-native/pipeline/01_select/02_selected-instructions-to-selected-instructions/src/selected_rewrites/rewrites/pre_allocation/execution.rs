@@ -442,6 +442,8 @@ pub(crate) fn is_extension_candidate(kind: SelectedInstructionKind) -> bool {
 }
 
 pub(crate) fn is_fold_consumer(kind: SelectedInstructionKind) -> bool {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted address-fold candidate surface predicate; unmatched kinds return false.
     match kind {
         selected_instructions::load_width_triple_pattern!(..)
         | SelectedInstructionKind::Load64 { .. }

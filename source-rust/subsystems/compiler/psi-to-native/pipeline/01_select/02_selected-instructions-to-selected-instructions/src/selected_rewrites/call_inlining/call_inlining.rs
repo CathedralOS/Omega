@@ -145,7 +145,7 @@ fn float_copy_rows<'a>(
     let format = match scalar_type {
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => IeeeFloatFormat::Binary32,
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => IeeeFloatFormat::Binary64,
-        _ => return None,
+        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => return None,
     };
     let (to_bits, from_bits) = match format {
         IeeeFloatFormat::Binary32 => (env.float32_to_bits_row?, env.bits_to_float32_row?),
@@ -298,6 +298,8 @@ pub(super) fn validate_jump_row(
 }
 
 pub(super) fn call_target_at(instruction: &SelectedInstruction) -> Option<SelectedCallTarget> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted body-call target recognizer (excludes TailCall terminators); non-call kinds return None.
     match instruction.kind {
         SelectedInstructionKind::CallUnit { target }
         | SelectedInstructionKind::CallScalar { target }
@@ -681,7 +683,28 @@ fn check_inline_eligibility(
             {
                 outgoing_map.contains_key(&slot)
             }
-            _ => true,
+            SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | SelectedMemoryAccessRole::AddressOutgoing { .. }
+            | SelectedMemoryAccessRole::ReadReturnedView { .. }
+            | SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::ReadElementView { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. }
+            | SelectedMemoryAccessRole::ReadPlace
+            | SelectedMemoryAccessRole::WritePlace
+            | SelectedMemoryAccessRole::ReadBacking
+            | SelectedMemoryAccessRole::WriteBacking
+            | SelectedMemoryAccessRole::ReadBackingSpan
+            | SelectedMemoryAccessRole::WriteBackingSpan
+            | SelectedMemoryAccessRole::ReadLocal { .. }
+            | SelectedMemoryAccessRole::WriteLocal { .. }
+            | SelectedMemoryAccessRole::AddressLocal { .. } => true,
         });
     if !caller_inst_outgoing_ok || !caller_mem_outgoing_ok {
         return None;
@@ -846,7 +869,28 @@ fn check_inline_eligibility(
             {
                 return None;
             }
-            _ => {}
+            SelectedMemoryAccessRole::ReadLocal { .. }
+            | SelectedMemoryAccessRole::WriteLocal { .. }
+            | SelectedMemoryAccessRole::AddressLocal { .. }
+            | SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | SelectedMemoryAccessRole::AddressOutgoing { .. }
+            | SelectedMemoryAccessRole::ReadReturnedView { .. }
+            | SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::ReadElementView { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. }
+            | SelectedMemoryAccessRole::ReadPlace
+            | SelectedMemoryAccessRole::WritePlace
+            | SelectedMemoryAccessRole::ReadBacking
+            | SelectedMemoryAccessRole::WriteBacking
+            | SelectedMemoryAccessRole::ReadBackingSpan
+            | SelectedMemoryAccessRole::WriteBackingSpan => {}
         }
     }
 
@@ -1059,7 +1103,13 @@ fn check_inline_eligibility(
                 VirtualRegisterOrigin::AbiTransport {
                     place, byte_offset, ..
                 } => ParamOriginKind::AbiTransport { place, byte_offset },
-                _ => return None,
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::BlockParameter { .. }
+                | VirtualRegisterOrigin::InstructionScratch { .. }
+                | VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. }
+                | VirtualRegisterOrigin::InstructionResult { .. } => return None,
             };
             arg_copies.push(ParamCopySpec {
                 caller_arg: caller_arg_op.virtual_register,
@@ -1130,13 +1180,15 @@ fn instruction_is_inline_safe(
     ) {
         return false;
     }
-    match inst.kind {
+    // All slot-bearing instructions were already validated exhaustively above via
+    // `frame_slot_and_offset` and `slot_ref()`. Reject only function-scoped metadata
+    // ops (`NormalizedForeignCall`, `ImageAddress` whose Stage 14 byte-literal rows
+    // bind to the owning function's `row.operation`).
+    !matches!(
+        inst.kind,
         SelectedInstructionKind::NormalizedForeignCall { .. }
-        // Stage 14 matches `ImageAddress` byte literals to the owning function's `row.operation`,
-        // so callees referencing byte literals cannot be inlined.
-        | SelectedInstructionKind::ImageAddress { .. } => false,
-        _ => true,
-    }
+            | SelectedInstructionKind::ImageAddress { .. }
+    )
 }
 
 fn apply_inline(
@@ -1202,7 +1254,26 @@ fn apply_inline(
                         access.role = SelectedMemoryAccessRole::AddressLocal { slot: mapped };
                     }
                 }
-                _ => {}
+                SelectedMemoryAccessRole::ReadReturnedView { .. }
+                | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                | SelectedMemoryAccessRole::WriteByteSpan { .. }
+                | SelectedMemoryAccessRole::WriteByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::ReadElementView { .. }
+                | SelectedMemoryAccessRole::WriteElementView { .. }
+                | SelectedMemoryAccessRole::ReadPlace
+                | SelectedMemoryAccessRole::WritePlace
+                | SelectedMemoryAccessRole::ReadBacking
+                | SelectedMemoryAccessRole::WriteBacking
+                | SelectedMemoryAccessRole::ReadBackingSpan
+                | SelectedMemoryAccessRole::WriteBackingSpan
+                | SelectedMemoryAccessRole::ReadLocal { .. }
+                | SelectedMemoryAccessRole::WriteLocal { .. }
+                | SelectedMemoryAccessRole::AddressLocal { .. } => {}
             }
         }
     }
@@ -1497,7 +1568,21 @@ fn apply_inline(
                     },
                 }
             }
-            other => {
+            other @ (SelectedTerminator::Jump { .. }
+            | SelectedTerminator::ConditionalBranch { .. }
+            | SelectedTerminator::ConditionalBranchZero { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::TailCall { .. }) => {
                 let new_term_id = alloc_inst_id();
                 inst_map.insert(old_term_id, new_term_id);
                 let mut cloned_term = other.clone();
@@ -1856,7 +1941,23 @@ fn apply_inline(
             | SelectedMemoryAccessRole::AddressOutgoing { slot } => {
                 *slot = plan.callee_outgoing_map[slot];
             }
-            _ => {}
+            SelectedMemoryAccessRole::ReadReturnedView { .. }
+            | SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::ReadElementView { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. }
+            | SelectedMemoryAccessRole::ReadPlace
+            | SelectedMemoryAccessRole::WritePlace
+            | SelectedMemoryAccessRole::ReadBacking
+            | SelectedMemoryAccessRole::WriteBacking
+            | SelectedMemoryAccessRole::ReadBackingSpan
+            | SelectedMemoryAccessRole::WriteBackingSpan => {}
         }
         caller.memory_accesses.push(cloned);
     }
@@ -1928,7 +2029,7 @@ fn remap_callee_instruction(
                     *byte_offset = new_offset;
                 }
             }
-            _ => {}
+            FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming { .. } => {}
         }
     }
     cloned

@@ -4,6 +4,8 @@ pub(super) fn can_promote_packed_keys(
     packed_keys: &PackedRegKeys,
     kind: &SelectedInstructionKind,
 ) -> bool {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Only packed ops requiring extra target keys are gated here; all other packed ops use baseline keys already checked.
     match kind {
         SelectedInstructionKind::PackedConcatU8x8 => packed_keys.concat_u8x8_reg.is_some(),
         SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
@@ -50,6 +52,8 @@ impl<'a> BlockCtx<'a> {
                 None => false,
             }
         };
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Only deinterleave/interleave ops need extra address/key preconditions; other packed ops pass directly to lowering.
         match &inst.kind {
             SelectedInstructionKind::PackedConcatU8x8 => self.packed_keys.concat_u8x8_reg.is_some(),
             SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
@@ -133,6 +137,8 @@ impl<'a> BlockCtx<'a> {
     ) -> Result<(), StructuralRewriteError> {
         // AoS <-> SoA multi-register NEON forms (`ld3`/`ld4`/`st3`/`st4`) map directly between
         // contiguous memory and 3 or 4 `VECTOR128` registers.
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Specialized fast-path ops return early; remaining packed ops proceed to the general dispatch below.
         match inst.kind {
             SelectedInstructionKind::PackedDeinterleave3U8x16
             | SelectedInstructionKind::PackedDeinterleave4U8x16 => {
@@ -412,6 +418,8 @@ impl<'a> BlockCtx<'a> {
             inputs.push(v);
         }
 
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Caller only invokes promote_packed_inst after packed_op_spec matched inst.kind.
         let (main_id_opt, v_out) = match &inst.kind {
             SelectedInstructionKind::PackedAddI16x8 => {
                 // Fuse `(m & x) + ((!m) & y)` -> `PackedBitSelectI16x8Reg(m, x, y)` (bsl/bit/bif).

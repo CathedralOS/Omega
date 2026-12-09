@@ -93,6 +93,8 @@ pub(crate) fn constant_operands(
     function: &SelectedFunction,
     compare: &SelectedInstruction,
 ) -> Result<(u64, u64), ConditionStateError> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted scalar-compare recognizer; non-compare instructions fail closed with ConditionStateError::Use.
     match compare.kind {
         SelectedInstructionKind::CompareI64 => {
             if compare.operands.len() != 2 {

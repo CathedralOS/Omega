@@ -376,6 +376,8 @@ machine test_g9_exhaustive_introspect_and_plan_verifier(
     // 1. Exhaustive opcode & effect table: known opcodes classify cleanly, unassigned numbers fail closed to EFF_BARRIER.
     let ins_add_exact: |fir|::Inst = |fir|::Inst { op: |fir|::OP_ADD_TRAP, type_id: |fir|::TY_U64, dst: 1, arg0: 1, arg1: 2, imm: |fir|::ARITH_EXACT, src_tok: 0 };
     let ins_add_trap: |fir|::Inst = |fir|::Inst { op: |fir|::OP_ADD_TRAP, type_id: |fir|::TY_U64, dst: 1, arg0: 1, arg1: 2, imm: |fir|::ARITH_TRAP, src_tok: 0 };
+    let ins_div_exact: |fir|::Inst = |fir|::Inst { op: |fir|::OP_DIV_TRAP, type_id: |fir|::TY_U64, dst: 1, arg0: 1, arg1: 2, imm: |fir|::ARITH_EXACT, src_tok: 0 };
+    let ins_mod_exact: |fir|::Inst = |fir|::Inst { op: |fir|::OP_MOD_TRAP, type_id: |fir|::TY_U64, dst: 1, arg0: 1, arg1: 2, imm: |fir|::ARITH_EXACT, src_tok: 0 };
     let ins_read: |fir|::Inst = |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 0 };
     let ins_store: |fir|::Inst = |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 0 };
     let ins_call: |fir|::Inst = |fir|::Inst { op: |fir|::OP_CALL, type_id: |fir|::TY_U64, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 0 };
@@ -392,6 +394,12 @@ machine test_g9_exhaustive_introspect_and_plan_verifier(
         && |intr|::op_is_dce_eliminable(ins_add_exact)
         && |intr|::op_effect(ins_add_trap) == |intr|::EFF_MAY_TRAP
         && !|intr|::op_is_dce_eliminable(ins_add_trap)
+        && |intr|::op_effect(ins_div_exact) == |intr|::EFF_MAY_TRAP
+        && !|intr|::op_is_pure(ins_div_exact)
+        && !|intr|::op_is_dce_eliminable(ins_div_exact)
+        && |intr|::op_effect(ins_mod_exact) == |intr|::EFF_MAY_TRAP
+        && !|intr|::op_is_pure(ins_mod_exact)
+        && !|intr|::op_is_dce_eliminable(ins_mod_exact)
         && |intr|::op_effect(ins_read) == |intr|::EFF_READS_MEM
         && |intr|::op_reads_memory(ins_read) && !|intr|::op_writes_memory(ins_read)
         && |intr|::op_effect(ins_store) == |intr|::EFF_WRITES_MEM

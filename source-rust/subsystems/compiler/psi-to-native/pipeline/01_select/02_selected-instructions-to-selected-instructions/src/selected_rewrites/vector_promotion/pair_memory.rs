@@ -65,6 +65,8 @@ fn classify_candidate(inst: &SelectedInstruction) -> Option<PairCandidate> {
     {
         return None;
     }
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted AArch64 ldp/stp pairable load/store recognizer; other kinds return None.
     let (kind, byte_offset) = match inst.kind {
         SelectedInstructionKind::Load64 { byte_offset } => (PairKind::Load64, byte_offset),
         SelectedInstructionKind::Store {
@@ -145,6 +147,8 @@ impl BlockDisjointInfo {
         let mut copies: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
         for block in &function.blocks {
             for inst in &block.instructions {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Local-slot pointer collection tracks only FrameAddress/CopyI64/AddressOffset.
                 match inst.kind {
                     SelectedInstructionKind::FrameAddress {
                         slot: FrameStorageSlotId::Local(local),
@@ -251,6 +255,8 @@ impl BlockDisjointInfo {
 
         // Track block-local FrameAddress(Outgoing/Local) definitions and copies.
         for (idx, inst) in insts.iter().enumerate() {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Block-local slot pointer tracking recognizes only FrameAddress/CopyI64/AddressOffset.
             match inst.kind {
                 SelectedInstructionKind::FrameAddress { slot, byte_offset }
                     if inst.operands.len() == 1 =>
@@ -269,7 +275,9 @@ impl BlockDisjointInfo {
                                     outgoing_escape_idx.push((out, usize::MAX));
                                 }
                             }
-                            _ => {}
+                            FrameStorageSlotId::Local(_)
+                            | FrameStorageSlotId::ActivationBase
+                            | FrameStorageSlotId::Incoming { .. } => {}
                         }
                     }
                 }
@@ -375,7 +383,9 @@ impl BlockDisjointInfo {
                     .map_or(0, |&(_, e)| e);
                 (before_idx < esc).then_some(SlotAccessOrigin::PreCallOutgoing(out, total))
             }
-            _ => None,
+            FrameStorageSlotId::Local(_)
+            | FrameStorageSlotId::ActivationBase
+            | FrameStorageSlotId::Incoming { .. } => None,
         }
     }
 
@@ -402,7 +412,9 @@ impl BlockDisjointInfo {
                     return None;
                 }
             }
-            _ => return None,
+            FrameStorageSlotId::Local(_)
+            | FrameStorageSlotId::ActivationBase
+            | FrameStorageSlotId::Incoming { .. } => return None,
         };
         Some((origin, width))
     }
@@ -532,6 +544,8 @@ fn collect_global_non_escaping_local_ptrs(
     let mut edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Global local-pointer collection tracks only FrameAddress/CopyI64/AddressOffset.
             match inst.kind {
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(local),
@@ -605,7 +619,16 @@ fn remap_vreg_origin_instruction(
         {
             *instruction = to;
         }
-        _ => {}
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::EntryParameter { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::BlockParameter { .. }
+        | VirtualRegisterOrigin::InstructionScratch { .. }
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::AbiTransport { .. }
+        | VirtualRegisterOrigin::InstructionResult { .. } => {}
     }
 }
 
@@ -665,7 +688,8 @@ pub(super) fn pair_aarch64_loads_and_stores(
                 .filter(|ma| matches!(ma.role, SelectedMemoryAccessRole::AddressLocal { .. }))
                 .filter_map(|ma| match ma.origin {
                     selected_instructions::SelectedMemoryAccessOrigin::Operation(op) => Some(op),
-                    _ => None,
+                    selected_instructions::SelectedMemoryAccessOrigin::Edge(_)
+                    | selected_instructions::SelectedMemoryAccessOrigin::Block(_) => None,
                 })
                 .collect()
         } else {

@@ -9,6 +9,7 @@ establish the correctness of every rewrite.
 */
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[macro_use]
 extern crate selected_instruction_analyses;
@@ -167,7 +168,13 @@ pub fn optimize_selected_instructions(
             run_pre_allocation_optimizations(legality)
                 .map_err(SelectedInstructionOptimizationError::PreAllocation)?,
         ),
-        _ => return Err(SelectedInstructionOptimizationError::UnsupportedComposition),
+        OptimizationExecutionPhase::Psi
+        | OptimizationExecutionPhase::TargetOperations
+        | OptimizationExecutionPhase::AllocationRecovery
+        | OptimizationExecutionPhase::PostAllocationMachine
+        | OptimizationExecutionPhase::FunctionRelativeLayout => {
+            return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
+        }
     };
     let current = match &run {
         CompletedRun::SelectedLowering(run) => run
@@ -270,7 +277,13 @@ fn availability_for_phase(
         | OptimizationExecutionPhase::SelectedLowering => {
             Ok(AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews)
         }
-        _ => Err(SelectedInstructionOptimizationError::UnsupportedComposition),
+        OptimizationExecutionPhase::Psi
+        | OptimizationExecutionPhase::TargetOperations
+        | OptimizationExecutionPhase::AllocationRecovery
+        | OptimizationExecutionPhase::PostAllocationMachine
+        | OptimizationExecutionPhase::FunctionRelativeLayout => {
+            Err(SelectedInstructionOptimizationError::UnsupportedComposition)
+        }
     }
 }
 

@@ -76,7 +76,15 @@ fn collect_protected_sets(
         .iter()
         .filter_map(|r| match r.origin {
             VirtualRegisterOrigin::StructuralObservation { instruction, .. } => Some(instruction),
-            _ => None,
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::EntryParameter { .. }
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::BlockParameter { .. }
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. }
+            | VirtualRegisterOrigin::InstructionResult { .. } => None,
         })
         .collect();
     protected_structural_obs_insts.sort_unstable();
@@ -103,7 +111,16 @@ fn collect_protected_sets(
                     {
                         Some(r.id)
                     }
-                    _ => None,
+                    VirtualRegisterOrigin::ActivationOwner
+                    | VirtualRegisterOrigin::EntryParameter { .. }
+                    | VirtualRegisterOrigin::StructuralParameter { .. }
+                    | VirtualRegisterOrigin::BlockParameter { .. }
+                    | VirtualRegisterOrigin::InstructionScratch { .. }
+                    | VirtualRegisterOrigin::StructuralObservation { .. }
+                    | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                    | VirtualRegisterOrigin::SpillAddress { .. }
+                    | VirtualRegisterOrigin::AbiTransport { .. }
+                    | VirtualRegisterOrigin::InstructionResult { .. } => None,
                 })
                 .collect()
         };
@@ -155,6 +172,8 @@ fn is_inst_unprotected(
 }
 
 fn scalar_mem_spec(kind: SelectedInstructionKind) -> Option<(u32, u32)> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted scalar memory-op recognizer; other kinds return None.
     match kind {
         SelectedInstructionKind::Load8 { byte_offset } => Some((byte_offset, 1)),
         SelectedInstructionKind::Load16 { byte_offset } => Some((byte_offset, 2)),
@@ -172,6 +191,8 @@ fn set_scalar_mem_offset(
     kind: SelectedInstructionKind,
     new_offset: u32,
 ) -> SelectedInstructionKind {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted scalar memory-op offset update; unmatched kinds return unchanged.
     match kind {
         SelectedInstructionKind::Load8 { .. } => SelectedInstructionKind::Load8 {
             byte_offset: new_offset,
@@ -504,6 +525,8 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                     &protected_abi_transport_vregs,
                 )
             {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted address/constant CSE key extraction; other instructions are skipped.
                 let (key, dst, max_dist) = match inst.kind {
                     SelectedInstructionKind::AddressOffset { byte_offset }
                         if inst.operands.len() == 2

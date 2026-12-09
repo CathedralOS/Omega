@@ -8851,7 +8851,16 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                 | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { when_less, .. } => {
                     Some(when_less.block)
                 }
-                _ => None,
+                SelectedTerminator::EliminateEmpty { .. }
+                | SelectedTerminator::InvokeNoNormal { .. }
+                | SelectedTerminator::OperationInvokeNoNormal { .. }
+                | SelectedTerminator::OperationTrap { .. }
+                | SelectedTerminator::Crash { .. }
+                | SelectedTerminator::PrivilegeExit { .. }
+                | SelectedTerminator::HostedExitProcess { .. }
+                | SelectedTerminator::Jump { .. }
+                | SelectedTerminator::Return { .. }
+                | SelectedTerminator::TailCall { .. } => None,
             };
             if let Some(ft_block) = ft {
                 let dst = pos_of(ft_block).expect("fallthrough target must exist");

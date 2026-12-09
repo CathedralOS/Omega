@@ -65,6 +65,8 @@ pub(super) fn fold_scalar_immediates(
             if has_fixed_or_tied {
                 continue;
             }
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Constant and mod-64 mask pre-scan only collects MaterializeI64 and BitwiseAndI64Mask; other instructions are skipped.
             match inst.kind {
                 SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
                     let dst = inst.operands[0].virtual_register;
@@ -145,6 +147,8 @@ pub(super) fn fold_scalar_immediates(
                 .iter()
                 .any(|o| o.fixed_view.is_some() || o.tied_to.is_some());
             if !has_fixed_or_tied {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted immediate-folding peephole match; unmatched instructions are left unchanged.
                 match inst.kind {
                     SelectedInstructionKind::MaterializeI64 { value }
                         if inst.operands.len() == 1 =>

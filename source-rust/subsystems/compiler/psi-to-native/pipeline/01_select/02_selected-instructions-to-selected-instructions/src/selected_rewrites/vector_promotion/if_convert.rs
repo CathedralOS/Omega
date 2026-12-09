@@ -50,6 +50,8 @@ const MAX_SELECTS_PER_DIAMOND: usize = 4;
 fn local_frame_store_target(
     kind: SelectedInstructionKind,
 ) -> Option<(LocalStorageSlotId, u32, u8)> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Targeted integer local-frame store recognizer; non-integer stores return None.
     match kind {
         SelectedInstructionKind::Store64 {
             slot: FrameStorageSlotId::Local(slot),
@@ -125,7 +127,7 @@ fn lookup_const_01(vreg: VirtualRegisterId, inst_slices: &[&[SelectedInstruction
                 return match value {
                     IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => Some(0),
                     IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => Some(1),
-                    _ => None,
+                    IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => None,
                 };
             }
         }
@@ -741,7 +743,18 @@ fn extract_conditional_branch(
             when_less,
             None,
         )),
-        _ => None,
+        SelectedTerminator::ConditionalBranch { .. }
+        | SelectedTerminator::ConditionalBranchZero { .. }
+        | SelectedTerminator::Jump { .. }
+        | SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => None,
     }
 }
 
@@ -781,7 +794,13 @@ fn replace_vreg_uses(
                 };
                 sv_by_vreg.insert(r.id, sv);
             }
-            _ => {}
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. } => {}
         }
     }
     let rewrite_succ = |succ: &mut selected_instructions::SelectedSuccessor| {
@@ -812,7 +831,15 @@ fn replace_vreg_uses(
                 } => {
                     *r = resolve(*r);
                 }
-                _ => {}
+                selected_instructions::SelectedStructuralTransport::Address {
+                    base: selected_instructions::SelectedAddressBase::Local(_),
+                    ..
+                }
+                | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                    base: selected_instructions::SelectedAddressBase::Local(_),
+                    ..
+                }
+                | selected_instructions::SelectedStructuralTransport::Unused => {}
             }
         }
         if let Some(case) = &mut succ.structural_case {
@@ -1554,7 +1581,10 @@ pub(super) fn if_convert_diamonds(
                     None,
                 ))
             }
-            _ => None,
+            SelectedBlockOrigin::Source(_)
+            | SelectedBlockOrigin::Operation { .. }
+            | SelectedBlockOrigin::CaseDispatch { .. }
+            | SelectedBlockOrigin::EdgeTransfer { .. } => None,
         };
         let Some((join_role, join_psi_edge)) = join_edge_plan else {
             continue;
@@ -1996,7 +2026,13 @@ pub(super) fn if_convert_diamonds(
                         | VirtualRegisterOrigin::InstructionResult { source_value, .. } => {
                             Some(source_value)
                         }
-                        _ => None,
+                        VirtualRegisterOrigin::ActivationOwner
+                        | VirtualRegisterOrigin::StructuralParameter { .. }
+                        | VirtualRegisterOrigin::InstructionScratch { .. }
+                        | VirtualRegisterOrigin::StructuralObservation { .. }
+                        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                        | VirtualRegisterOrigin::SpillAddress { .. }
+                        | VirtualRegisterOrigin::AbiTransport { .. } => None,
                     });
                 if let Some(sv) = existing_sv {
                     new_bindings[bi].semantic.argument = sv;

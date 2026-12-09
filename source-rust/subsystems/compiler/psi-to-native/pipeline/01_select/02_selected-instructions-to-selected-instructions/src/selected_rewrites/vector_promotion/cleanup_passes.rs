@@ -73,6 +73,8 @@ pub(super) fn fuse_neon_reg_ops(
         sshr16_defs.clear();
 
         for (i_idx, inst) in block.instructions.iter_mut().enumerate() {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Targeted fused-shift/mask peephole match; unmatched instructions are left unchanged.
             match inst.kind {
                 SelectedInstructionKind::PackedMulI32x4Reg if inst.operands.len() == 3 => {
                     let a = inst.operands[0].virtual_register;
@@ -472,7 +474,22 @@ pub(super) fn fuse_compare_zero_branches(
             {
                 SelectedInstructionKind::BranchIfZeroI64
             }
-            _ => continue,
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::Jump { .. }
+            | SelectedTerminator::ConditionalBranch { .. }
+            | SelectedTerminator::ConditionalBranchZero { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => continue,
         };
         let cmp = block.instructions.pop().expect("checked last above");
         let term = selected_instructions::terminator_instruction_mut(&mut block.terminator);
@@ -516,12 +533,11 @@ pub(super) fn split_x86_tbl_u8x16(
     };
 
     let mut tbl_indices: Vec<VirtualRegisterId> = Vec::new();
-    let mut seen_tbl_indices: HashSet<VirtualRegisterId> = HashSet::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             if inst.kind == SelectedInstructionKind::PackedTblU8x16Reg && inst.operands.len() == 3 {
                 let idx = inst.operands[1].virtual_register;
-                if seen_tbl_indices.insert(idx) {
+                if !tbl_indices.contains(&idx) {
                     tbl_indices.push(idx);
                 }
             }
@@ -589,7 +605,14 @@ pub(super) fn split_x86_tbl_u8x16(
                     def_sites.insert(vreg.id, DefSite::BlockStart { block_idx: b_idx });
                 }
             }
-            _ => {}
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. }
+            | VirtualRegisterOrigin::InstructionResult { .. } => {}
         }
     }
     for (b_idx, block) in function.blocks.iter().enumerate() {
@@ -608,6 +631,8 @@ pub(super) fn split_x86_tbl_u8x16(
                         });
                 }
             }
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Only tracks instructions that sanitize upper byte lanes; other instructions do not seed already_sanitized.
             match inst.kind {
                 SelectedInstructionKind::PackedMaterializeZero if inst.operands.len() == 1 => {
                     let dst = inst.operands[0].virtual_register;
@@ -817,6 +842,8 @@ pub(super) fn forward_split_store32_to_load64(
         let prev_len = frame_ptr.len();
         for block in &function.blocks {
             for inst in &block.instructions {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Only tracks frame pointer provenance through FrameAddress, CopyI64, and AddressOffset.
                 match inst.kind {
                     SelectedInstructionKind::FrameAddress {
                         slot: FrameStorageSlotId::Local(slot),
@@ -921,7 +948,7 @@ pub(super) fn forward_split_store32_to_load64(
                     } => {
                         escaped_local.insert(slot);
                     }
-                    _ => {}
+                    selected_instructions::SelectedStructuralTransport::Unused => {}
                 }
             }
             if let Some(case) = &succ.structural_case
@@ -1109,6 +1136,8 @@ pub(super) fn forward_split_store32_to_load64(
                         {
                             let val_reg = inst.operands[1].virtual_register;
                             if !multi_def_vregs.contains(&val_reg) {
+                                #[allow(clippy::wildcard_enum_match_arm)]
+                                // Only 32-bit GPR and XMM pointer stores populate stores32; overlapping writes were already invalidated above.
                                 match inst.kind {
                                     SelectedInstructionKind::Store { byte_size: 4, .. } => {
                                         stores32.insert((slot, off), SplitStore32Val::Gpr(val_reg));
@@ -1124,27 +1153,7 @@ pub(super) fn forward_split_store32_to_load64(
                         stores32.retain(|&(s, _), _| s != slot);
                     }
                 }
-            } else if let SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(slot),
-                ..
-            }
-            | SelectedInstructionKind::Store8Frame {
-                slot: FrameStorageSlotId::Local(slot),
-                ..
-            }
-            | SelectedInstructionKind::Store16Frame {
-                slot: FrameStorageSlotId::Local(slot),
-                ..
-            }
-            | SelectedInstructionKind::Store32Frame {
-                slot: FrameStorageSlotId::Local(slot),
-                ..
-            }
-            | SelectedInstructionKind::PackedStore128Frame {
-                slot: FrameStorageSlotId::Local(slot),
-                ..
-            } = inst.kind
-            {
+            } else if let Some(FrameStorageSlotId::Local(slot)) = inst.kind.writes_frame_slot() {
                 stores32.retain(|&(s, _), _| s != slot);
             } else if matches!(
                 inst.kind,
@@ -1354,7 +1363,10 @@ pub(crate) fn fold_constant_branches(
             | VirtualRegisterOrigin::SpillAddress { instruction, .. }
             | VirtualRegisterOrigin::AbiTransport { instruction, .. }
             | VirtualRegisterOrigin::InstructionResult { instruction, .. } => Some(instruction),
-            _ => None,
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::EntryParameter { .. }
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::BlockParameter { .. } => None,
         })
         .collect();
     let settlements: Vec<(SelectedBlockId, usize)> = function
@@ -1403,6 +1415,8 @@ pub(crate) fn fold_constant_branches(
                 if let Some((_, lhs, rhs)) = last_const_cmp
                     && !inst.implicit_uses.is_empty()
                 {
+                    #[allow(clippy::wildcard_enum_match_arm)]
+                    // Any flag reader other than foldable SelectI64/MaterializeBoolean keeps the compare live.
                     match inst.kind {
                         SelectedInstructionKind::SelectI64 { condition }
                             if inst.operands.len() == 3
@@ -1465,6 +1479,8 @@ pub(crate) fn fold_constant_branches(
                 }
 
                 // Track constant comparisons and flag clobbers.
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Any non-compare instruction invalidates last_const_cmp if it writes flags or clobbers units.
                 match inst.kind {
                     SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
                         let l = lookup(inst.operands[0].virtual_register, &local_consts);
@@ -1504,6 +1520,8 @@ pub(crate) fn fold_constant_branches(
                 }
 
                 // Track local constant definitions / invalidations.
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Non-constant-producing instructions conservatively invalidate all defined operands in local_consts.
                 match inst.kind {
                     SelectedInstructionKind::MaterializeI64 { value }
                         if inst.operands.len() == 1 =>
@@ -1591,7 +1609,22 @@ pub(crate) fn fold_constant_branches(
                 {
                     last_const_cmp.map(|(idx, l, r)| ((l as i64) >= (r as i64), Some(idx)))
                 }
-                _ => None,
+                SelectedTerminator::EliminateEmpty { .. }
+                | SelectedTerminator::InvokeNoNormal { .. }
+                | SelectedTerminator::OperationInvokeNoNormal { .. }
+                | SelectedTerminator::OperationTrap { .. }
+                | SelectedTerminator::Crash { .. }
+                | SelectedTerminator::PrivilegeExit { .. }
+                | SelectedTerminator::HostedExitProcess { .. }
+                | SelectedTerminator::Jump { .. }
+                | SelectedTerminator::ConditionalBranch { .. }
+                | SelectedTerminator::ConditionalBranchZero { .. }
+                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                | SelectedTerminator::Return { .. }
+                | SelectedTerminator::TailCall { .. } => None,
             };
 
             decision.and_then(|(take_first, cmp_idx_opt)| {
@@ -1642,7 +1675,16 @@ pub(crate) fn fold_constant_branches(
                         if take_first { when_not_less } else { when_less },
                         if take_first { when_less } else { when_not_less },
                     )),
-                    _ => None,
+                    SelectedTerminator::EliminateEmpty { .. }
+                    | SelectedTerminator::InvokeNoNormal { .. }
+                    | SelectedTerminator::OperationInvokeNoNormal { .. }
+                    | SelectedTerminator::OperationTrap { .. }
+                    | SelectedTerminator::Crash { .. }
+                    | SelectedTerminator::PrivilegeExit { .. }
+                    | SelectedTerminator::HostedExitProcess { .. }
+                    | SelectedTerminator::Jump { .. }
+                    | SelectedTerminator::Return { .. }
+                    | SelectedTerminator::TailCall { .. } => None,
                 };
                 target_info.and_then(|(term_inst, live_succ, dead_succ)| {
                     if live_succ.structural_case.is_some()
@@ -1827,7 +1869,9 @@ pub(crate) fn fold_constant_branches(
                             | VirtualRegisterOrigin::InstructionResult { instruction, .. } => {
                                 dead_insts.contains(&instruction)
                             }
-                            _ => false,
+                            VirtualRegisterOrigin::ActivationOwner
+                            | VirtualRegisterOrigin::EntryParameter { .. }
+                            | VirtualRegisterOrigin::StructuralParameter { .. } => false,
                         }
                 });
                 let drops_protected =
@@ -1915,7 +1959,9 @@ pub(crate) fn fold_constant_branches(
                         | VirtualRegisterOrigin::InstructionResult { instruction, .. } => {
                             !dead_insts.contains(&instruction)
                         }
-                        _ => true,
+                        VirtualRegisterOrigin::ActivationOwner
+                        | VirtualRegisterOrigin::EntryParameter { .. }
+                        | VirtualRegisterOrigin::StructuralParameter { .. } => true,
                     });
                 }
             }
@@ -1982,6 +2028,8 @@ pub(super) fn eliminate_redundant_sign_extends(
                        get_cb: &dyn Fn(VirtualRegisterId) -> Option<u8>,
                        get_sb: &dyn Fn(VirtualRegisterId) -> Option<u8>|
      -> Option<(VirtualRegisterId, Option<u8>, Option<u8>)> {
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Bit-width transfer function only narrows known-width ops; other instructions return None (unknown width).
         match inst.kind {
             SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
                 let dst = inst.operands[0].virtual_register;
@@ -2183,6 +2231,8 @@ pub(super) fn eliminate_redundant_sign_extends(
         let mut local_cb: HashMap<VirtualRegisterId, u8> = HashMap::new();
         let mut local_sb: HashMap<VirtualRegisterId, u8> = HashMap::new();
         for inst in &mut block.instructions {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Targeted redundant sign-extension recognizer; other instructions are skipped.
             let need_sb = match inst.kind {
                 SelectedInstructionKind::SignExtendI8 => Some(8u8),
                 SelectedInstructionKind::SignExtendI16 => Some(16u8),
