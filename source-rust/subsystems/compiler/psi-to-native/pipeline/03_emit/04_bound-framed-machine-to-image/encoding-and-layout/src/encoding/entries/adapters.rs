@@ -1,14 +1,48 @@
 //! Encode already settled physical adapter instructions.
+#![deny(clippy::wildcard_enum_match_arm)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdapterEncodingError;
 use AdapterEncodingError as Error;
-use calling_conventions::{MachineRegister, gpr_code};
+use calling_conventions::{MachineRegister, adapter_register_view_name, gpr_code};
 use post_allocation_machine::adapters::{
     AdapterInstructions, AdapterOperation, Scalar32Operation, X86AdapterTemplate, X86Condition,
     X86DescriptorTable,
 };
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
+use selected_instructions::{
+    MachineAlternativeFamily as Family, MachineAlternativeKey, SelectedInstructionKind as Kind,
+};
 use target::Architecture;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NativeAdapterArch {
+    X86_64,
+    Aarch64,
+}
+
+impl NativeAdapterArch {
+    const fn from_architecture(architecture: Architecture) -> Result<Self, Error> {
+        match architecture {
+            Architecture::X86_64 => Ok(Self::X86_64),
+            Architecture::Aarch64 => Ok(Self::Aarch64),
+            Architecture::Wasm32 | Architecture::Wasm64 => Err(AdapterEncodingError),
+        }
+    }
+
+    fn validated_register_model(self) -> &'static ValidatedPhysicalRegisterModel {
+        match self {
+            Self::X86_64 => isa_x86_64::validated_x86_64_physical_register_model(),
+            Self::Aarch64 => isa_aarch64::validated_aarch64_physical_register_model(),
+        }
+    }
+
+    const fn call_relocation_offset_within_instruction(self) -> usize {
+        match self {
+            Self::X86_64 => 1,
+            Self::Aarch64 => 0,
+        }
+    }
+}
 
 fn template_bytes(template: X86AdapterTemplate) -> &'static [u8] {
     match template {
@@ -40,49 +74,45 @@ fn template_bytes(template: X86AdapterTemplate) -> &'static [u8] {
     }
 }
 pub fn encode_instructions(instructions: &AdapterInstructions) -> Result<(Vec<u8>, usize), Error> {
-    let model = match instructions.architecture {
-        Architecture::X86_64 => isa_x86_64::validated_x86_64_physical_register_model(),
-        Architecture::Aarch64 => isa_aarch64::validated_aarch64_physical_register_model(),
-        Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
-    };
+    let arch = NativeAdapterArch::from_architecture(instructions.architecture)?;
+    let model = arch.validated_register_model();
     let mut bytes = Vec::new();
     let mut call_field = None;
     for operation in &instructions.operations {
         if matches!(operation, AdapterOperation::Call) {
-            let field =
-                bytes.len() + usize::from(instructions.architecture == Architecture::X86_64);
+            let field = bytes.len() + arch.call_relocation_offset_within_instruction();
             if call_field.replace(field).is_some() {
                 return Err(AdapterEncodingError);
             }
         }
-        encode_operation(instructions.architecture, model, operation, &mut bytes)?;
+        encode_native_operation(arch, model, operation, &mut bytes)?;
     }
     Ok((bytes, call_field.ok_or(AdapterEncodingError)?))
 }
+
 fn view(
     model: &ValidatedPhysicalRegisterModel,
     register: MachineRegister,
     size: u8,
 ) -> Result<RegisterViewId, Error> {
-    let name = match register {
-        MachineRegister::Aarch64X(number) if number < 31 => format!("x{number}"),
-        MachineRegister::Aarch64V(number) if number < 32 => {
-            format!("{}{number}", if size == 16 { "q" } else { "d" })
-        }
-        MachineRegister::X86Xmm(number) if number < 16 => format!("xmm{number}"),
-        register => [
-            "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11",
-            "r12", "r13", "r14", "r15",
-        ]
-        .get(usize::from(gpr_code(register).ok_or(AdapterEncodingError)?))
-        .ok_or(AdapterEncodingError)?
-        .to_string(),
-    };
+    if register.architecture() != model.model().architecture {
+        return Err(AdapterEncodingError);
+    }
+    let name = adapter_register_view_name(register, size).ok_or(AdapterEncodingError)?;
     model
         .model()
-        .view_named(&name)
+        .view_named(name)
         .map(|view| view.id)
         .ok_or(AdapterEncodingError)
+}
+
+fn sign_extend_form(bits: u16) -> Result<(Kind, MachineAlternativeKey), Error> {
+    let (kind, family) = match bits {
+        8 => (Kind::SignExtendI8, Family::SignExtendI8),
+        16 => (Kind::SignExtendI16, Family::SignExtendI16),
+        _ => return Err(AdapterEncodingError),
+    };
+    Ok((kind, MachineAlternativeKey { family, variant: 0 }))
 }
 
 pub(crate) fn encode_operation(
@@ -91,37 +121,46 @@ pub(crate) fn encode_operation(
     operation: &AdapterOperation,
     bytes: &mut Vec<u8>,
 ) -> Result<(), Error> {
+    let arch = NativeAdapterArch::from_architecture(architecture)?;
+    encode_native_operation(arch, model, operation, bytes)
+}
+
+fn encode_native_operation(
+    arch: NativeAdapterArch,
+    model: &ValidatedPhysicalRegisterModel,
+    operation: &AdapterOperation,
+    bytes: &mut Vec<u8>,
+) -> Result<(), Error> {
+    let encoded = match arch {
+        NativeAdapterArch::X86_64 => encode_x86_64_operation(model, operation)?,
+        NativeAdapterArch::Aarch64 => encode_aarch64_operation(model, operation)?,
+    };
+    bytes.extend_from_slice(&encoded);
+    Ok(())
+}
+
+fn encode_aarch64_operation(
+    model: &ValidatedPhysicalRegisterModel,
+    operation: &AdapterOperation,
+) -> Result<Vec<u8>, Error> {
     use AdapterOperation as Op;
-    let encoded = match *operation {
+    Ok(match *operation {
         Op::Frame {
             bytes: frame,
             interval,
             touches,
             enter,
         } => {
-            let frame = match architecture {
-                Architecture::X86_64 => isa_x86_64::encode_system_v_amd64_frame_protocol(
-                    model,
-                    u64::from(frame),
-                    isa_x86_64::X86_64StackProbe {
-                        interval_bytes: interval,
-                        touches,
-                    },
-                    &[],
-                )
-                .map_err(|_| AdapterEncodingError)?,
-                Architecture::Aarch64 => isa_aarch64::encode_aapcs64_frame_protocol(
-                    model,
-                    u64::from(frame),
-                    isa_aarch64::Aarch64StackProbe {
-                        interval_bytes: interval,
-                        touches,
-                    },
-                    &[],
-                )
-                .map_err(|_| AdapterEncodingError)?,
-                Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
-            };
+            let frame = isa_aarch64::encode_aapcs64_frame_protocol(
+                model,
+                u64::from(frame),
+                isa_aarch64::Aarch64StackProbe {
+                    interval_bytes: interval,
+                    touches,
+                },
+                &[],
+            )
+            .map_err(|_| AdapterEncodingError)?;
             if enter {
                 frame.prologue
             } else {
@@ -134,133 +173,164 @@ pub(crate) fn encode_operation(
             size,
             load,
             scratch,
-        } => {
-            let register = view(model, register, size)?;
-            match architecture {
-                Architecture::X86_64 => {
-                    isa_x86_64::encode_x86_64_frame_memory(model, register, offset, size, load)
-                        .map_err(|_| AdapterEncodingError)?
-                }
-                Architecture::Aarch64 => isa_aarch64::encode_aarch64_frame_memory(
-                    model,
-                    register,
-                    offset,
-                    size,
-                    load,
-                    view(model, scratch, 8)?,
-                )
-                .map_err(|_| AdapterEncodingError)?,
-                Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
-            }
-        }
+        } => isa_aarch64::encode_aarch64_frame_memory(
+            model,
+            view(model, register, size)?,
+            offset,
+            size,
+            load,
+            view(model, scratch, 8)?,
+        )
+        .map_err(|_| AdapterEncodingError)?,
         Op::PointerMemory {
             register,
             base,
             offset,
             size,
             load,
-        } => {
-            let (register, base) = (view(model, register, size)?, view(model, base, 8)?);
-            match architecture {
-                Architecture::X86_64 => isa_x86_64::encode_x86_64_pointer_memory(
-                    model, register, base, offset, size, load,
-                )
-                .map_err(|_| AdapterEncodingError)?,
-                Architecture::Aarch64 => isa_aarch64::encode_aarch64_pointer_memory(
-                    model, register, base, offset, size, load,
-                )
-                .map_err(|_| AdapterEncodingError)?,
-                Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
-            }
+        } => isa_aarch64::encode_aarch64_pointer_memory(
+            model,
+            view(model, register, size)?,
+            view(model, base, 8)?,
+            offset,
+            size,
+            load,
+        )
+        .map_err(|_| AdapterEncodingError)?,
+        Op::FrameAddress { register, offset } => {
+            isa_aarch64::encode_aarch64_frame_address(model, view(model, register, 8)?, offset)
+                .map_err(|_| AdapterEncodingError)?
         }
-        Op::FrameAddress { register, offset } => match architecture {
-            Architecture::X86_64 => {
-                isa_x86_64::encode_x86_64_frame_address(model, view(model, register, 8)?, offset)
-                    .map_err(|_| AdapterEncodingError)?
-            }
-            Architecture::Aarch64 => {
-                isa_aarch64::encode_aarch64_frame_address(model, view(model, register, 8)?, offset)
-                    .map_err(|_| AdapterEncodingError)?
-            }
-            Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
-        },
         Op::AlignedFrameAddress {
             register,
             offset,
             alignment,
             member,
-        } => match architecture {
-            Architecture::X86_64 => isa_x86_64::encode_x86_64_aligned_frame_address(
-                model,
-                view(model, register, 8)?,
-                offset,
-                alignment,
-                member,
-            )
-            .map_err(|_| AdapterEncodingError)?,
-            Architecture::Aarch64 => isa_aarch64::encode_aarch64_aligned_frame_address(
-                model,
-                view(model, register, 8)?,
-                offset,
-                alignment,
-                member,
-            )
-            .map_err(|_| AdapterEncodingError)?,
-            Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
-        },
-        Op::Constant { register, value } => match architecture {
-            Architecture::X86_64 => {
-                isa_x86_64::encode_x86_64_integer_constant(model, view(model, register, 8)?, value)
-                    .map_err(|_| AdapterEncodingError)?
-            }
-            Architecture::Aarch64 => isa_aarch64::encode_aarch64_integer_constant(
-                model,
-                view(model, register, 8)?,
-                value,
-            )
-            .map_err(|_| AdapterEncodingError)?,
-            Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
-        },
+        } => isa_aarch64::encode_aarch64_aligned_frame_address(
+            model,
+            view(model, register, 8)?,
+            offset,
+            alignment,
+            member,
+        )
+        .map_err(|_| AdapterEncodingError)?,
+        Op::Constant { register, value } => {
+            isa_aarch64::encode_aarch64_integer_constant(model, view(model, register, 8)?, value)
+                .map_err(|_| AdapterEncodingError)?
+        }
         Op::SignExtend { register, bits } => {
-            use selected_instructions::{
-                MachineAlternativeFamily as Family, MachineAlternativeKey,
-                SelectedInstructionKind as Kind,
-            };
-            let (kind, family) = match bits {
-                8 => (Kind::SignExtendI8, Family::SignExtendI8),
-                16 => (Kind::SignExtendI16, Family::SignExtendI16),
-                _ => return Err(AdapterEncodingError),
-            };
+            let (kind, key) = sign_extend_form(bits)?;
             let register = view(model, register, 8)?;
-            let operands = [register, register];
-            let key = MachineAlternativeKey { family, variant: 0 };
-            match architecture {
-                Architecture::X86_64 => {
-                    isa_x86_64::encode_x86_64_selected_form(model, kind, key, &operands)
-                        .map_err(|_| AdapterEncodingError)?
-                        .bytes()
-                        .to_vec()
-                }
-                Architecture::Aarch64 => {
-                    isa_aarch64::encode_aarch64_selected_form(model, kind, key, &operands)
-                        .map_err(|_| AdapterEncodingError)?
-                        .bytes()
-                        .to_vec()
-                }
-                Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
+            isa_aarch64::encode_aarch64_selected_form(model, kind, key, &[register, register])
+                .map_err(|_| AdapterEncodingError)?
+                .bytes()
+                .to_vec()
+        }
+        Op::Call => isa_aarch64::ORDINARY_DIRECT_CALL_BYTES.to_vec(),
+        Op::Return => isa_aarch64::ORDINARY_RETURN_BYTES.to_vec(),
+        Op::InterruptReturn
+        | Op::ClearDirection
+        | Op::X86PushPop { .. }
+        | Op::X86AdjustStack { .. }
+        | Op::X86RequireEqual { .. }
+        | Op::X86IncrementChecked { .. }
+        | Op::X86DescriptorStore { .. }
+        | Op::X86CompareEax { .. }
+        | Op::X86Require(_)
+        | Op::X86Stop
+        | Op::X86Fixed(_)
+        | Op::X86Scalar32(_) => return Err(AdapterEncodingError),
+    })
+}
+
+fn encode_x86_64_operation(
+    model: &ValidatedPhysicalRegisterModel,
+    operation: &AdapterOperation,
+) -> Result<Vec<u8>, Error> {
+    use AdapterOperation as Op;
+    Ok(match *operation {
+        Op::Frame {
+            bytes: frame,
+            interval,
+            touches,
+            enter,
+        } => {
+            let frame = isa_x86_64::encode_system_v_amd64_frame_protocol(
+                model,
+                u64::from(frame),
+                isa_x86_64::X86_64StackProbe {
+                    interval_bytes: interval,
+                    touches,
+                },
+                &[],
+            )
+            .map_err(|_| AdapterEncodingError)?;
+            if enter {
+                frame.prologue
+            } else {
+                frame.epilogue
             }
         }
-        Op::Call => match architecture {
-            Architecture::X86_64 => isa_x86_64::ORDINARY_DIRECT_CALL_BYTES.to_vec(),
-            Architecture::Aarch64 => isa_aarch64::ORDINARY_DIRECT_CALL_BYTES.to_vec(),
-            Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
-        },
-        Op::Return => match architecture {
-            Architecture::X86_64 => isa_x86_64::ORDINARY_RETURN_BYTES.to_vec(),
-            Architecture::Aarch64 => isa_aarch64::ORDINARY_RETURN_BYTES.to_vec(),
-            Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
-        },
-        _ if architecture != Architecture::X86_64 => return Err(AdapterEncodingError),
+        Op::FrameMemory {
+            register,
+            offset,
+            size,
+            load,
+            scratch: _,
+        } => isa_x86_64::encode_x86_64_frame_memory(
+            model,
+            view(model, register, size)?,
+            offset,
+            size,
+            load,
+        )
+        .map_err(|_| AdapterEncodingError)?,
+        Op::PointerMemory {
+            register,
+            base,
+            offset,
+            size,
+            load,
+        } => isa_x86_64::encode_x86_64_pointer_memory(
+            model,
+            view(model, register, size)?,
+            view(model, base, 8)?,
+            offset,
+            size,
+            load,
+        )
+        .map_err(|_| AdapterEncodingError)?,
+        Op::FrameAddress { register, offset } => {
+            isa_x86_64::encode_x86_64_frame_address(model, view(model, register, 8)?, offset)
+                .map_err(|_| AdapterEncodingError)?
+        }
+        Op::AlignedFrameAddress {
+            register,
+            offset,
+            alignment,
+            member,
+        } => isa_x86_64::encode_x86_64_aligned_frame_address(
+            model,
+            view(model, register, 8)?,
+            offset,
+            alignment,
+            member,
+        )
+        .map_err(|_| AdapterEncodingError)?,
+        Op::Constant { register, value } => {
+            isa_x86_64::encode_x86_64_integer_constant(model, view(model, register, 8)?, value)
+                .map_err(|_| AdapterEncodingError)?
+        }
+        Op::SignExtend { register, bits } => {
+            let (kind, key) = sign_extend_form(bits)?;
+            let register = view(model, register, 8)?;
+            isa_x86_64::encode_x86_64_selected_form(model, kind, key, &[register, register])
+                .map_err(|_| AdapterEncodingError)?
+                .bytes()
+                .to_vec()
+        }
+        Op::Call => isa_x86_64::ORDINARY_DIRECT_CALL_BYTES.to_vec(),
+        Op::Return => isa_x86_64::ORDINARY_RETURN_BYTES.to_vec(),
         Op::InterruptReturn => isa_x86_64::INTERRUPT_RETURN_BYTES.to_vec(),
         Op::ClearDirection => isa_x86_64::CLEAR_DIRECTION_FLAG_BYTES.to_vec(),
         Op::X86PushPop { register, pop } => {
@@ -330,9 +400,7 @@ pub(crate) fn encode_operation(
         Op::X86Stop => isa_x86_64::PRIVILEGED_STOP_BYTES.to_vec(),
         Op::X86Fixed(template) => template_bytes(template).to_vec(),
         Op::X86Scalar32(operation) => encode_scalar32(operation)?,
-    };
-    bytes.extend_from_slice(&encoded);
-    Ok(())
+    })
 }
 
 fn encode_scalar32(operation: Scalar32Operation) -> Result<Vec<u8>, Error> {
@@ -576,6 +644,55 @@ mod tests {
             Op::X86Stop,
         ] {
             check(Architecture::X86_64, vec![operation]);
+        }
+    }
+
+    #[test]
+    fn adapter_encoder_pins_all_hosted_target_granules_and_rejects_cross_arch_or_wasm() {
+        for target in target::NativeTarget::hosted_targets() {
+            let granule = target.stack_commit_granule_bytes().unwrap();
+            let large_frame = u32::try_from(granule * 2).unwrap();
+            check(
+                target.architecture,
+                vec![
+                    Op::Frame {
+                        bytes: large_frame,
+                        interval: granule,
+                        touches: 2,
+                        enter: true,
+                    },
+                    Op::Frame {
+                        bytes: large_frame,
+                        interval: granule,
+                        touches: 2,
+                        enter: false,
+                    },
+                ],
+            );
+        }
+        // AArch64 must refuse x86-64-only operations.
+        for op in [
+            Op::InterruptReturn,
+            Op::ClearDirection,
+            Op::X86Stop,
+            Op::X86PushPop {
+                register: 0,
+                pop: false,
+            },
+        ] {
+            let program = AdapterInstructions {
+                architecture: Architecture::Aarch64,
+                operations: vec![op, Op::Call, Op::Return],
+            };
+            assert_eq!(encode_instructions(&program), Err(AdapterEncodingError));
+        }
+        // Wasm architectures must be rejected.
+        for wasm in [Architecture::Wasm32, Architecture::Wasm64] {
+            let program = AdapterInstructions {
+                architecture: wasm,
+                operations: vec![Op::Call, Op::Return],
+            };
+            assert_eq!(encode_instructions(&program), Err(AdapterEncodingError));
         }
     }
 }

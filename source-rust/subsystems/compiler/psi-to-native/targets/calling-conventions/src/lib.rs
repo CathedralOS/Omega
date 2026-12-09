@@ -87,8 +87,10 @@ pub use plans::{
     MachineRegister, MachineState, MachineStateSet, PlanDiagnostic, Preemption, RegisterSet,
     StateEffectsEvidence, StateFootprintEvidence, StatePlan, SystemVEightbyteClass,
     ValidatedBoundaryEntryPlan, ValueClass, ValueLocation, ValuePlacement, ValueShape,
-    byte_size_at_offset_zero, encode_state_plan_identity, evaluate_call_plan,
-    evaluate_ordinary_boundary_entry_plan, gpr_code, validate_boundary_entry_plan,
+    adapter_register_view_name, byte_size_at_offset_zero, encode_state_plan_identity,
+    entry_bridge_scratch_candidates, evaluate_call_plan, evaluate_ordinary_boundary_entry_plan,
+    gpr_code, indirect_result_return_register, is_vector_register, link_register,
+    machine_state_for_register, requires_distinct_address_scratch, validate_boundary_entry_plan,
     validate_boundary_entry_plan_with_callback_materializations, validate_boundary_plan_result,
 };
 

@@ -3,6 +3,7 @@
 //! physical planner owns slot ordering and frame construction.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -18,8 +19,8 @@ use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use post_allocation_machine::PostAllocationMachinePlan;
 pub use register_environment::FrameAbiPreservationConvention;
 use register_environment::{
-    ValidatedTargetRegisterEnvironment, selected_abi_preservation,
-    selected_preservation_storage_catalog,
+    ValidatedTargetRegisterEnvironment, frame_abi_preservation_convention,
+    selected_abi_preservation, selected_preservation_storage_catalog,
 };
 use register_homes::{
     AllocatedCalleeSavedRequirementPlan, AllocatedCalleeSavedRequirements,
@@ -171,65 +172,56 @@ pub struct CallSiteStackContract {
 }
 
 pub const fn stack_commit_granule_bytes(target: NativeTarget) -> Option<u64> {
-    match (target.architecture, target.object_format) {
-        (Architecture::X86_64, ObjectFormat::Elf)
-        | (Architecture::X86_64, ObjectFormat::Coff)
-        | (Architecture::X86_64, ObjectFormat::MachO)
-        | (Architecture::Aarch64, ObjectFormat::Elf)
-        | (Architecture::Aarch64, ObjectFormat::Coff) => Some(4_096),
-        (Architecture::Aarch64, ObjectFormat::MachO) => Some(16_384),
-        (Architecture::Wasm32 | Architecture::Wasm64, _)
-        | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent) => None,
-    }
+    target.stack_commit_granule_bytes()
 }
 
 pub const fn frame_unwind_policy(target: NativeTarget) -> Option<FrameUnwindPolicy> {
-    match (target.architecture, target.object_format) {
-        (Architecture::X86_64, ObjectFormat::Elf) | (Architecture::X86_64, ObjectFormat::MachO) => {
-            Some(FrameUnwindPolicy {
-                abi: FrameAbiPreservationConvention::SystemVAMD64,
-                stack_pointer_view: "rsp",
-                continuation: FrameContinuationCustody::CallerActivationStack {
-                    return_address_size_bytes: 8,
-                },
-                preservation: FramePreservationPlacement::AboveLocals,
-            })
+    let Some(abi) = frame_abi_preservation_convention(target) else {
+        return None;
+    };
+    let preservation = match (abi, target.object_format) {
+        (FrameAbiPreservationConvention::DarwinAapcs64, ObjectFormat::Coff) => {
+            FramePreservationPlacement::BelowLocals
         }
-        (Architecture::X86_64, ObjectFormat::Coff) => Some(FrameUnwindPolicy {
-            abi: FrameAbiPreservationConvention::MicrosoftX64,
-            stack_pointer_view: "rsp",
-            continuation: FrameContinuationCustody::CallerActivationStack {
+        (
+            FrameAbiPreservationConvention::SystemVAMD64
+            | FrameAbiPreservationConvention::MicrosoftX64
+            | FrameAbiPreservationConvention::Aapcs64
+            | FrameAbiPreservationConvention::DarwinAapcs64,
+            ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff,
+        ) => FramePreservationPlacement::AboveLocals,
+        (
+            FrameAbiPreservationConvention::SystemVAMD64
+            | FrameAbiPreservationConvention::MicrosoftX64
+            | FrameAbiPreservationConvention::Aapcs64
+            | FrameAbiPreservationConvention::DarwinAapcs64,
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent,
+        ) => return None,
+    };
+    let (stack_pointer_view, continuation) = match abi {
+        FrameAbiPreservationConvention::SystemVAMD64
+        | FrameAbiPreservationConvention::MicrosoftX64 => (
+            "rsp",
+            FrameContinuationCustody::CallerActivationStack {
                 return_address_size_bytes: 8,
             },
-            preservation: FramePreservationPlacement::AboveLocals,
-        }),
-        (Architecture::Aarch64, ObjectFormat::Elf) => Some(FrameUnwindPolicy {
-            abi: FrameAbiPreservationConvention::Aapcs64,
-            stack_pointer_view: "sp",
-            continuation: FrameContinuationCustody::LinkRegister {
-                view: "x30",
-                saved_size_bytes: 8,
-            },
-            preservation: FramePreservationPlacement::AboveLocals,
-        }),
-        (Architecture::Aarch64, ObjectFormat::MachO | ObjectFormat::Coff) => {
-            Some(FrameUnwindPolicy {
-                abi: FrameAbiPreservationConvention::DarwinAapcs64,
-                stack_pointer_view: "sp",
-                continuation: FrameContinuationCustody::LinkRegister {
+        ),
+        FrameAbiPreservationConvention::Aapcs64 | FrameAbiPreservationConvention::DarwinAapcs64 => {
+            (
+                "sp",
+                FrameContinuationCustody::LinkRegister {
                     view: "x30",
                     saved_size_bytes: 8,
                 },
-                preservation: if matches!(target.object_format, ObjectFormat::Coff) {
-                    FramePreservationPlacement::BelowLocals
-                } else {
-                    FramePreservationPlacement::AboveLocals
-                },
-            })
+            )
         }
-        (Architecture::Wasm32 | Architecture::Wasm64, _)
-        | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent) => None,
-    }
+    };
+    Some(FrameUnwindPolicy {
+        abi,
+        stack_pointer_view,
+        continuation,
+        preservation,
+    })
 }
 
 pub fn call_site_stack_contract(
@@ -240,17 +232,33 @@ pub fn call_site_stack_contract(
         .ok()?
         .convention
         .stack_alignment;
-    let entry_residue_bytes = match (environment.target().architecture, abi) {
+    let target = environment.target();
+    let entry_residue_bytes = match (target.architecture, abi) {
         (
             Architecture::X86_64,
             FrameAbiPreservationConvention::SystemVAMD64
             | FrameAbiPreservationConvention::MicrosoftX64,
-        ) => 8,
-        (
+        )
+        | (
             Architecture::Aarch64,
             FrameAbiPreservationConvention::Aapcs64 | FrameAbiPreservationConvention::DarwinAapcs64,
-        ) => 0,
-        _ => return None,
+        ) => u64::from(target.call_entry_stack_residue_bytes()?),
+        (
+            Architecture::X86_64,
+            FrameAbiPreservationConvention::Aapcs64 | FrameAbiPreservationConvention::DarwinAapcs64,
+        )
+        | (
+            Architecture::Aarch64,
+            FrameAbiPreservationConvention::SystemVAMD64
+            | FrameAbiPreservationConvention::MicrosoftX64,
+        )
+        | (
+            Architecture::Wasm32 | Architecture::Wasm64,
+            FrameAbiPreservationConvention::SystemVAMD64
+            | FrameAbiPreservationConvention::MicrosoftX64
+            | FrameAbiPreservationConvention::Aapcs64
+            | FrameAbiPreservationConvention::DarwinAapcs64,
+        ) => return None,
     };
     Some(CallSiteStackContract {
         stack_alignment_bytes,
@@ -301,12 +309,15 @@ pub fn stable_address_loans(
 ) -> Vec<LocalStorageSlotId> {
     function
         .instructions()
-        .filter_map(|instruction| match instruction.address() {
-            Some(post_allocation_machine::PhysicalAddressOperation::FrameAddress {
+        .filter_map(|instruction| {
+            let Some(post_allocation_machine::PhysicalAddressOperation::FrameAddress {
                 slot: FrameStorageSlotId::Local(slot),
                 ..
-            }) if !matches!(slot, LocalStorageSlotId::Spill { .. }) => Some(slot),
-            _ => None,
+            }) = instruction.address()
+            else {
+                return None;
+            };
+            (!matches!(slot, LocalStorageSlotId::Spill { .. })).then_some(slot)
         })
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -841,7 +852,12 @@ fn validate_frame_layout_plan(
                             .and_then(|link| link.checked_add(size))
                             .ok_or(Error::GeometryOverflow)?
                     }
-                    _ => end,
+                    (
+                        false,
+                        FrameContinuationCustody::LinkRegister { .. }
+                        | FrameContinuationCustody::CallerActivationStack { .. },
+                    )
+                    | (true, FrameContinuationCustody::CallerActivationStack { .. }) => end,
                 };
                 Some((offset, locals))
             }
@@ -1090,4 +1106,175 @@ pub fn save_region_is_disjoint(
         && offset.is_multiple_of(alignment)
         && offset >= outgoing
         && offset.checked_add(size).is_some_and(|limit| limit <= end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CallSiteStackContract, FrameAbiPreservationConvention, FrameContinuationCustody,
+        FramePreservationPlacement, FrameUnwindPolicy, call_site_stack_contract,
+        frame_unwind_policy, stack_commit_granule_bytes,
+    };
+    use crate::frame_protocol::{FrameProtocolCodec, frame_protocol_codec};
+    use target::{Architecture, NativeTarget, ObjectFormat};
+
+    #[test]
+    fn all_six_hosted_targets_and_uefi_pin_exact_frame_abi_and_granule() {
+        let x64_stack = FrameContinuationCustody::CallerActivationStack {
+            return_address_size_bytes: 8,
+        };
+        let arm64_link = FrameContinuationCustody::LinkRegister {
+            view: "x30",
+            saved_size_bytes: 8,
+        };
+        let expected = [
+            (
+                NativeTarget::linux_x64(),
+                FrameUnwindPolicy {
+                    abi: FrameAbiPreservationConvention::SystemVAMD64,
+                    stack_pointer_view: "rsp",
+                    continuation: x64_stack,
+                    preservation: FramePreservationPlacement::AboveLocals,
+                },
+                4_096_u64,
+                8_u64,
+                FrameProtocolCodec::X86_64,
+            ),
+            (
+                NativeTarget::linux_arm64(),
+                FrameUnwindPolicy {
+                    abi: FrameAbiPreservationConvention::Aapcs64,
+                    stack_pointer_view: "sp",
+                    continuation: arm64_link,
+                    preservation: FramePreservationPlacement::AboveLocals,
+                },
+                4_096,
+                0,
+                FrameProtocolCodec::Aarch64,
+            ),
+            (
+                NativeTarget::macos_arm64(),
+                FrameUnwindPolicy {
+                    abi: FrameAbiPreservationConvention::DarwinAapcs64,
+                    stack_pointer_view: "sp",
+                    continuation: arm64_link,
+                    preservation: FramePreservationPlacement::AboveLocals,
+                },
+                16_384,
+                0,
+                FrameProtocolCodec::Aarch64,
+            ),
+            (
+                NativeTarget::macos_x64(),
+                FrameUnwindPolicy {
+                    abi: FrameAbiPreservationConvention::SystemVAMD64,
+                    stack_pointer_view: "rsp",
+                    continuation: x64_stack,
+                    preservation: FramePreservationPlacement::AboveLocals,
+                },
+                4_096,
+                8,
+                FrameProtocolCodec::X86_64,
+            ),
+            (
+                NativeTarget::windows_x64(),
+                FrameUnwindPolicy {
+                    abi: FrameAbiPreservationConvention::MicrosoftX64,
+                    stack_pointer_view: "rsp",
+                    continuation: x64_stack,
+                    preservation: FramePreservationPlacement::AboveLocals,
+                },
+                4_096,
+                8,
+                FrameProtocolCodec::X86_64,
+            ),
+            (
+                NativeTarget::windows_arm64(),
+                FrameUnwindPolicy {
+                    abi: FrameAbiPreservationConvention::DarwinAapcs64,
+                    stack_pointer_view: "sp",
+                    continuation: arm64_link,
+                    preservation: FramePreservationPlacement::BelowLocals,
+                },
+                4_096,
+                0,
+                FrameProtocolCodec::Aarch64,
+            ),
+            (
+                NativeTarget::uefi_x64(),
+                FrameUnwindPolicy {
+                    abi: FrameAbiPreservationConvention::MicrosoftX64,
+                    stack_pointer_view: "rsp",
+                    continuation: x64_stack,
+                    preservation: FramePreservationPlacement::AboveLocals,
+                },
+                4_096,
+                8,
+                FrameProtocolCodec::X86_64,
+            ),
+        ];
+
+        for hosted in NativeTarget::hosted_targets() {
+            assert!(
+                expected.iter().any(|(candidate, ..)| *candidate == hosted),
+                "hosted target {hosted:?} must be pinned"
+            );
+        }
+
+        for (target, policy, granule, residue, codec) in expected {
+            assert_eq!(frame_unwind_policy(target), Some(policy), "{target:?}");
+            assert_eq!(
+                stack_commit_granule_bytes(target),
+                Some(granule),
+                "{target:?}"
+            );
+            assert_eq!(frame_protocol_codec(target), Some(codec), "{target:?}");
+            let env = register_environment::baseline_target_register_environment(target).unwrap();
+            assert_eq!(
+                call_site_stack_contract(&env, policy.abi),
+                Some(CallSiteStackContract {
+                    stack_alignment_bytes: 16,
+                    entry_residue_bytes: residue,
+                }),
+                "{target:?}"
+            );
+            // Cross-architecture ABI must fail closed.
+            let wrong_abi = match codec {
+                FrameProtocolCodec::X86_64 => FrameAbiPreservationConvention::Aapcs64,
+                FrameProtocolCodec::Aarch64 => FrameAbiPreservationConvention::SystemVAMD64,
+            };
+            assert_eq!(
+                call_site_stack_contract(&env, wrong_abi),
+                None,
+                "{target:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn wasm_and_mismatched_target_pairs_fail_closed() {
+        for target in [
+            NativeTarget::wasm32_wasi(),
+            NativeTarget::wasm32_freestanding(),
+            NativeTarget::wasm32_wasi_p2(),
+            NativeTarget::wasm64_wasi(),
+            NativeTarget::wasm64_freestanding(),
+            NativeTarget {
+                architecture: Architecture::X86_64,
+                object_format: ObjectFormat::WasmModule,
+                pointer_size: 8,
+                pointer_alignment: 8,
+            },
+            NativeTarget {
+                architecture: Architecture::Aarch64,
+                object_format: ObjectFormat::WasmComponent,
+                pointer_size: 8,
+                pointer_alignment: 8,
+            },
+        ] {
+            assert_eq!(frame_unwind_policy(target), None, "{target:?}");
+            assert_eq!(stack_commit_granule_bytes(target), None, "{target:?}");
+            assert_eq!(frame_protocol_codec(target), None, "{target:?}");
+        }
+    }
 }

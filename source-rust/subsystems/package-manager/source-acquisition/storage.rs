@@ -158,18 +158,39 @@ fn create_missing_private_directories(base: &Path) -> std::io::Result<()> {
     builder.create(base)
 }
 
-#[cfg(target_os = "windows")]
+pub const USER_STORAGE_DIR_ENV: &str = "OMEGA_CACHE_DIR";
+
 pub fn current_user_cache_base() -> Result<PathBuf, SourceResolveError> {
+    resolve_user_storage_base(
+        std::env::var_os(USER_STORAGE_DIR_ENV),
+        platform_default_user_cache_base,
+    )
+}
+
+pub(super) fn resolve_user_storage_base(
+    override_dir: Option<OsString>,
+    platform_default: impl FnOnce() -> Result<PathBuf, SourceResolveError>,
+) -> Result<PathBuf, SourceResolveError> {
+    match override_dir {
+        Some(value) if !value.is_empty() => {
+            absolute_path_from_environment(USER_STORAGE_DIR_ENV, value)
+        }
+        _ => platform_default(),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn platform_default_user_cache_base() -> Result<PathBuf, SourceResolveError> {
     absolute_environment_path("LOCALAPPDATA")
 }
 
 #[cfg(target_os = "macos")]
-pub fn current_user_cache_base() -> Result<PathBuf, SourceResolveError> {
+fn platform_default_user_cache_base() -> Result<PathBuf, SourceResolveError> {
     absolute_environment_path("HOME").map(|home| home.join("Library").join("Caches"))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-pub fn current_user_cache_base() -> Result<PathBuf, SourceResolveError> {
+fn platform_default_user_cache_base() -> Result<PathBuf, SourceResolveError> {
     match std::env::var_os("XDG_CACHE_HOME") {
         Some(value) => absolute_path_from_environment("XDG_CACHE_HOME", value),
         None => absolute_environment_path("HOME").map(|home| home.join(".cache")),
@@ -177,7 +198,7 @@ pub fn current_user_cache_base() -> Result<PathBuf, SourceResolveError> {
 }
 
 #[cfg(all(not(unix), not(target_os = "windows")))]
-pub fn current_user_cache_base() -> Result<PathBuf, SourceResolveError> {
+fn platform_default_user_cache_base() -> Result<PathBuf, SourceResolveError> {
     Err(SourceResolveError::PrivateStorageUnavailable {
         message: "this platform has no compiler-owned per-user cache location".to_owned(),
     })

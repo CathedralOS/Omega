@@ -14,8 +14,6 @@ use register_model::{
     ValidatedPhysicalRegisterModel,
 };
 use selected_instructions::SelectedConstraintKeys;
-#[cfg(test)]
-use target::ObjectFormat;
 use target::{Architecture, NativeTarget};
 #[cfg(test)]
 use target_aarch64::{AARCH64_AAPCS64_CALL, AARCH64_DARWIN_CALL};
@@ -100,12 +98,7 @@ pub(super) fn selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
 
 #[test]
 fn float_result_policy_keys_are_declared_for_every_hosted_target() {
-    for target in [
-        NativeTarget::linux_arm64(),
-        NativeTarget::macos_arm64(),
-        NativeTarget::linux_x64(),
-        NativeTarget::windows_x64(),
-    ] {
+    for target in NativeTarget::hosted_targets() {
         let (trapping, saturating) = match target.architecture {
             Architecture::Aarch64 => (
                 target_aarch64::AARCH64_FLOAT_RESULT_TRAPPING,
@@ -127,14 +120,11 @@ fn float_result_policy_keys_are_declared_for_every_hosted_target() {
 pub(super) const fn scalar_call_constraint_key(
     target: NativeTarget,
 ) -> Option<RegisterConstraintKey> {
-    match (target.architecture, target.object_format) {
-        (Architecture::X86_64, ObjectFormat::Elf | ObjectFormat::MachO) => {
-            Some(X86_64_SYSTEM_V_CALL)
-        }
-        (Architecture::X86_64, ObjectFormat::Coff) => Some(X86_64_MICROSOFT_CALL),
-        (Architecture::Aarch64, ObjectFormat::Elf) => Some(AARCH64_AAPCS64_CALL),
-        (Architecture::Aarch64, ObjectFormat::MachO | ObjectFormat::Coff) => {
-            Some(AARCH64_DARWIN_CALL)
-        }
+    match super::frame_abi_preservation_convention(target) {
+        Some(super::FrameAbiPreservationConvention::SystemVAMD64) => Some(X86_64_SYSTEM_V_CALL),
+        Some(super::FrameAbiPreservationConvention::MicrosoftX64) => Some(X86_64_MICROSOFT_CALL),
+        Some(super::FrameAbiPreservationConvention::Aapcs64) => Some(AARCH64_AAPCS64_CALL),
+        Some(super::FrameAbiPreservationConvention::DarwinAapcs64) => Some(AARCH64_DARWIN_CALL),
+        None => None,
     }
 }

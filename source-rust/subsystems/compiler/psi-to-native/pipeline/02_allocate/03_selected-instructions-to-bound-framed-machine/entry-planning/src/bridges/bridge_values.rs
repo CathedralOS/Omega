@@ -1,9 +1,11 @@
 // Plan the shared register and stack transfers used by entry and foreign-call
 // adapters. Snapshot homes preserve parallel-move semantics; the result contains
 // physical operations and operands for the common adapter encoder.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use calling_conventions::{
     IndirectPointerLocation, MachineRegister, ValueClass, ValueLocation, ValuePlacement,
+    adapter_register_view_name, is_vector_register,
 };
 use post_allocation_machine::adapters::{AdapterInstructions, AdapterOperation};
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
@@ -162,7 +164,9 @@ pub(crate) fn value_pieces(
                     byte_size: 8,
                 });
             }
-            _ => return Err(Error::UnsupportedValueTransport),
+            ValueLocation::Register { .. } | ValueLocation::Indirect { .. } => {
+                return Err(Error::UnsupportedValueTransport);
+            }
         }
     }
     pieces.sort_by_key(|piece| piece.value_byte_offset);
@@ -238,31 +242,13 @@ pub(crate) fn allocate_home(
 
 impl Encoding {
     pub(crate) fn view(&self, register: MachineRegister) -> Result<RegisterViewId, Error> {
-        if register.architecture() != self.architecture {
+        if register.architecture() != self.architecture || register == MachineRegister::X86Rsp {
             return Err(Error::Encoding);
         }
-        let name = match register {
-            MachineRegister::Aarch64X(number) if number < 31 => format!("x{number}"),
-            MachineRegister::Aarch64V(number) if number < 32 => format!("d{number}"),
-            MachineRegister::X86Xmm(number) if number < 16 => format!("xmm{number}"),
-            register if register.architecture() == Architecture::X86_64 => {
-                let names = [
-                    "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10",
-                    "r11", "r12", "r13", "r14", "r15",
-                ];
-                let name = names
-                    .get(usize::from(register.codec_index()))
-                    .ok_or(Error::Encoding)?;
-                if *name == "rsp" {
-                    return Err(Error::Encoding);
-                }
-                (*name).to_owned()
-            }
-            _ => return Err(Error::Encoding),
-        };
+        let name = adapter_register_view_name(register, 8).ok_or(Error::Encoding)?;
         self.model
             .model()
-            .view_named(&name)
+            .view_named(name)
             .map(|view| view.id)
             .ok_or(Error::Encoding)
     }
@@ -316,9 +302,10 @@ impl Encoding {
         offset: u32,
         size: u8,
     ) -> Result<(), Error> {
-        let valid_width = match register {
-            MachineRegister::Aarch64V(_) | MachineRegister::X86Xmm(_) => matches!(size, 4 | 8 | 16),
-            _ => matches!(size, 1 | 2 | 4 | 8),
+        let valid_width = if is_vector_register(register) {
+            matches!(size, 4 | 8 | 16)
+        } else {
+            matches!(size, 1 | 2 | 4 | 8)
         };
         if !valid_width
             || match self.architecture {

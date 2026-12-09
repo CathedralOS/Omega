@@ -216,6 +216,7 @@ fn every_selected_return_rule_binds_the_declared_abi_return_contract() {
                         "{key:?}"
                     );
                 }
+                Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
             }
         }
     }

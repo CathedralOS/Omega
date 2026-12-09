@@ -855,6 +855,72 @@ pub const POSIX_LOADER_STACK_LIMIT_BYTES: u64 = 8 * 0x10_0000;
 pub const LOADER_STACK_HEADROOM_BYTES: u64 = 64 * 1024;
 
 impl NativeTarget {
+    /// The six hosted native targets Omega produces executables for.
+    pub fn hosted_targets() -> [Self; 6] {
+        [
+            Self::linux_x64(),
+            Self::linux_arm64(),
+            Self::macos_arm64(),
+            Self::macos_x64(),
+            Self::windows_x64(),
+            Self::windows_arm64(),
+        ]
+    }
+
+    /// Virtual memory page granule (in bytes) used for stack guard probing on
+    /// this native target, or `None` for non-native targets / invalid pairs.
+    pub const fn stack_commit_granule_bytes(self) -> Option<u64> {
+        match (self.architecture, self.object_format) {
+            (
+                Architecture::X86_64,
+                ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff,
+            )
+            | (Architecture::Aarch64, ObjectFormat::Elf | ObjectFormat::Coff) => Some(4_096),
+            (Architecture::Aarch64, ObjectFormat::MachO) => Some(16_384),
+            (
+                Architecture::X86_64 | Architecture::Aarch64,
+                ObjectFormat::WasmModule | ObjectFormat::WasmComponent,
+            )
+            | (
+                Architecture::Wasm32 | Architecture::Wasm64,
+                ObjectFormat::Elf
+                | ObjectFormat::MachO
+                | ObjectFormat::Coff
+                | ObjectFormat::WasmModule
+                | ObjectFormat::WasmComponent,
+            ) => None,
+        }
+    }
+
+    /// Hardware stack misalignment residue (in bytes modulo 16) observed at
+    /// function entry after an ordinary call instruction: `8` on x86-64 (`call`
+    /// pushes an 8-byte return address), `0` on AArch64 (`bl` writes `x30`
+    /// without adjusting `sp`), and `None` on non-native / mismatched targets.
+    pub const fn call_entry_stack_residue_bytes(self) -> Option<u32> {
+        match (self.architecture, self.object_format) {
+            (
+                Architecture::X86_64,
+                ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff,
+            ) => Some(8),
+            (
+                Architecture::Aarch64,
+                ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff,
+            ) => Some(0),
+            (
+                Architecture::X86_64 | Architecture::Aarch64,
+                ObjectFormat::WasmModule | ObjectFormat::WasmComponent,
+            )
+            | (
+                Architecture::Wasm32 | Architecture::Wasm64,
+                ObjectFormat::Elf
+                | ObjectFormat::MachO
+                | ObjectFormat::Coff
+                | ObjectFormat::WasmModule
+                | ObjectFormat::WasmComponent,
+            ) => None,
+        }
+    }
+
     /// Stack the operating-system loader gives the initial thread of a hosted
     /// executable whose checked frames need `frame_bytes`. A Windows image
     /// declares its own reserve, so it is sized to the frames plus headroom
@@ -1553,5 +1619,69 @@ mod tests {
             NativeTarget::from_wire_identity_bytes(&[0; 18]),
             Err(TargetWireIdentityError::UnknownArchitecture(0))
         );
+    }
+
+    #[test]
+    fn stack_commit_granule_and_call_entry_residue_cover_all_hosted_targets_and_reject_wasm() {
+        for (target, expected_granule, expected_residue) in [
+            (NativeTarget::linux_x64(), 4_096, 8),
+            (NativeTarget::linux_arm64(), 4_096, 0),
+            (NativeTarget::macos_arm64(), 16_384, 0),
+            (NativeTarget::macos_x64(), 4_096, 8),
+            (NativeTarget::windows_x64(), 4_096, 8),
+            (NativeTarget::windows_arm64(), 4_096, 0),
+            (NativeTarget::uefi_x64(), 4_096, 8),
+        ] {
+            assert_eq!(
+                target.stack_commit_granule_bytes(),
+                Some(expected_granule),
+                "{target:?}"
+            );
+            assert_eq!(
+                target.call_entry_stack_residue_bytes(),
+                Some(expected_residue),
+                "{target:?}"
+            );
+        }
+        assert_eq!(NativeTarget::hosted_targets().len(), 6);
+        for target in NativeTarget::hosted_targets() {
+            assert!(target.stack_commit_granule_bytes().is_some(), "{target:?}");
+            assert!(
+                target.call_entry_stack_residue_bytes().is_some(),
+                "{target:?}"
+            );
+        }
+        for rejected in [
+            NativeTarget::wasm32_wasi(),
+            NativeTarget::wasm32_freestanding(),
+            NativeTarget::wasm32_wasi_p2(),
+            NativeTarget::wasm64_wasi(),
+            NativeTarget::wasm64_freestanding(),
+            NativeTarget {
+                architecture: Architecture::X86_64,
+                object_format: ObjectFormat::WasmModule,
+                pointer_size: 8,
+                pointer_alignment: 8,
+            },
+            NativeTarget {
+                architecture: Architecture::Aarch64,
+                object_format: ObjectFormat::WasmComponent,
+                pointer_size: 8,
+                pointer_alignment: 8,
+            },
+            NativeTarget {
+                architecture: Architecture::Wasm32,
+                object_format: ObjectFormat::Elf,
+                pointer_size: 4,
+                pointer_alignment: 4,
+            },
+        ] {
+            assert_eq!(rejected.stack_commit_granule_bytes(), None, "{rejected:?}");
+            assert_eq!(
+                rejected.call_entry_stack_residue_bytes(),
+                None,
+                "{rejected:?}"
+            );
+        }
     }
 }

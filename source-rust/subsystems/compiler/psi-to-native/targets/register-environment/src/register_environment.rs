@@ -30,9 +30,11 @@ publication authority.
 */
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 mod catalog;
 #[cfg(test)]
+#[allow(clippy::wildcard_enum_match_arm)]
 mod tests;
 
 pub use register_model::FrameAbiPreservationConvention;
@@ -326,37 +328,54 @@ pub enum AbiPreservationSelectionError {
     UnsupportedTargetConvention,
 }
 
+/// Canonical frame ABI preservation convention for a native target, or `None`
+/// for non-native (Wasm) or mismatched `(Architecture, ObjectFormat)` pairs.
+pub const fn frame_abi_preservation_convention(
+    target: NativeTarget,
+) -> Option<FrameAbiPreservationConvention> {
+    match (target.architecture, target.object_format) {
+        (Architecture::X86_64, ObjectFormat::Elf | ObjectFormat::MachO) => {
+            Some(FrameAbiPreservationConvention::SystemVAMD64)
+        }
+        (Architecture::X86_64, ObjectFormat::Coff) => {
+            Some(FrameAbiPreservationConvention::MicrosoftX64)
+        }
+        (Architecture::Aarch64, ObjectFormat::Elf) => Some(FrameAbiPreservationConvention::Aapcs64),
+        // Windows ARM64 reserves x18 for the TEB, matching Darwin AAPCS64 preservation.
+        (Architecture::Aarch64, ObjectFormat::MachO | ObjectFormat::Coff) => {
+            Some(FrameAbiPreservationConvention::DarwinAapcs64)
+        }
+        (
+            Architecture::X86_64 | Architecture::Aarch64,
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent,
+        )
+        | (
+            Architecture::Wasm32 | Architecture::Wasm64,
+            ObjectFormat::Elf
+            | ObjectFormat::MachO
+            | ObjectFormat::Coff
+            | ObjectFormat::WasmModule
+            | ObjectFormat::WasmComponent,
+        ) => None,
+    }
+}
+
 pub fn selected_abi_preservation(
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<SelectedAbiPreservation<'_>, AbiPreservationSelectionError> {
     let target = environment.target();
-    let (kind, convention) = match (target.architecture, target.object_format) {
-        (Architecture::X86_64, ObjectFormat::Elf | ObjectFormat::MachO) => (
-            FrameAbiPreservationConvention::SystemVAMD64,
-            x86_64_preservation_convention_for_target(environment.physical(), target),
-        ),
-        (Architecture::X86_64, ObjectFormat::Coff) => (
-            FrameAbiPreservationConvention::MicrosoftX64,
-            x86_64_preservation_convention_for_target(environment.physical(), target),
-        ),
-        (Architecture::Aarch64, ObjectFormat::Elf) => (
-            FrameAbiPreservationConvention::Aapcs64,
+    let kind = frame_abi_preservation_convention(target)
+        .ok_or(AbiPreservationSelectionError::UnsupportedTargetConvention)?;
+    let convention = match kind {
+        FrameAbiPreservationConvention::SystemVAMD64
+        | FrameAbiPreservationConvention::MicrosoftX64 => {
+            x86_64_preservation_convention_for_target(environment.physical(), target)
+        }
+        FrameAbiPreservationConvention::Aapcs64 | FrameAbiPreservationConvention::DarwinAapcs64 => {
             target_aarch64::aarch64_preservation_convention_for_target(
                 environment.physical(),
                 target,
-            ),
-        ),
-        // Windows ARM64 reserves x18 exactly as Darwin does.
-        (Architecture::Aarch64, ObjectFormat::MachO | ObjectFormat::Coff) => (
-            FrameAbiPreservationConvention::DarwinAapcs64,
-            target_aarch64::aarch64_preservation_convention_for_target(
-                environment.physical(),
-                target,
-            ),
-        ),
-        (Architecture::Wasm32 | Architecture::Wasm64, _)
-        | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent) => {
-            return Err(AbiPreservationSelectionError::UnsupportedTargetConvention);
+            )
         }
     };
     convention

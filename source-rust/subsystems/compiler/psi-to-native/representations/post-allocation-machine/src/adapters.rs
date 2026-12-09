@@ -307,9 +307,19 @@ impl AdapterOperation {
             Op::Constant { register, value } => {
                 e.write(register);
                 if architecture == Architecture::Aarch64 {
-                    // This form emits the low MOVZ followed by one MOVK for
-                    // each nonzero upper halfword; each MOVK reads its destination.
-                    if value >> 16 != 0 {
+                    // Canonical AArch64 materialization uses a single MOVZ or MOVN
+                    // whenever at most one 16-bit chunk differs from all-0 or all-1;
+                    // only multi-chunk materializations emit a follow-up MOVK that
+                    // reads its destination register.
+                    let chunks = [
+                        value as u16,
+                        (value >> 16) as u16,
+                        (value >> 32) as u16,
+                        (value >> 48) as u16,
+                    ];
+                    let nonzero = chunks.iter().filter(|&&chunk| chunk != 0).count();
+                    let non_ones = chunks.iter().filter(|&&chunk| chunk != u16::MAX).count();
+                    if nonzero.min(non_ones) > 1 {
                         e.read(register);
                     }
                 }

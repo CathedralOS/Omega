@@ -18,6 +18,19 @@ use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::time::{Duration, SystemTime};
+
+/// Default per-lane cache budget (16 GiB) so `core-state-store` and
+/// `bundled-build-store` cannot grow without bound on long-lived developer hosts.
+pub const DEFAULT_CACHE_MAX_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+/// Environment variable overriding [`DEFAULT_CACHE_MAX_BYTES`] in bytes.
+pub const CACHE_MAX_BYTES_ENV: &str = "OMEGA_CACHE_MAX_BYTES";
+/// After a store exceeds `max_bytes`, evict oldest entries down to 75% of cap
+/// so subsequent writes do not re-trigger eviction immediately.
+const CACHE_HIGH_WATER_NUMERATOR: u64 = 3;
+const CACHE_HIGH_WATER_DENOMINATOR: u64 = 4;
+/// Minimum mtime age before a cache hit refreshes mtime for LRU ordering.
+const LRU_MTIME_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Domain-separated SHA-256 hasher for bundled store keys and payload commitments.
 pub struct DomainSha256 {
@@ -64,6 +77,7 @@ pub fn format_hex_digest(digest: &[u8; 32]) -> String {
 pub struct PrivateArtifactStoreRoot {
     root: PathBuf,
     dir: CapabilityDirectory,
+    max_bytes: u64,
 }
 
 impl PrivateArtifactStoreRoot {
@@ -77,7 +91,20 @@ impl PrivateArtifactStoreRoot {
 
     pub fn open_at(root: PathBuf) -> Result<Self, SourceResolveError> {
         let dir = ensure_private_directory_chain(&root)?;
-        Ok(Self { root, dir })
+        Ok(Self {
+            root,
+            dir,
+            max_bytes: configured_cache_max_bytes(),
+        })
+    }
+
+    pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    pub fn max_bytes(&self) -> u64 {
+        self.max_bytes
     }
 
     fn open_omega_lane(segments: &[&str]) -> Result<Self, SourceResolveError> {
@@ -113,6 +140,7 @@ impl PrivateArtifactStoreRoot {
         Ok(Self {
             root: current,
             dir: parent_dir,
+            max_bytes: configured_cache_max_bytes(),
         })
     }
 
@@ -171,7 +199,10 @@ impl PrivateArtifactStoreRoot {
         }
         let mut bytes = Vec::with_capacity(open_meta.len() as usize);
         let limit = (maximum_bytes as u64).saturating_add(1);
-        file.take(limit).read_to_end(&mut bytes).at(&entry_path)?;
+        (&file)
+            .take(limit)
+            .read_to_end(&mut bytes)
+            .at(&entry_path)?;
         if bytes.len() > maximum_bytes {
             return Err(super::custody::tree::cache_custody_invalid(
                 StorageCustodyKind::LocalSnapshot,
@@ -179,10 +210,50 @@ impl PrivateArtifactStoreRoot {
                 "stored bundled record grew past maximum byte limit during read",
             ));
         }
+        // Best-effort LRU refresh so active entries stay hot across builds.
+        if let Ok(modified) = open_meta.modified() {
+            let now = SystemTime::now();
+            if now
+                .duration_since(modified)
+                .is_ok_and(|age| age >= LRU_MTIME_REFRESH_INTERVAL)
+            {
+                let _ = file.set_modified(now);
+            }
+        }
         Ok(Some(bytes))
     }
 
     pub fn write_verified_entry(
+        &self,
+        entry_name: &str,
+        bytes: &[u8],
+    ) -> Result<(), SourceResolveError> {
+        self.write_verified_entry_unpruned(entry_name, bytes)?;
+        let _ = self.prune_lru_best_effort(&[entry_name]);
+        Ok(())
+    }
+
+    /// Write a batch of verified entries and enforce the LRU size cap once
+    /// after the batch completes.
+    pub fn write_verified_entries<'a>(
+        &self,
+        entries: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+    ) {
+        let mut written = Vec::new();
+        for (entry_name, bytes) in entries {
+            if self
+                .write_verified_entry_unpruned(entry_name, bytes)
+                .is_ok()
+            {
+                written.push(entry_name);
+            }
+        }
+        if !written.is_empty() {
+            let _ = self.prune_lru_best_effort(&written);
+        }
+    }
+
+    fn write_verified_entry_unpruned(
         &self,
         entry_name: &str,
         bytes: &[u8],
@@ -215,6 +286,86 @@ impl PrivateArtifactStoreRoot {
         }
         Ok(())
     }
+
+    /// Evict oldest regular entries by mtime when total store size exceeds
+    /// `self.max_bytes`, reducing down to 75% of the cap. Never fails a build
+    /// if a concurrent process removes or mutates an entry during pruning.
+    pub fn prune_lru_best_effort(&self, protected_entries: &[&str]) -> u64 {
+        if self.max_bytes == u64::MAX {
+            return 0;
+        }
+        let Ok(entries) = self.dir.entries() else {
+            return 0;
+        };
+        let mut candidates: Vec<(cap_std::time::SystemTime, String, u64)> = Vec::new();
+        let mut total_bytes = 0_u64;
+        for entry in entries {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str() else {
+                continue;
+            };
+            // Never disturb in-flight staging files from concurrent writers.
+            if name.starts_with(".stage-") {
+                continue;
+            }
+            let Ok(metadata) = self.dir.symlink_metadata(name) else {
+                continue;
+            };
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                continue;
+            }
+            let Ok(modified) = metadata.modified() else {
+                continue;
+            };
+            let byte_len = metadata.len();
+            total_bytes = total_bytes.saturating_add(byte_len);
+            candidates.push((modified, name.to_owned(), byte_len));
+        }
+        if total_bytes <= self.max_bytes {
+            return 0;
+        }
+        let target_bytes = cache_high_water_bytes(self.max_bytes);
+        candidates.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        let mut evicted_bytes = 0_u64;
+        for (_, name, byte_len) in candidates {
+            if total_bytes <= target_bytes {
+                break;
+            }
+            if protected_entries.iter().any(|protected| *protected == name) {
+                continue;
+            }
+            match self.dir.remove_file(&name) {
+                Ok(()) => {
+                    total_bytes = total_bytes.saturating_sub(byte_len);
+                    evicted_bytes = evicted_bytes.saturating_add(byte_len);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    total_bytes = total_bytes.saturating_sub(byte_len);
+                }
+                Err(_) => {}
+            }
+        }
+        evicted_bytes
+    }
+}
+
+fn configured_cache_max_bytes() -> u64 {
+    let raw = std::env::var(CACHE_MAX_BYTES_ENV).ok();
+    parse_cache_max_bytes(raw.as_deref())
+}
+
+fn parse_cache_max_bytes(raw: Option<&str>) -> u64 {
+    raw.and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_CACHE_MAX_BYTES)
+}
+
+const fn cache_high_water_bytes(max_bytes: u64) -> u64 {
+    (max_bytes / CACHE_HIGH_WATER_DENOMINATOR) * CACHE_HIGH_WATER_NUMERATOR
+        + ((max_bytes % CACHE_HIGH_WATER_DENOMINATOR) * CACHE_HIGH_WATER_NUMERATOR)
+            / CACHE_HIGH_WATER_DENOMINATOR
 }
 
 fn artifact_store_base() -> Result<PathBuf, SourceResolveError> {
@@ -328,6 +479,131 @@ mod tests {
             super::super::storage::absolute_path_from_environment(
                 "OMEGA_ARTIFACT_STORE_BASE",
                 std::ffi::OsString::from("relative/cache"),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn bounded_lru_cache_evicts_oldest_entries_to_high_water_and_refreshes_reads() {
+        use std::time::{Duration, SystemTime};
+
+        let temp = TemporaryDirectory::create("bounded-lru-store", false).unwrap();
+        let store_path = temp.path().canonicalize().unwrap().join("store");
+        // 4 KiB cap; high-water mark is 75% (3 KiB).
+        let root = PrivateArtifactStoreRoot::open_at(store_path.clone())
+            .unwrap()
+            .with_max_bytes(4 * 1024);
+        assert_eq!(root.max_bytes(), 4 * 1024);
+
+        let base_time = SystemTime::now() - Duration::from_secs(600);
+        let set_age = |name: &str, offset_secs: u64| {
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(store_path.join(name))
+                .unwrap();
+            file.set_modified(base_time + Duration::from_secs(offset_secs))
+                .unwrap();
+        };
+
+        // Insert 4 entries of 1 KiB each (total 4 KiB == cap, no eviction yet).
+        for (index, name) in ["e1.bin", "e2.bin", "e3.bin", "e4.bin"].iter().enumerate() {
+            let payload = vec![(index + 1) as u8; 1024];
+            root.write_verified_entry(name, &payload).unwrap();
+            set_age(name, (index as u64 + 1) * 10);
+        }
+        for name in ["e1.bin", "e2.bin", "e3.bin", "e4.bin"] {
+            assert!(
+                root.read_verified_entry(name, 2048).unwrap().is_some(),
+                "{name} must remain present before cap is exceeded"
+            );
+        }
+        // Restore explicit deterministic mtimes after the reads above (since reads refresh stale mtimes).
+        for (index, name) in ["e1.bin", "e2.bin", "e3.bin", "e4.bin"].iter().enumerate() {
+            set_age(name, (index as u64 + 1) * 10);
+        }
+
+        // 5th 1 KiB entry pushes total to 5 KiB > 4 KiB -> evicts oldest (e1, e2) down to 3 KiB.
+        root.write_verified_entry("e5.bin", &vec![5u8; 1024])
+            .unwrap();
+        assert_eq!(root.read_verified_entry("e1.bin", 2048).unwrap(), None);
+        assert_eq!(root.read_verified_entry("e2.bin", 2048).unwrap(), None);
+        // Reading e3 (which is >60s old) refreshes its mtime to now, making e4 older than e3.
+        assert_eq!(
+            root.read_verified_entry("e3.bin", 2048).unwrap(),
+            Some(vec![3u8; 1024])
+        );
+        assert!(root.read_verified_entry("e4.bin", 2048).unwrap().is_some());
+        assert!(root.read_verified_entry("e5.bin", 2048).unwrap().is_some());
+
+        // Set explicit ages where e4 is oldest, e5 second oldest, e3 newest (refreshed).
+        set_age("e4.bin", 40);
+        set_age("e5.bin", 50);
+        set_age("e3.bin", 590);
+
+        // Two more 1 KiB entries (e6, e7) push total to 5 KiB -> evicts oldest e4 and e5,
+        // keeping refreshed e3 plus e6 and e7.
+        root.write_verified_entry("e6.bin", &vec![6u8; 1024])
+            .unwrap();
+        set_age("e6.bin", 595);
+        root.write_verified_entry("e7.bin", &vec![7u8; 1024])
+            .unwrap();
+        assert_eq!(root.read_verified_entry("e4.bin", 2048).unwrap(), None);
+        assert_eq!(root.read_verified_entry("e5.bin", 2048).unwrap(), None);
+        assert_eq!(
+            root.read_verified_entry("e3.bin", 2048).unwrap(),
+            Some(vec![3u8; 1024])
+        );
+        assert_eq!(
+            root.read_verified_entry("e6.bin", 2048).unwrap(),
+            Some(vec![6u8; 1024])
+        );
+        assert_eq!(
+            root.read_verified_entry("e7.bin", 2048).unwrap(),
+            Some(vec![7u8; 1024])
+        );
+
+        // Env parser honors valid overrides and falls back cleanly on unset/invalid values.
+        assert_eq!(
+            super::parse_cache_max_bytes(None),
+            super::DEFAULT_CACHE_MAX_BYTES
+        );
+        assert_eq!(
+            super::parse_cache_max_bytes(Some("not-a-number")),
+            super::DEFAULT_CACHE_MAX_BYTES
+        );
+        assert_eq!(super::parse_cache_max_bytes(Some(" 8192 ")), 8192);
+        assert_eq!(super::cache_high_water_bytes(4096), 3072);
+
+        // OMEGA_CACHE_DIR redirects cache root when absolute, falls back when unset/empty,
+        // and rejects relative paths.
+        let fallback_dir = temp.path().canonicalize().unwrap().join("default-cache");
+        let external_dir = temp.path().canonicalize().unwrap().join("external-volume");
+        assert_eq!(
+            super::super::storage::resolve_user_storage_base(
+                Some(external_dir.as_os_str().to_os_string()),
+                || Ok(fallback_dir.clone()),
+            )
+            .unwrap(),
+            external_dir
+        );
+        assert_eq!(
+            super::super::storage::resolve_user_storage_base(None, || Ok(fallback_dir.clone()))
+                .unwrap(),
+            fallback_dir
+        );
+        assert_eq!(
+            super::super::storage::resolve_user_storage_base(
+                Some(std::ffi::OsString::new()),
+                || Ok(fallback_dir.clone()),
+            )
+            .unwrap(),
+            fallback_dir
+        );
+        assert!(
+            super::super::storage::resolve_user_storage_base(
+                Some(std::ffi::OsString::from("relative/omega-cache")),
+                || Ok(fallback_dir.clone()),
             )
             .is_err()
         );

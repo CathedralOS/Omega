@@ -800,6 +800,164 @@ pub fn gpr_code(register: MachineRegister) -> Option<u8> {
     }
 }
 
+/// Whether `register` belongs to a vector/SIMD register bank (`xmm*` on x86-64,
+/// `v*`/`d*`/`q*` on AArch64).
+pub const fn is_vector_register(register: MachineRegister) -> bool {
+    match register {
+        MachineRegister::X86Xmm(_) | MachineRegister::Aarch64V(_) => true,
+        MachineRegister::X86Rax
+        | MachineRegister::X86Rcx
+        | MachineRegister::X86Rdx
+        | MachineRegister::X86Rbx
+        | MachineRegister::X86Rsp
+        | MachineRegister::X86Rbp
+        | MachineRegister::X86Rsi
+        | MachineRegister::X86Rdi
+        | MachineRegister::X86R8
+        | MachineRegister::X86R9
+        | MachineRegister::X86R10
+        | MachineRegister::X86R11
+        | MachineRegister::X86R12
+        | MachineRegister::X86R13
+        | MachineRegister::X86R14
+        | MachineRegister::X86R15
+        | MachineRegister::Aarch64X(_) => false,
+    }
+}
+
+/// The architectural machine-state class governed by `register`.
+pub const fn machine_state_for_register(register: MachineRegister) -> MachineState {
+    if is_vector_register(register) {
+        MachineState::VectorRegisters
+    } else {
+        MachineState::GeneralRegisters
+    }
+}
+
+/// Volatile GPR scratch candidates for entry-bridge adapters on `architecture`.
+/// Excludes platform-reserved registers (notably AArch64 `x18`, reserved on
+/// both macOS ARM64 and Windows ARM64 for the platform/TEB pointer).
+pub const fn entry_bridge_scratch_candidates(
+    architecture: Architecture,
+) -> Option<&'static [MachineRegister]> {
+    match architecture {
+        Architecture::Aarch64 => Some(&[
+            MachineRegister::Aarch64X(16),
+            MachineRegister::Aarch64X(17),
+            MachineRegister::Aarch64X(9),
+            MachineRegister::Aarch64X(10),
+            MachineRegister::Aarch64X(11),
+            MachineRegister::Aarch64X(12),
+            MachineRegister::Aarch64X(13),
+            MachineRegister::Aarch64X(14),
+            MachineRegister::Aarch64X(15),
+        ]),
+        Architecture::X86_64 => Some(&[
+            MachineRegister::X86R11,
+            MachineRegister::X86R10,
+            MachineRegister::X86Rax,
+            MachineRegister::X86Rcx,
+            MachineRegister::X86Rdx,
+            MachineRegister::X86R8,
+            MachineRegister::X86R9,
+        ]),
+        Architecture::Wasm32 | Architecture::Wasm64 => None,
+    }
+}
+
+/// Whether adapter memory operations require a distinct secondary scratch
+/// register for address materialization (large SP-relative offsets on AArch64).
+pub const fn requires_distinct_address_scratch(architecture: Architecture) -> bool {
+    match architecture {
+        Architecture::Aarch64 => true,
+        Architecture::X86_64 | Architecture::Wasm32 | Architecture::Wasm64 => false,
+    }
+}
+
+/// Hardware link register carrying the caller's return address on call entry,
+/// if the architecture uses a link register rather than pushing to the stack.
+pub const fn link_register(architecture: Architecture) -> Option<MachineRegister> {
+    match architecture {
+        Architecture::Aarch64 => Some(MachineRegister::Aarch64X(30)),
+        Architecture::X86_64 | Architecture::Wasm32 | Architecture::Wasm64 => None,
+    }
+}
+
+/// Register in which an ABI callee must return the caller's hidden indirect
+/// result buffer pointer (`sret`). Both System V AMD64 (§3.2.3) and Microsoft
+/// x64 return the pointer in `rax`; AAPCS64 passes it in `x8` without returning
+/// it in `x0`.
+pub const fn indirect_result_return_register(
+    architecture: Architecture,
+) -> Option<MachineRegister> {
+    match architecture {
+        Architecture::X86_64 => Some(MachineRegister::X86Rax),
+        Architecture::Aarch64 | Architecture::Wasm32 | Architecture::Wasm64 => None,
+    }
+}
+
+/// Canonical physical register view name for adapter planning and encoding.
+/// `size` selects `qN` (16-byte) vs `dN` (scalar/64-bit) on AArch64 vector
+/// registers. Returns `None` for out-of-range architectural indices.
+pub const fn adapter_register_view_name(
+    register: MachineRegister,
+    size: u8,
+) -> Option<&'static str> {
+    const AARCH64_X: [&str; 31] = [
+        "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
+        "x14", "x15", "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26",
+        "x27", "x28", "x29", "x30",
+    ];
+    const AARCH64_D: [&str; 32] = [
+        "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "d10", "d11", "d12", "d13",
+        "d14", "d15", "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "d24", "d25", "d26",
+        "d27", "d28", "d29", "d30", "d31",
+    ];
+    const AARCH64_Q: [&str; 32] = [
+        "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "q11", "q12", "q13",
+        "q14", "q15", "q16", "q17", "q18", "q19", "q20", "q21", "q22", "q23", "q24", "q25", "q26",
+        "q27", "q28", "q29", "q30", "q31",
+    ];
+    const X86_XMM: [&str; 16] = [
+        "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10",
+        "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+    ];
+    match register {
+        MachineRegister::X86Rax => Some("rax"),
+        MachineRegister::X86Rcx => Some("rcx"),
+        MachineRegister::X86Rdx => Some("rdx"),
+        MachineRegister::X86Rbx => Some("rbx"),
+        MachineRegister::X86Rsp => Some("rsp"),
+        MachineRegister::X86Rbp => Some("rbp"),
+        MachineRegister::X86Rsi => Some("rsi"),
+        MachineRegister::X86Rdi => Some("rdi"),
+        MachineRegister::X86R8 => Some("r8"),
+        MachineRegister::X86R9 => Some("r9"),
+        MachineRegister::X86R10 => Some("r10"),
+        MachineRegister::X86R11 => Some("r11"),
+        MachineRegister::X86R12 => Some("r12"),
+        MachineRegister::X86R13 => Some("r13"),
+        MachineRegister::X86R14 => Some("r14"),
+        MachineRegister::X86R15 => Some("r15"),
+        MachineRegister::X86Xmm(number) if (number as usize) < X86_XMM.len() => {
+            Some(X86_XMM[number as usize])
+        }
+        MachineRegister::X86Xmm(_) => None,
+        MachineRegister::Aarch64X(number) if (number as usize) < AARCH64_X.len() => {
+            Some(AARCH64_X[number as usize])
+        }
+        MachineRegister::Aarch64X(_) => None,
+        MachineRegister::Aarch64V(number) if (number as usize) < AARCH64_D.len() => {
+            if size == 16 {
+                Some(AARCH64_Q[number as usize])
+            } else {
+                Some(AARCH64_D[number as usize])
+            }
+        }
+        MachineRegister::Aarch64V(_) => None,
+    }
+}
+
 #[macro_export]
 macro_rules! register_or_stack_pair_pattern {
     ($($fields:tt)*) => {

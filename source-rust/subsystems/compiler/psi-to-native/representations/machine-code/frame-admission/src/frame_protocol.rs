@@ -1,5 +1,6 @@
 //! Choose the frame protocol supported by the admitted target.
-use target::{Architecture, NativeTarget, ObjectFormat};
+use register_environment::{FrameAbiPreservationConvention, frame_abi_preservation_convention};
+use target::NativeTarget;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameProtocolCodec {
@@ -28,15 +29,15 @@ diagnostics::failed_display!(
 impl std::error::Error for TargetFrameProtocolEncodingError {}
 
 pub const fn frame_protocol_codec(target: NativeTarget) -> Option<FrameProtocolCodec> {
-    match (target.architecture, target.object_format) {
-        (Architecture::X86_64, ObjectFormat::Elf)
-        | (Architecture::X86_64, ObjectFormat::Coff)
-        | (Architecture::X86_64, ObjectFormat::MachO) => Some(FrameProtocolCodec::X86_64),
-        (Architecture::Aarch64, ObjectFormat::Elf)
-        | (Architecture::Aarch64, ObjectFormat::MachO)
-        | (Architecture::Aarch64, ObjectFormat::Coff) => Some(FrameProtocolCodec::Aarch64),
-        (Architecture::Wasm32 | Architecture::Wasm64, _)
-        | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent) => None,
+    match frame_abi_preservation_convention(target) {
+        Some(
+            FrameAbiPreservationConvention::SystemVAMD64
+            | FrameAbiPreservationConvention::MicrosoftX64,
+        ) => Some(FrameProtocolCodec::X86_64),
+        Some(
+            FrameAbiPreservationConvention::Aapcs64 | FrameAbiPreservationConvention::DarwinAapcs64,
+        ) => Some(FrameProtocolCodec::Aarch64),
+        None => None,
     }
 }
 

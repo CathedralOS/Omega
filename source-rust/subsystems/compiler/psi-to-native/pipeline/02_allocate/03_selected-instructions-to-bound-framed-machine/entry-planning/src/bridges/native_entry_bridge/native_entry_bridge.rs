@@ -1,7 +1,10 @@
 //! Plan the physical adapter from the external arrival ABI to the body ABI.
+#![deny(clippy::wildcard_enum_match_arm)]
 use calling_conventions::{
     EntryControl, EntryStack, MachineRegister, MachineState, MachineStateSet, Preemption,
     RegisterSet, StateEffectsEvidence, ValueClass, ValuePlacement, ValueShape,
+    entry_bridge_scratch_candidates, indirect_result_return_register, is_vector_register,
+    link_register, machine_state_for_register, requires_distinct_address_scratch,
 };
 use post_allocation_machine::adapters::{
     AdapterInstructions, AdapterOperation as Op, X86AdapterTemplate as Template, X86Condition,
@@ -24,7 +27,7 @@ use physical_recipes::native_entry_bridge as recipes;
 use recipes::NativeEntryInstructions;
 #[cfg(feature = "test-support")]
 pub use recipes::NativeEntryParameter;
-pub use recipes::{NativeEntryBridgeError, NativeEntryBridgeRequest, call_stack_bias};
+pub use recipes::{NativeEntryBridgeError, NativeEntryBridgeRequest};
 pub type NativeEntryBridgePlan = recipes::NativeEntryBridgePlan<crate::PhysicalRecipeOrigin>;
 type Error = NativeEntryBridgeError;
 fn finish_native_entry(
@@ -97,16 +100,29 @@ fn select_entry_protocol(request: &NativeEntryBridgeRequest) -> Result<EntryProt
         request.target.architecture,
         request.inbound.call.entry_control,
     ) {
-        (architecture, EntryControl::CallReturn) => Ok(EntryProtocol {
-            incoming_argument_bias: call_stack_bias(architecture),
-            frame_alignment_padding: call_stack_bias(architecture),
-            body_clobbers: checked_body_clobbers(request),
-            preserved_registers: RegisterSet::default(),
-            before_body: None,
-            return_operation: Op::Return,
-        }),
+        (Architecture::X86_64 | Architecture::Aarch64, EntryControl::CallReturn) => {
+            let bias = request
+                .target
+                .call_entry_stack_residue_bytes()
+                .ok_or(Error::IncompatiblePlan)?;
+            Ok(EntryProtocol {
+                incoming_argument_bias: bias,
+                frame_alignment_padding: bias,
+                body_clobbers: checked_body_clobbers(request),
+                preserved_registers: RegisterSet::default(),
+                before_body: None,
+                return_operation: Op::Return,
+            })
+        }
         (Architecture::X86_64, EntryControl::InterruptReturn) => select_interrupt_protocol(request),
-        _ => Err(Error::UnsupportedEntryControl),
+        (Architecture::Aarch64, EntryControl::InterruptReturn)
+        | (Architecture::X86_64 | Architecture::Aarch64, EntryControl::SupervisorCall { .. })
+        | (
+            Architecture::Wasm32 | Architecture::Wasm64,
+            EntryControl::CallReturn
+            | EntryControl::InterruptReturn
+            | EntryControl::SupervisorCall { .. },
+        ) => Err(Error::UnsupportedEntryControl),
     }
 }
 
@@ -124,12 +140,7 @@ fn checked_body_clobbers(request: &NativeEntryBridgeRequest) -> RegisterSet {
     };
     let overwritten = footprint.clobbered_state();
     RegisterSet::new(convention.as_slice().iter().copied().filter(|register| {
-        let class = match register {
-            MachineRegister::X86Xmm(_) | MachineRegister::Aarch64V(_) => {
-                MachineState::VectorRegisters
-            }
-            _ => MachineState::GeneralRegisters,
-        };
+        let class = machine_state_for_register(*register);
         overwritten.contains_all(MachineStateSet::new([class]))
     }))
 }
@@ -200,9 +211,12 @@ fn validate_fatal_entry_protocol(request: &NativeEntryBridgeRequest) -> Result<(
     {
         return Err(Error::UnsupportedInterruptState);
     }
-    interrupt_body_footprint(request).map_err(|error| match error {
-        Error::InterruptBodyStateExceedsPlan => Error::FatalInterruptBodyStateExceedsPlan,
-        error => error,
+    interrupt_body_footprint(request).map_err(|error| {
+        if error == Error::InterruptBodyStateExceedsPlan {
+            Error::FatalInterruptBodyStateExceedsPlan
+        } else {
+            error
+        }
     })?;
     Ok(())
 }
@@ -231,27 +245,38 @@ fn value_transport(
     scalar_codec: u64,
 ) -> Result<ValueTransport, Error> {
     let byte_size = match destination.shape.class {
-        ValueClass::BorrowedReference
-            if source.shape == ValueShape::integer(8, 8) && scalar_codec == 0 =>
-        {
-            8
+        ValueClass::BorrowedReference => {
+            if source.shape == ValueShape::integer(8, 8) && scalar_codec == 0 {
+                8
+            } else {
+                return Err(Error::UnsupportedValueTransport);
+            }
         }
-        ValueClass::BorrowedScalarReference
+        ValueClass::BorrowedScalarReference => {
             if source.shape == ValueShape::integer(8, 8)
-                && runtime_abi::ScalarStorageCodec::decode(scalar_codec).is_some() =>
-        {
-            8
+                && runtime_abi::ScalarStorageCodec::decode(scalar_codec).is_some()
+            {
+                8
+            } else {
+                return Err(Error::MissingScalarCodec);
+            }
         }
-        ValueClass::BorrowedScalarReference => return Err(Error::MissingScalarCodec),
-        _ if !is_borrowed(source.shape.class)
-            && !is_borrowed(destination.shape.class)
-            && source.shape.byte_size == destination.shape.byte_size
-            && source.shape.alignment == destination.shape.alignment
-            && scalar_codec == 0 =>
-        {
-            source.shape.byte_size
+        ValueClass::Integer
+        | ValueClass::IntegerAggregate
+        | ValueClass::Float
+        | ValueClass::Vector128
+        | ValueClass::HomogeneousFloatAggregate { .. }
+        | ValueClass::SystemVAggregate { .. } => {
+            if !is_borrowed(source.shape.class)
+                && source.shape.byte_size == destination.shape.byte_size
+                && source.shape.alignment == destination.shape.alignment
+                && scalar_codec == 0
+            {
+                source.shape.byte_size
+            } else {
+                return Err(Error::UnsupportedValueTransport);
+            }
         }
-        _ => return Err(Error::UnsupportedValueTransport),
     };
     Ok(ValueTransport {
         source: value_storage(source, byte_size)?,
@@ -351,7 +376,7 @@ pub fn plan_native_entry_bridge(
             }
             Some(transport)
         }
-        _ => return Err(Error::UnsupportedValueTransport),
+        (Some(_), None) | (None, Some(_)) => return Err(Error::UnsupportedValueTransport),
     };
     let occupied = |register| {
         transports.iter().chain(result.iter()).any(|transport| {
@@ -359,31 +384,8 @@ pub fn plan_native_entry_bridge(
                 matches!(piece.location, WordLocation::Register(candidate) if candidate == register))
         })
     };
-    let candidates: &[MachineRegister] = match request.target.architecture {
-        Architecture::Aarch64 => &[
-            MachineRegister::Aarch64X(16),
-            MachineRegister::Aarch64X(17),
-            MachineRegister::Aarch64X(9),
-            MachineRegister::Aarch64X(10),
-            MachineRegister::Aarch64X(11),
-            MachineRegister::Aarch64X(12),
-            MachineRegister::Aarch64X(13),
-            MachineRegister::Aarch64X(14),
-            MachineRegister::Aarch64X(15),
-        ],
-        Architecture::X86_64 => &[
-            MachineRegister::X86R11,
-            MachineRegister::X86R10,
-            MachineRegister::X86Rax,
-            MachineRegister::X86Rcx,
-            MachineRegister::X86Rdx,
-            MachineRegister::X86R8,
-            MachineRegister::X86R9,
-        ],
-        Architecture::Wasm32 | Architecture::Wasm64 => {
-            return Err(Error::UnsupportedValueTransport);
-        }
-    };
+    let candidates = entry_bridge_scratch_candidates(request.target.architecture)
+        .ok_or(Error::UnsupportedValueTransport)?;
     let volatile = |register| inbound.ordinary_clobbers.contains(register);
     let mut scratch = candidates
         .iter()
@@ -400,11 +402,12 @@ pub fn plan_native_entry_bridge(
         .iter()
         .chain(result.iter())
         .any(|transport| transport.source.is_indirect() || transport.destination.is_indirect());
-    let address_scratch = if request.target.architecture == Architecture::Aarch64 || indirect {
-        scratch.next().ok_or(Error::NoUnoccupiedScratch)?
-    } else {
-        scratch_register
-    };
+    let address_scratch =
+        if requires_distinct_address_scratch(request.target.architecture) || indirect {
+            scratch.next().ok_or(Error::NoUnoccupiedScratch)?
+        } else {
+            scratch_register
+        };
     let model = match request.target.architecture {
         Architecture::Aarch64 => target_aarch64::validated_aarch64_physical_register_model(),
         Architecture::X86_64 => target_x86_64::validated_x86_64_physical_register_model(),
@@ -471,11 +474,9 @@ pub fn plan_native_entry_bridge(
         .is_some_and(|transport| transport.destination.is_indirect())
         .then(|| allocate_word(&mut cursor))
         .transpose()?;
-    let continuation = if request.target.architecture == Architecture::Aarch64 {
-        Some(allocate_word(&mut cursor)?)
-    } else {
-        None
-    };
+    let continuation = link_register(request.target.architecture)
+        .map(|register| Ok::<_, Error>((register, allocate_word(&mut cursor)?)))
+        .transpose()?;
     let internal_writes = RegisterSet::new(
         protocol
             .body_clobbers
@@ -513,23 +514,16 @@ pub fn plan_native_entry_bridge(
                         WordLocation::Stack(_) => None,
                     }),
             )
-            .any(|register| {
-                matches!(
-                    register,
-                    MachineRegister::X86Xmm(_) | MachineRegister::Aarch64V(_)
-                )
-            })
+            .any(is_vector_register)
     {
         return Err(Error::UnsupportedInterruptState);
     }
+    let sret_return_register = indirect_result_return_register(request.target.architecture);
     let result_output = |register| match result.as_ref().map(|transport| &transport.destination) {
         Some(ValueStorage::Direct(pieces)) => pieces.iter().any(
             |piece| matches!(piece.location, WordLocation::Register(output) if output == register),
         ),
-        Some(ValueStorage::Indirect { .. }) => {
-            request.target.architecture == Architecture::X86_64
-                && register == MachineRegister::X86Rax
-        }
+        Some(ValueStorage::Indirect { .. }) => sret_return_register == Some(register),
         None => false,
     };
     let mut preserved = Vec::new();
@@ -544,10 +538,7 @@ pub fn plan_native_entry_bridge(
                         && !result_output(*register)))
         })
     {
-        let byte_size = if matches!(
-            register,
-            MachineRegister::Aarch64V(_) | MachineRegister::X86Xmm(_)
-        ) {
+        let byte_size = if is_vector_register(register) {
             cursor = cursor
                 .checked_add(15)
                 .map(|value| value & !15)
@@ -568,7 +559,9 @@ pub fn plan_native_entry_bridge(
         .and_then(|value| value.checked_add(protocol.frame_alignment_padding))
         .filter(|value| *value <= i32::MAX as u32)
         .ok_or(Error::FrameOverflow)?;
-    let interval = frame_admission::frame_layout::stack_commit_granule_bytes(request.target)
+    let interval = request
+        .target
+        .stack_commit_granule_bytes()
         .ok_or(Error::IncompatiblePlan)?;
     let touches = if u64::from(frame_bytes) > interval {
         u32::try_from(u64::from(frame_bytes).div_ceil(interval))
@@ -578,8 +571,8 @@ pub fn plan_native_entry_bridge(
     };
     let mut bytes = AdapterInstructions::new(request.target.architecture);
     bytes.frame(frame_bytes, interval, touches, true);
-    if let Some(offset) = continuation {
-        encoding.memory(&mut bytes, MachineRegister::Aarch64X(30), offset, 8, false)?;
+    if let Some((link_reg, offset)) = continuation {
+        encoding.memory(&mut bytes, link_reg, offset, 8, false)?;
     }
     for saved in &preserved {
         encoding.memory(
@@ -675,8 +668,8 @@ pub fn plan_native_entry_bridge(
                     transport.byte_size,
                     false,
                 )?;
-                if request.target.architecture == Architecture::X86_64 {
-                    encoding.memory(&mut bytes, MachineRegister::X86Rax, pointer, 8, true)?;
+                if let Some(return_register) = sret_return_register {
+                    encoding.memory(&mut bytes, return_register, pointer, 8, true)?;
                 }
             }
         }
@@ -690,8 +683,8 @@ pub fn plan_native_entry_bridge(
             true,
         )?;
     }
-    if let Some(offset) = continuation {
-        encoding.memory(&mut bytes, MachineRegister::Aarch64X(30), offset, 8, true)?;
+    if let Some((link_reg, offset)) = continuation {
+        encoding.memory(&mut bytes, link_reg, offset, 8, true)?;
     }
     bytes.frame(frame_bytes, interval, touches, false);
     bytes.push(protocol.return_operation);
@@ -780,17 +773,11 @@ pub fn plan_installed_interrupt_entry_bridge(
             matches!(piece.location, WordLocation::Register(candidate) if candidate == register)
         })
     };
-    let mut candidates = [
-        MachineRegister::X86R11,
-        MachineRegister::X86R10,
-        MachineRegister::X86Rax,
-        MachineRegister::X86Rcx,
-        MachineRegister::X86Rdx,
-        MachineRegister::X86R8,
-        MachineRegister::X86R9,
-    ]
-    .into_iter()
-    .filter(|register| !occupied(*register));
+    let mut candidates = entry_bridge_scratch_candidates(Architecture::X86_64)
+        .ok_or(Error::NoUnoccupiedScratch)?
+        .iter()
+        .copied()
+        .filter(|register| !occupied(*register));
     let scratch = candidates.next().ok_or(Error::NoUnoccupiedScratch)?;
     let address_scratch = candidates.next().ok_or(Error::NoUnoccupiedScratch)?;
     let mut encoding = Encoding {
@@ -816,7 +803,9 @@ pub fn plan_installed_interrupt_entry_bridge(
     let root_offset = local_bytes
         .checked_add(plan.saved_register_bytes)
         .ok_or(Error::FrameOverflow)?;
-    let interval = frame_admission::frame_layout::stack_commit_granule_bytes(request.target)
+    let interval = request
+        .target
+        .stack_commit_granule_bytes()
         .ok_or(Error::IncompatiblePlan)?;
     let touches = if u64::from(local_bytes) > interval {
         u32::try_from(u64::from(local_bytes).div_ceil(interval))
@@ -1009,7 +998,9 @@ fn plan_installed_fatal_entry_bridge(
         .map(|value| value & !15)
         .filter(|value| *value <= i32::MAX as u32)
         .ok_or(Error::FrameOverflow)?;
-    let interval = frame_admission::frame_layout::stack_commit_granule_bytes(request.target)
+    let interval = request
+        .target
+        .stack_commit_granule_bytes()
         .ok_or(Error::IncompatiblePlan)?;
     let touches = if u64::from(local_bytes) > interval {
         u32::try_from(u64::from(local_bytes).div_ceil(interval))
@@ -1020,7 +1011,7 @@ fn plan_installed_fatal_entry_bridge(
     let cpu_alignment_bytes = match request.inbound.state.stack {
         EntryStack::Interrupted => 15,
         EntryStack::Dedicated { .. } => 0,
-        _ => return Err(Error::UnsupportedInterruptState),
+        EntryStack::ProviderSelected => return Err(Error::UnsupportedInterruptState),
     };
     let frame_bytes = plan
         .hardware_frame_bytes()

@@ -113,10 +113,11 @@ impl CoreArtifactBackend for PackageCoreArtifactBackend {
         let Ok(root) = PrivateArtifactStoreRoot::open_core_state_v1() else {
             return;
         };
-        for (key_hex, bytes) in entries {
-            let entry_name = format!("{sublane}-{key_hex}.bin");
-            let _ = root.write_verified_entry(&entry_name, bytes);
-        }
+        let named: Vec<(String, &[u8])> = entries
+            .iter()
+            .map(|(key_hex, bytes)| (format!("{sublane}-{key_hex}.bin"), bytes.as_slice()))
+            .collect();
+        root.write_verified_entries(named.iter().map(|(name, bytes)| (name.as_str(), *bytes)));
     }
 }
 

@@ -167,11 +167,15 @@ fn installed_interrupt_entry_bridge_populates_21_word_arrival_frame_and_preserve
         let ops = &bridge.instructions().operations;
         let local_bytes = ops
             .iter()
-            .find_map(|op| match op {
-                Op::Frame {
+            .find_map(|op| {
+                if let Op::Frame {
                     bytes, enter: true, ..
-                } => Some(*bytes),
-                _ => None,
+                } = op
+                {
+                    Some(*bytes)
+                } else {
+                    None
+                }
             })
             .expect("bridge must allocate local frame");
         assert!(
@@ -306,6 +310,145 @@ fn installed_interrupt_entry_bridge_populates_21_word_arrival_frame_and_preserve
                 } if *offset == root_offset
             )),
             "root_ptr slot at [IST_TOP - 56] must never be overwritten"
+        );
+    }
+}
+
+#[test]
+fn ordinary_entry_bridge_plans_all_six_hosted_targets_and_refuses_wasm() {
+    use arena::Arena;
+    use calling_conventions::{
+        MachineState, MachineStateSet, RegisterSet, StateEffectsEvidence,
+        evaluate_ordinary_boundary_entry_plan,
+    };
+
+    let full_body = || {
+        let classes = MachineStateSet::new([
+            MachineState::GeneralRegisters,
+            MachineState::VectorRegisters,
+        ]);
+        StateEffectsEvidence::new(
+            RegisterSet::default(),
+            RegisterSet::default(),
+            classes,
+            classes,
+        )
+    };
+
+    for target in NativeTarget::hosted_targets() {
+        let policy = CallingPolicy::native_for_target(target);
+        // Large 40-byte aggregate forces indirect return (sret) across all 6 ABIs.
+        let signature = CallSignature {
+            parameters: vec![ValueShape::integer(8, 8)],
+            result: Some(ValueShape::integer(40, 8)),
+        };
+        let internal = evaluate_call_plan(policy, &signature).unwrap();
+        let inbound = evaluate_ordinary_boundary_entry_plan(policy, &signature)
+            .unwrap()
+            .plan()
+            .clone();
+        let mut parameters = Arena::with_capacity(1);
+        parameters.insert(recipes::NativeEntryParameter {
+            inbound_ordinal: 0,
+            scalar_codec: 0,
+        });
+        let bridge = plan_native_entry_bridge(NativeEntryBridgeRequest {
+            target,
+            internal,
+            inbound,
+            body_footprint: Some(full_body()),
+            parameters,
+        })
+        .unwrap_or_else(|error| panic!("ordinary bridge must plan on {target:?}: {error:?}"));
+        let expected_residue = target.call_entry_stack_residue_bytes().unwrap();
+        assert_eq!(bridge.frame_bytes() % 16, expected_residue, "{target:?}");
+
+        let ops = &bridge.instructions().operations;
+        let expected_granule = target.stack_commit_granule_bytes().unwrap();
+        assert!(
+            ops.iter().any(|op| matches!(
+                op,
+                Op::Frame {
+                    interval,
+                    enter: true,
+                    ..
+                } if *interval == expected_granule
+            )),
+            "entry frame must probe at target granule {expected_granule} on {target:?}"
+        );
+
+        match target.architecture {
+            Architecture::Aarch64 => {
+                // Must save and restore x30 (LR) and never touch x18 (platform/TEB register).
+                assert!(
+                    ops.iter().any(|op| matches!(
+                        op,
+                        Op::FrameMemory {
+                            register: MachineRegister::Aarch64X(30),
+                            load: false,
+                            ..
+                        }
+                    )),
+                    "AArch64 bridge must save x30 on {target:?}"
+                );
+                assert!(
+                    !ops.iter().any(|op| matches!(
+                        op,
+                        Op::FrameMemory {
+                            register: MachineRegister::Aarch64X(18),
+                            ..
+                        } | Op::FrameMemory {
+                            scratch: MachineRegister::Aarch64X(18),
+                            ..
+                        }
+                    )),
+                    "AArch64 bridge must never clobber platform register x18 on {target:?}"
+                );
+            }
+            Architecture::X86_64 => {
+                // SysV AMD64 & Win64 both return the caller's indirect result pointer in RAX.
+                let call_index = ops
+                    .iter()
+                    .position(|op| matches!(op, Op::Call))
+                    .expect("bridge must call body");
+                assert!(
+                    ops[call_index + 1..].iter().any(|op| matches!(
+                        op,
+                        Op::FrameMemory {
+                            register: MachineRegister::X86Rax,
+                            load: true,
+                            ..
+                        }
+                    )),
+                    "x86-64 sret bridge must reload caller pointer into rax on {target:?}"
+                );
+            }
+            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+        }
+    }
+
+    // Wasm targets must be rejected explicitly by entry control selection.
+    for wasm in [NativeTarget::wasm32_wasi(), NativeTarget::wasm64_wasi()] {
+        let policy = CallingPolicy::native_for_target(wasm);
+        let signature = CallSignature {
+            parameters: vec![],
+            result: None,
+        };
+        let internal = evaluate_call_plan(policy, &signature).unwrap();
+        let inbound = evaluate_ordinary_boundary_entry_plan(policy, &signature)
+            .unwrap()
+            .plan()
+            .clone();
+        assert_eq!(
+            plan_native_entry_bridge(NativeEntryBridgeRequest {
+                target: wasm,
+                internal,
+                inbound,
+                body_footprint: Some(full_body()),
+                parameters: Arena::new(),
+            }),
+            Err(Error::UnsupportedEntryControl),
+            "{wasm:?} must be refused"
         );
     }
 }
