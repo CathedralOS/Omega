@@ -1,0 +1,165 @@
+// Focused positive and negative twin tests for PR 1 source-to-psi soundness fixes.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as cst;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
+use driver/driver.omg as drv;
+
+machine bind_checked_prov(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    prov: @mutable |ptab|::ProviderTable,
+    bnd_name: @[u8],
+    sat_name: @[u8]
+) -> bool terminates? {
+    let b_id: u64 = find_decl_lit(src, prog, |arena|::DECL_BOUNDARY, bnd_name);
+    let s_id: u64 = find_decl_lit(src, prog, |arena|::DECL_SATISFIES, sat_name);
+    b_id > 0 && s_id > 0 && |arena|::bind_provider(prov, b_id, 0, 1, |arena|::PROV_CHECKED, s_id)
+}
+
+machine find_decl_lit(src: @[u8], prog: @|pops|::ProgramArena, want_kind: u8, lit: @[u8]) -> u64 terminates? {
+    walk(src, prog, want_kind, lit, 1)
+    machine walk(src: @[u8], prog: @|pops|::ProgramArena, want_kind: u8, lit: @[u8], i: u64) -> u64 terminates? {
+        transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
+            true -> step(src, prog, want_kind, lit, i),
+            _ -> 0
+        }
+    }
+    machine step(src: @[u8], prog: @|pops|::ProgramArena, want_kind: u8, lit: @[u8], i: u64) -> u64
+    requires i < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[i];
+        transition d.kind == want_kind && lit_eq(src, d.name_start, d.name_len, lit) {
+            true -> i,
+            _ -> walk(src, prog, want_kind, lit, i + 1)
+        }
+    }
+    machine lit_eq(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
+        transition l == lit.length && s <= src.length && l <= src.length - s {
+            true -> cmp(src, s, lit, 0),
+            _ -> false
+        }
+        machine cmp(src: @[u8], s: u64, lit: @[u8], k: u64) -> bool
+        requires s <= src.length, lit.length <= src.length - s terminates? {
+            transition {
+                k >= lit.length -> true,
+                src[s + k] == lit[k] -> cmp(src, s, lit, k + 1),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine check_with_prov(
+    src: @[u8],
+    bnd_name: @[u8],
+    sat_name: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    mutable prov: |ptab|::ProviderTable;
+    |arena|::reset_providers(@mutable prov, 1);
+    |index|::scan_file(src, ts, prog)
+        && bind_checked_prov(src, prog, @mutable prov, bnd_name, sat_name)
+        && |drv|::check_loaded_program_prov(src, ts, prog, @prov, ir, cs)
+}
+
+machine pair_status(pos_ok: bool, neg_ok: bool) -> u8 terminates? {
+    transition {
+        !pos_ok -> 1u8,
+        neg_ok -> 2u8,
+        _ -> 0u8
+    }
+}
+
+public machine check_soundness_case(
+    idx: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> u8 terminates? {
+    transition idx {
+        1u64 -> pair_status(
+            check_with_prov("boundary trait Required { machine get() -> i32 reaches none ensures result >= 0 && result <= 2; } Actual satisfies Required { machine get() -> i32 ensures result >= 0 && result <= 2 { 1 } } machine check_bound() -> i32 ensures result <= 2 { Required::get() }", "Required", "Actual", ts, prog, ir, cs),
+            check_with_prov("boundary trait Required { machine get() -> i32 reaches none ensures result >= 0 && result <= 2; } Actual satisfies Required { machine get() -> i32 ensures result >= 0 && result <= 2 { 1 } } machine check_bound() -> i32 ensures result == 1 { Required::get() }", "Required", "Actual", ts, prog, ir, cs)
+        ),
+        2u64 -> pair_status(
+            |drv|::check_source("data Value<T> [copy] requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) { case Integer(value: i32); case Boolean(value: bool); } machine extract<T>(v: Value<T>) -> T { match v { Value::Integer { value } -> value, Value::Boolean { value } -> value } } machine main() -> i32 { let n: Value<i32> = Value::Integer { value: 7 }; extract(n) }", ts, prog, ir, cs),
+            |drv|::check_source("data Value<T> [copy] requires ((self in Value::Integer) && T == i32) || (self in Value::Boolean) { case Integer(value: i32); case Boolean(value: bool); } machine extract<T>(v: Value<T>) -> T { match v { Value::Integer { value } -> value, Value::Boolean { value } -> value } } machine main() -> i32 { let n: Value<i32> = Value::Integer { value: 7 }; extract(n) }", ts, prog, ir, cs)
+        ),
+        3u64 -> pair_status(
+            |drv|::check_source("machine take_i32(x: @i32) -> i32 { $x } machine main() -> i32 { let a: i32 = 5; take_i32(@a) }", ts, prog, ir, cs),
+            |drv|::check_source("machine take_i32(x: @i32) -> i32 { $x } machine main() -> i32 { let a: u64 = 5; take_i32(@a) }", ts, prog, ir, cs)
+        ),
+        4u64 -> pair_status(
+            check_with_prov("boundary trait Source { machine source() -> u64 reaches none; } Good satisfies Source { machine source() -> u64 { 7u64 } } machine forwarded() -> u64 { Source::source() }", "Source", "Good", ts, prog, ir, cs),
+            check_with_prov("boundary trait Source { machine source() -> u64 reaches none; } Bad satisfies Source { machine source() -> u64 { forwarded() } } machine forwarded() -> u64 { Source::source() }", "Source", "Bad", ts, prog, ir, cs)
+        ),
+        5u64 -> pair_status(
+            |drv|::check_source("trait Bounded { machine value<const Units: u64>(input: u64) -> u64 reaches none requires input <= Units ensures result <= Units; } Selected satisfies Bounded { machine value<const Units: u64>(input: u64) -> u64 requires input <= Units ensures result <= Units { input } } machine selected<const Implementation: Bounded>() -> u64 ensures result <= 7 { Implementation::value::<7>(7) } machine main() -> u64 { selected::<Selected>() }", ts, prog, ir, cs),
+            |drv|::check_source("trait Bounded { machine value<const Units: u64>(input: u64) -> u64 reaches none requires true ensures result <= Units; } Selected satisfies Bounded { machine value<const Units: u64>(input: u64) -> u64 requires input <= Units ensures result <= Units { input } } machine selected<const Implementation: Bounded>() -> u64 ensures result <= 7 { Implementation::value::<7>(7) } machine main() -> u64 { selected::<Selected>() }", ts, prog, ir, cs)
+        ),
+        6u64 -> pair_status(
+            |drv|::check_source("machine f() -> u64 { 7u64 }", ts, prog, ir, cs),
+            |drv|::check_source("machine f() -> u64 { true }", ts, prog, ir, cs)
+        ),
+        7u64 -> pair_status(
+            |drv|::check_source("domain<T, const I: u64> T::Indexed<I>; trait IndexSemiring { machine + add(a: u64, b: u64) -> u64 reaches none; machine * multiply(a: u64, b: u64) -> u64 reaches none; machine distribute(a: u64, b: u64, c: u64) reaches none ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c)); } Canonical satisfies IndexSemiring { machine add(a: u64, b: u64) -> u64 ensures result == 3 { 3 } machine multiply(a: u64, b: u64) -> u64 ensures result == 3 { 3 } machine distribute(a: u64, b: u64, c: u64) ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c)) { let s: u64 = add(b, c); let l: u64 = multiply(a, s); let ab: u64 = multiply(a, b); let ac: u64 = multiply(a, c); let r: u64 = add(ab, ac); } } machine rearrange<const A: u64, const B: u64, const C: u64, const Algebra: IndexSemiring>(raw: i64) -> i64 { let source: i64 in Indexed<A * (B + C)> = raw as +Indexed<A * (B + C)>; let moved: i64 in Indexed<A * B + A * C> = source; moved as -Indexed<A * B + A * C> } machine main() -> i64 { rearrange::<2, 3, 4, Canonical>(41) }", ts, prog, ir, cs),
+            |drv|::check_source("domain<T, const I: u64> T::Indexed<I>; trait IndexSemiring { machine + add(a: u64, b: u64) -> u64 reaches none; machine * multiply(a: u64, b: u64) -> u64 reaches none; } Canonical satisfies IndexSemiring { machine add(a: u64, b: u64) -> u64 ensures result == 3 { 3 } machine multiply(a: u64, b: u64) -> u64 ensures result == 3 { 3 } } machine rearrange<const A: u64, const B: u64, const C: u64, const Algebra: IndexSemiring>(raw: i64) -> i64 { let source: i64 in Indexed<A * (B + C)> = raw as +Indexed<A * (B + C)>; let moved: i64 in Indexed<A * B + A * C> = source; moved as -Indexed<A * B + A * C> } machine main() -> i64 { rearrange::<2, 3, 4, Canonical>(41) }", ts, prog, ir, cs)
+        ),
+        9u64 -> pair_status(
+            |drv|::check_source("data Opt [copy] { case None; case Some(value: u64); } machine f() -> Opt { Opt::Some { value: 7u64 } }", ts, prog, ir, cs),
+            |drv|::check_source("data Opt [copy] { case None; case Some(value: u64); } machine f() -> Opt { Opt::Some { value: true } }", ts, prog, ir, cs)
+        ),
+        10u64 -> pair_status(
+            |drv|::check_source("const Bias: u64 = 1u64; data Padded<const Count: u64> = [u8; Count + Bias]; trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } } Selected<const Count: u64> satisfies Forward<Padded<Count>> {} machine carry(value: Padded<3u64>) -> [u8; 4] { Selected::<3u64>::forward::<17u64>(value) }", ts, prog, ir, cs),
+            |drv|::check_source("const Bias: u64 = 1u64; data Padded<const Count: u64> = [u8; Count + Bias]; trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } } Selected<const Count: u64> satisfies Forward<Padded<Count>> {} machine carry(value: Padded<3u64>) -> [u8; 4] { Selected::<4u64>::forward::<17u64>(value) }", ts, prog, ir, cs)
+        ),
+        11u64 -> pair_status(
+            |drv|::check_source("data Pair [copy] requires self.start >= 0 && self.start <= self.end { start: i32; end: i32; } machine restore(slot: @mutable u32, replacement: u32) ensures $slot == replacement { $slot = replacement; } machine inspect(pair: @mutable Pair) -> i32 { let formed: @mutable u32 = @mutable pair.start as @mutable u32; restore(formed, 5u32); pair.end = 10; pair.start }", ts, prog, ir, cs),
+            |drv|::check_source("data Pair [copy] requires self.start >= 0 && self.start <= self.end { start: i32; end: i32; } machine restore(slot: @mutable u32, replacement: u32) ensures $slot == replacement { $slot = replacement; } machine inspect(pair: @mutable Pair) -> i32 { let formed: @mutable u32 = @mutable pair.start as @mutable u32; restore(formed, 4294967295u32); pair.end = 10; pair.start }", ts, prog, ir, cs)
+        ),
+        12u64 -> pair_status(
+            |drv|::check_source("data Pair [copy] { a: u64; b: u64; } machine f(v: Pair) -> address { address_of(@v) }", ts, prog, ir, cs),
+            |drv|::check_source("data Pair [copy] { a: u64; b: u64; } machine f(v: Pair) -> address { address_of(v) }", ts, prog, ir, cs)
+        ),
+        13u64 -> pair_status(
+            |drv|::check_source("machine f() -> u8 { let a: [u8; 2] = [1, 2]; let b: [u8; 2] = [3, 4]; mutable cursor: @[u8] = @a[..]; cursor = @b[..]; cursor[0] }", ts, prog, ir, cs),
+            |drv|::check_source("machine f() -> u8 { let a: [u8; 2] = [1, 2]; mutable cursor: @[u8] = @a[..]; cursor[0] = 99; cursor[0] }", ts, prog, ir, cs)
+        ),
+        15u64 -> pair_status(
+            |drv|::check_source("data DoubleNonneg = machine(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0; machine lem(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0 {} machine run<L: DoubleNonneg>(v: i32) -> i32 requires v >= 0 && v <= 100 { L(v); v + v } machine main() -> i32 { run::<lem>(21) }", ts, prog, ir, cs),
+            |drv|::check_source("data DoubleNonneg = machine(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0; machine lem(value: i32) requires value >= 0 && value <= 100 ensures value + value >= 0 {} machine run<L: DoubleNonneg>(v: i32) -> i32 requires v >= 0 && v <= 100 { L(-1); v + v } machine main() -> i32 { run::<lem>(21) }", ts, prog, ir, cs)
+        ),
+        _ -> 0u8
+    }
+}
+
+public machine run_all_soundness_diag(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> u64 terminates? {
+    transition {
+        check_soundness_case(1u64, ts, prog, ir, cs) != 0u8 -> 901u64,
+        check_soundness_case(2u64, ts, prog, ir, cs) != 0u8 -> 902u64,
+        check_soundness_case(3u64, ts, prog, ir, cs) != 0u8 -> 903u64,
+        check_soundness_case(4u64, ts, prog, ir, cs) != 0u8 -> 904u64,
+        check_soundness_case(5u64, ts, prog, ir, cs) != 0u8 -> 905u64,
+        check_soundness_case(6u64, ts, prog, ir, cs) != 0u8 -> 906u64,
+        check_soundness_case(7u64, ts, prog, ir, cs) != 0u8 -> 907u64,
+        check_soundness_case(9u64, ts, prog, ir, cs) != 0u8 -> 909u64,
+        check_soundness_case(10u64, ts, prog, ir, cs) != 0u8 -> 910u64,
+        check_soundness_case(11u64, ts, prog, ir, cs) != 0u8 -> 911u64,
+        check_soundness_case(12u64, ts, prog, ir, cs) != 0u8 -> 912u64,
+        check_soundness_case(13u64, ts, prog, ir, cs) != 0u8 -> 913u64,
+        check_soundness_case(15u64, ts, prog, ir, cs) != 0u8 -> 915u64,
+        _ -> 0u64
+    }
+}

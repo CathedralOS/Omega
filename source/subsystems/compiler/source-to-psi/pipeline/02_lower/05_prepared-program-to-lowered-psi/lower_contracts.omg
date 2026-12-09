@@ -808,12 +808,14 @@ machine lower_predicate_atom(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|
             true -> |lcor|::bobs_bit_of(src, pos, length),
             _ -> 0
         };
+        let is_bool_m: bool = did > 0 && did < |arena|::MAX_DECLS
+            && |lcor|::resolve_builtin_type(src, prog.decls[did].ret_type_start, prog.decls[did].ret_type_len) == |fir|::TY_BOOL;
         transition {
             obs_bit > 0 && name < 126 -> resolve_bobs_pred(src, prog, ts, name + 2, base, owner, actuals, result, obs_bit, pos, ir),
-            did > 0 && did < |arena|::MAX_DECLS && name < 127 -> apply(src, prog, ts, name + 2, base, owner, actuals, result, did, pos, ir),
+            did > 0 && did < |arena|::MAX_DECLS && is_bool_m && name < 127 -> apply(src, prog, ts, name + 2, base, owner, actuals, result, did, pos, ir),
             mdid > 0 && mdid < |arena|::MAX_DECLS && name < 127 -> apply_math(src, prog, ts, name + 2, base, owner, actuals, result, mdid, pos, ir),
-            // An arithmetic builtin such as embed has no source machine declaration.
-            did == 0 && mdid == 0 && !qualified -> lower_contract_arith_cmp(src, prog, ts, i, base, owner, actuals, result, ir),
+            // An arithmetic builtin (such as embed) or scalar-returning machine call opens an arithmetic comparison.
+            (did == 0 || !is_bool_m) && mdid == 0 && !qualified -> lower_contract_arith_cmp(src, prog, ts, i, base, owner, actuals, result, ir),
             _ -> |lcor|::err_expr_d(ir, 115, pos)
         }
     }

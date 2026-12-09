@@ -1130,10 +1130,13 @@ public machine check_return_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
         let got_el_dom: u64 = match got_el != |fir|::TY_NONE { true -> |fir|::type_domain_mask(prog, got_el), _ -> 0 };
         let got_dom: u64 = match got_v_dom != 0 { true -> got_v_dom, _ -> got_el_dom };
         let br_dom_ok: bool = !|fir|::is_borrow_type(r_base) || (got_dom == exp_dom);
+        let v_base: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
+        let bool_mismatch: bool = !is_agg && !is_ref && ((r_base == |fir|::TY_BOOL) != (v_base == |fir|::TY_BOOL));
         let def_recast: bool = cs.val_recast_def[vid] != 0 || |cint|::val_src_recast_uninit(ir, vid, cs);
         transition {
             !br_dom_ok -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
             def_recast -> |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
+            bool_mismatch -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             is_ref && cs.val_known[vid] == 1 -> check_ret_lifetime(prog, ir, ins, idx, vid, cs),
             is_agg && cs.val_known[vid] == 1 && ir.vals[vid].type_id == ir.ret_type -> true,
             !is_agg && !is_ref && cs.val_known[vid] == 1 && (r_base == |fir|::TY_U64 || r_base == |fir|::TY_U64_WRAP) && lo.neg == 0 && hi.neg == 0 -> record_cur_ret(prog, ir, vid, lo, hi, cs),

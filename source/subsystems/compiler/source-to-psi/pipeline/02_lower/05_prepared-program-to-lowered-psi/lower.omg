@@ -160,10 +160,11 @@ machine seed_params(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @muta
             _ -> p.type_start
         };
         let arr_end0: u64 = match is_arr_p && p.type_start <= src.length && p.type_len <= src.length - p.type_start { true -> p.type_start + p.type_len, _ -> 0 };
+        let r_s0: u64 = match arr_lb0 < arr_end0 { true -> arr_lb0, _ -> p.type_start };
         let cur_s: |mcor|::TypeSubst = mono.cur_subst;
         let cur_d: u64 = mono.cur_depth;
-        let out_rt: |mcor|::ResolvedType = match is_arr_p && arr_end0 > arr_lb0 && arr_end0 <= src.length {
-            true -> |mono|::resolve_type_mono(src, prog, mono, arr_lb0, arr_end0 - arr_lb0, @cur_s, cur_d),
+        let out_rt: |mcor|::ResolvedType = match is_arr_p && arr_end0 > r_s0 && arr_end0 <= src.length {
+            true -> |mono|::resolve_type_mono(src, prog, mono, r_s0, arr_end0 - r_s0, @cur_s, cur_d),
             _ -> |mcor|::ResolvedType { type_id: |fir|::TY_NONE, elem_type: 0, array_len: 0, copy_kind: 0, ok: false }
         };
         let is_2d_p: bool = is_arr_p && out_rt.ok && out_rt.type_id == |fir|::TY_ARRAY && out_rt.elem_type == |fir|::TY_ARRAY;
@@ -824,7 +825,7 @@ machine lower_machine_core(
             let dom_ok: bool = match {
                 src_mask == 0 && rp == i + 2 -> true,
                 has_as -> {
-                    let sc: |lcor|::DomCastScan = |llfp|::scan_domain_cast_ops(src, prog, ts, i + 3, carrier, src_mask, base);
+                    let sc: |lcor|::DomCastScan = |llfp|::scan_domain_cast_ops(src, prog, ts, i + 3, ir.decl_id, carrier, src_mask, base);
                     let survive_m: u64 = sc.keep_mask | sc.imp_keep_mask | sc.add_mask;
                     let target_m: u64 = (src_mask & (~sc.rem_mask)) | sc.add_mask;
                     sc.ok && sc.next_tok == rp
@@ -893,7 +894,8 @@ machine lower_machine_core(
         let res: |lcor|::ExprResult = |lstm|::lower_expr_top(src, prog, mono, prov, ts, i, base, exp_ty, ir);
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         let end_k: u16 = |lcor|::tok_kind(ts, res.next_tok);
-        transition res.val_id > 0 && ((res.next_tok == ts.count && end_k == |lex|::TOK_RBRACE) || end_k == |lex|::TOK_MACHINE) {
+        let ty_ok: bool = rty == |fir|::TY_NEVER || |lcor|::ret_ty_compat(prog, res.type_id, rty);
+        transition res.val_id > 0 && ty_ok && ((res.next_tok == ts.count && end_k == |lex|::TOK_RBRACE) || end_k == |lex|::TOK_MACHINE) {
             true -> emit_ret(src, prog, res.val_id, res.type_id, pos, ir),
             _ -> fail_if_unset_c(ir, 198, pos)
         }
@@ -1053,19 +1055,19 @@ machine ensure_pending_plans(
             transition { _ -> scan_callees(src, prog, pool, tmp_ir, q, n_tail, k + 1) }
         }
         machine is_plan_intrinsic_name(src: @[u8], ns: u64, nl: u64) -> bool terminates? {
-            let s0: [u8; 8] = "new_plan";
-            let s1: [u8; 7] = "observe";
-            let s2: [u8; 13] = "allow_readers";
-            let s3: [u8; 13] = "allow_writers";
-            let s4: [u8; 19] = "layout_target_facts";
-            let s5: [u8; 8] = "align_up";
-            let s6: [u8; 7] = "max_u64";
-            let s7: [u8; 7] = "min_u64";
-            let s8: [u8; 8] = "place_at";
-            let s9: [u8; 10] = "place_bits";
-            |lcor|::span_eq(src, ns, nl, @s0[..]) || |lcor|::span_eq(src, ns, nl, @s1[..]) || |lcor|::span_eq(src, ns, nl, @s2[..]) || |lcor|::span_eq(src, ns, nl, @s3[..])
-                || |lcor|::span_eq(src, ns, nl, @s4[..]) || |lcor|::span_eq(src, ns, nl, @s5[..]) || |lcor|::span_eq(src, ns, nl, @s6[..]) || |lcor|::span_eq(src, ns, nl, @s7[..])
-                || |lcor|::span_eq(src, ns, nl, @s8[..]) || |lcor|::span_eq(src, ns, nl, @s9[..])
+            transition {
+                |lcor|::span_eq(src, ns, nl, "new_plan") -> true,
+                |lcor|::span_eq(src, ns, nl, "observe") -> true,
+                |lcor|::span_eq(src, ns, nl, "allow_readers") -> true,
+                |lcor|::span_eq(src, ns, nl, "allow_writers") -> true,
+                |lcor|::span_eq(src, ns, nl, "layout_target_facts") -> true,
+                |lcor|::span_eq(src, ns, nl, "align_up") -> true,
+                |lcor|::span_eq(src, ns, nl, "max_u64") -> true,
+                |lcor|::span_eq(src, ns, nl, "min_u64") -> true,
+                |lcor|::span_eq(src, ns, nl, "place_at") -> true,
+                |lcor|::span_eq(src, ns, nl, "place_bits") -> true,
+                _ -> false
+            }
         }
     }
     machine eval_lp_loop(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @mutable |lex|::TokenStream, pool: @mutable |peval|::EvalIrPool, tmp_ir: @mutable |fir|::FlatIR, p: u64) -> u64 terminates? {

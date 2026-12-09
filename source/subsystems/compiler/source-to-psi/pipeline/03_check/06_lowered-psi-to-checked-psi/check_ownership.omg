@@ -1353,6 +1353,19 @@ machine reinterpret_scalar_bounds(src_ty: u16, dst_ty: u16, lo: |cint|::SmInt, h
     }
 }
 
+public machine mark_param_field_written(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, root: u64, fidx: u64, cs: @mutable |cst|::CheckState) terminates? {
+    transition root > 0 && root < 32 && ir.places[root].kind == |fir|::PLACE_PARAM && root_has_data_inv(prog, ir, root) {
+        true -> do_mark(ir, root, fidx, cs),
+        _ -> {}
+    }
+    machine do_mark(ir: @|fir|::FlatIR, root: u64, fidx: u64, cs: @mutable |cst|::CheckState)
+    requires root < 32 terminates? {
+        let bit: u64 = match fidx < 64 { true -> (1u64 << fidx), _ -> all_fields_mask(ir, root) };
+        cs.param_field_written[root] = cs.param_field_written[root] | bit;
+        cs.has_param_data_write = 1;
+    }
+}
+
 machine propagate_loan_field_bounds(ir: @|fir|::FlatIR, lid: u64, src_ty: u16, slo: |cint|::SmInt, shi: |cint|::SmInt, cs: @mutable |cst|::CheckState)
 requires lid < 32 terminates? {
     let root: u64 = cs.loan_root[lid] as u64;
@@ -1379,6 +1392,13 @@ requires lid < 32 terminates? {
                 cs.place_lo_neg[rsl] = bp.lo.neg;
                 cs.place_hi_neg[rsl] = bp.hi.neg;
                 cs.loan_field_written[lid] = 1;
+                match root > 0 && root < 32 && ir.places[root].kind == |fir|::PLACE_PARAM && fidx < 64 {
+                    true -> {
+                        cs.param_field_written[root] = cs.param_field_written[root] | (1u64 << fidx);
+                        cs.has_param_data_write = 1;
+                    },
+                    _ -> {}
+                };
             },
             _ -> {}
         };
@@ -1415,7 +1435,10 @@ requires lid < 32 terminates? {
             _ -> {}
         };
         match (cs.loan_root_is_recast[lid] != 0 || root_has_data_inv(prog, ir, root)) && root_has_data_inv(prog, ir, root) {
-            true -> { cs.place_inv_open[root] = 1; },
+            true -> {
+                cs.place_inv_open[root] = 1;
+                mark_param_field_written(prog, ir, root, fidx, cs);
+            },
             _ -> {}
         };
     }
@@ -1685,7 +1708,10 @@ public machine expire_nll_loans(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
                     _ -> invalidate_root_facts_p(prog, ir, root, cs)
                 };
                 match root > 0 && root < 128 && (cs.loan_root_is_recast[lid] != 0 || rfidx < 65535) && root_has_data_inv(prog, ir, root) {
-                    true -> { cs.place_inv_open[root] = 1; },
+                    true -> {
+                        cs.place_inv_open[root] = 1;
+                        mark_param_field_written(prog, ir, root, rfidx, cs);
+                    },
                     _ -> {}
                 };
             },

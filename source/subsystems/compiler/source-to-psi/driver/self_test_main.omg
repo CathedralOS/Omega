@@ -18,6 +18,7 @@ use index_test.omg as index_test;
 use representations/mono_core.omg as mcor;
 use lower_test.omg as lower_test;
 use check_test.omg as check_test;
+use soundness_test.omg as soundness_test;
 
 public machine run_layer1_lexer() -> bool reaches none terminates? {
     mutable ts: |lex|::TokenStream;
@@ -47,11 +48,15 @@ public machine run_layer4_check() -> u64 reaches none terminates? {
     let s0: u64 = |check_test|::run_shard_0_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs);
     let s1: u64 = |check_test|::run_shard_1_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs);
     let s2: u64 = |check_test|::run_shard_2_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs);
+    let s3: u64 = |soundness_test|::run_all_soundness_diag(@mutable ts, @mutable prog, @mutable ir, @mutable cs);
     transition s0 != 0u64 {
         true -> s0,
         _ -> match s1 != 0u64 {
             true -> s1,
-            _ -> s2
+            _ -> match s2 != 0u64 {
+                true -> s2,
+                _ -> s3
+            }
         }
     }
 }

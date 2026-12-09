@@ -9,6 +9,7 @@ use representations/mono.omg as mono;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/record_omission.omg as ro;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_domain_index.omg as ldix;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
@@ -1586,7 +1587,7 @@ requires at_i < 4088 terminates? {
                 }
             }
         };
-        let mflag: u8 = match mut_flag != 0 || is_mut { true -> 1, _ -> 0 };
+        let mflag: u8 = match is_mut { true -> 1, _ -> 0 };
         let sck: u8 = match is_mut { true -> |arena|::COPY_AFFINE, _ -> |arena|::COPY_COPY };
         let pid: u64 = match res.val_id > 0 && res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, res.next_tok) == |lex|::TOK_SEMI {
             true -> |lcor|::push_named_place(src, ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: mflag, copy_kind: sck, lifetime_origin: 0, type_id: |fir|::TY_SLICE, elem_type: ety, name_start: n_pos, name_len: n_len, byte_offset: 0, check_slot: 0, field_count: 1 }, n_pos),
@@ -1692,7 +1693,7 @@ requires at_i < 4088 terminates? {
         };
         let base_bty: u16 = |fir|::strip_domains(prog, bty);
         let bck: u8 = match base_bty == |fir|::TY_BORROW { true -> |arena|::COPY_COPY, _ -> |arena|::COPY_AFFINE };
-        let bmflag: u8 = match base_bty == |fir|::TY_BORROW_MUT || base_bty == |fir|::TY_BORROW_WRITE { true -> 1, _ -> mut_flag };
+        let bmflag: u8 = match base_bty == |fir|::TY_BORROW_MUT || base_bty == |fir|::TY_BORROW_WRITE { true -> 1, _ -> 0 };
         let pid: u64 = match dom_ok && res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, res.next_tok) == |lex|::TOK_SEMI {
             true -> |lcor|::push_named_place(src, ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: bmflag, copy_kind: bck, lifetime_origin: 0, type_id: bty, elem_type: elem_ty, name_start: n_pos, name_len: n_len, byte_offset: 0, check_slot: 0, field_count: br_fc }, n_pos),
             _ -> 0
@@ -2214,7 +2215,10 @@ requires let_idx < 4084 terminates? {
             _ -> |lcor|::ParamTypeInfo { type_id: |fir|::TY_NONE, elem_type: |fir|::TY_NONE, is_mut: 0 }
         };
         let writable_referent: bool = (|fir|::is_borrow_type(pti.type_id) || pti.type_id == |fir|::TY_SLICE) && pti.is_mut != 0;
+        let dom_idx_ok: bool = pti.type_id == |fir|::TY_NONE || t_e <= t_s
+            || |ldix|::check_indexed_domain_let(src, prog, mono, ts, t_s, t_e, eq_i + 1, base, ir);
         transition {
+            pti.type_id != |fir|::TY_NONE && !dom_idx_ok -> fail_mono_k(ir, |arena|::CHK_DOMAIN_MISMATCH, n_pos),
             pti.type_id != |fir|::TY_NONE -> dispatch_init(src, prog, mono, prov, ts, eq_i + 1, n_pos, n_len, mut_flag, writable_referent, pti.type_id, pti.elem_type, base, ir),
             mono.err_code != 0 -> fail_mono_k(ir, mono.err_code, n_pos),
             _ -> |lcor|::fail_zero_d(ir, 193, n_pos)
@@ -2337,7 +2341,11 @@ requires let_idx < 4084 terminates? {
         };
         let bsz: u64 = prog_ty_size(prog, bty);
         let bal: u64 = prog_ty_align(prog, bty);
-        let access: u8 = match writable_referent { true -> 1, _ -> mut_flag };
+        let is_desc: bool = |fir|::is_reference_descriptor(|fir|::strip_domains(prog, eff_ty));
+        let access: u8 = match is_desc {
+            true -> match writable_referent { true -> 1, _ -> 0 },
+            _ -> match writable_referent { true -> 1, _ -> mut_flag }
+        };
         let pid: u64 = |lcor|::push_named_place_sized(src, ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: access, copy_kind: ck, lifetime_origin: 0, type_id: eff_ty, elem_type: eff_el, name_start: n_pos, name_len: n_len, byte_offset: 0, check_slot: 0, field_count: fc }, bsz, bal, n_pos);
         |fir|::record_descriptor_binding(ir, pid, mut_flag);
         let rdi_did: u16 = |lcor|::val_deferred_recast_did(ir, val_id, rc_did);

@@ -111,7 +111,7 @@ public machine lookup_machine_decl(src: @[u8], prog: @|pops|::ProgramArena, cur_
     }
     machine step(src: @[u8], prog: @|pops|::ProgramArena, scope: u64, file: u64, name_s: u64, name_l: u64, steps: u64) -> u64
     requires scope < |arena|::MAX_DECLS, steps < 32 terminates? {
-        let hit: u64 = match prog.decls[scope].kind == |arena|::DECL_MACHINE {
+        let hit: u64 = match prog.decls[scope].kind == |arena|::DECL_MACHINE || prog.decls[scope].kind == |arena|::DECL_SATISFIES {
             true -> |arena|::lookup_decl_scoped(src, prog, scope, 0, |arena|::DECL_MACHINE, false, name_s, name_l),
             _ -> 0
         };
@@ -1275,10 +1275,25 @@ public machine arg_domain_matches(prog: @|pops|::ProgramArena, res: ExprResult, 
     };
     let got_is_br_arr_param: bool = dp > 0 && dp < |fir|::MAX_PLACES && ir.borrowed_array_params[dp]
         && |fir|::is_borrow_type(b_exp) && |fir|::strip_domains(prog, exp_elem) == |fir|::TY_ARRAY;
+    let exp_eb: u16 = |fir|::strip_domains(prog, exp_elem);
+    let exp_is_arr: bool = exp_eb == |fir|::TY_ARRAY
+        || (exp_eb > 0 && (exp_eb as u64) < |arena|::MAX_TYPES && prog.types[exp_eb as u64].kind == |arena|::TYK_ARRAY);
+    let exp_did: u64 = match |fir|::is_data_type(exp_eb) { true -> |fir|::data_decl_id(exp_eb), _ -> 0 };
+    let got_did: u64 = match |fir|::is_data_type(got_eb) { true -> |fir|::data_decl_id(got_eb), _ -> 0 };
+    let same_mono_data: bool = exp_did > 0 && got_did > 0
+        && exp_did < |arena|::MAX_DECLS && got_did < |arena|::MAX_DECLS
+        && (prog.decls[got_did].mono_origin_decl == exp_did || prog.decls[exp_did].mono_origin_decl == got_did);
+    let elem_base_ok: bool = exp_eb == got_eb
+        || exp_eb == |fir|::TY_NONE || got_eb == |fir|::TY_NONE
+        || exp_eb == |fir|::TY_DATA_BASE || got_eb == |fir|::TY_DATA_BASE
+        || (exp_is_arr && got_is_arr) || same_mono_data
+        || |fir|::is_layout_storage_type(exp_eb) || |fir|::is_layout_storage_type(got_eb)
+        || |fir|::is_atomic_type(exp_eb) || |fir|::is_atomic_type(got_eb);
     let elem_ok: bool = !|fir|::is_borrow_type(b_exp) || br_arr_qual || br_arr_self || got_is_br_arr_param
         || (exp_elem == |fir|::TY_NONE && (got_elem == |fir|::TY_NONE || |fir|::type_domain_mask(prog, got_elem) == 0))
         || (exp_elem != |fir|::TY_NONE && got_elem == |fir|::TY_NONE && |fir|::type_domain_mask(prog, exp_elem) == 0)
         || (exp_elem != |fir|::TY_NONE && got_elem != |fir|::TY_NONE
+            && elem_base_ok
             && |fir|::type_domain_mask(prog, got_elem) == |fir|::type_domain_mask(prog, exp_elem));
     val_dom_ok && elem_ok
 }
@@ -2482,355 +2497,6 @@ public data PmStack {
 }
 
 // Standalone acyclic reducer for one popped ExprFrame.
-public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: ExprFrame, st: PrattState, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-    transition {
-        f.kind == FRM_NOT     -> red_not(f, st, ir),
-        f.kind == FRM_NEG     -> red_neg(prog, f, st, ir),
-        f.kind == FRM_BIT_NOT -> red_bit_not(prog, f, st, ir),
-        f.kind == FRM_BINOP   -> red_binop(prog, f, st, ir),
-        f.kind == FRM_CMP     -> red_cmp(prog, f, st, ir),
-        f.kind == FRM_SC || f.kind == FRM_SC_CHAIN -> red_sc(f, st, ir),
-        _ -> fail_st(ir, f.pos)
-    }
-
-    machine fail_st(ir: @mutable |fir|::FlatIR, pos: u64) -> PrattState terminates? {
-        _ = |fir|::fail_ir_diag(ir, 172, pos);
-        PrattState { mode: 3, tok: 0, val_id: 0, type_id: |fir|::TY_NONE }
-    }
-
-    machine fail_st_kind(ir: @mutable |fir|::FlatIR, code: u8, pos: u64) -> PrattState terminates? {
-        _ = |fir|::fail_ir_kind(ir, code, pos);
-        PrattState { mode: 3, tok: 0, val_id: 0, type_id: |fir|::TY_NONE }
-    }
-
-    machine red_not(f: ExprFrame, st: PrattState, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let vid: u64 = match st.type_id == |fir|::TY_BOOL {
-            true -> emit_val_inst(|fir|::OP_LOG_NOT, |fir|::TY_BOOL, st.val_id, 0, 0, f.pos, ir),
-            _ -> 0
-        };
-        transition vid > 0 {
-            true -> PrattState { mode: 1, tok: st.tok, val_id: vid, type_id: |fir|::TY_BOOL },
-            _ -> fail_st(ir, f.pos)
-        }
-    }
-
-    machine red_neg(prog: @|pops|::ProgramArena, f: ExprFrame, st: PrattState, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let bty: u16 = |fir|::strip_domains(prog, st.type_id);
-        let mask: u64 = |fir|::type_domain_mask(prog, st.type_id);
-        let mode: u64 = |fir|::policy_mode_from_mask(mask);
-        let is_flt: bool = |fir|::is_float_type(bty);
-        let ok: bool = (mask & (~7u64)) == 0 && (|fir|::is_signed_type(bty) || (is_int_type(bty) && mask != 0));
-        let vid: u64 = match is_flt {
-            true -> emit_val_inst(|fir|::OP_FNEG, st.type_id, st.val_id, 0, 0, f.pos, ir),
-            _ -> match ok {
-                true -> emit_val_inst(|fir|::OP_NEG_TRAP, st.type_id, st.val_id, 0, mode, f.pos, ir),
-                _ -> 0
-            }
-        };
-        transition vid > 0 {
-            true -> PrattState { mode: 1, tok: st.tok, val_id: vid, type_id: st.type_id },
-            _ -> fail_st(ir, f.pos)
-        }
-    }
-
-    machine red_bit_not(prog: @|pops|::ProgramArena, f: ExprFrame, st: PrattState, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let bty: u16 = |fir|::strip_domains(prog, st.type_id);
-        let mask: u64 = |fir|::type_domain_mask(prog, st.type_id);
-        let vid: u64 = match is_int_type(bty) && (mask & (~7u64)) == 0 {
-            true -> emit_val_inst(|fir|::OP_BIT_NOT, st.type_id, st.val_id, 0, 0, f.pos, ir),
-            _ -> 0
-        };
-        transition vid > 0 {
-            true -> PrattState { mode: 1, tok: st.tok, val_id: vid, type_id: st.type_id },
-            _ -> fail_st(ir, f.pos)
-        }
-    }
-
-    machine red_binop(prog: @mutable |pops|::ProgramArena, f: ExprFrame, st: PrattState, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let is_suf: bool = (f.extra & 16) != 0;
-        let is_sh: bool = f.op == |fir|::OP_SHL || f.op == |fir|::OP_SHR;
-        let is_m: bool = |fir|::is_math_num_type(f.ty) || |fir|::is_math_num_type(st.type_id);
-        let is_flt_or_simd: bool = |fir|::is_float_type_p(prog, f.ty) || |fir|::is_float_type_p(prog, st.type_id)
-            || |fir|::is_simd_type(f.ty) || |fir|::is_simd_type(st.type_id);
-        let l_q: bool = |fir|::is_qual_type(f.ty) || f.ty == |fir|::TY_U32_WRAP || f.ty == |fir|::TY_U64_WRAP;
-        let r_q: bool = |fir|::is_qual_type(st.type_id) || st.type_id == |fir|::TY_U32_WRAP || st.type_id == |fir|::TY_U64_WRAP;
-        let is_log: bool = f.op == |fir|::OP_LOG_AND || f.op == |fir|::OP_LOG_OR;
-        transition {
-            is_log && f.ty == |fir|::TY_BOOL && st.type_id == |fir|::TY_BOOL
-                -> emit_bin(f.op, |fir|::TY_BOOL, f.val_id, st.val_id, 0, st.tok, f.pos, ir),
-            !is_suf && !l_q && !r_q && !is_m && !is_flt_or_simd -> match is_int_type(f.ty) && is_int_type(st.type_id) {
-                true -> match is_sh || f.ty == st.type_id {
-                    true -> emit_bin(f.op, f.ty, f.val_id, st.val_id, 0, st.tok, f.pos, ir),
-                    _ -> unify_const_bin(f, st, ir)
-                },
-                _ -> fail_st(ir, f.pos)
-            },
-            _ -> red_binop_slow(prog, f, st, is_suf, is_sh, ir)
-        }
-        machine unify_const_bin(f: ExprFrame, st: PrattState, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-            let l_is_c: bool = f.val_id > 0 && f.val_id < 1024 && ir.vals[f.val_id].kind == |fir|::VAL_CONST_INT;
-            let r_is_c: bool = st.val_id > 0 && st.val_id < 1024 && ir.vals[st.val_id].kind == |fir|::VAL_CONST_INT;
-            transition {
-                l_is_c && !r_is_c && f.val_id < 1024 -> {
-                    retype_const(ir, f.val_id, st.type_id);
-                    emit_bin(f.op, st.type_id, f.val_id, st.val_id, 0, st.tok, f.pos, ir)
-                },
-                r_is_c && !l_is_c && st.val_id < 1024 -> {
-                    retype_const(ir, st.val_id, f.ty);
-                    emit_bin(f.op, f.ty, f.val_id, st.val_id, 0, st.tok, f.pos, ir)
-                },
-                _ -> fail_st(ir, f.pos)
-            }
-            machine retype_const(ir: @mutable |fir|::FlatIR, vid: u64, ty: u16)
-            requires vid < |fir|::MAX_VALS terminates? {
-                ir.vals[vid].type_id = ty;
-                let di: u64 = ir.vals[vid].def_inst;
-                match di > 0 && di < |fir|::MAX_INSTS {
-                    true -> { ir.insts[di].type_id = ty; },
-                    _ -> {}
-                };
-            }
-        }
-    }
-
-    machine red_binop_slow(prog: @mutable |pops|::ProgramArena, f: ExprFrame, st: PrattState, is_suf: bool, is_sh: bool, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let l_base: u16 = |fir|::strip_domains(prog, f.ty);
-        let r_base: u16 = |fir|::strip_domains(prog, st.type_id);
-        let l_mask: u64 = |fir|::type_domain_mask(prog, f.ty);
-        let r_mask: u64 = |fir|::type_domain_mask(prog, st.type_id);
-        transition {
-            |fir|::is_float_type(l_base) || |fir|::is_float_type(r_base) -> red_float_bin(prog, f, st, l_base, r_base, l_mask, r_mask, is_suf, ir),
-            |fir|::is_simd_type(f.ty) || |fir|::is_simd_type(st.type_id) -> red_simd_bin(prog, f, st, is_suf, ir),
-            |fir|::is_math_num_type(l_base) -> red_math_bin(f, st, l_base, r_base, ir),
-            is_suf -> red_suffixed(f, st, l_base, r_base, l_mask, r_mask, is_sh, ir),
-            is_sh -> red_shift(f, st, l_base, r_base, l_mask, r_mask, ir),
-            _ -> red_policy_bin(prog, f, st, l_base, r_base, l_mask, r_mask, ir)
-        }
-    }
-
-    machine red_float_bin(prog: @mutable |pops|::ProgramArena, f: ExprFrame, st: PrattState, l_base: u16, r_base: u16, l_mask: u64, r_mask: u64, is_suf: bool, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let fop: u8 = match f.op {
-            4  -> |fir|::OP_FADD,
-            5  -> |fir|::OP_FSUB,
-            19 -> |fir|::OP_FMUL,
-            20 -> |fir|::OP_FDIV,
-            _  -> 0
-        };
-        let comb: u64 = l_mask | r_mask;
-        let pol_conflict: bool = |arena|::has_policy_conflict(comb);
-        let mode: u64 = |fir|::policy_mode_from_mask(comb);
-        transition {
-            is_suf || (comb & |arena|::DOM_MASK_WRAPPING) != 0 -> fail_st_kind(ir, |arena|::CHK_FLOAT_WRAP_FORBIDDEN, f.pos),
-            l_base != r_base -> fail_st_kind(ir, |arena|::CHK_FLOAT_TYPE_MISMATCH, f.pos),
-            pol_conflict -> fail_st_kind(ir, |arena|::CHK_DOMAIN_CONFLICT, f.pos),
-            fop == 0 -> fail_st(ir, f.pos),
-            _ -> emit_fbin(prog, f, st, l_base, comb, fop, mode, ir)
-        }
-        machine emit_fbin(prog: @mutable |pops|::ProgramArena, f: ExprFrame, st: PrattState, base_ty: u16, comb: u64, fop: u8, mode: u64, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-            let out_ty: u16 = |fir|::intern_qual_type(prog, base_ty, comb, 0);
-            emit_bin(fop, out_ty, f.val_id, st.val_id, mode, st.tok, f.pos, ir)
-        }
-    }
-
-    machine red_simd_bin(prog: @|pops|::ProgramArena, f: ExprFrame, st: PrattState, is_suf: bool, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let ety: u16 = |fir|::simd_elem_ty(prog, f.ty);
-        let is_flt: bool = |fir|::is_float_type(ety);
-        let sub: u64 = match is_flt {
-            true -> match f.op {
-                4  -> |fir|::SIMD_BIN_FADD,
-                5  -> |fir|::SIMD_BIN_FSUB,
-                19 -> |fir|::SIMD_BIN_FMUL,
-                20 -> |fir|::SIMD_BIN_FDIV,
-                _  -> 255
-            },
-            _ -> match f.op {
-                4  -> |fir|::SIMD_BIN_ADD_WRAP,
-                5  -> |fir|::SIMD_BIN_SUB_WRAP,
-                22 -> |fir|::SIMD_BIN_BIT_AND,
-                _  -> 255
-            }
-        };
-        transition {
-            is_suf -> fail_st(ir, f.pos),
-            f.ty != st.type_id -> fail_st_kind(ir, |arena|::CHK_SIMD_SHAPE_MISMATCH, f.pos),
-            sub == 255 -> fail_st(ir, f.pos),
-            _ -> emit_bin(|fir|::OP_SIMD_BINOP, f.ty, f.val_id, st.val_id, sub, st.tok, f.pos, ir)
-        }
-    }
-
-    machine red_math_bin(f: ExprFrame, st: PrattState, l_base: u16, r_base: u16, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let mop: u64 = match f.op {
-            4  -> |fir|::MATH_OP_ADD,
-            5  -> |fir|::MATH_OP_SUB,
-            19 -> |fir|::MATH_OP_MUL,
-            20 -> |fir|::MATH_OP_DIV,
-            _  -> 0
-        };
-        let out_ty: u16 = match mop == |fir|::MATH_OP_DIV { true -> |fir|::TY_RAT, _ -> l_base };
-        transition mop > 0 && l_base == r_base {
-            true -> emit_bin(|fir|::OP_MATH_BINOP, out_ty, f.val_id, st.val_id, mop, st.tok, f.pos, ir),
-            _ -> fail_st(ir, f.pos)
-        }
-    }
-
-    machine red_suffixed(f: ExprFrame, st: PrattState, l_base: u16, r_base: u16, l_mask: u64, r_mask: u64, is_sh: bool, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let mode: u64 = f.extra & 15;
-        let ty_ok: bool = is_int_type(l_base) && is_int_type(r_base) && (is_sh || l_base == r_base);
-        transition {
-            l_mask != 0 || r_mask != 0 -> fail_st_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, f.pos),
-            ty_ok -> emit_bin(f.op, l_base, f.val_id, st.val_id, mode, st.tok, f.pos, ir),
-            _ -> fail_st(ir, f.pos)
-        }
-    }
-
-    machine red_shift(f: ExprFrame, st: PrattState, l_base: u16, r_base: u16, l_mask: u64, r_mask: u64, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let mode: u64 = |fir|::policy_mode_from_mask(l_mask);
-        let masks_ok: bool = (l_mask & (~7u64)) == 0 && (r_mask & (~7u64)) == 0 && !|arena|::has_policy_conflict(l_mask) && !|arena|::has_policy_conflict(r_mask);
-        transition {
-            !masks_ok -> fail_st_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, f.pos),
-            is_int_type(l_base) && is_int_type(r_base) -> emit_bin(f.op, f.ty, f.val_id, st.val_id, mode, st.tok, f.pos, ir),
-            _ -> fail_st(ir, f.pos)
-        }
-    }
-
-    machine red_policy_bin(prog: @mutable |pops|::ProgramArena, f: ExprFrame, st: PrattState, l_base: u16, r_base: u16, l_mask: u64, r_mask: u64, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let comb: u64 = l_mask | r_mask;
-        let only_pol: bool = (comb & (~7u64)) == 0;
-        let pol_conflict: bool = |arena|::has_policy_conflict(comb);
-        let compat: bool = l_mask == r_mask || l_mask == 0 || r_mask == 0;
-        let mode: u64 = |fir|::policy_mode_from_mask(comb);
-        transition {
-            !is_int_type(l_base) || l_base != r_base -> fail_st(ir, f.pos),
-            pol_conflict -> fail_st_kind(ir, |arena|::CHK_DOMAIN_CONFLICT, f.pos),
-            !only_pol || !compat -> fail_st_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, f.pos),
-            _ -> emit_pol(prog, f, st, l_base, comb, mode, ir)
-        }
-    }
-
-    machine emit_pol(prog: @mutable |pops|::ProgramArena, f: ExprFrame, st: PrattState, base_ty: u16, comb: u64, mode: u64, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let out_ty: u16 = |fir|::intern_qual_type(prog, base_ty, comb, 0);
-        let is_bit: bool = f.op == |fir|::OP_BIT_AND || f.op == |fir|::OP_BIT_OR || f.op == |fir|::OP_BIT_XOR;
-        let op_imm: u64 = match is_bit { true -> 0, _ -> mode };
-        emit_bin(f.op, out_ty, f.val_id, st.val_id, op_imm, st.tok, f.pos, ir)
-    }
-
-    machine emit_bin(op: u8, out_ty: u16, a0: u64, a1: u64, imm: u64, next_tok: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let vid: u64 = emit_val_inst(op, out_ty, a0, a1, imm, pos, ir);
-        transition vid > 0 {
-            true -> PrattState { mode: 1, tok: next_tok, val_id: vid, type_id: out_ty },
-            _ -> fail_st(ir, pos)
-        }
-    }
-
-    machine cmp_pol_ok(prog: @|pops|::ProgramArena, lty: u16, rty: u16) -> bool terminates? {
-        let l_base: u16 = |fir|::strip_domains(prog, lty);
-        let r_base: u16 = |fir|::strip_domains(prog, rty);
-        let l_mask: u64 = |fir|::type_domain_mask(prog, lty);
-        let r_mask: u64 = |fir|::type_domain_mask(prog, rty);
-        let comb: u64 = l_mask | r_mask;
-        let same_or_int: bool = l_base == r_base || (is_int_type(l_base) && is_int_type(r_base));
-        same_or_int && !|arena|::has_policy_conflict(comb) && (l_mask == 0 || r_mask == 0 || l_mask == r_mask)
-    }
-
-    machine red_cmp(prog: @|pops|::ProgramArena, f: ExprFrame, st: PrattState, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let l_base: u16 = |fir|::strip_domains(prog, f.ty);
-        let r_base: u16 = |fir|::strip_domains(prog, st.type_id);
-        let is_flt: bool = |fir|::is_float_type(l_base) || |fir|::is_float_type(r_base);
-        transition is_flt {
-            true -> red_fcmp(f, st, l_base, r_base, ir),
-            _ -> red_icmp(prog, f, st, ir)
-        }
-        machine red_fcmp(f: ExprFrame, st: PrattState, l_base: u16, r_base: u16, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-            let fcmp_imm: u64 = match f.op {
-                9  -> |fir|::FCMP_EQ,
-                10 -> |fir|::FCMP_NEQ,
-                7  -> match f.extra == 1 { true -> |fir|::FCMP_GT, _ -> |fir|::FCMP_LT },
-                _  -> match f.extra == 1 { true -> |fir|::FCMP_GE, _ -> |fir|::FCMP_LE }
-            };
-            transition l_base == r_base {
-                true -> emit_bin(|fir|::OP_FCMP, |fir|::TY_BOOL, f.val_id, st.val_id, fcmp_imm, st.tok, f.pos, ir),
-                _ -> fail_st_kind(ir, |arena|::CHK_FLOAT_TYPE_MISMATCH, f.pos)
-            }
-        }
-        machine red_icmp(prog: @|pops|::ProgramArena, f: ExprFrame, st: PrattState, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-            let a0: u64 = match f.extra == 1 { true -> st.val_id, _ -> f.val_id };
-            let a1: u64 = match f.extra == 1 { true -> f.val_id, _ -> st.val_id };
-            let ok: bool = st.type_id == f.ty || cmp_pol_ok(prog, f.ty, st.type_id);
-            let l_untyp: bool = ok && st.type_id != f.ty && f.val_id > 0 && f.val_id < |fir|::MAX_VALS && ir.vals[f.val_id].kind == |fir|::VAL_CONST_INT && |fir|::type_domain_mask(prog, f.ty) == 0;
-            let r_untyp: bool = ok && st.type_id != f.ty && st.val_id > 0 && st.val_id < |fir|::MAX_VALS && ir.vals[st.val_id].kind == |fir|::VAL_CONST_INT && |fir|::type_domain_mask(prog, st.type_id) == 0;
-            match l_untyp && !r_untyp && f.val_id < |fir|::MAX_VALS {
-                true -> retype_cmp_const(ir, f.val_id, st.type_id),
-                _ -> match r_untyp && !l_untyp && st.val_id < |fir|::MAX_VALS {
-                    true -> retype_cmp_const(ir, st.val_id, f.ty),
-                    _ -> {}
-                }
-            };
-            let vid: u64 = match ok {
-                true -> emit_val_inst(f.op, |fir|::TY_BOOL, a0, a1, 0, f.pos, ir),
-                _ -> 0
-            };
-            transition vid > 0 {
-                true -> PrattState { mode: 1, tok: st.tok, val_id: vid, type_id: |fir|::TY_BOOL },
-                _ -> fail_st(ir, f.pos)
-            }
-            machine retype_cmp_const(ir: @mutable |fir|::FlatIR, vid: u64, ty: u16)
-            requires vid < |fir|::MAX_VALS terminates? {
-                ir.vals[vid].type_id = ty;
-                let di: u64 = ir.vals[vid].def_inst;
-                match di > 0 && di < |fir|::MAX_INSTS {
-                    true -> { ir.insts[di].type_id = ty; },
-                    _ -> {}
-                };
-            }
-        }
-    }
-
-    machine red_sc(f: ExprFrame, st: PrattState, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        let is_and: bool = f.op == 1;
-        let is_chain: bool = f.kind == FRM_SC_CHAIN;
-        let res_p: u64 = f.val_id;
-        let br_id: u64 = f.extra;
-        transition {
-            st.type_id == |fir|::TY_BOOL -> open_join(is_and, is_chain, res_p, br_id, st, f.pos, ir),
-            st.type_id == |fir|::TY_NONE && st.val_id > 0 -> patch_join(is_and, is_chain, res_p, br_id, st.val_id, st.tok, f.pos, ir),
-            _ -> fail_st(ir, f.pos)
-        }
-        machine open_join(is_and: bool, is_chain: bool, res_p: u64, br_id: u64, st: PrattState, pos: u64, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-            let st_rhs: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_BOOL, dst: res_p, arg0: st.val_id, arg1: 0, imm: 0, src_tok: pos }, pos);
-            let jmp_rhs: u64 = match st_rhs > 0 {
-                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
-                _ -> 0
-            };
-            let closed: bool = jmp_rhs > 0 && |fir|::close_block(ir, jmp_rhs, pos);
-            let join_blk: u64 = match closed { true -> |fir|::open_block(ir, pos), _ -> 0 };
-            let patched: bool = join_blk > 0 && |fir|::patch_jump(ir, jmp_rhs, join_blk);
-            transition patched {
-                true -> patch_join(is_and, is_chain, res_p, br_id, join_blk, st.tok, pos, ir),
-                _ -> fail_st(ir, pos)
-            }
-        }
-        machine patch_join(is_and: bool, is_chain: bool, res_p: u64, br_id: u64, join_blk: u64, tok: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-            let p_sc: bool = match is_and {
-                true -> |fir|::patch_branch_false(ir, br_id, join_blk),
-                _ -> |fir|::patch_branch_true(ir, br_id, join_blk)
-            };
-            transition {
-                !p_sc -> fail_st(ir, pos),
-                is_chain -> PrattState { mode: 1, tok: tok, val_id: join_blk, type_id: |fir|::TY_NONE },
-                _ -> finish_read(res_p, tok, pos, ir)
-            }
-        }
-        machine finish_read(res_p: u64, tok: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-            let res_v: u64 = emit_val_inst(|fir|::OP_READ, |fir|::TY_BOOL, res_p, 0, 0, pos, ir);
-            transition res_v > 0 {
-                true -> PrattState { mode: 1, tok: tok, val_id: res_v, type_id: |fir|::TY_BOOL },
-                _ -> fail_st(ir, pos)
-            }
-        }
-    }
-}
-
-// Patch up to 32 arm jump instructions to `join_blk` (2-state loop).
 public machine patch_jump_list(jmps: @[u16; 256], cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     walk(jmps, 0, cnt, join_blk, ir)
     machine walk(jmps: @[u16; 256], k: u64, cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
