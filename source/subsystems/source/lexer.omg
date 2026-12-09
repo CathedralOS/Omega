@@ -1144,10 +1144,6 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
             s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]
         ];
-        let vsp: [u8; 16] = SPLAT_SPACE;
-        let vnl: [u8; 16] = SPLAT_NL;
-        let vtb: [u8; 16] = SPLAT_TAB;
-        let vcr: [u8; 16] = SPLAT_CR;
         mutable eq_sp: [u8; 16];
         mutable eq_nl: [u8; 16];
         mutable eq_tb: [u8; 16];
@@ -1156,20 +1152,33 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         mutable or1: [u8; 16];
         mutable is_ws: [u8; 16];
         mutable m: [u32; 1];
+        let vsp: [u8; 16] = SPLAT_SPACE;
         asm { vpcmpeqb eq_sp, vc, vsp }
+        let vnl: [u8; 16] = SPLAT_NL;
         asm { vpcmpeqb eq_nl, vc, vnl }
-        asm { vpcmpeqb eq_tb, vc, vtb }
-        asm { vpcmpeqb eq_cr, vc, vcr }
         asm { vpor or0, eq_sp, eq_nl }
+        let vtb: [u8; 16] = SPLAT_TAB;
+        asm { vpcmpeqb eq_tb, vc, vtb }
+        let vcr: [u8; 16] = SPLAT_CR;
+        asm { vpcmpeqb eq_cr, vc, vcr }
         asm { vpor or1, eq_tb, eq_cr }
         asm { vpor is_ws, or0, or1 }
         asm { vpmovmskb m, is_ws }
         let stops: u32 = m[0] ^ 65535u32;
-        let off: u64 = ((|int_ops|::trailing_zeros_u32(stops)) as u64) & 15;
         transition {
-            stops != 0u32 && off < 16 && idx + off < src.length -> dispatch(src, idx + off, ts),
-            stops != 0u32 -> next_tok(src, idx, ts),
-            _ -> ws_loop(src, idx + 16, ts)
+            stops != 0u32 -> ws_simd_hit(src, idx, stops, ts),
+            idx + 16 < 1000000000 && idx + 32 <= src.length -> ws_simd(src, idx + 16, ts),
+            idx + 16 < src.length -> ws_scalar(src, idx + 16, ts),
+            _ -> finish_ok(ts)
+        }
+    }
+
+    machine ws_simd_hit(src: @[u8], idx: u64, stops: u32, ts: @mutable TokenStream) -> bool
+    requires idx < 1000000000, idx + 16 <= src.length terminates? {
+        let off: u64 = ((|int_ops|::trailing_zeros_u32(stops)) as u64) & 15;
+        transition off < 16 && idx + off < src.length {
+            true -> dispatch(src, idx + off, ts),
+            _ -> next_tok(src, idx, ts)
         }
     }
 
@@ -1205,12 +1214,6 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
             s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]
         ];
-        let vcase: [u8; 16] = SPLAT_CASE_BIT;
-        let va: [u8; 16] = SPLAT_LOWER_A;
-        let vaspan: [u8; 16] = SPLAT_ALPHA_SPAN;
-        let v0: [u8; 16] = SPLAT_DIGIT_0;
-        let vdspan: [u8; 16] = SPLAT_DIGIT_SPAN;
-        let vu: [u8; 16] = SPLAT_UNDER;
         mutable vlow: [u8; 16];
         mutable aoff: [u8; 16];
         mutable amin: [u8; 16];
@@ -1222,23 +1225,38 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         mutable is_ad: [u8; 16];
         mutable is_id: [u8; 16];
         mutable m: [u32; 1];
+        let vcase: [u8; 16] = SPLAT_CASE_BIT;
         asm { vpor vlow, vc, vcase }
+        let va: [u8; 16] = SPLAT_LOWER_A;
         asm { vpsubb aoff, vlow, va }
+        let vaspan: [u8; 16] = SPLAT_ALPHA_SPAN;
         asm { vpminub amin, aoff, vaspan }
         asm { vpcmpeqb is_a, amin, aoff }
+        let v0: [u8; 16] = SPLAT_DIGIT_0;
         asm { vpsubb doff, vc, v0 }
+        let vdspan: [u8; 16] = SPLAT_DIGIT_SPAN;
         asm { vpminub dmin, doff, vdspan }
         asm { vpcmpeqb is_d, dmin, doff }
-        asm { vpcmpeqb is_u, vc, vu }
         asm { vpor is_ad, is_a, is_d }
+        let vu: [u8; 16] = SPLAT_UNDER;
+        asm { vpcmpeqb is_u, vc, vu }
         asm { vpor is_id, is_ad, is_u }
         asm { vpmovmskb m, is_id }
         let stops: u32 = m[0] ^ 65535u32;
-        let off: u64 = ((|int_ops|::trailing_zeros_u32(stops)) as u64) & 15;
         transition {
-            stops != 0u32 && off < 16 && idx + off <= src.length -> emit_ident(src, start, idx + off, ts),
-            stops != 0u32 -> emit_ident(src, start, idx, ts),
-            _ -> ident_loop(src, start, idx + 16, ts)
+            stops != 0u32 -> ident_simd_hit(src, start, idx, stops, ts),
+            idx + 16 < 1000000000 && idx + 32 <= src.length -> ident_simd(src, start, idx + 16, ts),
+            idx + 16 < src.length -> ident_scalar(src, start, idx + 16, ts),
+            _ -> emit_ident(src, start, idx + 16, ts)
+        }
+    }
+
+    machine ident_simd_hit(src: @[u8], start: u64, idx: u64, stops: u32, ts: @mutable TokenStream) -> bool
+    requires start < idx, idx < 1000000000, idx + 16 <= src.length terminates? {
+        let off: u64 = ((|int_ops|::trailing_zeros_u32(stops)) as u64) & 15;
+        transition off < 16 && idx + off <= src.length {
+            true -> emit_ident(src, start, idx + off, ts),
+            _ -> emit_ident(src, start, idx, ts)
         }
     }
 
@@ -1255,7 +1273,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
     requires start < end, end <= src.length terminates? {
         let len: u64 = end - start;
         let b0: u8 = src[start];
-        let kind: u16 = match len >= 2 && len <= 10 && b0 >= 97 && b0 <= 122 && start < 1000000000 && start + 2 <= src.length && start + len <= src.length {
+        let kind: u16 = match len >= 2 && len <= 10 && b0 >= 97 && b0 <= 122 && start < 1000000000 {
             true -> classify_keyword(src, start, len),
             _ -> TOK_IDENT
         };
@@ -1564,11 +1582,19 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         asm { vpcmpeqb eq, vc, nl }
         asm { vpmovmskb m, eq }
         let mask: u32 = m[0];
-        let off: u64 = ((|int_ops|::trailing_zeros_u32(mask)) as u64) & 15;
         transition {
-            mask != 0u32 && off < 16 && idx + off + 1 <= src.length -> next_tok(src, idx + off + 1, ts),
-            mask != 0u32 -> next_tok(src, idx, ts),
-            _ -> skip_line_comment(src, idx + 16, ts)
+            mask != 0u32 -> line_simd_hit(src, idx, mask, ts),
+            idx + 16 < 1000000000 && idx + 32 <= src.length -> line_simd(src, idx + 16, ts),
+            idx + 16 < src.length -> line_scalar(src, idx + 16, ts),
+            _ -> finish_ok(ts)
+        }
+    }
+    machine line_simd_hit(src: @[u8], idx: u64, mask: u32, ts: @mutable TokenStream) -> bool
+    requires idx < 1000000000, idx + 16 <= src.length terminates? {
+        let off: u64 = ((|int_ops|::trailing_zeros_u32(mask)) as u64) & 15;
+        transition off < 16 && idx + off + 1 <= src.length {
+            true -> next_tok(src, idx + off + 1, ts),
+            _ -> next_tok(src, idx, ts)
         }
     }
     machine line_scalar(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
