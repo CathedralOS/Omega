@@ -24,7 +24,7 @@ machine OmegaScalarCompiler::entry_order_path(
 ) -> i32 {
     let first: i32 = self.state_first_parameter(state_index);
     let end: i32 = first + self.state_parameter_count(state_index);
-    transition (self.bound_count[state_index] > 1) && (right >= first) && (right < end) &&
+    transition (self.bound_count[state_index] > 0) && (right >= first) && (right < end) &&
         ((left == -1) || ((left >= first) && (left < end))) {
         true -> clear(first, end)
         _ -> return 0

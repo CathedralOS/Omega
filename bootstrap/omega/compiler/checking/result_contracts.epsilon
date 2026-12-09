@@ -1,7 +1,102 @@
 // Entry predicates describe what a caller supplies. Exit predicates must be
 // proved about the checked return value or parameter fields before this body
 // can be emitted.
-machine OmegaScalarCompiler::check_transfer_exit_contract(@mutable self, state_index: i32) -> i32 {
+machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[u8], state_index: i32, expression: i32) {
+    let kind: i32 = self.state_types[state_index];
+    transition ((kind == 8) || (kind == 32) || (kind == 64)) && (state_index >= 0) && (state_index < 16384) {
+        true -> authored(kind)
+        _ -> return
+    }
+    machine authored(kind: i32) {
+        transition self.byte_observations[self.state_owners[state_index]] {
+            OmegaByteObservation::Absent -> walk(kind, expression)
+            _ -> return
+        }
+    }
+    machine walk(kind: i32, expr: i32) {
+        let node: OmegaExpressionSyntax = self.parser.expressions[expr];
+        transition node.kind {
+            OmegaExpressionKind::Binary -> binary(kind, self.parser.binary_expressions[node.payload0])
+            _ -> return
+        }
+    }
+    machine binary(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> both(kind, row)
+            _ -> leaf(kind, row)
+        }
+    }
+    machine both(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        self.record_result_exit_bounds(source, state_index, row.left);
+        self.record_result_exit_bounds(source, state_index, row.right);
+    }
+    machine leaf(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.is_result_binding(source, row.left) {
+            1 -> rhs(kind, row, self.parser.expressions[row.right])
+            _ -> return
+        }
+    }
+    machine rhs(kind: i32, row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax) {
+        transition right.kind {
+            OmegaExpressionKind::Integer -> scan(kind, row, right)
+            _ -> return
+        }
+    }
+    machine scan(kind: i32, row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax) {
+        self.scan_integer(source, right, kind);
+        transition (self.literal_status == 1) && (self.literal_value >= 0) {
+            true -> apply(row.operator, self.literal_value)
+            _ -> return
+        }
+    }
+    machine apply(op: OmegaBinaryOperatorKind, value: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::LessEqual -> tighten(0, value)
+            OmegaBinaryOperatorKind::GreaterEqual -> tighten(value, -1)
+            OmegaBinaryOperatorKind::Equal -> tighten(value, value)
+            OmegaBinaryOperatorKind::Less -> below(value)
+            OmegaBinaryOperatorKind::Greater -> above(value)
+            _ -> return
+        }
+    }
+    machine below(value: i32) {
+        transition value > 0 { true -> tighten(0, value - 1) _ -> return }
+    }
+    machine above(value: i32) {
+        transition value < 2147483647 { true -> tighten(value + 1, -1) _ -> return }
+    }
+    machine tighten(lo: i32, hi: i32) {
+        transition lo > self.result_bound_min[state_index] {
+            true -> set_min(lo, hi)
+            _ -> check_max(hi)
+        }
+    }
+    machine set_min(lo: i32, hi: i32) {
+        self.result_bound_min[state_index] = lo;
+        transition true { true -> check_max(hi) }
+    }
+    machine check_max(hi: i32) {
+        transition (hi >= 0) && ((self.result_bound_max[state_index] < 0) || (hi < self.result_bound_max[state_index])) {
+            true -> set_max(hi)
+            _ -> return
+        }
+    }
+    machine set_max(hi: i32) {
+        self.result_bound_max[state_index] = hi;
+    }
+}
+
+machine OmegaScalarCompiler::result_bound_satisfies(@mutable self, callee: i32, minimum: i32, maximum: i32) -> i32 {
+    return (callee >= 0) && (callee < 16384) &&
+        (self.result_bound_min[callee] >= 0) &&
+        (self.result_bound_min[callee] >= minimum) &&
+        ((maximum < 0) || ((self.result_bound_max[callee] >= 0) && (self.result_bound_max[callee] <= maximum)));
+}
+
+// A state transfer satisfies its caller's exit contract only when every exit
+// predicate is a `result` interval guaranteed by the target state's own exit
+// postcondition. Parameter/field exit predicates continue to refuse transfers.
+machine OmegaScalarCompiler::check_transfer_exit_contract(@mutable self, source: @[u8], state_index: i32, target: i32) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
     transition true { true -> next(body.first_requirement, body.first_requirement + body.requirement_count) }
     machine next(index: i32, end: i32) {
@@ -12,11 +107,64 @@ machine OmegaScalarCompiler::check_transfer_exit_contract(@mutable self, state_i
     }
     machine check(index: i32, end: i32, row: OmegaRequirementSyntax) {
         transition row.direction {
-            OmegaPredicateDirection::Exit -> refuse(row.start)
+            OmegaPredicateDirection::Exit -> discharge(index, end, row)
             _ -> next(index + 1, end)
         }
     }
+    machine discharge(index: i32, end: i32, row: OmegaRequirementSyntax) {
+        transition self.transfer_exit_predicate_holds(source, state_index, target, row.expression) {
+            1 -> next(index + 1, end)
+            _ -> refuse(row.start)
+        }
+    }
     machine refuse(start: i32) { self.record_incomplete(4, start); return 0; }
+}
+
+machine OmegaScalarCompiler::transfer_exit_predicate_holds(@mutable self, source: @[u8], state_index: i32, target: i32, expression: i32) -> i32 {
+    let node: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition node.kind {
+        OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[node.payload0])
+        _ -> return 0
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> return
+                (self.transfer_exit_predicate_holds(source, state_index, target, row.left) == 1) &&
+                (self.transfer_exit_predicate_holds(source, state_index, target, row.right) == 1)
+            _ -> leaf(row)
+        }
+    }
+    machine leaf(row: OmegaBinaryExpressionSyntax) {
+        let kind: i32 = self.state_types[state_index];
+        transition (self.is_result_binding(source, row.left) == 1) &&
+            ((kind == 8) || (kind == 32) || (kind == 64)) {
+            true -> rhs(kind, row, self.parser.expressions[row.right])
+            _ -> return 0
+        }
+    }
+    machine rhs(kind: i32, row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax) {
+        transition right.kind {
+            OmegaExpressionKind::Integer -> scan(kind, row, right)
+            _ -> return 0
+        }
+    }
+    machine scan(kind: i32, row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax) {
+        self.scan_integer(source, right, kind);
+        transition (self.literal_status == 1) && (self.literal_value >= 0) {
+            true -> interval(row.operator, self.literal_value)
+            _ -> return 0
+        }
+    }
+    machine interval(op: OmegaBinaryOperatorKind, value: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::LessEqual -> return self.result_bound_satisfies(target, 0, value)
+            OmegaBinaryOperatorKind::GreaterEqual -> return self.result_bound_satisfies(target, value, -1)
+            OmegaBinaryOperatorKind::Equal -> return self.result_bound_satisfies(target, value, value)
+            OmegaBinaryOperatorKind::Less -> return (value > 0) && (self.result_bound_satisfies(target, 0, value - 1) == 1)
+            OmegaBinaryOperatorKind::Greater -> return (value < 2147483647) && (self.result_bound_satisfies(target, value + 1, -1) == 1)
+            _ -> return 0
+        }
+    }
 }
 
 machine OmegaScalarCompiler::check_result_contract(

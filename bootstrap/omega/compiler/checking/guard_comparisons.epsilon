@@ -16,6 +16,7 @@ data OmegaGuardGoal {
     case IndexAtLength(index: i32, slice: i32, strength: i32);
     case U64BelowMax(state: i32, before: i32, expression: i32);
     case PlaceNotEqual(root: i32, offset: i32, target: i32);
+    case CellsNotEqual(left: i32, left_offset: i32, right: i32, right_offset: i32);
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
@@ -155,6 +156,7 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
     machine inequality_goal(row: OmegaBinaryExpressionSyntax) {
         transition goal {
             OmegaGuardGoal::PlaceNotEqual{root, offset, target} -> inequality_stable(row, root, offset, target)
+            OmegaGuardGoal::CellsNotEqual{left, left_offset, right, right_offset} -> cells_ne_stable(row, left, left_offset, right, right_offset)
             _ -> nonzero(row)
         }
     }
@@ -162,6 +164,14 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
         transition (stable_only == 0) ||
             ((self.pure_value(expression) == 1) && (self.stable_predicate(self.value_states[expression], expression) == 1)) {
             true -> return self.guard_place_not_equal(root, offset, target, row.left, row.right)
+            _ -> return 0
+        }
+    }
+    machine cells_ne_stable(row: OmegaBinaryExpressionSyntax, left: i32, left_offset: i32, right: i32, right_offset: i32) {
+        transition (stable_only == 0) ||
+            ((self.pure_value(expression) == 1) && (self.stable_predicate(self.value_states[expression], expression) == 1)) {
+            true -> return ((self.guard_place(row.left, left, left_offset) == 1) && (self.guard_place(row.right, right, right_offset) == 1)) ||
+                ((self.guard_place(row.left, right, right_offset) == 1) && (self.guard_place(row.right, left, left_offset) == 1))
             _ -> return 0
         }
     }
@@ -250,6 +260,7 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
         OmegaGuardGoal::U64BelowMax{state, before, expression} ->
             return self.guard_u64_below_max(state, before, expression, subject, other, strict)
         OmegaGuardGoal::PlaceNotEqual{root, offset, target} -> return 0
+        OmegaGuardGoal::CellsNotEqual{left, left_offset, right, right_offset} -> return 0
     }
 }
 
@@ -332,12 +343,25 @@ machine OmegaScalarCompiler::transitive_guard_ordered(
             self.place_roots[u], self.place_offsets[u], right, right_offset, next_strength);
         transition self.predicate_implies_in_scope(sub, scope, scope_truth, -1, 0, 0, 0, stable_only) {
             1 -> return 1
-            _ -> active(u, sub)
+            _ -> active(u, sub, next_strength)
         }
     }
-    machine active(u: i32, sub: OmegaGuardGoal) {
-        transition (use_active == 1) && (self.stable_predicate(self.value_states[u], u) == 1) {
-            true -> return self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth)
+    machine active(u: i32, sub: OmegaGuardGoal, next_strength: i32) {
+        transition (use_active == 1) && (self.stable_predicate(self.value_states[u], u) == 1) &&
+            (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1) {
+            true -> return 1
+            _ -> entry_chain(u, self.value_states[u], next_strength)
+        }
+    }
+    machine entry_chain(u: i32, state: i32, next_strength: i32) {
+        let mid: i32 = self.place_roots[u];
+        let mid_off: i32 = self.place_offsets[u];
+        let first: i32 = self.state_first_parameter(state);
+        let limit: i32 = first + self.state_parameter_count(state);
+        transition (state >= 0) && (mid >= first) && (mid < limit) && (right >= first) && (right < limit) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(mid)].is_mutable == 0) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(right)].is_mutable == 0) {
+            true -> return self.entry_order_path(state, mid, mid_off, right, right_offset, -1, next_strength)
             _ -> return 0
         }
     }

@@ -263,6 +263,8 @@ data OmegaScalarCompiler {
     call_effects: OmegaCallEffects;
     param_write_start: [i32; 16384];
     param_write_end: [i32; 16384];
+    result_bound_min: [i32; 16384];
+    result_bound_max: [i32; 16384];
     parameter_types: [i32; 16384];
     transition_targets: [i32; 16384];
     terminal_loans: OmegaTerminalLoanUses;
@@ -2669,6 +2671,13 @@ machine OmegaScalarCompiler::check_value(
         let kind: i32 = self.expression_type(source, owner, state_index, before, row.left);
         transition (kind == 64) || ((omega_unsigned_width(kind) > 0) && (kind < 32)) {
             true -> unsigned_add(row, kind)
+            _ -> addition_right_type(row, kind)
+        }
+    }
+    machine addition_right_type(row: OmegaBinaryExpressionSyntax, left_kind: i32) {
+        let right_kind: i32 = self.expression_type(source, owner, state_index, before, row.right);
+        transition (left_kind == 0) && (omega_unsigned_width(right_kind) > 0) && (right_kind < 32) {
+            true -> unsigned_add(row, right_kind)
             _ -> constant()
         }
     }
@@ -2677,28 +2686,34 @@ machine OmegaScalarCompiler::check_value(
     }
     machine add_right(row: OmegaBinaryExpressionSyntax) {
         transition self.parser.expressions[row.right].kind {
-            OmegaExpressionKind::Integer -> add_operands(row)
+            OmegaExpressionKind::Integer -> add_operands(row, row.left, row.right)
+            _ -> add_left_lit(row)
+        }
+    }
+    machine add_left_lit(row: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[row.left].kind {
+            OmegaExpressionKind::Integer -> add_operands(row, row.right, row.left)
             _ -> unsupported(row.operator_start)
         }
     }
-    machine add_operands(row: OmegaBinaryExpressionSyntax) {
+    machine add_operands(row: OmegaBinaryExpressionSyntax, base: i32, lit: i32) {
         transition (self.check_value(source, owner, state_index, before, row.left, expected) == 1) &&
             (self.check_value(source, owner, state_index, before, row.right, expected) == 1) {
-            true -> add_limit(row, self.interval_literal(row.right))
+            true -> add_limit(row, base, self.interval_literal(lit))
             _ -> return 0
         }
     }
-    machine add_limit(row: OmegaBinaryExpressionSyntax, amount: i32) {
+    machine add_limit(row: OmegaBinaryExpressionSyntax, base: i32, amount: i32) {
         transition ((expected == 64) && (amount >= 0) &&
-            (self.prove_bound(source, state_index, before, row.left, 0, 2147483647 - amount,
+            (self.prove_bound(source, state_index, before, base, 0, 2147483647 - amount,
                 self.value_guard.condition, self.value_guard.truth) == 1)) ||
             ((omega_unsigned_width(expected) > 0) && (expected < 32) && (amount >= 0) &&
             (amount <= omega_subword_ceiling(omega_unsigned_width(expected))) &&
-            (self.prove_bound(source, state_index, before, row.left, 0,
+            (self.prove_bound(source, state_index, before, base, 0,
                 omega_subword_ceiling(omega_unsigned_width(expected)) - amount,
                 self.value_guard.condition, self.value_guard.truth) == 1)) ||
-            ((amount == 1) && ((self.formal_successor_bound(source, state_index, before, row.left) == 1) ||
-                ((expected == 64) && (self.guard_implies(OmegaGuardGoal::U64BelowMax(state_index, before, row.left),
+            ((amount == 1) && ((self.formal_successor_bound(source, state_index, before, base) == 1) ||
+                ((expected == 64) && (self.guard_implies(OmegaGuardGoal::U64BelowMax(state_index, before, base),
                     self.value_guard.condition, self.value_guard.truth) == 1)))) {
             true -> retain(OmegaCheckedValueKind::ExactAddition, self.parser.expressions[expression].payload0)
             _ -> unsupported(row.operator_start)
@@ -3432,13 +3447,10 @@ machine OmegaScalarCompiler::check_transition_target(
     machine unit(coordinate: i32) {
         transition self.state_types[state_index] == 2 { true -> return self.check_result_contract(source, state_index, -1, before) _ -> reject(coordinate) }
     }
-    // Checking a transfer against its callee's result contract requires
-    // substitution at that edge. Refuse when the caller owes an exit proof.
+    // A transfer satisfies its caller's exit contract when the target state's
+    // own result postcondition entails every exit predicate on the caller.
     machine target(row: OmegaTransitionStatementSyntax) {
-        transition self.check_transfer_exit_contract(state_index) {
-            1 -> resolve(row)
-            _ -> return 0
-        }
+        transition true { true -> resolve(row) }
     }
     machine resolve(row: OmegaTransitionStatementSyntax) {
         let target: i32 = self.resolve_state(source, state_index, row.target.start, row.target.end);
@@ -3469,8 +3481,14 @@ machine OmegaScalarCompiler::check_transition_target(
     machine signature(row: OmegaTransitionStatementSyntax, target: i32) {
         transition (row.argument_count == self.state_parameter_count(target)) &&
             (self.matches_array_or_value(source, self.state_types[state_index], self.state_types[target]) == 1) {
-            true -> arguments(row, target)
+            true -> exit_contract(row, target)
             _ -> reject(row.start)
+        }
+    }
+    machine exit_contract(row: OmegaTransitionStatementSyntax, target: i32) {
+        transition self.check_transfer_exit_contract(source, state_index, target) {
+            1 -> arguments(row, target)
+            _ -> return 0
         }
     }
     machine arguments(row: OmegaTransitionStatementSyntax, target: i32) {
@@ -3670,8 +3688,22 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         }
     }
     machine addition(row: OmegaBinaryExpressionSyntax) {
-        let addend: i32 = self.immutable_value_source(row.right);
-        transition (self.emit_value(row.left) == 1) &&
+        let right: i32 = self.immutable_value_source(row.right);
+        transition self.value_kinds[right] {
+            OmegaCheckedValueKind::Literal -> addition_imm(row.left, right)
+            OmegaCheckedValueKind::WideLiteral -> addition_imm(row.left, right)
+            _ -> addition_left(row, self.immutable_value_source(row.left))
+        }
+    }
+    machine addition_left(row: OmegaBinaryExpressionSyntax, left: i32) {
+        transition self.value_kinds[left] {
+            OmegaCheckedValueKind::Literal -> addition_imm(row.right, left)
+            OmegaCheckedValueKind::WideLiteral -> addition_imm(row.right, left)
+            _ -> word(row)
+        }
+    }
+    machine addition_imm(base: i32, addend: i32) {
+        transition (self.emit_value(base) == 1) &&
             (self.tape.emit_imm(1, self.value_payloads[addend], self.literal_upper_word(addend)) == 1) &&
             (self.tape.emit_rr(3, 0, 1) == 1) {
             true -> return 1
@@ -4712,6 +4744,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.rank_slots[index] = -1;
         self.rank_kinds[index] = 0;
         self.rank_limits[index] = -1;
+        self.result_bound_min[index] = -1;
+        self.result_bound_max[index] = -1;
         self.reset_param_writes(index);
         self.state_effects[index] = 0;
         transition self.state_block_bound(index) {
@@ -8813,6 +8847,7 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaCheckedValueKind::RepresentationCast -> return self.prove_bound(source, state_index, before, self.value_payloads[expression], minimum, maximum, guard, truth)
             OmegaCheckedValueKind::IndexedRead -> indexed()
             OmegaCheckedValueKind::Place -> place()
+            OmegaCheckedValueKind::Call -> return self.result_bound_satisfies(self.value_payloads[expression], minimum, maximum)
             OmegaCheckedValueKind::WidthBoundArithmetic -> bit_ceiling(self.value_payloads[expression])
             OmegaCheckedValueKind::ExactWordArithmetic -> width_bound(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::ExactAddition -> exact_sum(self.parser.binary_expressions[self.value_payloads[expression]])

@@ -326,7 +326,7 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
     machine left_place_bounds() {
         transition (self.place_fields[left] < 0) &&
             ((self.place_offsets[left] == 0) || (self.place_offsets[left] == 8)) &&
-            ((left_off < 0) || (self.place_offsets[left] == left_off)) {
+            ((left_off <= 0) || (self.place_offsets[left] == left_off)) {
             true -> resolve_right(self.place_roots[left], self.place_offsets[left])
             _ -> return 0
         }
@@ -352,7 +352,7 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
     machine right_place_bounds(a: i32, a_off: i32) {
         transition (self.place_fields[right] < 0) &&
             ((self.place_offsets[right] == 0) || (self.place_offsets[right] == 8)) &&
-            ((right_off < 0) || (self.place_offsets[right] == right_off)) {
+            ((right_off <= 0) || (self.place_offsets[right] == right_off)) {
             true -> places(a, a_off, self.place_roots[right], self.place_offsets[right])
             _ -> return 0
         }

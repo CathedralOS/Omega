@@ -1253,6 +1253,134 @@ def field_postcondition_slice_extent_and_shared_ref_cases():
     )
 
 
+def callee_exit_bounds_and_slice_length_sum_cases():
+    pos = (
+        b"machine fill_rev(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64\n"
+        b"requires k <= 20\n"
+        b"ensures result <= 20 terminates? {\n"
+        b"    transition k == 0 && v == 0 {\n"
+        b"        true -> { tmp[0] = 48; 1 },\n"
+        b"        _ -> loop_d(tmp, v, k)\n"
+        b"    }\n"
+        b"    machine loop_d(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64\n"
+        b"    requires k <= 20\n"
+        b"    ensures result <= 20 terminates? {\n"
+        b"        transition v > 0 && k < 20 {\n"
+        b"            true -> {\n"
+        b"                tmp[k] = (48 + (v % 10)) as u8;\n"
+        b"                loop_d(tmp, v / 10, k + 1)\n"
+        b"            },\n"
+        b"            _ -> k\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine count_ok(k: u64) -> u64 requires k <= 20 { k }\n"
+        b"machine finish_sum(base: u64, alen: u64) -> u64\n"
+        b"requires base <= 512, alen <= 512 - base { base + alen }\n"
+        b"machine copy_sum(arg: @[u8], base: u64) -> u64\n"
+        b"requires base <= 512, arg.length <= 512 - base {\n"
+        b"    finish_sum(base, arg.length)\n"
+        b"}\n"
+        b"machine check_sep(path: @[u8], plen: u64) -> bool\n"
+        b"requires plen <= path.length {\n"
+        b"    transition plen == path.length { true -> true, _ -> (path[plen] == 47) }\n"
+        b"}\n"
+        b"machine check_pref(path: @[u8], pref: @[u8]) -> bool\n"
+        b"requires pref.length <= path.length {\n"
+        b"    check_sep(path, pref.length)\n"
+        b"}\n"
+        b"machine hx(n: u8) -> u8 requires n < 16 {\n"
+        b"    transition n < 10 { true -> (48 + n), _ -> (87 + n) }\n"
+        b"}\n"
+        b"machine chain_sub(raw: @[u8], nul_pos: u64, tab: u64) -> u8\n"
+        b"requires nul_pos < raw.length {\n"
+        b"    transition tab < nul_pos {\n"
+        b"        true -> need_le(raw, tab),\n"
+        b"        _ -> 0\n"
+        b"    }\n"
+        b"    machine need_le(s: @[u8], t: u64) -> u8 requires t < s.length {\n"
+        b"        transition s[t] == 99 { true -> 1, _ -> 0 }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    mutable tmp: [u8; 20] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];\n"
+        b"    let cnt: u64 = fill_rev(@mutable tmp, 1234, 0);\n"
+        b"    let c2: u64 = count_ok(cnt);\n"
+        b"    let s: u64 = copy_sum(\"abc\", 10);\n"
+        b"    let ok: bool = check_pref(\"foo/bar\", \"foo\");\n"
+        b"    let h: u8 = hx(10);\n"
+        b"    let ch: u8 = chain_sub(\"abcdef\", 4, 2);\n"
+        b"    transition c2 == 4 && s == 13 && ok && h == 97 && ch == 1 { true -> 42, _ -> 1 }\n"
+        b"}\n"
+    )
+    neg_too_wide = (
+        b"machine wide() -> u64 ensures result <= 25 { 10 }\n"
+        b"machine need(k: u64) -> u8 requires k <= 20 { 42 }\n"
+        b"machine main() -> u8 { let c: u64 = wide(); need(c) }\n"
+    )
+    neg_no_exit = (
+        b"machine plain() -> u64 { 10 }\n"
+        b"machine need(k: u64) -> u8 requires k <= 20 { 42 }\n"
+        b"machine main() -> u8 { let c: u64 = plain(); need(c) }\n"
+    )
+    neg_weaker_transfer = (
+        b"machine helper() -> u64 ensures result <= 25 { 10 }\n"
+        b"machine bad() -> u64 ensures result <= 20 {\n"
+        b"    transition { _ -> helper() }\n"
+        b"}\n"
+        b"machine main() -> u8 { _ = bad(); 0 }\n"
+    )
+    neg_sum_too_tight = (
+        b"machine finish_sum(base: u64, alen: u64) -> u64\n"
+        b"requires base <= 512, alen <= 512 - base { base + alen }\n"
+        b"machine bad(arg: @[u8], base: u64) -> u64\n"
+        b"requires base <= 512, arg.length <= 513 - base {\n"
+        b"    finish_sum(base, arg.length)\n"
+        b"}\n"
+        b"machine main() -> u8 { _ = bad(\"a\", 1); 0 }\n"
+    )
+    neg_slice_strict = (
+        b"machine need_lt(path: @[u8], plen: u64) -> u8 requires plen < path.length { path[plen] }\n"
+        b"machine bad(path: @[u8], pref: @[u8]) -> u8 requires pref.length <= path.length {\n"
+        b"    need_lt(path, pref.length)\n"
+        b"}\n"
+        b"machine main() -> u8 { bad(\"abc\", \"abc\") }\n"
+    )
+    neg_u8_left_overflow = (
+        b"machine bad(n: u8) -> u8 requires n < 16 { 250 + n }\n"
+        b"machine main() -> u8 { bad(1) }\n"
+    )
+    neg_guard_entry_inclusive_strict = (
+        b"machine bad(raw: @[u8], nul_pos: u64, tab: u64) -> u8\n"
+        b"requires nul_pos <= raw.length {\n"
+        b"    transition tab <= nul_pos { true -> raw[tab], _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { bad(\"abc\", 3, 3) }\n"
+    )
+    return (
+        [
+            ("callee-exit-bounds-and-slice-length-sum",
+             encode([("app", 0)], [], [(0, pos)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("callee-exit-bound-too-wide-refused",
+             encode([("app", 0)], [], [(0, neg_too_wide)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("callee-without-exit-bound-refused",
+             encode([("app", 0)], [], [(0, neg_no_exit)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("transfer-weaker-exit-bound-refused",
+             encode([("app", 0)], [], [(0, neg_weaker_transfer)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("sum-ceiling-slice-length-too-tight-refused",
+             encode([("app", 0)], [], [(0, neg_sum_too_tight)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-length-order-strict-from-inclusive-refused",
+             encode([("app", 0)], [], [(0, neg_slice_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("u8-literal-left-add-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_u8_left_overflow)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guard-to-entry-inclusive-cannot-prove-strict-refused",
+             encode([("app", 0)], [], [(0, neg_guard_entry_inclusive_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -1289,4 +1417,7 @@ if __name__ == "__main__":
     fp_pos, fp_neg = field_postcondition_slice_extent_and_shared_ref_cases()
     programs.extend(fp_pos)
     refusals.extend(fp_neg)
+    ce_pos, ce_neg = callee_exit_bounds_and_slice_length_sum_cases()
+    programs.extend(ce_pos)
+    refusals.extend(ce_neg)
     run_cases(__doc__, programs, refusals)
