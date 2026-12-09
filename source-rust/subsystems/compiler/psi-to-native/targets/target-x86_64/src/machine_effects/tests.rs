@@ -897,3 +897,68 @@ fn scan_byte_sequence_declares_compact_low_gpr_minimum_bytes() {
         .expect("ScanByteSequence declaration present");
     assert_eq!(decl.alternatives[0].size, crate::encoder_resolved(13, None));
 }
+
+#[test]
+fn accessor_scalar_access_size_bounds_cover_all_encoded_widths_and_registers() {
+    use isa_x86_64::encode_x86_64_selected_memory_form;
+    use selected_instructions::{
+        AccessorScalarForm, MachineAlternativeKey, SelectedInstructionKind,
+    };
+
+    let constraints = constraints();
+    let physical = crate::validated_x86_64_physical_register_model();
+    let catalog = x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap();
+    let view = |name: &str| physical.model().view_named(name).unwrap().id;
+    let register_pairs = [
+        [view("rax"), view("rcx")],
+        [view("rsi"), view("rdi")],
+        [view("rbp"), view("rax")],
+        [view("r12"), view("r15")],
+    ];
+    let displacements = [0u32, 4, 1024];
+
+    for form in AccessorScalarForm::ALL {
+        let decl = catalog
+            .declaration_by_semantic(Semantic::AccessorScalarAccess(form))
+            .expect("AccessorScalarAccess declaration present");
+        let Size::EncoderResolved {
+            minimum_bytes,
+            maximum_bytes: Some(maximum_bytes),
+        } = decl.alternatives[0].size
+        else {
+            panic!("expected bounded EncoderResolved size for {form:?}");
+        };
+        let key = MachineAlternativeKey {
+            family: MachineAlternativeFamily::AccessorScalarAccess(form),
+            variant: 0,
+        };
+        let mut observed_min = usize::MAX;
+        let mut observed_max = 0usize;
+        for ops in register_pairs {
+            for byte_offset in displacements {
+                let kind = SelectedInstructionKind::AccessorScalarAccess {
+                    form,
+                    byte_offset,
+                    contract: [7; 32],
+                };
+                let encoded = encode_x86_64_selected_memory_form(
+                    physical,
+                    kind,
+                    key,
+                    &ops,
+                    i64::from(byte_offset),
+                )
+                .unwrap();
+                let len = encoded.bytes().len();
+                assert!(
+                    len >= usize::from(minimum_bytes) && len <= usize::from(maximum_bytes),
+                    "encoded length {len} outside declared [{minimum_bytes}, {maximum_bytes}] for {form:?} disp={byte_offset}"
+                );
+                observed_min = observed_min.min(len);
+                observed_max = observed_max.max(len);
+            }
+        }
+        assert_eq!(observed_min, usize::from(minimum_bytes), "{form:?}");
+        assert_eq!(observed_max, usize::from(maximum_bytes), "{form:?}");
+    }
+}

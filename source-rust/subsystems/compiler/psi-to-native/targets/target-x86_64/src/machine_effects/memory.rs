@@ -233,7 +233,18 @@ pub(super) fn declaration(
                     byte_count: u16::from(form.bytes),
                 }
             },
-            crate::encoder_resolved(3, Some(9)),
+            // Accessor scalar accesses delegate to `ordinary_request` (`mov`/`movzx`),
+            // where 32-bit loads and 8/32-bit stores with low GPRs and zero
+            // displacement encode in 2 bytes.
+            match (form.write, form.bytes) {
+                (false, 1 | 2) => crate::encoder_resolved(3, Some(9)),
+                (false, 4) => crate::encoder_resolved(2, Some(8)),
+                (false, 8) => crate::encoder_resolved(3, Some(8)),
+                (true, 1 | 4) => crate::encoder_resolved(2, Some(8)),
+                (true, 2) => crate::encoder_resolved(3, Some(9)),
+                (true, 8) => crate::encoder_resolved(3, Some(8)),
+                _ => crate::encoder_resolved(2, Some(9)),
+            },
         ),
 
         Semantic::PackedAddI16x8

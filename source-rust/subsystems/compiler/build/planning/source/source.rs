@@ -280,13 +280,6 @@ impl PlannedProduct {
             supplier.release_frontend_caches();
         }
     }
-
-    /// Release this Product's parsed syntax trees when it is kept only for
-    /// advisory collection (e.g. dependency suppliers during `--check`).
-    pub fn release_syntax_trees(&mut self) {
-        self.source.parsed.syntax = source_compiler::SourceSyntax::default();
-        self.release_frontend_caches();
-    }
     pub fn timings(&self) -> &CompileTimings {
         &self.timings
     }

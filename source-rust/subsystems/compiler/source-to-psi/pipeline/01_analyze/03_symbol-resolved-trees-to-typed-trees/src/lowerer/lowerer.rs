@@ -634,6 +634,9 @@ pub(crate) fn close_typed_cohort(
     lowerer: &mut Lowerer<'_>,
     cohort: &TypingCohort<'_>,
 ) -> Result<(), Diagnostic> {
+    // Normalize trait progress premises inside cohort closure so both fresh
+    // typing and seeded continuation publish them before machines inherit them.
+    crate::lowerer::progress::normalize_trait_progress_premises(&mut lowerer.typed_trees)?;
     lower_service_applications(lowerer)?;
     check_static_value_shadowing(lowerer.source_trees, &lowerer.typed_trees)?;
     crate::types::type_reference::alias_uses::check_applications(
@@ -1287,7 +1290,6 @@ impl Lowerer<'_> {
     }
 
     pub(crate) fn finish(mut self, cohort: &TypingCohort<'_>) -> Result<TypedTrees, Diagnostic> {
-        crate::lowerer::progress::normalize_trait_progress_premises(&mut self.typed_trees)?;
         self.typed_trees =
             rebuild_fresh_typed_trees(std::mem::take(&mut self.typed_trees), self.source_trees);
         close_typed_cohort(&mut self, cohort)?;
