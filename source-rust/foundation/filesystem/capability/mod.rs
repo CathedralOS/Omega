@@ -302,6 +302,11 @@ pub mod fs {
         }
 
         #[cfg(unix)]
+        pub fn set_mode(&mut self, mode: u32) {
+            self.0.set_mode(mode);
+        }
+
+        #[cfg(unix)]
         #[must_use]
         pub fn from_mode(mode: u32) -> Self {
             Self(imp::PermissionsInner::from_mode(mode))
@@ -722,6 +727,15 @@ pub mod fs {
         }
 
         pub fn symlink_file(
+            &self,
+            original: impl AsRef<Path>,
+            link: impl AsRef<Path>,
+        ) -> io::Result<()> {
+            self.0.symlink_file(original.as_ref(), link.as_ref())
+        }
+
+        #[cfg(unix)]
+        pub fn symlink_contents(
             &self,
             original: impl AsRef<Path>,
             link: impl AsRef<Path>,
