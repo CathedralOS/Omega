@@ -39,7 +39,7 @@ use self::diff_hygiene::{
     diff_anticheat_violations, diff_hygiene_violations, measurement_violations,
 };
 use self::ratchets::{
-    RATCHET_SPECS, checking_interior_state_violations, compute_ratchet_counts, format_ratchet_file,
+    RATCHET_SPECS, compute_all_ratchet_counts, compute_ratchet_counts, format_ratchet_file,
     ratchet_baseline_increase_violations, ratchet_violations, read_baseline, semantic_id_names,
 };
 pub(crate) use self::ratchets::{is_product_rel_path, test_module_line_ranges};
@@ -259,14 +259,15 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     }
 
     let mut violations = Vec::new();
+    let (all_counts, interior_violations) =
+        compute_all_ratchet_counts(&root, &semantic_ids).map_err(report_error)?;
     for (idx, spec) in RATCHET_SPECS.iter().enumerate() {
-        let counts = compute_ratchet_counts(&root, idx, &semantic_ids).map_err(report_error)?;
         let baseline_text = read_rule_file(&root, spec.baseline)?;
         let baseline = read_baseline(&baseline_text);
-        violations.extend(ratchet_violations(spec, &counts, &baseline));
+        violations.extend(ratchet_violations(spec, &all_counts[idx], &baseline));
     }
 
-    violations.extend(checking_interior_state_violations(&root));
+    violations.extend(interior_violations);
     violations.extend(bootstrap_subset_violations(&root));
 
     let dangling_baseline_text = read_rule_file(&root, DANGLING_BASELINE)?;

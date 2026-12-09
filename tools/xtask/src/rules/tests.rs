@@ -775,3 +775,25 @@ fn anticheat_diff_scan_flags_ignore_allow_warnings_and_prod_dead_code() {
             .any(|v| v.contains("source-rust/tests/suite.rs:13") && v.contains("clippy::all"))
     );
 }
+
+#[test]
+fn single_pass_ratchet_scan_matches_per_ratchet_counts() {
+    use super::ratchets::compute_all_ratchet_counts;
+
+    let root = repo_root().expect("repo root");
+    let semantic_ids = semantic_id_names(&root).expect("semantic ids");
+    let (all_counts, interior) =
+        compute_all_ratchet_counts(&root, &semantic_ids).expect("single-pass scan");
+
+    for index in 0..RATCHET_SPECS.len() {
+        let single = compute_ratchet_counts(&root, index, &semantic_ids).expect("per-ratchet scan");
+        assert_eq!(
+            all_counts[index], single,
+            "ratchet index {index} ({}) diverged between single-pass and per-ratchet scans",
+            RATCHET_SPECS[index].baseline
+        );
+    }
+    let mut expected_interior = checking_interior_state_violations(&root);
+    expected_interior.sort();
+    assert_eq!(interior, expected_interior);
+}
