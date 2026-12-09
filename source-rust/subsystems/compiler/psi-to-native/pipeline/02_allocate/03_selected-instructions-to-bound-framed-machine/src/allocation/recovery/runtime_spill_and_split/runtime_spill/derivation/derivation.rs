@@ -46,6 +46,7 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
     pub store: &'env RegisterInstructionConstraint,
     pub direct_frame_load: bool,
     pub direct_frame_store: bool,
+    pub direct_float_frame: bool,
     pub carrier_class: RegisterClassId,
     pub bits_conversion: Option<BitsConversion<'env>>,
     pub width: SpillWidth,
@@ -93,8 +94,12 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
     let unsigned = IntegerType::new(IntegerSign::Unsigned, 64)
         .map_err(|_| RuntimeSpillError::UnsupportedValue)?;
     let mut scanned = uses::collect_victim_uses(function, register, environment, dominance)?;
-    let checked =
-        constraints::verify_spill_constraints(environment, scanned.victim, scanned.width)?;
+    let checked = constraints::verify_spill_constraints(
+        environment,
+        scanned.victim,
+        scanned.width,
+        scanned.scalar_float_scratch_def,
+    )?;
     let packed = scanned.width.is_packed();
     let function_scan = crate::allocation::rewrites::function_scan(function)
         .ok_or(RuntimeSpillError::IdentityOverflow)?;
@@ -280,6 +285,7 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         store: checked.store,
         direct_frame_load: checked.direct_frame_load,
         direct_frame_store: checked.direct_frame_store,
+        direct_float_frame: checked.direct_float_frame,
         carrier_class: checked.carrier_class,
         bits_conversion: checked.bits_conversion,
         width: scanned.width,

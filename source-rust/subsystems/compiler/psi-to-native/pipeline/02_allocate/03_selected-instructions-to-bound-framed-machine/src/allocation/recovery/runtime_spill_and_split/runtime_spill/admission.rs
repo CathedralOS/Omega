@@ -101,7 +101,9 @@ pub(crate) fn reload(
         None
     };
     let reload_register = VirtualRegisterId(fresh(next_register)?);
-    let address_scratch = if direct_frame_load && admitted.width == SpillWidth::Packed128 {
+    let address_scratch = if direct_frame_load
+        && (admitted.width == SpillWidth::Packed128 || admitted.direct_float_frame)
+    {
         admitted
             .load
             .operands
@@ -136,6 +138,15 @@ pub(crate) fn reload(
     let (load_kind, load_vregs): (SelectedInstructionKind, Vec<VirtualRegisterId>) =
         if direct_frame_load {
             match admitted.width {
+                SpillWidth::Word if admitted.direct_float_frame => (
+                    SelectedInstructionKind::LoadFloat64Frame {
+                        slot: frame(slot),
+                        byte_offset: 0,
+                    },
+                    std::iter::once(loaded)
+                        .chain(address_scratch.as_ref().map(|register| register.id))
+                        .collect(),
+                ),
                 SpillWidth::Word => (
                     SelectedInstructionKind::Load64Frame {
                         slot: frame(slot),
@@ -341,6 +352,46 @@ pub(crate) fn store(
                 },
                 admitted.store,
                 &[address_register, stored],
+            ),
+        });
+    }
+    if admitted.direct_float_frame {
+        let store_instruction = SelectedInstructionId(fresh(next_instruction)?);
+        let address_scratch = admitted
+            .store
+            .operands
+            .get(1)
+            .map(|operand| {
+                Ok::<_, RuntimeSpillError>(VirtualRegister {
+                    id: VirtualRegisterId(fresh(next_register)?),
+                    scalar_type: admitted.address_scalar_type,
+                    class: operand.class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: store_instruction,
+                        operand: operand.operand,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                })
+            })
+            .transpose()?;
+        let store_registers = std::iter::once(stored)
+            .chain(address_scratch.as_ref().map(|register| register.id))
+            .collect::<Vec<_>>();
+        return Ok(Store {
+            carrier_register: None,
+            address_scratch,
+            address_register: None,
+            convert: None,
+            address: None,
+            store: crate::allocation::rewrites::instruction(
+                store_instruction,
+                SelectedInstructionKind::StoreFloat64Frame {
+                    slot: frame(slot),
+                    byte_offset: 0,
+                },
+                admitted.store,
+                &store_registers,
             ),
         });
     }

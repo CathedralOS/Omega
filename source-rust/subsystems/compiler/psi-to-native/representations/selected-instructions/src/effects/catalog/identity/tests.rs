@@ -137,6 +137,8 @@ fn keys() -> SelectedConstraintKeys {
             store32_frame: Some(instruction(1226)),
             packed_load_128_frame: Some(instruction(1227)),
             packed_store_128_frame: Some(instruction(1228)),
+            load_float64_frame: Some(instruction(1259)),
+            store_float64_frame: Some(instruction(1260)),
             packed_load32_indexed: Some(instruction(1235)),
             packed_store32_indexed: Some(instruction(1236)),
             multiply_add_i64: Some(instruction(1229)),
@@ -1086,7 +1088,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 499] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 501] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1618,6 +1620,8 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 499] = [
     (MachineAlternativeFamily::Store32Frame, 574),
     (MachineAlternativeFamily::PackedLoad128Frame, 575),
     (MachineAlternativeFamily::PackedStore128Frame, 576),
+    (MachineAlternativeFamily::LoadFloat64Frame, 628),
+    (MachineAlternativeFamily::StoreFloat64Frame, 629),
     (MachineAlternativeFamily::FrameAddress, 18),
     (MachineAlternativeFamily::ImageAddress, 232),
     (MachineAlternativeFamily::ScanByteSequence, 233),

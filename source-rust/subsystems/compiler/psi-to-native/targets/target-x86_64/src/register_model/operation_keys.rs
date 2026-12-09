@@ -353,6 +353,8 @@ pub const X86_64_STORE16_FRAME: Key = Key::instruction(1245);
 pub const X86_64_STORE32_FRAME: Key = Key::instruction(1246);
 pub const X86_64_PACKED_LOAD_128_FRAME: Key = Key::instruction(1247);
 pub const X86_64_PACKED_STORE_128_FRAME: Key = Key::instruction(1248);
+pub const X86_64_LOAD_FLOAT64_FRAME: Key = Key::instruction(1268);
+pub const X86_64_STORE_FLOAT64_FRAME: Key = Key::instruction(1269);
 pub const X86_64_LOAD_INDEXED: Key = Key::instruction(1249);
 pub const X86_64_STORE_INDEXED: Key = Key::instruction(1250);
 pub const X86_64_COMPARE_MEM_I64: Key = Key::instruction(1251);
@@ -461,7 +463,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 407] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 409] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -789,6 +791,8 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 407] = [
     X86_64_STORE32_FRAME,
     X86_64_PACKED_LOAD_128_FRAME,
     X86_64_PACKED_STORE_128_FRAME,
+    X86_64_LOAD_FLOAT64_FRAME,
+    X86_64_STORE_FLOAT64_FRAME,
     X86_64_LOAD8_INDEXED,
     X86_64_SCALED_INDEXED_LOAD,
     X86_64_LOAD_INDEXED,

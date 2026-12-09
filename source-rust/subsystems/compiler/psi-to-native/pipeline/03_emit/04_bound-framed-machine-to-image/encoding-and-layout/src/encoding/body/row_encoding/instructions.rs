@@ -31,6 +31,8 @@ pub(super) fn encode_address_routed(
                             | SelectedInstructionKind::Store32Frame { .. }
                             | SelectedInstructionKind::PackedLoad128Frame { .. }
                             | SelectedInstructionKind::PackedStore128Frame { .. }
+                            | SelectedInstructionKind::LoadFloat64Frame { .. }
+                            | SelectedInstructionKind::StoreFloat64Frame { .. }
                     ) =>
                 {
                     encode_x86_64_selected_frame_form(
@@ -88,6 +90,8 @@ pub(super) fn encode_address_routed(
                             | SelectedInstructionKind::Store32Frame { .. }
                             | SelectedInstructionKind::PackedLoad128Frame { .. }
                             | SelectedInstructionKind::PackedStore128Frame { .. }
+                            | SelectedInstructionKind::LoadFloat64Frame { .. }
+                            | SelectedInstructionKind::StoreFloat64Frame { .. }
                     ) =>
                 {
                     encode_aarch64_selected_frame_form(

@@ -528,6 +528,8 @@ macro_rules! effect_tag_arms {
             $enum::Store32Frame => 574,
             $enum::PackedLoad128Frame => 575,
             $enum::PackedStore128Frame => 576,
+            $enum::LoadFloat64Frame => 628,
+            $enum::StoreFloat64Frame => 629,
             $enum::CopyFloat64 => 432,
             $enum::TailCall => 433,
             $enum::PackedSubU8x16 => 436,

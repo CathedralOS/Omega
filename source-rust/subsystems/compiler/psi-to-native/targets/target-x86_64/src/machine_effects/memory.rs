@@ -192,6 +192,8 @@ macro_rules! declared_semantics {
             | Semantic::Store32Frame
             | Semantic::PackedLoad128Frame
             | Semantic::PackedStore128Frame
+            | Semantic::LoadFloat64Frame
+            | Semantic::StoreFloat64Frame
             | Semantic::FrameAddress
             | Semantic::CallUnit
     };
@@ -1085,6 +1087,28 @@ pub(super) fn declaration(
             MachineEncodedMemoryEffect::WriteFrameStorageV1 {
                 stack_pointer,
                 byte_count: 16,
+            },
+            crate::encoder_resolved(4, Some(30)),
+        ),
+        Semantic::LoadFloat64Frame => (
+            MachineMemoryEffect::ReadFrameStorageV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![],
+            vec![0, 1],
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+                stack_pointer,
+                byte_count: 8,
+            },
+            crate::encoder_resolved(4, Some(30)),
+        ),
+        Semantic::StoreFloat64Frame => (
+            MachineMemoryEffect::WriteFrameStorageV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![1],
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+                stack_pointer,
+                byte_count: 8,
             },
             crate::encoder_resolved(4, Some(30)),
         ),

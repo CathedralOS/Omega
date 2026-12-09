@@ -153,12 +153,12 @@ pub(super) fn recover_single_function_no_candidate_views(
 
 pub(crate) struct SingleFunctionRecovered {
     pub(super) func_idx: usize,
-    pub(super) function: std::sync::Arc<selected_instructions::SelectedFunction>,
+    pub(crate) function: std::sync::Arc<selected_instructions::SelectedFunction>,
     pub(super) liveness: std::sync::Arc<selected_instructions::FunctionLiveness>,
     pub(super) materialized: bool,
-    pub(super) ranges: std::sync::Arc<selected_instructions::FunctionLiveRanges>,
+    pub(crate) ranges: std::sync::Arc<selected_instructions::FunctionLiveRanges>,
     pub(super) legality: std::sync::Arc<register_homes::FunctionAllocationLegality>,
-    pub(super) homes: crate::allocation::FunctionRegisterHomes,
+    pub(crate) homes: crate::allocation::FunctionRegisterHomes,
     pub(super) recorded: Vec<PostAllocationSelectedTransformation>,
 }
 

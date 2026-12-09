@@ -390,6 +390,7 @@ pub(super) fn validate_encoded_memory_and_stack(
                 | (MachineSemanticKind::Store16Frame, 2)
                 | (MachineSemanticKind::Store32Frame, 4)
                 | (MachineSemanticKind::Store64, 8)
+                | (MachineSemanticKind::StoreFloat64Frame, 8)
                 | (MachineSemanticKind::PackedStore128Frame, 16)
         ) && declaration.memory == crate::MachineMemoryEffect::WriteFrameStorageV1 => {}
         (
@@ -402,6 +403,7 @@ pub(super) fn validate_encoded_memory_and_stack(
                 | (MachineSemanticKind::Load16Frame, 2)
                 | (MachineSemanticKind::Load32Frame, 4)
                 | (MachineSemanticKind::Load64Frame, 8)
+                | (MachineSemanticKind::LoadFloat64Frame, 8)
                 | (MachineSemanticKind::PackedLoad128Frame, 16)
         ) && declaration.memory == ReadFrameStorageV1 => {}
         (

@@ -1469,7 +1469,10 @@ fn is_pure_copy_instruction(
 ) -> Option<(VirtualRegisterId, VirtualRegisterId)> {
     if !matches!(
         inst.kind,
-        SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64
+        SelectedInstructionKind::CopyI64
+            | SelectedInstructionKind::CopyFloat64
+            | SelectedInstructionKind::PackedCopy128Reg
+            | SelectedInstructionKind::PackedCopy256Reg
     ) || !inst.implicit_uses.is_empty()
         || !inst.implicit_defs.is_empty()
         || !inst.clobbers.is_empty()
@@ -1516,11 +1519,16 @@ pub(crate) fn is_compiler_spill_store64(
     {
         return None;
     }
-    let SelectedInstructionKind::Store64 {
+    let (SelectedInstructionKind::Store64 {
         slot:
             selected_instructions::FrameStorageSlotId::Local(target @ LocalStorageSlotId::Spill { .. }),
         byte_offset: 0,
-    } = inst.kind
+    }
+    | SelectedInstructionKind::StoreFloat64Frame {
+        slot:
+            selected_instructions::FrameStorageSlotId::Local(target @ LocalStorageSlotId::Spill { .. }),
+        byte_offset: 0,
+    }) = inst.kind
     else {
         return None;
     };
@@ -1545,11 +1553,16 @@ fn is_compiler_spill_load64(
     {
         return None;
     }
-    let SelectedInstructionKind::Load64Frame {
+    let (SelectedInstructionKind::Load64Frame {
         slot:
             selected_instructions::FrameStorageSlotId::Local(source @ LocalStorageSlotId::Spill { .. }),
         byte_offset: 0,
-    } = inst.kind
+    }
+    | SelectedInstructionKind::LoadFloat64Frame {
+        slot:
+            selected_instructions::FrameStorageSlotId::Local(source @ LocalStorageSlotId::Spill { .. }),
+        byte_offset: 0,
+    }) = inst.kind
     else {
         return None;
     };

@@ -18,6 +18,13 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
                 ),
             ..
         }
+        | StoreFloat64Frame {
+            slot:
+                FrameStorageSlotId::Local(
+                    LocalStorageSlotId::Spill { .. } | LocalStorageSlotId::Boundary { .. },
+                ),
+            ..
+        }
         | Load8 { .. }
         | Load16 { .. }
         | Load32 { .. }
@@ -26,6 +33,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | Load16Frame { .. }
         | Load32Frame { .. }
         | Load64Frame { .. }
+        | LoadFloat64Frame { .. }
         | PackedLoad128Frame { .. }
         | Load8Indexed
         | Load16Indexed

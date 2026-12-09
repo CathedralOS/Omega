@@ -22,6 +22,7 @@ pub(super) struct VictimUses<'source> {
     pub victim: &'source VirtualRegister,
     pub lineage: VictimLineage,
     pub width: SpillWidth,
+    pub scalar_float_scratch_def: bool,
     pub block_index: usize,
     pub definitions: Vec<StorageDefinition>,
     pub self_pass_edges: Vec<SelfPassBackEdge>,
@@ -241,8 +242,23 @@ pub(super) fn collect_victim_uses<'source>(
         return Err(RuntimeSpillError::UnsupportedValue);
     };
     let packed = width.is_packed();
+    let definition_inst = definition.and_then(|def_id| {
+        function
+            .blocks
+            .instruction_index_in_block(block_index, def_id)
+            .and_then(|idx| function.blocks[block_index].instructions.get(idx))
+    });
+    let definition_kind = definition_inst.map(|inst| inst.kind);
+    let scalar_float_scratch_def = definition_inst
+        .is_some_and(|inst| super::super::is_scalar_float_scratch_def(function, inst));
     let integer_word_scratch = !packed && victim.scalar_type.as_integer().is_some();
-    if (lineage == VictimLineage::Scratch && !packed && !integer_word_scratch)
+    let scalar_float_word_scratch = !packed
+        && matches!(victim.scalar_type, ScalarType::IeeeFloat(_))
+        && (super::super::class_fits_word(environment, victim.class) || scalar_float_scratch_def);
+    if (lineage == VictimLineage::Scratch
+        && !packed
+        && !integer_word_scratch
+        && !scalar_float_word_scratch)
         || (victim.entry_fixed_view.is_some() && !entry_boundary)
         || !(matches!(
             victim.definition_site,
@@ -311,13 +327,6 @@ pub(super) fn collect_victim_uses<'source>(
         .collect();
     let mut structural_uses: Vec<StructuralArgumentUse> = Vec::new();
     let mut resident_bindings = BTreeSet::new();
-    let definition_kind = definition.and_then(|def_id| {
-        function
-            .blocks
-            .instruction_index_in_block(block_index, def_id)
-            .and_then(|idx| function.blocks[block_index].instructions.get(idx))
-            .map(|inst| inst.kind)
-    });
     let block_parameter_address = definition_kind.filter(|kind| {
         matches!(
             kind,
@@ -742,6 +751,7 @@ pub(super) fn collect_victim_uses<'source>(
         victim,
         lineage,
         width,
+        scalar_float_scratch_def,
         block_index,
         definitions,
         self_pass_edges,
@@ -779,10 +789,17 @@ fn parameter_definitions(
             if successor.block != function.blocks[destination].id {
                 continue;
             }
-            if successor.role != SelectedSuccessorRole::EdgeTransferContinuation
-                || !matches!(block.terminator, SelectedTerminator::Jump { .. })
-                || !matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { edge, target }
-                    if Some(edge) == successor.psi_edge && target == successor.source_target)
+            let is_edge_transfer = successor.role
+                == SelectedSuccessorRole::EdgeTransferContinuation
+                && matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { edge, target }
+                    if Some(edge) == successor.psi_edge && target == successor.source_target);
+            let is_direct_jump_transfer = successor.role == SelectedSuccessorRole::Semantic
+                && successor.structural_case.is_none()
+                && successor.structural_bindings.iter().all(|binding| {
+                    matches!(binding.transport, SelectedStructuralTransport::Unused)
+                });
+            if !matches!(block.terminator, SelectedTerminator::Jump { .. })
+                || (!is_edge_transfer && !is_direct_jump_transfer)
             {
                 return Err(RuntimeSpillError::UnsupportedControlFlow);
             }
@@ -999,29 +1016,82 @@ fn parameter_definitions(
             if value.scalar_type != victim.scalar_type || value.class != victim.class {
                 return Err(RuntimeSpillError::UnsupportedValue);
             }
-            let VirtualRegisterOrigin::InstructionResult {
-                instruction,
-                source_value: argument_value,
-            } = value.origin
-            else {
-                return Err(RuntimeSpillError::UnsupportedValue);
+            let position = match value.origin {
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction,
+                    source_value: argument_value,
+                } => {
+                    if argument_value != binding.semantic.argument {
+                        return Err(RuntimeSpillError::UnsupportedValue);
+                    }
+                    let (owner, definition) = physical_definition(function, argument)?;
+                    if definition.id != instruction
+                        || !definition.operands.iter().any(|operand| {
+                            operand.virtual_register == argument
+                                && operand.access == RegisterOperandAccess::Def
+                        })
+                    {
+                        return Err(RuntimeSpillError::UnsupportedUse);
+                    }
+                    if owner == block_index {
+                        StoragePosition::AfterInstruction(instruction)
+                    } else if dominance.dominates(owner, block_index) {
+                        block
+                            .instructions
+                            .last()
+                            .map_or(StoragePosition::BlockStart, |last| {
+                                StoragePosition::AfterInstruction(last.id)
+                            })
+                    } else {
+                        return Err(RuntimeSpillError::UnsupportedUse);
+                    }
+                }
+                VirtualRegisterOrigin::BlockParameter {
+                    source_value: argument_value,
+                    block: param_block,
+                    ..
+                } => {
+                    if argument_value != binding.semantic.argument {
+                        return Err(RuntimeSpillError::UnsupportedValue);
+                    }
+                    let owner = function
+                        .block_index(param_block)
+                        .ok_or(RuntimeSpillError::UnsupportedValue)?;
+                    if !dominance.dominates(owner, block_index) {
+                        return Err(RuntimeSpillError::UnsupportedUse);
+                    }
+                    block
+                        .instructions
+                        .last()
+                        .map_or(StoragePosition::BlockStart, |last| {
+                            StoragePosition::AfterInstruction(last.id)
+                        })
+                }
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: argument_value,
+                    ..
+                } => {
+                    if argument_value != binding.semantic.argument {
+                        return Err(RuntimeSpillError::UnsupportedValue);
+                    }
+                    let owner = function
+                        .block_index(function.entry_block)
+                        .ok_or(RuntimeSpillError::SourceMismatch)?;
+                    if !dominance.dominates(owner, block_index) {
+                        return Err(RuntimeSpillError::UnsupportedUse);
+                    }
+                    block
+                        .instructions
+                        .last()
+                        .map_or(StoragePosition::BlockStart, |last| {
+                            StoragePosition::AfterInstruction(last.id)
+                        })
+                }
+                _ => return Err(RuntimeSpillError::UnsupportedValue),
             };
-            if argument_value != binding.semantic.argument {
-                return Err(RuntimeSpillError::UnsupportedValue);
-            }
-            let (owner, definition) = physical_definition(function, argument)?;
-            if owner != block_index
-                || definition.id != instruction
-                || !definition.operands.iter().any(|operand| {
-                    operand.virtual_register == argument
-                        && operand.access == RegisterOperandAccess::Def
-                })
-            {
-                return Err(RuntimeSpillError::UnsupportedUse);
-            }
             definitions.push(StorageDefinition {
                 block_index,
-                position: StoragePosition::AfterInstruction(instruction),
+                position,
                 register: argument,
             });
         }
@@ -1066,7 +1136,10 @@ fn pure_self_copy_chain(
         }
         if !matches!(
             def_inst.kind,
-            SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64
+            SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::CopyFloat64
+                | SelectedInstructionKind::PackedCopy128Reg
+                | SelectedInstructionKind::PackedCopy256Reg
         ) || !def_inst.implicit_uses.is_empty()
             || !def_inst.implicit_defs.is_empty()
             || !def_inst.clobbers.is_empty()
@@ -1210,7 +1283,19 @@ fn unwrap_local_spill_reload(
         .selected_keys()
         .load64_frame
         .and_then(|key| environment.constraint(key));
-    if load64_key.is_none() && load64_frame.is_none() {
+    let load_float64_frame = environment
+        .selected_keys()
+        .load_float64_frame
+        .and_then(|key| environment.constraint(key));
+    let packed_load_128_frame = environment
+        .selected_keys()
+        .packed_load_128_frame
+        .and_then(|key| environment.constraint(key));
+    if load64_key.is_none()
+        && load64_frame.is_none()
+        && load_float64_frame.is_none()
+        && packed_load_128_frame.is_none()
+    {
         return register;
     }
     let instructions = &function.blocks[block_index].instructions;
@@ -1220,85 +1305,173 @@ fn unwrap_local_spill_reload(
             return register;
         };
         let load = &instructions[load_pos];
-        let (addr_pos, spill_slot) = if let SelectedInstructionKind::Load64Frame {
-            slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
-            byte_offset: 0,
-        } = load.kind
-        {
-            let Some(load64_frame) = load64_frame else {
-                return register;
-            };
-            let [def_op] = load.operands.as_slice() else {
-                return register;
-            };
-            if load.constraint != load64_frame.key
-                || !load.provenance.edges.is_empty()
-                || load.implicit_uses != load64_frame.implicit_uses
-                || load.implicit_defs != load64_frame.implicit_defs
-                || load.clobbers != load64_frame.clobbers
-                || !load64_frame.implicit_defs.is_empty()
-                || def_op.operand != 0
-                || def_op.access != RegisterOperandAccess::Def
-                || def_op.virtual_register != register
-                || function
-                    .memory_accesses
-                    .iter()
-                    .any(|row| row.instruction == load.id)
-            {
-                return register;
-            }
-            (load_pos, spill_slot)
-        } else {
-            let [ptr_op, def_op] = load.operands.as_slice() else {
-                return register;
-            };
-            if load.kind != (SelectedInstructionKind::Load64 { byte_offset: 0 })
-                || load64_key != Some(load.constraint)
-                || !load.provenance.edges.is_empty()
-                || !load.implicit_uses.is_empty()
-                || !load.implicit_defs.is_empty()
-                || !load.clobbers.is_empty()
-                || ptr_op.operand != 0
-                || ptr_op.access != RegisterOperandAccess::Use
-                || def_op.operand != 1
-                || def_op.access != RegisterOperandAccess::Def
-                || def_op.virtual_register != register
-                || function
-                    .memory_accesses
-                    .iter()
-                    .any(|row| row.instruction == load.id)
-            {
-                return register;
-            }
-            let Some(addr_pos) =
-                last_definition_before(instructions, load_pos, ptr_op.virtual_register)
-            else {
-                return register;
-            };
-            let addr = &instructions[addr_pos];
-            let SelectedInstructionKind::FrameAddress {
+        let (addr_pos, spill_slot, expected_store_kind) = match load.kind {
+            SelectedInstructionKind::Load64Frame {
                 slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
                 byte_offset: 0,
-            } = addr.kind
-            else {
-                return register;
-            };
-            let [addr_res] = addr.operands.as_slice() else {
-                return register;
-            };
-            if !addr.provenance.edges.is_empty()
-                || addr.constraint != frame_address.key
-                || addr.implicit_uses != frame_address.implicit_uses
-                || addr.implicit_defs != frame_address.implicit_defs
-                || addr.clobbers != frame_address.clobbers
-                || !frame_address.implicit_defs.is_empty()
-                || addr_res.operand != 0
-                || addr_res.access != RegisterOperandAccess::Def
-                || addr_res.virtual_register != ptr_op.virtual_register
-            {
-                return register;
+            } => {
+                let Some(load64_frame) = load64_frame else {
+                    return register;
+                };
+                let [def_op] = load.operands.as_slice() else {
+                    return register;
+                };
+                if load.constraint != load64_frame.key
+                    || !load.provenance.edges.is_empty()
+                    || load.implicit_uses != load64_frame.implicit_uses
+                    || load.implicit_defs != load64_frame.implicit_defs
+                    || load.clobbers != load64_frame.clobbers
+                    || !load64_frame.implicit_defs.is_empty()
+                    || def_op.operand != 0
+                    || def_op.access != RegisterOperandAccess::Def
+                    || def_op.virtual_register != register
+                    || function
+                        .memory_accesses
+                        .iter()
+                        .any(|row| row.instruction == load.id)
+                {
+                    return register;
+                }
+                (
+                    load_pos,
+                    spill_slot,
+                    SelectedInstructionKind::Store64 {
+                        slot: FrameStorageSlotId::Local(spill_slot),
+                        byte_offset: 0,
+                    },
+                )
             }
-            (addr_pos, spill_slot)
+            SelectedInstructionKind::LoadFloat64Frame {
+                slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+                byte_offset: 0,
+            } => {
+                let Some(row) = load_float64_frame else {
+                    return register;
+                };
+                let Some(def_op) = load.operands.first() else {
+                    return register;
+                };
+                if load.constraint != row.key
+                    || !load.provenance.edges.is_empty()
+                    || load.implicit_uses != row.implicit_uses
+                    || load.implicit_defs != row.implicit_defs
+                    || load.clobbers != row.clobbers
+                    || !row.implicit_defs.is_empty()
+                    || load.operands.len() != row.operands.len()
+                    || def_op.operand != 0
+                    || def_op.access != RegisterOperandAccess::Def
+                    || def_op.virtual_register != register
+                    || function
+                        .memory_accesses
+                        .iter()
+                        .any(|row| row.instruction == load.id)
+                {
+                    return register;
+                }
+                (
+                    load_pos,
+                    spill_slot,
+                    SelectedInstructionKind::StoreFloat64Frame {
+                        slot: FrameStorageSlotId::Local(spill_slot),
+                        byte_offset: 0,
+                    },
+                )
+            }
+            SelectedInstructionKind::PackedLoad128Frame {
+                slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+                byte_offset: 0,
+            } => {
+                let Some(row) = packed_load_128_frame else {
+                    return register;
+                };
+                let Some(def_op) = load.operands.first() else {
+                    return register;
+                };
+                if load.constraint != row.key
+                    || !load.provenance.edges.is_empty()
+                    || load.implicit_uses != row.implicit_uses
+                    || load.implicit_defs != row.implicit_defs
+                    || load.clobbers != row.clobbers
+                    || !row.implicit_defs.is_empty()
+                    || load.operands.len() != row.operands.len()
+                    || def_op.operand != 0
+                    || def_op.access != RegisterOperandAccess::Def
+                    || def_op.virtual_register != register
+                    || function
+                        .memory_accesses
+                        .iter()
+                        .any(|row| row.instruction == load.id)
+                {
+                    return register;
+                }
+                (
+                    load_pos,
+                    spill_slot,
+                    SelectedInstructionKind::PackedStore128Frame {
+                        slot: FrameStorageSlotId::Local(spill_slot),
+                        byte_offset: 0,
+                    },
+                )
+            }
+            _ => {
+                let [ptr_op, def_op] = load.operands.as_slice() else {
+                    return register;
+                };
+                if load.kind != (SelectedInstructionKind::Load64 { byte_offset: 0 })
+                    || load64_key != Some(load.constraint)
+                    || !load.provenance.edges.is_empty()
+                    || !load.implicit_uses.is_empty()
+                    || !load.implicit_defs.is_empty()
+                    || !load.clobbers.is_empty()
+                    || ptr_op.operand != 0
+                    || ptr_op.access != RegisterOperandAccess::Use
+                    || def_op.operand != 1
+                    || def_op.access != RegisterOperandAccess::Def
+                    || def_op.virtual_register != register
+                    || function
+                        .memory_accesses
+                        .iter()
+                        .any(|row| row.instruction == load.id)
+                {
+                    return register;
+                }
+                let Some(addr_pos) =
+                    last_definition_before(instructions, load_pos, ptr_op.virtual_register)
+                else {
+                    return register;
+                };
+                let addr = &instructions[addr_pos];
+                let SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+                    byte_offset: 0,
+                } = addr.kind
+                else {
+                    return register;
+                };
+                let [addr_res] = addr.operands.as_slice() else {
+                    return register;
+                };
+                if !addr.provenance.edges.is_empty()
+                    || addr.constraint != frame_address.key
+                    || addr.implicit_uses != frame_address.implicit_uses
+                    || addr.implicit_defs != frame_address.implicit_defs
+                    || addr.clobbers != frame_address.clobbers
+                    || !frame_address.implicit_defs.is_empty()
+                    || addr_res.operand != 0
+                    || addr_res.access != RegisterOperandAccess::Def
+                    || addr_res.virtual_register != ptr_op.virtual_register
+                {
+                    return register;
+                }
+                (
+                    addr_pos,
+                    spill_slot,
+                    SelectedInstructionKind::Store64 {
+                        slot: FrameStorageSlotId::Local(spill_slot),
+                        byte_offset: 0,
+                    },
+                )
+            }
         };
         let preserves_spill_slot = |candidate: &selected_instructions::SelectedInstruction| {
             matches!(
@@ -1311,10 +1484,13 @@ fn unwrap_local_spill_reload(
                     | SelectedInstructionKind::Load16Frame { .. }
                     | SelectedInstructionKind::Load32Frame { .. }
                     | SelectedInstructionKind::Load64Frame { .. }
+                    | SelectedInstructionKind::LoadFloat64Frame { .. }
                     | SelectedInstructionKind::PackedLoad128Frame { .. }
                     | SelectedInstructionKind::AddressOffset { .. }
                     | SelectedInstructionKind::CopyI64
                     | SelectedInstructionKind::CopyFloat64
+                    | SelectedInstructionKind::PackedCopy128Reg
+                    | SelectedInstructionKind::PackedCopy256Reg
                     | SelectedInstructionKind::SignExtendI8
                     | SelectedInstructionKind::SignExtendI16
                     | SelectedInstructionKind::SignExtendI32
@@ -1335,6 +1511,9 @@ fn unwrap_local_spill_reload(
                 } | SelectedInstructionKind::Store32Frame {
                     slot: FrameStorageSlotId::Local(other),
                     ..
+                } | SelectedInstructionKind::StoreFloat64Frame {
+                    slot: FrameStorageSlotId::Local(other),
+                    ..
                 } | SelectedInstructionKind::PackedStore128Frame {
                     slot: FrameStorageSlotId::Local(other),
                     ..
@@ -1351,12 +1530,7 @@ fn unwrap_local_spill_reload(
         let mut unwrapped = None;
         for candidate_pos in (0..addr_pos).rev() {
             let candidate = &instructions[candidate_pos];
-            if candidate.kind
-                == (SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(spill_slot),
-                    byte_offset: 0,
-                })
-            {
+            if candidate.kind == expected_store_kind {
                 if candidate.provenance.edges.is_empty()
                     && let Some(stored) = candidate.operands.first()
                     && stored.operand == 0

@@ -6,6 +6,8 @@ enum FrameAccess {
     Address,
     Load { width: u8 },
     Store { width: u8 },
+    FloatLoad64,
+    FloatStore64,
     PackedLoad128,
     PackedStore128,
 }
@@ -107,6 +109,20 @@ fn parse_request(
             slot,
             byte_offset,
         ),
+        Kind::LoadFloat64Frame { slot, byte_offset } => (
+            Family::LoadFloat64Frame,
+            FrameAccess::FloatLoad64,
+            crate::X86_64_LOAD_FLOAT64_FRAME,
+            slot,
+            byte_offset,
+        ),
+        Kind::StoreFloat64Frame { slot, byte_offset } => (
+            Family::StoreFloat64Frame,
+            FrameAccess::FloatStore64,
+            crate::X86_64_STORE_FLOAT64_FRAME,
+            slot,
+            byte_offset,
+        ),
         Kind::PackedLoad128Frame { slot, byte_offset } => (
             Family::PackedLoad128Frame,
             FrameAccess::PackedLoad128,
@@ -125,7 +141,7 @@ fn parse_request(
     };
     let is_store = matches!(
         access,
-        FrameAccess::Store { .. } | FrameAccess::PackedStore128
+        FrameAccess::Store { .. } | FrameAccess::FloatStore64 | FrameAccess::PackedStore128
     );
     match access {
         FrameAccess::Address => {
@@ -170,7 +186,10 @@ fn parse_request(
             }
             (value, Some(scratch))
         }
-        FrameAccess::PackedLoad128 | FrameAccess::PackedStore128 => {
+        FrameAccess::FloatLoad64
+        | FrameAccess::FloatStore64
+        | FrameAccess::PackedLoad128
+        | FrameAccess::PackedStore128 => {
             let &[vec_reg, scratch] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
@@ -235,6 +254,24 @@ fn finish(
             MemEff::WriteFrameStorageV1 {
                 stack_pointer,
                 byte_count: u16::from(width),
+            },
+            Trap::MayArchitecturalFaultV1,
+        ),
+        FrameAccess::FloatLoad64 => (
+            vec![],
+            vec![0, 1],
+            MemEff::ReadFrameStorageV1 {
+                stack_pointer,
+                byte_count: 8,
+            },
+            Trap::MayArchitecturalFaultV1,
+        ),
+        FrameAccess::FloatStore64 => (
+            vec![0],
+            vec![1],
+            MemEff::WriteFrameStorageV1 {
+                stack_pointer,
+                byte_count: 8,
             },
             Trap::MayArchitecturalFaultV1,
         ),
@@ -375,14 +412,23 @@ pub fn encode(
                 bytes
             }
         }
-        FrameAccess::PackedLoad128 | FrameAccess::PackedStore128 => {
-            let is_load = matches!(req.access, FrameAccess::PackedLoad128);
+        FrameAccess::FloatLoad64
+        | FrameAccess::FloatStore64
+        | FrameAccess::PackedLoad128
+        | FrameAccess::PackedStore128 => {
+            let (width, is_load) = match req.access {
+                FrameAccess::FloatLoad64 => (8, true),
+                FrameAccess::FloatStore64 => (8, false),
+                FrameAccess::PackedLoad128 => (16, true),
+                FrameAccess::PackedStore128 => (16, false),
+                _ => unreachable!(),
+            };
             if alignment_bytes == 1 {
                 crate::frame_protocol::encode_frame_memory_signed(
                     physical,
                     req.data_or_addr,
                     disp,
-                    16,
+                    width,
                     is_load,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?
@@ -403,7 +449,7 @@ pub fn encode(
                         req.data_or_addr,
                         scratch,
                         0,
-                        16,
+                        width,
                         is_load,
                     )
                     .map_err(|_| Error::EncodedFormMismatch)?,

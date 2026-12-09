@@ -848,6 +848,14 @@ pub enum SelectedInstructionKind {
         slot: crate::FrameStorageSlotId,
         byte_offset: u32,
     },
+    LoadFloat64Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    StoreFloat64Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
     FrameAddress {
         slot: crate::FrameStorageSlotId,
         byte_offset: u32,
@@ -1482,6 +1490,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::Store32Frame { .. }
             | $crate::SelectedInstructionKind::PackedLoad128Frame { .. }
             | $crate::SelectedInstructionKind::PackedStore128Frame { .. }
+            | $crate::SelectedInstructionKind::LoadFloat64Frame { .. }
+            | $crate::SelectedInstructionKind::StoreFloat64Frame { .. }
             | $crate::SelectedInstructionKind::HostedExitProcessI32
             | $crate::SelectedInstructionKind::HostedReadByte { .. }
             | $crate::SelectedInstructionKind::SaveFloatingControl { .. }

@@ -2016,6 +2016,22 @@ pub fn aarch64_register_constraint_catalog(
     ));
     constraints.push(sp_use_row(
         RegisterConstraintId(0),
+        crate::AARCH64_LOAD_FLOAT64_FRAME,
+        vec![
+            allocatable(0, RegisterOperandAccess::Def, FLOAT64),
+            allocatable(1, RegisterOperandAccess::Def, GPR64),
+        ],
+    ));
+    constraints.push(sp_use_row(
+        RegisterConstraintId(0),
+        crate::AARCH64_STORE_FLOAT64_FRAME,
+        vec![
+            allocatable(0, RegisterOperandAccess::Use, FLOAT64),
+            allocatable(1, RegisterOperandAccess::Def, GPR64),
+        ],
+    ));
+    constraints.push(sp_use_row(
+        RegisterConstraintId(0),
         AARCH64_FRAME_ADDRESS,
         vec![allocatable(0, RegisterOperandAccess::Def, GPR64)],
     ));

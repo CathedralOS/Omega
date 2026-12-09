@@ -595,6 +595,8 @@ fn rewrites_every(
             | selected_instructions::MachineAlternativeFamily::Store32Frame
             | selected_instructions::MachineAlternativeFamily::PackedLoad128Frame
             | selected_instructions::MachineAlternativeFamily::PackedStore128Frame
+            | selected_instructions::MachineAlternativeFamily::LoadFloat64Frame
+            | selected_instructions::MachineAlternativeFamily::StoreFloat64Frame
     );
     !units.is_empty()
         && units.iter().all(|unit| {
