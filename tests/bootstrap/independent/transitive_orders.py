@@ -546,6 +546,98 @@ def slice_length_extent_cases():
     )
 
 
+def quoted_bytes_array_and_literal_eq_cases():
+    # 8. Quoted-bytes `[u8; N]` fixed-array initializers, exact subword unsigned
+    #    literal addition (`c + 32` for `u8`), and exact slice-length literal
+    #    entry contracts (`requires p.length == 10`) discharging `p[i]` for `i < 10`.
+    pos_array_and_u8 = (
+        b"machine to_lower(c: u8) -> u8 {\n"
+        b"    transition c >= 65 && c <= 90 { true -> (c + 32), _ -> c }\n"
+        b"}\n"
+        b"machine add_edge(c: u8) -> u8 {\n"
+        b"    transition c <= 223 { true -> c + 32, _ -> 0 }\n"
+        b"}\n"
+        b"machine check_eq(p: @[u8], w: @[u8], i: u64) -> bool\n"
+        b"requires p.length == 10, w.length == 10 terminates? {\n"
+        b"    transition i < 10 { true -> step(p, w, i), _ -> true }\n"
+        b"    machine step(p: @[u8], w: @[u8], i: u64) -> bool\n"
+        b"    requires p.length == 10, w.length == 10, i < 10 terminates? {\n"
+        b"        transition to_lower(p[i]) == w[i] { true -> check_eq(p, w, i + 1), _ -> false }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine is_lock(s: @[u8]) -> bool terminates? {\n"
+        b'    let want: [u8; 10] = "omega.lock";\n'
+        b"    transition s.length == 10 { true -> check_eq(s, @want[..], 0), _ -> false }\n"
+        b"}\n"
+        b"machine main() -> u8 terminates? {\n"
+        b'    let ext: [u8; 5] = "ext::";\n'
+        b'    let ok1: bool = is_lock("OMEGA.LOCK");\n'
+        b'    let ok2: bool = !is_lock("other.lock");\n'
+        b'    let ok3: bool = !is_lock("short");\n'
+        b"    let ok4: bool = ext[0] == 101 && ext[4] == 58 && add_edge(223) == 255;\n"
+        b"    match ok1 && ok2 && ok3 && ok4 { true -> 42, _ -> 7 }\n"
+        b"}\n"
+    )
+    neg_array_len = (
+        b'machine main() -> u8 { let p: [u8; 4] = "abc"; p[0] }\n'
+    )
+    neg_array_elem = (
+        b'machine main() -> u8 { let p: [u16; 3] = "abc"; match p[0] == 97 { true -> 42, _ -> 7 } }\n'
+    )
+    neg_u8_overflow = (
+        b"machine bad(c: u8) -> u8 { transition c <= 224 { true -> c + 32, _ -> 0 } }\n"
+        b"machine main() -> u8 { bad(100) }\n"
+    )
+    neg_len_eq_mismatch = (
+        b"machine need_ten(p: @[u8]) -> u8 requires p.length == 10 { p[0] }\n"
+        b'machine main() -> u8 { need_ten("short") }\n'
+    )
+    neg_len_eq_oob = (
+        b"machine bad(p: @[u8], i: u64) -> u8 requires p.length == 10, i <= 10 { p[i] }\n"
+        b'machine main() -> u8 { bad("0123456789", 0) }\n'
+    )
+    pos_fallthrough = (
+        b"machine skip(p: @[u8]) -> bool { false }\n"
+        b"machine first_byte(p: @[u8]) -> u8 requires p.length > 0 { p[0] }\n"
+        b"machine check(p: @[u8], mode: u32) -> u8 {\n"
+        b"    transition {\n"
+        b"        mode == 1 -> 7,\n"
+        b"        p.length == 0 -> 7,\n"
+        b"        skip(p) -> 7,\n"
+        b"        _ -> first_byte(p)\n"
+        b"    }\n"
+        b"}\n"
+        b'machine main() -> u8 { match check("A", 0) == 65 { true -> 42, _ -> 7 } }\n'
+    )
+    neg_fallthrough_mut = (
+        b"data Box { n: u64; }\n"
+        b"machine zero(b: @mutable Box) -> bool { b.n = 0; false }\n"
+        b"machine need_pos(v: u64) -> u8 requires v > 0 { 42 }\n"
+        b"machine bad(b: @mutable Box) -> u8 {\n"
+        b"    transition {\n"
+        b"        b.n == 0 -> 7,\n"
+        b"        zero(b) -> 7,\n"
+        b"        _ -> need_pos(b.n)\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable b: Box; b.n = 1; bad(@mutable b) }\n"
+    )
+    return (
+        [
+            ("quoted-bytes-array-u8-add-and-len-eq", encode([("app", 1)], [], [(0, pos_array_and_u8)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("transition-fallthrough-transfer-guard", encode([("app", 1)], [], [(0, pos_fallthrough)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("quoted-bytes-array-wrong-length-refused", encode([("app", 1)], [], [(0, neg_array_len)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("quoted-bytes-array-non-u8-refused", encode([("app", 1)], [], [(0, neg_array_elem)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("u8-literal-add-overflow-refused", encode([("app", 1)], [], [(0, neg_u8_overflow)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-length-literal-eq-mismatch-refused", encode([("app", 1)], [], [(0, neg_len_eq_mismatch)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-length-literal-eq-oob-index-refused", encode([("app", 1)], [], [(0, neg_len_eq_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("transition-fallthrough-volatile-after-call-refused", encode([("app", 1)], [], [(0, neg_fallthrough_mut)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -564,4 +656,7 @@ if __name__ == "__main__":
     extent_pos, extent_neg = slice_length_extent_cases()
     programs.extend(extent_pos)
     refusals.extend(extent_neg)
+    qbytes_pos, qbytes_neg = quoted_bytes_array_and_literal_eq_cases()
+    programs.extend(qbytes_pos)
+    refusals.extend(qbytes_neg)
     run_cases(__doc__, programs, refusals)

@@ -84,8 +84,14 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine other_side(row: OmegaBinaryExpressionSyntax) {
         transition self.slice_length_cell(source, state_index, 0, row.left) >= 0 {
-            true -> pair(row.right, row.left, OmegaEntryBoundKind::EqualOrder)
+            true -> left_slice_eq(row, self.u64_index_parameter(source, state_index, 0, row.right))
             _ -> return self.decode_unsigned_equality(source, state_index, row)
+        }
+    }
+    machine left_slice_eq(row: OmegaBinaryExpressionSyntax, right_param: i32) {
+        transition right_param >= 0 {
+            true -> pair(row.right, row.left, OmegaEntryBoundKind::EqualOrder)
+            _ -> subject(row)
         }
     }
     machine conjunction(row: OmegaBinaryExpressionSyntax) {
@@ -289,6 +295,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine relation(row: OmegaBinaryExpressionSyntax, value: i32) {
         transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> retain(row, value, value)
             OmegaBinaryOperatorKind::Less -> strict_ceiling(row, value)
             OmegaBinaryOperatorKind::LessEqual -> ceiling(row, value)
             OmegaBinaryOperatorKind::Greater -> strict_floor(row, value)
