@@ -10,7 +10,7 @@ use semantic_vocabulary::MachineId;
 use std::sync::Arc;
 use terminal_check_tables::compilation::CompilationForPublication;
 use terminal_check_tables::program::Elaboration;
-use terminal_codec::ObligationEvidenceSeal;
+use terminal_codec::{EvidenceSealList, ObligationEvidenceSeal};
 
 /// Root lowered program accepted by Stage 06, paired with one proof seal per
 /// checked operation and any rechecked optimization record.
@@ -19,7 +19,7 @@ use terminal_codec::ObligationEvidenceSeal;
 #[derive(Debug)]
 pub struct CheckedProgram {
     elaboration: Elaboration,
-    seals: Vec<ObligationEvidenceSeal>,
+    seals: EvidenceSealList,
     optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
 }
 
@@ -34,7 +34,7 @@ impl CheckedProgram {
     ) -> Self {
         Self {
             elaboration,
-            seals,
+            seals: EvidenceSealList::new(seals),
             optimization,
         }
     }
@@ -68,7 +68,11 @@ pub fn prepare_accepted_publication(
     seals: &[ObligationEvidenceSeal],
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
 ) -> Result<CheckedPublicationModule, PublicationError> {
-    prepare(elaboration, seals, optimization)
+    prepare(
+        elaboration,
+        &EvidenceSealList::new(seals.to_vec()),
+        optimization,
+    )
 }
 
 /// Stage 06's verdict for one lowered compilation, typed by `Input` so results
@@ -208,7 +212,7 @@ impl CheckedPublicationModule {
 
 fn prepare(
     elaboration: &Elaboration,
-    seals: &[ObligationEvidenceSeal],
+    seals: &EvidenceSealList,
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
 ) -> Result<CheckedPublicationModule, PublicationError> {
     validate(elaboration)?;
@@ -219,7 +223,7 @@ fn prepare(
         terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?;
     let seals = terminal_codec::EvidenceSeals {
         module: module.identity(),
-        seals: seals.to_vec(),
+        seals: seals.clone(),
     };
     Ok(CheckedPublicationModule {
         module,

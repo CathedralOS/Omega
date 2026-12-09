@@ -1,6 +1,6 @@
 use crate::{
     CodecError,
-    terms::table::{TableChildren, TermEncoding, decode_term_table, encode_term_table},
+    terms::table::{ChildSink, TableChildren, TermEncoding, decode_term_table, encode_term_table},
     wire::{Reader, Writer, decode_counted},
 };
 use semantic_vocabulary::{ContentProjectionExpression, ContentProjectionScalar};
@@ -46,7 +46,7 @@ impl TermEncoding for CapacityTable {
     type Term = ContentProjectionScalar;
     const LABEL: &'static str = "capacity scalar";
 
-    fn children<'term>(term: &'term Self::Term, children: &mut Vec<&'term Self::Term>) {
+    fn children<'term>(term: &'term Self::Term, children: &mut ChildSink<'term, Self::Term>) {
         match term {
             ContentProjectionScalar::Successor(inner) => children.push(inner),
             ContentProjectionScalar::Add(left, right)

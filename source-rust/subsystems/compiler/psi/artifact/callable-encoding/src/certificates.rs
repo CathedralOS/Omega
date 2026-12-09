@@ -5,7 +5,7 @@ use psi_declaration_encoding::terms::{
     integer::encode_integer_math_term,
     proposition::{decode_proposition, encode_proposition},
     scalar::{decode_scalar_term, encode_scalar_term},
-    table::{TableChildren, TermEncoding, decode_term_table, encode_term_table},
+    table::{ChildSink, TableChildren, TermEncoding, decode_term_table, encode_term_table},
 };
 use terminal_psi::{
     CertificateEnvelope, CorrelatedAffineBranchWitness, PrimitiveJudgment, ProofNode, ProofRule,
@@ -66,7 +66,7 @@ impl TermEncoding for CertificateTable {
     type Term = ProofNode;
     const LABEL: &'static str = "certificate node";
 
-    fn children<'term>(term: &'term Self::Term, premises: &mut Vec<&'term Self::Term>) {
+    fn children<'term>(term: &'term Self::Term, premises: &mut ChildSink<'term, Self::Term>) {
         match &term.rule {
             ProofRule::FloatIntegerConversion { premise, computed } => {
                 premises.push(premise);

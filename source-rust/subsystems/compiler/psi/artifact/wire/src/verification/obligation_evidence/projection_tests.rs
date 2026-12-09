@@ -105,7 +105,7 @@ fn saved_operation_evidence_round_trip_keeps_all_parts_and_order() {
         .unwrap();
     let empty = EvidenceSeals {
         module: evidence.module,
-        seals: Vec::new(),
+        seals: Default::default(),
     };
     assert_eq!(
         decode_operation_evidence(&encode_operation_evidence(&empty).unwrap()).unwrap(),
@@ -218,7 +218,7 @@ fn saved_operation_evidence_refuses_truncation_headers_counts_and_corrupt_finger
 #[test]
 fn saved_operation_evidence_refuses_noncanonical_certificate_children() {
     let (_, mut evidence) = module_and_seals();
-    evidence.seals.truncate(1);
+    evidence.seals.make_mut().truncate(1);
     let seal = &mut evidence.seals[0];
     let child = std::sync::Arc::new(seal.certificate.proof.clone());
     seal.certificate.proof = ProofNode {
@@ -710,7 +710,8 @@ fn invalid_dormant_fingerprint_and_intact_wrong_goal_are_refused() {
 fn duplicate_and_unowned_dormant_seals_are_refused() {
     let (module, evidence) = module_and_seals();
     let mut duplicate = evidence.clone();
-    duplicate.seals.push(duplicate.seals[1].clone());
+    let second = duplicate.seals[1].clone();
+    duplicate.seals.make_mut().push(second);
     assert!(
         matches!(duplicate.project_for_machines(&module, &[machine_id(1)]),
         Err(EvidenceSealValidationError::DuplicateSeal { machine, .. }) if machine == machine_id(2))
@@ -735,7 +736,7 @@ fn unknown_selected_machine_is_refused_even_without_seals() {
     let (module, mut evidence) = module_and_seals();
     for empty in [false, true] {
         if empty {
-            evidence.seals.clear();
+            evidence.seals.make_mut().clear();
         }
         assert_eq!(
             evidence.project_for_machines(&module, &[machine_id(99)]),

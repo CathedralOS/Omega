@@ -12,7 +12,9 @@ use crate::terms::content::{
 use crate::terms::integer::{decode_integer_math_term, encode_integer_math_term};
 use crate::terms::scalar::{decode_scalar_term, encode_scalar_term};
 use crate::terms::scalar_types::{decode_integer_type, encode_integer_type};
-use crate::terms::table::{TableChildren, TermEncoding, decode_term_table, encode_term_table};
+use crate::terms::table::{
+    ChildSink, TableChildren, TermEncoding, decode_term_table, encode_term_table,
+};
 use crate::wire::{Reader, Writer, bounded_count};
 
 use crate::fields::{Field, List, u32_newtypes, wire_enum, wire_record};
@@ -78,7 +80,7 @@ impl TermEncoding for PropositionTable {
     type Term = Proposition;
     const LABEL: &'static str = "proposition";
 
-    fn children<'term>(term: &'term Self::Term, children: &mut Vec<&'term Self::Term>) {
+    fn children<'term>(term: &'term Self::Term, children: &mut ChildSink<'term, Self::Term>) {
         match term {
             Proposition::Conjunction(members) | Proposition::Disjunction(members) => {
                 children.extend(members)

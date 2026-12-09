@@ -403,7 +403,7 @@ impl VerifiedNativeArtifactInput {
             return Err("the evidence seals name a different module than the one lowered");
         }
         self.optimization_input
-            .retain_evidence_seals(evidence.seals);
+            .retain_shared_evidence_seals(std::sync::Arc::new(evidence));
         Ok(())
     }
 

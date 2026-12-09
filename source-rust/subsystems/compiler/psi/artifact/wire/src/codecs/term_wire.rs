@@ -524,7 +524,9 @@ pub(crate) mod proof_term_wire {
     use super::CodecError;
     use super::wire::{Reader, Writer, bounded_count, decode_bytes, decode_counted};
     use super::wire_fields::{Field, List, Optional, ScalarTermField, Text, wire_enum};
-    use crate::term_table::{TableChildren, TermEncoding, decode_term_table, encode_term_table};
+    use crate::term_table::{
+        ChildSink, TableChildren, TermEncoding, decode_term_table, encode_term_table,
+    };
 
     pub(crate) use psi_callable_encoding::contracts::{decode_proof_formals, encode_proof_formals};
 
@@ -564,7 +566,7 @@ pub(crate) mod proof_term_wire {
         type Term = ProofTerm;
         const LABEL: &'static str = "proof term";
 
-        fn children<'term>(term: &'term Self::Term, children: &mut Vec<&'term Self::Term>) {
+        fn children<'term>(term: &'term Self::Term, children: &mut ChildSink<'term, Self::Term>) {
             match term {
                 ProofTerm::Construction { fields, .. } => {
                     children.extend(fields.iter().map(|field| &field.term))
