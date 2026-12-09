@@ -833,35 +833,35 @@ machine OmegaScalarCompiler::guard_offset_at_length(
     @mutable self, index: i32, slice: i32, subject: i32, other: i32, strength: i32, strict: i32
 ) -> i32 {
     transition self.slice_length_operand(other, slice) {
-        1 -> subject_sum(self.immutable_value_source(subject), (strength == 1) && (strict == 0))
+        1 -> subject_sum(self.immutable_value_source(subject), strict - strength)
         _ -> return 0
     }
-    machine subject_sum(sub: i32, gap: i32) {
+    machine subject_sum(sub: i32, slack: i32) {
         transition self.value_kinds[sub] {
-            OmegaCheckedValueKind::ExactAddition -> subject_addends(self.parser.binary_expressions[self.value_payloads[sub]], gap)
-            OmegaCheckedValueKind::ExactWordArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], gap)
-            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], gap)
+            OmegaCheckedValueKind::ExactAddition -> subject_addends(self.parser.binary_expressions[self.value_payloads[sub]], slack)
+            OmegaCheckedValueKind::ExactWordArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], slack)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], slack)
             _ -> return 0
         }
     }
-    machine subject_word(row: OmegaBinaryExpressionSyntax, gap: i32) {
+    machine subject_word(row: OmegaBinaryExpressionSyntax, slack: i32) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> subject_addends(row, gap)
+            OmegaBinaryOperatorKind::Add -> subject_addends(row, slack)
             _ -> return 0
         }
     }
-    machine subject_addends(row: OmegaBinaryExpressionSyntax, gap: i32) {
-        return (self.match_offset_pair(index, row.left, row.right, gap) == 1) ||
-            (self.match_offset_pair(index, row.right, row.left, gap) == 1);
+    machine subject_addends(row: OmegaBinaryExpressionSyntax, slack: i32) {
+        return (self.match_offset_pair(index, row.left, row.right, slack) == 1) ||
+            (self.match_offset_pair(index, row.right, row.left, slack) == 1);
     }
 }
 
 machine OmegaScalarCompiler::match_offset_pair(
-    @mutable self, index: i32, sub_base: i32, sub_delta: i32, gap: i32
+    @mutable self, index: i32, sub_base: i32, sub_delta: i32, slack: i32
 ) -> i32 {
     let m: i32 = self.interval_literal(sub_delta);
-    transition (m >= 0) && (m >= gap) {
-        true -> index_check(self.immutable_value_source(index), m - gap)
+    transition (m >= 0) && ((slack >= 0) || (m >= 1)) && ((slack <= 0) || (m < 2147483647)) {
+        true -> index_check(self.immutable_value_source(index), m + slack)
         _ -> return 0
     }
     machine index_check(idx: i32, limit: i32) {

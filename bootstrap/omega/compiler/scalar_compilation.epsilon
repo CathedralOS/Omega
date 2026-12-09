@@ -9715,7 +9715,50 @@ machine OmegaScalarCompiler::guard_bound_pair(
     // Normal form: subject < other (strict = 1) or subject <= other.
     transition self.guard_place(subject, root, offset) {
         1 -> ceiling()
-        _ -> right_place()
+        _ -> subject_offset(self.immutable_value_source(subject))
+    }
+    machine subject_offset(sub: i32) {
+        transition (minimum <= 0) && (maximum >= 0) &&
+            (omega_unsigned_width(self.cell_types[49152 + sub]) > 0) {
+            true -> subject_offset_other(sub)
+            _ -> right_place()
+        }
+    }
+    machine subject_offset_other(sub: i32) {
+        transition self.value_kinds[other] {
+            OmegaCheckedValueKind::Literal -> subject_offset_kind(sub, self.value_payloads[other])
+            _ -> right_place()
+        }
+    }
+    machine subject_offset_kind(sub: i32, limit: i32) {
+        transition self.value_kinds[sub] {
+            OmegaCheckedValueKind::ExactAddition -> subject_offset_add(self.parser.binary_expressions[self.value_payloads[sub]], limit)
+            OmegaCheckedValueKind::ExactWordArithmetic -> subject_offset_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], limit)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_offset_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], limit)
+            _ -> right_place()
+        }
+    }
+    machine subject_offset_word(row: OmegaBinaryExpressionSyntax, limit: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> subject_offset_add(row, limit)
+            _ -> right_place()
+        }
+    }
+    machine subject_offset_add(row: OmegaBinaryExpressionSyntax, limit: i32) {
+        let kr: i32 = self.interval_literal(row.right);
+        transition (self.guard_place(row.left, root, offset) == 1) && (kr >= 0) &&
+            (limit >= strict) && (limit - strict >= kr) && (limit - strict - kr <= maximum) {
+            true -> return 1
+            _ -> subject_offset_swap(row, limit)
+        }
+    }
+    machine subject_offset_swap(row: OmegaBinaryExpressionSyntax, limit: i32) {
+        let kl: i32 = self.interval_literal(row.left);
+        transition (self.guard_place(row.right, root, offset) == 1) && (kl >= 0) &&
+            (limit >= strict) && (limit - strict >= kl) && (limit - strict - kl <= maximum) {
+            true -> return 1
+            _ -> right_place()
+        }
     }
     machine ceiling() {
         transition self.value_kinds[other] {

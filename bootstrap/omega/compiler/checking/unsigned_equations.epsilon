@@ -329,8 +329,172 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
     }
     // Commuting two atoms costs two comparisons regardless of tree depth.
     machine swapped(left: i32, right: i32, x: OmegaEquationValue, y: OmegaEquationValue) {
-        return (self.atomic_equation_term(left) == 1) && (self.atomic_equation_term(right) == 1) &&
-            (self.match_equation_term(state, left, y, bindings) == 1) && (self.match_equation_term(state, right, x, bindings) == 1);
+        transition (self.atomic_equation_term(left) == 1) && (self.atomic_equation_term(right) == 1) &&
+            (self.match_equation_term(state, left, y, bindings) == 1) && (self.match_equation_term(state, right, x, bindings) == 1) {
+            true -> return 1
+            _ -> return self.match_reassociated_sum(state, term, actual, bindings)
+        }
+    }
+}
+
+data OmegaEquationOffset {
+    case None;
+    case Shifted(base: OmegaEquationValue, delta: i32);
+}
+
+machine OmegaScalarCompiler::match_reassociated_sum(@mutable self, state: i32, term: i32, actual: OmegaEquationValue,
+    bindings: OmegaEquationBindings) -> i32 {
+    transition self.peel_equation_term(state, term, bindings, 0, 0) {
+        OmegaEquationOffset::Shifted{t_base, t_delta} -> actual_peel(t_base, t_delta)
+        _ -> return 0
+    }
+    machine actual_peel(t_base: OmegaEquationValue, t_delta: i32) {
+        transition (t_delta > 0) {
+            true -> compare(t_base, t_delta, self.peel_equation_value(state, actual, 0, 0))
+            _ -> return 0
+        }
+    }
+    machine compare(t_base: OmegaEquationValue, t_delta: i32, a_off: OmegaEquationOffset) {
+        transition a_off {
+            OmegaEquationOffset::Shifted{a_base, a_delta} -> return (a_delta == t_delta) && (self.same_equation_base(state, t_base, a_base) == 1)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::peel_equation_value(@mutable self, state: i32, node: OmegaEquationValue,
+    acc: i32, depth: i32) -> OmegaEquationOffset {
+    transition depth < 16 {
+        true -> inspect(self.equation_head(state, node))
+        _ -> return OmegaEquationOffset::Shifted(node, acc)
+    }
+    machine inspect(head: OmegaEquationHead) {
+        transition head {
+            OmegaEquationHead::Addition{left, right} -> try_right(left, right, self.equation_head(state, right))
+            _ -> return OmegaEquationOffset::Shifted(node, acc)
+        }
+    }
+    machine try_right(left: OmegaEquationValue, right: OmegaEquationValue, r_head: OmegaEquationHead) {
+        transition r_head {
+            OmegaEquationHead::Constant{k} -> step_right(left, right, k)
+            _ -> try_left(left, right, self.equation_head(state, left))
+        }
+    }
+    machine step_right(left: OmegaEquationValue, right: OmegaEquationValue, k: i32) {
+        transition (k >= 0) && (acc <= 2147483647 - k) {
+            true -> return self.peel_equation_value(state, left, acc + k, depth + 1)
+            _ -> return OmegaEquationOffset::Shifted(node, acc)
+        }
+    }
+    machine try_left(left: OmegaEquationValue, right: OmegaEquationValue, l_head: OmegaEquationHead) {
+        transition l_head {
+            OmegaEquationHead::Constant{k} -> step_left(right, k)
+            _ -> return OmegaEquationOffset::Shifted(node, acc)
+        }
+    }
+    machine step_left(right: OmegaEquationValue, k: i32) {
+        transition (k >= 0) && (acc <= 2147483647 - k) {
+            true -> return self.peel_equation_value(state, right, acc + k, depth + 1)
+            _ -> return OmegaEquationOffset::Shifted(node, acc)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::peel_equation_term(@mutable self, state: i32, term: i32,
+    bindings: OmegaEquationBindings, acc: i32, depth: i32) -> OmegaEquationOffset {
+    transition depth < 16 {
+        true -> inspect(self.equation_terms[term])
+        _ -> return OmegaEquationOffset::None
+    }
+    machine inspect(node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} -> try_right(left, right, self.equation_terms[right])
+            OmegaEquationTerm::Parameter{slot} -> param(slot)
+            OmegaEquationTerm::SliceLength{slot} -> slice_len(slot)
+            _ -> return OmegaEquationOffset::None
+        }
+    }
+    machine try_right(left: i32, right: i32, r_node: OmegaEquationTerm) {
+        transition r_node {
+            OmegaEquationTerm::Constant{k} -> step_right(left, k)
+            _ -> try_left(left, right, self.equation_terms[left])
+        }
+    }
+    machine step_right(left: i32, k: i32) {
+        transition (k >= 0) && (acc <= 2147483647 - k) {
+            true -> return self.peel_equation_term(state, left, bindings, acc + k, depth + 1)
+            _ -> return OmegaEquationOffset::None
+        }
+    }
+    machine try_left(left: i32, right: i32, l_node: OmegaEquationTerm) {
+        transition l_node {
+            OmegaEquationTerm::Constant{k} -> step_left(right, k)
+            _ -> return OmegaEquationOffset::None
+        }
+    }
+    machine step_left(right: i32, k: i32) {
+        transition (k >= 0) && (acc <= 2147483647 - k) {
+            true -> return self.peel_equation_term(state, right, bindings, acc + k, depth + 1)
+            _ -> return OmegaEquationOffset::None
+        }
+    }
+    machine param(slot: i32) {
+        transition bindings {
+            OmegaEquationBindings::Current -> return OmegaEquationOffset::Shifted(OmegaEquationValue::Captured(term), acc)
+            OmegaEquationBindings::Call{first, count, target} -> call_arg(self.equation_argument(slot, first, count, target))
+        }
+    }
+    machine call_arg(expr: i32) {
+        transition expr >= 0 {
+            true -> return self.peel_equation_value(state, OmegaEquationValue::Checked(expr), acc, depth + 1)
+            _ -> return OmegaEquationOffset::None
+        }
+    }
+    machine slice_len(slot: i32) {
+        transition bindings {
+            OmegaEquationBindings::Current -> return OmegaEquationOffset::Shifted(OmegaEquationValue::Captured(term), acc)
+            OmegaEquationBindings::Call{first, count, target} -> slice_arg(self.equation_argument(slot, first, count, target))
+        }
+    }
+    machine slice_arg(expr: i32) {
+        transition expr >= 0 {
+            true -> slice_arg_kind(expr)
+            _ -> return OmegaEquationOffset::None
+        }
+    }
+    machine slice_arg_kind(expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::ForwardedReference -> return OmegaEquationOffset::Shifted(OmegaEquationValue::Checked(expr), acc)
+            _ -> return OmegaEquationOffset::None
+        }
+    }
+}
+
+machine OmegaScalarCompiler::same_equation_base(@mutable self, state: i32, a: OmegaEquationValue,
+    b: OmegaEquationValue) -> i32 {
+    let ha: OmegaEquationHead = self.equation_head(state, a);
+    let hb: OmegaEquationHead = self.equation_head(state, b);
+    transition ha {
+        OmegaEquationHead::Cell{slot} -> return self.equation_is_cell(hb, slot)
+        OmegaEquationHead::SliceLength{slot} -> return self.equation_is_slice_length(hb, slot)
+        OmegaEquationHead::Constant{val} -> match_const(hb, val)
+        _ -> checked_pair()
+    }
+    machine match_const(node: OmegaEquationHead, val: i32) {
+        transition node { OmegaEquationHead::Constant{other} -> return val == other _ -> return 0 }
+    }
+    machine checked_pair() {
+        transition a {
+            OmegaEquationValue::Checked{ea} -> checked_right(ea)
+            _ -> return 0
+        }
+    }
+    machine checked_right(ea: i32) {
+        transition b {
+            OmegaEquationValue::Checked{eb} -> return (self.same_sum_operand(state, ea, eb) == 1) ||
+                (self.same_unsigned_value(ea, eb) == 1)
+            _ -> return 0
+        }
     }
 }
 

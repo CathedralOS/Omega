@@ -2462,6 +2462,117 @@ machine main() -> u8 terminates? { bad("ab", 0, 2) }
     )
 
 
+def offset_sum_reassociation_and_order_cases():
+    pos_src = rb"""
+machine finish(src: @[u8], start: u64, end: u64) -> u64
+requires start < end, end <= src.length terminates? {
+    end - start
+}
+
+machine pair_end(src: @[u8], start: u64, end: u64) -> u64
+requires start <= end, end <= src.length terminates? {
+    end - start
+}
+
+machine scan_blocks(src: @[u8], start: u64, idx: u64, off: u64) -> u64
+requires start < idx, idx < 1000, idx + 16 <= src.length, off < 16 terminates? {
+    transition {
+        idx + 16 < 1000 && idx + 32 <= src.length -> scan_blocks(src, start, idx + 16, off),
+        idx + off <= src.length -> finish(src, start, idx + off),
+        _ -> finish(src, start, idx)
+    }
+}
+
+machine scan_pair(src: @[u8], start: u64, idx: u64) -> u64
+requires start <= idx, idx < 1000, idx < src.length terminates? {
+    transition idx + 1 < src.length {
+        true -> pair_end(src, start, idx + 2),
+        _ -> pair_end(src, start, idx + 1)
+    }
+}
+
+machine main() -> u8 terminates? {
+    let r1: u64 = scan_blocks("0123456789abcdef0123456789abcdef0123456789", 0, 1, 3);
+    let r2: u64 = scan_pair("0123456789abcdef0123456789abcdef0123456789", 2, 5);
+    transition r1 == 20 && r2 == 5 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_short_guard = rb"""
+machine step(src: @[u8], idx: u64) -> u64
+requires idx < 1000, idx + 16 <= src.length terminates? {
+    transition idx + 16 < 1000 && idx + 31 <= src.length {
+        true -> step(src, idx + 16),
+        _ -> idx
+    }
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = step("0123456789abcdef0123456789abcdef", 0);
+    42
+}
+"""
+    neg_ceiling_off = rb"""
+machine step(src: @[u8], idx: u64) -> u64
+requires idx < 1000, idx + 16 <= src.length terminates? {
+    transition idx + 15 < 1000 && idx + 32 <= src.length {
+        true -> step(src, idx + 16),
+        _ -> idx
+    }
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = step("0123456789abcdef0123456789abcdef", 0);
+    42
+}
+"""
+    neg_strict_zero_off = rb"""
+machine need_strict(start: u64, end: u64) -> u64
+requires start < end terminates? { end - start }
+
+machine bad(start: u64, idx: u64, off: u64) -> u64
+requires start <= idx, idx < 1000, off < 16 terminates? {
+    need_strict(start, idx + off)
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad(1, 1, 0);
+    42
+}
+"""
+    neg_plus_two_past = rb"""
+machine need_incl(src: @[u8], end: u64) -> u64
+requires end <= src.length terminates? { end }
+
+machine bad(src: @[u8], idx: u64) -> u64
+requires idx < 1000, idx < src.length terminates? {
+    transition idx + 1 < src.length {
+        true -> need_incl(src, idx + 3),
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad("abcd", 0);
+    42
+}
+"""
+    return (
+        [
+            ("offset-sum-reassociation-and-order",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("offset-sum-reassoc-short-guard-refused",
+             encode([("app", 0)], [], [(0, neg_short_guard)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("offset-sum-guard-ceiling-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_ceiling_off)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("offset-sum-strict-from-incl-zero-refused",
+             encode([("app", 0)], [], [(0, neg_strict_zero_off)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("offset-guard-plus-two-past-strict-refused",
+             encode([("app", 0)], [], [(0, neg_plus_two_past)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -2537,4 +2648,7 @@ if __name__ == "__main__":
     lf_pos, lf_neg = local_fixed_subrange_indexing_cases()
     programs.extend(lf_pos)
     refusals.extend(lf_neg)
+    os_pos, os_neg = offset_sum_reassociation_and_order_cases()
+    programs.extend(os_pos)
+    refusals.extend(os_neg)
     run_cases(__doc__, programs, refusals)
