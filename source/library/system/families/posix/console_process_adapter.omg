@@ -1,0 +1,290 @@
+// Portable `ConsoleProcessService` provider backed by `PosixConsoleProcessHost`.
+//
+// Validates NUL-free executable/arguments/cwd/environment inputs, encodes open
+// pipe descriptors as `(fd as u64) + 1` so descriptor `0` stays distinct from
+// absent handle `0`, decodes POSIX `wait4` statuses into `ExitStatus`, and
+// reaps terminated process groups cleanly.
+
+use console_process.omg as cp;
+use families/posix/console_process_host.omg as raw_cp;
+use {omega}/language/core/process/program_launch.omg as authority;
+
+machine clamp_u64(v: u64, hi: u64) -> u64
+reaches none
+ensures result <= v && result <= hi {
+    transition v <= hi {
+        true -> v,
+        false -> hi
+    }
+}
+
+machine stream_mode_code(m: |cp|::StreamMode) -> i32
+reaches none {
+    transition m {
+        |cp|::StreamMode::Inherit -> 0,
+        |cp|::StreamMode::Null -> 1,
+        |cp|::StreamMode::Pipe -> 2
+    }
+}
+
+machine fd_to_reader(fd: i32) -> |cp|::PipeReader
+reaches none {
+    transition fd >= 0 {
+        true -> |cp|::PipeReader { handle: (fd as u64) + 1 },
+        false -> |cp|::PipeReader { handle: 0 }
+    }
+}
+
+machine fd_to_writer(fd: i32) -> |cp|::PipeWriter
+reaches none {
+    transition fd >= 0 {
+        true -> |cp|::PipeWriter { handle: (fd as u64) + 1 },
+        false -> |cp|::PipeWriter { handle: 0 }
+    }
+}
+
+machine decode_pid(c: @|cp|::ChildProcess) -> i32
+reaches none {
+    transition c.handle >= 1 && c.handle <= 2147483647 {
+        true -> c.handle as i32,
+        false -> -1
+    }
+}
+
+machine decode_pipe_fd(raw_handle: u64) -> i32
+reaches none {
+    transition raw_handle >= 1 && raw_handle <= 2147483648 {
+        true -> (raw_handle - 1) as i32,
+        false -> -1
+    }
+}
+
+machine errno_from_i64(n: i64) -> |cp|::ProcessErrorKind
+reaches none {
+    transition n >= -4095 && n < 0 {
+        true -> |raw_cp|::posix_process_errno_to_kind(n as i32),
+        false -> |cp|::ProcessErrorKind::Other
+    }
+}
+
+machine decode_wait_status(wstatus: i32) -> |cp|::ExitStatus
+reaches none {
+    let sig: i32 = wstatus & 127;
+    transition sig == 0 {
+        true -> {
+            let code: i32 = (wstatus >> 8) & 255;
+            |cp|::ExitStatus::Exited { code: code as u32 }
+        },
+        false -> |cp|::ExitStatus::Signaled { signal: sig as u32 }
+    }
+}
+
+machine all_slices_no_nul(items: @[@[u8]]) -> bool
+reaches none {
+    walk(items, items.length)
+    machine walk(items: @[@[u8]], remaining: u64) -> bool
+    requires remaining <= items.length
+    terminates by remaining {
+        transition remaining > 0 {
+            true -> match |cp|::has_no_nul(items[remaining - 1]) {
+                true -> walk(items, remaining - 1),
+                false -> false
+            },
+            false -> true
+        }
+    }
+}
+
+public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
+    machine spawn(
+        executable: @[u8],
+        arguments: @[@[u8]],
+        working_directory: @[u8],
+        environment: @[@[u8]],
+        stdio: |cp|::StdioConfig
+    ) -> |cp|::SpawnOutcome
+    blocks?
+    reaches |authority|::ProgramLaunch {
+        let valid: bool = executable.length > 0
+            && |cp|::has_no_nul(executable)
+            && |cp|::has_no_nul(working_directory)
+            && arguments.length <= |cp|::CONSOLE_MAX_ARGS
+            && environment.length <= |cp|::CONSOLE_MAX_ENV
+            && all_slices_no_nul(arguments)
+            && all_slices_no_nul(environment);
+        transition valid {
+            true -> blocks? do_spawn(executable, arguments, working_directory, environment, stdio),
+            false -> |cp|::SpawnOutcome::Error { kind: |cp|::ProcessErrorKind::InvalidInput }
+        }
+
+        machine do_spawn(
+            executable: @[u8],
+            arguments: @[@[u8]],
+            working_directory: @[u8],
+            environment: @[@[u8]],
+            stdio: |cp|::StdioConfig
+        ) -> |cp|::SpawnOutcome
+        blocks?
+        reaches |authority|::ProgramLaunch {
+            let raw: |raw_cp|::PosixSpawnRaw = blocks? |raw_cp|::PosixConsoleProcessHost::spawn_raw(
+                executable,
+                arguments,
+                working_directory,
+                environment,
+                stream_mode_code(stdio.stdin),
+                stream_mode_code(stdio.stdout),
+                stream_mode_code(stdio.stderr)
+            );
+            transition raw.pid > 0 {
+                true -> |cp|::SpawnOutcome::Ok {
+                    child: |cp|::SpawnedChild {
+                        process: |cp|::ChildProcess { handle: raw.pid as u64 },
+                        stdin: fd_to_writer(raw.stdin_fd),
+                        stdout: fd_to_reader(raw.stdout_fd),
+                        stderr: fd_to_reader(raw.stderr_fd),
+                    }
+                },
+                false -> |cp|::SpawnOutcome::Error {
+                    kind: match raw.pid < 0 {
+                        true -> |raw_cp|::posix_process_errno_to_kind(raw.pid),
+                        false -> |cp|::ProcessErrorKind::StartFailed
+                    }
+                }
+            }
+        }
+    }
+
+    machine try_wait(child: |cp|::ChildProcess) -> |cp|::WaitPollOutcome
+    reaches none {
+        let pid: i32 = decode_pid(@child);
+        transition pid > 0 {
+            true -> poll_pid(child, pid),
+            false -> |cp|::WaitPollOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+
+        machine poll_pid(child: |cp|::ChildProcess, pid: i32) -> |cp|::WaitPollOutcome
+        reaches none {
+            let w: |raw_cp|::PosixWaitRaw = |raw_cp|::PosixConsoleProcessHost::wait_nonblocking_raw(pid);
+            transition {
+                w.rc == 0 -> |cp|::WaitPollOutcome::Running { child: child },
+                w.rc > 0 -> |cp|::WaitPollOutcome::Exited { status: decode_wait_status(w.wstatus) },
+                _ -> |cp|::WaitPollOutcome::Error { kind: |raw_cp|::posix_process_errno_to_kind(w.rc) }
+            }
+        }
+    }
+
+    machine wait(child: |cp|::ChildProcess) -> |cp|::WaitOutcome
+    blocks?
+    reaches none {
+        let pid: i32 = decode_pid(@child);
+        transition pid > 0 {
+            true -> blocks? wait_pid(pid),
+            false -> |cp|::WaitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+
+        machine wait_pid(pid: i32) -> |cp|::WaitOutcome
+        blocks?
+        reaches none {
+            let w: |raw_cp|::PosixWaitRaw = blocks? |raw_cp|::PosixConsoleProcessHost::wait_blocking_raw(pid);
+            transition w.rc > 0 {
+                true -> |cp|::WaitOutcome::Ok { status: decode_wait_status(w.wstatus) },
+                false -> |cp|::WaitOutcome::Error { kind: |raw_cp|::posix_process_errno_to_kind(w.rc) }
+            }
+        }
+    }
+
+    machine terminate(child: |cp|::ChildProcess) -> |cp|::WaitOutcome
+    blocks?
+    reaches none {
+        let pid: i32 = decode_pid(@child);
+        transition pid > 0 {
+            true -> blocks? kill_and_reap(pid),
+            false -> |cp|::WaitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+
+        machine kill_and_reap(pid: i32) -> |cp|::WaitOutcome
+        blocks?
+        reaches none {
+            // Send SIGKILL (9) to the child's process group, then reap to avoid zombies.
+            _ = |raw_cp|::PosixConsoleProcessHost::kill_group_raw(pid, 9);
+            let w: |raw_cp|::PosixWaitRaw = blocks? |raw_cp|::PosixConsoleProcessHost::wait_blocking_raw(pid);
+            transition w.rc > 0 {
+                true -> |cp|::WaitOutcome::Ok { status: decode_wait_status(w.wstatus) },
+                false -> |cp|::WaitOutcome::Error { kind: |raw_cp|::posix_process_errno_to_kind(w.rc) }
+            }
+        }
+    }
+
+    machine write_pipe(pipe: @|cp|::PipeWriter, bytes: @[u8]) -> |cp|::PipeTransferOutcome
+    blocks?
+    reaches none {
+        let fd: i32 = decode_pipe_fd(pipe.handle);
+        transition fd >= 0 {
+            true -> blocks? do_write(fd, bytes),
+            false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+
+        machine do_write(fd: i32, bytes: @[u8]) -> |cp|::PipeTransferOutcome
+        blocks?
+        reaches none {
+            let n: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_write_raw(fd, bytes);
+            transition n >= 0 {
+                true -> |cp|::PipeTransferOutcome::Ok { count: n as u64 },
+                false -> |cp|::PipeTransferOutcome::Error { kind: errno_from_i64(n) }
+            }
+        }
+    }
+
+    machine read_pipe(pipe: @|cp|::PipeReader, buffer: @mutable [u8], count: u64) -> |cp|::PipeTransferOutcome
+    blocks?
+    reaches none {
+        let fd: i32 = decode_pipe_fd(pipe.handle);
+        transition fd >= 0 {
+            true -> blocks? do_read(fd, buffer, clamp_u64(count, buffer.length)),
+            false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+
+        machine do_read(fd: i32, buffer: @mutable [u8], want: u64) -> |cp|::PipeTransferOutcome
+        requires want <= buffer.length
+        blocks?
+        reaches none {
+            let n: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_read_raw(fd, @mutable buffer[0..want], want);
+            transition n >= 0 {
+                true -> |cp|::PipeTransferOutcome::Ok { count: n as u64 },
+                false -> |cp|::PipeTransferOutcome::Error { kind: errno_from_i64(n) }
+            }
+        }
+    }
+
+    machine close_writer(pipe: |cp|::PipeWriter) -> |cp|::ProcessUnitOutcome
+    reaches none {
+        close_pipe_handle(pipe.handle)
+    }
+
+    machine close_reader(pipe: |cp|::PipeReader) -> |cp|::ProcessUnitOutcome
+    reaches none {
+        close_pipe_handle(pipe.handle)
+    }
+}
+
+machine close_pipe_handle(raw_handle: u64) -> |cp|::ProcessUnitOutcome
+reaches none {
+    transition raw_handle == 0 {
+        true -> |cp|::ProcessUnitOutcome::Ok,
+        false -> do_close(decode_pipe_fd(raw_handle))
+    }
+
+    machine do_close(fd: i32) -> |cp|::ProcessUnitOutcome
+    reaches none {
+        transition fd >= 0 {
+            true -> {
+                let rc: i32 = |raw_cp|::PosixConsoleProcessHost::pipe_close_raw(fd);
+                transition rc == 0 {
+                    true -> |cp|::ProcessUnitOutcome::Ok,
+                    false -> |cp|::ProcessUnitOutcome::Error { kind: |raw_cp|::posix_process_errno_to_kind(rc) }
+                }
+            },
+            false -> |cp|::ProcessUnitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
+        }
+    }
+}

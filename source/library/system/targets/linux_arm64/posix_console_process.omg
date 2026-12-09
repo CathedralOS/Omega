@@ -1,0 +1,62 @@
+use families/linux/posix_console_process_native.omg as linux_cp;
+use families/posix/console_process_host.omg as posix;
+use targets/linux_arm64/posix_console_process_native.omg as operations;
+use {omega}/language/core/process/program_launch.omg as authority;
+
+// The linux_arm64 raw POSIX console-process provider.
+public LinuxArm64PosixConsoleProcess satisfies |posix|::PosixConsoleProcessHost {
+    machine spawn_raw(
+        executable: @[u8],
+        arguments: @[@[u8]],
+        working_directory: @[u8],
+        environment: @[@[u8]],
+        stdin_mode: i32,
+        stdout_mode: i32,
+        stderr_mode: i32
+    ) -> |posix|::PosixSpawnRaw
+    blocks?
+    reaches |authority|::ProgramLaunch {
+        |linux_cp|::posix_spawn_raw::<|operations|::LinuxArm64PosixConsoleProcessIo>(
+            executable,
+            arguments,
+            working_directory,
+            environment,
+            stdin_mode,
+            stdout_mode,
+            stderr_mode
+        )
+    }
+
+    machine wait_nonblocking_raw(pid: i32) -> |posix|::PosixWaitRaw
+    reaches none {
+        |linux_cp|::posix_wait_nonblocking_raw::<|operations|::LinuxArm64PosixConsoleProcessIo>(pid)
+    }
+
+    machine wait_blocking_raw(pid: i32) -> |posix|::PosixWaitRaw
+    blocks?
+    reaches none {
+        |linux_cp|::posix_wait_blocking_raw::<|operations|::LinuxArm64PosixConsoleProcessIo>(pid)
+    }
+
+    machine kill_group_raw(pgid: i32, sig: i32) -> i32
+    reaches none {
+        |linux_cp|::posix_kill_group_raw::<|operations|::LinuxArm64PosixConsoleProcessIo>(pgid, sig)
+    }
+
+    machine pipe_read_raw(fd: i32, buffer: @mutable [u8], count: u64) -> i64
+    blocks?
+    reaches none {
+        |linux_cp|::posix_pipe_read_raw::<|operations|::LinuxArm64PosixConsoleProcessIo>(fd, buffer, count)
+    }
+
+    machine pipe_write_raw(fd: i32, bytes: @[u8]) -> i64
+    blocks?
+    reaches none {
+        |linux_cp|::posix_pipe_write_raw::<|operations|::LinuxArm64PosixConsoleProcessIo>(fd, bytes)
+    }
+
+    machine pipe_close_raw(fd: i32) -> i32
+    reaches none {
+        |linux_cp|::posix_pipe_close_raw::<|operations|::LinuxArm64PosixConsoleProcessIo>(fd)
+    }
+}

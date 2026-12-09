@@ -1,0 +1,81 @@
+// Raw POSIX child-process host contract backing `ConsoleProcessService`.
+//
+// Conventions:
+// - Process IDs are positive `i32`; descriptors are non-negative `i32` (encoded
+//   as `fd + 1` in portable handles so `0` remains the absent sentinel).
+// - Negative returns carry negated POSIX `errno`.
+
+use console_process.omg as cp;
+use {omega}/language/core/process/program_launch.omg as authority;
+
+// Raw spawn result: `pid > 0` on success, `pid < 0` carries negated `errno`.
+// Unattached pipe descriptors are `-1`.
+public data PosixSpawnRaw [copy] {
+    pid: i32;
+    stdin_fd: i32;
+    stdout_fd: i32;
+    stderr_fd: i32;
+}
+
+// Raw wait result: `rc > 0` means exited with `wstatus`, `rc == 0` means still
+// running (for `WNOHANG`), and `rc < 0` carries negated `errno`.
+public data PosixWaitRaw [copy] {
+    rc: i32;
+    wstatus: i32;
+}
+
+public boundary trait PosixConsoleProcessHost {
+    machine spawn_raw(
+        executable: @[u8],
+        arguments: @[@[u8]],
+        working_directory: @[u8],
+        environment: @[@[u8]],
+        stdin_mode: i32,
+        stdout_mode: i32,
+        stderr_mode: i32
+    ) -> PosixSpawnRaw
+    blocks?
+    reaches |authority|::ProgramLaunch;
+
+    machine wait_nonblocking_raw(pid: i32) -> PosixWaitRaw
+    reaches none;
+
+    machine wait_blocking_raw(pid: i32) -> PosixWaitRaw
+    blocks?
+    reaches none;
+
+    machine kill_group_raw(pgid: i32, sig: i32) -> i32
+    reaches none;
+
+    machine pipe_read_raw(fd: i32, buffer: @mutable [u8], count: u64) -> i64
+    blocks?
+    reaches none;
+
+    machine pipe_write_raw(fd: i32, bytes: @[u8]) -> i64
+    blocks?
+    reaches none;
+
+    machine pipe_close_raw(fd: i32) -> i32
+    reaches none;
+}
+
+public machine posix_process_errno_to_kind(neg_errno: i32) -> |cp|::ProcessErrorKind
+reaches none {
+    transition neg_errno {
+        -1  -> |cp|::ProcessErrorKind::PermissionDenied,
+        -2  -> |cp|::ProcessErrorKind::NotFound,
+        -4  -> |cp|::ProcessErrorKind::Interrupted,
+        -9  -> |cp|::ProcessErrorKind::Closed,
+        -11 -> |cp|::ProcessErrorKind::ResourceExhausted,
+        -12 -> |cp|::ProcessErrorKind::ResourceExhausted,
+        -13 -> |cp|::ProcessErrorKind::PermissionDenied,
+        -20 -> |cp|::ProcessErrorKind::NotFound,
+        -22 -> |cp|::ProcessErrorKind::InvalidInput,
+        -23 -> |cp|::ProcessErrorKind::ResourceExhausted,
+        -24 -> |cp|::ProcessErrorKind::ResourceExhausted,
+        -32 -> |cp|::ProcessErrorKind::BrokenPipe,
+        -36 -> |cp|::ProcessErrorKind::InvalidInput,
+        -95 -> |cp|::ProcessErrorKind::Unsupported,
+        _ -> |cp|::ProcessErrorKind::Other
+    }
+}

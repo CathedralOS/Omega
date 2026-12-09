@@ -1,0 +1,181 @@
+// Portable native child-process spawning and opt-in `stdin`/`stdout`/`stderr`
+// byte-stream pipes (`wiki/spec/build/program_launch.md#interpreter-sandbox-versus-native-os-process-control`).
+//
+// Zero-initialized values fail closed: handle `0` means absent/closed,
+// `StreamMode` defaults to `Inherit`, `ExitStatus` defaults to `Unknown`, and
+// case 0 of every outcome type is `Error(ProcessErrorKind::Other)`.
+//
+// `ChildProcess`, `PipeReader`, and `PipeWriter` omit `[copy]` so live child
+// processes and pipe endpoints must be explicitly waited/terminated and closed.
+
+use {omega}/language/core/process/program_launch.omg as authority;
+
+public const CONSOLE_MAX_ARGS: u64 = 127;
+public const CONSOLE_MAX_ENV: u64  = 64;
+
+public data ProcessErrorKind [copy] {
+    case Other;
+    case NotFound;
+    case PermissionDenied;
+    case InvalidInput;
+    case StartFailed;
+    case ResourceExhausted;
+    case Interrupted;
+    case BrokenPipe;
+    case Closed;
+    case Unsupported;
+}
+
+public data StreamMode [copy] {
+    case Inherit;
+    case Null;
+    case Pipe;
+}
+
+public data StdioConfig [copy] {
+    stdin: StreamMode;
+    stdout: StreamMode;
+    stderr: StreamMode;
+}
+
+public data ExitStatus [copy] {
+    case Unknown;
+    case Exited(code: u32);
+    case Signaled(signal: u32);
+}
+
+// Non-copyable owned handles. Zero means absent or already closed/reaped.
+public data ChildProcess {
+    handle: u64;
+}
+
+public data PipeReader {
+    handle: u64;
+}
+
+public data PipeWriter {
+    handle: u64;
+}
+
+public data SpawnedChild {
+    process: ChildProcess;
+    stdin: PipeWriter;
+    stdout: PipeReader;
+    stderr: PipeReader;
+}
+
+public data SpawnOutcome {
+    case Error(kind: ProcessErrorKind);
+    case Ok(child: SpawnedChild);
+}
+
+public data WaitPollOutcome {
+    case Error(kind: ProcessErrorKind);
+    case Running(child: ChildProcess);
+    case Exited(status: ExitStatus);
+}
+
+public data WaitOutcome [copy] {
+    case Error(kind: ProcessErrorKind);
+    case Ok(status: ExitStatus);
+}
+
+public data PipeTransferOutcome [copy] {
+    case Error(kind: ProcessErrorKind);
+    case Ok(count: u64);
+}
+
+public data ProcessUnitOutcome [copy] {
+    case Error(kind: ProcessErrorKind);
+    case Ok;
+}
+
+// Native console child-process service. Spawning reaches `ProgramLaunch`;
+// operations on already-spawned linear process and pipe handles reach `none`.
+public boundary trait ConsoleProcessService {
+    machine spawn(
+        executable: @[u8],
+        arguments: @[@[u8]],
+        working_directory: @[u8],
+        environment: @[@[u8]],
+        stdio: StdioConfig
+    ) -> SpawnOutcome
+    blocks?
+    reaches |authority|::ProgramLaunch;
+
+    machine try_wait(child: ChildProcess) -> WaitPollOutcome
+    reaches none;
+
+    machine wait(child: ChildProcess) -> WaitOutcome
+    blocks?
+    reaches none;
+
+    machine terminate(child: ChildProcess) -> WaitOutcome
+    blocks?
+    reaches none;
+
+    machine write_pipe(pipe: @PipeWriter, bytes: @[u8]) -> PipeTransferOutcome
+    blocks?
+    reaches none;
+
+    machine read_pipe(pipe: @PipeReader, buffer: @mutable [u8], count: u64) -> PipeTransferOutcome
+    blocks?
+    reaches none;
+
+    machine close_writer(pipe: PipeWriter) -> ProcessUnitOutcome
+    reaches none;
+
+    machine close_reader(pipe: PipeReader) -> ProcessUnitOutcome
+    reaches none;
+}
+
+// --- Pure portable constructors and validators ---
+
+public machine stdio_inherit() -> StdioConfig
+reaches none {
+    StdioConfig {
+        stdin: StreamMode::Inherit,
+        stdout: StreamMode::Inherit,
+        stderr: StreamMode::Inherit,
+    }
+}
+
+public machine stdio_piped() -> StdioConfig
+reaches none {
+    StdioConfig {
+        stdin: StreamMode::Pipe,
+        stdout: StreamMode::Pipe,
+        stderr: StreamMode::Pipe,
+    }
+}
+
+public machine child_is_live(child: @ChildProcess) -> bool
+reaches none {
+    child.handle != 0
+}
+
+public machine pipe_reader_is_open(pipe: @PipeReader) -> bool
+reaches none {
+    pipe.handle != 0
+}
+
+public machine pipe_writer_is_open(pipe: @PipeWriter) -> bool
+reaches none {
+    pipe.handle != 0
+}
+
+public machine has_no_nul(bytes: @[u8]) -> bool
+reaches none {
+    walk(bytes, bytes.length)
+    machine walk(bytes: @[u8], remaining: u64) -> bool
+    requires remaining <= bytes.length
+    terminates by remaining {
+        transition remaining > 0 {
+            true -> match bytes[remaining - 1] == 0 {
+                true -> false,
+                false -> walk(bytes, remaining - 1)
+            },
+            false -> true
+        }
+    }
+}
