@@ -6,6 +6,12 @@ data OmegaByteObservation {
     case NoNul;
     case AsciiOnly;
     case NonEmpty;
+    case TrailingZerosU64;
+    case TrailingZerosU32;
+    case LeadingZerosU64;
+    case LeadingZerosU32;
+    case SwapBytesU64;
+    case SwapBytesU32;
 }
 
 machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item: OmegaMachineSyntax) -> OmegaByteObservation {
@@ -16,10 +22,66 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
         _ -> return OmegaByteObservation::Absent
     }
     machine supplier(name: OmegaRelativeSpan, unit: OmegaSourceUnit) {
-        transition (self.parser.sources.packages[unit.package].role == 1) &&
-            (self.byte_observation_path(source, unit) == 1) &&
+        transition self.parser.sources.packages[unit.package].role == 1 {
+            true -> core_unit(name, unit)
+            _ -> return OmegaByteObservation::Absent
+        }
+    }
+    machine core_unit(name: OmegaRelativeSpan, unit: OmegaSourceUnit) {
+        transition (self.byte_observation_path(source, unit) == 1) &&
             (self.byte_observation_file(source, unit) == 1) {
             true -> operation(name)
+            _ -> integer_unit(name, unit)
+        }
+    }
+    machine integer_unit(name: OmegaRelativeSpan, unit: OmegaSourceUnit) {
+        transition (self.integer_primitive_path(source, unit) == 1) && (item.state_count == 1) {
+            true -> integer_op(name)
+            _ -> return OmegaByteObservation::Absent
+        }
+    }
+    machine integer_op(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "trailing_zeros_u64") {
+            1 -> integer_sig(64, OmegaByteObservation::TrailingZerosU64)
+            _ -> ctz32(name)
+        }
+    }
+    machine ctz32(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "trailing_zeros_u32") {
+            1 -> integer_sig(32, OmegaByteObservation::TrailingZerosU32)
+            _ -> clz64(name)
+        }
+    }
+    machine clz64(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "leading_zeros_u64") {
+            1 -> integer_sig(64, OmegaByteObservation::LeadingZerosU64)
+            _ -> clz32(name)
+        }
+    }
+    machine clz32(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "leading_zeros_u32") {
+            1 -> integer_sig(32, OmegaByteObservation::LeadingZerosU32)
+            _ -> bswap64(name)
+        }
+    }
+    machine bswap64(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "swap_bytes_u64") {
+            1 -> integer_sig(64, OmegaByteObservation::SwapBytesU64)
+            _ -> bswap32(name)
+        }
+    }
+    machine bswap32(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "swap_bytes_u32") {
+            1 -> integer_sig(32, OmegaByteObservation::SwapBytesU32)
+            _ -> return OmegaByteObservation::Absent
+        }
+    }
+    machine integer_sig(width: i32, kind: OmegaByteObservation) {
+        let state: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(item.first_state)];
+        transition (state.parameter_count == 1) && (state.has_return_type == 1) &&
+            (self.primitive_type(source, self.parser.machine_parameters[state.first_parameter].type_reference) == width) &&
+            (self.primitive_type(source, state.return_type) == width) {
+            true -> return kind
             _ -> return OmegaByteObservation::Absent
         }
     }
@@ -47,6 +109,10 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
             _ -> return OmegaByteObservation::Absent
         }
     }
+}
+
+machine OmegaScalarCompiler::integer_primitive_path(@mutable self, source: @[u8], unit: OmegaSourceUnit) -> i32 {
+    return self.span_equals(source, unit.path.start, unit.path.end, "numeric/integer.omg");
 }
 
 machine OmegaScalarCompiler::byte_observation_path(@mutable self, source: @[u8], unit: OmegaSourceUnit) -> i32 {
