@@ -33,7 +33,7 @@ pub(super) fn hash_canonical_source_file(
     path: &Path,
     initial_metadata: &Metadata,
 ) -> Result<[u8; 32], String> {
-    let mut digest = blake3::Hasher::new();
+    let mut digest = wire::crypto::blake3::Hasher::new();
     read_canonical_file_chunks(path, initial_metadata, |chunk| {
         digest.update(chunk);
     })?;

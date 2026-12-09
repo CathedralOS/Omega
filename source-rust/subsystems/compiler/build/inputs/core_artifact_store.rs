@@ -22,7 +22,7 @@ struct PackageCoreArtifactBackend {
 /// parallel when multiple workers are available) and fold those leaf digests
 /// in order, so the output is identical regardless of worker count.
 fn blake3_hash_domain_with_workers(domain: &[u8], segments: &[&[u8]], parallel: bool) -> [u8; 32] {
-    let mut hasher = blake3::Hasher::new();
+    let mut hasher = wire::crypto::blake3::Hasher::new();
     hasher.update(&(domain.len() as u64).to_le_bytes());
     hasher.update(domain);
     for segment in segments {
@@ -32,14 +32,14 @@ fn blake3_hash_domain_with_workers(domain: &[u8], segments: &[&[u8]], parallel: 
             if parallel {
                 let leaf_digests: Vec<[u8; 32]> = segment
                     .par_chunks(PARALLEL_HASH_CHUNK_BYTES)
-                    .map(|chunk| *blake3::hash(chunk).as_bytes())
+                    .map(|chunk| *wire::crypto::blake3::hash(chunk).as_bytes())
                     .collect();
                 for leaf in &leaf_digests {
                     hasher.update(leaf);
                 }
             } else {
                 for chunk in segment.chunks(PARALLEL_HASH_CHUNK_BYTES) {
-                    hasher.update(blake3::hash(chunk).as_bytes());
+                    hasher.update(wire::crypto::blake3::hash(chunk).as_bytes());
                 }
             }
         } else {

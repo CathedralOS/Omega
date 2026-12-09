@@ -13,7 +13,6 @@ language-core = { path = "../../foundation/language-core" }
 record-storage = { path = "../../../../foundation/record-storage" }
 semantic-vocabulary = { path = "../../foundation/semantic-records" }
 service-surface = { path = "../../psi/interfaces/service-surface" }
-blake3 = "1.8.7"
 target = { path = "../../psi-to-native/targets/target" }
 terminal-psi = { path = "../../psi" }
 wire = { path = "../../../../foundation/wire" }

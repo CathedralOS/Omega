@@ -190,7 +190,7 @@ pub fn compiler_accessor_scalar_contract_identity(
     access_slot: u32,
     operation: CompilerAccessorScalarOperation,
 ) -> [u8; 32] {
-    let mut hash = blake3::Hasher::new();
+    let mut hash = wire::crypto::blake3::Hasher::new();
     hash.update(b"omega.sealed-placed-scalar-catalog.v1\0");
     hash.update(schema.as_bytes());
     hash.update(&placement_commitment);

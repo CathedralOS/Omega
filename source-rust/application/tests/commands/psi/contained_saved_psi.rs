@@ -237,7 +237,7 @@ impl Saved {
         let lock = project.path().join("approved.lock");
         std::fs::rename(source.join("omega.lock"), &lock).unwrap();
         let approval = {
-            blake3::hash(&std::fs::read(&lock).unwrap())
+            wire::crypto::blake3::hash(&std::fs::read(&lock).unwrap())
                 .to_hex()
                 .to_string()
         };

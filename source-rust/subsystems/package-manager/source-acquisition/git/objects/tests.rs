@@ -16,11 +16,10 @@ use crate::source_acquisition::git::snapshot::preflight_git_snapshot;
 use crate::source_acquisition::identity::GitObjectIdAlgorithm;
 use crate::source_acquisition::limits::*;
 use crate::source_acquisition::test_support::*;
-use sha1_checked::Sha1 as CheckedSha1;
-use sha2::Digest;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use wire::crypto::sha1_checked::Sha1 as CheckedSha1;
 
 #[test]
 fn git_blob_batch_uses_one_bounded_launch_for_many_files() {
@@ -758,7 +757,10 @@ fn git_paths_use_native_separators_without_changing_portable_identity() {
             PathBuf::from(".agents"),
             crate::source_acquisition::capture::CapturedSourceNode::Directory,
         ),
-        (path.clone(), crate::source_acquisition::capture::CapturedSourceNode::Directory),
+        (
+            path.clone(),
+            crate::source_acquisition::capture::CapturedSourceNode::Directory,
+        ),
         (
             path.join("main.omg"),
             crate::source_acquisition::capture::CapturedSourceNode::File {

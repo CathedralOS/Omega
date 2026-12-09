@@ -25,7 +25,7 @@ impl MachineIdentityBytes for Vec<u8> {
     }
 }
 
-impl MachineIdentityBytes for blake3::Hasher {
+impl MachineIdentityBytes for wire::crypto::blake3::Hasher {
     fn identity_bytes(&mut self, bytes: &[u8]) {
         self.update(bytes);
     }

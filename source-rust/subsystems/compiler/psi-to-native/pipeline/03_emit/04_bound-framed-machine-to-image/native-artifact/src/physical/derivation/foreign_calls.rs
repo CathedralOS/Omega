@@ -1334,8 +1334,8 @@ impl CoveredInvocationIntervals {
                 return Err("foreign mutable interval crosses uncovered bytes");
             }
         }
-        let mut object_digest = blake3::Hasher::new();
-        let mut final_image_digest = blake3::Hasher::new();
+        let mut object_digest = wire::crypto::blake3::Hasher::new();
+        let mut final_image_digest = wire::crypto::blake3::Hasher::new();
         for (machine_span, object_span) in self.machine.iter().zip(&self.object) {
             let before_machine = span(machine_bytes, *machine_span)?;
             let before_object = span(object_bytes, *object_span)?;

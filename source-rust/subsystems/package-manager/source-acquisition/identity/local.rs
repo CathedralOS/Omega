@@ -180,7 +180,7 @@ impl WorkspaceLineageIdentity {
         if matches!(root_source, SourceLineage::Workspace(_)) {
             return Err(IdentityError::RecursiveWorkspaceLineage);
         }
-        let mut canonical = blake3::Hasher::new();
+        let mut canonical = wire::crypto::blake3::Hasher::new();
         hash_field(&mut canonical, b"omega-source-lineage-canonical-v1");
         root_source.hash_canonical(&mut canonical);
         Ok(Self::derive(canonical.finalize().as_bytes()))

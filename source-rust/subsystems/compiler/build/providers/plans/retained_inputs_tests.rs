@@ -83,7 +83,7 @@ fn table_field_correspondence_is_committed_and_received_in_full() {
 }
 
 fn read(bytes: &[u8]) -> Result<ProviderPlanInput<'_>, &'static str> {
-    ProviderPlanInput::read(bytes, &blake3::hash(bytes).into())
+    ProviderPlanInput::read(bytes, &wire::crypto::blake3::hash(bytes).into())
 }
 
 fn plan_with_calling_applications(count: usize) -> ProviderPlan {
@@ -341,7 +341,7 @@ fn applied_provider_and_receiver_remain_in_the_complete_commitment() {
         });
     assert!(plan.validate_against_schema().is_empty());
     let bytes = plan.identity_preimage();
-    let digest = blake3::hash(&bytes).into();
+    let digest = wire::crypto::blake3::hash(&bytes).into();
     assert!(ProviderPlanInput::read(&bytes, &digest).is_ok());
     for spelling in [b"Provider<u64>".as_slice(), b"Boundary<u64>".as_slice()] {
         let mut changed = bytes.clone();

@@ -1021,7 +1021,7 @@ impl NativeTarget {
         })
     }
 
-    pub fn encode_identity(&self, hasher: &mut blake3::Hasher) {
+    pub fn encode_identity(&self, hasher: &mut wire::crypto::blake3::Hasher) {
         hasher.update(&self.identity_bytes());
     }
 

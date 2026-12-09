@@ -679,7 +679,7 @@ impl<'program> ProductRequestAuthors<'program> {
 /// Build each occurrence digest from the common path and source bytes of its file.
 pub struct NativeBindingFormations<'program> {
     typed: &'program TypedTrees,
-    source_prefix: Option<(source_text::SourceId, blake3::Hasher)>,
+    source_prefix: Option<(source_text::SourceId, wire::crypto::blake3::Hasher)>,
 }
 
 impl<'program> NativeBindingFormations<'program> {
@@ -722,7 +722,7 @@ impl<'program> NativeBindingFormations<'program> {
                     .strip_prefix(&source.package_root)
                     .map_err(|_| "native source is outside its checked package")?
                     .to_string_lossy();
-                let mut prefix = blake3::Hasher::new();
+                let mut prefix = wire::crypto::blake3::Hasher::new();
                 prefix.update(b"omega.native-source-occurrence.v1\0");
                 for bytes in [relative.as_bytes(), source.source.as_bytes()] {
                     prefix.update(&(bytes.len() as u64).to_le_bytes());

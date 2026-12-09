@@ -48,7 +48,7 @@ psi-target-layouts = { path = "../subsystems/compiler/psi/execution-inputs/targe
 build-time-evaluation = { path = "../subsystems/compiler/build/build-time" }
 calling-conventions = { path = "../subsystems/compiler/psi-to-native/targets/calling-conventions" }
 runtime-abi = { path = "../subsystems/compiler/psi-to-native/targets/runtime-abi" }
-blake3 = "1.8.7"
+wire = { path = "../foundation/wire" }
 
 # Preserve target names for test commands and nextest filters across these directories.
 

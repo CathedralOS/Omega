@@ -9,7 +9,9 @@ use super::{
 };
 use crate::source_acquisition::PrimaryGitChoices;
 use crate::source_acquisition::SourceResolver;
-use crate::source_acquisition::local::staging::{StagedLocalSnapshot, stage_local_source_replacement_in_lane};
+use crate::source_acquisition::local::staging::{
+    StagedLocalSnapshot, stage_local_source_replacement_in_lane,
+};
 use crate::source_acquisition::storage::RetainedStorageLane;
 use std::path::Path;
 
@@ -32,7 +34,7 @@ fn stage_main(root: &Path, lane: &RetainedStorageLane, replacement: &[u8]) -> St
     stage_local_source_replacement_in_lane(
         root,
         &SourceRelativePath::parse("main.omg").expect("source path"),
-        &blake3::hash(b"before").into(),
+        &wire::crypto::blake3::hash(b"before").into(),
         replacement,
         lane,
         LocalSourceLimits::default(),
@@ -52,7 +54,7 @@ fn staged_selected_sources_keep_their_projection_and_real_origin_on_reuse() {
         let staged = stage_selected_local_source_replacement_in_lane(
             root,
             &SourceRelativePath::parse("main.omg").unwrap(),
-            &blake3::hash(b"before").into(),
+            &wire::crypto::blake3::hash(b"before").into(),
             b"after",
             lane,
             LocalSourceLimits::default(),
@@ -70,7 +72,7 @@ fn staged_selected_sources_keep_their_projection_and_real_origin_on_reuse() {
         let reused = stage_selected_local_source_replacement_in_lane(
             root,
             &SourceRelativePath::parse("main.omg").unwrap(),
-            &blake3::hash(b"before").into(),
+            &wire::crypto::blake3::hash(b"before").into(),
             b"after",
             lane,
             LocalSourceLimits::default(),
@@ -203,7 +205,7 @@ fn staged_replacement_rejects_stale_expected_digest() {
         let error = stage_local_source_replacement_in_lane(
             root,
             &SourceRelativePath::parse("main.omg").unwrap(),
-            &blake3::hash(b"outdated").into(),
+            &wire::crypto::blake3::hash(b"outdated").into(),
             b"after",
             lane,
             LocalSourceLimits::default(),
@@ -221,7 +223,7 @@ fn assert_invalid_replacement(root: &Path, lane: &RetainedStorageLane, relative_
     let error = stage_local_source_replacement_in_lane(
         root,
         &SourceRelativePath::parse(relative_path).unwrap(),
-        &blake3::hash(b"before").into(),
+        &wire::crypto::blake3::hash(b"before").into(),
         b"after",
         lane,
         LocalSourceLimits::default(),
@@ -277,7 +279,7 @@ fn staged_replacement_byte_budget_counts_proposed_tree() {
             let result = stage_local_source_replacement_in_lane(
                 root,
                 &SourceRelativePath::parse("main.omg").unwrap(),
-                &blake3::hash(b"before").into(),
+                &wire::crypto::blake3::hash(b"before").into(),
                 replacement,
                 lane,
                 limits,

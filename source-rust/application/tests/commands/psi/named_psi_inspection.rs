@@ -885,7 +885,7 @@ fn reopened_program_uses_the_host_pinned_package_lock() {
             .unwrap()
             .contains("\nnative_bindings_v1 ")
     );
-    let digest = blake3::hash(&bytes).to_hex().to_string();
+    let digest = wire::crypto::blake3::hash(&bytes).to_hex().to_string();
     let receive = |args: &[&str], pin: Option<&str>| {
         let mut command = omega(consumer.path());
         command

@@ -18,7 +18,7 @@ pub(super) fn packages(
     source: &CanonicalSourceClosureSubject,
     reviews: &[&CompilerIssuedPackageReview],
     budget: &mut Budget,
-    context: &mut blake3::Hasher,
+    context: &mut wire::crypto::blake3::Hasher,
 ) -> Result<Vec<PackagePolicyPackageChange>, PackagePolicyChangeError> {
     let old_paths = accepted
         .map(|old| paths::Paths::new(old.source(), budget))

@@ -79,7 +79,7 @@ impl NativeBorrowedStorageLayouts {
                 }
             })?;
         }
-        let identity = blake3::hash(&canonical).into();
+        let identity = wire::crypto::blake3::hash(&canonical).into();
         Ok(Self(Arc::new(SealedLayouts {
             layouts,
             canonical,

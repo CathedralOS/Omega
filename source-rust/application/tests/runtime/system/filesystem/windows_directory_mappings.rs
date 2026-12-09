@@ -349,7 +349,11 @@ impl SavedWindowsPsi {
         assert!(review.status.success(), "{}", report(&review));
         let lock = project.path().join("approved.lock");
         fs::rename(source.join("omega.lock"), &lock).unwrap();
-        let approval = { blake3::hash(&fs::read(&lock).unwrap()).to_hex().to_string() };
+        let approval = {
+            wire::crypto::blake3::hash(&fs::read(&lock).unwrap())
+                .to_hex()
+                .to_string()
+        };
         let consumer = project.path().join("consumer");
         fs::create_dir(&consumer).unwrap();
         fs::rename(source.join("app.psi"), consumer.join("app.psi")).unwrap();

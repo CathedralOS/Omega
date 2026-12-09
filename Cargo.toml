@@ -221,7 +221,7 @@ opt-level = 3
 # recomputes the changed function's digests at every step. Optimizing only
 # this leaf crate keeps debug builds fast without changing every compiler
 # crate; the test profile inherits the override.
-[profile.dev.package.blake3]
+[profile.dev.package.wire]
 opt-level = 3
 
 # The workspace's test binaries are enormous and short-lived. Full DWARF made

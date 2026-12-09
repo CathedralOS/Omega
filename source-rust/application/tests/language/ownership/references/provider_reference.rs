@@ -391,7 +391,7 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     let lock = directory.path().join("approved.lock");
     std::fs::rename(root.join("omega.lock"), &lock).unwrap();
     let approval = {
-        blake3::hash(&std::fs::read(&lock).unwrap())
+        wire::crypto::blake3::hash(&std::fs::read(&lock).unwrap())
             .to_hex()
             .to_string()
     };
@@ -659,7 +659,7 @@ int main(int argc, char **argv) {
     let lock = directory.path().join("approved.lock");
     std::fs::rename(root.join("omega.lock"), &lock).unwrap();
     let approval = {
-        blake3::hash(&std::fs::read(&lock).unwrap())
+        wire::crypto::blake3::hash(&std::fs::read(&lock).unwrap())
             .to_hex()
             .to_string()
     };

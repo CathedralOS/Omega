@@ -5,7 +5,7 @@ container prefix, hashing each ISA page (16 KiB on AArch64, 4 KiB on x86-64)
 with SHA-256 and binding the caller-supplied signing identifier.
 */
 
-use sha2::{Digest, Sha256};
+use wire::crypto::sha256::Sha256;
 
 use crate::file_layout::bytes::{write_be_u32, write_be_u64};
 use crate::file_layout::layout::align_to;

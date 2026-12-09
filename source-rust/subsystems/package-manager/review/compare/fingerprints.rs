@@ -18,8 +18,8 @@ use review_evidence::record::PACKAGE_POLICY_ROW_VERSION;
 pub(super) fn context(
     accepted: Option<&PackageLockTarget>,
     source: &CanonicalSourceClosureSubject,
-) -> blake3::Hasher {
-    let mut hash = blake3::Hasher::new();
+) -> wire::crypto::blake3::Hasher {
+    let mut hash = wire::crypto::blake3::Hasher::new();
     field(&mut hash, b"OMEGA-PACKAGE-POLICY-COMPARISON-CONTEXT\0");
     hash.update(&4_u16.to_le_bytes());
     hash.update(&PACKAGE_POLICY_ROW_VERSION.to_le_bytes());
@@ -32,7 +32,7 @@ pub(super) fn context(
 }
 
 pub(super) fn package_context(
-    hash: &mut blake3::Hasher,
+    hash: &mut wire::crypto::blake3::Hasher,
     key: &PackageKey,
     baseline_context: Option<PackageCheckedContext>,
     baseline: &[PackageAcceptanceRow],
@@ -75,7 +75,7 @@ pub(super) fn finish_package(
     context: PackagePolicyChangeFingerprint,
     package: &mut PackagePolicyPackageChange,
 ) {
-    let mut hash = blake3::Hasher::new();
+    let mut hash = wire::crypto::blake3::Hasher::new();
     field(&mut hash, b"OMEGA-PACKAGE-POLICY-PACKAGE-CHANGE\0");
     hash.update(&3_u16.to_le_bytes());
     field(&mut hash, &context.digest());
@@ -91,7 +91,7 @@ pub(super) fn finish_package(
     ]);
     package.fingerprint = PackagePolicyChangeFingerprint(hash.finalize().into());
     for delta in &mut package.rows {
-        let mut hash = blake3::Hasher::new();
+        let mut hash = wire::crypto::blake3::Hasher::new();
         field(&mut hash, b"OMEGA-PACKAGE-POLICY-ROW-CHANGE\0");
         hash.update(&2_u16.to_le_bytes());
         field(&mut hash, &package.fingerprint.digest());
@@ -116,7 +116,10 @@ pub(super) fn finish_package(
     }
 }
 
-fn checked_context(hash: &mut blake3::Hasher, context: Option<PackageCheckedContext>) {
+fn checked_context(
+    hash: &mut wire::crypto::blake3::Hasher,
+    context: Option<PackageCheckedContext>,
+) {
     hash.update(&[u8::from(context.is_some())]);
     if let Some(context) = context {
         hash.update(&[u8::from(!context.purpose().is_product())]);
@@ -128,14 +131,14 @@ fn checked_context(hash: &mut blake3::Hasher, context: Option<PackageCheckedCont
     }
 }
 
-fn context_set(hash: &mut blake3::Hasher, contexts: &[PackageCheckedContext]) {
+fn context_set(hash: &mut wire::crypto::blake3::Hasher, contexts: &[PackageCheckedContext]) {
     hash.update(&(contexts.len() as u64).to_le_bytes());
     for context in contexts {
         checked_context(hash, Some(*context));
     }
 }
 
-fn row_set(hash: &mut blake3::Hasher, rows: &[PackageAcceptanceRow]) {
+fn row_set(hash: &mut wire::crypto::blake3::Hasher, rows: &[PackageAcceptanceRow]) {
     hash.update(&(rows.len() as u64).to_le_bytes());
     for value in rows {
         row(hash, value);
@@ -148,7 +151,7 @@ pub(super) fn source_replacement(
     baseline: &PackageKey,
     candidate: &PackageKey,
 ) -> PackagePolicyChangeFingerprint {
-    let mut hash = blake3::Hasher::new();
+    let mut hash = wire::crypto::blake3::Hasher::new();
     field(&mut hash, b"OMEGA-PACKAGE-POLICY-SOURCE-REPLACEMENT\0");
     hash.update(&1_u16.to_le_bytes());
     field(&mut hash, &context.digest());
@@ -171,7 +174,7 @@ pub(super) fn source_replacement(
     field(&mut hash, &candidate.identity().digest());
     PackagePolicyChangeFingerprint(hash.finalize().into())
 }
-fn row(hash: &mut blake3::Hasher, value: &PackageAcceptanceRow) {
+fn row(hash: &mut wire::crypto::blake3::Hasher, value: &PackageAcceptanceRow) {
     hash.update(&[value.kind().canonical_tag()]);
     field(hash, value.key_bytes());
     field(hash, value.canonical_bytes());
@@ -183,7 +186,7 @@ fn row(hash: &mut blake3::Hasher, value: &PackageAcceptanceRow) {
         u8::from(value.audit_recommended_on_change()),
     ]);
 }
-fn path(hash: &mut blake3::Hasher, value: Option<&PackagePolicyDependencyPath>) {
+fn path(hash: &mut wire::crypto::blake3::Hasher, value: Option<&PackagePolicyDependencyPath>) {
     hash.update(&[u8::from(value.is_some())]);
     if let Some(value) = value {
         field(hash, &value.root.digest());
@@ -197,7 +200,7 @@ fn path(hash: &mut blake3::Hasher, value: Option<&PackagePolicyDependencyPath>) 
         }
     }
 }
-fn field(hash: &mut blake3::Hasher, bytes: &[u8]) {
+fn field(hash: &mut wire::crypto::blake3::Hasher, bytes: &[u8]) {
     hash.update(&(bytes.len() as u64).to_le_bytes());
     hash.update(bytes);
 }

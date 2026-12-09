@@ -419,7 +419,7 @@ mod tests {
         let trailer = [vec![32; 32], vec![31; 32]].concat();
         assert_eq!(bytes.len(), 916);
         assert!(bytes.ends_with(&trailer));
-        let mut digest = blake3::Hasher::new();
+        let mut digest = wire::crypto::blake3::Hasher::new();
         digest.update(b"omega.service-schema.blake3.v9\0");
         digest.update(&bytes);
         let declaration_digest = hexadecimal(digest.finalize().into());
@@ -443,7 +443,7 @@ mod tests {
         );
         assert_eq!(
             hexadecimal(*schema.identity_digest().as_bytes()),
-            hexadecimal(blake3::hash(&preimage).into())
+            hexadecimal(wire::crypto::blake3::hash(&preimage).into())
         );
     }
 

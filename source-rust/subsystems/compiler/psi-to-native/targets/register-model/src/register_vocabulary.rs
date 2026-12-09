@@ -296,7 +296,7 @@ pub trait Sha256RegisterDigest {
     fn raw(&mut self, bytes: &[u8]);
 }
 
-impl Sha256RegisterDigest for blake3::Hasher {
+impl Sha256RegisterDigest for wire::crypto::blake3::Hasher {
     fn byte(&mut self, value: u8) {
         self.update(&[value]);
     }
