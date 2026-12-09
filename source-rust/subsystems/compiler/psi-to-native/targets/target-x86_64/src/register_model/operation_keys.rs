@@ -75,6 +75,8 @@ pub const X86_64_PACKED_BROADCAST_GPR: Key = Key::instruction(1254);
 pub const X86_64_PACKED_TO_GPR64: Key = Key::instruction(1094);
 pub const X86_64_PACKED_HIGH_TO_GPR64: Key = Key::instruction(1095);
 pub const X86_64_PACKED_MOVEMASK_U8X16_REG: Key = Key::instruction(1255);
+pub const X86_64_PACKED_MOVEMASK_U32X4_REG: Key = Key::instruction(1264);
+pub const X86_64_PACKED_MOVEMASK_U64X2_REG: Key = Key::instruction(1265);
 pub const X86_64_PACKED_FROM_GPR64_PAIR: Key = Key::instruction(829);
 pub const X86_64_PACKED_ADD_I16X8_REG: Key = Key::instruction(830);
 pub const X86_64_PACKED_SUB_I16X8_REG: Key = Key::instruction(831);
@@ -150,6 +152,8 @@ pub const X86_64_PACKED_CMPEQ_U8X16: Key = Key::instruction(969);
 pub const X86_64_PACKED_CMPGT_I8X16: Key = Key::instruction(970);
 pub const X86_64_PACKED_BIT_AND_U8X16: Key = Key::instruction(971);
 pub const X86_64_PACKED_MOVEMASK_U8X16: Key = Key::instruction(972);
+pub const X86_64_PACKED_MOVEMASK_U32X4: Key = Key::instruction(1266);
+pub const X86_64_PACKED_MOVEMASK_U64X2: Key = Key::instruction(1267);
 pub const X86_64_PACKED_CMPEQ_U8X16_REG: Key = Key::instruction(973);
 pub const X86_64_PACKED_CMPGT_I8X16_REG: Key = Key::instruction(974);
 pub const X86_64_PACKED_BIT_AND_U8X16_REG: Key = Key::instruction(975);
@@ -457,7 +461,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 403] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 407] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -496,6 +500,8 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 403] = [
     X86_64_PACKED_TO_GPR64,
     X86_64_PACKED_HIGH_TO_GPR64,
     X86_64_PACKED_MOVEMASK_U8X16_REG,
+    X86_64_PACKED_MOVEMASK_U32X4_REG,
+    X86_64_PACKED_MOVEMASK_U64X2_REG,
     X86_64_PACKED_FROM_GPR64_PAIR,
     X86_64_PACKED_ADD_I16X8_REG,
     X86_64_PACKED_SUB_I16X8_REG,
@@ -623,6 +629,8 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 403] = [
     X86_64_PACKED_CMPGT_I8X16,
     X86_64_PACKED_BIT_AND_U8X16,
     X86_64_PACKED_MOVEMASK_U8X16,
+    X86_64_PACKED_MOVEMASK_U32X4,
+    X86_64_PACKED_MOVEMASK_U64X2,
     X86_64_PACKED_CMPEQ_U8X16_REG,
     X86_64_PACKED_CMPGT_I8X16_REG,
     X86_64_PACKED_BIT_AND_U8X16_REG,

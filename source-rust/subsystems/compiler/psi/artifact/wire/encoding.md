@@ -1385,8 +1385,11 @@ followed by a count byte from 0 through 15), logical right shift of `i16x8`
 signed absolute value (27), 4-dword wrapping signed absolute value (28),
 logical left byte shift of `u8x16` (29, followed by a count byte from 0
 through 15), logical right byte shift of `u8x16` (30, followed by a count
-byte from 0 through 15), or 4-lane 32-bit immediate shuffle of `u32x4` (31,
-followed by an 8-bit control mask byte from 0 through 255).
+byte from 0 through 15), 4-lane 32-bit immediate shuffle of `u32x4` (31,
+followed by an 8-bit control mask byte from 0 through 255), logical left shift
+of `i32x4` (32, followed by a count byte from 0 through 31), logical right shift
+of `i32x4` (33, followed by a count byte from 0 through 31), 4-dword sign-bit
+movemask to `[u32; 1]` (34), or 2-qword sign-bit movemask to `[u32; 1]` (35).
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces

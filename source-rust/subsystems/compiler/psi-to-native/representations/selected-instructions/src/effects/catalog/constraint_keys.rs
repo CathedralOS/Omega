@@ -372,6 +372,8 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedCmpGtI8x16 => return self.rows.packed_cmpgt_i8x16,
             MachineSemanticKind::PackedBitAndU8x16 => return self.rows.packed_bit_and_u8x16,
             MachineSemanticKind::PackedMovemaskU8x16 => return self.rows.packed_movemask_u8x16,
+            MachineSemanticKind::PackedMovemaskU32x4 => return self.rows.packed_movemask_u32x4,
+            MachineSemanticKind::PackedMovemaskU64x2 => return self.rows.packed_movemask_u64x2,
             MachineSemanticKind::PackedShiftLeftU32x4 => return self.rows.packed_shift_left_u32x4,
             MachineSemanticKind::PackedShiftRightLogicalU32x4 => {
                 return self.rows.packed_shift_right_logical_u32x4;
@@ -533,6 +535,12 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedMovemaskU8x16Reg => {
                 return self.rows.packed_movemask_u8x16_reg;
+            }
+            MachineSemanticKind::PackedMovemaskU32x4Reg => {
+                return self.rows.packed_movemask_u32x4_reg;
+            }
+            MachineSemanticKind::PackedMovemaskU64x2Reg => {
+                return self.rows.packed_movemask_u64x2_reg;
             }
             MachineSemanticKind::Float64ToVector128 => {
                 return self.rows.float64_to_vector128;

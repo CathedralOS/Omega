@@ -1306,14 +1306,29 @@ fn spec(
                 },
             ))
         }
-        Kind::PackedMovemaskU8x16 => {
-            let [src, dst, scratch] = loop_regs::<3>(
-                physical,
-                alternative,
-                Family::PackedMovemaskU8x16,
-                operands,
-                2,
-            )?;
+        Kind::PackedMovemaskU8x16 | Kind::PackedMovemaskU32x4 | Kind::PackedMovemaskU64x2 => {
+            let family = match kind {
+                Kind::PackedMovemaskU8x16 => Family::PackedMovemaskU8x16,
+                Kind::PackedMovemaskU32x4 => Family::PackedMovemaskU32x4,
+                Kind::PackedMovemaskU64x2 => Family::PackedMovemaskU64x2,
+                _ => unreachable!(),
+            };
+            let [src, dst, scratch] = loop_regs::<3>(physical, alternative, family, operands, 2)?;
+            let movemask_insn = match kind {
+                Kind::PackedMovemaskU8x16 => Insn::Vpmovmskb {
+                    destination_gpr: scratch,
+                    source_xmm: 0,
+                },
+                Kind::PackedMovemaskU32x4 => Insn::Vmovmskps {
+                    destination_gpr: scratch,
+                    source_xmm: 0,
+                },
+                Kind::PackedMovemaskU64x2 => Insn::Vmovmskpd {
+                    destination_gpr: scratch,
+                    source_xmm: 0,
+                },
+                _ => unreachable!(),
+            };
             Ok(PackedSpec {
                 instructions: vec![
                     Insn::VmovdquLoad {
@@ -1321,10 +1336,7 @@ fn spec(
                         base: src,
                         disp: 0,
                     },
-                    Insn::Vpmovmskb {
-                        destination_gpr: scratch,
-                        source_xmm: 0,
-                    },
+                    movemask_insn,
                     Insn::StoreDwordFromGpr {
                         base: dst,
                         source_gpr: scratch,

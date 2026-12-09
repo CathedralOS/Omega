@@ -57,6 +57,8 @@ pub enum PackedIntegerPrimitive {
     CmpGtI8x16,
     BitAndU8x16,
     MovemaskU8x16,
+    MovemaskU32x4,
+    MovemaskU64x2,
     ShiftLeftU32x4,
     ShiftRightLogicalU32x4,
     BitAndU32x4,
@@ -172,7 +174,7 @@ pub enum PackedIntegerPrimitive {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 166] = [
+    pub const ALL: [Self; 168] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -227,6 +229,8 @@ impl PackedIntegerPrimitive {
         Self::CmpGtI8x16,
         Self::BitAndU8x16,
         Self::MovemaskU8x16,
+        Self::MovemaskU32x4,
+        Self::MovemaskU64x2,
         Self::ShiftLeftU32x4,
         Self::ShiftRightLogicalU32x4,
         Self::BitAndU32x4,
@@ -402,6 +406,8 @@ impl PackedIntegerPrimitive {
             Self::CmpGtI8x16 => "vpcmpgtb",
             Self::BitAndU8x16 => "vpand_u8x16",
             Self::MovemaskU8x16 => "vpmovmskb",
+            Self::MovemaskU32x4 => "vmovmskps",
+            Self::MovemaskU64x2 => "vmovmskpd",
             Self::ShiftLeftU32x4 => "vpslld",
             Self::ShiftRightLogicalU32x4 => "vpsrld",
             Self::BitAndU32x4 => "vpand_u32x4",
@@ -671,6 +677,8 @@ impl PackedIntegerPrimitive {
             | Self::WidenLowI16x8ToI32x4
             | Self::WidenHighI16x8ToI32x4
             | Self::MovemaskU8x16
+            | Self::MovemaskU32x4
+            | Self::MovemaskU64x2
             | Self::ShiftLeftU32x4
             | Self::ShiftRightLogicalU32x4
             | Self::ShiftLeftI32x4

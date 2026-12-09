@@ -2234,9 +2234,14 @@ public machine lower_wasm_function(
                     && |codec|::emit_simd_op(ov, ob, sub_sh)
                     && emit_val_set(ir, ws, dst, ov, ob)
             },
-            pk == 59 && has_a0 -> {
+            (pk == 59 || pk == 149 || pk == 150) && has_a0 -> {
+                let bm_op: u32 = match pk {
+                    149 -> |codec|::SIMD_I32X4_BITMASK,
+                    150 -> |codec|::SIMD_I64X2_BITMASK,
+                    _ -> |codec|::SIMD_I8X16_BITMASK
+                };
                 emit_load_v128_arg(ir, ws, inst.arg0, ov, ob)
-                    && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I8X16_BITMASK)
+                    && |codec|::emit_simd_op(ov, ob, bm_op)
                     && emit_val_set(ir, ws, dst, ov, ob)
             },
             pk == 66 && has_a0 -> {
@@ -2296,9 +2301,14 @@ public machine lower_wasm_function(
                     && load0 && load1 && |codec|::emit_simd_op(ov, ob, op_sub)
                     && |codec|::emit_simd_mem(ov, ob, |codec|::SIMD_V128_STORE, 4, 0)
             },
-            pk == 59 -> {
+            pk == 59 || pk == 149 || pk == 150 -> {
+                let bm_op: u32 = match pk {
+                    149 -> |codec|::SIMD_I32X4_BITMASK,
+                    150 -> |codec|::SIMD_I64X2_BITMASK,
+                    _ -> |codec|::SIMD_I8X16_BITMASK
+                };
                 emit_place_addr(ir, ws, inst.dst, is_m64, ov, ob)
-                    && load0 && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I8X16_BITMASK)
+                    && load0 && |codec|::emit_simd_op(ov, ob, bm_op)
                     && emit_store_for_ty(ov, ob, |fir|::TY_U32, is_m64, 0)
             },
             pk == 60 || pk == 61 -> {

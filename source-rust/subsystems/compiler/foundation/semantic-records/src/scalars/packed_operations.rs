@@ -117,6 +117,8 @@ pub enum PackedIntegerUnaryOperation {
     WidenLowI16x8ToI32x4,
     WidenHighI16x8ToI32x4,
     MovemaskU8x16,
+    MovemaskU32x4,
+    MovemaskU64x2,
     ShiftLeftU32x4 { count: u8 },
     ShiftRightLogicalU32x4 { count: u8 },
     LoadLeU32x4,

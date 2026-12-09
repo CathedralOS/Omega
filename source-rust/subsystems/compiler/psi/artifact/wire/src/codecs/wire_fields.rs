@@ -529,6 +529,8 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 writer.u8(33);
                 writer.u8(*count);
             }
+            MovemaskU32x4 => writer.u8(34),
+            MovemaskU64x2 => writer.u8(35),
         }
         Ok(())
     }
@@ -677,6 +679,8 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 }
                 ShiftRightLogicalI32x4 { count }
             }
+            34 => MovemaskU32x4,
+            35 => MovemaskU64x2,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

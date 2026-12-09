@@ -98,6 +98,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedCmpGtI8x16
             | Kind::PackedBitAndU8x16
             | Kind::PackedMovemaskU8x16
+            | Kind::PackedMovemaskU32x4
+            | Kind::PackedMovemaskU64x2
             | Kind::PackedShiftLeftU32x4 { .. }
             | Kind::PackedShiftRightLogicalU32x4 { .. }
             | Kind::PackedBitAndU32x4
@@ -166,6 +168,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedToGpr64
             | Kind::PackedHighToGpr64
             | Kind::PackedMovemaskU8x16Reg
+            | Kind::PackedMovemaskU32x4Reg
+            | Kind::PackedMovemaskU64x2Reg
             | Kind::Float64ToVector128
             | Kind::Vector128ToFloat64
             | Kind::CopyFloat64
@@ -664,6 +668,70 @@ fn encode(
                 0x4e21_bc00,                         // addp v0.16b, v0.16b, v1.16b
                 0x4e21_bc00,                         // addp v0.16b, v0.16b, v1.16b
                 0x4e21_bc00,                         // addp v0.16b, v0.16b, v1.16b
+                0xbd00_0000 | (u32::from(dst) << 5), // str s0, [dst]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1],
+                vec![2],
+                &["q0", "q1"],
+                MemEff::PackedUnary16To4BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedMovemaskU32x4 => {
+            check_alt(physical, alternative, Fam::PackedMovemaskU32x4)?;
+            let r: [u8; 3] = resolve_registers(physical, operands)?
+                .try_into()
+                .map_err(|_| Error::OperandCountMismatch)?;
+            let (src, dst, scratch) = (r[0], r[1], r[2]);
+            let s = u32::from(scratch);
+            let words = [
+                0x3dc0_0000 | (u32::from(src) << 5), // ldr q0, [src]
+                0x4f21_0400,                         // sshr v0.4s, v0.4s, #31
+                0xd280_0000 | (1 << 5) | s,          // movz x_scr, #1
+                0xf2c0_0000 | (2 << 5) | s,          // movk x_scr, #2, lsl #32
+                0x4e08_1c01 | (s << 5),              // ins v1.d[0], x_scr
+                0xd280_0000 | (4 << 5) | s,          // movz x_scr, #4
+                0xf2c0_0000 | (8 << 5) | s,          // movk x_scr, #8, lsl #32
+                0x4e18_1c01 | (s << 5),              // ins v1.d[1], x_scr
+                0x4e21_1c00,                         // and v0.16b, v0.16b, v1.16b
+                0x4eb1_b800,                         // addv s0, v0.4s
+                0xbd00_0000 | (u32::from(dst) << 5), // str s0, [dst]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1],
+                vec![2],
+                &["q0", "q1"],
+                MemEff::PackedUnary16To4BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedMovemaskU64x2 => {
+            check_alt(physical, alternative, Fam::PackedMovemaskU64x2)?;
+            let r: [u8; 3] = resolve_registers(physical, operands)?
+                .try_into()
+                .map_err(|_| Error::OperandCountMismatch)?;
+            let (src, dst, scratch) = (r[0], r[1], r[2]);
+            let s = u32::from(scratch);
+            let words = [
+                0x3dc0_0000 | (u32::from(src) << 5), // ldr q0, [src]
+                0x4f41_0400,                         // sshr v0.2d, v0.2d, #63
+                0xd280_0000 | (1 << 5) | s,          // movz x_scr, #1
+                0x4e08_1c01 | (s << 5),              // ins v1.d[0], x_scr
+                0xd280_0000 | (2 << 5) | s,          // movz x_scr, #2
+                0x4e18_1c01 | (s << 5),              // ins v1.d[1], x_scr
+                0x4e21_1c00,                         // and v0.16b, v0.16b, v1.16b
+                0x4ee0_bc00,                         // addp v0.2d, v0.2d, v0.2d
                 0xbd00_0000 | (u32::from(dst) << 5), // str s0, [dst]
             ];
             Ok(make_encoded(

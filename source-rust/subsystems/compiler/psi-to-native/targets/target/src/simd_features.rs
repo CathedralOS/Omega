@@ -118,6 +118,8 @@ pub const fn packed_primitive_features(
         | P::CmpGtI8x16
         | P::BitAndU8x16
         | P::MovemaskU8x16
+        | P::MovemaskU32x4
+        | P::MovemaskU64x2
         | P::ShiftLeftU32x4
         | P::ShiftRightLogicalU32x4
         | P::ShiftLeftI32x4

@@ -1112,7 +1112,9 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes.is_empty()
         }
         (
-            SelectedInstructionKind::PackedMovemaskU8x16,
+            SelectedInstructionKind::PackedMovemaskU8x16
+            | SelectedInstructionKind::PackedMovemaskU32x4
+            | SelectedInstructionKind::PackedMovemaskU64x2,
             MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
@@ -1786,6 +1788,8 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedWidenU8x4ToI16x8
                 | SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating
                 | SelectedInstructionKind::PackedMovemaskU8x16
+                | SelectedInstructionKind::PackedMovemaskU32x4
+                | SelectedInstructionKind::PackedMovemaskU64x2
                 | SelectedInstructionKind::PackedAddU8x16
                 | SelectedInstructionKind::PackedMinI16x8
                 | SelectedInstructionKind::PackedCmpGtI16x8

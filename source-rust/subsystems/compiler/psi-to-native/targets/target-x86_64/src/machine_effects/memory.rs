@@ -43,6 +43,8 @@ macro_rules! declared_semantics {
             | Semantic::PackedCmpGtI8x16
             | Semantic::PackedBitAndU8x16
             | Semantic::PackedMovemaskU8x16
+            | Semantic::PackedMovemaskU32x4
+            | Semantic::PackedMovemaskU64x2
             | Semantic::PackedShiftLeftU32x4
             | Semantic::PackedShiftRightLogicalU32x4
             | Semantic::PackedShiftLeftI16x8
@@ -551,7 +553,9 @@ pub(super) fn declaration(
             },
             crate::encoder_resolved(12, Some(16)),
         ),
-        Semantic::PackedMovemaskU8x16 => (
+        Semantic::PackedMovemaskU8x16
+        | Semantic::PackedMovemaskU32x4
+        | Semantic::PackedMovemaskU64x2 => (
             MachineMemoryEffect::PackedUnary16To4BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1],

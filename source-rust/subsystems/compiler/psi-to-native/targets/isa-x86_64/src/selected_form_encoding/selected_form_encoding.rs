@@ -213,6 +213,8 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedToGpr64
             | SelectedInstructionKind::PackedHighToGpr64
             | SelectedInstructionKind::PackedMovemaskU8x16Reg
+            | SelectedInstructionKind::PackedMovemaskU32x4Reg
+            | SelectedInstructionKind::PackedMovemaskU64x2Reg
             | SelectedInstructionKind::PackedFromGpr64Pair
             | SelectedInstructionKind::PackedAddI16x8Reg
             | SelectedInstructionKind::PackedSubI16x8Reg
@@ -286,6 +288,8 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedCmpGtI8x16
             | SelectedInstructionKind::PackedBitAndU8x16
             | SelectedInstructionKind::PackedMovemaskU8x16
+            | SelectedInstructionKind::PackedMovemaskU32x4
+            | SelectedInstructionKind::PackedMovemaskU64x2
             | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
             | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
             | SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }

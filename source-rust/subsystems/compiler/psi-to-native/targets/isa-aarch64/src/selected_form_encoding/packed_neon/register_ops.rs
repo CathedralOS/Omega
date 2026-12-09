@@ -240,6 +240,64 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
+        Kind::PackedMovemaskU32x4Reg => {
+            check_alt(physical, alternative, Fam::PackedMovemaskU32x4Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_vec(physical, src_id)?;
+            let d = resolve_gpr(physical, dst_id)?;
+            let d32 = u32::from(d);
+            let words = [
+                0x4f21_0400 | (u32::from(s) << 5) | 31, // sshr v31.4s, v(s).4s, #31
+                0xd280_0000 | (1 << 5) | d32,           // movz x(d), #1
+                0xf2c0_0000 | (2 << 5) | d32,           // movk x(d), #2, lsl #32
+                0x4e08_1c00 | (d32 << 5) | 30,          // ins v30.d[0], x(d)
+                0xd280_0000 | (4 << 5) | d32,           // movz x(d), #4
+                0xf2c0_0000 | (8 << 5) | d32,           // movk x(d), #8, lsl #32
+                0x4e18_1c00 | (d32 << 5) | 30,          // ins v30.d[1], x(d)
+                neon_rrr(0x4e20_1c00, 31, 31, 30),      // and v31.16b, v31.16b, v30.16b
+                0x4eb1_b800 | (31 << 5) | 31,           // addv s31, v31.4s
+                0x0e04_3c00 | (31 << 5) | d32,          // umov w(d), v31.s[0]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0],
+                vec![1],
+                &["q30", "q31"],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedMovemaskU64x2Reg => {
+            check_alt(physical, alternative, Fam::PackedMovemaskU64x2Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_vec(physical, src_id)?;
+            let d = resolve_gpr(physical, dst_id)?;
+            let d32 = u32::from(d);
+            let words = [
+                0x4f41_0400 | (u32::from(s) << 5) | 31, // sshr v31.2d, v(s).2d, #63
+                0xd280_0000 | (1 << 5) | d32,           // movz x(d), #1
+                0x4e08_1c00 | (d32 << 5) | 30,          // ins v30.d[0], x(d)
+                0xd280_0000 | (2 << 5) | d32,           // movz x(d), #2
+                0x4e18_1c00 | (d32 << 5) | 30,          // ins v30.d[1], x(d)
+                neon_rrr(0x4e20_1c00, 31, 31, 30),      // and v31.16b, v31.16b, v30.16b
+                neon_rrr(0x4ee0_bc00, 31, 31, 31),      // addp v31.2d, v31.2d, v31.2d
+                0x0e04_3c00 | (31 << 5) | d32,          // umov w(d), v31.s[0]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0],
+                vec![1],
+                &["q30", "q31"],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
         Kind::Float64ToVector128 => {
             check_alt(physical, alternative, Fam::Float64ToVector128)?;
             let &[src_id, dst_id] = operands else {

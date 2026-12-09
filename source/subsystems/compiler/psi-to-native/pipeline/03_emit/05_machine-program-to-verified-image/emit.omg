@@ -2113,9 +2113,11 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuf
             60 -> (|xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 114) && |xops|::push_u8(out, 240) && |xops|::push_u8(out, (aux & 31) as u8)), // pslld xmm0, imm8
             61 -> (|xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 114) && |xops|::push_u8(out, 208) && |xops|::push_u8(out, (aux & 31) as u8)), // psrld xmm0, imm8
             62 -> (|xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 219) && |xops|::push_u8(out, 193)), // pand xmm0, xmm1
+            149 -> (|xops|::push_u8(out, 15) && |xops|::push_u8(out, 80) && |xops|::push_u8(out, 192)), // movmskps eax, xmm0
+            150 -> (|xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 80) && |xops|::push_u8(out, 192)), // movmskpd eax, xmm0
             _ -> false
         };
-        ok_op && match pk == 59 {
+        ok_op && match pk == 59 || pk == 149 || pk == 150 {
             true -> (|xops|::push_u8(out, 137) && |xops|::push_u8(out, 133) && |xops|::push_u32_le(out, |xops|::neg_disp32(poff as u32))), // mov [rbp - poff], eax
             _ -> |xops|::emit_sse_rbp(out, 243, 127, poff)                                                          // movdqu [rbp - poff], xmm0
         }

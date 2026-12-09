@@ -372,6 +372,12 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::MovemaskU8x16 => crate::body::PackedIntegerOperation::Unary(
                 PackedIntegerUnaryOperation::MovemaskU8x16,
             ),
+            PackedIntegerPrimitive::MovemaskU32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::MovemaskU32x4,
+            ),
+            PackedIntegerPrimitive::MovemaskU64x2 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::MovemaskU64x2,
+            ),
             PackedIntegerPrimitive::LoadLeU32x4 => {
                 crate::body::PackedIntegerOperation::Unary(PackedIntegerUnaryOperation::LoadLeU32x4)
             }

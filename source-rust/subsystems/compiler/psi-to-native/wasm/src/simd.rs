@@ -119,6 +119,7 @@ pub const SUBOP_I32X4_EXTMUL_LOW_I16X8_U: u32 = 0x9E;
 pub const SUBOP_I32X4_EXTMUL_HIGH_I16X8_U: u32 = 0x9F;
 
 pub const SUBOP_I32X4_ABS: u32 = 0xA0;
+pub const SUBOP_I32X4_BITMASK: u32 = 0xA4;
 pub const SUBOP_I32X4_EXTEND_LOW_I16X8_S: u32 = 0xA7;
 pub const SUBOP_I32X4_EXTEND_HIGH_I16X8_S: u32 = 0xA8;
 pub const SUBOP_I32X4_SHL: u32 = 0xAB;
@@ -133,6 +134,7 @@ pub const SUBOP_I32X4_MAX_S: u32 = 0xB8;
 pub const SUBOP_I32X4_MAX_U: u32 = 0xB9;
 pub const SUBOP_I32X4_DOT_I16X8_S: u32 = 0xBA;
 
+pub const SUBOP_I64X2_BITMASK: u32 = 0xC4;
 pub const SUBOP_I64X2_SHL: u32 = 0xCB;
 pub const SUBOP_I64X2_SHR_U: u32 = 0xCD;
 pub const SUBOP_I64X2_ADD: u32 = 0xCE;
@@ -456,6 +458,24 @@ pub fn emit_packed_integer_unary(
                 Instruction::LocalGet(src_ptr),
                 v128_load(0),
                 simd_op(SUBOP_I8X16_BITMASK),
+                Instruction::I32Store(MemArg::new(1, 0)),
+            ]);
+        }
+        PackedIntegerUnaryOperation::MovemaskU32x4 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I32X4_BITMASK),
+                Instruction::I32Store(MemArg::new(1, 0)),
+            ]);
+        }
+        PackedIntegerUnaryOperation::MovemaskU64x2 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I64X2_BITMASK),
                 Instruction::I32Store(MemArg::new(1, 0)),
             ]);
         }

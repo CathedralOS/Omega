@@ -118,6 +118,8 @@ fn keys() -> SelectedConstraintKeys {
             packed_to_gpr64: Some(instruction(1057)),
             packed_high_to_gpr64: Some(instruction(1120)),
             packed_movemask_u8x16_reg: Some(instruction(1255)),
+            packed_movemask_u32x4_reg: Some(instruction(1258)),
+            packed_movemask_u64x2_reg: Some(instruction(1259)),
             float64_to_vector128: Some(instruction(1058)),
             vector128_to_float64: Some(instruction(1059)),
             materialize_scalar_float_immediate: Some(instruction(1060)),
@@ -218,6 +220,8 @@ fn keys() -> SelectedConstraintKeys {
             packed_cmpgt_i8x16: Some(instruction(1013)),
             packed_bit_and_u8x16: Some(instruction(1014)),
             packed_movemask_u8x16: Some(instruction(1015)),
+            packed_movemask_u32x4: Some(instruction(1260)),
+            packed_movemask_u64x2: Some(instruction(1261)),
             packed_cmpeq_u8x16_reg: Some(instruction(1016)),
             packed_cmpgt_i8x16_reg: Some(instruction(1017)),
             packed_bit_and_u8x16_reg: Some(instruction(1018)),
@@ -1082,7 +1086,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 495] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 499] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1312,6 +1316,8 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 495] = [
     (MachineAlternativeFamily::PackedCmpGtI8x16, 374),
     (MachineAlternativeFamily::PackedBitAndU8x16, 375),
     (MachineAlternativeFamily::PackedMovemaskU8x16, 376),
+    (MachineAlternativeFamily::PackedMovemaskU32x4, 624),
+    (MachineAlternativeFamily::PackedMovemaskU64x2, 626),
     (MachineAlternativeFamily::PackedCmpEqU8x16Reg, 377),
     (MachineAlternativeFamily::PackedCmpGtI8x16Reg, 378),
     (MachineAlternativeFamily::PackedBitAndU8x16Reg, 379),
@@ -1369,6 +1375,8 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 495] = [
     (MachineAlternativeFamily::PackedToGpr64, 418),
     (MachineAlternativeFamily::PackedHighToGpr64, 460),
     (MachineAlternativeFamily::PackedMovemaskU8x16Reg, 606),
+    (MachineAlternativeFamily::PackedMovemaskU32x4Reg, 625),
+    (MachineAlternativeFamily::PackedMovemaskU64x2Reg, 627),
     (MachineAlternativeFamily::Float64ToVector128, 427),
     (MachineAlternativeFamily::Vector128ToFloat64, 428),
     (

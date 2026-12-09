@@ -949,6 +949,24 @@ pub(crate) fn emit(
                         .packed_movemask_u8x16
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerUnaryOperation::MovemaskU32x4 => (
+                    16,
+                    SelectedInstructionKind::PackedMovemaskU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_movemask_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::MovemaskU64x2 => (
+                    16,
+                    SelectedInstructionKind::PackedMovemaskU64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_movemask_u64x2
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerUnaryOperation::LoadLeU32x4 => (
                     16,
                     SelectedInstructionKind::PackedBitOrU32x4,
@@ -1751,7 +1769,9 @@ pub(crate) fn emit(
     operands.push(destination);
     let scratch_count = match kind {
         SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
-        | SelectedInstructionKind::PackedMovemaskU8x16 => 1,
+        | SelectedInstructionKind::PackedMovemaskU8x16
+        | SelectedInstructionKind::PackedMovemaskU32x4
+        | SelectedInstructionKind::PackedMovemaskU64x2 => 1,
         _ => 0,
     };
     for _ in 0..scratch_count {
@@ -2240,6 +2260,8 @@ fn packed_instruction_primitive(
                 PackedIntegerUnaryOperation::Interleave4U8x16 => P::Interleave4U8x16,
                 PackedIntegerUnaryOperation::Interleave4U8x8 => P::Interleave4U8x8,
                 PackedIntegerUnaryOperation::MovemaskU8x16 => P::MovemaskU8x16,
+                PackedIntegerUnaryOperation::MovemaskU32x4 => P::MovemaskU32x4,
+                PackedIntegerUnaryOperation::MovemaskU64x2 => P::MovemaskU64x2,
             })
         }
         LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
@@ -2733,7 +2755,9 @@ fn packed_consumer_admits_vector(
                 | PackedIntegerUnaryOperation::Deinterleave4U8x16
                 | PackedIntegerUnaryOperation::Interleave4U8x16
                 | PackedIntegerUnaryOperation::Interleave4U8x8
-                | PackedIntegerUnaryOperation::MovemaskU8x16 => return false,
+                | PackedIntegerUnaryOperation::MovemaskU8x16
+                | PackedIntegerUnaryOperation::MovemaskU32x4
+                | PackedIntegerUnaryOperation::MovemaskU64x2 => return false,
             };
             packed_reg_equivalent(sel_kind, keys).is_some() && check_arg(source, ib)
         }

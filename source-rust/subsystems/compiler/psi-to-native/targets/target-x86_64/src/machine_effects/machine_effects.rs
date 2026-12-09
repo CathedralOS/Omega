@@ -515,6 +515,8 @@ fn encoded_effects(
         | Semantic::PackedToGpr64
         | Semantic::PackedHighToGpr64
         | Semantic::PackedMovemaskU8x16Reg
+        | Semantic::PackedMovemaskU32x4Reg
+        | Semantic::PackedMovemaskU64x2Reg
         | Semantic::PackedShiftRightArithmeticI16x8Reg
         | Semantic::PackedWidenU8x8ToI16x8Reg
         | Semantic::PackedNarrowI16x8ToU8x8SaturatingReg
@@ -981,6 +983,8 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedMulI16x8Reg
         | Semantic::PackedBitOrU8x16Reg
         | Semantic::PackedMovemaskU8x16Reg
+        | Semantic::PackedMovemaskU32x4Reg
+        | Semantic::PackedMovemaskU64x2Reg
         | Semantic::PackedSubI32x4Reg
         | Semantic::PackedPackI32x4PairToI16x8SaturatingReg
         | Semantic::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg

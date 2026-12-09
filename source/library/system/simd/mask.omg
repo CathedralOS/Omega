@@ -365,14 +365,6 @@ requires shift < 64u64 {
     }
 }
 
-machine u32_lane_bit(lane: u32, shift: u64) -> u64
-requires shift < 64u64 {
-    transition (lane & 2147483648u32) != 0u32 {
-        true -> (1u64 << shift),
-        false -> (0u64)
-    }
-}
-
 machine select_one_i32(m: u32, t: i32, f: i32) -> i32 {
     transition (m & 2147483648u32) != 0u32 {
         true -> (t),
@@ -429,10 +421,9 @@ public machine not_u32x4(mask: @Mask<u32, 4>) -> Mask<u32, 4> {
 }
 
 public machine to_bitmask_u32x4(mask: @Mask<u32, 4>) -> u64 {
-    u32_lane_bit(mask.lanes[0], 0u64)
-        | u32_lane_bit(mask.lanes[1], 1u64)
-        | u32_lane_bit(mask.lanes[2], 2u64)
-        | u32_lane_bit(mask.lanes[3], 3u64)
+    mutable bits: [u32; 1];
+    asm { vmovmskps bits, mask.lanes }
+    bits[0] as u64
 }
 
 public machine from_bitmask_u32x4(bits: u64) -> Mask<u32, 4> {
@@ -515,14 +506,6 @@ requires shift < 64u64 {
     }
 }
 
-machine u64_lane_bit(lane: u64, shift: u64) -> u64
-requires shift < 64u64 {
-    transition (lane >> 63u64) != 0u64 {
-        true -> (1u64 << shift),
-        false -> (0u64)
-    }
-}
-
 machine select_one_u64(m: u64, t: u64, f: u64) -> u64 {
     transition (m >> 63u64) != 0u64 {
         true -> (t),
@@ -583,7 +566,9 @@ public machine not_u64x2(mask: @Mask<u64, 2>) -> Mask<u64, 2> {
 }
 
 public machine to_bitmask_u64x2(mask: @Mask<u64, 2>) -> u64 {
-    u64_lane_bit(mask.lanes[0], 0u64) | u64_lane_bit(mask.lanes[1], 1u64)
+    mutable bits: [u32; 1];
+    asm { vmovmskpd bits, mask.lanes }
+    bits[0] as u64
 }
 
 public machine from_bitmask_u64x2(bits: u64) -> Mask<u64, 2> {

@@ -67,6 +67,8 @@ pub(crate) fn function_has_packed_op(function: &SelectedFunction) -> bool {
                         | SelectedInstructionKind::PackedToGpr64
                         | SelectedInstructionKind::PackedHighToGpr64
                         | SelectedInstructionKind::PackedMovemaskU8x16Reg
+                        | SelectedInstructionKind::PackedMovemaskU32x4Reg
+                        | SelectedInstructionKind::PackedMovemaskU64x2Reg
                         | SelectedInstructionKind::PackedFromGpr64Pair
                 )
         })
@@ -298,6 +300,8 @@ struct PackedRegKeys {
     interleave4_u8x16_regs_to_mem: Option<RegisterConstraintKey>,
     interleave4_u8x8_regs_to_mem: Option<RegisterConstraintKey>,
     movemask_u8x16_reg: Option<RegisterConstraintKey>,
+    movemask_u32x4_reg: Option<RegisterConstraintKey>,
+    movemask_u64x2_reg: Option<RegisterConstraintKey>,
 }
 
 impl PackedRegKeys {
@@ -439,6 +443,8 @@ impl PackedRegKeys {
             interleave4_u8x16_regs_to_mem: keys.packed_interleave4_u8x16_regs_to_mem,
             interleave4_u8x8_regs_to_mem: keys.packed_interleave4_u8x8_regs_to_mem,
             movemask_u8x16_reg: keys.packed_movemask_u8x16_reg,
+            movemask_u32x4_reg: keys.packed_movemask_u32x4_reg,
+            movemask_u64x2_reg: keys.packed_movemask_u64x2_reg,
         };
         for key in [
             out.load_128,
@@ -476,6 +482,8 @@ impl PackedRegKeys {
             out.interleave4_u8x16_regs_to_mem,
             out.interleave4_u8x8_regs_to_mem,
             out.movemask_u8x16_reg,
+            out.movemask_u32x4_reg,
+            out.movemask_u64x2_reg,
         ]
         .into_iter()
         .flatten()
@@ -736,7 +744,9 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
             out_bytes: 8,
         }),
         SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating
-        | SelectedInstructionKind::PackedMovemaskU8x16 => Some(PackedOpSpec {
+        | SelectedInstructionKind::PackedMovemaskU8x16
+        | SelectedInstructionKind::PackedMovemaskU32x4
+        | SelectedInstructionKind::PackedMovemaskU64x2 => Some(PackedOpSpec {
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 4,
@@ -804,36 +814,7 @@ struct VecBlockParam {
     parameter_index: usize,
 }
 
-fn can_promote_packed_keys(packed_keys: &PackedRegKeys, kind: &SelectedInstructionKind) -> bool {
-    match kind {
-        SelectedInstructionKind::PackedConcatU8x8 => packed_keys.concat_u8x8_reg.is_some(),
-        SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
-        | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
-        | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8 => {
-            packed_keys.abs_diff_i16x8_reg.is_some()
-        }
-        SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => {
-            packed_keys.shuffle_general_i16x8_reg.is_some()
-        }
-        SelectedInstructionKind::PackedDeinterleave3U8x16 => {
-            packed_keys.deinterleave3_u8x16_mem_to_regs.is_some()
-        }
-        SelectedInstructionKind::PackedDeinterleave4U8x16 => {
-            packed_keys.deinterleave4_u8x16_mem_to_regs.is_some()
-        }
-        SelectedInstructionKind::PackedInterleave3U8x16 => {
-            packed_keys.interleave3_u8x16_regs_to_mem.is_some()
-        }
-        SelectedInstructionKind::PackedInterleave4U8x16 => {
-            packed_keys.interleave4_u8x16_regs_to_mem.is_some()
-        }
-        SelectedInstructionKind::PackedInterleave4U8x8 => {
-            packed_keys.interleave4_u8x8_regs_to_mem.is_some()
-        }
-        SelectedInstructionKind::PackedMovemaskU8x16 => packed_keys.movemask_u8x16_reg.is_some(),
-        _ => true,
-    }
-}
+use packed_inst_promotion::can_promote_packed_keys;
 
 fn collect_slot_raw_read_blocks(
     function: &SelectedFunction,

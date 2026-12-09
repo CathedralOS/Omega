@@ -71,6 +71,8 @@ use crate::register_model::{
     AARCH64_PACKED_MIN_U8X16, AARCH64_PACKED_MIN_U8X16_REG, AARCH64_PACKED_MIN_U16X8,
     AARCH64_PACKED_MIN_U16X8_REG, AARCH64_PACKED_MIN_U32X4, AARCH64_PACKED_MIN_U32X4_REG,
     AARCH64_PACKED_MOVEMASK_U8X16, AARCH64_PACKED_MOVEMASK_U8X16_REG,
+    AARCH64_PACKED_MOVEMASK_U32X4, AARCH64_PACKED_MOVEMASK_U32X4_REG,
+    AARCH64_PACKED_MOVEMASK_U64X2, AARCH64_PACKED_MOVEMASK_U64X2_REG,
     AARCH64_PACKED_MUL_ADD_I16X8_REG, AARCH64_PACKED_MUL_ADD_WORDS_TO_I32X4,
     AARCH64_PACKED_MUL_ADD_WORDS_TO_I32X4_REG, AARCH64_PACKED_MUL_F32X4,
     AARCH64_PACKED_MUL_F32X4_REG, AARCH64_PACKED_MUL_F64X2, AARCH64_PACKED_MUL_F64X2_REG,
@@ -641,18 +643,24 @@ pub fn aarch64_register_constraint_catalog(
         implicit_defs: Vec::new(),
         clobbers: units(Q0_2),
     });
-    constraints.push(RegisterInstructionConstraint {
-        id: RegisterConstraintId(0),
-        key: AARCH64_PACKED_MOVEMASK_U8X16,
-        operands: vec![
-            allocatable(0, RegisterOperandAccess::Use, GPR64),
-            allocatable(1, RegisterOperandAccess::Use, GPR64),
-            early_def(2),
-        ],
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: units(Q0_1),
-    });
+    for key in [
+        AARCH64_PACKED_MOVEMASK_U8X16,
+        AARCH64_PACKED_MOVEMASK_U32X4,
+        AARCH64_PACKED_MOVEMASK_U64X2,
+    ] {
+        constraints.push(RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key,
+            operands: vec![
+                allocatable(0, RegisterOperandAccess::Use, GPR64),
+                allocatable(1, RegisterOperandAccess::Use, GPR64),
+                early_def(2),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: units(Q0_1),
+        });
+    }
     for key in [
         AARCH64_PACKED_UDOT_U8X16_TO_U32X4,
         AARCH64_PACKED_CLMUL_STEP_U64X2,
@@ -1863,17 +1871,23 @@ pub fn aarch64_register_constraint_catalog(
             clobbers: units(&["q31"]),
         });
     }
-    constraints.push(RegisterInstructionConstraint {
-        id: RegisterConstraintId(0),
-        key: AARCH64_PACKED_MOVEMASK_U8X16_REG,
-        operands: vec![
-            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
-            allocatable(1, RegisterOperandAccess::Def, GPR64),
-        ],
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: units(&["q30", "q31"]),
-    });
+    for key in [
+        AARCH64_PACKED_MOVEMASK_U8X16_REG,
+        AARCH64_PACKED_MOVEMASK_U32X4_REG,
+        AARCH64_PACKED_MOVEMASK_U64X2_REG,
+    ] {
+        constraints.push(RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key,
+            operands: vec![
+                allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(1, RegisterOperandAccess::Def, GPR64),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: units(&["q30", "q31"]),
+        });
+    }
     for key in [
         AARCH64_PACKED_MUL_HIGH_I16X8_REG,
         AARCH64_PACKED_MUL_HIGH_U16X8_REG,

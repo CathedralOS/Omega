@@ -653,6 +653,8 @@ fn is_packed_memory_write_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedCmpGtI8x16
             | SelectedInstructionKind::PackedBitAndU8x16
             | SelectedInstructionKind::PackedMovemaskU8x16
+            | SelectedInstructionKind::PackedMovemaskU32x4
+            | SelectedInstructionKind::PackedMovemaskU64x2
             | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
             | SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
             | SelectedInstructionKind::PackedShiftLeftI16x8 { .. }
