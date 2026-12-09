@@ -177,7 +177,11 @@ impl<'a> DomainDemandCollector<'a> {
 
         let mut candidates = Vec::new();
         let mut candidate_index = Vec::new();
-        for (handle, domain) in program.domain_definitions.iter() {
+        // Walk only the live root span (`roots.domain_definitions`), not the raw
+        // `RetainedArena`, which retains superseded copies of earlier package
+        // merges under the same `domain.symbol`.
+        for handle in program.roots.domain_definitions.handles() {
+            let domain = program.domain_definitions.get(handle);
             let needs_eval = domain
                 .access_policy
                 .as_ref()
@@ -209,23 +213,25 @@ impl<'a> DomainDemandCollector<'a> {
         if !symbol.is_valid() {
             return;
         }
-        let Ok(pos) = self
+        let target_key = symbol_key(symbol);
+        let start = self
             .candidate_index
-            .binary_search_by_key(&symbol_key(symbol), |(sym, _)| symbol_key(*sym))
-        else {
-            return;
-        };
-        let idx = self.candidate_index[pos].1;
-        if !self.candidates[idx].demanded {
-            self.candidates[idx].demanded = true;
-            let domain = self
-                .program
-                .domain_definitions
-                .get(self.candidates[idx].handle);
-            self.pending_roots.push(domain.symbol);
-            if let Some(policy) = &domain.access_policy {
-                self.pending_roots
-                    .extend(policy_roots(self.program, &policy.selection));
+            .partition_point(|(sym, _)| symbol_key(*sym) < target_key);
+        for &(_, idx) in self.candidate_index[start..]
+            .iter()
+            .take_while(|(sym, _)| symbol_key(*sym) == target_key)
+        {
+            if !self.candidates[idx].demanded {
+                self.candidates[idx].demanded = true;
+                let domain = self
+                    .program
+                    .domain_definitions
+                    .get(self.candidates[idx].handle);
+                self.pending_roots.push(domain.symbol);
+                if let Some(policy) = &domain.access_policy {
+                    self.pending_roots
+                        .extend(policy_roots(self.program, &policy.selection));
+                }
             }
         }
     }
@@ -287,14 +293,18 @@ impl<'a> DomainDemandCollector<'a> {
                         if let TypeConstraintNode::Domain(domain) = constraint {
                             if !only_scalar_or_layout_storage || layout_storage {
                                 self.demand_domain(domain.symbol);
-                            } else if let Ok(pos) = self
-                                .candidate_index
-                                .binary_search_by_key(&symbol_key(domain.symbol), |(sym, _)| {
-                                    symbol_key(*sym)
-                                })
-                                && self.candidates[self.candidate_index[pos].1].is_scalar
-                            {
-                                self.demand_domain(domain.symbol);
+                            } else {
+                                let target_key = symbol_key(domain.symbol);
+                                let start = self
+                                    .candidate_index
+                                    .partition_point(|(sym, _)| symbol_key(*sym) < target_key);
+                                if self.candidate_index[start..]
+                                    .iter()
+                                    .take_while(|(sym, _)| symbol_key(*sym) == target_key)
+                                    .any(|&(_, idx)| self.candidates[idx].is_scalar)
+                                {
+                                    self.demand_domain(domain.symbol);
+                                }
                             }
                         }
                     }
