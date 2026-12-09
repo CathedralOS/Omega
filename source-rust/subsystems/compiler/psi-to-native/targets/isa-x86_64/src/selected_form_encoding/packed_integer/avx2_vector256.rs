@@ -76,6 +76,11 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedUnpackLowWordsI16x16Reg
             | Kind::PackedUnpackHighWordsI16x16Reg
             | Kind::PackedPackInLanesI32x8ToI16x16Reg
+            | Kind::PackedUnpackLowDoublewordsI16x16Reg
+            | Kind::PackedUnpackHighDoublewordsI16x16Reg
+            | Kind::PackedUnpackLowQuadwordsI16x16Reg
+            | Kind::PackedUnpackHighQuadwordsI16x16Reg
+            | Kind::PackedNarrowPairInLanesI16x16ToU8x32Reg
     )
 }
 
@@ -238,7 +243,12 @@ fn spec(
         | Kind::PackedEqualU8x32Reg
         | Kind::PackedUnpackLowWordsI16x16Reg
         | Kind::PackedUnpackHighWordsI16x16Reg
-        | Kind::PackedPackInLanesI32x8ToI16x16Reg => {
+        | Kind::PackedPackInLanesI32x8ToI16x16Reg
+        | Kind::PackedUnpackLowDoublewordsI16x16Reg
+        | Kind::PackedUnpackHighDoublewordsI16x16Reg
+        | Kind::PackedUnpackLowQuadwordsI16x16Reg
+        | Kind::PackedUnpackHighQuadwordsI16x16Reg
+        | Kind::PackedNarrowPairInLanesI16x16ToU8x32Reg => {
             let family = match kind {
                 Kind::PackedAddF32x8Reg => Family::PackedAddF32x8Reg,
                 Kind::PackedSubF32x8Reg => Family::PackedSubF32x8Reg,
@@ -261,6 +271,21 @@ fn spec(
                 Kind::PackedUnpackHighWordsI16x16Reg => Family::PackedUnpackHighWordsI16x16Reg,
                 Kind::PackedPackInLanesI32x8ToI16x16Reg => {
                     Family::PackedPackInLanesI32x8ToI16x16Reg
+                }
+                Kind::PackedUnpackLowDoublewordsI16x16Reg => {
+                    Family::PackedUnpackLowDoublewordsI16x16Reg
+                }
+                Kind::PackedUnpackHighDoublewordsI16x16Reg => {
+                    Family::PackedUnpackHighDoublewordsI16x16Reg
+                }
+                Kind::PackedUnpackLowQuadwordsI16x16Reg => {
+                    Family::PackedUnpackLowQuadwordsI16x16Reg
+                }
+                Kind::PackedUnpackHighQuadwordsI16x16Reg => {
+                    Family::PackedUnpackHighQuadwordsI16x16Reg
+                }
+                Kind::PackedNarrowPairInLanesI16x16ToU8x32Reg => {
+                    Family::PackedNarrowPairInLanesI16x16ToU8x32Reg
                 }
                 _ => unreachable!(),
             };
@@ -368,6 +393,31 @@ fn spec(
                     right_ymm,
                 },
                 Kind::PackedPackInLanesI32x8ToI16x16Reg => Insn::VpackssdwYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedUnpackLowDoublewordsI16x16Reg => Insn::VpunpckldqYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedUnpackHighDoublewordsI16x16Reg => Insn::VpunpckhdqYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedUnpackLowQuadwordsI16x16Reg => Insn::VpunpcklqdqYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedUnpackHighQuadwordsI16x16Reg => Insn::VpunpckhqdqYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedNarrowPairInLanesI16x16ToU8x32Reg => Insn::VpackuswbYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,

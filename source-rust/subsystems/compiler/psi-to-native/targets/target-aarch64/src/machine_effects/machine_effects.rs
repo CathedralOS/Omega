@@ -1836,6 +1836,11 @@ fn encoded_effects(
         | S::PackedUnpackLowWordsI16x16Reg
         | S::PackedUnpackHighWordsI16x16Reg
         | S::PackedPackInLanesI32x8ToI16x16Reg
+        | S::PackedUnpackLowDoublewordsI16x16Reg
+        | S::PackedUnpackHighDoublewordsI16x16Reg
+        | S::PackedUnpackLowQuadwordsI16x16Reg
+        | S::PackedUnpackHighQuadwordsI16x16Reg
+        | S::PackedNarrowPairInLanesI16x16ToU8x32Reg
         | S::PackedSanitizeTblIndicesU8x16Reg
         | S::PackedTblU8x16RawReg
         | S::CompareMemI64

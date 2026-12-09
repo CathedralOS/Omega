@@ -1398,6 +1398,26 @@ impl Instruction {
                 left_ymm,
                 right_ymm,
             } => reg_bin(1, 0x69, destination_ymm, left_ymm, right_ymm),
+            Self::VpunpckldqYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0x62, destination_ymm, left_ymm, right_ymm),
+            Self::VpunpckhdqYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0x6a, destination_ymm, left_ymm, right_ymm),
+            Self::VpunpcklqdqYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0x6c, destination_ymm, left_ymm, right_ymm),
+            Self::VpunpckhqdqYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(1, 0x6d, destination_ymm, left_ymm, right_ymm),
             _ => None,
         }
     }
@@ -1438,6 +1458,10 @@ impl Instruction {
                 | Self::VpcmpeqbYmm { .. }
                 | Self::VpunpcklwdYmm { .. }
                 | Self::VpunpckhwdYmm { .. }
+                | Self::VpunpckldqYmm { .. }
+                | Self::VpunpckhdqYmm { .. }
+                | Self::VpunpcklqdqYmm { .. }
+                | Self::VpunpckhqdqYmm { .. }
         )
     }
 

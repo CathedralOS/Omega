@@ -434,6 +434,21 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating => {
             bytes.u8(110)
         }
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16 => {
+            bytes.u8(111)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16 => {
+            bytes.u8(112)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16 => {
+            bytes.u8(113)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16 => {
+            bytes.u8(114)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating => {
+            bytes.u8(115)
+        }
     }
     }
 );

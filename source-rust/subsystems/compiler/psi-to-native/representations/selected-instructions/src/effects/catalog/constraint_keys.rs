@@ -875,7 +875,12 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedEqualU8x32Reg
             | MachineSemanticKind::PackedUnpackLowWordsI16x16Reg
             | MachineSemanticKind::PackedUnpackHighWordsI16x16Reg
-            | MachineSemanticKind::PackedPackInLanesI32x8ToI16x16Reg => {
+            | MachineSemanticKind::PackedPackInLanesI32x8ToI16x16Reg
+            | MachineSemanticKind::PackedUnpackLowDoublewordsI16x16Reg
+            | MachineSemanticKind::PackedUnpackHighDoublewordsI16x16Reg
+            | MachineSemanticKind::PackedUnpackLowQuadwordsI16x16Reg
+            | MachineSemanticKind::PackedUnpackHighQuadwordsI16x16Reg
+            | MachineSemanticKind::PackedNarrowPairInLanesI16x16ToU8x32Reg => {
                 return self.rows.packed_add_f32x8_reg;
             }
             MachineSemanticKind::PackedSraI16x16Reg | MachineSemanticKind::PackedSraI32x8Reg => {

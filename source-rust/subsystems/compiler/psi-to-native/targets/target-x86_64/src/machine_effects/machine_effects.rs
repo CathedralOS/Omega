@@ -580,6 +580,11 @@ fn encoded_effects(
         | Semantic::PackedUnpackLowWordsI16x16Reg
         | Semantic::PackedUnpackHighWordsI16x16Reg
         | Semantic::PackedPackInLanesI32x8ToI16x16Reg
+        | Semantic::PackedUnpackLowDoublewordsI16x16Reg
+        | Semantic::PackedUnpackHighDoublewordsI16x16Reg
+        | Semantic::PackedUnpackLowQuadwordsI16x16Reg
+        | Semantic::PackedUnpackHighQuadwordsI16x16Reg
+        | Semantic::PackedNarrowPairInLanesI16x16ToU8x32Reg
         | Semantic::PackedMulI32x8Reg
         | Semantic::PackedPackI32x8ToI16x16Reg
         | Semantic::PackedNarrowI16x16ToU8x32Reg
@@ -966,6 +971,11 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedUnpackLowWordsI16x16Reg
         | Semantic::PackedUnpackHighWordsI16x16Reg
         | Semantic::PackedPackInLanesI32x8ToI16x16Reg
+        | Semantic::PackedUnpackLowDoublewordsI16x16Reg
+        | Semantic::PackedUnpackHighDoublewordsI16x16Reg
+        | Semantic::PackedUnpackLowQuadwordsI16x16Reg
+        | Semantic::PackedUnpackHighQuadwordsI16x16Reg
+        | Semantic::PackedNarrowPairInLanesI16x16ToU8x32Reg
         | Semantic::PackedCmpEqU8x16Reg
         | Semantic::PackedCmpGtI8x16Reg
         | Semantic::PackedBitAndU8x16Reg

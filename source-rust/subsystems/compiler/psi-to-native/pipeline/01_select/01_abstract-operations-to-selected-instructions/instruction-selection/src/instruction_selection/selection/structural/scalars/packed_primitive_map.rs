@@ -156,6 +156,21 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating => {
                     P::PackI32x8PairInLanesToI16x16Saturating
                 }
+                PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16 => {
+                    P::UnpackLowDoublewordsInLanesI16x16
+                }
+                PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16 => {
+                    P::UnpackHighDoublewordsInLanesI16x16
+                }
+                PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16 => {
+                    P::UnpackLowQuadwordsInLanesI16x16
+                }
+                PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16 => {
+                    P::UnpackHighQuadwordsInLanesI16x16
+                }
+                PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating => {
+                    P::NarrowPairInLanesI16x16ToU8x32Saturating
+                }
             })
         }
         LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => {

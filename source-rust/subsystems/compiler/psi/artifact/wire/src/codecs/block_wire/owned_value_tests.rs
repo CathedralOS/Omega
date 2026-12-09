@@ -286,6 +286,11 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         binary(UnpackLowWordsInLanesI16x16),
         binary(UnpackHighWordsInLanesI16x16),
         binary(PackI32x8PairInLanesToI16x16Saturating),
+        binary(UnpackLowDoublewordsInLanesI16x16),
+        binary(UnpackHighDoublewordsInLanesI16x16),
+        binary(UnpackLowQuadwordsInLanesI16x16),
+        binary(UnpackHighQuadwordsInLanesI16x16),
+        binary(NarrowPairInLanesI16x16ToU8x32Saturating),
         OperationKind::PackedIntegerTernary {
             operation: semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16,
             a: operand.clone(),
