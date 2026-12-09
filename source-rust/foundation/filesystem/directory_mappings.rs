@@ -176,6 +176,13 @@ impl DirectoryMapping {
         self.backing.open_read(relative)
     }
 
+    pub fn resolve_regular_file_path(
+        &self,
+        relative: &[u8],
+    ) -> io::Result<(std::fs::File, std::path::PathBuf)> {
+        self.backing.resolve_regular_file_path(relative)
+    }
+
     pub fn is_directory(&self, relative: &[u8]) -> io::Result<bool> {
         self.backing.is_directory(relative)
     }

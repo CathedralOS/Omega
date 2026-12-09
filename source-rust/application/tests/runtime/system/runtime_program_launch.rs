@@ -814,3 +814,100 @@ machine build(builder: @mutable BuildPlan) {
         "expected missing store rejection"
     );
 }
+
+#[test]
+fn runtime_program_launch_allows_mapped_directory_executables_without_whitelist() {
+    let dir = TemporaryDirectory::create("runtime-launch-mapped", false).unwrap();
+    let root = dir.path();
+    let bin_dir = root.join("bin");
+    fs::create_dir(&bin_dir).unwrap();
+    let probe = build_probe(&bin_dir, "probe");
+    let probe_name = probe.file_name().unwrap().to_str().unwrap();
+
+    let main_src = format!(
+        r#"use {{omega}}/language/core/process/program_launch.omg as authority;
+use {{omega}}/language/core/authority/process_authority.omg as proc_auth;
+use {{system}}/console.omg as console;
+use {{system}}/program_launch.omg as plaunch;
+
+machine main()
+reaches |authority|::ProgramLaunch, |proc_auth|::StandardOutput
+blocks?
+terminates? {{
+    mutable out_buf: [u8; 64];
+    mutable err_buf: [u8; 64];
+    let args: [@[u8]; 3] = ["echo", "", "two words"];
+    let cap: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured(
+        "/bin/{probe_name}",
+        @args[..],
+        0,
+        @mutable out_buf[..],
+        @mutable err_buf[..]
+    );
+    let ok: bool = match cap.outcome {{
+        |plaunch|::RunResult::Exited {{ status }} -> status == 0 && cap.stdout_len == 13,
+        _ -> false
+    }};
+    let pass: [u8; 4] = "PASS";
+    let fail: [u8; 4] = "FAIL";
+    match ok {{
+        true -> {{ _ = |console|::Console::write(@pass[..]); }},
+        false -> {{ _ = |console|::Console::write(@fail[..]); }}
+    }};
+}}
+"#
+    );
+    fs::write(root.join("main.omg"), main_src).unwrap();
+    fs::write(
+        root.join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as process_authority;
+use {omega}/language/core/process/program_launch.omg as authority;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "mapped_launch_test" };
+    let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|authority|::ProgramLaunch>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+
+    // Positive: `--run-allow ProgramLaunch` alone (no `--run-program` flags) launches an
+    // executable inside the default mapped directory (`/` -> `root`).
+    let ok = run_omega(root, &["run", "--run-allow", "ProgramLaunch", "build.omg"]);
+    assert!(ok.status.success(), "{}", show(&ok));
+    assert_eq!(String::from_utf8_lossy(&ok.stdout), "PASS", "{}", show(&ok));
+
+    // Negative twin: restricting mapped directories to an empty dir refuses `/bin/<probe>`.
+    let empty_dir = root.join("empty");
+    fs::create_dir(&empty_dir).unwrap();
+    let mount_arg = format!("{}::/", empty_dir.display());
+    let denied = run_omega(
+        root,
+        &[
+            "run",
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-directories-readonly",
+            &mount_arg,
+            "build.omg",
+        ],
+    );
+    assert!(
+        !denied.status.success(),
+        "executable outside mapped directories must refuse: {}",
+        show(&denied)
+    );
+}

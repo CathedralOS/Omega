@@ -3,25 +3,32 @@
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
 use cap_std::fs::{Dir, OpenOptions};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
-pub struct BoundDirectory(Arc<Dir>);
+pub struct BoundDirectory {
+    dir: Arc<Dir>,
+    host_root: Arc<PathBuf>,
+}
 
 impl PartialEq for BoundDirectory {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.dir, &other.dir)
     }
 }
 impl Eq for BoundDirectory {}
 
 impl BoundDirectory {
     pub fn bind(root: &Path) -> io::Result<Self> {
-        Ok(Self(Arc::new(Dir::open_ambient_dir(
-            root,
-            cap_std::ambient_authority(),
-        )?)))
+        let host_root = std::fs::canonicalize(root)?;
+        Ok(Self {
+            dir: Arc::new(Dir::open_ambient_dir(
+                &host_root,
+                cap_std::ambient_authority(),
+            )?),
+            host_root: Arc::new(host_root),
+        })
     }
 
     /// Retain this directory or one of its children without reopening a host pathname.
@@ -30,7 +37,12 @@ impl BoundDirectory {
             return Ok(self.clone());
         }
         let (parent, leaf) = self.parent(path)?;
-        Ok(Self(Arc::new(parent.open_dir_nofollow(leaf)?)))
+        let spelling = std::str::from_utf8(path)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "file path is not UTF-8"))?;
+        Ok(Self {
+            dir: Arc::new(parent.open_dir_nofollow(leaf)?),
+            host_root: Arc::new(self.host_root.join(spelling)),
+        })
     }
 
     fn parent<'path>(&self, path: &'path [u8]) -> io::Result<(Dir, &'path str)> {
@@ -44,7 +56,7 @@ impl BoundDirectory {
         }
         let mut components = spelling.split('/');
         let leaf = components.next_back().ok_or(io::ErrorKind::InvalidInput)?;
-        let mut directory = self.0.try_clone()?;
+        let mut directory = self.dir.try_clone()?;
         for name in components {
             directory = directory.open_dir_nofollow(name)?;
         }
@@ -57,7 +69,7 @@ impl BoundDirectory {
         relative: &'a [u8],
     ) -> io::Result<(std::fs::File, &'a str)> {
         if relative.is_empty() {
-            return Ok((self.0.try_clone()?.into_std_file(), "."));
+            return Ok((self.dir.try_clone()?.into_std_file(), "."));
         }
         let (directory, leaf) = self.parent(relative)?;
         Ok((directory.into_std_file(), leaf))
@@ -71,7 +83,7 @@ impl BoundDirectory {
         use std::os::windows::io::OwnedHandle;
         if relative.is_empty() {
             return Ok((
-                std::fs::File::from(OwnedHandle::from(self.0.try_clone()?)),
+                std::fs::File::from(OwnedHandle::from(self.dir.try_clone()?)),
                 "",
             ));
         }
@@ -97,6 +109,33 @@ impl BoundDirectory {
             ));
         }
         Ok(file.into_std())
+    }
+
+    /// Open a regular file inside this bound directory without following symlinks,
+    /// then verify that its canonical host pathname stays inside `host_root` and
+    /// refers to the exact same OS file identity.
+    pub fn resolve_regular_file_path(&self, path: &[u8]) -> io::Result<(std::fs::File, PathBuf)> {
+        let file = self.open_read(path)?;
+        let spelling = std::str::from_utf8(path)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "file path is not UTF-8"))?;
+        let candidate = self.host_root.join(spelling);
+        let canonical = std::fs::canonicalize(&candidate)?;
+        if !canonical.starts_with(&*self.host_root) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "resolved host path escapes bound directory",
+            ));
+        }
+        let reopened = std::fs::File::open(&canonical)?;
+        if crate::filesystem_handle_identity(&file)?
+            != crate::filesystem_handle_identity(&reopened)?
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "bound directory host path changed after grant creation",
+            ));
+        }
+        Ok((file, canonical))
     }
 
     /// Open the file before replacing its contents, so an unsuccessful type
@@ -135,7 +174,7 @@ impl BoundDirectory {
     /// walks never follow links or open device nodes.
     pub fn list_entries(&self) -> io::Result<Vec<(String, bool)>> {
         let mut entries = Vec::new();
-        for entry in self.0.entries()? {
+        for entry in self.dir.entries()? {
             let entry = entry?;
             let name = entry.file_name().into_string().map_err(|_| {
                 io::Error::new(
@@ -143,7 +182,7 @@ impl BoundDirectory {
                     "staged directory entry name is not UTF-8",
                 )
             })?;
-            let meta = self.0.symlink_metadata(&name)?;
+            let meta = self.dir.symlink_metadata(&name)?;
             if meta.file_type().is_symlink() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
