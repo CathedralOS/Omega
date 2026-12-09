@@ -83,3 +83,184 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
         transition { _ -> fill_calls(kinds, i + 1) }
     }
 }
+
+trait StreamCapacityTests {
+    machine run()
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery
+        + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    terminates?;
+}
+
+machine fill_pages(file: |fs|::File, view: @mutable |slab|::OutputView, page: @[u8; 65536], total: u64, i: u64) -> bool
+blocks? reaches |auth|::FilesystemContentWrite terminates? {
+    transition i < total {
+        true -> match blocks? |code|::append(file, view, @page[..], 65536) {
+            true -> blocks? fill_pages(file, view, page, total, i + 1),
+            _ -> false
+        },
+        _ -> true
+    }
+}
+
+machine verify_published_pages() -> bool
+blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation terminates? {
+    let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open("final.bin" as + |paths|::Path);
+    transition opened {
+        |fs|::OpenResult::Ok { file } -> blocks? check_and_close(file),
+        _ -> false
+    }
+    machine check_and_close(file: |fs|::File) -> bool
+    blocks? reaches |auth|::FilesystemContentRead terminates? {
+        mutable head: [u8; 4];
+        mutable mid: [u8; 4];
+        mutable tail: [u8; 4];
+        let ok_read: bool = blocks? |code|::read_at(file, 0, @mutable head[..])
+            && blocks? |code|::read_at(file, 65534, @mutable mid[..])
+            && blocks? |code|::read_at(file, 131068, @mutable tail[..]);
+        let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        let ok_close: bool = match closed { |fs|::UnitResult::Ok -> true, _ -> false };
+        ok_read && ok_close
+            && head[0] == 17 && mid[1] == 77 && mid[2] == 17 && tail[3] == 77
+    }
+}
+
+machine test_streaming_append_and_overflow() satisfies StreamCapacityTests::run
+blocks?
+reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery
+    + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+crashes? Trap
+terminates? {
+    mutable scratch: |output|::StagedImage;
+    mutable dst: |output|::StagedImage;
+    let started: bool = blocks? |output|::begin("scratch.bin" as + |paths|::Path, @mutable scratch)
+        && blocks? |output|::begin("final.bin" as + |paths|::Path, @mutable dst);
+    mutable view: |slab|::OutputView;
+    view.ok = true;
+    view.cap = 131072;
+    mutable page: [u8; 65536];
+    page[0] = 17;
+    page[65535] = 77;
+    let filled: bool = started && blocks? fill_pages(scratch.file, @mutable view, @page, 2, 0);
+    let overflow: bool = filled
+        && !(blocks? |code|::append(scratch.file, @mutable view, "x", 1))
+        && !view.ok
+        && view.err_code == |slab|::SLAB_ERR_CAPACITY
+        && view.len == 131072;
+    let copied: bool = overflow && blocks? |code|::copy_to(dst.file, scratch.file, view.len);
+    let cleaned: bool = blocks? |output|::discard(@scratch);
+    let finished: bool = blocks? |output|::finish(@dst, "final.bin" as + |paths|::Path, copied && cleaned);
+    let verified: bool = finished && blocks? verify_published_pages();
+    transition verified {
+        true -> {},
+        _ -> { crash Trap; }
+    }
+}
+
+machine test_window_spanning_patch_calls_and_rejects() satisfies StreamCapacityTests::run
+blocks?
+reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery
+    + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+crashes? Trap
+terminates? {
+    mutable scratch: |output|::StagedImage;
+    let started: bool = blocks? |output|::begin("patch.bin" as + |paths|::Path, @mutable scratch);
+    mutable view: |slab|::OutputView;
+    view.ok = true;
+    view.cap = 131072;
+    mutable page: [u8; 65536];
+    page[0] = 17;
+    page[65535] = 77;
+    let filled: bool = started && blocks? fill_pages(scratch.file, @mutable view, @page, 2, 0);
+    let x64: [u8; 3] = [|emit|::FIXUP_CALL, |emit|::FIXUP_CALL, |emit|::FIXUP_CALL];
+    let pos: [u32; 3] = [16, 65534, 131068];
+    let tgt: [u32; 3] = [1, 1, 0];
+    let offsets: [u64; 2] = [16, 131060];
+    let emitted: [u8; 2] = [1, 1];
+    view.fixup_count = 3;
+    let calls: bool = filled && blocks? |code|::patch_calls(scratch.file, @view, true, @x64[..],
+        @pos[..], @tgt[..], @offsets[..], @emitted[..]);
+    let arm: [u8; 1] = [|arm64|::FIXUP_A64_BL26];
+    let ap: [u32; 1] = [65540];
+    let at: [u32; 1] = [0];
+    view.fixup_count = 1;
+    let arm_ok: bool = calls && blocks? |code|::patch_calls(scratch.file, @view, false, @arm[..],
+        @ap[..], @at[..], @offsets[..], @emitted[..]);
+    let invalid: [u32; 1] = [131072];
+    let rejects: bool = arm_ok && !(blocks? |code|::patch_calls(scratch.file, @view, false, @arm[..],
+        @invalid[..], @at[..], @offsets[..], @emitted[..]));
+    mutable lay: |pe|::Pe64LinkedLayout;
+    lay.ok = true;
+    lay.user_code_rva = 4096;
+    lay.thunk_rvas[0] = 8200;
+    lay.iat_rvas[0] = 20971520;
+    let im: [u8; 36];
+    let ik: [u8; 2] = [|emit|::FIXUP_DLL_IMPORT, |emit|::FIXUP_IAT_EXIT_PROCESS];
+    let ip: [u32; 2] = [70000, 70009];
+    let it: [u32; 2] = [0, 0];
+    view.fixup_count = 2;
+    let imports: bool = rejects && blocks? |code|::patch_imports(scratch.file, @view, @lay, @im, @ik[..], @ip[..], @it[..]);
+    // Verify boundary-spanning x64 call at 65534 -> target 131060 (rel32 = 65522 = 0xf2, 0xff, 0x00, 0x00)
+    // and PE import opcode 0xE8 at 70000.
+    mutable span_bytes: [u8; 4];
+    mutable imp_byte: [u8; 1];
+    let read_ok: bool = imports
+        && blocks? |code|::read_at(scratch.file, 65534, @mutable span_bytes[..])
+        && blocks? |code|::read_at(scratch.file, 70000, @mutable imp_byte[..])
+        && span_bytes[0] == 242 && span_bytes[1] == 255 && span_bytes[2] == 0 && span_bytes[3] == 0
+        && imp_byte[0] == 232;
+    let cleaned: bool = blocks? |output|::discard(@scratch);
+    transition read_ok && cleaned {
+        true -> {},
+        _ -> { crash Trap; }
+    }
+}
+
+machine chunked_fixup_table(file: |fs|::File) -> bool
+blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
+    mutable kinds: [u8; 1024];
+    let positions: [u32; 1024];
+    let targets: [u32; 1024];
+    let offsets: [u64; 1] = [16];
+    let emitted: [u8; 1] = [1];
+    mutable view: |slab|::OutputView;
+    view.ok = true;
+    view.len = 65536;
+    view.fixup_count = 1024;
+    fill_calls(@mutable kinds, 0);
+    blocks? |code|::patch_calls(file, @view, true, @kinds[..], @positions[..], @targets[..], @offsets[..], @emitted[..])
+
+    machine fill_calls(kinds: @mutable [u8; 1024], i: u64) terminates? {
+        transition i < 1024 { true -> store(kinds, i), _ -> {} }
+    }
+    machine store(kinds: @mutable [u8; 1024], i: u64) requires i < 1024 terminates? {
+        kinds[i] = |emit|::FIXUP_CALL;
+        transition { _ -> fill_calls(kinds, i + 1) }
+    }
+}
+
+machine test_chunked_fixup_table() satisfies StreamCapacityTests::run
+blocks?
+reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery
+    + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+crashes? Trap
+terminates? {
+    mutable scratch: |output|::StagedImage;
+    let started: bool = blocks? |output|::begin("dense.bin" as + |paths|::Path, @mutable scratch);
+    mutable view: |slab|::OutputView;
+    view.ok = true;
+    view.cap = 65536;
+    mutable page: [u8; 65536];
+    let filled: bool = started && blocks? |code|::append(scratch.file, @mutable view, @page[..], 65536);
+    let patched: bool = filled && blocks? chunked_fixup_table(scratch.file);
+    mutable first: [u8; 4];
+    let read_ok: bool = patched && blocks? |code|::read_at(scratch.file, 0, @mutable first[..])
+        && first[0] == 12 && first[1] == 0 && first[2] == 0 && first[3] == 0;
+    let cleaned: bool = blocks? |output|::discard(@scratch);
+    transition read_ok && cleaned {
+        true -> {},
+        _ -> { crash Trap; }
+    }
+}

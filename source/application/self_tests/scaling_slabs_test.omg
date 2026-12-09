@@ -43,6 +43,7 @@ use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
+use app_test_fixtures.omg as fix;
 
 // --- Group 1: Extent-backed growable slab & linear conservation ---
 
@@ -80,17 +81,7 @@ machine g1_extent_slab_conservation() -> bool terminates? {
 }
 
 // --- Group 2: >4096 tokens & >512 decls scaling with widened u32 buckets ---
-
-machine g2_scaling_tokens_decls(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
-    let ok_tok: bool = test_tokens_5000();
-    let ok_decl: bool = test_decls_550();
-    let ok_e2e_1000: bool = test_program_arena_1000(ts, prog, out);
-    let ok_512_twins: bool = test_late_512_twins(ts, prog);
-    ok_tok && ok_decl && ok_e2e_1000 && ok_512_twins
+// Split into 10 independent test machines so cohorts execute across workers in parallel.
 
     machine test_tokens_5000() -> bool terminates? {
         mutable sk: [u16; 256];
@@ -336,18 +327,6 @@ machine g2_scaling_tokens_decls(
     }
 
     // M5c >= 512 positive late generic/plain record twin & negative soundness twins (term, mono requires, satisfies ensures).
-    machine test_late_512_twins(
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena
-    ) -> bool terminates? {
-        let p_ok: bool = pos_late_512(ts, prog);
-        let n1_ok: bool = neg_term_512(ts, prog);
-        let n2_ok: bool = neg_mono_req_512(ts, prog);
-        let n3_ok: bool = neg_trait_ensures_512(ts, prog);
-        let n4_ok: bool = neg_trait_520_decls(ts, prog);
-        let n5_ok: bool = neg_stream_sat_sidx(ts, prog);
-        let n6_ok: bool = neg_arr_dom_idx(ts, prog);
-        p_ok && n1_ok && n2_ok && n3_ok && n4_ok && n5_ok && n6_ok
 
         machine fill_c520(buf: @mutable [u8; 12288], pos: u64, idx: u64, lim: u64) -> u64
         requires pos <= 11000, idx <= lim, lim <= 520 terminates? {
@@ -707,8 +686,6 @@ machine g2_scaling_tokens_decls(
             |arena|::reset_program(prog);
             nr_ok && nw_ok && pr_ok
         }
-    }
-}
 
 // --- Group 3: `.psi` Section 6 Package Interface Summary round-trip & ABI mismatch refusal ---
 
@@ -1311,22 +1288,169 @@ machine g8_deterministic_blake3_fixed_point() -> bool terminates? {
     }
 }
 
-// --- Layer 13 Dispatcher ---
+machine m20_g1_extent_slab_conservation()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g1_extent_slab_conservation());
+}
 
-public machine run_all_diag(
+machine m20_g2_tokens_5000()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_tokens_5000());
+}
+
+machine m20_g2_decls_550()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_decls_550());
+}
+
+machine m20_g2_program_arena_1000(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     out: @mutable |obuf|::OutputBuffer
-) -> u64 terminates? {
-    transition {
-        !g1_extent_slab_conservation()          -> 1,
-        !g2_scaling_tokens_decls(ts, prog, out) -> 2,
-        !g3_psi_sec6_summary(prog)              -> 3,
-        !g4_zero_relex_cross_pkg_link()         -> 4,
-        !g5_dynamic_pe64_elf64_chkstk(out)      -> 5,
-        !g6_build_dag_and_cycle(ts)             -> 6,
-        !g7_host_io_path_and_framing()          -> 7,
-        !g8_deterministic_blake3_fixed_point()  -> 8,
-        _ -> 0
-    }
+)
+    satisfies |fix|::AppTsProgOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_program_arena_1000(ts, prog, out));
+}
+
+machine m20_g2_pos_late_512(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(pos_late_512(ts, prog));
+}
+
+machine m20_g2_neg_term_512(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(neg_term_512(ts, prog));
+}
+
+machine m20_g2_neg_mono_req_512(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(neg_mono_req_512(ts, prog));
+}
+
+machine m20_g2_neg_trait_ensures_512(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(neg_trait_ensures_512(ts, prog));
+}
+
+machine m20_g2_neg_trait_520_decls(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(neg_trait_520_decls(ts, prog));
+}
+
+machine m20_g2_neg_stream_sat_sidx(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(neg_stream_sat_sidx(ts, prog));
+}
+
+machine m20_g2_neg_arr_dom_idx(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(neg_arr_dom_idx(ts, prog));
+}
+
+machine m20_g3_psi_sec6_summary(
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g3_psi_sec6_summary(prog));
+}
+
+machine m20_g4_zero_relex_cross_pkg_link()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g4_zero_relex_cross_pkg_link());
+}
+
+machine m20_g5_dynamic_pe64_elf64_chkstk(
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g5_dynamic_pe64_elf64_chkstk(out));
+}
+
+machine m20_g6_build_dag_and_cycle(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g6_build_dag_and_cycle(ts));
+}
+
+machine m20_g7_host_io_path_and_framing()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g7_host_io_path_and_framing());
+}
+
+machine m20_g8_deterministic_blake3_fixed_point()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g8_deterministic_blake3_fixed_point());
 }

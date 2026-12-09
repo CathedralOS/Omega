@@ -34,6 +34,7 @@ use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use app_test_fixtures.omg as fix;
 
 // --- Compact byte-pattern helpers for native barrier/claim verification ---
 
@@ -937,52 +938,151 @@ machine g12_m4_r2_activation_ops_diag(
 
 // --- Public Layer 10 entry point (returns 0 on full pass, or 1..=11 for failing group) ---
 
-public machine run_all_diag(
+machine m17_g1_suspension(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g1_suspension(ts, prog, ir, cs));
+}
+
+machine m17_g2_task_runtime(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g2_task_runtime(prog, ir, cs));
+}
+
+machine m17_g3_owned_activations(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g3_owned_activations(prog, ir, cs));
+}
+
+machine m17_g4_activation_claims(
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> u64 terminates? {
-    |mono|::reset_mono(mono);
-    transition g1_suspension(ts, prog, ir, cs) {
-        true -> step2(prog, ir, cs, out),
-        _ -> 1
-    }
-    machine step2(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        transition g2_task_runtime(prog, ir, cs) { true -> step3(prog, ir, cs, out), _ -> 2 }
-    }
-    machine step3(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        transition g3_owned_activations(prog, ir, cs) { true -> step4(prog, ir, cs, out), _ -> 3 }
-    }
-    machine step4(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        transition g4_activation_claims(prog, ir, cs, out) { true -> step5(prog, ir, cs, out), _ -> 4 }
-    }
-    machine step5(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        transition g5_typed_runs(prog, ir, cs) { true -> step6(prog, ir, cs, out), _ -> 5 }
-    }
-    machine step6(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        transition g6_device_access(prog, ir, cs, out) { true -> step7(prog, ir, cs, out), _ -> 6 }
-    }
-    machine step7(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        transition g7_content_custody(prog, ir, cs) { true -> step8(prog, ir, cs, out), _ -> 7 }
-    }
-    machine step8(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        transition g8_bounded_growth(prog, ir, cs) { true -> step9(prog, ir, cs, out), _ -> 8 }
-    }
-    machine step9(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        transition g9_bounded_input(prog, ir, cs) { true -> step10(prog, ir, cs, out), _ -> 9 }
-    }
-    machine step10(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        let d10: u64 = g10_entry_stacks_diag(prog, ir, cs);
-        transition d10 == 0 { true -> step11(prog, ir, cs, out), _ -> d10 }
-    }
-    machine step11(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        let d11: u64 = g11_cas_prior_and_task_plan_diag(prog, ir, cs, out);
-        transition d11 == 0 { true -> step12(prog, ir, cs, out), _ -> d11 }
-    }
-    machine step12(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        g12_m4_r2_activation_ops_diag(prog, ir, cs, out)
-    }
+)
+    satisfies |fix|::AppProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g4_activation_claims(prog, ir, cs, out));
+}
+
+machine m17_g5_typed_runs(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g5_typed_runs(prog, ir, cs));
+}
+
+machine m17_g6_device_access(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g6_device_access(prog, ir, cs, out));
+}
+
+machine m17_g7_content_custody(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g7_content_custody(prog, ir, cs));
+}
+
+machine m17_g8_bounded_growth(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g8_bounded_growth(prog, ir, cs));
+}
+
+machine m17_g9_bounded_input(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g9_bounded_input(prog, ir, cs));
+}
+
+machine m17_g10_entry_stacks(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g10_entry_stacks_diag(prog, ir, cs) == 0);
+}
+
+machine m17_g11_cas_prior_and_task_plan(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g11_cas_prior_and_task_plan_diag(prog, ir, cs, out) == 0);
+}
+
+machine m17_g12_m4_r2_activation_ops(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g12_m4_r2_activation_ops_diag(prog, ir, cs, out) == 0);
 }

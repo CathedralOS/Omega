@@ -590,26 +590,206 @@ machine test_mono_runtime_val_aliases_and_impl_regions(
     }
 }
 
-public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
-    |lower|::lifecycle_example(ts, prog, ir)
-        && test_lower_add_consts(ts, prog, mono, ir)
-        && test_lower_params_locals_assign(ts, prog, mono, ir)
-        && test_lower_void_machine(ts, prog, mono, ir)
-        && test_lower_neg_immutable_assign(ts, prog, mono, ir)
-        && test_lower_borrowed_assignment(ts, prog, mono, ir)
-        && test_lower_neg_unknown_and_mismatch(ts, prog, mono, ir)
-        && test_lower_track_a_layouts_recasts_and_qual_pred(ts, prog, mono, ir)
-        && test_lower_track_a_recasts_and_plans(ts, prog, mono, ir)
-        && test_lower_track_a_r3_remediation(ts, prog, mono, ir)
-        && test_lower_blocks_param(ts, prog, mono, ir)
-        && test_lower_shadowed_imported_data_rec_lit(ts, prog, mono, ir)
-        && test_lower_m3_track_b_and_hooks(ts, prog, mono, ir)
-        && test_body_ast_expr_compat(ts, prog, mono, ir)
-        && test_body_ast_locals_params_assign(ts, prog, mono, ir)
-        && test_body_ast_void_machine(ts, prog, mono, ir)
-        && test_body_ast_u8_ret(ts, prog, mono, ir)
-        && test_body_ast_drop5_blk(ts, prog, mono, ir)
-        && test_body_ast_neg_res_twins(ts, prog, mono, ir)
-        && test_body_ast_neg_type_parse_twins(ts, prog, mono, ir)
-        && test_mono_runtime_val_aliases_and_impl_regions(ts, prog, mono, ir)
+public trait LowerTests {
+    machine run(
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ir: @mutable |fir|::FlatIR
+    ) crashes? Trap terminates?;
+}
+
+public data LowerTestFn = machine(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) crashes? Trap terminates?;
+
+public machine with_lower_arenas<const Test: LowerTestFn>()
+crashes? Trap
+terminates?
+{
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |pops|::ProgramArena;
+    mutable mono: |mcor|::MonoTable;
+    mutable ir: |fir|::FlatIR;
+    Test(@mutable ts, @mutable prog, @mutable mono, @mutable ir);
+}
+
+machine require_true(ok: bool) crashes? Trap {
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {}
+    machine fail() crashes? Trap { crash Trap; }
+}
+
+machine lower_lifecycle_example(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|lower|::lifecycle_example(ts, prog, ir));
+}
+
+machine lower_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lower_add_consts(ts, prog, mono, ir));
+}
+
+machine lower_params_locals_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lower_params_locals_assign(ts, prog, mono, ir));
+}
+
+machine lower_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lower_void_machine(ts, prog, mono, ir));
+}
+
+machine lower_neg_immutable_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lower_neg_immutable_assign(ts, prog, mono, ir));
+}
+
+machine lower_borrowed_assignment(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lower_borrowed_assignment(ts, prog, mono, ir));
+}
+
+machine lower_neg_unknown_and_mismatch(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lower_neg_unknown_and_mismatch(ts, prog, mono, ir));
+}
+
+machine lower_track_a_layouts_recasts_and_qual_pred(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lower_track_a_layouts_recasts_and_qual_pred(ts, prog, mono, ir));
+}
+
+machine lower_track_a_recasts_and_plans(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lower_track_a_recasts_and_plans(ts, prog, mono, ir));
+}
+
+machine lower_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lower_track_a_r3_remediation(ts, prog, mono, ir));
+}
+
+machine lower_blocks_param(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lower_blocks_param(ts, prog, mono, ir));
+}
+
+machine lower_shadowed_imported_data_rec_lit(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lower_shadowed_imported_data_rec_lit(ts, prog, mono, ir));
+}
+
+machine lower_body_ast_expr_compat(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_body_ast_expr_compat(ts, prog, mono, ir));
+}
+
+machine lower_body_ast_locals_params_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_body_ast_locals_params_assign(ts, prog, mono, ir));
+}
+
+machine lower_body_ast_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_body_ast_void_machine(ts, prog, mono, ir));
+}
+
+machine lower_body_ast_u8_ret(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_body_ast_u8_ret(ts, prog, mono, ir));
+}
+
+machine lower_body_ast_drop5_blk(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_body_ast_drop5_blk(ts, prog, mono, ir));
+}
+
+machine lower_body_ast_neg_res_twins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_body_ast_neg_res_twins(ts, prog, mono, ir));
+}
+
+machine lower_body_ast_neg_type_parse_twins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_body_ast_neg_type_parse_twins(ts, prog, mono, ir));
+}
+
+machine lower_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lower_m3_track_b_and_hooks(ts, prog, mono, ir));
+}
+
+machine lower_mono_runtime_val_aliases_and_impl_regions(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_mono_runtime_val_aliases_and_impl_regions(ts, prog, mono, ir));
 }

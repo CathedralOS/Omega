@@ -23,6 +23,7 @@ use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
 use self_tests/e2e_helpers.omg as e2e;
+use app_test_fixtures.omg as fix;
 
 machine lower_decl(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |mono|::reset_mono(mono);
@@ -835,88 +836,187 @@ machine test_g13_wave5_csel_ifconv_and_regprefs(
     ok_ic_a64 && ok_ic_x64 && ok_neg_trap && ok_pref_x64 && ok_pref_a64
 }
 
-public machine run_all_diag(
+machine m21_g1_frameless_leaf_and_place_promo(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> u8 terminates? {
-    transition test_g1_frameless_leaf_and_place_promo(ts, prog, mono, ir, cs, out) {
-        false -> 1,
-        _ -> g2(ts, prog, mono, ir, cs, out)
-    }
-    machine g2(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g2_imm_folding_and_peepholes(ts, prog, mono, ir, cs, out) {
-            false -> 2,
-            _ -> g3(ts, prog, mono, ir, cs, out)
-        }
-    }
-    machine g3(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g3_fused_cmp_and_fallthrough(ts, prog, mono, ir, cs, out) {
-            false -> 3,
-            _ -> g4(ts, prog, mono, ir, cs, out)
-        }
-    }
-    machine g4(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g4_self_tail_loop_and_rsl_copy(ts, prog, mono, ir, cs, out) {
-            false -> 4,
-            _ -> g5(ts, prog, mono, ir, cs, out)
-        }
-    }
-    machine g5(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g5_callee_saved_abi_win64_sysv64(ts, prog, mono, ir, cs, out) {
-            false -> 5,
-            _ -> g6(ts, prog, mono, ir, cs, out)
-        }
-    }
-    machine g6(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g6_register_pressure_spill_and_pe64(ts, prog, mono, ir, cs, out) {
-            false -> 6,
-            _ -> g7(ts, prog, mono, ir, cs, out)
-        }
-    }
-    machine g7(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g7_fp_xmm_regalloc(ts, prog, mono, ir, cs, out) {
-            false -> 7,
-            _ -> g8(ts, prog, mono, ir, cs, out)
-        }
-    }
-    machine g8(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g8_arm64_regalloc_and_x18_safety(ts, prog, mono, ir, cs, out) {
-            false -> 8,
-            _ -> g9(prog, ir, cs, out)
-        }
-    }
-    machine g9(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g9_exhaustive_introspect_and_plan_verifier(prog, ir, cs, out) {
-            false -> 9,
-            _ -> g10(prog, ir, cs, out)
-        }
-    }
-    machine g10(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g10_wave2_a64_spill_and_dup_broadcast(prog, ir, cs, out) {
-            false -> 10,
-            _ -> g11(prog, ir, cs, out)
-        }
-    }
-    machine g11(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g11_wave3_simd_abi_and_dead_vec_dce(prog, ir, cs, out) {
-            false -> 11,
-            _ -> g12(prog, ir, cs, out)
-        }
-    }
-    machine g12(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g12_wave4_simd_regalloc_and_movemask(prog, ir, cs, out) {
-            false -> 12,
-            _ -> g13(prog, ir, cs, out)
-        }
-    }
-    machine g13(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g13_wave5_csel_ifconv_and_regprefs(prog, ir, cs, out) {
-            false -> 13,
-            _ -> 0
-        }
-    }
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g1_frameless_leaf_and_place_promo(ts, prog, mono, ir, cs, out));
+}
+
+machine m21_g2_imm_folding_and_peepholes(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g2_imm_folding_and_peepholes(ts, prog, mono, ir, cs, out));
+}
+
+machine m21_g3_fused_cmp_and_fallthrough(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g3_fused_cmp_and_fallthrough(ts, prog, mono, ir, cs, out));
+}
+
+machine m21_g4_self_tail_loop_and_rsl_copy(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g4_self_tail_loop_and_rsl_copy(ts, prog, mono, ir, cs, out));
+}
+
+machine m21_g5_callee_saved_abi_win64_sysv64(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g5_callee_saved_abi_win64_sysv64(ts, prog, mono, ir, cs, out));
+}
+
+machine m21_g6_register_pressure_spill_and_pe64(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g6_register_pressure_spill_and_pe64(ts, prog, mono, ir, cs, out));
+}
+
+machine m21_g7_fp_xmm_regalloc(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g7_fp_xmm_regalloc(ts, prog, mono, ir, cs, out));
+}
+
+machine m21_g8_arm64_regalloc_and_x18_safety(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g8_arm64_regalloc_and_x18_safety(ts, prog, mono, ir, cs, out));
+}
+
+machine m21_g9_exhaustive_introspect_and_plan_verifier(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g9_exhaustive_introspect_and_plan_verifier(prog, ir, cs, out));
+}
+
+machine m21_g10_wave2_a64_spill_and_dup_broadcast(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g10_wave2_a64_spill_and_dup_broadcast(prog, ir, cs, out));
+}
+
+machine m21_g11_wave3_simd_abi_and_dead_vec_dce(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g11_wave3_simd_abi_and_dead_vec_dce(prog, ir, cs, out));
+}
+
+machine m21_g12_wave4_simd_regalloc_and_movemask(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g12_wave4_simd_regalloc_and_movemask(prog, ir, cs, out));
+}
+
+machine m21_g13_wave5_csel_ifconv_and_regprefs(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g13_wave5_csel_ifconv_and_regprefs(prog, ir, cs, out));
 }

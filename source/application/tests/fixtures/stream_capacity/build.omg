@@ -19,4 +19,6 @@ machine build(builder: @mutable BuildPlan) {
     ];
     _ = |dependency|::add(builder, system, @reach[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    let g: TestGroup = builder.tests.group::<|app|::StreamCapacityTests::run>();
+    g.inputs.private_filesystem = true;
 }

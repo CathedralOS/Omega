@@ -163,3 +163,54 @@ public machine run_all_soundness_diag(
         _ -> 0u64
     }
 }
+
+public trait SoundnessTests {
+    machine run(
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState
+    ) crashes? Trap terminates?;
+}
+
+public data SoundnessTestFn = machine(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) crashes? Trap terminates?;
+
+public machine with_soundness_arenas<const Test: SoundnessTestFn>()
+crashes? Trap
+terminates?
+{
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |cst|::CheckState;
+    Test(@mutable ts, @mutable prog, @mutable ir, @mutable cs);
+}
+
+machine require_zero(status: u64) crashes? Trap {
+    transition status == 0u64 {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {}
+    machine fail() crashes Trap {
+        crash Trap;
+    }
+}
+
+machine soundness_all_cases(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    require_zero(run_all_soundness_diag(ts, prog, ir, cs));
+}

@@ -38,6 +38,7 @@ use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
+use app_test_fixtures.omg as fix;
 
 // Lower, check, and append every DECL_MACHINE in `prog` (in ascending DeclId order) to `pm`.
 machine compile_all_diag(
@@ -748,19 +749,138 @@ machine g5_loader_stdlib_and_build_omg(
         && g5_qualified_array_elements(ts, prog, mono, ir, cs)
 }
 
-public machine run_all_diag(
+machine modres_g1_direct_file_imports(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) -> u8 terminates? {
-    transition {
-        g1_direct_file_imports(ts, prog, mono, ir, cs) != 0 -> 1,
-        !g2_visibility_and_direct_deps(ts, prog, mono, ir, cs) -> 2,
-        !g3_public_addresses_across_moves(ts, prog, mono, ir, cs) -> 3,
-        !g4_generated_file_imports(ts, prog, mono, ir, cs) -> 4,
-        !g5_loader_stdlib_and_build_omg(ts, prog, mono, ir, cs) -> 5,
-        _ -> 0
-    }
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g1_direct_file_imports(ts, prog, mono, ir, cs) == 0);
+}
+
+machine modres_g2_visibility_and_direct_deps(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g2_visibility_and_direct_deps(ts, prog, mono, ir, cs));
+}
+
+machine modres_g3_public_addresses_across_moves(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g3_public_addresses_across_moves(ts, prog, mono, ir, cs));
+}
+
+machine modres_g4_generated_file_imports(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g4_generated_file_imports(ts, prog, mono, ir, cs));
+}
+
+machine modres_g5_uses_and_omega_rel(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g5_uses_and_omega_rel(ts));
+}
+
+machine modres_g5_build_parsing(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g5_build_parsing(ts));
+}
+
+machine modres_g5_build_parsing_b(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g5_build_parsing_b(ts));
+}
+
+machine modres_g5_mono_array_field(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g5_mono_array_field(ts, prog, mono, ir, cs));
+}
+
+machine modres_g5_qualified_domain_carrier(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g5_qualified_domain_carrier(ts, prog));
+}
+
+machine modres_g5_result_domain_overloads(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g5_result_domain_overloads(ts, prog));
+}
+
+machine modres_g5_qualified_array_elements(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g5_qualified_array_elements(ts, prog, mono, ir, cs));
 }

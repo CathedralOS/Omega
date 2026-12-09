@@ -41,6 +41,7 @@ use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use app_test_fixtures.omg as fix;
 
 // --- Compact helpers ---
 
@@ -709,49 +710,147 @@ machine g11_track_b_wire_and_some(
     ok_call && ok_rec && ok_case && ok_some
 }
 
-// --- Public Layer 9 Runner (11/11 groups) ---
-
-public machine run_all_diag(
+machine m16_g1_runtime_callables(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState,
-    out: @mutable |obuf|::OutputBuffer
-) -> u64 terminates? {
-    transition {
-        !g1_runtime_callables(ts, prog, ir, cs) -> 1,
-        !g2_static_vs_runtime_callables(ts, prog, ir, cs) -> 2,
-        !g3_some_packages_layout(ts, prog, ir, cs) -> 3,
-        !g4_some_openings_and_owning(ts, prog, ir, cs) -> 4,
-        !g5_dispatch_and_native(ts, prog, mono, ir, cs, out) -> 5,
-        !g6_hermetic_const_eval(ts, prog) -> 6,
-        !g7_reflection(ts, prog, mono, ir, cs) -> 7,
-        !g8_dependent_values(ts, prog, ir, cs) -> 8,
-        !g9_constants(ts, prog) -> 9,
-        !g10_addresses_align_layout(ts, prog, mono, ir, cs, out) -> 10,
-        !g11_track_b_wire_and_some(ts, prog, mono, ir, cs) -> 11,
-        _ -> 0
-    }
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g1_runtime_callables(ts, prog, ir, cs));
 }
 
-public machine run_all(
+machine m16_g2_static_vs_runtime_callables(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g2_static_vs_runtime_callables(ts, prog, ir, cs));
+}
+
+machine m16_g3_some_packages_layout(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g3_some_packages_layout(ts, prog, ir, cs));
+}
+
+machine m16_g4_some_openings_and_owning(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g4_some_openings_and_owning(ts, prog, ir, cs));
+}
+
+machine m16_g5_dispatch_and_native(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
-    g1_runtime_callables(ts, prog, ir, cs)
-        && g2_static_vs_runtime_callables(ts, prog, ir, cs)
-        && g3_some_packages_layout(ts, prog, ir, cs)
-        && g4_some_openings_and_owning(ts, prog, ir, cs)
-        && g5_dispatch_and_native(ts, prog, mono, ir, cs, out)
-        && g6_hermetic_const_eval(ts, prog)
-        && g7_reflection(ts, prog, mono, ir, cs)
-        && g8_dependent_values(ts, prog, ir, cs)
-        && g9_constants(ts, prog)
-        && g10_addresses_align_layout(ts, prog, mono, ir, cs, out)
-        && g11_track_b_wire_and_some(ts, prog, mono, ir, cs)
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g5_dispatch_and_native(ts, prog, mono, ir, cs, out));
+}
+
+machine m16_g6_hermetic_const_eval(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g6_hermetic_const_eval(ts, prog));
+}
+
+machine m16_g7_reflection(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g7_reflection(ts, prog, mono, ir, cs));
+}
+
+machine m16_g8_dependent_values(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g8_dependent_values(ts, prog, ir, cs));
+}
+
+machine m16_g9_constants(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g9_constants(ts, prog));
+}
+
+machine m16_g10_addresses_align_layout(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g10_addresses_align_layout(ts, prog, mono, ir, cs, out));
+}
+
+machine m16_g11_track_b_wire_and_some(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g11_track_b_wire_and_some(ts, prog, mono, ir, cs));
 }

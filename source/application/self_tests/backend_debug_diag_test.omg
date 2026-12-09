@@ -21,6 +21,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use cli/diagnostics.omg as diag;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
+use app_test_fixtures.omg as fix;
 
 machine rd_u16_le(b: @[u8], off: u64) -> u16
 requires off < 1000000, off + 2 <= b.length terminates? {
@@ -458,59 +459,101 @@ machine test_g8_e2e_multi_fn_unwind_line(
         && neg_unchecked
 }
 
-// --- Layer 15 Dispatcher (returns 0 on all pass, or failing group 1..8) ---
+machine m22_g1_target_neutral_tables()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g1_target_neutral_tables());
+}
 
-public machine run_all_diag(
+machine m22_g2_pe64_x64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> u8 terminates? {
-    transition test_g1_target_neutral_tables() {
-        true -> g2(ts, prog, ir, cs, out),
-        _ -> 1
-    }
-    machine g2(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g2_pe64_x64_debug(ts, prog, ir, cs, out) {
-            true -> g3(ts, prog, ir, cs, out),
-            _ -> 2
-        }
-    }
-    machine g3(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g3_pe64_arm64_debug(ts, prog, ir, cs, out) {
-            true -> g4(ts, prog, ir, cs, out),
-            _ -> 3
-        }
-    }
-    machine g4(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g4_elf64_debug(ts, prog, ir, cs, out) {
-            true -> g5(ts, prog, ir, cs, out),
-            _ -> 4
-        }
-    }
-    machine g5(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g5_macho64_debug(ts, prog, ir, cs, out) {
-            true -> g6(ts, prog, ir, cs, out),
-            _ -> 5
-        }
-    }
-    machine g6(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g6_diagnostics_renderer(ts, prog, ir, cs) {
-            true -> g7(ts, prog, ir, cs, out),
-            _ -> 6
-        }
-    }
-    machine g7(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g7_package_wave_scheduler() {
-            true -> g8(ts, prog, ir, cs, out),
-            _ -> 7
-        }
-    }
-    machine g8(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_g8_e2e_multi_fn_unwind_line(ts, prog, ir, cs, out) {
-            true -> 0,
-            _ -> 8
-        }
-    }
+)
+    satisfies |fix|::AppTsProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g2_pe64_x64_debug(ts, prog, ir, cs, out));
+}
+
+machine m22_g3_pe64_arm64_debug(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppTsProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g3_pe64_arm64_debug(ts, prog, ir, cs, out));
+}
+
+machine m22_g4_elf64_debug(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppTsProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g4_elf64_debug(ts, prog, ir, cs, out));
+}
+
+machine m22_g5_macho64_debug(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppTsProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g5_macho64_debug(ts, prog, ir, cs, out));
+}
+
+machine m22_g6_diagnostics_renderer(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g6_diagnostics_renderer(ts, prog, ir, cs));
+}
+
+machine m22_g7_package_wave_scheduler()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g7_package_wave_scheduler());
+}
+
+machine m22_g8_e2e_multi_fn_unwind_line(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppTsProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g8_e2e_multi_fn_unwind_line(ts, prog, ir, cs, out));
 }

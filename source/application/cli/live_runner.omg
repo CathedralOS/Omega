@@ -177,26 +177,6 @@ terminates? {
     }
 }
 
-public machine is_self_test_arg(av: @|cli_spec|::CliArgv) -> bool terminates? {
-    transition av.argc == 1 {
-        true -> check_span(av, av.arg_start[0] as u64, av.arg_len[0] as u64),
-        _ -> false
-    }
-    machine check_span(av: @|cli_spec|::CliArgv, s: u64, l: u64) -> bool terminates? {
-        transition s <= 2048 && l <= 2048 {
-            true -> check_end(av, s, s + l),
-            _ -> false
-        }
-    }
-    machine check_end(av: @|cli_spec|::CliArgv, s: u64, e: u64) -> bool
-    requires s <= e terminates? {
-        transition e <= 2048 {
-            true -> |lr_hlp|::slice_eq(@av.buf[s..e], "--self-test"),
-            _ -> false
-        }
-    }
-}
-
 // --- Direct OS Argv Leaf Command Handlers (Multi-File Project Loader) ---
 
 machine os_exec_with_file(
@@ -949,7 +929,7 @@ reaches |process_exit|::ProcessExit
         _ -> |cli_spec|::parse_spec_cli(av, @mutable plan)
     };
     transition parse_rc != |cli_spec|::EXIT_COMPLETE {
-        true -> fail_usage(parse_rc as i32, "usage: omega [--check | --emit-psi <out.psi> | build | scan | run | psi inspect | packages | source parse | --self-test] ..."),
+        true -> fail_usage(parse_rc as i32, "usage: omega [--check | --emit-psi <out.psi> | build | scan | run | psi inspect | packages | source parse] ..."),
         _ -> blocks? dispatch_plan(av, @plan)
     }
 
@@ -1069,7 +1049,7 @@ reaches |process_exit|::ProcessExit
         |console|::Console::write_line("  omega psi inspect (--artifact <file.psi> | --machine <name> <root.omg>)");
         |console|::Console::write_line("  omega source parse [--] <file.omg>");
         |console|::Console::write_line("  omega packages <install|update|audit|help> [options]");
-        |console|::Console::write_line("  omega --self-test | --help (-h) | --version (-V)");
+        |console|::Console::write_line("  omega --help (-h) | --version (-V)");
         |console|::Console::write_line("");
         |console|::Console::write_line("Options:");
         |console|::Console::write_line("  -o, --output <path>        Output executable or artifact path");

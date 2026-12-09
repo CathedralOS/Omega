@@ -37,6 +37,11 @@ Bundled libraries under [`source/library/`](../../source/library/) (`core`,
 `allocation`, `system`, and others) are **not** restricted to this subset.
 They belong to full Omega.
 
+Test files named `*_test.omg` under the guarded roots are also exempt from
+this subset check: they stay outside the self-hosted compiler closure and use
+full-Omega requirement traits, `satisfies` edges, callable aliases, and generic
+test adapters ([testing.md](../../wiki/spec/build/testing.md)).
+
 ## Dependency loading boundary
 
 Under [validation subjects](../../wiki/spec/build/validation_subjects.md), a

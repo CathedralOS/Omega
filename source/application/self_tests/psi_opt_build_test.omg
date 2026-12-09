@@ -20,6 +20,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use cli/standalone.omg as cli;
 use cli/diagnostics.omg as diag;
+use app_test_fixtures.omg as fix;
 
 // --- Shared minimal FlatIR builder helpers ---
 
@@ -760,19 +761,136 @@ machine test_g12_macho64_and_diags() -> bool terminates? {
         && m182.length > 10 && m195.length > 10
 }
 
-// --- Public Layer 18 Diagnostic Entry Point (returns 0 on 12/12 pass, or 1..12 failing group) ---
+machine m25_g1_all_six_psi_passes(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g1_all_six_psi_passes(prog, ir, cs));
+}
 
-public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-    transition test_g1_all_six_psi_passes(prog, ir, cs) { true -> g2(ts, prog, ir, cs), _ -> 1 }
-    machine g2(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g2_unsupported_and_recheck_defect(prog, ir, cs) { true -> g3(ts, prog, ir, cs), _ -> 2 } }
-    machine g3(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g3_identity_rollback_preopt_and_proof_protect(prog, ir, cs) { true -> g4(ts, prog, ir, cs), _ -> 3 } }
-    machine g4(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g4_deadlock_lock_orders(prog, ir, cs) { true -> g5(ts, prog, ir, cs), _ -> 4 } }
-    machine g5(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g5_completion_signals(prog, ir, cs) { true -> g6(ts, prog, ir, cs), _ -> 5 } }
-    machine g6(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g6_cfg_exact_held_wait(prog, ir, cs) { true -> g7(ts, prog, ir, cs), _ -> 6 } }
-    machine g7(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g7_callback_and_irq_preempt(prog, ir, cs) { true -> g8(ts, prog, ir, cs), _ -> 7 } }
-    machine g8(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g8_interpreted_build_eval_pos(ts, prog, ir, cs) { true -> g9(ts, prog, ir, cs), _ -> 8 } }
-    machine g9(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g9_interpreted_build_eval_neg(ts, prog, ir, cs) { true -> g10(), _ -> 9 } }
-    machine g10() -> u64 terminates? { transition test_g10_pe64_verify() { true -> g11(), _ -> 10 } }
-    machine g11() -> u64 terminates? { transition test_g11_elf64_verify() { true -> g12(), _ -> 11 } }
-    machine g12() -> u64 terminates? { transition test_g12_macho64_and_diags() { true -> 0, _ -> 12 } }
+machine m25_g2_unsupported_and_recheck_defect(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g2_unsupported_and_recheck_defect(prog, ir, cs));
+}
+
+machine m25_g3_identity_rollback_preopt_and_proof_protect(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g3_identity_rollback_preopt_and_proof_protect(prog, ir, cs));
+}
+
+machine m25_g4_deadlock_lock_orders(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g4_deadlock_lock_orders(prog, ir, cs));
+}
+
+machine m25_g5_completion_signals(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g5_completion_signals(prog, ir, cs));
+}
+
+machine m25_g6_cfg_exact_held_wait(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g6_cfg_exact_held_wait(prog, ir, cs));
+}
+
+machine m25_g7_callback_and_irq_preempt(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g7_callback_and_irq_preempt(prog, ir, cs));
+}
+
+machine m25_g8_interpreted_build_eval_pos(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g8_interpreted_build_eval_pos(ts, prog, ir, cs));
+}
+
+machine m25_g9_interpreted_build_eval_neg(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g9_interpreted_build_eval_neg(ts, prog, ir, cs));
+}
+
+machine m25_g10_pe64_verify()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g10_pe64_verify());
+}
+
+machine m25_g11_elf64_verify()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g11_elf64_verify());
+}
+
+machine m25_g12_macho64_and_diags()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g12_macho64_and_diags());
 }

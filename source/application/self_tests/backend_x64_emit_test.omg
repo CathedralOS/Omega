@@ -13,6 +13,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use app_test_fixtures.omg as fix;
 
 machine lower_plain(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |mono|::reset_mono(mono);
@@ -361,44 +362,106 @@ machine test_emit_u32x4_simd_packed(ts: @mutable |lex|::TokenStream, prog: @muta
     ok_a64 && ok_sh0 && neg_oob
 }
 
-public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-    transition |emit|::lifecycle_example(prog, ir, cs, out) { false -> 1, _ -> t2(ts, prog, mono, ir, cs, out) }
-    machine t2(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_emit_add_consts(ts, prog, mono, ir, cs, out) { false -> 2, _ -> t3(ts, prog, mono, ir, cs, out) }
-    }
-    machine t3(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_emit_mutable_flow(ts, prog, mono, ir, cs, out) { false -> 3, _ -> t4(ts, prog, mono, ir, cs, out) }
-    }
-    machine t4(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_emit_void(ts, prog, mono, ir, cs, out) { false -> 4, _ -> t5(ts, prog, mono, ir, cs, out) }
-    }
-    machine t5(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_emit_neg_refuses_unchecked(ts, prog, mono, ir, cs, out) { false -> 5, _ -> t6(ts, prog, mono, ir, cs, out) }
-    }
-    machine t6(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_emit_transition_fixups(ts, prog, mono, ir, cs, out) { false -> 6, _ -> t7(ts, prog, mono, ir, cs, out) }
-    }
-    machine t7(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_emit_multi_machine_call(ts, prog, mono, ir, cs, out) { false -> 7, _ -> t8(ts, prog, mono, ir, cs, out) }
-    }
-    machine t8(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_emit_data_record(ts, prog, mono, ir, cs, out) { false -> 8, _ -> t9(ts, prog, mono, ir, cs, out) }
-    }
-    machine t9(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_emit_array_and_borrow(ts, prog, mono, ir, cs, out) { false -> 9, _ -> t10(ts, prog, mono, ir, cs, out) }
-    }
-    machine t10(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_emit_const_ops_and_casts(ts, prog, mono, ir, cs, out) { false -> 10, _ -> t11(ts, prog, mono, ir, cs, out) }
-    }
-    machine t11(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_emit_shifts_and_logic(ts, prog, mono, ir, cs, out) { false -> 11, _ -> t12(ts, prog, mono, ir, cs, out) }
-    }
-    machine t12(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-        transition test_emit_win64_and_sysv64_stack_args(ts, prog, mono, ir, cs, out)
-            && test_emit_u32x4_simd_packed(ts, prog, mono, ir, cs, out) { false -> 12, _ -> 0 }
-    }
+machine emit_lifecycle_example(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(|emit|::lifecycle_example(prog, ir, cs, out));
 }
 
-public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-    run_all_diag(ts, prog, mono, ir, cs, out) == 0
+machine emit_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_emit_add_consts(ts, prog, mono, ir, cs, out));
+}
+
+machine emit_mutable_flow(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_emit_mutable_flow(ts, prog, mono, ir, cs, out));
+}
+
+machine emit_void(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_emit_void(ts, prog, mono, ir, cs, out));
+}
+
+machine emit_neg_refuses_unchecked(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_emit_neg_refuses_unchecked(ts, prog, mono, ir, cs, out));
+}
+
+machine emit_transition_fixups(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_emit_transition_fixups(ts, prog, mono, ir, cs, out));
+}
+
+machine emit_multi_machine_call(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_emit_multi_machine_call(ts, prog, mono, ir, cs, out));
+}
+
+machine emit_data_record(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_emit_data_record(ts, prog, mono, ir, cs, out));
+}
+
+machine emit_array_and_borrow(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_emit_array_and_borrow(ts, prog, mono, ir, cs, out));
+}
+
+machine emit_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_emit_const_ops_and_casts(ts, prog, mono, ir, cs, out));
+}
+
+machine emit_shifts_and_logic(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_emit_shifts_and_logic(ts, prog, mono, ir, cs, out));
+}
+
+machine emit_win64_and_sysv64_stack_args(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_emit_win64_and_sysv64_stack_args(ts, prog, mono, ir, cs, out));
+}
+
+machine emit_u32x4_simd_packed(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_emit_u32x4_simd_packed(ts, prog, mono, ir, cs, out));
 }

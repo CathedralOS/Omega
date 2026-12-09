@@ -556,21 +556,154 @@ machine test_wave2a_ingest_and_termination(ts: @mutable |lex|::TokenStream, prog
         && ok_term_pos && ok_term_neg_self && ok_term_neg_mut && ok_term_neg_subcyc
 }
 
-public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
-    test_type_id_ranges_and_masks()
-        && |index|::lifecycle_example(ts, prog)
-        && test_index_file(ts, prog)
-        && test_index_bare_use_empty_data_void_machine(ts, prog)
-        && test_index_braces_in_strings_and_comments(ts, prog)
-        && test_index_neg_malformed(ts, prog)
-        && test_index_exact_file_imports_and_refusals(ts, prog)
-        && test_index_named_callable_aliases_and_inline_refusals(ts, prog)
-        && test_index_evidence_binders_and_refusals(ts, prog)
-        && test_index_nested_machine_scopes_and_layout(ts, prog)
-        && test_index_track_a_policies_and_qual_traits(ts, prog)
-        && test_index_track_a_refinements_and_bit_plans(ts, prog)
-        && test_index_track_a_r3_remediation(ts, prog)
-        && test_index_m3_track_b_and_hooks(ts, prog)
-        && test_wave2a_trait_sig_and_contracts(ts, prog)
-        && test_wave2a_ingest_and_termination(ts, prog)
+public trait IndexTests {
+    machine run(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) crashes? Trap terminates?;
+}
+
+public data IndexTestFn = machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) crashes? Trap terminates?;
+
+public machine with_index_arenas<const Test: IndexTestFn>()
+crashes? Trap
+terminates?
+{
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |pops|::ProgramArena;
+    Test(@mutable ts, @mutable prog);
+}
+
+machine require_true(ok: bool) crashes? Trap {
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {}
+    machine fail() crashes? Trap { crash Trap; }
+}
+
+machine index_lifecycle_example(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|index|::lifecycle_example(ts, prog));
+}
+
+machine index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_index_file(ts, prog));
+}
+
+machine index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_index_bare_use_empty_data_void_machine(ts, prog));
+}
+
+machine index_braces_in_strings_and_comments(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_index_braces_in_strings_and_comments(ts, prog));
+}
+
+machine index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_index_neg_malformed(ts, prog));
+}
+
+machine index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_index_exact_file_imports_and_refusals(ts, prog));
+}
+
+machine index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_index_named_callable_aliases_and_inline_refusals(ts, prog));
+}
+
+machine index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_index_evidence_binders_and_refusals(ts, prog));
+}
+
+machine index_nested_machine_scopes_and_layout(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_index_nested_machine_scopes_and_layout(ts, prog));
+}
+
+machine index_track_a_policies_and_qual_traits(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_index_track_a_policies_and_qual_traits(ts, prog));
+}
+
+machine index_track_a_refinements_and_bit_plans(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_index_track_a_refinements_and_bit_plans(ts, prog));
+}
+
+machine index_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_index_track_a_r3_remediation(ts, prog));
+}
+
+machine index_type_id_ranges_and_masks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_type_id_ranges_and_masks());
+}
+
+machine index_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_index_m3_track_b_and_hooks(ts, prog));
+}
+
+machine index_wave2a_trait_sig_and_contracts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_wave2a_trait_sig_and_contracts(ts, prog));
+}
+
+machine index_wave2a_ingest_and_termination(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_wave2a_ingest_and_termination(ts, prog));
 }

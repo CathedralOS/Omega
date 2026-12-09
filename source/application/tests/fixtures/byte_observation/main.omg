@@ -1,5 +1,36 @@
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 
+trait ByteObservationTests {
+    machine run() crashes? Trap;
+}
+
+machine check_utf8_witness() satisfies ByteObservationTests::run crashes? Trap {
+    let ascii: [u8; 1] = [65];
+    let invalid: [u8; 1] = [255];
+    let utf8_ok: @[u8] = @ascii[..];
+    let utf8_bad: @[u8] = @invalid[..];
+    transition |bytes|::valid_utf8(utf8_ok) && !|bytes|::valid_utf8(utf8_bad) {
+        true -> {},
+        _ -> { crash Trap; }
+    }
+}
+
+machine check_byte_predicates() satisfies ByteObservationTests::run crashes? Trap {
+    let sample: [u8; 4] = [65, 0, 127, 255];
+    let nul_free: [u8; 2] = [65, 255];
+    let empty: @[u8] = @sample[0..0];
+    let ok: bool = |bytes|::no_nul(@nul_free[..])
+        && !|bytes|::no_nul(@sample[..])
+        && |bytes|::ascii_only(@sample[0..1])
+        && !|bytes|::ascii_only(@sample[2..4])
+        && !|bytes|::non_empty(empty)
+        && |bytes|::non_empty(@sample[0..1]);
+    transition ok {
+        true -> {},
+        _ -> { crash Trap; }
+    }
+}
+
 machine main() crashes? Trap {
     let ascii: [u8; 1] = [65];
     let invalid: [u8; 1] = [255];
