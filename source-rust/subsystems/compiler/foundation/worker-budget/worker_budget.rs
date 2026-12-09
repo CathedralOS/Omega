@@ -458,7 +458,7 @@ struct ScopeState {
     pool: Option<Arc<PoolState>>,
     pending: AtomicUsize,
     panic: Mutex<Option<Box<dyn Any + Send>>>,
-    done_mu: Mutex<()>,
+    done_mu: Mutex<bool>,
     done_cv: Condvar,
     local_queue: Mutex<VecDeque<Task>>,
 }
@@ -473,7 +473,8 @@ impl ScopeState {
 
     fn finish_one(&self) {
         if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
-            let _guard = self.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+            let mut done = self.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+            *done = true;
             self.done_cv.notify_one();
         }
     }
@@ -541,9 +542,12 @@ where
     let pool = current_pool().filter(|p| p.workers > 1);
     let state = ScopeState {
         pool,
-        pending: AtomicUsize::new(0),
+        // Count the root `op` body itself as 1 pending unit so `pending` can
+        // transition `1 -> 0` at most once (only after `op` and every spawned
+        // descendant task have finished).
+        pending: AtomicUsize::new(1),
         panic: Mutex::new(None),
-        done_mu: Mutex::new(()),
+        done_mu: Mutex::new(false),
         done_cv: Condvar::new(),
         local_queue: Mutex::new(VecDeque::new()),
     };
@@ -553,6 +557,7 @@ where
     };
 
     let body_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| op(&scope_handle)));
+    state.finish_one();
 
     if let Some(pool) = state.pool.as_ref() {
         while state.pending.load(Ordering::Acquire) > 0 {
@@ -560,12 +565,17 @@ where
                 task.execute();
             } else {
                 let guard = state.done_mu.lock().unwrap_or_else(|e| e.into_inner());
-                if state.pending.load(Ordering::Acquire) > 0 {
+                if !*guard {
                     let _ = state.done_cv.wait_timeout(guard, Duration::from_micros(50));
                 }
             }
         }
-        let _guard = state.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+        // Wait until the unique final task has set `*done = true`, signaled
+        // `done_cv`, and released `done_mu` before `state` leaves the stack.
+        let mut done = state.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+        while !*done {
+            done = state.done_cv.wait(done).unwrap_or_else(|e| e.into_inner());
+        }
     } else {
         loop {
             let next = state
@@ -598,7 +608,7 @@ where
     if len == 0 {
         return;
     }
-    let step = step.max(1);
+    let step = step.max(1).min(len);
     let Some(pool) = current_pool().filter(|p| p.workers > 1) else {
         let next = AtomicUsize::new(0);
         run_worker(&next, len, step);
@@ -617,13 +627,14 @@ where
         step: usize,
         remaining_helpers: AtomicUsize,
         panic: Mutex<Option<Box<dyn Any + Send>>>,
-        done_mu: Mutex<()>,
+        done_mu: Mutex<bool>,
         done_cv: Condvar,
         run_worker: &'a W,
     }
 
     unsafe fn run_helper<W: Fn(&AtomicUsize, usize, usize) + Sync>(ptr: *mut ()) {
-        // SAFETY: Caller blocks until `remaining_helpers == 0` and acquires `done_mu`.
+        // SAFETY: Caller waits on `done_mu` until `*done == true`, guaranteeing
+        // `shared` outlives this helper's final `done_cv.notify_one()` and unlock.
         let shared = unsafe { &*ptr.cast::<BatchShared<'_, W>>() };
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             (shared.run_worker)(&shared.next_idx, shared.len, shared.step);
@@ -636,7 +647,8 @@ where
             shared.next_idx.store(shared.len, Ordering::Relaxed);
         }
         if shared.remaining_helpers.fetch_sub(1, Ordering::AcqRel) == 1 {
-            let _guard = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+            let mut done = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+            *done = true;
             shared.done_cv.notify_one();
         }
     }
@@ -648,7 +660,7 @@ where
         step,
         remaining_helpers: AtomicUsize::new(helpers),
         panic: Mutex::new(None),
-        done_mu: Mutex::new(()),
+        done_mu: Mutex::new(false),
         done_cv: Condvar::new(),
         run_worker: &run_worker,
     };
@@ -670,14 +682,19 @@ where
             task.execute();
         } else {
             let guard = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
-            if shared.remaining_helpers.load(Ordering::Acquire) > 0 {
+            if !*guard {
                 let _ = shared
                     .done_cv
                     .wait_timeout(guard, Duration::from_micros(50));
             }
         }
     }
-    let _guard = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+    // Wait until the final helper has set `*done = true`, signaled `done_cv`,
+    // and released `done_mu` before `shared` leaves the caller's stack.
+    let mut done = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+    while !*done {
+        done = shared.done_cv.wait(done).unwrap_or_else(|e| e.into_inner());
+    }
 
     if let Err(payload) = caller_res {
         std::panic::resume_unwind(payload);
@@ -820,6 +837,44 @@ mod tests {
                 .map(|x| if x == 17 || x == 33 { Err(x) } else { Ok(x) })
                 .collect();
             assert_eq!(err, Err(17));
+        });
+    }
+
+    #[test]
+    fn rapid_parallel_and_scoped_barriers_never_race_on_stack_state() {
+        let budget = ExecutionBudget::with_workers(8).unwrap();
+        budget.run(|| {
+            for round in 0..500usize {
+                let mut left: Vec<usize> = (0..24).map(|i| i + round).collect();
+                let mut right: Vec<usize> = (0..24).map(|i| i * 3).collect();
+                let mut out = Vec::new();
+                left.par_iter_mut()
+                    .zip_eq(right.par_iter_mut())
+                    .enumerate()
+                    .map(|(idx, (a, b))| {
+                        *a = a.wrapping_add(idx);
+                        *b = b.wrapping_add(idx);
+                        *a + *b
+                    })
+                    .collect_into_vec(&mut out);
+                // Overwrite the caller stack immediately after `execute_indexed` returns.
+                let mut stack_scrub = [0xA5u8; 2048];
+                std::hint::black_box(&mut stack_scrub);
+                assert_eq!(out.len(), 24);
+
+                let acc = AtomicUsize::new(0);
+                let acc_ref = &acc;
+                scope(|s| {
+                    for i in 0..16usize {
+                        s.spawn(move |_| {
+                            acc_ref.fetch_add(i, Ordering::Relaxed);
+                        });
+                    }
+                });
+                let mut stack_scrub_2 = [0x5Au8; 2048];
+                std::hint::black_box(&mut stack_scrub_2);
+                assert_eq!(acc.load(Ordering::Relaxed), (0..16).sum());
+            }
         });
     }
 }
