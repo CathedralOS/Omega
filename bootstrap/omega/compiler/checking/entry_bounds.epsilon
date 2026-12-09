@@ -183,8 +183,39 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine literal(row: OmegaBinaryExpressionSyntax, kind: i32, right: OmegaExpressionSyntax) {
         transition right.kind {
             OmegaExpressionKind::Integer -> scan(row, kind, right)
+            OmegaExpressionKind::Unary -> signed_unary(row, kind, self.parser.unary_expressions[right.payload0])
             OmegaExpressionKind::Path -> path_bound(row, kind, right)
             OmegaExpressionKind::Binary -> return self.decode_sum_bound(source, state_index, row)
+            _ -> unsupported()
+        }
+    }
+    machine signed_unary(row: OmegaBinaryExpressionSyntax, kind: i32, unary: OmegaUnaryExpressionSyntax) {
+        transition unary.operator {
+            OmegaUnaryOperatorKind::Negate -> signed_neg_operand(row, kind, self.parser.expressions[unary.operand])
+            _ -> unsupported()
+        }
+    }
+    machine signed_neg_operand(row: OmegaBinaryExpressionSyntax, kind: i32, operand: OmegaExpressionSyntax) {
+        transition (omega_signed_width(kind) > 0) && (self.bound_total < 16384) {
+            true -> signed_neg_kind(row, kind, operand)
+            _ -> unsupported()
+        }
+    }
+    machine signed_neg_kind(row: OmegaBinaryExpressionSyntax, kind: i32, operand: OmegaExpressionSyntax) {
+        transition operand.kind {
+            OmegaExpressionKind::Integer -> signed_eval(row, kind)
+            _ -> unsupported()
+        }
+    }
+    machine signed_eval(row: OmegaBinaryExpressionSyntax, kind: i32) {
+        transition self.eval_const_expr(source, row.right, kind) {
+            1 -> signed_checked(row, self.const_eval_low, self.const_eval_high)
+            _ -> unsupported()
+        }
+    }
+    machine signed_checked(row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
+        transition ((high == 0) && (low >= 0)) || ((high == -1) && (low < 0) && (low > -2147483648)) {
+            true -> signed_relation(row, low)
             _ -> unsupported()
         }
     }
@@ -315,9 +346,47 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine endpoint(row: OmegaBinaryExpressionSyntax, kind: i32, low: i32, high: i32) {
         transition (high == 0) && (low >= 0) {
-            true -> relation(row, low)
+            true -> endpoint_signed(row, kind, low)
             _ -> unsigned(row, kind, low, high)
         }
+    }
+    machine endpoint_signed(row: OmegaBinaryExpressionSyntax, kind: i32, low: i32) {
+        transition omega_signed_width(kind) > 0 {
+            true -> signed_relation(row, low)
+            _ -> relation(row, low)
+        }
+    }
+    machine signed_relation(row: OmegaBinaryExpressionSyntax, value: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> retain_signed(row, 1, value, 1, value)
+            OmegaBinaryOperatorKind::Less -> signed_strict_max(row, value)
+            OmegaBinaryOperatorKind::LessEqual -> retain_signed(row, 0, 0, 1, value)
+            OmegaBinaryOperatorKind::Greater -> signed_strict_min(row, value)
+            OmegaBinaryOperatorKind::GreaterEqual -> retain_signed(row, 1, value, 0, 0)
+            _ -> unsupported()
+        }
+    }
+    machine signed_strict_max(row: OmegaBinaryExpressionSyntax, value: i32) {
+        transition value > -2147483647 {
+            true -> retain_signed(row, 0, 0, 1, value - 1)
+            _ -> unsupported()
+        }
+    }
+    machine signed_strict_min(row: OmegaBinaryExpressionSyntax, value: i32) {
+        transition value < 2147483647 {
+            true -> retain_signed(row, 1, value + 1, 0, 0)
+            _ -> unsupported()
+        }
+    }
+    machine retain_signed(row: OmegaBinaryExpressionSyntax, has_min: i32, minimum: i32, has_max: i32, maximum: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SignedRange(has_min, has_max);
+        self.entry_bounds[self.bound_total].root = self.place_roots[row.left];
+        self.entry_bounds[self.bound_total].offset = self.place_offsets[row.left];
+        self.entry_bounds[self.bound_total].field = self.place_fields[row.left];
+        self.entry_bounds[self.bound_total].minimum = minimum;
+        self.entry_bounds[self.bound_total].maximum = maximum;
+        self.bound_total = self.bound_total + 1;
+        return 1;
     }
     machine unsigned(row: OmegaBinaryExpressionSyntax, kind: i32, low: i32, high: i32) {
         transition (kind == 32) || (kind == 64) {
@@ -467,6 +536,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine prove(index: i32, bound: OmegaEntryBound, argument: i32) {
         transition bound.kind {
             OmegaEntryBoundKind::Interval -> scalar_or_reference(index, bound, argument)
+            OmegaEntryBoundKind::SignedRange{has_min, has_max} -> proved_order(index, self.prove_signed_range(source,
+                state_index, before, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth))
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
             OmegaEntryBoundKind::VariableSum{limit, relation} -> variable(index, bound, argument, limit, relation)
             OmegaEntryBoundKind::SliceExtent{term, relation, width} -> proved_order(index, self.prove_slice_term(source, state_index, before,

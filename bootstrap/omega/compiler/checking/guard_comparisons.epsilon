@@ -17,6 +17,7 @@ data OmegaGuardGoal {
     case U64BelowMax(state: i32, before: i32, expression: i32);
     case PlaceNotEqual(root: i32, offset: i32, target: i32);
     case CellsNotEqual(left: i32, left_offset: i32, right: i32, right_offset: i32);
+    case SignedRange(root: i32, offset: i32, has_min: i32, minimum: i32, has_max: i32, maximum: i32);
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
@@ -103,6 +104,7 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
     machine signed() {
         transition goal {
             OmegaGuardGoal::Interval{root, offset, minimum, maximum} -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            OmegaGuardGoal::SignedRange{root, offset, has_min, minimum, has_max, maximum} -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
             _ -> return 0
         }
     }
@@ -261,6 +263,12 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             return self.guard_u64_below_max(state, before, expression, subject, other, strict)
         OmegaGuardGoal::PlaceNotEqual{root, offset, target} -> return 0
         OmegaGuardGoal::CellsNotEqual{left, left_offset, right, right_offset} -> return 0
+        OmegaGuardGoal::SignedRange{root, offset, has_min, minimum, has_max, maximum} ->
+            return ((has_min == 0) && (has_max == 0)) ||
+                ((has_max == 1) && (has_min == 0) && (self.guard_place(subject, root, offset) == 1) &&
+                    (self.signed_literal_at_most(other, maximum, strict) == 1)) ||
+                ((has_min == 1) && (has_max == 0) && (self.guard_place(other, root, offset) == 1) &&
+                    (self.signed_literal_at_least(subject, minimum, strict) == 1))
     }
 }
 
