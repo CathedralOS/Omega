@@ -1723,6 +1723,7 @@ dependencies = [
  "language-core",
  "optimization-selections",
  "platform-custody",
+ "rayon",
  "record-storage",
  "retained-product-selections",
  "semantic-vocabulary",
@@ -1738,6 +1739,7 @@ dependencies = [
  "target",
  "terminal-psi",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
