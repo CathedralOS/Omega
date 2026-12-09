@@ -1102,7 +1102,7 @@ impl<'m> ModuleAnalyses<'m> {
         let adapt = |slot| self.adapt(kind, slot, &[], GenericCallInputs::default(), None);
         let slots = 0..self.module.machines.len();
         let mut rows: Vec<_> = if slots.len() > 1 && worker_budget::current_workers() > 1 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             slots.into_par_iter().map(adapt).collect()
         } else {
             slots.map(adapt).collect()
@@ -1263,7 +1263,7 @@ impl<'m> ModuleAnalyses<'m> {
         family: &DescriptorRowFamily,
         roots: impl IntoIterator<Item = MachineId>,
     ) -> ReachedMachines {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
 
         let mut frontier: Vec<MachineId> = roots.into_iter().collect();
         let mut visited = vec![false; self.module.machines.len()];

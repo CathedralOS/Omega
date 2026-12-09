@@ -405,7 +405,7 @@ impl<'source> PreparedClosure<'source> {
         let (subjects, purpose) = &self.roots;
         // Read recursive data declarations separately into a single kernel signature.
         let (mathematics_result, mut witnesses) = if worker_budget::current_workers() > 1 {
-            rayon::join(
+            worker_budget::join(
                 || {
                     crate::mathematics::read_demanded(
                         typed,
@@ -647,7 +647,7 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
     };
     let (arrivals, elaborated_primary) =
         if worker_budget::current_workers() > 1 && !compilation.bindings.is_empty() {
-            rayon::join(build_arrivals, elaborate_primary)
+            worker_budget::join(build_arrivals, elaborate_primary)
         } else {
             (build_arrivals(), elaborate_primary())
         };
@@ -817,7 +817,7 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
             && !templates.is_empty()
             && !closure_ref.selections.is_empty()
         {
-            let (_, forms) = rayon::join(resolve_selections, || {
+            let (_, forms) = worker_budget::join(resolve_selections, || {
                 prepare_generic_forms(
                     typed,
                     compilation.purpose,
@@ -993,7 +993,7 @@ fn prepare_witnesses<'source>(
                     .map(|row| prepare_one(row, callee_summaries))
                     .collect()
             } else {
-                use rayon::prelude::*;
+                use worker_budget::prelude::*;
                 rows[next..wave_end]
                     .par_iter()
                     .with_max_len(1)
@@ -1019,7 +1019,7 @@ fn prepare_witnesses<'source>(
                         .map(|offset| (offset, prepare_one(&rows[next + offset], callee_summaries)))
                         .collect()
                 } else {
-                    use rayon::prelude::*;
+                    use worker_budget::prelude::*;
                     stubbed_indices
                         .into_par_iter()
                         .with_max_len(1)
@@ -1327,7 +1327,7 @@ fn prepare_generic_forms(
             if worker_budget::current_workers() == 1 || wave_end - next < 2 {
                 templates[next..wave_end].iter().map(prepare_one).collect()
             } else {
-                use rayon::prelude::*;
+                use worker_budget::prelude::*;
                 templates[next..wave_end]
                     .par_iter()
                     .with_max_len(1)
@@ -1482,7 +1482,7 @@ fn prepare_generic_forms(
     let finalized: Vec<_> = if worker_budget::current_workers() == 1 || prepared.len() < 2 {
         prepared.into_iter().map(finalize_one).collect()
     } else {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         prepared
             .into_par_iter()
             .with_max_len(1)

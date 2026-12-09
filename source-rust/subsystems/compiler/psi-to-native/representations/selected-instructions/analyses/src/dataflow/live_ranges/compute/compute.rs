@@ -45,7 +45,7 @@ pub(crate) fn compute_terminal_live_ranges(
         compute_function(index, function, live, abi).map(Arc::new)
     };
     let functions = if worker_budget::current_workers() > 1 && count >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         (0..count)
             .into_par_iter()
             .map(compute_one)

@@ -189,7 +189,7 @@ pub fn prepare_exit_requirements(
         };
 
     let functions = if worker_budget::current_workers() > 1 && function_slices.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         function_slices
             .into_par_iter()
             .map(prepare_function)

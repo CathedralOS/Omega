@@ -305,7 +305,7 @@ fn build_functions(
             })
         };
     if worker_budget::current_workers() > 1 && selected.functions.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         (0..selected.functions.len())
             .into_par_iter()
             .map(|index| build_one((index, &selected.functions[index])))

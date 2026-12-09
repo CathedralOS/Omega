@@ -31,7 +31,7 @@ pub(crate) fn build_plan(
     let external_entries = collect_external_entry_machines(legalized);
     let mut functions =
         if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 2 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             target
                 .scalar_functions
                 .par_iter()

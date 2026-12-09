@@ -72,7 +72,7 @@ fn abstract_graph_with_slots<'function, 'boundary>(
 ) -> Option<Vec<DescriptorMachine>> {
     let raw_functions = functions.into_iter().collect::<Vec<_>>();
     let functions = if worker_budget::current_workers() > 1 && raw_functions.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         raw_functions
             .par_iter()
             .map(|f| reconstruct_psi_optimization_function_seed(f))
@@ -110,7 +110,7 @@ pub fn abstract_reference_catalog_graph_with_boundary_preservation<'function, 'b
 ) -> Option<Vec<DescriptorMachine>> {
     let raw_functions = functions.into_iter().collect::<Vec<_>>();
     let functions = if worker_budget::current_workers() > 1 && raw_functions.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         raw_functions
             .par_iter()
             .map(|f| reconstruct_psi_optimization_function_seed(f))
@@ -229,7 +229,7 @@ fn catalog_graph<'function, 'boundary>(
     let type_index = StructuralTypeIndex::new(types);
     let parallel = worker_budget::current_workers() > 1 && functions.len() >= 2;
     let initial = if parallel {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         functions
             .par_iter()
             .map(|function| {

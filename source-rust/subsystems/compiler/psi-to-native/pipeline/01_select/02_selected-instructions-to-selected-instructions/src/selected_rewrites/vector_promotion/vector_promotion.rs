@@ -93,7 +93,7 @@ pub(crate) fn promote_packed_functions(
     let gpr64_class = copy_row.operands[0].class;
 
     if functions.len() > 1 && worker_budget::current_workers() > 1 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         functions.par_iter_mut().try_for_each(|function| {
             if function_has_packed_op(function) {
                 promote_function(
@@ -142,7 +142,7 @@ pub(crate) fn promote_and_simplify(
     let gpr64_class = copy_row.operands[0].class;
 
     if functions.len() > 1 && worker_budget::current_workers() > 1 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         functions.par_iter_mut().try_for_each(|function| {
             promote_function(
                 function,

@@ -44,7 +44,7 @@ impl<Root, Private: Send> BodyRoster<Root, Private> {
     ) -> Result<BodyRoster<NextRoot, NextPrivate>, Error> {
         let root = root(self.root)?;
         let private = if worker_budget::current_workers() > 1 && self.private.len() > 1 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             // Collect in declaration order so the same body owns the first
             // diagnostic and each object keeps its original position.
             let outcomes: Vec<_> = self.private.into_par_iter().map(private).collect();

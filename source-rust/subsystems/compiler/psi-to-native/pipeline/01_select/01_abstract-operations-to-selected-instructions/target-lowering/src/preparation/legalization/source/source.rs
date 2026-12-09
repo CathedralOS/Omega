@@ -129,7 +129,7 @@ pub(crate) fn derive_target_function_rosters(
     let scalar_functions = if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
         // Validate once up front so any custody error surfaces deterministically.
         let _ = build_geometries()?;
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         target
             .functions
             .par_iter()

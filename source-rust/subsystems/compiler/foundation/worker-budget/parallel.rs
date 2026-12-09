@@ -1,0 +1,1238 @@
+//! Lightweight indexed parallel iterators executed on `worker_budget`'s fixed
+//! worker pool. Supports the narrow set of operations used across the compiler:
+//! `par_iter`, `par_iter_mut`, `into_par_iter`, `par_chunks`, `enumerate`,
+//! `zip`, `with_min_len`, `with_max_len`, `map`, `map_init`, `filter`,
+//! `filter_map`, `flat_map`, `for_each`, `try_for_each`, `collect`, and `sum`.
+
+use std::cell::UnsafeCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::marker::PhantomData;
+use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::execute_indexed;
+
+/// Disjoint per-index slot storage allowing lock-free parallel writes or moves
+/// where each index is claimed by at most one worker via `AtomicUsize::fetch_add`.
+struct SlotVec<T> {
+    slots: Vec<UnsafeCell<Option<T>>>,
+}
+
+// SAFETY: Every index `0..slots.len()` is accessed by strictly one worker at a time
+// (guaranteed by unique index claiming) and synchronized before consumption.
+unsafe impl<T: Send> Sync for SlotVec<T> {}
+
+impl<T: Send> SlotVec<T> {
+    fn empty(len: usize) -> Self {
+        let mut slots = Vec::with_capacity(len);
+        slots.resize_with(len, || UnsafeCell::new(None));
+        Self { slots }
+    }
+
+    fn from_vec(items: Vec<T>) -> Self {
+        let slots = items
+            .into_iter()
+            .map(|v| UnsafeCell::new(Some(v)))
+            .collect();
+        Self { slots }
+    }
+
+    #[inline]
+    unsafe fn write(&self, index: usize, value: T) {
+        // SAFETY: Caller guarantees unique ownership of `index`.
+        unsafe { *self.slots[index].get() = Some(value) };
+    }
+
+    #[inline]
+    unsafe fn take(&self, index: usize) -> T {
+        // SAFETY: Caller guarantees unique ownership of `index` and initialized entry.
+        unsafe { (*self.slots[index].get()).take().expect("slot initialized") }
+    }
+
+    fn into_vec(self) -> Vec<T> {
+        self.slots
+            .into_iter()
+            .map(|cell| cell.into_inner().expect("every parallel slot populated"))
+            .collect()
+    }
+}
+
+/// Disjoint mutable slice wrapper for `par_iter_mut`.
+struct MutSliceRef<'a, T> {
+    ptr: *mut T,
+    len: usize,
+    _marker: PhantomData<&'a mut [T]>,
+}
+
+// SAFETY: Each index `0..len` is handed out mutably to at most one worker.
+unsafe impl<T: Send> Sync for MutSliceRef<'_, T> {}
+
+impl<'a, T: Send> MutSliceRef<'a, T> {
+    fn new(slice: &'a mut [T]) -> Self {
+        Self {
+            ptr: slice.as_mut_ptr(),
+            len: slice.len(),
+            _marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    #[allow(clippy::mut_from_ref)]
+    unsafe fn get_mut(&self, index: usize) -> &'a mut T {
+        debug_assert!(index < self.len);
+        // SAFETY: Caller guarantees unique ownership of `index < self.len`.
+        unsafe { &mut *self.ptr.add(index) }
+    }
+}
+
+/// Parallel iterator trait mirroring the subset of Rayon used across `source-rust/`.
+pub trait ParallelIterator: Sized {
+    type Item: Send;
+
+    fn collect_vec(self) -> Vec<Self::Item>;
+
+    fn map<R, F>(self, f: F) -> Map<Self, F>
+    where
+        R: Send,
+        F: Fn(Self::Item) -> R + Sync,
+    {
+        Map { base: self, f }
+    }
+
+    fn map_init<S, Init, R, F>(self, init: Init, f: F) -> MapInit<Self, Init, F>
+    where
+        Init: Fn() -> S + Sync,
+        R: Send,
+        F: Fn(&mut S, Self::Item) -> R + Sync,
+    {
+        MapInit {
+            base: self,
+            init,
+            f,
+        }
+    }
+
+    fn filter<P>(self, predicate: P) -> Filter<Self, P>
+    where
+        P: Fn(&Self::Item) -> bool + Sync,
+    {
+        Filter {
+            base: self,
+            predicate,
+        }
+    }
+
+    fn filter_map<R, F>(self, f: F) -> FilterMap<Self, F>
+    where
+        R: Send,
+        F: Fn(Self::Item) -> Option<R> + Sync,
+    {
+        FilterMap { base: self, f }
+    }
+
+    fn flat_map<I, F>(self, f: F) -> FlatMap<Self, F>
+    where
+        I: IntoParallelIterator,
+        F: Fn(Self::Item) -> I + Sync,
+    {
+        FlatMap { base: self, f }
+    }
+
+    fn for_each<F>(self, f: F)
+    where
+        F: Fn(Self::Item) + Sync,
+    {
+        for item in self.collect_vec() {
+            f(item);
+        }
+    }
+
+    fn try_for_each<E, F>(self, f: F) -> Result<(), E>
+    where
+        E: Send,
+        F: Fn(Self::Item) -> Result<(), E> + Sync,
+    {
+        let items = self.collect_vec();
+        let len = items.len();
+        let slots = SlotVec::from_vec(items);
+        let cancelled = AtomicBool::new(false);
+        let errors: SlotVec<Option<E>> = SlotVec::empty(len);
+        execute_indexed(len, 1, |next_idx, total, step| {
+            loop {
+                if cancelled.load(Ordering::Relaxed) {
+                    return;
+                }
+                let start = next_idx.fetch_add(step, Ordering::Relaxed);
+                if start >= total {
+                    return;
+                }
+                let end = (start + step).min(total);
+                for idx in start..end {
+                    if cancelled.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    // SAFETY: `idx` is uniquely claimed by this worker.
+                    let item = unsafe { slots.take(idx) };
+                    match f(item) {
+                        Ok(()) => unsafe { errors.write(idx, None) },
+                        Err(err) => {
+                            cancelled.store(true, Ordering::Relaxed);
+                            unsafe { errors.write(idx, Some(err)) };
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        for cell in errors.slots {
+            if let Some(Some(err)) = cell.into_inner() {
+                return Err(err);
+            }
+        }
+        Ok(())
+    }
+
+    fn collect<C>(self) -> C
+    where
+        C: FromParallelIterator<Self::Item>,
+    {
+        C::from_par_vec(self.collect_vec())
+    }
+
+    fn collect_into_vec(self, target: &mut Vec<Self::Item>) {
+        target.clear();
+        target.extend(self.collect_vec());
+    }
+
+    fn sum<S>(self) -> S
+    where
+        S: std::iter::Sum<Self::Item>,
+    {
+        self.collect_vec().into_iter().sum()
+    }
+
+    fn cloned<'a, T>(self) -> Cloned<Self>
+    where
+        T: 'a + Clone + Send,
+        Self: ParallelIterator<Item = &'a T>,
+    {
+        Cloned { base: self }
+    }
+
+    fn copied<'a, T>(self) -> Copied<Self>
+    where
+        T: 'a + Copy + Send,
+        Self: ParallelIterator<Item = &'a T>,
+    {
+        Copied { base: self }
+    }
+
+    fn min_by_key<K, F>(self, key: F) -> Option<Self::Item>
+    where
+        K: Ord,
+        F: Fn(&Self::Item) -> K + Sync,
+    {
+        self.collect_vec().into_iter().min_by_key(key)
+    }
+
+    fn find_map_first<R, F>(self, op: F) -> Option<R>
+    where
+        R: Send,
+        F: Fn(Self::Item) -> Option<R> + Sync,
+    {
+        let items = self.collect_vec();
+        let len = items.len();
+        let slots = SlotVec::from_vec(items);
+        let out: SlotVec<Option<R>> = SlotVec::empty(len);
+        let earliest = std::sync::atomic::AtomicUsize::new(usize::MAX);
+        execute_indexed(len, 1, |next_idx, total, step| {
+            loop {
+                let start = next_idx.fetch_add(step, Ordering::Relaxed);
+                if start >= total || start >= earliest.load(Ordering::Relaxed) {
+                    return;
+                }
+                let end = (start + step).min(total);
+                for idx in start..end {
+                    if idx >= earliest.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    // SAFETY: `idx` is uniquely claimed.
+                    let item = unsafe { slots.take(idx) };
+                    if let Some(found) = op(item) {
+                        earliest.fetch_min(idx, Ordering::Relaxed);
+                        // SAFETY: `idx` is uniquely claimed.
+                        unsafe { out.write(idx, Some(found)) };
+                        return;
+                    }
+                }
+            }
+        });
+        let best = earliest.load(Ordering::Relaxed);
+        if best < len {
+            out.slots
+                .into_iter()
+                .nth(best)
+                .and_then(|c| c.into_inner().flatten())
+        } else {
+            None
+        }
+    }
+
+    fn find_first<P>(self, predicate: P) -> Option<Self::Item>
+    where
+        P: Fn(&Self::Item) -> bool + Sync,
+    {
+        self.find_map_first(|item| predicate(&item).then_some(item))
+    }
+
+    fn find_any<P>(self, predicate: P) -> Option<Self::Item>
+    where
+        P: Fn(&Self::Item) -> bool + Sync,
+    {
+        self.find_first(predicate)
+    }
+
+    fn any<P>(self, predicate: P) -> bool
+    where
+        P: Fn(Self::Item) -> bool + Sync,
+    {
+        self.find_map_first(|item| predicate(item).then_some(()))
+            .is_some()
+    }
+
+    fn all<P>(self, predicate: P) -> bool
+    where
+        P: Fn(Self::Item) -> bool + Sync,
+    {
+        self.find_map_first(|item| (!predicate(item)).then_some(()))
+            .is_none()
+    }
+}
+
+/// Indexed parallel iterator supporting `enumerate`, `zip`, `with_min_len`,
+/// `with_max_len`, and direct parallel driving without intermediate buffers.
+pub trait IndexedParallelIterator: ParallelIterator {
+    fn len(&self) -> usize;
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn chunk_step(&self) -> usize {
+        1
+    }
+
+    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    where
+        Init: Fn() -> S + Sync,
+        F: Fn(&mut S, usize, Self::Item) + Sync;
+
+    fn enumerate(self) -> Enumerate<Self> {
+        Enumerate { base: self }
+    }
+
+    fn zip<Z>(self, other: Z) -> Zip<Self, Z::Iter>
+    where
+        Z: IntoParallelIterator,
+        Z::Iter: IndexedParallelIterator,
+    {
+        Zip {
+            left: self,
+            right: other.into_par_iter(),
+        }
+    }
+
+    fn zip_eq<Z>(self, other: Z) -> Zip<Self, Z::Iter>
+    where
+        Z: IntoParallelIterator,
+        Z::Iter: IndexedParallelIterator,
+    {
+        let right = other.into_par_iter();
+        assert_eq!(
+            self.len(),
+            right.len(),
+            "zip_eq parallel iterators have different lengths"
+        );
+        Zip { left: self, right }
+    }
+
+    fn with_min_len(self, min_len: usize) -> WithChunk<Self> {
+        WithChunk {
+            base: self,
+            step: min_len.max(1),
+        }
+    }
+
+    fn with_max_len(self, _max_len: usize) -> WithChunk<Self> {
+        // Dynamic item-level claiming (`step = 1`) already respects `with_max_len(1)`.
+        WithChunk {
+            base: self,
+            step: 1,
+        }
+    }
+}
+
+/// Conversion from an owned value into a parallel iterator.
+pub trait IntoParallelIterator {
+    type Iter: ParallelIterator<Item = Self::Item>;
+    type Item: Send;
+
+    fn into_par_iter(self) -> Self::Iter;
+}
+
+impl<I: ParallelIterator> IntoParallelIterator for I {
+    type Iter = I;
+    type Item = I::Item;
+
+    fn into_par_iter(self) -> Self::Iter {
+        self
+    }
+}
+
+/// Conversion from a shared reference into a parallel iterator (`par_iter`).
+pub trait IntoParallelRefIterator<'data> {
+    type Iter: ParallelIterator<Item = Self::Item>;
+    type Item: Send + 'data;
+
+    fn par_iter(&'data self) -> Self::Iter;
+}
+
+/// Conversion from a mutable reference into a parallel iterator (`par_iter_mut`).
+pub trait IntoParallelRefMutIterator<'data> {
+    type Iter: ParallelIterator<Item = Self::Item>;
+    type Item: Send + 'data;
+
+    fn par_iter_mut(&'data mut self) -> Self::Iter;
+}
+
+/// Slice chunking helper (`par_chunks`).
+pub trait ParallelSlice<T: Sync> {
+    fn par_chunks(&self, chunk_size: usize) -> ParChunks<'_, T>;
+}
+
+impl<T: Sync> ParallelSlice<T> for [T] {
+    fn par_chunks(&self, chunk_size: usize) -> ParChunks<'_, T> {
+        assert!(chunk_size > 0, "chunk size must be non-zero");
+        ParChunks {
+            slice: self,
+            chunk_size,
+        }
+    }
+}
+
+/// Mutable slice chunking helper (`par_chunks_mut`).
+pub trait ParallelSliceMut<T: Send> {
+    fn par_chunks_mut(&mut self, chunk_size: usize) -> ParChunksMut<'_, T>;
+}
+
+impl<T: Send> ParallelSliceMut<T> for [T] {
+    fn par_chunks_mut(&mut self, chunk_size: usize) -> ParChunksMut<'_, T> {
+        assert!(chunk_size > 0, "chunk size must be non-zero");
+        ParChunksMut {
+            slice: self,
+            chunk_size,
+        }
+    }
+}
+
+/// Collect target for `ParallelIterator::collect`.
+pub trait FromParallelIterator<T: Send>: Sized {
+    fn from_par_vec(items: Vec<T>) -> Self;
+}
+
+impl<T: Send> FromParallelIterator<T> for Vec<T> {
+    fn from_par_vec(items: Vec<T>) -> Self {
+        items
+    }
+}
+
+impl<T: Send, E: Send, C: FromParallelIterator<T>> FromParallelIterator<Result<T, E>>
+    for Result<C, E>
+{
+    fn from_par_vec(items: Vec<Result<T, E>>) -> Self {
+        let mut ok = Vec::with_capacity(items.len());
+        for item in items {
+            ok.push(item?);
+        }
+        Ok(C::from_par_vec(ok))
+    }
+}
+
+impl<T: Send, C: FromParallelIterator<T>> FromParallelIterator<Option<T>> for Option<C> {
+    fn from_par_vec(items: Vec<Option<T>>) -> Self {
+        let mut some = Vec::with_capacity(items.len());
+        for item in items {
+            some.push(item?);
+        }
+        Some(C::from_par_vec(some))
+    }
+}
+
+impl<T: Send + Ord> FromParallelIterator<T> for BTreeSet<T> {
+    fn from_par_vec(items: Vec<T>) -> Self {
+        items.into_iter().collect()
+    }
+}
+
+impl<K: Send + Ord, V: Send> FromParallelIterator<(K, V)> for BTreeMap<K, V> {
+    fn from_par_vec(items: Vec<(K, V)>) -> Self {
+        items.into_iter().collect()
+    }
+}
+
+// --- Concrete base parallel iterators ---
+
+pub struct ParVec<T: Send> {
+    items: Vec<T>,
+}
+
+impl<T: Send> IntoParallelIterator for Vec<T> {
+    type Iter = ParVec<T>;
+    type Item = T;
+
+    fn into_par_iter(self) -> Self::Iter {
+        ParVec { items: self }
+    }
+}
+
+impl<T: Send> ParallelIterator for ParVec<T> {
+    type Item = T;
+
+    fn collect_vec(self) -> Vec<T> {
+        self.items
+    }
+
+    fn for_each<F>(self, f: F)
+    where
+        F: Fn(T) + Sync,
+    {
+        self.drive_with_init(|| (), |(), _, item| f(item));
+    }
+}
+
+impl<T: Send> IndexedParallelIterator for ParVec<T> {
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    where
+        Init: Fn() -> S + Sync,
+        F: Fn(&mut S, usize, T) + Sync,
+    {
+        let len = self.items.len();
+        let step = self.chunk_step();
+        let slots = SlotVec::from_vec(self.items);
+        execute_indexed(len, step, |next_idx, total, step| {
+            let mut state = init();
+            loop {
+                let start = next_idx.fetch_add(step, Ordering::Relaxed);
+                if start >= total {
+                    return;
+                }
+                let end = (start + step).min(total);
+                for idx in start..end {
+                    // SAFETY: `idx` is uniquely claimed.
+                    let item = unsafe { slots.take(idx) };
+                    consumer(&mut state, idx, item);
+                }
+            }
+        });
+    }
+}
+
+pub struct ParSlice<'a, T: Sync> {
+    slice: &'a [T],
+}
+
+impl<'a, T: Sync> IntoParallelIterator for &'a [T] {
+    type Iter = ParSlice<'a, T>;
+    type Item = &'a T;
+
+    fn into_par_iter(self) -> Self::Iter {
+        ParSlice { slice: self }
+    }
+}
+
+impl<'a, T: Sync> IntoParallelIterator for &'a Vec<T> {
+    type Iter = ParSlice<'a, T>;
+    type Item = &'a T;
+
+    fn into_par_iter(self) -> Self::Iter {
+        ParSlice {
+            slice: self.as_slice(),
+        }
+    }
+}
+
+impl<'a, T: Sync + 'a> IntoParallelRefIterator<'a> for [T] {
+    type Iter = ParSlice<'a, T>;
+    type Item = &'a T;
+
+    fn par_iter(&'a self) -> Self::Iter {
+        ParSlice { slice: self }
+    }
+}
+
+impl<'a, T: Sync + 'a> IntoParallelRefIterator<'a> for Vec<T> {
+    type Iter = ParSlice<'a, T>;
+    type Item = &'a T;
+
+    fn par_iter(&'a self) -> Self::Iter {
+        ParSlice {
+            slice: self.as_slice(),
+        }
+    }
+}
+
+impl<'a, T: Sync + 'a, const N: usize> IntoParallelRefIterator<'a> for [T; N] {
+    type Iter = ParSlice<'a, T>;
+    type Item = &'a T;
+
+    fn par_iter(&'a self) -> Self::Iter {
+        ParSlice { slice: self }
+    }
+}
+
+impl<'a, T: Sync> ParallelIterator for ParSlice<'a, T> {
+    type Item = &'a T;
+
+    fn collect_vec(self) -> Vec<&'a T> {
+        self.slice.iter().collect()
+    }
+
+    fn for_each<F>(self, f: F)
+    where
+        F: Fn(&'a T) + Sync,
+    {
+        self.drive_with_init(|| (), |(), _, item| f(item));
+    }
+}
+
+impl<'a, T: Sync> IndexedParallelIterator for ParSlice<'a, T> {
+    fn len(&self) -> usize {
+        self.slice.len()
+    }
+
+    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    where
+        Init: Fn() -> S + Sync,
+        F: Fn(&mut S, usize, &'a T) + Sync,
+    {
+        let slice = self.slice;
+        let step = self.chunk_step();
+        execute_indexed(slice.len(), step, |next_idx, total, step| {
+            let mut state = init();
+            loop {
+                let start = next_idx.fetch_add(step, Ordering::Relaxed);
+                if start >= total {
+                    return;
+                }
+                let end = (start + step).min(total);
+                for (offset, item) in slice[start..end].iter().enumerate() {
+                    consumer(&mut state, start + offset, item);
+                }
+            }
+        });
+    }
+}
+
+pub struct ParSliceMut<'a, T: Send> {
+    slice: &'a mut [T],
+}
+
+impl<'a, T: Send> IntoParallelIterator for &'a mut [T] {
+    type Iter = ParSliceMut<'a, T>;
+    type Item = &'a mut T;
+
+    fn into_par_iter(self) -> Self::Iter {
+        ParSliceMut { slice: self }
+    }
+}
+
+impl<'a, T: Send> IntoParallelIterator for &'a mut Vec<T> {
+    type Iter = ParSliceMut<'a, T>;
+    type Item = &'a mut T;
+
+    fn into_par_iter(self) -> Self::Iter {
+        ParSliceMut {
+            slice: self.as_mut_slice(),
+        }
+    }
+}
+
+impl<'a, T: Send + 'a> IntoParallelRefMutIterator<'a> for [T] {
+    type Iter = ParSliceMut<'a, T>;
+    type Item = &'a mut T;
+
+    fn par_iter_mut(&'a mut self) -> Self::Iter {
+        ParSliceMut { slice: self }
+    }
+}
+
+impl<'a, T: Send + 'a> IntoParallelRefMutIterator<'a> for Vec<T> {
+    type Iter = ParSliceMut<'a, T>;
+    type Item = &'a mut T;
+
+    fn par_iter_mut(&'a mut self) -> Self::Iter {
+        ParSliceMut {
+            slice: self.as_mut_slice(),
+        }
+    }
+}
+
+impl<'a, T: Send> ParallelIterator for ParSliceMut<'a, T> {
+    type Item = &'a mut T;
+
+    fn collect_vec(self) -> Vec<&'a mut T> {
+        self.slice.iter_mut().collect()
+    }
+
+    fn for_each<F>(self, f: F)
+    where
+        F: Fn(&'a mut T) + Sync,
+    {
+        self.drive_with_init(|| (), |(), _, item| f(item));
+    }
+}
+
+impl<'a, T: Send> IndexedParallelIterator for ParSliceMut<'a, T> {
+    fn len(&self) -> usize {
+        self.slice.len()
+    }
+
+    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    where
+        Init: Fn() -> S + Sync,
+        F: Fn(&mut S, usize, &'a mut T) + Sync,
+    {
+        let len = self.slice.len();
+        let step = self.chunk_step();
+        let shared = MutSliceRef::new(self.slice);
+        execute_indexed(len, step, |next_idx, total, step| {
+            let mut state = init();
+            loop {
+                let start = next_idx.fetch_add(step, Ordering::Relaxed);
+                if start >= total {
+                    return;
+                }
+                let end = (start + step).min(total);
+                for idx in start..end {
+                    // SAFETY: `idx` is uniquely claimed.
+                    let item = unsafe { shared.get_mut(idx) };
+                    consumer(&mut state, idx, item);
+                }
+            }
+        });
+    }
+}
+
+pub struct ParRange {
+    range: Range<usize>,
+}
+
+impl IntoParallelIterator for Range<usize> {
+    type Iter = ParRange;
+    type Item = usize;
+
+    fn into_par_iter(self) -> Self::Iter {
+        ParRange { range: self }
+    }
+}
+
+impl ParallelIterator for ParRange {
+    type Item = usize;
+
+    fn collect_vec(self) -> Vec<usize> {
+        self.range.collect()
+    }
+
+    fn for_each<F>(self, f: F)
+    where
+        F: Fn(usize) + Sync,
+    {
+        self.drive_with_init(|| (), |(), _, item| f(item));
+    }
+}
+
+impl IndexedParallelIterator for ParRange {
+    fn len(&self) -> usize {
+        self.range.end.saturating_sub(self.range.start)
+    }
+
+    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    where
+        Init: Fn() -> S + Sync,
+        F: Fn(&mut S, usize, usize) + Sync,
+    {
+        let start_val = self.range.start;
+        let len = self.len();
+        let step = self.chunk_step();
+        execute_indexed(len, step, |next_idx, total, step| {
+            let mut state = init();
+            loop {
+                let start = next_idx.fetch_add(step, Ordering::Relaxed);
+                if start >= total {
+                    return;
+                }
+                let end = (start + step).min(total);
+                for idx in start..end {
+                    consumer(&mut state, idx, start_val + idx);
+                }
+            }
+        });
+    }
+}
+
+pub struct ParChunks<'a, T: Sync> {
+    slice: &'a [T],
+    chunk_size: usize,
+}
+
+impl<'a, T: Sync> ParallelIterator for ParChunks<'a, T> {
+    type Item = &'a [T];
+
+    fn collect_vec(self) -> Vec<&'a [T]> {
+        self.slice.chunks(self.chunk_size).collect()
+    }
+
+    fn for_each<F>(self, f: F)
+    where
+        F: Fn(&'a [T]) + Sync,
+    {
+        self.drive_with_init(|| (), |(), _, item| f(item));
+    }
+}
+
+impl<'a, T: Sync> IndexedParallelIterator for ParChunks<'a, T> {
+    fn len(&self) -> usize {
+        self.slice.len().div_ceil(self.chunk_size)
+    }
+
+    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    where
+        Init: Fn() -> S + Sync,
+        F: Fn(&mut S, usize, &'a [T]) + Sync,
+    {
+        let slice = self.slice;
+        let chunk_size = self.chunk_size;
+        let len = self.len();
+        let step = self.chunk_step();
+        execute_indexed(len, step, |next_idx, total, step| {
+            let mut state = init();
+            loop {
+                let start = next_idx.fetch_add(step, Ordering::Relaxed);
+                if start >= total {
+                    return;
+                }
+                let end = (start + step).min(total);
+                for idx in start..end {
+                    let lo = idx * chunk_size;
+                    let hi = (lo + chunk_size).min(slice.len());
+                    consumer(&mut state, idx, &slice[lo..hi]);
+                }
+            }
+        });
+    }
+}
+
+pub struct ParChunksMut<'a, T: Send> {
+    slice: &'a mut [T],
+    chunk_size: usize,
+}
+
+impl<'a, T: Send> ParallelIterator for ParChunksMut<'a, T> {
+    type Item = &'a mut [T];
+
+    fn collect_vec(self) -> Vec<&'a mut [T]> {
+        self.slice.chunks_mut(self.chunk_size).collect()
+    }
+
+    fn for_each<F>(self, f: F)
+    where
+        F: Fn(&'a mut [T]) + Sync,
+    {
+        self.drive_with_init(|| (), |(), _, item| f(item));
+    }
+}
+
+impl<'a, T: Send> IndexedParallelIterator for ParChunksMut<'a, T> {
+    fn len(&self) -> usize {
+        self.slice.len().div_ceil(self.chunk_size)
+    }
+
+    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    where
+        Init: Fn() -> S + Sync,
+        F: Fn(&mut S, usize, &'a mut [T]) + Sync,
+    {
+        let chunks: Vec<&'a mut [T]> = self.slice.chunks_mut(self.chunk_size).collect();
+        ParVec { items: chunks }.drive_with_init(init, consumer);
+    }
+}
+
+// --- Combinators ---
+
+pub struct WithChunk<I> {
+    base: I,
+    step: usize,
+}
+
+impl<I: IndexedParallelIterator> ParallelIterator for WithChunk<I> {
+    type Item = I::Item;
+
+    fn collect_vec(self) -> Vec<Self::Item> {
+        self.base.collect_vec()
+    }
+
+    fn for_each<F>(self, f: F)
+    where
+        F: Fn(Self::Item) + Sync,
+    {
+        self.drive_with_init(|| (), |(), _, item| f(item));
+    }
+}
+
+impl<I: IndexedParallelIterator> IndexedParallelIterator for WithChunk<I> {
+    fn len(&self) -> usize {
+        self.base.len()
+    }
+
+    fn chunk_step(&self) -> usize {
+        self.step
+    }
+
+    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    where
+        Init: Fn() -> S + Sync,
+        F: Fn(&mut S, usize, Self::Item) + Sync,
+    {
+        self.base.drive_with_init(init, consumer);
+    }
+}
+
+pub struct Enumerate<I> {
+    base: I,
+}
+
+impl<I: IndexedParallelIterator> ParallelIterator for Enumerate<I> {
+    type Item = (usize, I::Item);
+
+    fn collect_vec(self) -> Vec<(usize, I::Item)> {
+        self.base.collect_vec().into_iter().enumerate().collect()
+    }
+
+    fn for_each<F>(self, f: F)
+    where
+        F: Fn((usize, I::Item)) + Sync,
+    {
+        self.drive_with_init(|| (), |(), _, item| f(item));
+    }
+}
+
+impl<I: IndexedParallelIterator> IndexedParallelIterator for Enumerate<I> {
+    fn len(&self) -> usize {
+        self.base.len()
+    }
+
+    fn chunk_step(&self) -> usize {
+        self.base.chunk_step()
+    }
+
+    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    where
+        Init: Fn() -> S + Sync,
+        F: Fn(&mut S, usize, (usize, I::Item)) + Sync,
+    {
+        self.base
+            .drive_with_init(init, |state, idx, item| consumer(state, idx, (idx, item)));
+    }
+}
+
+pub struct Zip<A, B> {
+    left: A,
+    right: B,
+}
+
+impl<A: IndexedParallelIterator, B: IndexedParallelIterator> ParallelIterator for Zip<A, B> {
+    type Item = (A::Item, B::Item);
+
+    fn collect_vec(self) -> Vec<(A::Item, B::Item)> {
+        self.left
+            .collect_vec()
+            .into_iter()
+            .zip(self.right.collect_vec())
+            .collect()
+    }
+
+    fn for_each<F>(self, f: F)
+    where
+        F: Fn((A::Item, B::Item)) + Sync,
+    {
+        self.drive_with_init(|| (), |(), _, item| f(item));
+    }
+}
+
+impl<A: IndexedParallelIterator, B: IndexedParallelIterator> IndexedParallelIterator for Zip<A, B> {
+    fn len(&self) -> usize {
+        self.left.len().min(self.right.len())
+    }
+
+    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    where
+        Init: Fn() -> S + Sync,
+        F: Fn(&mut S, usize, (A::Item, B::Item)) + Sync,
+    {
+        let pairs: Vec<(A::Item, B::Item)> = self
+            .left
+            .collect_vec()
+            .into_iter()
+            .zip(self.right.collect_vec())
+            .collect();
+        ParVec { items: pairs }.drive_with_init(init, consumer);
+    }
+}
+
+pub struct Map<I, F> {
+    base: I,
+    f: F,
+}
+
+impl<I, R, F> ParallelIterator for Map<I, F>
+where
+    I: IndexedParallelIterator,
+    R: Send,
+    F: Fn(I::Item) -> R + Sync,
+{
+    type Item = R;
+
+    fn collect_vec(self) -> Vec<R> {
+        let len = self.base.len();
+        let out = SlotVec::empty(len);
+        let f = &self.f;
+        self.base.drive_with_init(
+            || (),
+            |(), idx, item| {
+                // SAFETY: `idx` is uniquely claimed.
+                unsafe { out.write(idx, f(item)) };
+            },
+        );
+        out.into_vec()
+    }
+
+    fn for_each<C>(self, consumer: C)
+    where
+        C: Fn(R) + Sync,
+    {
+        let f = &self.f;
+        self.base
+            .drive_with_init(|| (), |(), _, item| consumer(f(item)));
+    }
+}
+
+impl<I, R, F> IndexedParallelIterator for Map<I, F>
+where
+    I: IndexedParallelIterator,
+    R: Send,
+    F: Fn(I::Item) -> R + Sync,
+{
+    fn len(&self) -> usize {
+        self.base.len()
+    }
+
+    fn chunk_step(&self) -> usize {
+        self.base.chunk_step()
+    }
+
+    fn drive_with_init<S, Init, C>(self, init: Init, consumer: C)
+    where
+        Init: Fn() -> S + Sync,
+        C: Fn(&mut S, usize, R) + Sync,
+    {
+        let f = &self.f;
+        self.base
+            .drive_with_init(init, |state, idx, item| consumer(state, idx, f(item)));
+    }
+}
+
+pub struct MapInit<I, Init, F> {
+    base: I,
+    init: Init,
+    f: F,
+}
+
+impl<I, S, Init, R, F> ParallelIterator for MapInit<I, Init, F>
+where
+    I: IndexedParallelIterator,
+    Init: Fn() -> S + Sync,
+    R: Send,
+    F: Fn(&mut S, I::Item) -> R + Sync,
+{
+    type Item = R;
+
+    fn collect_vec(self) -> Vec<R> {
+        let len = self.base.len();
+        let out = SlotVec::empty(len);
+        let f = &self.f;
+        self.base.drive_with_init(self.init, |state, idx, item| {
+            // SAFETY: `idx` is uniquely claimed.
+            unsafe { out.write(idx, f(state, item)) };
+        });
+        out.into_vec()
+    }
+
+    fn for_each<C>(self, consumer: C)
+    where
+        C: Fn(R) + Sync,
+    {
+        let f = &self.f;
+        self.base
+            .drive_with_init(self.init, |state, _, item| consumer(f(state, item)));
+    }
+}
+
+impl<I, S, Init, R, F> IndexedParallelIterator for MapInit<I, Init, F>
+where
+    I: IndexedParallelIterator,
+    Init: Fn() -> S + Sync,
+    R: Send,
+    F: Fn(&mut S, I::Item) -> R + Sync,
+{
+    fn len(&self) -> usize {
+        self.base.len()
+    }
+
+    fn chunk_step(&self) -> usize {
+        self.base.chunk_step()
+    }
+
+    fn drive_with_init<S2, Init2, C>(self, init2: Init2, consumer: C)
+    where
+        Init2: Fn() -> S2 + Sync,
+        C: Fn(&mut S2, usize, R) + Sync,
+    {
+        let init = &self.init;
+        let f = &self.f;
+        self.base.drive_with_init(
+            || (init(), init2()),
+            |(s1, s2), idx, item| consumer(s2, idx, f(s1, item)),
+        );
+    }
+}
+
+pub struct Filter<I, P> {
+    base: I,
+    predicate: P,
+}
+
+impl<I, P> ParallelIterator for Filter<I, P>
+where
+    I: IndexedParallelIterator,
+    P: Fn(&I::Item) -> bool + Sync,
+{
+    type Item = I::Item;
+
+    fn collect_vec(self) -> Vec<I::Item> {
+        let len = self.base.len();
+        let out = SlotVec::empty(len);
+        let predicate = &self.predicate;
+        self.base.drive_with_init(
+            || (),
+            |(), idx, item| {
+                let keep = predicate(&item).then_some(item);
+                // SAFETY: `idx` is uniquely claimed.
+                unsafe { out.write(idx, keep) };
+            },
+        );
+        out.into_vec().into_iter().flatten().collect()
+    }
+}
+
+pub struct FilterMap<I, F> {
+    base: I,
+    f: F,
+}
+
+impl<I, R, F> ParallelIterator for FilterMap<I, F>
+where
+    I: IndexedParallelIterator,
+    R: Send,
+    F: Fn(I::Item) -> Option<R> + Sync,
+{
+    type Item = R;
+
+    fn collect_vec(self) -> Vec<R> {
+        let len = self.base.len();
+        let out = SlotVec::empty(len);
+        let f = &self.f;
+        self.base.drive_with_init(
+            || (),
+            |(), idx, item| {
+                // SAFETY: `idx` is uniquely claimed.
+                unsafe { out.write(idx, f(item)) };
+            },
+        );
+        out.into_vec().into_iter().flatten().collect()
+    }
+}
+
+pub struct FlatMap<I, F> {
+    base: I,
+    f: F,
+}
+
+impl<I, Sub, F> ParallelIterator for FlatMap<I, F>
+where
+    I: IndexedParallelIterator,
+    Sub: IntoParallelIterator,
+    F: Fn(I::Item) -> Sub + Sync,
+{
+    type Item = Sub::Item;
+
+    fn collect_vec(self) -> Vec<Sub::Item> {
+        let len = self.base.len();
+        let out = SlotVec::empty(len);
+        let f = &self.f;
+        self.base.drive_with_init(
+            || (),
+            |(), idx, item| {
+                let nested = f(item).into_par_iter().collect_vec();
+                // SAFETY: `idx` is uniquely claimed.
+                unsafe { out.write(idx, nested) };
+            },
+        );
+        out.into_vec().into_iter().flatten().collect()
+    }
+}
+
+pub struct Cloned<I> {
+    base: I,
+}
+
+impl<'a, I, T> ParallelIterator for Cloned<I>
+where
+    I: ParallelIterator<Item = &'a T>,
+    T: 'a + Clone + Send,
+{
+    type Item = T;
+
+    fn collect_vec(self) -> Vec<T> {
+        self.base.collect_vec().into_iter().cloned().collect()
+    }
+}
+
+pub struct Copied<I> {
+    base: I,
+}
+
+impl<'a, I, T> ParallelIterator for Copied<I>
+where
+    I: ParallelIterator<Item = &'a T>,
+    T: 'a + Copy + Send,
+{
+    type Item = T;
+
+    fn collect_vec(self) -> Vec<T> {
+        self.base.collect_vec().into_iter().copied().collect()
+    }
+}

@@ -10,7 +10,6 @@ path = "src/lib.rs"
 
 [dependencies]
 language-core = { path = "../../../../foundation/language-core" }
-rayon = "1.11"
 structural-storage-queries = { path = "../../structural-storage/queries" }
 optimization-unit = { path = "../optimization-unit" }
 abstract-operations = { path = ".." }

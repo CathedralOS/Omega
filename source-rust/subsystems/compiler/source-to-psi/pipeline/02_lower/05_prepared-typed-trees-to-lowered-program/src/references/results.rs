@@ -510,7 +510,7 @@ fn publish_retained_call_loans(
         .collect();
     let per_caller: Vec<Checked<(MachineId, Vec<RetainedLoanInsert>)>> =
         if parallel && caller_machines.len() >= 2 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             caller_machines
                 .into_par_iter()
                 .with_max_len(1)
@@ -1569,7 +1569,7 @@ fn publish_parents(
     let per_machine: Vec<Checked<Vec<_>>> = if !parallel || queries.len() < 2 {
         queries.into_iter().map(solve_machine).collect()
     } else {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         queries
             .into_par_iter()
             .with_max_len(1)

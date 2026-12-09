@@ -123,7 +123,7 @@ impl PartialLegalityRecoveryFacts {
             Ok::<_, RecoveryReanalysisError>((liveness, materialized, ranges, legality))
         };
         let functions: Vec<_> = if count > 1 && worker_budget::current_workers() > 1 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             (0..count).into_par_iter().map(analyze).collect()
         } else {
             (0..count).map(analyze).collect()
@@ -391,7 +391,7 @@ impl UnsealedRecoveryFacts {
             Ok::<_, RecoveryReanalysisError>((liveness, materialized, ranges, legality))
         };
         let functions: Vec<_> = if count > 1 && worker_budget::current_workers() > 1 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             (0..count).into_par_iter().map(analyze).collect()
         } else {
             (0..count).map(analyze).collect()
@@ -559,7 +559,7 @@ impl UnsealedRecoveryFacts {
             };
             let computed: Vec<_> =
                 if unmaterialized.len() > 1 && worker_budget::current_workers() > 1 {
-                    use rayon::prelude::*;
+                    use worker_budget::prelude::*;
                     unmaterialized.into_par_iter().map(compute_one).collect()
                 } else {
                     unmaterialized.into_iter().map(compute_one).collect()

@@ -238,7 +238,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         Ok::<TargetFunction, LoweringError>(lowered)
     };
     let functions = if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         plan.functions
             .par_iter()
             .zip(unit.functions.par_iter())

@@ -794,7 +794,7 @@ fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()
             detail: "a routed replacement has no complete borrowed-storage graph",
         })?;
     if worker_budget::current_workers() > 1 && module.machines.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         let results: Vec<Judged<()>> = module
             .machines
             .par_iter()

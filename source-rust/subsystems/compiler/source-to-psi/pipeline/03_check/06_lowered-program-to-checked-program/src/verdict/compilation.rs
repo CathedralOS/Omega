@@ -388,8 +388,8 @@ fn append_form_and_witness_verdicts(
                     .collect::<Vec<_>>(),
             )
         } else {
-            use rayon::prelude::*;
-            rayon::join(
+            use worker_budget::prelude::*;
+            worker_budget::join(
                 || {
                     forms
                         .into_par_iter()

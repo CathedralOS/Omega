@@ -402,7 +402,7 @@ pub(crate) fn declare(
     let mut outcomes_list: Vec<(MachineId, Result<PreparedDeclaration, &'static str>)> =
         Vec::with_capacity(elaboration.module.machines.len());
     if parallel && !identities.is_invocation_scoped() && elaboration.module.machines.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         let per_machine: Vec<_> = elaboration
             .module
             .machines

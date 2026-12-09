@@ -193,7 +193,7 @@ fn compute(
         };
     let (mut rows, mut encoded) =
         if worker_budget::current_workers() > 1 && input.functions.len() >= 2 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             let mut jobs: Vec<(usize, usize)> = machine
                 .functions
                 .iter()

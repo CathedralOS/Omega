@@ -34,7 +34,6 @@ dependencies = [
  "optimization-unit-semantics",
  "provider-admission",
  "psi-target-layouts",
- "rayon",
  "runtime-abi",
  "semantic-vocabulary",
  "structural-storage",
@@ -109,7 +108,6 @@ dependencies = [
  "psi-provider-selections",
  "psi-scalar-applications",
  "psi-target-layouts",
- "rayon",
  "runtime-abi",
  "semantic-vocabulary",
  "service-surface",
@@ -513,31 +511,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "crossbeam-deque"
-version = "0.8.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
-dependencies = [
- "crossbeam-epoch",
- "crossbeam-utils",
-]
-
-[[package]]
-name = "crossbeam-epoch"
-version = "0.9.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
-dependencies = [
- "crossbeam-utils",
-]
-
-[[package]]
-name = "crossbeam-utils"
-version = "0.8.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
-
-[[package]]
 name = "crypto-common"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -591,12 +564,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "either"
-version = "1.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
-
-[[package]]
 name = "encoded-body"
 version = "0.1.0"
 dependencies = [
@@ -625,7 +592,6 @@ dependencies = [
  "optimization-core",
  "optimization-selections",
  "post-allocation-machine",
- "rayon",
  "register-environment",
  "register-homes",
  "register-model",
@@ -1063,7 +1029,6 @@ dependencies = [
  "proof-admission",
  "psi-authorization",
  "psi-provider-selections",
- "rayon",
  "semantic-vocabulary",
  "service-surface",
  "source-admission",
@@ -1194,7 +1159,6 @@ dependencies = [
  "psi-target-layouts",
  "published-object",
  "published-runtime-input",
- "rayon",
  "runtime-abi",
  "selected-instructions",
  "semantic-vocabulary",
@@ -1316,7 +1280,6 @@ dependencies = [
  "published-object",
  "published-object-verification",
  "published-runtime-input",
- "rayon",
  "register-environment",
  "runtime-abi",
  "selected-form-encoding-to-resolved-layout",
@@ -1602,7 +1565,6 @@ dependencies = [
  "abstract-operations",
  "language-core",
  "optimization-unit",
- "rayon",
  "semantic-vocabulary",
  "structural-storage-queries",
  "terminal-psi",
@@ -1629,7 +1591,6 @@ dependencies = [
  "language-core",
  "optimization-selections",
  "platform-custody",
- "rayon",
  "record-storage",
  "retained-product-selections",
  "semantic-vocabulary",
@@ -1777,7 +1738,6 @@ dependencies = [
  "prepared-source",
  "proof-admission",
  "proof-applications",
- "rayon",
  "schema-reflection",
  "semantic-vocabulary",
  "service-surface",
@@ -1879,7 +1839,6 @@ dependencies = [
  "psi-entry-memory",
  "psi-provider-selections",
  "psi-target-layouts",
- "rayon",
  "record-storage",
  "retained-product-selections",
  "review-evidence",
@@ -2246,26 +2205,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rayon"
-version = "1.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
-dependencies = [
- "either",
- "rayon-core",
-]
-
-[[package]]
-name = "rayon-core"
-version = "1.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
-dependencies = [
- "crossbeam-deque",
- "crossbeam-utils",
-]
-
-[[package]]
 name = "record-storage"
 version = "0.1.0"
 dependencies = [
@@ -2447,7 +2386,6 @@ dependencies = [
  "physical-recipes",
  "post-allocation-machine",
  "published-object",
- "rayon",
  "register-environment",
  "register-homes",
  "register-model",
@@ -2472,7 +2410,6 @@ dependencies = [
  "calling-conventions",
  "operation-evidence",
  "optimization-core",
- "rayon",
  "register-environment",
  "register-homes",
  "register-model",
@@ -2532,7 +2469,6 @@ dependencies = [
  "physical-program",
  "physical-recipes",
  "post-allocation-machine",
- "rayon",
  "register-environment",
  "register-homes",
  "register-model",
@@ -2560,7 +2496,6 @@ dependencies = [
  "operation-operands",
  "optimization-core",
  "physical-program",
- "rayon",
  "register-environment",
  "register-homes",
  "register-model",
@@ -2711,7 +2646,6 @@ dependencies = [
  "psi-scalar-applications",
  "psi-target-layouts",
  "published-source-invocation",
- "rayon",
  "record-storage",
  "retained-product-selections",
  "schema-reflection",
@@ -3136,7 +3070,6 @@ dependencies = [
  "optimization-unit-semantics",
  "physical-program",
  "provider-cohorts",
- "rayon",
  "register-environment",
  "register-model",
  "runtime-abi",
@@ -3359,7 +3292,6 @@ dependencies = [
  "numerics",
  "proof-admission",
  "proof-applications",
- "rayon",
  "record-storage",
  "schema-reflection",
  "semantic-vocabulary",
@@ -3386,7 +3318,6 @@ dependencies = [
  "proof-applications",
  "psi-callable-encoding",
  "psi-declaration-encoding",
- "rayon",
  "semantic-vocabulary",
  "service-surface",
  "terminal-psi",
@@ -3459,7 +3390,6 @@ dependencies = [
  "layout-plans",
  "numeric-literals",
  "numerics",
- "rayon",
  "record-storage",
  "schema-reflection",
  "semantic-vocabulary",
@@ -3583,9 +3513,6 @@ version = "0.1.0"
 [[package]]
 name = "worker-budget"
 version = "0.1.0"
-dependencies = [
- "rayon",
-]
 
 [[package]]
 name = "xtask"

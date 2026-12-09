@@ -3,10 +3,10 @@
 //! contexts are constructed only by running jobs, on the invocation's workers.
 
 use arena::IdTable;
-use rayon::prelude::*;
 use semantic_vocabulary::MachineId;
 use std::sync::atomic::{AtomicU64, Ordering};
 use terminal_check_tables::{Checked, Construct, MachineTables, RefusalReason};
+use worker_budget::prelude::*;
 
 #[cfg(test)]
 pub(crate) fn check<T: Send>(

@@ -156,10 +156,10 @@ pub(crate) fn elaborate_source_with_address_type_and_demand_for<'source>(
         && compilation.purpose == source_provenance::DependencyScope::Product
         && !compilation.declaration_metadata.is_empty()
     {
-        let (_, res) = rayon::join(
+        let (_, res) = worker_budget::join(
             || {
                 if !compilation.subjects.is_empty() {
-                    rayon::join(
+                    worker_budget::join(
                         || {
                             let _ = shared_for_warm.calling_catalog(typed, compilation.purpose);
                         },

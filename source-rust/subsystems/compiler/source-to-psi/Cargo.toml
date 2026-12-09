@@ -61,7 +61,6 @@ worker-budget = { path = "../foundation/worker-budget" }
 language-core = { path = "../foundation/language-core" }
 layout-plans = { path = "../psi/layouts/geometry" }
 optimization = { path = "../psi/artifact/optimization-selections" }
-rayon = "1.11"
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 symbols = { path = "../foundation/declaration-identity" }
 syntax-trees = { path = "representations/syntax-trees" }

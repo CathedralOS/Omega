@@ -720,7 +720,7 @@ pub(super) fn lower_program_with_parallel<'source>(
         Ok(lowered)
     };
     let lowered_machines: Vec<Checked<lower::Lowered>> = if parallel && bodies.len() >= 32 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         (0..bodies.len())
             .into_par_iter()
             .with_max_len(1)

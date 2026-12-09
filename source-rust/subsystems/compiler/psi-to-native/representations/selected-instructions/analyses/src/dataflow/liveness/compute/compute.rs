@@ -21,7 +21,7 @@ pub(crate) fn compute_terminal_liveness(
     let rows = &plan.functions;
     let compute = |index| compute_function(index, &rows[index]).map(Arc::new);
     let functions = if rows.len() > 1 && worker_budget::current_workers() > 1 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         let results: Vec<_> = (0..rows.len()).into_par_iter().map(compute).collect();
         results.into_iter().collect::<Result<Vec<_>, _>>()?
     } else {

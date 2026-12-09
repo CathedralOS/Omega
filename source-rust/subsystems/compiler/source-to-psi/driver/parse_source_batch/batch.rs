@@ -2,11 +2,11 @@
 use arena::Arena;
 use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use rayon::prelude::*;
 use source_files::LoadedSource;
 use source_files::LoadedSources;
 use std::time::Instant;
 use syntax_trees::{ParsedSource, ParsedSources, ParsedUnit, SyntaxTrees};
+use worker_budget::prelude::*;
 
 pub(super) enum ReusableUnit<'a> {
     Borrowed(&'a ParsedUnit),

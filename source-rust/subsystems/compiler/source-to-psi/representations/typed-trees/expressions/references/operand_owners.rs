@@ -469,7 +469,7 @@ pub(super) fn collect_operand_owners_in_parallel(
     occurrences: TypeOccurrences,
     workers: usize,
 ) -> ProgramOperandOwners {
-    use rayon::prelude::*;
+    use worker_budget::prelude::*;
 
     let mut counter = TypeOccurrences {
         selection: occurrences.selection.clone(),
@@ -516,7 +516,7 @@ pub(super) fn collect_operand_owners_in_parallel(
             },
         )
         .collect();
-    let (types, expressions) = rayon::join(
+    let (types, expressions) = worker_budget::join(
         || ScopedOccurrences::replay(type_slots, walked.iter().map(|(types, _)| types)),
         || ScopedOccurrences::replay(expression_slots, walked.iter().map(|(_, rows)| rows)),
     );

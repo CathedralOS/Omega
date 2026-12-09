@@ -4,9 +4,9 @@
 use build_consent::source_acquisition::bundled_store::{
     PrivateArtifactStoreRoot, format_hex_digest,
 };
-use rayon::prelude::*;
 use source_compiler::CoreArtifactBackend;
 use std::sync::OnceLock;
+use worker_budget::prelude::*;
 
 const PARALLEL_HASH_CHUNK_BYTES: usize = 1 << 20;
 

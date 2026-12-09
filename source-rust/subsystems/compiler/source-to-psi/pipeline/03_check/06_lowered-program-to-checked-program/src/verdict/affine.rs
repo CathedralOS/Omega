@@ -244,8 +244,8 @@ fn plan_affine_machines(
         }
         return plans;
     }
-    use rayon::prelude::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use worker_budget::prelude::*;
     let first_decided = AtomicUsize::new(usize::MAX);
     machines
         .par_iter()

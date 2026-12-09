@@ -348,7 +348,7 @@ fn candidates_with(
         use crate::descriptor_results::DescriptorInvocationTarget;
 
         // Condense the active call graph into Tarjan SCCs and schedule
-        // them through a lock-free `rayon::scope` DAG so every SCC starts
+        // them through a lock-free `worker_budget::scope` DAG so every SCC starts
         // immediately when its last callee finishes, without wave barriers.
         let mut callees: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (slot, machine) in module.machines.iter().enumerate() {
@@ -485,7 +485,7 @@ fn candidates_with(
         // liveness (`machine_candidates`), which only reads completed flows.
         #[allow(clippy::too_many_arguments)]
         fn run_flow_chain<'scope, 'a, F>(
-            scope: &rayon::Scope<'scope>,
+            scope: &worker_budget::Scope<'scope>,
             start_scc: usize,
             module: &'scope TerminalModule,
             has_caller: &'scope [bool],
@@ -550,7 +550,7 @@ fn candidates_with(
         let remaining_ref: &[_] = &remaining;
         let slot_flows_ref: &[_] = &slot_flows;
 
-        rayon::scope(|scope| {
+        worker_budget::scope(|scope| {
             for scc_id in initial_ready {
                 scope.spawn(move |s| {
                     run_flow_chain(
@@ -574,7 +574,7 @@ fn candidates_with(
         // machine's `PreparedFlow` into its job so its slab drops immediately
         // once `machine_candidates` completes instead of staying pinned across
         // the whole module.
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         let mut owned_flows: Vec<Option<Result<PreparedFlow, Error>>> = slot_flows
             .into_iter()
             .map(std::sync::OnceLock::into_inner)

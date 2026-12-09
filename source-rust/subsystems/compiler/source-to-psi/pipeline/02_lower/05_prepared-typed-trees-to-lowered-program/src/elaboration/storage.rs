@@ -652,7 +652,7 @@ fn expand_displaced_stores(
             };
         let mut per_machine: Vec<(usize, Vec<Displacement>)> =
             if parallel && candidate_machines.len() >= 2 && worker_budget::current_workers() > 1 {
-                use rayon::prelude::*;
+                use worker_budget::prelude::*;
                 let mut found: Vec<_> = candidate_machines
                     .into_par_iter()
                     .with_max_len(1)

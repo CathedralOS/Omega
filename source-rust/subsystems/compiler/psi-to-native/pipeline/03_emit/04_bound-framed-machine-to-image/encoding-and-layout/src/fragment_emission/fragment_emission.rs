@@ -138,7 +138,7 @@ pub(super) fn emit_functions(
             Ok::<_, FunctionTextLayoutError>((fragment, frame, branch_origins, original))
         };
     let emitted = if worker_budget::current_workers() > 1 && selected.functions.len() >= 2 {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         selected
             .functions
             .par_iter()

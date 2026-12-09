@@ -265,7 +265,7 @@ impl Field<Vec<terminal_psi::TerminalMachine>> for ParallelMachines {
     ) -> Result<(), CodecError> {
         const CHUNK_SIZE: usize = 128;
         if worker_budget::current_workers() > 1 && values.len() >= 2 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             writer.len("list", values.len())?;
             for chunk in values.chunks(CHUNK_SIZE) {
                 let encoded: Vec<(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes)> = chunk

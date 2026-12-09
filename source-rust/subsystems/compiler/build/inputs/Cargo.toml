@@ -36,7 +36,6 @@ semantic-vocabulary = { path = "../../foundation/semantic-records" }
 terminal-psi = { path = "../../psi" }
 diagnostics = { path = "../../../../foundation/diagnostics" }
 worker-budget = { path = "../../foundation/worker-budget" }
-rayon = "1.11"
 
 [target.'cfg(windows)'.dependencies]
 cap-primitives = "4.0.3"

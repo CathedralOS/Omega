@@ -177,7 +177,7 @@ fn infer<'a>(
                 })
                 .collect();
             if !int_params.is_empty() {
-                use rayon::prelude::*;
+                use worker_budget::prelude::*;
                 let mut edge_jobs = Vec::with_capacity(incoming.len());
                 for (edge_idx, &(edge, source)) in incoming.iter().enumerate() {
                     let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)

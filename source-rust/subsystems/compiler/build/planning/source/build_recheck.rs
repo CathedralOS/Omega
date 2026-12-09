@@ -231,7 +231,7 @@ impl PendingRecheck {
         // it runs when its result is needed.
         if worker_budget::on_budget_worker() {
             let shared = Arc::clone(&slot);
-            rayon::spawn(move || shared.run_if_waiting());
+            worker_budget::spawn(move || shared.run_if_waiting());
         }
         Self(slot)
     }

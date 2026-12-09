@@ -7,7 +7,7 @@ pub fn prepare_layout_requirements(
 ) -> EncodedLayoutRequirements {
     let parallel = worker_budget::current_workers() > 1 && program.functions.len() >= 2;
     let functions = if parallel {
-        use rayon::prelude::*;
+        use worker_budget::prelude::*;
         let items: Vec<_> = program.functions.iter().collect();
         items
             .into_par_iter()
@@ -22,7 +22,7 @@ pub fn prepare_layout_requirements(
     };
     let alternatives =
         if worker_budget::current_workers() > 1 && program.machine.functions.len() >= 2 {
-            use rayon::prelude::*;
+            use worker_budget::prelude::*;
             program
                 .machine
                 .functions
