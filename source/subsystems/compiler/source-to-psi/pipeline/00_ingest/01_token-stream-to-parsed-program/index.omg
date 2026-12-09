@@ -113,7 +113,7 @@ requires trait_idx < 4093 terminates? {
         let ok: bool = end_i > cur && end_i < |lex|::TOK_LAST && pc < 16 && |arena|::push_trait_parent(prog, tp, ps);
         let nk: u16 = |icor|::tok_kind(ts, end_i);
         transition {
-            ok && nk == |lex|::TOK_COMMA -> scan_hdr_parents(src, ts, end_i + 1, tdid, is_boundary, fp0, pc + 1, fo0, oc, prog),
+            ok && (nk == |lex|::TOK_COMMA || nk == |lex|::TOK_PLUS) -> scan_hdr_parents(src, ts, end_i + 1, tdid, is_boundary, fp0, pc + 1, fo0, oc, prog),
             ok && nk == |lex|::TOK_LBRACE -> enter_body(src, ts, end_i, tdid, is_boundary, fp0, pc + 1, fo0, oc, prog),
             _ -> |icor|::fail_zero(prog, ps)
         }
@@ -132,7 +132,7 @@ requires trait_idx < 4093 terminates? {
             let k: u16 = ts.tokens[cur].kind;
             transition {
                 depth == 0 && want_semi && k == |lex|::TOK_SEMI -> cur,
-                depth == 0 && !want_semi && (k == |lex|::TOK_COMMA || k == |lex|::TOK_LBRACE) -> cur,
+                depth == 0 && !want_semi && (k == |lex|::TOK_COMMA || k == |lex|::TOK_PLUS || k == |lex|::TOK_LBRACE) -> cur,
                 (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth < 16 -> walk(ts, cur + 1, depth + 1, want_semi),
                 (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET) && depth > 0 -> walk(ts, cur + 1, depth - 1, want_semi),
                 k == |lex|::TOK_SHR && depth >= 2 -> walk(ts, cur + 1, depth - 2, want_semi),

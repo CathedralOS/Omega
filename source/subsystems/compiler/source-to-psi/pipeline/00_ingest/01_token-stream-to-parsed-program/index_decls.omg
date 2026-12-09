@@ -139,8 +139,8 @@ requires data_idx < 4093 terminates? {
         transition {
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
             depth == 0 && is_stop && cur > start_i -> ca_ret_done(src, ts, start_i, cur, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
-            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth < 16 && cur < |lex|::TOK_LAST -> ca_ret(src, ts, start_i, cur + 1, depth + 1, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
-            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET) && depth > 0 && cur < |lex|::TOK_LAST -> ca_ret(src, ts, start_i, cur + 1, depth - 1, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
+            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LPAREN) && depth < 16 && cur < |lex|::TOK_LAST -> ca_ret(src, ts, start_i, cur + 1, depth + 1, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
+            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RPAREN) && depth > 0 && cur < |lex|::TOK_LAST -> ca_ret(src, ts, start_i, cur + 1, depth - 1, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
             k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST -> ca_ret(src, ts, start_i, cur + 1, depth - 2, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
             k != |lex|::TOK_EOF && cur <= ts.count && cur < |lex|::TOK_LAST -> ca_ret(src, ts, start_i, cur + 1, depth, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, start_i))
@@ -381,7 +381,7 @@ requires data_idx < 4093 terminates? {
             && |icor|::tok_kind(ts, first_i + 1) == |lex|::TOK_INT
             && |icor|::tok_kind(ts, first_i + 2) == |lex|::TOK_CASE;
         transition {
-            (|icor|::tok_kind(ts, first_i) == |lex|::TOK_CASE || is_tagged_case) && cur_v < 127
+            (|icor|::tok_kind(ts, first_i) == |lex|::TOK_CASE || is_tagged_case) && cur_v < |arena|::MAX_VARIANTS - 1
                 -> variants(src, ts, first_i, name_idx, flags | |arena|::FLAG_IS_SUM, cur_v + 1, 0, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             cur_m < |arena|::MAX_MEMBERS
                 -> fields(src, ts, first_i, name_idx, flags, cur_m + 1, 0, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
@@ -1220,8 +1220,8 @@ requires m_idx < 4093 terminates? {
         transition {
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
             depth == 0 && is_stop && cur > start_i -> ret_span(src, ts, start_i, cur, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth < 16 && cur < |lex|::TOK_LAST -> ret_scan(src, ts, start_i, cur + 1, depth + 1, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET) && depth > 0 && cur < |lex|::TOK_LAST -> ret_scan(src, ts, start_i, cur + 1, depth - 1, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
+            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LPAREN) && depth < 16 && cur < |lex|::TOK_LAST -> ret_scan(src, ts, start_i, cur + 1, depth + 1, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
+            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RPAREN) && depth > 0 && cur < |lex|::TOK_LAST -> ret_scan(src, ts, start_i, cur + 1, depth - 1, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
             k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST -> ret_scan(src, ts, start_i, cur + 1, depth - 2, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
             k != |lex|::TOK_EOF && cur <= ts.count && cur < |lex|::TOK_LAST -> ret_scan(src, ts, start_i, cur + 1, depth, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, start_i))
@@ -2425,21 +2425,90 @@ public machine resolve_termination(src: @[u8], ts: @mutable |lex|::TokenStream, 
             true -> { prog.term.has_terminates[d] = prog.term.has_terminates[d] | |arena|::TERM_PROMISED; },
             _ -> {}
         };
-        let pd: u64 = prog.decls[d].parent_decl;
-        let has_self: bool = |arena|::lookup_call_edge(@prog.term, d, d) > 0;
-        let covered_by_parent: bool = pd > 0 && pd < |arena|::MAX_DECLS && !has_self
-            && (prog.term.scc_id[pd] as u64) == sid
-            && (prog.term.has_terminates[pd] & |arena|::TERM_HAS_MEASURE) != 0
-            && prog.term.rank_arity[pd] > 0;
-        let ok: bool = !need_m || covered_by_parent
-            || ((prog.term.has_terminates[d] & |arena|::TERM_HAS_MEASURE) != 0
-                && prog.term.rank_arity[d] > 0
-                && sid < |arena|::MAX_DECLS
-                && prog.term.rank_arity[d] == meta.arity[sid]);
+        let has_m: bool = (prog.term.has_terminates[d] & |arena|::TERM_HAS_MEASURE) != 0
+            && prog.term.rank_arity[d] > 0;
+        let arity_ok: bool = has_m && sid < |arena|::MAX_DECLS && prog.term.rank_arity[d] == meta.arity[sid];
+        // A cyclic SCC member without its own `terminates by` is covered iff the SCC has at least
+        // one measured head AND no cycle containing `d` avoids all measured members of the SCC.
+        let covered_by_scc: bool = !has_m && sid > 0 && sid < |arena|::MAX_DECLS
+            && meta.arity[sid] > 0
+            && !unmeasured_reaches_self(prog, d, sid);
+        let ok: bool = !need_m || arity_ok || covered_by_scc;
         let err_p: u64 = prog.decls[d].name_start;
         transition ok {
             true -> walk_check(prog, meta, d + 1),
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TERM_MISSING_MEASURE, err_p)
+        }
+    }
+
+    // Return true iff `start_d` can reach `start_d` via a non-empty path in `prog.term` whose
+    // intermediate vertices are all unmeasured machines in SCC `sid`. Fails closed (returns true)
+    // on DFS stack overflow so unmeasured sub-cycles are never silently accepted.
+    machine unmeasured_reaches_self(prog: @|pops|::ProgramArena, start_d: u64, sid: u64) -> bool
+    requires start_d < |arena|::MAX_DECLS terminates? {
+        mutable vis: [u64; 64];
+        mutable stk: [u16; 256];
+        stk[0] = start_d as u16;
+        dfs_loop(prog, start_d, sid, @mutable vis, @mutable stk, 1)
+
+        machine is_vis(vis: @[u64; 64], v: u64) -> bool
+        requires v < |arena|::MAX_DECLS terminates? {
+            let w: u64 = v >> 6;
+            let b: u64 = v & 63;
+            (vis[w] & (1u64 << b)) != 0
+        }
+
+        machine set_vis(vis: @mutable [u64; 64], v: u64)
+        requires v < |arena|::MAX_DECLS terminates? {
+            let w: u64 = v >> 6;
+            let b: u64 = v & 63;
+            vis[w] = vis[w] | (1u64 << b);
+        }
+
+        machine dfs_loop(prog: @|pops|::ProgramArena, start_d: u64, sid: u64, vis: @mutable [u64; 64], stk: @mutable [u16; 256], sp: u64) -> bool
+        requires sp <= 256 terminates? {
+            transition sp > 0 {
+                true -> pop_u(prog, start_d, sid, vis, stk, sp - 1),
+                _ -> false
+            }
+        }
+
+        machine pop_u(prog: @|pops|::ProgramArena, start_d: u64, sid: u64, vis: @mutable [u64; 64], stk: @mutable [u16; 256], sp: u64) -> bool
+        requires sp < 256 terminates? {
+            let u: u64 = stk[sp] as u64;
+            transition u < |arena|::MAX_DECLS {
+                true -> scan_edges(prog, start_d, sid, vis, stk, sp, prog.term.cg_head[u] as u64),
+                _ -> dfs_loop(prog, start_d, sid, vis, stk, sp)
+            }
+        }
+
+        machine scan_edges(prog: @|pops|::ProgramArena, start_d: u64, sid: u64, vis: @mutable [u64; 64], stk: @mutable [u16; 256], sp: u64, e: u64) -> bool
+        requires sp <= 256 terminates? {
+            transition e > 0 && e < |arena|::MAX_CALL_EDGES {
+                true -> step_edge(prog, start_d, sid, vis, stk, sp, e),
+                _ -> dfs_loop(prog, start_d, sid, vis, stk, sp)
+            }
+        }
+
+        machine step_edge(prog: @|pops|::ProgramArena, start_d: u64, sid: u64, vis: @mutable [u64; 64], stk: @mutable [u16; 256], sp: u64, e: u64) -> bool
+        requires sp <= 256, e < |arena|::MAX_CALL_EDGES terminates? {
+            let v: u64 = prog.term.edge_to[e] as u64;
+            let nxt: u64 = prog.term.edge_next[e] as u64;
+            let in_scc_unmeas: bool = v > 0 && v < |arena|::MAX_DECLS
+                && (prog.term.scc_id[v] as u64) == sid
+                && (prog.term.has_terminates[v] & |arena|::TERM_HAS_MEASURE) == 0;
+            transition {
+                v == start_d -> true,
+                in_scc_unmeas && !is_vis(vis, v) -> match sp < 256 {
+                    true -> {
+                        set_vis(vis, v);
+                        stk[sp] = v as u16;
+                        scan_edges(prog, start_d, sid, vis, stk, sp + 1, nxt)
+                    },
+                    _ -> true
+                },
+                _ -> scan_edges(prog, start_d, sid, vis, stk, sp, nxt)
+            }
         }
     }
 }
@@ -2473,9 +2542,9 @@ requires let_idx < 4092 terminates? {
         transition {
             depth == 0 && (k == |lex|::TOK_EQ || k == |lex|::TOK_SEMI) && cur > start_i && cur < |lex|::TOK_LAST
                 -> after_ret(ts, start_i, cur, k, name_i, flags, is_axiom, fp, pc, prog),
-            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth < 16 && cur < |lex|::TOK_LAST
+            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LPAREN) && depth < 16 && cur < |lex|::TOK_LAST
                 -> scan_ret(ts, start_i, cur + 1, depth + 1, name_i, flags, is_axiom, fp, pc, prog),
-            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET) && depth > 0 && cur < |lex|::TOK_LAST
+            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RPAREN) && depth > 0 && cur < |lex|::TOK_LAST
                 -> scan_ret(ts, start_i, cur + 1, depth - 1, name_i, flags, is_axiom, fp, pc, prog),
             k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST
                 -> scan_ret(ts, start_i, cur + 1, depth - 2, name_i, flags, is_axiom, fp, pc, prog),
