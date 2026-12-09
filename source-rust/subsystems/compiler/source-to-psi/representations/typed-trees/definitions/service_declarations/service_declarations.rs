@@ -58,7 +58,7 @@ pub use catalog::{
 };
 
 // Nominal declaration coordinates only; this carries no source tree or proof.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProviderSchemaDeclaration {
     BoundaryTrait(symbols::SymbolHandle),
     BoundaryRequirement(symbols::SymbolHandle),

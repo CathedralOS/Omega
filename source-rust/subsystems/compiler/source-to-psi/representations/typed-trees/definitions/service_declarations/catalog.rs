@@ -5,7 +5,7 @@ use crate::source_state::provider_declarations::ProviderPlanningContext;
 use crate::source_state::trait_definition::AppliedTraitScope;
 use crate::source_state::type_identity::TypeIdentityId;
 use crate::source_state::types::TypeReferenceHandle;
-use arena::{Arena, Handle, HandleSpan};
+use arena::{Arena, Handle, HandleKeyMap, HandleSpan};
 use diagnostics::{Diagnostic, TypingRefusalKind};
 use semantic_vocabulary::PackageKeyIdentity;
 use service_surface::ServiceSurface;
@@ -26,7 +26,7 @@ impl Default for PreparedServiceRequirement {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum ServiceOrigin {
     Declaration(ProviderSchemaDeclaration),
     Application {
@@ -78,6 +78,7 @@ pub struct PreparedServiceCatalog {
     scope: source_provenance::DependencyScope,
     exact_toolchain_sources: Box<[(source_text::SourceId, [u8; 32])]>,
     records: Arena<ServiceRecord>,
+    origin_index: HandleKeyMap<ServiceOrigin, Option<Handle<ServiceRecord>>>,
     requirements: Arena<PreparedServiceRequirement>,
     arguments: Arena<TypeReferenceHandle>,
     signatures: Arc<super::signatures::PreparedBoundarySignatures>,
@@ -166,10 +167,13 @@ impl PreparedServiceCatalog {
             scope: context.scope,
             exact_toolchain_sources: exact_toolchain_sources.into(),
             records: Arena::new(),
+            origin_index: HandleKeyMap::default(),
             requirements: Arena::new(),
             arguments: Arena::new(),
             signatures,
         };
+        let mut boundary_trait_declarations =
+            HandleKeyMap::<SymbolHandle, Handle<ServiceRecord>>::default();
 
         for declaration in program
             .traits()
@@ -177,7 +181,7 @@ impl PreparedServiceCatalog {
             .filter(|declaration| declaration.is_boundary && context.contains(declaration.symbol))
         {
             let schema = ProviderSchemaDeclaration::BoundaryTrait(declaration.symbol);
-            catalog.retain(
+            let handle = catalog.retain(
                 context,
                 exact_toolchain_sources,
                 ServiceOrigin::Declaration(schema),
@@ -185,6 +189,7 @@ impl PreparedServiceCatalog {
                 projection::from_typed(context, declaration),
                 &[],
             );
+            boundary_trait_declarations.insert(declaration.symbol, handle);
         }
 
         for root in program.applied_trait_roots() {
@@ -199,6 +204,13 @@ impl PreparedServiceCatalog {
                     application: scope.application_identity(program).unwrap_or_default(),
                 };
                 if catalog.has_origin(origin) {
+                    return;
+                }
+                if scope.is_abstract_projection_equivalent(program)
+                    && let Some(&declared) =
+                        boundary_trait_declarations.get(&scope.declaration.symbol)
+                {
+                    catalog.clone_projected_record(origin, declared, &[]);
                     return;
                 }
                 catalog.retain(
@@ -220,6 +232,7 @@ impl PreparedServiceCatalog {
             catalog.retain_named(
                 context,
                 exact_toolchain_sources,
+                &boundary_trait_declarations,
                 declaration.symbol,
                 Handle::default(),
                 AppliedTraitScope::from_conformance(program, declaration),
@@ -236,6 +249,7 @@ impl PreparedServiceCatalog {
             catalog.retain_named(
                 context,
                 exact_toolchain_sources,
+                &boundary_trait_declarations,
                 declaration.symbol,
                 capture,
                 application
@@ -319,17 +333,11 @@ impl PreparedServiceCatalog {
     }
 
     fn record(&self, origin: ServiceOrigin) -> Handle<ServiceRecord> {
-        let mut matching = self
-            .records
-            .iter()
-            .filter(|(_, record)| record.origin == origin);
-        let Some((record, _)) = matching.next() else {
-            return Handle::default();
-        };
-        if matching.next().is_some() {
-            return Handle::default();
-        }
-        record
+        self.origin_index
+            .get(&origin)
+            .copied()
+            .flatten()
+            .unwrap_or_default()
     }
 
     fn lookup(&self, origin: ServiceOrigin) -> Option<PreparedServiceSurface<'_>> {
@@ -485,9 +493,47 @@ impl PreparedServiceCatalog {
         {
             return false;
         }
-        self.records
-            .iter()
-            .any(|(_, record)| record.origin == origin)
+        self.origin_index.contains_key(&origin)
+    }
+
+    fn insert_record(&mut self, record: ServiceRecord) -> Handle<ServiceRecord> {
+        let origin = record.origin;
+        let handle = self.records.insert(record);
+        self.origin_index
+            .entry(origin)
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(handle));
+        handle
+    }
+
+    fn clone_projected_record(
+        &mut self,
+        origin: ServiceOrigin,
+        source: Handle<ServiceRecord>,
+        arguments: &[TypeReferenceHandle],
+    ) -> Handle<ServiceRecord> {
+        let base = self.records.get(source);
+        let schema = base.schema;
+        let argument_owner = base.argument_owner;
+        let package = base.package;
+        let path = base.path.clone();
+        let nominal_identity = base.nominal_identity.clone();
+        let declaration = base.declaration.clone();
+        let requirements = base.requirements;
+        let correspondence = base.correspondence.clone();
+        let arguments = self.arguments.insert_many(arguments.iter().copied());
+        self.insert_record(ServiceRecord {
+            origin,
+            schema,
+            argument_owner,
+            package,
+            path,
+            nominal_identity,
+            declaration,
+            requirements,
+            arguments,
+            correspondence,
+        })
     }
 
     fn retain(
@@ -498,7 +544,7 @@ impl PreparedServiceCatalog {
         schema: ProviderSchemaDeclaration,
         projected: Result<ProjectedServiceSurface<'_>, Diagnostic>,
         arguments: &[TypeReferenceHandle],
-    ) {
+    ) -> Handle<ServiceRecord> {
         let mut record = ServiceRecord {
             origin,
             schema,
@@ -519,8 +565,7 @@ impl PreparedServiceCatalog {
             Ok(projected) => projected,
             Err(diagnostic) => {
                 record.correspondence = Err(diagnostic);
-                self.records.insert(record);
-                return;
+                return self.insert_record(record);
             }
         };
         record.correspondence = projected.validate_correspondence();
@@ -538,13 +583,15 @@ impl PreparedServiceCatalog {
                     }
                 }));
         record.declaration = Some(projected.declaration);
-        self.records.insert(record);
+        self.insert_record(record)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn retain_named<'program>(
         &mut self,
         context: ProviderPlanningContext<'program>,
         exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+        boundary_trait_declarations: &HandleKeyMap<SymbolHandle, Handle<ServiceRecord>>,
         declaration: SymbolHandle,
         capture: Handle<crate::source_state::CapturedMachineApplication>,
         root: Option<AppliedTraitScope<'program>>,
@@ -564,8 +611,20 @@ impl PreparedServiceCatalog {
         });
         for receiver in receivers {
             let schema = ProviderSchemaDeclaration::BoundaryTrait(receiver);
-            let projected = root
-                .declaring_scope(context.typed, receiver)
+            let origin = ServiceOrigin::Named {
+                declaration,
+                capture,
+                receiver,
+            };
+            let scope = root.declaring_scope(context.typed, receiver);
+            if let Some(scope) = &scope
+                && scope.is_abstract_projection_equivalent(context.typed)
+                && let Some(&declared) = boundary_trait_declarations.get(&receiver)
+            {
+                self.clone_projected_record(origin, declared, arguments);
+                continue;
+            }
+            let projected = scope
                 .ok_or_else(|| {
                     projection::projection_failure(
                         context.typed,
@@ -577,11 +636,7 @@ impl PreparedServiceCatalog {
             self.retain(
                 context,
                 exact_toolchain_sources,
-                ServiceOrigin::Named {
-                    declaration,
-                    capture,
-                    receiver,
-                },
+                origin,
                 schema,
                 projected,
                 arguments,

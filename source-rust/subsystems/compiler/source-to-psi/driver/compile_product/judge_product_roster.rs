@@ -4,9 +4,7 @@ use super::entry_contracts::selected_program_entry;
 use super::layout_scopes::layout_target_scopes;
 use super::{PreparedProduct, ProductEntry, ProductSourcePass};
 use crate::driver::prepare_typed_source;
-use crate::source_state::service_declarations::{
-    PreparedServiceCatalog, provider_declarations::ProviderPlanningContext,
-};
+use crate::source_state::service_declarations::provider_declarations::ProviderPlanningContext;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_source_publication::source_roster;
 use std::borrow::Cow;
@@ -170,7 +168,6 @@ pub(super) fn prepare_roster(
             ]
         })?;
     let mut declaration_metadata = Vec::new();
-    let mut entry_catalog = None;
     for name in build.calling_targets {
         let profile = crate::compile_product::source_targets::target_named(build.targets, name)
             .map_err(|error| vec![error])?;
@@ -180,20 +177,9 @@ pub(super) fn prepare_roster(
         else {
             continue;
         };
-        let catalog = entry_catalog.get_or_insert_with(|| {
-            Arc::new(PreparedServiceCatalog::prepare(
-                ProviderPlanningContext::new(&typed, source_provenance::DependencyScope::Product),
-                exact_sources,
-            ))
-        });
-        let catalog = catalog
-            .bind(ProviderPlanningContext::new(
-                &typed,
-                source_provenance::DependencyScope::Product,
-            ))
-            .map_err(|diagnostic| vec![diagnostic])?;
         let declaration = crate::compile_product::entry_contracts::selected_program_entry_boundary(
-            catalog,
+            &typed,
+            exact_sources,
             profile,
             selected_slot.boundary_schema,
         )?;

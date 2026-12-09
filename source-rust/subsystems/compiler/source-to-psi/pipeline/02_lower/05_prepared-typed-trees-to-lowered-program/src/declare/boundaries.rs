@@ -399,6 +399,7 @@ impl BoundaryNamespace {
                     }
                     crate::declare::boundary(
                         reader.typed,
+                        &reader.shared,
                         source.source,
                         &source.declaration,
                         execution,
@@ -446,11 +447,9 @@ impl BoundaryNamespace {
                                 .map(|(owner, _)| owner)
                         })
                         .ok_or_else(|| foreign("boundary lost its exact service declaration"))?;
-                    let service_declaration =
-                        crate::source_state::service_declarations::service_declaration_commitment(
-                            reader.typed,
-                            owner,
-                        )
+                    let service_declaration = reader
+                        .shared
+                        .service_declaration_commitment(reader.typed, owner)
                         .map_err(|diagnostic| refusal(&diagnostic.message))?;
                     CheckedBoundaryCallable {
                         service_declaration,

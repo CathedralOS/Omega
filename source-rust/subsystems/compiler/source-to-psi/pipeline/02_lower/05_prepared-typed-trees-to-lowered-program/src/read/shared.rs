@@ -42,6 +42,7 @@ pub(crate) fn shared_reading(typed: &TypedTrees) -> SharedReading {
         captures: crate::source_state::NamedConformanceCaptureIndex::new(typed),
         exact_toolchain_sources: Default::default(),
         calling_catalogs: Default::default(),
+        service_declaration_commitments: Default::default(),
         sealed_collections: Default::default(),
         declaration_references: Default::default(),
         width_parameter_types: Default::default(),
@@ -71,6 +72,11 @@ pub(crate) struct SharedProgram {
     /// boundary metadata prepares it and every later reading of the same
     /// program and purpose borrows the same one.
     calling_catalogs: [std::sync::OnceLock<CallingCatalog>; 2],
+    /// Commitment digests for boundary service traits, computed once per
+    /// owning trait symbol and reused across boundary methods and witnesses.
+    service_declaration_commitments: std::sync::Mutex<
+        arena::HandleKeyMap<SymbolHandle, Result<[u8; 32], diagnostics::Diagnostic>>,
+    >,
     /// Authenticated `core::indexing` collection primitive declarations,
     /// indexed once per dependency scope (`Product`, `Build`) instead of
     /// scanning every machine on each array/byte indexing operation.
@@ -132,6 +138,62 @@ impl SharedProgram {
                 ),
             ))
         })
+    }
+
+    /// Computes a boundary trait's v9 declaration commitment once per trait
+    /// symbol, reusing an already-prepared service catalog when its scope
+    /// matches the trait's own declaration scope.
+    pub(crate) fn service_declaration_commitment(
+        &self,
+        typed: &TypedTrees,
+        owner: &crate::source_state::trait_definition::TraitDefinition,
+    ) -> Result<[u8; 32], diagnostics::Diagnostic> {
+        {
+            let guard = self
+                .service_declaration_commitments
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(existing) = guard.get(&owner.symbol) {
+                return existing.clone();
+            }
+        }
+        let computed = (|| {
+            let scope = crate::source_state::service_declarations::service_declaration_scope(
+                typed,
+                owner.symbol,
+            )
+            .map_err(|message| {
+                diagnostics::Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::ServiceCatalogInvalid)
+            })?;
+            let slot = match scope {
+                source_provenance::DependencyScope::Product => 0,
+                source_provenance::DependencyScope::Build => 1,
+            };
+            if let Some(Ok(catalog)) = self.calling_catalogs[slot].get() {
+                let context = crate::source_state::service_declarations::provider_declarations::ProviderPlanningContext::new(
+                    typed, scope,
+                );
+                if let Ok(bound) = catalog.bind(context)
+                    && let Some(surface) = bound.declaration(
+                        crate::source_state::service_declarations::ProviderSchemaDeclaration::BoundaryTrait(
+                            owner.symbol,
+                        ),
+                    )
+                {
+                    return Ok(surface.declaration.declaration_commitment());
+                }
+            }
+            crate::source_state::service_declarations::service_declaration_commitment(typed, owner)
+        })();
+        let mut guard = self
+            .service_declaration_commitments
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .entry(owner.symbol)
+            .or_insert_with(|| computed.clone())
+            .clone()
     }
 
     pub(crate) fn sealed_collection_declaration(
