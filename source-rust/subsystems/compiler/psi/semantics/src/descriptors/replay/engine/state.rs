@@ -420,6 +420,15 @@ impl Slots {
         self.values.get(location).map(Arc::as_ref)
     }
 
+    #[inline]
+    pub(in crate::descriptors::replay) fn get_by_parts(
+        &self,
+        root: PlaceId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<&Value> {
+        self.values.get_by_parts(root, path).map(Arc::as_ref)
+    }
+
     pub(in crate::descriptors::replay) fn get_whole(&self, root: PlaceId) -> Option<&Value> {
         self.values.get_whole(root).map(Arc::as_ref)
     }
@@ -1185,6 +1194,34 @@ pub(super) fn merge_slots<'a>(
     true
 }
 
+const INLINE_QUERY_PATH_CAP: usize = 8;
+
+#[inline]
+fn with_exact_prefix_path<R>(
+    steps: &[DescriptorContentsStep],
+    f: impl FnOnce(&[DescriptorPathSegment]) -> R,
+) -> Option<R> {
+    if steps.len() <= INLINE_QUERY_PATH_CAP {
+        let mut buf = [DescriptorPathSegment::Referent; INLINE_QUERY_PATH_CAP];
+        for (dst, step) in buf.iter_mut().zip(steps) {
+            let DescriptorContentsStep::Address(segment) = *step else {
+                return None;
+            };
+            *dst = segment;
+        }
+        Some(f(&buf[..steps.len()]))
+    } else {
+        let mut path = Vec::with_capacity(steps.len());
+        for step in steps {
+            let DescriptorContentsStep::Address(segment) = *step else {
+                return None;
+            };
+            path.push(segment);
+        }
+        Some(f(&path))
+    }
+}
+
 impl State {
     /// Identity key for the state fields that affect storage resolution
     /// (`slots`, `arrival_backing`, `contents`, `contents_invalidated`),
@@ -1202,22 +1239,82 @@ impl State {
     /// Whether a read of `query` must be unknown: the leaf has no known
     /// value and the leaf or one of its ancestors is recorded as unknown.
     pub(crate) fn contents_path_invalidated(&self, query: &DescriptorContentsQuery) -> bool {
-        !self.leaf_known(query)
-            && self
-                .unknown_prefixes(query, query.steps.len())
-                .next()
-                .is_some()
+        if query.steps.is_empty() {
+            return false;
+        }
+        if let Some(invalidated) = with_exact_prefix_path(&query.steps, |full_path| {
+            let Some(page) = self.slots.values.page_data_for_root(query.root) else {
+                return false;
+            };
+            if let Some(leaf) = page.get_by_parts(query.root, full_path) {
+                return leaf.is_none();
+            }
+            if !self.slots.may_have_unknown_projected(query.root) {
+                return false;
+            }
+            (1..full_path.len()).any(|len| {
+                page.get_by_parts(query.root, &full_path[..len])
+                    .is_some_and(|value| value.is_none())
+            })
+        }) {
+            return invalidated;
+        }
+        self.any_unknown_prefix(query, query.steps.len(), |_, _| true)
     }
 
     pub(crate) fn leaf_known(&self, query: &DescriptorContentsQuery) -> bool {
-        query
-            .exact_location()
-            .is_some_and(|location| self.slots.get(&location).is_some_and(Option::is_some))
+        with_exact_prefix_path(&query.steps, |path| {
+            self.slots
+                .get_by_parts(query.root, path)
+                .is_some_and(Option::is_some)
+        })
+        .unwrap_or(false)
+    }
+
+    /// Whether any non-empty prefix of `query` up to `depth` steps is recorded
+    /// as unknown and satisfies `predicate(prefix_len, ends_with_referent)`.
+    ///
+    /// When `query.steps[..depth]` contains only exact `Address` steps, probes
+    /// those `depth` prefixes directly on the root's page instead of scanning
+    /// every projected slot under `query.root`.
+    pub(crate) fn any_unknown_prefix(
+        &self,
+        query: &DescriptorContentsQuery,
+        depth: usize,
+        mut predicate: impl FnMut(usize, bool) -> bool,
+    ) -> bool {
+        let depth = depth.min(query.steps.len());
+        if depth == 0 || !self.slots.may_have_unknown_projected(query.root) {
+            return false;
+        }
+        if let Some(matched) = with_exact_prefix_path(&query.steps[..depth], |path| {
+            let Some(page) = self.slots.values.page_data_for_root(query.root) else {
+                return false;
+            };
+            for len in 1..=depth {
+                if page
+                    .get_by_parts(query.root, &path[..len])
+                    .is_some_and(|value| value.is_none())
+                    && predicate(len, path[len - 1] == DescriptorPathSegment::Referent)
+                {
+                    return true;
+                }
+            }
+            false
+        }) {
+            return matched;
+        }
+        self.unknown_prefixes(query, depth).any(|prefix| {
+            predicate(
+                prefix.path.len(),
+                prefix.path.last() == Some(&DescriptorPathSegment::Referent),
+            )
+        })
     }
 
     /// Locations at most `depth` steps along `query` whose value is
     /// recorded as unknown.
-    pub(crate) fn unknown_prefixes<'state>(
+    fn unknown_prefixes<'state>(
         &'state self,
         query: &'state DescriptorContentsQuery,
         depth: usize,

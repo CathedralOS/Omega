@@ -4,6 +4,16 @@ use super::*;
 
 impl<'a> Replay<'a> {
     pub(crate) fn initial(&self, machine: &DescriptorMachine) -> Option<State> {
+        if let Some(cell) =
+            self.machines
+                .entry_state_cell(machine, self.slot_kind, self.types.len())
+        {
+            return cell.get_or_init(|| self.build_initial(machine)).clone();
+        }
+        self.build_initial(machine)
+    }
+
+    fn build_initial(&self, machine: &DescriptorMachine) -> Option<State> {
         let mut independent_vec = Vec::with_capacity(machine.places.len());
         let mut place_info: Vec<(StructuralTypeId, Option<bool>)> =
             Vec::with_capacity(machine.places.len());

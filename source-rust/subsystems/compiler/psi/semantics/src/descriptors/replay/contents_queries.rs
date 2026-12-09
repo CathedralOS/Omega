@@ -746,21 +746,22 @@ impl Replay<'_> {
         if state.leaf_known(query) {
             return false;
         }
-        let mut unknown = state
-            .unknown_prefixes(query, query.steps.len().saturating_sub(1))
-            .peekable();
-        if unknown.peek().is_none() {
-            return false;
-        }
-        let Some(inline) = self.inline_steps(machine, query) else {
-            return true;
-        };
-        unknown.any(|ancestor| {
-            // An entry ending in `Referent` stands for the reference
-            // crossed there, so its target is what is unknown.
-            ancestor.path.last() == Some(&DescriptorPathSegment::Referent)
-                || inline[ancestor.path.len()..].contains(&false)
-        })
+        let mut inline_steps: Option<Option<Vec<bool>>> = None;
+        state.any_unknown_prefix(
+            query,
+            query.steps.len().saturating_sub(1),
+            |prefix_len, ends_with_referent| {
+                let Some(inline) = inline_steps
+                    .get_or_insert_with(|| self.inline_steps(machine, query))
+                    .as_ref()
+                else {
+                    return true;
+                };
+                // An entry ending in `Referent` stands for the reference
+                // crossed there, so its target is what is unknown.
+                ends_with_referent || inline[prefix_len..].contains(&false)
+            },
+        )
     }
 
     /// For each step of `query`, whether it selects storage laid out

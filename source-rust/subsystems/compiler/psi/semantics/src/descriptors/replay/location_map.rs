@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use semantic_vocabulary::PlaceId;
 
-use crate::descriptors::descriptor_lifetimes::DescriptorLocation;
+use crate::descriptors::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment};
 
 // A step that changes one root's row copies that root's whole page, and the
 // saved state that later drops the copy frees all of it. Replay changes a
@@ -27,7 +27,7 @@ const CHUNK_TARGET: usize = 16;
 type ChunkRows<Value> = Vec<(DescriptorLocation, Value)>;
 
 #[derive(Clone, Debug)]
-enum PageData<Value> {
+pub(super) enum PageData<Value> {
     Flat(ChunkRows<Value>),
     /// Non-empty sorted list of non-empty sorted chunks whose key ranges are
     /// strictly increasing: `chunks[i].last().0 < chunks[i + 1].first().0`.
@@ -35,6 +35,17 @@ enum PageData<Value> {
 }
 
 type Page<Value> = (u64, Arc<PageData<Value>>);
+
+#[inline]
+fn cmp_key_parts(
+    key: &DescriptorLocation,
+    root: PlaceId,
+    path: &[DescriptorPathSegment],
+) -> Ordering {
+    key.root
+        .cmp(&root)
+        .then_with(|| key.path.as_slice().cmp(path))
+}
 
 #[inline]
 fn chunk_index_for<Value>(
@@ -121,6 +132,35 @@ impl<Value> PageData<Value> {
                 let ci = chunk_index_for(chunks, location);
                 let chunk = &chunks[ci];
                 let idx = chunk.binary_search_by(|(key, _)| key.cmp(location)).ok()?;
+                Some(&chunk[idx].1)
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn get_by_parts(
+        &self,
+        root: PlaceId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<&Value> {
+        match self {
+            Self::Flat(rows) => {
+                let idx = rows
+                    .binary_search_by(|(key, _)| cmp_key_parts(key, root, path))
+                    .ok()?;
+                Some(&rows[idx].1)
+            }
+            Self::Chunked(chunks) => {
+                let after = chunks.partition_point(|chunk| {
+                    cmp_key_parts(&chunk[0].0, root, path) != Ordering::Greater
+                });
+                if after == 0 {
+                    return None;
+                }
+                let chunk = &chunks[after - 1];
+                let idx = chunk
+                    .binary_search_by(|(key, _)| cmp_key_parts(key, root, path))
+                    .ok()?;
                 Some(&chunk[idx].1)
             }
         }
@@ -392,6 +432,25 @@ impl<Value> LocationMap<Value> {
 
     pub(super) fn get(&self, location: &DescriptorLocation) -> Option<&Value> {
         self.pages.get(self.page(location).ok()?)?.1.get(location)
+    }
+
+    #[inline]
+    pub(super) fn get_by_parts(
+        &self,
+        root: PlaceId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<&Value> {
+        self.pages
+            .get(self.page_for_root(root).ok()?)?
+            .1
+            .get_by_parts(root, path)
+    }
+
+    #[inline]
+    pub(super) fn page_data_for_root(&self, root: PlaceId) -> Option<&PageData<Value>> {
+        self.pages
+            .get(self.page_for_root(root).ok()?)
+            .map(|(_, page)| page.as_ref())
     }
 
     /// Look up `DescriptorLocation::whole(root)` without constructing a
@@ -2765,5 +2824,37 @@ mod tests {
                 .collect::<Vec<_>>(),
             expected_retained
         );
+
+        // `get_by_parts` matches `get` across flat and chunked pages, including
+        // misses before the first entry, between entries, and after the last.
+        let mut flat = LocationMap::new();
+        flat.insert(field(2, 2), 22);
+        flat.insert(indexed(2, 2, 1), 221);
+        for target in [
+            root(1),
+            root(2),
+            field(2, 1),
+            field(2, 2),
+            indexed(2, 2, 1),
+            field(2, 3),
+            root(5),
+        ] {
+            assert_eq!(
+                flat.get_by_parts(target.root, &target.path),
+                flat.get(&target)
+            );
+        }
+        for (k, v) in saved.iter() {
+            assert_eq!(saved.get_by_parts(k.root, &k.path), Some(v));
+        }
+        for miss in [
+            root(4),
+            field(1, 99),
+            indexed(2, 5, 99),
+            field(3, 99),
+            root(99),
+        ] {
+            assert_eq!(saved.get_by_parts(miss.root, &miss.path), saved.get(&miss));
+        }
     }
 }

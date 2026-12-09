@@ -61,6 +61,10 @@ pub(crate) struct SortedInitialSlot {
 /// Root-independent slot inventory template for one `(StructuralTypeId, kind, scope)` tuple.
 pub(crate) struct SlotInventoryTemplate {
     pub(crate) slots: Vec<Vec<DescriptorPathSegment>>,
+    /// Indices into `slots`, sorted by `slots[i].as_slice()`, so consumers
+    /// looking up prefixes and descendants of a query path avoid scanning the
+    /// entire inventory.
+    pub(crate) sorted_slot_indices: Vec<u32>,
     pub(crate) unknown_contents: Vec<(
         Vec<DescriptorPathSegment>,
         crate::descriptors::replay::UnknownContentsKind,
