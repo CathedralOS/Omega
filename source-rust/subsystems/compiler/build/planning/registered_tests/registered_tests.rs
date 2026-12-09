@@ -240,13 +240,26 @@ impl RegisteredTestPlan {
                 None
             };
             let t_exec_wall = Instant::now();
-            let workers = std::thread::available_parallelism()
-                .map_or(1, usize::from)
-                .min(16)
-                .min(bucket.len())
-                .max(1);
+            let shared_ref = shared_loaded.as_deref().or(reloaded_shared.as_ref());
+            let prepared_host = if cohort_id.is_some()
+                && let Some(Ok(program)) = shared_ref
+                && let Some(first) = bucket.first()
+                && let Some(entry_id) = first.shared_cohort_entry()
+                && let Some(layouts_arc) = first.shared_psi_layouts()
+                && let Ok(layouts) = layouts_arc.as_ref()
+            {
+                psi::prepare_cohort_host(program, layouts.as_ref(), first.target(), entry_id).ok()
+            } else {
+                None
+            };
+            let cohort_session = prepared_host.as_ref().map(|host| {
+                let session = host.session();
+                session.warm();
+                session
+            });
+            let workers = cohort_worker_count(bucket.len());
             if workers > 1 {
-                let shared_ref = shared_loaded.as_deref().or(reloaded_shared.as_ref());
+                let cohort_session_ref = cohort_session.as_ref();
                 let queue = std::sync::Mutex::new(bucket.into_iter());
                 let per_worker = std::thread::scope(|scope| {
                     let handles: Vec<_> = (0..workers)
@@ -260,7 +273,8 @@ impl RegisteredTestPlan {
                                     };
                                     let Some(test) = next else { break };
                                     let idx = test.roster_idx;
-                                    let (rows, psi_dur, native_dur) = test.execute(shared_ref);
+                                    let (rows, psi_dur, native_dur) =
+                                        test.execute(shared_ref, cohort_session_ref);
                                     local.push((idx, rows, psi_dur, native_dur));
                                 }
                                 local
@@ -278,16 +292,18 @@ impl RegisteredTestPlan {
                     self.stats.native_exec += native_dur;
                 }
             } else {
-                let shared_ref = shared_loaded.as_deref().or(reloaded_shared.as_ref());
+                let cohort_session_ref = cohort_session.as_ref();
                 for test in bucket {
                     let idx = test.roster_idx;
-                    let (rows, psi_dur, native_dur) = test.execute(shared_ref);
+                    let (rows, psi_dur, native_dur) = test.execute(shared_ref, cohort_session_ref);
                     by_roster[idx] = rows;
                     self.stats.psi_exec += psi_dur;
                     self.stats.native_exec += native_dur;
                 }
             }
             self.stats.exec_wall += t_exec_wall.elapsed();
+            drop(cohort_session);
+            drop(prepared_host);
             drop(shared_loaded);
             drop(reloaded_shared);
         }
@@ -306,9 +322,21 @@ impl RegisteredTestPlan {
     }
 }
 
+fn cohort_worker_count(bucket_len: usize) -> usize {
+    if worker_budget::on_budget_worker() {
+        worker_budget::current_workers()
+    } else {
+        std::thread::available_parallelism().map_or(1, usize::from)
+    }
+    .min(16)
+    .min(bucket_len)
+    .max(1)
+}
+
 fn run_test(
     product: plan::PreparedProduct,
     shared_loaded: Option<&Result<product_publication::LoadedPsiProgram, String>>,
+    cohort_session: Option<&terminal_runtime::retained_image::PreparedCohortSession<'_, '_>>,
     engines: &plan::Engines,
     inputs: &TestInvocationInputs,
     expected: &TestExpectations,
@@ -316,9 +344,16 @@ fn run_test(
     execution: TestExecution,
 ) -> (Result<String, String>, Duration, Duration) {
     let t_psi = Instant::now();
-    let interpreted = engines
-        .psi
-        .run(|| psi::execute(product.psi, shared_loaded, profile, inputs, expected));
+    let interpreted = engines.psi.run(|| {
+        psi::execute(
+            product.psi,
+            shared_loaded,
+            cohort_session,
+            profile,
+            inputs,
+            expected,
+        )
+    });
     let psi_dur = t_psi.elapsed();
     let t_native = Instant::now();
     let native = engines.native.map(|destination| {
@@ -350,4 +385,17 @@ fn standard_input(inputs: &TestInvocationInputs, target: TargetProfile) -> Optio
         )
         .then_some(&[])
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cohort_worker_count;
+
+    #[test]
+    fn cohort_worker_count_respects_active_worker_budget() {
+        let budget = worker_budget::ExecutionBudget::with_workers(2).unwrap();
+        let (many, one) = budget.run(|| (cohort_worker_count(259), cohort_worker_count(1)));
+        assert_eq!(many, 2);
+        assert_eq!(one, 1);
+    }
 }

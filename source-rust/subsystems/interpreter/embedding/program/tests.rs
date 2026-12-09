@@ -83,6 +83,50 @@ mod assembly_return_tests {
             }
         }
     }
+
+    #[test]
+    fn with_execution_context_reuses_admitted_program_and_supplies_for_entry_validates() {
+        let artifact = artifact("eax");
+        let program = TerminalProgram::borrow(artifact.view()).unwrap();
+        let target = psi_target_layouts::terminal_target_context(artifact.view(), "linux_x86_64");
+        let facts = psi_target_layouts::LayoutTargetFacts {
+            profile: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        };
+        let layouts =
+            psi_target_layouts::admit_target_layouts(artifact.view(), &target, &facts).unwrap();
+        let supplies = program
+            .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+                entry: None,
+                installation: None,
+                host_imports: &[],
+                external_completions: &[],
+                target_machines: Some(&target),
+                target_layouts: Some(&layouts),
+                native_code_layouts: None,
+                memory_ordering: None,
+                x86_flags: None,
+            })
+            .unwrap();
+        let bound = program.with_execution_context(Some(&supplies), None);
+        let reused = bound.execution_program(Some(&supplies), None);
+        assert!(std::sync::Arc::ptr_eq(&bound.program, &reused));
+
+        let entry_id = artifact.semantic_module().machines[0].id;
+        let same_entry = bound.supplies_for_entry(&supplies, entry_id).unwrap();
+        let reused_for_entry = bound.execution_program(Some(&same_entry), None);
+        assert!(std::sync::Arc::ptr_eq(&bound.program, &reused_for_entry));
+
+        let missing = MachineId::new(9999).unwrap();
+        assert!(matches!(
+            bound.supplies_for_entry(&supplies, missing),
+            Err(TerminalInterpretError::VerifiedEntryMachineMissing)
+        ));
+    }
 }
 
 #[cfg(test)]

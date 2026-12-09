@@ -49,6 +49,48 @@ impl PreparedPsiTest {
             _ => None,
         }
     }
+
+    pub(super) fn cohort_entry(&self) -> Option<semantic_vocabulary::MachineId> {
+        match &self.source {
+            PsiArtifactSource::Shared { entry, .. }
+            | PsiArtifactSource::SharedLoaded { entry, .. } => Some(*entry),
+            PsiArtifactSource::Owned(_) | PsiArtifactSource::OwnedLoaded(_) => None,
+        }
+    }
+
+    pub(super) fn shared_layouts(
+        &self,
+    ) -> &Arc<
+        Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError>,
+    > {
+        &self.layouts
+    }
+}
+
+pub(super) fn prepare_cohort_host<'program>(
+    program: &'program LoadedPsiProgram,
+    layouts: Option<&terminal_runtime::retained_image::PreparedNativeImageLayouts>,
+    profile: TargetProfile,
+    entry_id: semantic_vocabulary::MachineId,
+) -> Result<terminal_runtime::retained_image::PreparedCohortHost<'program>, EngineError> {
+    let target = profile.target_name();
+    let x86_flags = match terminal_runtime::capture_host_x86_flags(target) {
+        Ok(flags) => flags,
+        Err(error) => return Err(EngineError::Unavailable(error.to_string())),
+    };
+    let entry =
+        terminal_runtime::CohortTestEntry::from_authorized(program.authorized_artifact(), entry_id)
+            .map_err(|reason| EngineError::Failed(reason.to_owned()))?;
+    terminal_runtime::retained_image::PreparedCohortHost::prepare(
+        program.psi_artifact(),
+        target,
+        program.runtime_provisions(),
+        x86_flags,
+        terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(target),
+        layouts,
+        entry,
+    )
+    .map_err(map_runtime_error)
 }
 
 pub(super) fn prepare(report: &CompletedProduct, profile: TargetProfile) -> PreparedPsiTest {
@@ -160,6 +202,7 @@ fn map_runtime_error(error: TerminalRuntimeError) -> EngineError {
 pub(super) fn execute(
     prepared: Option<PreparedPsiTest>,
     shared_loaded: Option<&Result<LoadedPsiProgram, String>>,
+    cohort_session: Option<&terminal_runtime::retained_image::PreparedCohortSession<'_, '_>>,
     profile: TargetProfile,
     inputs: &TestInvocationInputs,
     expected: &TestExpectations,
@@ -260,11 +303,15 @@ pub(super) fn execute(
                 entry_id,
             )
             .map_err(|reason| EngineError::Failed(reason.to_owned()))?;
-            terminal_runtime::retained_image::execute_prepared_cohort_entry(
-                request,
-                layouts.as_ref(),
-                entry,
-            )
+            if let Some(session) = cohort_session {
+                session.execute_entry(request, entry)
+            } else {
+                terminal_runtime::retained_image::execute_prepared_cohort_entry(
+                    request,
+                    layouts.as_ref(),
+                    entry,
+                )
+            }
         }
         None => terminal_runtime::retained_image::execute_prepared(request, layouts.as_ref()),
     }

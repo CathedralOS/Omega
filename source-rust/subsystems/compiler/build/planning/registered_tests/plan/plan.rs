@@ -176,6 +176,35 @@ impl PlannedTest {
             .and_then(super::psi::PreparedPsiTest::shared_loaded)
     }
 
+    pub(super) fn shared_cohort_entry(&self) -> Option<semantic_vocabulary::MachineId> {
+        self.product
+            .as_ref()
+            .ok()
+            .and_then(|product| product.psi.as_ref())
+            .and_then(super::psi::PreparedPsiTest::cohort_entry)
+    }
+
+    pub(super) fn shared_psi_layouts(
+        &self,
+    ) -> Option<
+        &Arc<
+            Result<
+                Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>,
+                EngineError,
+            >,
+        >,
+    > {
+        self.product
+            .as_ref()
+            .ok()
+            .and_then(|product| product.psi.as_ref())
+            .map(super::psi::PreparedPsiTest::shared_layouts)
+    }
+
+    pub(super) const fn target(&self) -> TargetProfile {
+        self.target
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_cohort(
         stage: &ProductStage<'_>,
@@ -594,6 +623,7 @@ impl PlannedTest {
     pub(super) fn execute(
         self,
         shared_loaded: Option<&Result<product_publication::LoadedPsiProgram, String>>,
+        cohort_session: Option<&terminal_runtime::retained_image::PreparedCohortSession<'_, '_>>,
     ) -> (Vec<Diagnostic>, Duration, Duration) {
         let report_timings = std::env::var_os("OMEGA_TEST_TIMINGS").is_some();
         let name = format!("test `{}` in group `{}`", self.root.name, self.root.group);
@@ -627,6 +657,7 @@ impl PlannedTest {
         let (outcome, psi_dur, native_dur) = run_test(
             product,
             shared_loaded,
+            cohort_session,
             &self.engines,
             &self.root.inputs,
             &self.root.expected,

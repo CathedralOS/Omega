@@ -238,12 +238,37 @@ impl std::error::Error for TerminalRuntimeError {}
 /// The installed entry and all runtime provisions are checked before guest effects.
 pub fn execute_installed(
     host: HostedTerminalProgram<'_>,
-    mut installation: TerminalRuntimeSupplies,
+    installation: TerminalRuntimeSupplies,
     quantum: std::num::NonZeroU64,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    let program = host.program().clone();
     let cohort_entry = host.cohort_entry;
+    let scalar_admission = host
+        .request
+        .provisions
+        .and_then(|provisions| provisions.scalar_applications());
+    let program = host
+        .program()
+        .with_execution_context(Some(&installation), scalar_admission);
     let request = host.into_request();
+    let callable_analysis = program.callable_analysis_for_installation(Some(&installation));
+    execute_installed_with_analysis(
+        &program,
+        cohort_entry,
+        request,
+        installation,
+        &callable_analysis,
+        quantum,
+    )
+}
+
+pub(crate) fn execute_installed_with_analysis<'program>(
+    program: &TerminalProgram<'program>,
+    cohort_entry: Option<semantic_vocabulary::MachineId>,
+    request: TerminalRuntimeRequest<'program>,
+    mut installation: TerminalRuntimeSupplies,
+    callable_analysis: &terminal_interpreter::TerminalCallableAnalysis<'_, 'program>,
+    quantum: std::num::NonZeroU64,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let component_products = request
         .provisions
         .map(|provisions| provisions.root_components())
@@ -273,13 +298,18 @@ pub fn execute_installed(
             "runtime provisions name another installed executable entry",
         ));
     }
+    let scalar_admission = request
+        .provisions
+        .and_then(|provisions| provisions.scalar_applications());
     let requirements = program
-        .execution_requirements_with_private_entry_ram(
+        .execution_requirements_with_private_entry_ram_and_callable_analysis(
             Some(&installation),
             request
                 .provisions
                 .map(|provisions| provisions.private_entry_ram())
                 .unwrap_or_default(),
+            scalar_admission,
+            callable_analysis,
         )
         .map_err(TerminalRuntimeError::Requirements)?;
     if !requirements.missing_providers.is_empty() {
@@ -303,7 +333,7 @@ pub fn execute_installed(
         ));
     }
     let arrival = establish_host_entry(
-        &program,
+        program,
         &installation,
         request.provisions,
         &request.guest_arguments,
@@ -311,16 +341,17 @@ pub fn execute_installed(
     )?;
     let inputs = arrival.inputs();
     let mut instance = program
-        .instantiate(terminal_interpreter::TerminalInstantiation {
-            scalar_arguments: &[],
-            structural_inputs: inputs,
-            installation: Some(&installation),
-            scalar_admission: request
-                .provisions
-                .and_then(|provisions| provisions.scalar_applications()),
-            account: request.containment.map(|containment| containment.account),
-            ..Default::default()
-        })
+        .instantiate_with_callable_analysis(
+            terminal_interpreter::TerminalInstantiation {
+                scalar_arguments: &[],
+                structural_inputs: inputs,
+                installation: Some(&installation),
+                scalar_admission,
+                account: request.containment.map(|containment| containment.account),
+                ..Default::default()
+            },
+            callable_analysis,
+        )
         .map_err(TerminalRuntimeError::Artifact)?;
     drop(arrival);
     let host = HostContext::new(
@@ -502,6 +533,10 @@ impl CohortTestEntry {
 
     pub const fn machine(self) -> semantic_vocabulary::MachineId {
         self.entry
+    }
+
+    pub(crate) const fn terminal_psi(self) -> terminal_psi::TerminalPsiIdentity {
+        self.terminal_psi
     }
 }
 

@@ -189,5 +189,62 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
     assert!(sliced.work_suspensions > 0);
     assert_eq!(sliced.work_suspensions, published_sliced.work_suspensions);
     assert_eq!(sliced.work_suspensions, prepared_sliced.work_suspensions);
-    assert_eq!(terminal_codec::module_decode_count(), before);
+
+    // Prepared cohort sessions share one compiled program and callable analysis
+    // across repeated invocations while rejecting mismatched requests.
+    let entry_id = match artifact.semantic_module().entry {
+        Some(terminal_psi::TargetMachineCallable::Machine(id)) => id,
+        other => panic!("expected concrete entry machine, got {other:?}"),
+    };
+    let authorized = authorize_terminal_artifact(
+        Arc::new(CanonicalTerminalArtifact::from_bytes(bytes).unwrap()),
+        Some(&producer),
+    )
+    .unwrap();
+    let cohort_entry =
+        terminal_runtime::CohortTestEntry::from_authorized(&authorized, entry_id).unwrap();
+    let cohort_host = terminal_runtime::retained_image::PreparedCohortHost::prepare(
+        artifact,
+        profile.target_name(),
+        report
+            .runtime_provisions()
+            .map(|runtime| runtime.execution()),
+        terminal_runtime::capture_host_x86_flags(profile.target_name()).unwrap(),
+        None,
+        Some(&prepared),
+        cohort_entry,
+    )
+    .unwrap();
+    let session = cohort_host.session();
+    session.warm();
+    let first_cohort = session
+        .execute_entry(request(profile.target_name()), cohort_entry)
+        .unwrap();
+    let second_cohort = session
+        .execute_entry(request(profile.target_name()), cohort_entry)
+        .unwrap();
+    for observed in [&first_cohort, &second_cohort] {
+        assert!(matches!(
+            observed.status,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit)
+        ));
+        assert!(observed.stdout.is_empty());
+        assert!(observed.stderr.is_empty());
+    }
+    assert!(matches!(
+        session.execute_entry(request(wrong_target), cohort_entry),
+        Err(TerminalRuntimeError::InvalidProvision(
+            "cohort execution request disagrees with the prepared cohort session"
+        ))
+    ));
+    let mut wrong_artifact = request(profile.target_name());
+    wrong_artifact.artifact = &other;
+    assert!(matches!(
+        session.execute_entry(wrong_artifact, cohort_entry),
+        Err(TerminalRuntimeError::InvalidProvision(
+            "cohort execution request disagrees with the prepared cohort session"
+        ))
+    ));
+    // Only the explicit `from_bytes` above decoded the artifact once for `CohortTestEntry`.
+    assert_eq!(terminal_codec::module_decode_count(), before + 1);
 }
