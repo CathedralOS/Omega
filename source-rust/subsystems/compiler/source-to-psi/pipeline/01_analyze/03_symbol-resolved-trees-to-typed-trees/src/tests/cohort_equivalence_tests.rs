@@ -786,3 +786,94 @@ machine use_handle<const Ops: HandleOps>(flag: bool) -> i32 {
     }
     assert!(found_close, "expected nested Ops::close statement call");
 }
+
+#[test]
+fn seeded_extension_normalizes_trait_progress_premises_for_inheriting_conformers() {
+    use source_declarations::{TerminationGuarantee, TerminationInterface};
+
+    let base_text = "public data BaseSeed { value: u64; }";
+    let ext_text = r#"
+public data Token [copy] { identity: u64; }
+public trait AccessPolicy {}
+public FairPolicy satisfies AccessPolicy {}
+public domain Token::Fair satisfies ProgressProfile access FairPolicy;
+trait StepContract {
+    machine step(value: @Token) -> u64
+    requires value in Token::Fair;
+}
+machine consume(value: @Token) -> u64
+satisfies StepContract::step
+{
+    value.identity
+}
+"#;
+    let mut base_sources = SourceMap::default();
+    let base_id = base_sources
+        .add("cohort_equiv/base.omg".into(), base_text.to_owned())
+        .source_id;
+    let base_tokens = crate::frontend_fixture::Lexer::new(base_text)
+        .tokenize()
+        .unwrap();
+    let base_syntax =
+        crate::frontend_fixture::parse_syntax_trees_with_id(base_id, &base_tokens).unwrap();
+
+    let mut ext_sources = base_sources.clone();
+    let ext_id = ext_sources
+        .add("cohort_equiv/ext.omg".into(), ext_text.to_owned())
+        .source_id;
+    let ext_tokens = crate::frontend_fixture::Lexer::new(ext_text)
+        .tokenize()
+        .unwrap();
+    let ext_syntax =
+        crate::frontend_fixture::parse_syntax_trees_with_id(ext_id, &ext_tokens).unwrap();
+
+    let base_resolved = resolve_complete(ResolutionRequest {
+        syntax: base_syntax,
+        sources: Some(Arc::new(base_sources)),
+        top_level_bindings: Vec::new(),
+        retained_base: None,
+    })
+    .unwrap();
+    let mut base_typing = lower_symbol_resolved_trees_to_seeded_base(base_resolved).unwrap();
+    let base_for_ext = base_typing.resolved_base_for_extension().unwrap();
+    let ext_sources = Arc::new(ext_sources);
+    let ext = resolve(ExtensionRequest {
+        base: Arc::clone(&base_for_ext),
+        syntax: ext_syntax,
+        sources: Arc::clone(&ext_sources),
+        top_level_bindings: Vec::new(),
+    })
+    .unwrap();
+    let (rebased, _frontier) = ext
+        .rebase_for_typed_continuation(base_typing.typed().authored_declaration_selections())
+        .unwrap();
+    let extended = base_typing.append_resolved(rebased).unwrap();
+    let typed = extended.typed();
+
+    let step = typed
+        .traits()
+        .iter()
+        .flat_map(|t| typed.trait_machine_signatures(t))
+        .find(|sig| sig.name.as_str() == "step")
+        .expect("StepContract::step signature present");
+    assert!(
+        matches!(
+            &step.termination_guarantee,
+            TerminationGuarantee::Terminates { premises } if premises.len() == 1
+        ),
+        "expected normalized progress premise on StepContract::step, got {:?}",
+        step.termination_guarantee
+    );
+
+    let consume_sym = machine_by_name(typed, "consume");
+    let consume = typed.machine_by_symbol(consume_sym).unwrap();
+    assert!(
+        matches!(
+            &consume.termination_plan.interface,
+            TerminationInterface::Published(TerminationGuarantee::Terminates { premises })
+                if premises.len() == 1
+        ),
+        "expected consume to inherit StepContract::step progress premise, got {:?}",
+        consume.termination_plan.interface
+    );
+}

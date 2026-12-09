@@ -1025,10 +1025,13 @@ fn open_products_with(
                     ));
                     let dependency_timings = dependencies.take_timings();
                     let handoff_timings = dependencies.take_handoff_timings();
-                    let mut suppliers = dependencies.into_suppliers();
+                    let suppliers = dependencies.into_suppliers();
                     if alongside {
-                        for supplier in suppliers.values_mut() {
-                            supplier.release_syntax_trees();
+                        // Independent suppliers still compile via `ComponentSuppliers::publish`
+                        // during `--check`, so keep their parsed syntax and release only
+                        // Build-stage frontend caches.
+                        for supplier in suppliers.values() {
+                            supplier.release_frontend_caches();
                         }
                     }
                     let planned = planned
