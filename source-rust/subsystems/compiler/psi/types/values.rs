@@ -72,21 +72,12 @@ pub(crate) mod places {
             }
         }
 
-        // Keep the uncommon non-Field arms out of line so the common Field/Field
-        // check inlines into slice comparisons and binary searches.
+        // Keep only the uncommon compound variants out of line so comparisons
+        // on Field, Case, FixedIndex, unit variants, and mismatched tags inline
+        // directly into slice comparisons and binary searches.
         #[inline(never)]
-        fn eq_other(&self, other: &Self) -> bool {
-            if self.variant_rank() != other.variant_rank() {
-                return false;
-            }
+        fn eq_uncommon(&self, other: &Self) -> bool {
             match (self, other) {
-                (Self::Field(a), Self::Field(b)) => a == b,
-                (Self::Case(a), Self::Case(b)) => a == b,
-                (Self::Referent, Self::Referent)
-                | (Self::Extent, Self::Extent)
-                | (Self::AnyElement, Self::AnyElement)
-                | (Self::UnknownContents, Self::UnknownContents) => true,
-                (Self::FixedIndex(a), Self::FixedIndex(b)) => a == b,
                 (
                     Self::FixedRange { start: s1, end: e1 },
                     Self::FixedRange { start: s2, end: e2 },
@@ -107,15 +98,8 @@ pub(crate) mod places {
         }
 
         #[inline(never)]
-        fn cmp_other(&self, other: &Self) -> std::cmp::Ordering {
-            let rank = self.variant_rank().cmp(&other.variant_rank());
-            if rank != std::cmp::Ordering::Equal {
-                return rank;
-            }
+        fn cmp_uncommon(&self, other: &Self) -> std::cmp::Ordering {
             match (self, other) {
-                (Self::Field(a), Self::Field(b)) => a.cmp(b),
-                (Self::Case(a), Self::Case(b)) => a.cmp(b),
-                (Self::FixedIndex(a), Self::FixedIndex(b)) => a.cmp(b),
                 (
                     Self::FixedRange { start: s1, end: e1 },
                     Self::FixedRange { start: s2, end: e2 },
@@ -141,9 +125,18 @@ pub(crate) mod places {
     impl PartialEq for ResolvedStructuralPathSegment {
         #[inline]
         fn eq(&self, other: &Self) -> bool {
+            if self.variant_rank() != other.variant_rank() {
+                return false;
+            }
             match (self, other) {
                 (Self::Field(a), Self::Field(b)) => a == b,
-                _ => self.eq_other(other),
+                (Self::Case(a), Self::Case(b)) => a == b,
+                (Self::FixedIndex(a), Self::FixedIndex(b)) => a == b,
+                (Self::Extent, Self::Extent)
+                | (Self::Referent, Self::Referent)
+                | (Self::AnyElement, Self::AnyElement)
+                | (Self::UnknownContents, Self::UnknownContents) => true,
+                _ => self.eq_uncommon(other),
             }
         }
     }
@@ -183,9 +176,19 @@ pub(crate) mod places {
     impl Ord for ResolvedStructuralPathSegment {
         #[inline]
         fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            let rank = self.variant_rank().cmp(&other.variant_rank());
+            if rank != std::cmp::Ordering::Equal {
+                return rank;
+            }
             match (self, other) {
                 (Self::Field(a), Self::Field(b)) => a.cmp(b),
-                _ => self.cmp_other(other),
+                (Self::Case(a), Self::Case(b)) => a.cmp(b),
+                (Self::FixedIndex(a), Self::FixedIndex(b)) => a.cmp(b),
+                (Self::Extent, Self::Extent)
+                | (Self::Referent, Self::Referent)
+                | (Self::AnyElement, Self::AnyElement)
+                | (Self::UnknownContents, Self::UnknownContents) => std::cmp::Ordering::Equal,
+                _ => self.cmp_uncommon(other),
             }
         }
     }
@@ -1794,3 +1797,56 @@ pub use signatures::{
     StructuralReferenceOrigin, StructuralReferenceResultSource, StructuralResultDeclaration,
     TerminalMachineResult, ValueDeclaration,
 };
+
+#[cfg(test)]
+mod resolved_path_segment_tests {
+    use super::ResolvedStructuralPathSegment;
+    use semantic_vocabulary::{
+        ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId, ValueId,
+    };
+    use std::cmp::Ordering;
+
+    #[test]
+    fn resolved_structural_path_segment_ordering_and_equality() {
+        let ordered = [
+            ResolvedStructuralPathSegment::Field(StructuralFieldId::new(1).unwrap()),
+            ResolvedStructuralPathSegment::Field(StructuralFieldId::new(2).unwrap()),
+            ResolvedStructuralPathSegment::Case(StructuralCaseId::new(1).unwrap()),
+            ResolvedStructuralPathSegment::Case(StructuralCaseId::new(2).unwrap()),
+            ResolvedStructuralPathSegment::FixedIndex(0),
+            ResolvedStructuralPathSegment::FixedIndex(7),
+            ResolvedStructuralPathSegment::FixedRange { start: 0, end: 4 },
+            ResolvedStructuralPathSegment::FixedRange { start: 0, end: 8 },
+            ResolvedStructuralPathSegment::FixedRange { start: 2, end: 4 },
+            ResolvedStructuralPathSegment::RuntimeIndex {
+                selector: ValueId::new(1).unwrap(),
+            },
+            ResolvedStructuralPathSegment::RuntimeIndex {
+                selector: ValueId::new(2).unwrap(),
+            },
+            ResolvedStructuralPathSegment::Extent,
+            ResolvedStructuralPathSegment::RepresentationView {
+                structural_type: StructuralTypeId::new(1).unwrap(),
+                stored_scalar: None,
+            },
+            ResolvedStructuralPathSegment::RepresentationView {
+                structural_type: StructuralTypeId::new(1).unwrap(),
+                stored_scalar: Some(ScalarType::Boolean),
+            },
+            ResolvedStructuralPathSegment::RepresentationView {
+                structural_type: StructuralTypeId::new(2).unwrap(),
+                stored_scalar: None,
+            },
+            ResolvedStructuralPathSegment::Referent,
+            ResolvedStructuralPathSegment::AnyElement,
+            ResolvedStructuralPathSegment::UnknownContents,
+        ];
+        for (i, left) in ordered.iter().enumerate() {
+            for (j, right) in ordered.iter().enumerate() {
+                let expected = i.cmp(&j);
+                assert_eq!(left.cmp(right), expected, "cmp({left:?}, {right:?})");
+                assert_eq!(left == right, expected == Ordering::Equal);
+            }
+        }
+    }
+}

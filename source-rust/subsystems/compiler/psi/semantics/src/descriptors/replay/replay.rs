@@ -1151,6 +1151,7 @@ fn compute_slot_inventory_template(
     }
     let mut result = crate::descriptor_lifetimes::locations::SlotInventoryTemplate {
         slots: Vec::new(),
+        sorted_slot_indices: Vec::new(),
         unknown_contents: Vec::new(),
         sorted_non_empty: Vec::new(),
         whole_unknown_value: false,
@@ -1213,6 +1214,15 @@ fn compute_slot_inventory_template(
             });
         }
     }
+    let mut sorted_slot_indices: Vec<u32> = (0..result.slots.len())
+        .map(|i| u32::try_from(i).expect("slot inventory index fits u32"))
+        .collect();
+    sorted_slot_indices.sort_by(|&a, &b| {
+        result.slots[a as usize]
+            .as_slice()
+            .cmp(result.slots[b as usize].as_slice())
+    });
+    result.sorted_slot_indices = sorted_slot_indices;
     result.sorted_non_empty = sorted_non_empty;
     Some(result)
 }

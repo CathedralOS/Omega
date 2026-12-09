@@ -332,6 +332,7 @@ impl RowFamilyIdentity {
 struct SharedRow {
     machine: DescriptorMachine,
     callees: Box<[MachineId]>,
+    entry_state: OnceLock<Option<crate::descriptors::replay::engine::State>>,
 }
 
 type SharedRowResult = Result<SharedRow, DescriptorGraphError>;
@@ -340,13 +341,17 @@ type SharedRowResult = Result<SharedRow, DescriptorGraphError>;
 /// first use with the default inputs.
 pub struct DescriptorRowFamily {
     identity: RowFamilyIdentity,
+    slot_kind: DescriptorSlotKind,
+    types_len: usize,
     by_slot: Box<[OnceLock<SharedRowResult>]>,
 }
 
 impl DescriptorRowFamily {
-    fn new(machines: usize) -> Self {
+    fn new(slot_kind: DescriptorSlotKind, types_len: usize, machines: usize) -> Self {
         Self {
             identity: RowFamilyIdentity::next(),
+            slot_kind,
+            types_len,
             by_slot: (0..machines).map(|_| OnceLock::new()).collect(),
         }
     }
@@ -517,6 +522,31 @@ impl<'a> DescriptorRowView<'a> {
             }
             _ => false,
         }
+    }
+
+    /// The shared initial replay state cell for `machine` when this view reads
+    /// from a bundle row family whose slot kind and type table match.
+    pub(crate) fn entry_state_cell(
+        self,
+        machine: &DescriptorMachine,
+        slot_kind: DescriptorSlotKind,
+        types_len: usize,
+    ) -> Option<&'a OnceLock<Option<crate::descriptors::replay::engine::State>>> {
+        let ViewRows::Shared {
+            family,
+            machine_slots,
+            members,
+        } = self.rows
+        else {
+            return None;
+        };
+        if family.slot_kind != slot_kind || family.types_len != types_len {
+            return None;
+        }
+        let slot = machine_slots.slot(machine.id)?;
+        members.binary_search(&slot).ok()?;
+        let row = family.by_slot.get(slot)?.get()?.as_ref().ok()?;
+        std::ptr::eq(&row.machine, machine).then_some(&row.entry_state)
     }
 
     fn shared_member(self, machine: MachineId) -> Option<&'a DescriptorMachine> {
@@ -701,7 +731,9 @@ impl<'m> ModuleAnalyses<'m> {
         mut carried: ReusableModuleAnalyses,
         mutated_slots: &[usize],
     ) -> Result<Self, DescriptorGraphError> {
-        if module.machines.len() != carried.machine_slots.by_id.len() {
+        if module.machines.len() != carried.machine_slots.by_id.len()
+            || module.types.structural_types.len() != carried.zeroed_cases.has_cases.len()
+        {
             return Self::new(module);
         }
         for family in &mut carried.rows {
@@ -1125,8 +1157,13 @@ impl<'m> ModuleAnalyses<'m> {
     }
 
     fn family(&self, kind: DescriptorSlotKind) -> &DescriptorRowFamily {
-        self.rows[kind_index(kind)]
-            .get_or_init(|| DescriptorRowFamily::new(self.module.machines.len()))
+        self.rows[kind_index(kind)].get_or_init(|| {
+            DescriptorRowFamily::new(
+                kind,
+                self.module.types.structural_types.len(),
+                self.module.machines.len(),
+            )
+        })
     }
 
     fn shared_row<'f>(
@@ -1144,6 +1181,7 @@ impl<'m> ModuleAnalyses<'m> {
             Ok(SharedRow {
                 machine,
                 callees: callees.into_boxed_slice(),
+                entry_state: OnceLock::new(),
             })
         })
     }
