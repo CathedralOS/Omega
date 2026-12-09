@@ -513,6 +513,10 @@ name = "linux_cpu_topology"
 path = "tests/runtime/system/linux_cpu_topology.rs"
 
 [[test]]
+name = "linux_native_network"
+path = "tests/runtime/system/linux_native_network.rs"
+
+[[test]]
 name = "linux_kernel_import_chain"
 path = "tests/runtime/system/linux_kernel_import_chain.rs"
 

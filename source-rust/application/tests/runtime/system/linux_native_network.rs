@@ -1,0 +1,318 @@
+//! Exercise native Linux `NetworkService` over POSIX socket syscalls.
+#![cfg(target_os = "linux")]
+
+#[path = "../../support/project.rs"]
+mod project;
+
+use std::process::Command;
+
+const NET_BUILD: &str = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/network_authority.omg as net_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "linux_net_test" };
+    let allowed: [BoundaryServiceReference; 8] = [
+        Build::service::<|proc_auth|::StandardOutput>(builder),
+        Build::service::<|proc_exit|::ProcessExit>(builder),
+        Build::service::<|net_auth|::Network>(builder),
+        Build::service::<|net_auth|::NetworkResolveName>(builder),
+        Build::service::<|net_auth|::NetworkServe>(builder),
+        Build::service::<|net_auth|::NetworkInitiateContact>(builder),
+        Build::service::<|net_auth|::NetworkSend>(builder),
+        Build::service::<|net_auth|::NetworkReceive>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+}
+"#;
+
+const NET_MAIN: &str = r#"use {omega}/language/core/authority/network_authority.omg as net_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/console.omg as console;
+use {system}/network.omg as net;
+
+machine test_resolve() -> bool
+blocks?
+reaches |net_auth|::NetworkResolveName {
+    let r1: |net|::ResolveOutcome = blocks? |net|::NetworkService::resolve_name("127.0.0.1", 4444, |net|::AddressFamily::Ipv4);
+    let ok1: bool = match r1 {
+        |net|::ResolveOutcome::Ok { address } -> address.port == 4444 && address.octets[0] == 127 && address.octets[3] == 1,
+        _ -> false
+    };
+    let r2: |net|::ResolveOutcome = blocks? |net|::NetworkService::resolve_name("localhost", 8080, |net|::AddressFamily::Ipv4);
+    let ok2: bool = match r2 {
+        |net|::ResolveOutcome::Ok { address } -> address.port == 8080 && address.octets[0] == 127 && address.octets[3] == 1,
+        _ -> false
+    };
+    let r3: |net|::ResolveOutcome = blocks? |net|::NetworkService::resolve_name("bad host!", 80, |net|::AddressFamily::Ipv4);
+    let ok3: bool = match r3 {
+        |net|::ResolveOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::InvalidInput,
+        _ -> false
+    };
+    ok1 && ok2 && ok3
+}
+
+machine test_udp_loopback() -> bool
+blocks?
+reaches |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+    let lo: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 0);
+    let srv_res: |net|::DatagramSocketOutcome = blocks? |net|::NetworkService::bind_datagram(lo);
+    transition srv_res {
+        |net|::DatagramSocketOutcome::Ok { socket } -> blocks? with_srv(socket),
+        |net|::DatagramSocketOutcome::Error { .. } -> false
+    }
+
+    machine with_srv(srv: |net|::DatagramSocket) -> bool
+    blocks?
+    reaches |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+        let srv_ep: |net|::EndpointAddress = srv.local;
+        let cli_res: |net|::DatagramSocketOutcome = blocks? |net|::NetworkService::bind_datagram(|net|::ipv4_endpoint(127, 0, 0, 1, 0));
+        transition cli_res {
+            |net|::DatagramSocketOutcome::Ok { socket } -> blocks? exchange(srv, socket, srv_ep),
+            |net|::DatagramSocketOutcome::Error { .. } -> {
+                _ = blocks? |net|::NetworkService::close_datagram(srv);
+                false
+            }
+        }
+    }
+
+    machine exchange(srv: |net|::DatagramSocket, cli: |net|::DatagramSocket, srv_ep: |net|::EndpointAddress) -> bool
+    blocks?
+    reaches |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+        let sres: |net|::TransferOutcome = blocks? |net|::NetworkService::send_datagram_to(@cli, srv_ep, "ping");
+        mutable buf: [u8; 16];
+        let rres: |net|::DatagramReceiveOutcome = blocks? |net|::NetworkService::receive_datagram(@srv, @mutable buf[..], 16);
+        let ok_send: bool = match sres {
+            |net|::TransferOutcome::Ok { count } -> count == 4,
+            _ -> false
+        };
+        let ok_recv: bool = match rres {
+            |net|::DatagramReceiveOutcome::Ok { count, peer } ->
+                count == 4 && buf[0] == 112 && buf[1] == 105 && buf[2] == 110 && buf[3] == 103 && peer.port == cli.local.port,
+            _ -> false
+        };
+        let c1: |net|::NetworkUnitOutcome = blocks? |net|::NetworkService::close_datagram(cli);
+        let c2: |net|::NetworkUnitOutcome = blocks? |net|::NetworkService::close_datagram(srv);
+        let ok_c: bool = (c1 in |net|::NetworkUnitOutcome::Ok) && (c2 in |net|::NetworkUnitOutcome::Ok);
+        srv_ep.port > 0 && ok_send && ok_recv && ok_c
+    }
+}
+
+machine test_tcp_loopback() -> bool
+blocks?
+reaches |net_auth|::NetworkServe + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+    let lo: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 0);
+    let lres: |net|::ListenerOutcome = blocks? |net|::NetworkService::bind_listener(lo, 4);
+    transition lres {
+        |net|::ListenerOutcome::Ok { listener } -> blocks? with_listener(listener),
+        |net|::ListenerOutcome::Error { .. } -> false
+    }
+
+    machine with_listener(lis: |net|::ListenerSocket) -> bool
+    blocks?
+    reaches |net_auth|::NetworkServe + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+        let ep: |net|::EndpointAddress = lis.local;
+        let cres: |net|::FlowOutcome = blocks? |net|::NetworkService::connect_flow(ep);
+        transition cres {
+            |net|::FlowOutcome::Ok { flow } -> blocks? accept_and_echo(lis, flow),
+            |net|::FlowOutcome::Error { .. } -> {
+                _ = blocks? |net|::NetworkService::close_listener(lis);
+                false
+            }
+        }
+    }
+
+    machine accept_and_echo(lis: |net|::ListenerSocket, cli: |net|::ConnectedFlow) -> bool
+    blocks?
+    reaches |net_auth|::NetworkServe + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+        let ares: |net|::FlowOutcome = blocks? |net|::NetworkService::accept_flow(@lis);
+        transition ares {
+            |net|::FlowOutcome::Ok { flow } -> blocks? run_echo(lis, cli, flow),
+            |net|::FlowOutcome::Error { .. } -> {
+                _ = blocks? |net|::NetworkService::close_flow(cli);
+                _ = blocks? |net|::NetworkService::close_listener(lis);
+                false
+            }
+        }
+    }
+
+    machine run_echo(lis: |net|::ListenerSocket, cli: |net|::ConnectedFlow, srv: |net|::ConnectedFlow) -> bool
+    blocks?
+    reaches |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+        let s1: |net|::TransferOutcome = blocks? |net|::NetworkService::send_flow(@cli, "hello-qmp");
+        mutable b1: [u8; 32];
+        let r1: |net|::TransferOutcome = blocks? |net|::NetworkService::receive_flow(@srv, @mutable b1[..], 32);
+        let s2: |net|::TransferOutcome = blocks? |net|::NetworkService::send_flow(@srv, "ok");
+        mutable b2: [u8; 8];
+        let r2: |net|::TransferOutcome = blocks? |net|::NetworkService::receive_flow(@cli, @mutable b2[..], 8);
+        let ok_s1: bool = match s1 { |net|::TransferOutcome::Ok { count } -> count == 9, _ -> false };
+        let ok_r1: bool = match r1 { |net|::TransferOutcome::Ok { count } -> count == 9 && b1[0] == 104 && b1[8] == 112, _ -> false };
+        let ok_s2: bool = match s2 { |net|::TransferOutcome::Ok { count } -> count == 2, _ -> false };
+        let ok_r2: bool = match r2 { |net|::TransferOutcome::Ok { count } -> count == 2 && b2[0] == 111 && b2[1] == 107, _ -> false };
+        let c1: |net|::NetworkUnitOutcome = blocks? |net|::NetworkService::close_flow(cli);
+        let c2: |net|::NetworkUnitOutcome = blocks? |net|::NetworkService::close_flow(srv);
+        let c3: |net|::NetworkUnitOutcome = blocks? |net|::NetworkService::close_listener(lis);
+        let ok_c: bool = (c1 in |net|::NetworkUnitOutcome::Ok)
+            && (c2 in |net|::NetworkUnitOutcome::Ok)
+            && (c3 in |net|::NetworkUnitOutcome::Ok);
+        ok_s1 && ok_r1 && ok_s2 && ok_r2 && ok_c
+    }
+}
+
+machine test_negative_refused() -> bool
+blocks?
+reaches |net_auth|::NetworkServe + |net_auth|::NetworkInitiateContact {
+    let lres: |net|::ListenerOutcome = blocks? |net|::NetworkService::bind_listener(|net|::ipv4_endpoint(127, 0, 0, 1, 0), 1);
+    transition lres {
+        |net|::ListenerOutcome::Ok { listener } -> blocks? probe_closed(listener),
+        |net|::ListenerOutcome::Error { .. } -> false
+    }
+
+    machine probe_closed(lis: |net|::ListenerSocket) -> bool
+    blocks?
+    reaches |net_auth|::NetworkInitiateContact {
+        let ep: |net|::EndpointAddress = lis.local;
+        _ = blocks? |net|::NetworkService::close_listener(lis);
+        let cres: |net|::FlowOutcome = blocks? |net|::NetworkService::connect_flow(ep);
+        match cres {
+            |net|::FlowOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::Refused,
+            |net|::FlowOutcome::Ok { flow } -> {
+                _ = blocks? |net|::NetworkService::close_flow(flow);
+                false
+            }
+        }
+    }
+}
+
+public machine main()
+blocks?
+reaches |proc_auth|::StandardOutput
+    + |proc_exit|::ProcessExit
+    + |net_auth|::NetworkResolveName
+    + |net_auth|::NetworkServe
+    + |net_auth|::NetworkInitiateContact
+    + |net_auth|::NetworkSend
+    + |net_auth|::NetworkReceive {
+    let ok_res: bool = blocks? test_resolve();
+    let ok_udp: bool = blocks? test_udp_loopback();
+    let ok_tcp: bool = blocks? test_tcp_loopback();
+    let ok_neg: bool = blocks? test_negative_refused();
+    transition ok_res && ok_udp && ok_tcp && ok_neg {
+        true -> {
+            |console|::Console::write_line("linux-net ok");
+            |proc_exit|::ProcessExit::exit_process(0);
+        },
+        false -> {
+            |console|::Console::write_line("linux-net FAIL");
+            |proc_exit|::ProcessExit::exit_process(1);
+        }
+    }
+}
+"#;
+
+#[test]
+fn linux_native_network_loopback_tcp_udp_and_refused() {
+    let dir = project::stage(
+        "linux-native-network",
+        &[("build.omg", NET_BUILD), ("main.omg", NET_MAIN)],
+    );
+    let dir = dir.path();
+    let built = project::omega(dir, &["--build-dir", "out", "build.omg"]);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.join("out/omega-program"))
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "linux-net ok");
+
+    // Cross-compile check for linux_arm64 as well.
+    let arm = project::omega(
+        dir,
+        &[
+            "--target",
+            "linux_arm64",
+            "--build-dir",
+            "out-arm64",
+            "build.omg",
+        ],
+    );
+    assert!(
+        arm.status.success(),
+        "linux_arm64 build failed: {}",
+        String::from_utf8_lossy(&arm.stderr)
+    );
+}
+
+#[test]
+fn linux_native_network_requires_authority_ceiling() {
+    let dir = project::stage(
+        "linux-native-network-reach",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "linux_net_reach" };
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|proc_exit|::ProcessExit>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/authority/network_authority.omg as net_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/network.omg as net;
+
+public machine main()
+blocks?
+reaches |proc_exit|::ProcessExit + |net_auth|::NetworkInitiateContact {
+    let res: |net|::FlowOutcome = blocks? |net|::NetworkService::connect_flow(|net|::ipv4_endpoint(127, 0, 0, 1, 9));
+    match res {
+        |net|::FlowOutcome::Ok { flow } -> { _ = blocks? |net|::NetworkService::close_flow(flow); },
+        |net|::FlowOutcome::Error { .. } -> {}
+    };
+    |proc_exit|::ProcessExit::exit_process(0);
+}
+"#,
+            ),
+        ],
+    );
+    let output = project::omega(
+        dir.path(),
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+    );
+    let reason = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "network call should fail when NetworkInitiateContact is absent from system ceiling"
+    );
+    assert!(
+        reason.contains("dependency `system` exceeds its reach ceiling")
+            && reason.contains("Network"),
+        "{reason}"
+    );
+}

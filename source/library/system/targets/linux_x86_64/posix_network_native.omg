@@ -1,0 +1,39 @@
+use calling.omg as abi;
+use families/linux/posix_network_native.omg as linux_net;
+use families/posix/byte_view_calling.omg as byte_views;
+use {omega}/language/core/authority/network_authority.omg as authority;
+
+// Linux x86-64 POSIX socket raw syscall boundary trait. `bindings/network_posix.omg`
+// binds each leaf to its Linux x86-64 system call number.
+
+boundary trait PosixNetworkLinuxX86: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine socket(domain: i32, sock_type: i32, protocol: i32) -> i32 reaches |authority|::Network;
+    machine connect(fd: i32, sockaddr: @[u8]) -> i32 reaches |authority|::NetworkInitiateContact;
+    machine bind(fd: i32, sockaddr: @[u8]) -> i32 reaches |authority|::Network;
+    machine listen(fd: i32, backlog: i32) -> i32 reaches |authority|::NetworkServe;
+    machine accept(fd: i32, addr: @mutable [u8; 28], addrlen: @mutable u32) -> i32 reaches |authority|::NetworkServe;
+    machine getsockname(fd: i32, addr: @mutable [u8; 28], addrlen: @mutable u32) -> i32 reaches none;
+    machine setsockopt(fd: i32, level: i32, optname: i32, optval: @[u8]) -> i32 reaches none;
+    machine sendto_connected(fd: i32, bytes: @[u8], flags: i32, null_addr: u64, zero_len: u32) -> i64 reaches |authority|::NetworkSend;
+    machine sendto_addr(fd: i32, bytes: @[u8], flags: i32, dest: @[u8]) -> i64 reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend;
+    machine recvfrom_connected(fd: i32, buffer: @mutable [u8], flags: i32, null_addr: u64, null_len: u64) -> i64 reaches |authority|::NetworkReceive;
+    machine recvfrom_addr(fd: i32, buffer: @mutable [u8], flags: i32, src: @mutable [u8; 28], addrlen: @mutable u32) -> i64 reaches |authority|::NetworkReceive;
+    machine shutdown(fd: i32, how: i32) -> i32 reaches none;
+    machine close(fd: i32) -> i32 reaches none;
+}
+
+public LinuxX8664PosixNetworkIo satisfies |linux_net|::LinuxPosixNetworkIo {
+    machine socket(domain: i32, sock_type: i32, protocol: i32) -> i32 reaches |authority|::Network { PosixNetworkLinuxX86::socket(domain, sock_type, protocol) }
+    machine connect(fd: i32, sockaddr: @[u8]) -> i32 reaches |authority|::NetworkInitiateContact { PosixNetworkLinuxX86::connect(fd, sockaddr) }
+    machine bind(fd: i32, sockaddr: @[u8]) -> i32 reaches |authority|::Network { PosixNetworkLinuxX86::bind(fd, sockaddr) }
+    machine listen(fd: i32, backlog: i32) -> i32 reaches |authority|::NetworkServe { PosixNetworkLinuxX86::listen(fd, backlog) }
+    machine accept(fd: i32, addr: @mutable [u8; 28], addrlen: @mutable u32) -> i32 reaches |authority|::NetworkServe { PosixNetworkLinuxX86::accept(fd, addr, addrlen) }
+    machine getsockname(fd: i32, addr: @mutable [u8; 28], addrlen: @mutable u32) -> i32 reaches none { PosixNetworkLinuxX86::getsockname(fd, addr, addrlen) }
+    machine setsockopt(fd: i32, level: i32, optname: i32, optval: @[u8]) -> i32 reaches none { PosixNetworkLinuxX86::setsockopt(fd, level, optname, optval) }
+    machine sendto_connected(fd: i32, bytes: @[u8], flags: i32, null_addr: u64, zero_len: u32) -> i64 reaches |authority|::NetworkSend { PosixNetworkLinuxX86::sendto_connected(fd, bytes, flags, null_addr, zero_len) }
+    machine sendto_addr(fd: i32, bytes: @[u8], flags: i32, dest: @[u8]) -> i64 reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend { PosixNetworkLinuxX86::sendto_addr(fd, bytes, flags, dest) }
+    machine recvfrom_connected(fd: i32, buffer: @mutable [u8], flags: i32, null_addr: u64, null_len: u64) -> i64 reaches |authority|::NetworkReceive { PosixNetworkLinuxX86::recvfrom_connected(fd, buffer, flags, null_addr, null_len) }
+    machine recvfrom_addr(fd: i32, buffer: @mutable [u8], flags: i32, src: @mutable [u8; 28], addrlen: @mutable u32) -> i64 reaches |authority|::NetworkReceive { PosixNetworkLinuxX86::recvfrom_addr(fd, buffer, flags, src, addrlen) }
+    machine shutdown(fd: i32, how: i32) -> i32 reaches none { PosixNetworkLinuxX86::shutdown(fd, how) }
+    machine close(fd: i32) -> i32 reaches none { PosixNetworkLinuxX86::close(fd) }
+}

@@ -1,0 +1,192 @@
+// Shared Linux POSIX networking service adapters over direct system calls.
+// The kernel returns negated `errno` on failure, matching `PosixNetworkHost`.
+// Each Linux architecture target supplies its own syscall boundary trait and
+// `LinuxPosixNetworkIo` adapter.
+
+use families/posix/network_host.omg as raw_net;
+use {omega}/language/core/authority/network_authority.omg as authority;
+
+public trait LinuxPosixNetworkIo {
+    machine socket(domain: i32, sock_type: i32, protocol: i32) -> i32
+    reaches |authority|::Network;
+
+    machine connect(fd: i32, sockaddr: @[u8]) -> i32
+    reaches |authority|::NetworkInitiateContact;
+
+    machine bind(fd: i32, sockaddr: @[u8]) -> i32
+    reaches |authority|::Network;
+
+    machine listen(fd: i32, backlog: i32) -> i32
+    reaches |authority|::NetworkServe;
+
+    machine accept(fd: i32, addr: @mutable [u8; 28], addrlen: @mutable u32) -> i32
+    reaches |authority|::NetworkServe;
+
+    machine getsockname(fd: i32, addr: @mutable [u8; 28], addrlen: @mutable u32) -> i32
+    reaches none;
+
+    machine setsockopt(fd: i32, level: i32, optname: i32, optval: @[u8]) -> i32
+    reaches none;
+
+    machine sendto_connected(fd: i32, bytes: @[u8], flags: i32, null_addr: u64, zero_len: u32) -> i64
+    reaches |authority|::NetworkSend;
+
+    machine sendto_addr(fd: i32, bytes: @[u8], flags: i32, dest: @[u8]) -> i64
+    reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend;
+
+    machine recvfrom_connected(fd: i32, buffer: @mutable [u8], flags: i32, null_addr: u64, null_len: u64) -> i64
+    reaches |authority|::NetworkReceive;
+
+    machine recvfrom_addr(fd: i32, buffer: @mutable [u8], flags: i32, src: @mutable [u8; 28], addrlen: @mutable u32) -> i64
+    reaches |authority|::NetworkReceive;
+
+    machine shutdown(fd: i32, how: i32) -> i32
+    reaches none;
+
+    machine close(fd: i32) -> i32
+    reaches none;
+}
+
+public LinuxPosixNetworkTarget satisfies |raw_net|::PosixNetworkTarget {
+    machine af_inet() -> i32 reaches none { 2 }
+    machine af_inet6() -> i32 reaches none { 10 }
+    machine sock_stream() -> i32 reaches none { 1 }
+    machine sock_dgram() -> i32 reaches none { 2 }
+    machine sock_cloexec() -> i32 reaches none { 524288 }
+    machine msg_nosignal() -> i32 reaches none { 16384 }
+    machine sockaddr_has_len_byte() -> bool reaches none { false }
+}
+
+machine copy_sockaddr_out(src: @[u8; 28], dst: @mutable [u8])
+reaches none {
+    let lim: u64 = clamp_u64(28, dst.length);
+    walk(src, dst, lim)
+    machine walk(src: @[u8; 28], dst: @mutable [u8], remaining: u64)
+    requires remaining <= 28 && remaining <= dst.length
+    terminates by remaining {
+        transition remaining > 0 {
+            true -> {
+                let idx: u64 = remaining - 1;
+                dst[idx] = src[idx];
+                walk(src, dst, idx)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine clamp_u64(v: u64, hi: u64) -> u64
+reaches none
+ensures result <= v && result <= hi {
+    transition v <= hi {
+        true -> v,
+        false -> hi
+    }
+}
+
+public machine posix_socket_open<const Io: LinuxPosixNetworkIo>(domain: i32, sock_type: i32, protocol: i32) -> i32
+reaches |authority|::Network {
+    Io::socket(domain, sock_type, protocol)
+}
+
+public machine posix_connect_raw<const Io: LinuxPosixNetworkIo>(fd: i32, sockaddr: @[u8]) -> i32
+reaches |authority|::NetworkInitiateContact {
+    Io::connect(fd, sockaddr)
+}
+
+public machine posix_bind_raw<const Io: LinuxPosixNetworkIo>(fd: i32, sockaddr: @[u8]) -> i32
+reaches |authority|::Network {
+    Io::bind(fd, sockaddr)
+}
+
+public machine posix_listen_raw<const Io: LinuxPosixNetworkIo>(fd: i32, backlog: i32) -> i32
+reaches |authority|::NetworkServe {
+    Io::listen(fd, backlog)
+}
+
+public machine posix_accept_raw<const Io: LinuxPosixNetworkIo>(fd: i32, peer_out: @mutable [u8]) -> i32
+reaches |authority|::NetworkServe {
+    mutable addr: [u8; 28];
+    mutable addrlen: u32 = 28;
+    let rc: i32 = Io::accept(fd, @mutable addr, @mutable addrlen);
+    transition rc >= 0 {
+        true -> {
+            copy_sockaddr_out(@addr, peer_out);
+            rc
+        },
+        false -> rc
+    }
+}
+
+public machine posix_send_raw<const Io: LinuxPosixNetworkIo>(fd: i32, bytes: @[u8], flags: i32) -> i64
+reaches |authority|::NetworkSend {
+    Io::sendto_connected(fd, bytes, flags, 0, 0)
+}
+
+public machine posix_recv_raw<const Io: LinuxPosixNetworkIo>(fd: i32, buffer: @mutable [u8], count: u64, flags: i32) -> i64
+reaches |authority|::NetworkReceive {
+    let want: u64 = clamp_u64(count, buffer.length);
+    Io::recvfrom_connected(fd, @mutable buffer[0..want], flags, 0, 0)
+}
+
+public machine posix_sendto_raw<const Io: LinuxPosixNetworkIo>(fd: i32, bytes: @[u8], flags: i32, dest_addr: @[u8]) -> i64
+reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend {
+    Io::sendto_addr(fd, bytes, flags, dest_addr)
+}
+
+public machine posix_recvfrom_raw<const Io: LinuxPosixNetworkIo>(
+    fd: i32,
+    buffer: @mutable [u8],
+    count: u64,
+    flags: i32,
+    src_addr_out: @mutable [u8]
+) -> i64
+reaches |authority|::NetworkReceive {
+    let want: u64 = clamp_u64(count, buffer.length);
+    mutable addr: [u8; 28];
+    mutable addrlen: u32 = 28;
+    let n: i64 = Io::recvfrom_addr(fd, @mutable buffer[0..want], flags, @mutable addr, @mutable addrlen);
+    transition n >= 0 {
+        true -> {
+            copy_sockaddr_out(@addr, src_addr_out);
+            n
+        },
+        false -> n
+    }
+}
+
+public machine posix_getaddrinfo_raw(node: @[u8], service: @[u8], family: i32, out_addr: @mutable [u8]) -> i32
+reaches |authority|::NetworkResolveName {
+    -95
+}
+
+public machine posix_getsockname_raw<const Io: LinuxPosixNetworkIo>(fd: i32, local_out: @mutable [u8]) -> i32
+reaches none {
+    mutable addr: [u8; 28];
+    mutable addrlen: u32 = 28;
+    let rc: i32 = Io::getsockname(fd, @mutable addr, @mutable addrlen);
+    transition rc == 0 {
+        true -> {
+            copy_sockaddr_out(@addr, local_out);
+            0
+        },
+        false -> rc
+    }
+}
+
+public machine posix_setsockopt_reuseaddr<const Io: LinuxPosixNetworkIo>(fd: i32) -> i32
+reaches none {
+    let one: [u8; 4] = [1, 0, 0, 0];
+    // Linux SOL_SOCKET = 1, SO_REUSEADDR = 2.
+    Io::setsockopt(fd, 1, 2, @one[..])
+}
+
+public machine posix_shutdown_raw<const Io: LinuxPosixNetworkIo>(fd: i32, how: i32) -> i32
+reaches none {
+    Io::shutdown(fd, how)
+}
+
+public machine posix_close_raw<const Io: LinuxPosixNetworkIo>(fd: i32) -> i32
+reaches none {
+    Io::close(fd)
+}

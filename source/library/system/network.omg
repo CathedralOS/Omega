@@ -255,27 +255,27 @@ public machine datagram_is_open(sock: @DatagramSocket) -> bool {
 
 // Validate a portable DNS hostname: non-empty, <= 253 bytes, ASCII printable
 // label characters only (no NUL, whitespace, or control bytes).
-public machine is_valid_hostname(host: @[u8]) -> bool terminates? {
+public machine is_valid_hostname(host: @[u8]) -> bool {
     transition host.length > 0 && host.length <= 253 {
-        true -> walk(host, 0),
+        true -> walk(host, host.length),
         _ -> false
     }
-    machine walk(host: @[u8], i: u64) -> bool terminates? {
-        transition i < host.length {
-            true -> step(host, i),
-            _ -> true
-        }
-    }
-    machine step(host: @[u8], i: u64) -> bool
-    requires i < host.length terminates? {
-        let c: u8 = host[i];
+    machine valid_char(c: u8) -> bool {
         let is_digit: bool = c >= 48 && c <= 57;
         let is_upper: bool = c >= 65 && c <= 90;
         let is_lower: bool = c >= 97 && c <= 122;
         let is_punct: bool = c == 45 || c == 46 || c == 58; // '-', '.', ':'
-        transition is_digit || is_upper || is_lower || is_punct {
-            true -> walk(host, i + 1),
-            _ -> false
+        is_digit || is_upper || is_lower || is_punct
+    }
+    machine walk(host: @[u8], remaining: u64) -> bool
+    requires remaining <= host.length
+    terminates by remaining {
+        transition remaining > 0 {
+            true -> match valid_char(host[remaining - 1]) {
+                true -> walk(host, remaining - 1),
+                false -> false
+            },
+            _ -> true
         }
     }
 }
