@@ -118,6 +118,86 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (1, 1, false, 0xfc) => (
+                        Self::VpaddbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xf8) => (
+                        Self::VpsubbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xef) => (
+                        Self::VpxorYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xdb) => (
+                        Self::VpandYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xeb) => (
+                        Self::VporYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xda) => (
+                        Self::VpminubYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xde) => (
+                        Self::VpmaxubYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x74) => (
+                        Self::VpcmpeqbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x61) => (
+                        Self::VpunpcklwdYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x69) => (
+                        Self::VpunpckhwdYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (1, 1, false, 0xf9) => (
                         Self::VpsubwYmm {
                             destination_ymm: reg,

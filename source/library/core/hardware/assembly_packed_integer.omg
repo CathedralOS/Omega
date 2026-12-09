@@ -949,3 +949,63 @@ reaches none
 public machine vpmovsxwd_i16x8<'input>(source: @'input [i16; 8]) -> [i32; 8]
 reaches none
 ;
+
+// 256-bit AVX2 unsigned byte (`u8x32`) and per-128-bit-lane `i16x16` / `i32x8` operations.
+
+// Thirty-two unsigned 8-bit lanes wrap independently under addition.
+public machine vpaddb_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
+reaches none
+;
+
+// Thirty-two unsigned 8-bit lanes wrap independently under subtraction.
+public machine vpsubb_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
+reaches none
+;
+
+// Bitwise XOR across thirty-two unsigned 8-bit lanes.
+public machine vpxor_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
+reaches none
+;
+
+// Bitwise AND across thirty-two unsigned 8-bit lanes.
+public machine vpand_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
+reaches none
+;
+
+// Bitwise OR across thirty-two unsigned 8-bit lanes.
+public machine vpor_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
+reaches none
+;
+
+// Lane-wise unsigned minimum across thirty-two 8-bit lanes.
+public machine vpminub_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
+reaches none
+;
+
+// Lane-wise unsigned maximum across thirty-two 8-bit lanes.
+public machine vpmaxub_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
+reaches none
+;
+
+// Lane-wise byte equality mask (0xFF when left[i] == right[i], else 0x00) across thirty-two bytes.
+public machine vpcmpeqb_u8x32<'left, 'right>(left: @'left [u8; 32], right: @'right [u8; 32]) -> [u8; 32]
+reaches none
+;
+
+// Per-128-bit-lane interleave of low four 16-bit words from each half:
+// [l0, r0, l1, r1, l2, r2, l3, r3, l8, r8, l9, r9, l10, r10, l11, r11].
+public machine vpunpcklwd_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i16; 16]
+reaches none
+;
+
+// Per-128-bit-lane interleave of high four 16-bit words from each half:
+// [l4, r4, l5, r5, l6, r6, l7, r7, l12, r12, l13, r13, l14, r14, l15, r15].
+public machine vpunpckhwd_i16x16<'left, 'right>(left: @'left [i16; 16], right: @'right [i16; 16]) -> [i16; 16]
+reaches none
+;
+
+// Per-128-bit-lane saturating narrow of two 8-lane signed 32-bit vectors into sixteen i16 lanes:
+// [sat(left[0..4]), sat(right[0..4]), sat(left[4..8]), sat(right[4..8])].
+public machine vpackssdw_in_lanes_i32x8<'left, 'right>(left: @'left [i32; 8], right: @'right [i32; 8]) -> [i16; 16]
+reaches none
+;

@@ -301,7 +301,18 @@ pub const fn packed_primitive_features(
         | P::ShiftRightI16x16
         | P::ShiftRightI32x8
         | P::WidenU8x16ToI16x16
-        | P::WidenI16x8ToI32x8 => SimdTargetFeatureRequirement {
+        | P::WidenI16x8ToI32x8
+        | P::WrappingAddU8x32
+        | P::WrappingSubU8x32
+        | P::BitXorU8x32
+        | P::BitAndU8x32
+        | P::BitOrU8x32
+        | P::MinU8x32
+        | P::MaxU8x32
+        | P::EqualU8x32
+        | P::UnpackLowWordsInLanesI16x16
+        | P::UnpackHighWordsInLanesI16x16
+        | P::PackI32x8PairInLanesToI16x16Saturating => SimdTargetFeatureRequirement {
             x86_64: avx2,
             aarch64: neon,
         },

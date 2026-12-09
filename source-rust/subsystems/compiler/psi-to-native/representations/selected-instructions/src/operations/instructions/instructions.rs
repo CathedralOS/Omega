@@ -738,6 +738,17 @@ pub enum SelectedInstructionKind {
     },
     PackedWidenU8x16ToI16x16Reg,
     PackedWidenI16x8ToI32x8Reg,
+    PackedAddU8x32Reg,
+    PackedSubU8x32Reg,
+    PackedXorU8x32Reg,
+    PackedAndU8x32Reg,
+    PackedOrU8x32Reg,
+    PackedMinU8x32Reg,
+    PackedMaxU8x32Reg,
+    PackedEqualU8x32Reg,
+    PackedUnpackLowWordsI16x16Reg,
+    PackedUnpackHighWordsI16x16Reg,
+    PackedPackInLanesI32x8ToI16x16Reg,
     PackedConcatU8x8Reg,
     PackedWidenAddU8x8ToI16x8Reg,
     PackedWidenAddHighU8x16ToI16x8Reg,
@@ -1505,6 +1516,17 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSraI32x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg
             | $crate::SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
+            | $crate::SelectedInstructionKind::PackedAddU8x32Reg
+            | $crate::SelectedInstructionKind::PackedSubU8x32Reg
+            | $crate::SelectedInstructionKind::PackedXorU8x32Reg
+            | $crate::SelectedInstructionKind::PackedAndU8x32Reg
+            | $crate::SelectedInstructionKind::PackedOrU8x32Reg
+            | $crate::SelectedInstructionKind::PackedMinU8x32Reg
+            | $crate::SelectedInstructionKind::PackedMaxU8x32Reg
+            | $crate::SelectedInstructionKind::PackedEqualU8x32Reg
+            | $crate::SelectedInstructionKind::PackedUnpackLowWordsI16x16Reg
+            | $crate::SelectedInstructionKind::PackedUnpackHighWordsI16x16Reg
+            | $crate::SelectedInstructionKind::PackedPackInLanesI32x8ToI16x16Reg
             | $crate::SelectedInstructionKind::PackedConcatU8x8Reg
             | $crate::SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
             | $crate::SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg

@@ -7118,6 +7118,7 @@ use {system}/simd/i16x8.omg as i16x8;
 use {system}/simd/i16x16.omg as i16x16;
 use {system}/simd/i32x8.omg as i32x8;
 use {system}/simd/u8x16.omg as u8x16;
+use {system}/simd/u8x32.omg as u8x32;
 
 public machine main() crashes? Trap terminates? {
     let a16: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
@@ -7179,6 +7180,33 @@ public machine main() crashes? Trap terminates? {
     ]);
     let wide32: |simd|::Lanes<i32, 8> = |i32x8|::widen_i16x8(@src_i16);
 
+    // u8x32 256-bit arithmetic, bitwise, min/max, and byte equality mask.
+    let ua: |simd|::Lanes<u8, 32> = |u8x32|::load(@[
+        10u8, 250u8, 5u8, 0xAAu8, 0x0Fu8, 40u8, 200u8, 77u8,
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8,
+        255u8, 128u8, 64u8, 32u8, 16u8, 8u8, 4u8, 2u8,
+        0x55u8, 0xF0u8, 99u8, 100u8, 101u8, 102u8, 103u8, 104u8
+    ]);
+    let ub: |simd|::Lanes<u8, 32> = |u8x32|::load(@[
+        20u8, 10u8, 10u8, 0x55u8, 0xF0u8, 200u8, 40u8, 77u8,
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 9u8,
+        1u8, 128u8, 65u8, 32u8, 15u8, 8u8, 5u8, 2u8,
+        0xAAu8, 0x0Fu8, 99u8, 101u8, 100u8, 102u8, 104u8, 104u8
+    ]);
+    let uadd: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_add(@ua, @ub);
+    let usub: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_sub(@ua, @ub);
+    let uxor: |simd|::Lanes<u8, 32> = |u8x32|::bit_xor(@ua, @ub);
+    let uand: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@ua, @ub);
+    let uor: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(@ua, @ub);
+    let umin: |simd|::Lanes<u8, 32> = |u8x32|::min(@ua, @ub);
+    let umax: |simd|::Lanes<u8, 32> = |u8x32|::max(@ua, @ub);
+    let ueq: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(@ua, @ub);
+
+    // Per-128-bit-lane i16x16 word unpacks and in-lane i32x8->i16x16 saturating pack.
+    let ulo: |simd|::Lanes<i16, 16> = |i16x16|::unpack_low_words_in_lanes(@a16, @b16);
+    let uhi: |simd|::Lanes<i16, 16> = |i16x16|::unpack_high_words_in_lanes(@a16, @b16);
+    let pin: |simd|::Lanes<i16, 16> = |i32x8|::pack_pair_in_lanes_i16x16_saturating(@a32, @b32);
+
     let ok_16: bool =
         add16.values[0] == 15i16 && add16.values[2] == -25536i16
         && add16.values[10] == -32768i16 && add16.values[15] == -522i16
@@ -7229,7 +7257,32 @@ public machine main() crashes? Trap terminates? {
         && wide32.values[3] == 32767i32 && wide32.values[4] == -32768i32
         && wide32.values[5] == -1234i32 && wide32.values[7] == -42i32;
 
-    transition ok_16 && ok_madd && ok_32 && ok_pack && ok_narrow && ok_widen {
+    let ok_u8x32: bool =
+        uadd.values[0] == 30u8 && uadd.values[1] == 4u8 && uadd.values[16] == 0u8
+        && usub.values[2] == 251u8 && usub.values[17] == 0u8
+        && uxor.values[3] == 0xFFu8 && uxor.values[24] == 0xFFu8
+        && uand.values[3] == 0u8 && uand.values[4] == 0u8 && uand.values[7] == 77u8
+        && uor.values[4] == 0xFFu8 && uor.values[25] == 0xFFu8
+        && umin.values[5] == 40u8 && umin.values[6] == 40u8 && umin.values[16] == 1u8
+        && umax.values[5] == 200u8 && umax.values[6] == 200u8 && umax.values[16] == 255u8
+        && ueq.values[7] == 0xFFu8 && ueq.values[15] == 0u8
+        && ueq.values[17] == 0xFFu8 && ueq.values[31] == 0xFFu8;
+
+    let ok_in_lanes: bool =
+        ulo.values[0] == 10i16 && ulo.values[1] == 5i16
+        && ulo.values[6] == -30000i16 && ulo.values[7] == -10000i16
+        && ulo.values[8] == 1000i16 && ulo.values[9] == 200i16
+        && ulo.values[14] == -32768i16 && ulo.values[15] == -1i16
+        && uhi.values[0] == 100i16 && uhi.values[1] == 3i16
+        && uhi.values[6] == -8i16 && uhi.values[7] == 2i16
+        && uhi.values[8] == 42i16 && uhi.values[9] == -42i16
+        && uhi.values[14] == -512i16 && uhi.values[15] == -10i16
+        && pin.values[0] == 100i16 && pin.values[3] == -32768i16
+        && pin.values[4] == 25i16 && pin.values[7] == 10000i16
+        && pin.values[8] == 1000i16 && pin.values[11] == -32768i16
+        && pin.values[12] == 3i16 && pin.values[15] == -2i16;
+
+    transition ok_16 && ok_madd && ok_32 && ok_pack && ok_narrow && ok_widen && ok_u8x32 && ok_in_lanes {
         true -> done(),
         false -> wrong()
     }

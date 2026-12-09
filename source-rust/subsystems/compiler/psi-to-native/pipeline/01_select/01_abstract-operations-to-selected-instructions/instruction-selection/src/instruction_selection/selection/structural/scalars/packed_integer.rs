@@ -659,7 +659,18 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::WrappingSubI32x8
                 | PackedIntegerBinaryOperation::WrappingMulI32x8
                 | PackedIntegerBinaryOperation::PackI32x8PairToI16x16Saturating
-                | PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating => {
+                | PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating
+                | PackedIntegerBinaryOperation::WrappingAddU8x32
+                | PackedIntegerBinaryOperation::WrappingSubU8x32
+                | PackedIntegerBinaryOperation::BitXorU8x32
+                | PackedIntegerBinaryOperation::BitAndU8x32
+                | PackedIntegerBinaryOperation::BitOrU8x32
+                | PackedIntegerBinaryOperation::MinU8x32
+                | PackedIntegerBinaryOperation::MaxU8x32
+                | PackedIntegerBinaryOperation::EqualU8x32
+                | PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16
+                | PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16
+                | PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating => {
                     unreachable!("handled by emit_int256")
                 }
             };
@@ -2486,7 +2497,20 @@ fn packed_consumer_admits_vector(
                 | PackedIntegerBinaryOperation::WrappingSubI32x8
                 | PackedIntegerBinaryOperation::WrappingMulI32x8
                 | PackedIntegerBinaryOperation::PackI32x8PairToI16x16Saturating
-                | PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating => return false,
+                | PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating
+                | PackedIntegerBinaryOperation::WrappingAddU8x32
+                | PackedIntegerBinaryOperation::WrappingSubU8x32
+                | PackedIntegerBinaryOperation::BitXorU8x32
+                | PackedIntegerBinaryOperation::BitAndU8x32
+                | PackedIntegerBinaryOperation::BitOrU8x32
+                | PackedIntegerBinaryOperation::MinU8x32
+                | PackedIntegerBinaryOperation::MaxU8x32
+                | PackedIntegerBinaryOperation::EqualU8x32
+                | PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16
+                | PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16
+                | PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating => {
+                    return false;
+                }
             };
             packed_reg_equivalent(sel_kind, keys).is_some()
                 && check_arg(left, lb)

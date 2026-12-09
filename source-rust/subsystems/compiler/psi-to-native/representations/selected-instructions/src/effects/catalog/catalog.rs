@@ -420,6 +420,17 @@ machine_semantic_kinds! {
     { fixed PackedSraI32x8Reg },
     { fixed PackedWidenU8x16ToI16x16Reg },
     { fixed PackedWidenI16x8ToI32x8Reg },
+    { fixed PackedAddU8x32Reg },
+    { fixed PackedSubU8x32Reg },
+    { fixed PackedXorU8x32Reg },
+    { fixed PackedAndU8x32Reg },
+    { fixed PackedOrU8x32Reg },
+    { fixed PackedMinU8x32Reg },
+    { fixed PackedMaxU8x32Reg },
+    { fixed PackedEqualU8x32Reg },
+    { fixed PackedUnpackLowWordsI16x16Reg },
+    { fixed PackedUnpackHighWordsI16x16Reg },
+    { fixed PackedPackInLanesI32x8ToI16x16Reg },
     { fixed PackedConcatU8x8Reg },
     { fixed PackedWidenAddU8x8ToI16x8Reg },
     { fixed PackedWidenAddHighU8x16ToI16x8Reg },
@@ -1025,6 +1036,17 @@ pub enum MachineAlternativeFamily {
     PackedSraI32x8Reg,
     PackedWidenU8x16ToI16x16Reg,
     PackedWidenI16x8ToI32x8Reg,
+    PackedAddU8x32Reg,
+    PackedSubU8x32Reg,
+    PackedXorU8x32Reg,
+    PackedAndU8x32Reg,
+    PackedOrU8x32Reg,
+    PackedMinU8x32Reg,
+    PackedMaxU8x32Reg,
+    PackedEqualU8x32Reg,
+    PackedUnpackLowWordsI16x16Reg,
+    PackedUnpackHighWordsI16x16Reg,
+    PackedPackInLanesI32x8ToI16x16Reg,
     PackedConcatU8x8Reg,
     PackedWidenAddU8x8ToI16x8Reg,
     PackedWidenAddHighU8x16ToI16x8Reg,
@@ -1592,6 +1614,23 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedSraI32x8Reg => Self::PackedSraI32x8Reg,
             MachineSemanticKind::PackedWidenU8x16ToI16x16Reg => Self::PackedWidenU8x16ToI16x16Reg,
             MachineSemanticKind::PackedWidenI16x8ToI32x8Reg => Self::PackedWidenI16x8ToI32x8Reg,
+            MachineSemanticKind::PackedAddU8x32Reg => Self::PackedAddU8x32Reg,
+            MachineSemanticKind::PackedSubU8x32Reg => Self::PackedSubU8x32Reg,
+            MachineSemanticKind::PackedXorU8x32Reg => Self::PackedXorU8x32Reg,
+            MachineSemanticKind::PackedAndU8x32Reg => Self::PackedAndU8x32Reg,
+            MachineSemanticKind::PackedOrU8x32Reg => Self::PackedOrU8x32Reg,
+            MachineSemanticKind::PackedMinU8x32Reg => Self::PackedMinU8x32Reg,
+            MachineSemanticKind::PackedMaxU8x32Reg => Self::PackedMaxU8x32Reg,
+            MachineSemanticKind::PackedEqualU8x32Reg => Self::PackedEqualU8x32Reg,
+            MachineSemanticKind::PackedUnpackLowWordsI16x16Reg => {
+                Self::PackedUnpackLowWordsI16x16Reg
+            }
+            MachineSemanticKind::PackedUnpackHighWordsI16x16Reg => {
+                Self::PackedUnpackHighWordsI16x16Reg
+            }
+            MachineSemanticKind::PackedPackInLanesI32x8ToI16x16Reg => {
+                Self::PackedPackInLanesI32x8ToI16x16Reg
+            }
             MachineSemanticKind::PackedConcatU8x8Reg => Self::PackedConcatU8x8Reg,
             MachineSemanticKind::PackedWidenAddU8x8ToI16x8Reg => Self::PackedWidenAddU8x8ToI16x8Reg,
             MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8Reg => {

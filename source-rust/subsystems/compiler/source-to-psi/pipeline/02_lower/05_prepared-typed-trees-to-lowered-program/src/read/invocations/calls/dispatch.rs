@@ -311,6 +311,49 @@ impl<'t> Program<'t> {
                     PackedIntegerUnaryOperation::WidenI16x8ToI32x8,
                 )
             }
+            PackedIntegerPrimitive::WrappingAddU8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingAddU8x32,
+                )
+            }
+            PackedIntegerPrimitive::WrappingSubU8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingSubU8x32,
+                )
+            }
+            PackedIntegerPrimitive::BitXorU8x32 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitXorU8x32,
+            ),
+            PackedIntegerPrimitive::BitAndU8x32 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndU8x32,
+            ),
+            PackedIntegerPrimitive::BitOrU8x32 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitOrU8x32,
+            ),
+            PackedIntegerPrimitive::MinU8x32 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::MinU8x32,
+            ),
+            PackedIntegerPrimitive::MaxU8x32 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::MaxU8x32,
+            ),
+            PackedIntegerPrimitive::EqualU8x32 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::EqualU8x32,
+            ),
+            PackedIntegerPrimitive::UnpackLowWordsInLanesI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighWordsInLanesI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16,
+                )
+            }
+            PackedIntegerPrimitive::PackI32x8PairInLanesToI16x16Saturating => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating,
+                )
+            }
             PackedIntegerPrimitive::BitOrU8x16 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitOrU8x16,
             ),

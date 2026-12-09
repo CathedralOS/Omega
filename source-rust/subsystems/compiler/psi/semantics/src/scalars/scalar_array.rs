@@ -137,22 +137,33 @@ pub fn packed_integer_array_type<'types>(
         (BitAndI8x16 | BitAndNotI8x16 | BitOrI8x16 | BitXorI8x16, _) => {
             (IntegerSign::Signed, 8, 16)
         }
-        (WrappingAddI16x16 | WrappingSubI16x16, _)
+        (
+            WrappingAddI16x16
+            | WrappingSubI16x16
+            | UnpackLowWordsInLanesI16x16
+            | UnpackHighWordsInLanesI16x16,
+            _,
+        )
         | (
             MulAddWordsI16x16ToI32x8 | NarrowPairI16x16ToU8x32Saturating,
             PackedArrayRole::Input | PackedArrayRole::RightInput,
         )
-        | (PackI32x8PairToI16x16Saturating, PackedArrayRole::Result) => {
-            (IntegerSign::Signed, 16, 16)
-        }
+        | (
+            PackI32x8PairToI16x16Saturating | PackI32x8PairInLanesToI16x16Saturating,
+            PackedArrayRole::Result,
+        ) => (IntegerSign::Signed, 16, 16),
         (WrappingAddI32x8 | WrappingSubI32x8 | WrappingMulI32x8, _)
         | (MulAddWordsI16x16ToI32x8, PackedArrayRole::Result)
-        | (PackI32x8PairToI16x16Saturating, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
-            (IntegerSign::Signed, 32, 8)
-        }
-        (NarrowPairI16x16ToU8x32Saturating, PackedArrayRole::Result) => {
-            (IntegerSign::Unsigned, 8, 32)
-        }
+        | (
+            PackI32x8PairToI16x16Saturating | PackI32x8PairInLanesToI16x16Saturating,
+            PackedArrayRole::Input | PackedArrayRole::RightInput,
+        ) => (IntegerSign::Signed, 32, 8),
+        (NarrowPairI16x16ToU8x32Saturating, PackedArrayRole::Result)
+        | (
+            WrappingAddU8x32 | WrappingSubU8x32 | BitXorU8x32 | BitAndU8x32 | BitOrU8x32 | MinU8x32
+            | MaxU8x32 | EqualU8x32,
+            _,
+        ) => (IntegerSign::Unsigned, 8, 32),
         (ShuffleI16x8 { .. } | AlignRightBytesU8x16 { .. }, _)
         | (_, PackedArrayRole::ThirdInput) => return None,
     };
