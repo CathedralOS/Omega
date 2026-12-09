@@ -1580,6 +1580,76 @@ def guarded_slice_subrange_cases():
     )
 
 
+def scalar_slice_extent_and_offset_cases():
+    pos = (
+        b"machine check_prefix(src: @[u8], start: u64, end: u64) -> u8\n"
+        b"requires start < end, end <= src.length {\n"
+        b"    transition start + 1 < end && src[start] == 48 {\n"
+        b"        true -> pick_radix(src, start, end),\n"
+        b"        _ -> 7\n"
+        b"    }\n"
+        b"}\n"
+        b"machine pick_radix(src: @[u8], start: u64, end: u64) -> u8\n"
+        b"requires start < end, start + 1 < end, end <= src.length {\n"
+        b"    let p: u8 = src[start + 1];\n"
+        b"    transition p == 120 {\n"
+        b"        true -> walk(src, start + 2, end),\n"
+        b"        _ -> 7\n"
+        b"    }\n"
+        b"}\n"
+        b"machine walk(src: @[u8], i: u64, end: u64) -> u8\n"
+        b"requires i <= end, end <= src.length {\n"
+        b"    transition i < end { true -> src[i], _ -> 42 }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let a: u8 = check_prefix(\"0x*\", 0, 3);\n"
+        b"    let b: u8 = pick_radix(\"0x\", 0, 2);\n"
+        b"    transition a == 42 && b == 42 { true -> 42, _ -> 7 }\n"
+        b"}\n"
+    )
+    neg_unguarded_call = (
+        b"machine pick(src: @[u8], start: u64, end: u64) -> u8\n"
+        b"requires start < end, start + 1 < end, end <= src.length { src[start + 1] }\n"
+        b"machine bad(src: @[u8], start: u64, end: u64) -> u8\n"
+        b"requires start < end, end <= src.length { pick(src, start, end) }\n"
+        b"machine main() -> u8 { bad(\"0x\", 0, 2) }\n"
+    )
+    neg_incl_cannot_prove_strict = (
+        b"machine pick(src: @[u8], start: u64, end: u64) -> u8\n"
+        b"requires start < end, start + 1 < end, end <= src.length { src[start + 1] }\n"
+        b"machine bad(src: @[u8], start: u64, end: u64) -> u8\n"
+        b"requires start < end, start + 1 <= end, end <= src.length { pick(src, start, end) }\n"
+        b"machine main() -> u8 { bad(\"0x\", 0, 2) }\n"
+    )
+    neg_incl_plus_two = (
+        b"machine walk(i: u64, end: u64) -> u8 requires i <= end { 42 }\n"
+        b"machine bad(start: u64, end: u64) -> u8\n"
+        b"requires start + 1 <= end { walk(start + 2, end) }\n"
+        b"machine main() -> u8 { bad(0, 2) }\n"
+    )
+    neg_oob_plus_two = (
+        b"machine bad(src: @[u8], start: u64, end: u64) -> u8\n"
+        b"requires start < end, start + 1 < end, end <= src.length { src[start + 2] }\n"
+        b"machine main() -> u8 { bad(\"0x\", 0, 2) }\n"
+    )
+    return (
+        [
+            ("scalar-slice-extent-and-offset-arithmetic",
+             encode([("app", 0)], [], [(0, pos)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("scalar-slice-extent-unguarded-call-refused",
+             encode([("app", 0)], [], [(0, neg_unguarded_call)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("scalar-slice-extent-incl-to-strict-refused",
+             encode([("app", 0)], [], [(0, neg_incl_cannot_prove_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("scalar-slice-extent-incl-plus-two-refused",
+             encode([("app", 0)], [], [(0, neg_incl_plus_two)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("scalar-slice-extent-oob-plus-two-refused",
+             encode([("app", 0)], [], [(0, neg_oob_plus_two)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -1628,4 +1698,7 @@ if __name__ == "__main__":
     gs_pos, gs_neg = guarded_slice_subrange_cases()
     programs.extend(gs_pos)
     refusals.extend(gs_neg)
+    se_pos, se_neg = scalar_slice_extent_and_offset_cases()
+    programs.extend(se_pos)
+    refusals.extend(se_neg)
     run_cases(__doc__, programs, refusals)

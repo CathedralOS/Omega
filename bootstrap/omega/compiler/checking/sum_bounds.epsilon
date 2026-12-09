@@ -156,6 +156,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         self.equation_terms[sum_term] = OmegaEquationTerm::Addition(left_term, right_term);
         self.equation_term_count = sum_term + 1;
         self.entry_bounds[self.bound_total].root = slot;
+        self.entry_bounds[self.bound_total].offset = 8;
         self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SliceExtent(sum_term, omega_sum_relation(strict), 64);
         self.bound_total = self.bound_total + 1;
         return 1;
@@ -233,6 +234,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         self.equation_terms[first + 2] = OmegaEquationTerm::Addition(first, first + 1);
         self.equation_term_count = first + 3;
         self.entry_bounds[self.bound_total].root = slot;
+        self.entry_bounds[self.bound_total].offset = 8;
         self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SliceExtent(first + 2, omega_sum_relation(strict), 64);
         self.bound_total = self.bound_total + 1;
         return 1;
