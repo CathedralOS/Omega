@@ -368,6 +368,33 @@ fn remove_blocks(blocks: &mut SelectedBlocks, removed: &[bool]) {
     blocks.truncate(kept);
 }
 
+fn conditional_fallthrough(terminator: &SelectedTerminator) -> Option<SelectedBlockId> {
+    match terminator {
+        SelectedTerminator::ConditionalBranch { when_zero, .. }
+        | SelectedTerminator::ConditionalBranchZero {
+            when_nonzero: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchU64LessThan {
+            when_not_less: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchI64LessThan {
+            when_not_less: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            when_less: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+            when_less: when_zero,
+            ..
+        } => Some(when_zero.block),
+        _ => None,
+    }
+}
+
 /// Threads `Semantic` edges past trivial empty `Jump` blocks (no instructions, no live
 /// bindings, no structural payload, no work/edges/obligations) directly to the terminal
 /// `SelectedBlockOrigin::Source` block, respecting Stage 12 `ordinary::derive_order`
@@ -461,31 +488,7 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
         fallthrough_next.clear();
         let mut fallthrough_edges = 0usize;
         for block in &function.blocks {
-            let fallthrough = match &block.terminator {
-                SelectedTerminator::ConditionalBranch { when_zero, .. }
-                | SelectedTerminator::ConditionalBranchZero {
-                    when_nonzero: when_zero,
-                    ..
-                }
-                | SelectedTerminator::ConditionalBranchU64LessThan {
-                    when_not_less: when_zero,
-                    ..
-                }
-                | SelectedTerminator::ConditionalBranchI64LessThan {
-                    when_not_less: when_zero,
-                    ..
-                }
-                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
-                    when_less: when_zero,
-                    ..
-                }
-                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
-                    when_less: when_zero,
-                    ..
-                } => Some(when_zero.block),
-                _ => None,
-            };
-            if let Some(target) = fallthrough {
+            if let Some(target) = conditional_fallthrough(&block.terminator) {
                 *fallthrough_pred_counts.get_or_insert_with(target.0, || 0) += 1;
                 if fallthrough_next.insert(block.id.0, target).is_none() {
                     fallthrough_edges += 1;
@@ -643,11 +646,19 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
     // Merge intra-source-block chains first so multi-block inlined `OperationContinuation`
     // regions collapse to their enclosing `Semantic` terminator before cross-source merging.
     let mut index_by_id: StampMap<usize> = StampMap::new();
+    let mut fallthrough_next: StampMap<SelectedBlockId> = StampMap::new();
     for same_source_only in [true, false] {
         let mut removed = vec![false; function.blocks.len()];
         index_by_id.clear();
+        fallthrough_next.clear();
+        let mut fallthrough_edges = 0usize;
         for (i, b) in function.blocks.iter().enumerate() {
             index_by_id.insert(b.id.0, i);
+            if let Some(target) = conditional_fallthrough(&b.terminator)
+                && fallthrough_next.insert(b.id.0, target).is_none()
+            {
+                fallthrough_edges += 1;
+            }
         }
         let mut pred_counts = vec![0usize; function.blocks.len()];
         for block in function.blocks.iter() {
@@ -663,7 +674,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                 continue;
             }
             loop {
-                let (b2_idx, b1_id, b2_id, b1_jump_prov, b1_edge_work) = {
+                let (b2_idx, b1_id, b2_id, b2_fallthrough, b1_jump_prov, b1_edge_work) = {
                     let b1 = &function.blocks[b1_idx];
                     if matches!(
                         b1.origin,
@@ -763,6 +774,25 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                     let payload_ok = !has_payload_to_transfer
                         || b2_term_is_semantic
                         || (!has_work_or_edge_payload && b2_term_accepts_op_only);
+                    let b2_fallthrough = conditional_fallthrough(&b2.terminator);
+                    // Merging `b2` into `b1` transfers `b2`'s conditional fallthrough edge
+                    // onto `b1`. Refuse when that would form a self-fallthrough (`b1 -> b1`)
+                    // or a fallthrough cycle (`b1 -> ... -> b1`), which Stage 12 rejects.
+                    let creates_fallthrough_cycle = if let Some(ft) = b2_fallthrough {
+                        let mut cycle = false;
+                        let mut cursor = Some(ft);
+                        for _ in 0..=fallthrough_edges {
+                            let Some(next) = cursor else { break };
+                            if next == b1.id {
+                                cycle = true;
+                                break;
+                            }
+                            cursor = fallthrough_next.get(next.0).copied();
+                        }
+                        cycle
+                    } else {
+                        false
+                    };
                     if b2.id == function.entry_block
                         || pred_counts[b2_idx] != 1
                         || !source_ok
@@ -778,6 +808,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                         )
                         || has_nonsemantic_continuation
                         || !payload_ok
+                        || creates_fallthrough_cycle
                     {
                         break;
                     }
@@ -785,6 +816,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                         b2_idx,
                         b1.id,
                         b2.id,
+                        b2_fallthrough,
                         jump_inst.provenance.clone().into_data(),
                         successor.work.clone(),
                     )
@@ -821,6 +853,11 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                 let b1_mut = &mut function.blocks[b1_idx];
                 b1_mut.instructions.extend(b2_instructions);
                 b1_mut.terminator = b2_terminator;
+                if let Some(ft) = b2_fallthrough
+                    && fallthrough_next.insert(b1_id.0, ft).is_none()
+                {
+                    fallthrough_edges += 1;
+                }
 
                 for settlement in &mut function.boundary_settlements {
                     if settlement.block == b2_id {
