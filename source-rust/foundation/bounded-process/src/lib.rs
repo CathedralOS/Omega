@@ -2,8 +2,9 @@
 Resource-bounded native child execution with owned process-tree cleanup.
 
 We wrap native child processes so every helper invocation runs inside an OS
-process container (a Unix process group via `command-group` or a suspended-start
-Windows Job Object), closes unretained ambient descriptors across `exec`,
+process container (a Unix process group via `CommandExt::process_group` and
+`libc::killpg`, or a suspended-start Windows Job Object), closes unretained
+ambient descriptors across `exec`,
 enforces CPU/memory/file/process ceilings, and terminates the entire descendant
 container before returning or on drop.
 
