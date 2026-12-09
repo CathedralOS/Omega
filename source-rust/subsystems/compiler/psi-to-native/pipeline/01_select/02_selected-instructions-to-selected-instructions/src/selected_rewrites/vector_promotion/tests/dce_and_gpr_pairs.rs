@@ -3073,3 +3073,287 @@ fn baseline_addressing_defers_for_packed_promotion_so_local_slots_promote_while_
         );
     }
 }
+
+#[test]
+fn entry_block_dead_zero_init_elides_full_overwrite_before_escape_and_preserves_partial_or_read() {
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let fa_key = keys.frame_address.unwrap();
+        let zero_vec_key = keys.packed_materialize_zero.expect("packed zero key");
+        let pstore128_key = keys.packed_store_128.expect("packed store128 key");
+        let store_key = keys.store.unwrap();
+        let load64_key = keys.load64.unwrap();
+        let ret_key = keys.return_unit;
+
+        let fa_row = env.constraint(fa_key).unwrap();
+        let zero_vec_row = env.constraint(zero_vec_key).unwrap();
+        let pstore128_row = env.constraint(pstore128_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+
+        let gp_class = fa_row.operands[0].class;
+        let vec_class = zero_vec_row.operands[0].class;
+
+        let slot = LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        };
+        let ext_out = VirtualRegisterId(0);
+        let v0 = VirtualRegisterId(1);
+        let v1 = VirtualRegisterId(2);
+        let v2 = VirtualRegisterId(3);
+        let v3 = VirtualRegisterId(4);
+        let slot_ptr = VirtualRegisterId(5);
+        let zero_vec = VirtualRegisterId(6);
+        let loaded = VirtualRegisterId(7);
+
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: regs
+                .iter()
+                .enumerate()
+                .map(|(i, r)| op_from(row, i, *r))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let make_func = |overwrite_all: bool, intervening_read: bool| {
+            let mut vregs = vec![
+                VirtualRegister {
+                    id: ext_out,
+                    scalar_type: i64_ty(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: 0,
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v0,
+                    scalar_type: i64_ty(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: 1,
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v1,
+                    scalar_type: i64_ty(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: 2,
+                        source_value: ValueId::new(3).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v2,
+                    scalar_type: i64_ty(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: 3,
+                        source_value: ValueId::new(4).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v3,
+                    scalar_type: i64_ty(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: 4,
+                        source_value: ValueId::new(5).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: slot_ptr,
+                    scalar_type: i64_ty(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(1),
+                        source_value: ValueId::new(6).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: zero_vec,
+                    scalar_type: i64_ty(),
+                    class: vec_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(2),
+                        source_value: ValueId::new(7).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ];
+            let mut insts = vec![
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    fa_key,
+                    fa_row,
+                    &[slot_ptr],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::PackedMaterializeZero,
+                    zero_vec_key,
+                    zero_vec_row,
+                    &[zero_vec],
+                ),
+                mk_inst(
+                    3,
+                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                    pstore128_key,
+                    pstore128_row,
+                    &[slot_ptr, zero_vec],
+                ),
+            ];
+            if intervening_read {
+                vregs.push(VirtualRegister {
+                    id: loaded,
+                    scalar_type: i64_ty(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(20),
+                        source_value: ValueId::new(8).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+                insts.push(mk_inst(
+                    20,
+                    SelectedInstructionKind::Load64 { byte_offset: 8 },
+                    load64_key,
+                    load64_row,
+                    &[slot_ptr, loaded],
+                ));
+                insts.push(mk_inst(
+                    21,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 8,
+                        byte_size: 8,
+                    },
+                    store_key,
+                    store_row,
+                    &[ext_out, loaded],
+                ));
+            }
+            for (idx, (off, val)) in [(0, v0), (4, v1), (8, v2)].into_iter().enumerate() {
+                insts.push(mk_inst(
+                    4 + idx as u32,
+                    SelectedInstructionKind::Store {
+                        byte_offset: off,
+                        byte_size: 4,
+                    },
+                    store_key,
+                    store_row,
+                    &[slot_ptr, val],
+                ));
+            }
+            if overwrite_all {
+                insts.push(mk_inst(
+                    7,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 12,
+                        byte_size: 4,
+                    },
+                    store_key,
+                    store_row,
+                    &[slot_ptr, v3],
+                ));
+            }
+            // Escape `slot_ptr` by storing the address itself to external memory.
+            insts.push(mk_inst(
+                8,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[ext_out, slot_ptr],
+            ));
+            base_function(
+                vec![SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: 16,
+                    alignment: 16,
+                }],
+                vregs,
+                insts,
+                SelectedInstructionId(99),
+                ret_key,
+            )
+        };
+
+        // Positive: all 16 bytes overwritten before escape -> zero-init elided.
+        let mut full = vec![make_func(true, false)];
+        promote_and_simplify(&mut full, &env).unwrap();
+        assert!(
+            !full[0].blocks[0].instructions.iter().any(|i| matches!(
+                i.kind,
+                SelectedInstructionKind::PackedMaterializeZero
+                    | SelectedInstructionKind::PackedStore128 { .. }
+                    | SelectedInstructionKind::PackedStore128Frame { .. }
+            )),
+            "{target:?}: fully overwritten local slot should elide dead zero-init: {:?}",
+            full[0].blocks[0]
+                .instructions
+                .iter()
+                .map(|i| i.kind)
+                .collect::<Vec<_>>()
+        );
+
+        // Negative twin 1: partial overwrite (12 of 16 bytes) -> zero-init preserved.
+        let mut partial = vec![make_func(false, false)];
+        promote_and_simplify(&mut partial, &env).unwrap();
+        assert!(
+            partial[0].blocks[0].instructions.iter().any(|i| matches!(
+                i.kind,
+                SelectedInstructionKind::PackedStore128 { .. }
+                    | SelectedInstructionKind::PackedStore128Frame { .. }
+            )),
+            "{target:?}: partially overwritten local slot must keep zero-init"
+        );
+
+        // Negative twin 2: intervening read before overwrite -> zero-init preserved.
+        let mut read_before = vec![make_func(true, true)];
+        promote_and_simplify(&mut read_before, &env).unwrap();
+        assert!(
+            read_before[0].blocks[0]
+                .instructions
+                .iter()
+                .any(|i| matches!(
+                    i.kind,
+                    SelectedInstructionKind::PackedStore128 { .. }
+                        | SelectedInstructionKind::PackedStore128Frame { .. }
+                )),
+            "{target:?}: intervening read before overwrite must keep zero-init"
+        );
+    }
+}

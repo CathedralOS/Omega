@@ -305,6 +305,10 @@ pub(crate) fn execute_with_frame(
                     .copy_from_slice(&value(1).to_le_bytes()[..usize::from(byte_size)]);
                 continue;
             }
+            SelectedInstructionKind::PackedMaterializeZero => {
+                vectors[register(0)] = [0; 16];
+                continue;
+            }
             SelectedInstructionKind::PackedLoad128 { byte_offset } => {
                 let address = (value(0) + u64::from(byte_offset)) as usize;
                 vectors[register(1)].copy_from_slice(&bytes[address..address + 16]);

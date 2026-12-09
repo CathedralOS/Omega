@@ -4,10 +4,124 @@ use super::super::{
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
+use crate::instruction_selection::selection::extent_copy;
+use register_model::RegisterConstraintKey;
 use selected_instructions::VirtualRegisterId;
 use semantic_vocabulary::{IntegerValue, PlaceId};
 
-pub(crate) use crate::instruction_selection::selection::extent_copy::INLINE_MAX_BYTES as INLINE_HOME_MAX_BYTES;
+pub(crate) const INLINE_HOME_MAX_BYTES: u32 = 256;
+pub(crate) const INLINE_VECTOR_MAX_STORES: usize = 16;
+
+pub(crate) fn vector128_zero_keys(
+    builder: &Builder<'_>,
+) -> Option<(RegisterConstraintKey, RegisterConstraintKey)> {
+    Some((
+        builder.constraints.keys.packed_materialize_zero?,
+        builder.constraints.keys.packed_store_128?,
+    ))
+}
+
+fn vector128_zero_register(
+    builder: &mut Builder<'_>,
+    mat_zero_key: RegisterConstraintKey,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let instruction = selected_instructions::SelectedInstructionId(
+        builder
+            .instructions
+            .len()
+            .try_into()
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+    let constraint_row = builder
+        .catalog
+        .catalog()
+        .constraint(mat_zero_key)
+        .ok_or(SelectedInstructionError::MissingConstraint(mat_zero_key))?;
+    let class = constraint_row
+        .operands
+        .first()
+        .ok_or_else(SelectedInstructionError::custody)?
+        .class;
+    let id = VirtualRegisterId(
+        builder
+            .registers
+            .len()
+            .try_into()
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+    let scalar_type = semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 128)
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+    builder
+        .registers
+        .push(selected_instructions::VirtualRegister {
+            id,
+            scalar_type,
+            class,
+            origin: selected_instructions::VirtualRegisterOrigin::InstructionScratch {
+                instruction,
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    Ok(id)
+}
+
+pub(crate) fn emit_zero_chunks(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    place: PlaceId,
+    pointer: VirtualRegisterId,
+    chunks: &[(u32, u8)],
+    role: SelectedMemoryAccessRole,
+) -> Result<(), SelectedInstructionError> {
+    if chunks.is_empty() {
+        return Ok(());
+    }
+    let zero_vec = if chunks.iter().any(|&(_, width)| width == 16) {
+        let (mat_zero_key, store_128_key) =
+            vector128_zero_keys(builder).ok_or_else(SelectedInstructionError::custody)?;
+        let reg = vector128_zero_register(builder, mat_zero_key)?;
+        builder.emit(
+            SelectedInstructionKind::PackedMaterializeZero,
+            mat_zero_key,
+            &[reg],
+            provenance(row),
+        )?;
+        Some((reg, store_128_key))
+    } else {
+        None
+    };
+    let zero_gpr = if chunks.iter().any(|&(_, width)| width < 16) {
+        let reg = transport_register(builder, place, 0)?;
+        builder.emit_materialize_i64(IntegerValue::Unsigned(0), reg, provenance(row))?;
+        Some(reg)
+    } else {
+        None
+    };
+    for &(offset, width) in chunks {
+        let (ptr, displacement) =
+            super::super::memory_pointer(builder, row, place, pointer, offset, u32::from(width))?;
+        memory(builder, row, place, offset, u32::from(width), role)?;
+        if width == 16 {
+            let (reg, store_128_key) = zero_vec.ok_or_else(SelectedInstructionError::custody)?;
+            builder.emit(
+                SelectedInstructionKind::PackedStore128 {
+                    byte_offset: displacement,
+                },
+                store_128_key,
+                &[ptr, reg],
+                provenance(row),
+            )?;
+        } else {
+            let reg = zero_gpr.ok_or_else(SelectedInstructionError::custody)?;
+            builder.emit_store(displacement, width, ptr, reg, provenance(row))?;
+        }
+    }
+    Ok(())
+}
 
 pub(crate) fn whole_home(
     builder: &mut Builder<'_>,
@@ -17,6 +131,17 @@ pub(crate) fn whole_home(
     byte_size: u32,
     role: SelectedMemoryAccessRole,
 ) -> Result<(), SelectedInstructionError> {
+    if byte_size == 0 {
+        return Ok(());
+    }
+    if vector128_zero_keys(builder).is_some() && byte_size <= INLINE_HOME_MAX_BYTES {
+        let chunks: Vec<(u32, u8)> = extent_copy::chunks_with_max(byte_size, 16).collect();
+        return emit_zero_chunks(builder, row, place, pointer, &chunks, role);
+    }
+    if byte_size <= extent_copy::INLINE_MAX_BYTES {
+        let chunks: Vec<(u32, u8)> = extent_copy::chunks_with_max(byte_size, 8).collect();
+        return emit_zero_chunks(builder, row, place, pointer, &chunks, role);
+    }
     let count = transport_register(builder, place, 0)?;
     builder.emit_materialize_i64(
         IntegerValue::Unsigned(u128::from(byte_size)),

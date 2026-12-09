@@ -4,11 +4,11 @@ use super::super::{
     SelectedInstructionProvenance, SelectedMemoryAccessRole, VirtualRegisterId, memory,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::construction::scalar_graph::ValueId;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
-use crate::instruction_selection::selection::construction::scalar_graph::{IntegerValue, ValueId};
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     scalar_field_codec, scalar_field_fragments,
 };
@@ -275,14 +275,27 @@ fn zero_uncovered_storage(
     if is_fully_covered(&merged, 0, shape.byte_size) {
         return Ok(());
     }
-    let chunks = uncovered_zero_chunks(shape.byte_size, &merged);
+    let has_vec128 = super::super::zero_fill::vector128_zero_keys(builder).is_some();
+    let max_width = if has_vec128 { 16 } else { 8 };
+    let chunks = super::zeroed::coalesce_leaf_stores_with_max(
+        uncovered_zero_chunks(shape.byte_size, &merged),
+        max_width,
+    );
     if chunks.is_empty() {
         return Ok(());
     }
-    let inline_store_budget = (super::super::zero_fill::INLINE_HOME_MAX_BYTES / 8) as usize;
-    if shape.byte_size > super::super::zero_fill::INLINE_HOME_MAX_BYTES
-        && chunks.len() > inline_store_budget
-    {
+    let (inline_max_bytes, inline_store_budget) = if has_vec128 {
+        (
+            super::super::zero_fill::INLINE_HOME_MAX_BYTES,
+            super::super::zero_fill::INLINE_VECTOR_MAX_STORES,
+        )
+    } else {
+        (
+            crate::instruction_selection::selection::extent_copy::INLINE_MAX_BYTES,
+            (crate::instruction_selection::selection::extent_copy::INLINE_MAX_BYTES / 8) as usize,
+        )
+    };
+    if shape.byte_size > inline_max_bytes && chunks.len() > inline_store_budget {
         super::super::zero_fill::whole_home(
             builder,
             row,
@@ -293,21 +306,14 @@ fn zero_uncovered_storage(
         )?;
         return Ok(());
     }
-    let zero = transport_register(builder, destination, 0)?;
-    builder.emit_materialize_i64(IntegerValue::Unsigned(0), zero, provenance(row))?;
-    for (offset, width) in chunks {
-        store(
-            builder,
-            row,
-            destination,
-            pointer,
-            offset,
-            width,
-            zero,
-            Vec::new(),
-            Vec::new(),
-        )?;
-    }
+    super::super::zero_fill::emit_zero_chunks(
+        builder,
+        row,
+        destination,
+        pointer,
+        &chunks,
+        SelectedMemoryAccessRole::WritePlace,
+    )?;
     Ok(())
 }
 
