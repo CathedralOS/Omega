@@ -269,8 +269,9 @@ machine OmegaScalarCompiler::slice_term_proves_index(@mutable self, source: @[u8
         }
     }
     machine add(value: i32, sum: OmegaBinaryExpressionSyntax) {
-        transition self.slice_sum_order(source, state, before, slot, self.sum_operand(state, sum.left),
-            self.sum_operand(state, sum.right), 64, strict) {
+        transition self.slice_sum_order(source, state, before, slot,
+            self.sum_order_slot(state, sum.left), self.sum_order_offset(state, sum.left),
+            self.sum_order_slot(state, sum.right), self.sum_order_offset(state, sum.right), 64, strict) {
             1 -> return 1
             _ -> next(value, 0)
         }
@@ -368,6 +369,41 @@ machine OmegaScalarCompiler::term_order_offset(@mutable self, term: i32) -> i32 
     }
 }
 
+machine OmegaScalarCompiler::sum_order_slot(@mutable self, state: i32, expression: i32) -> i32 {
+    let slice: i32 = self.checked_slice_length_slot(expression);
+    transition slice >= 0 {
+        true -> return slice
+        _ -> return self.sum_operand(state, expression)
+    }
+}
+
+machine OmegaScalarCompiler::sum_order_offset(@mutable self, state: i32, expression: i32) -> i32 {
+    transition self.checked_slice_length_slot(expression) >= 0 {
+        true -> return 8
+        _ -> return 0
+    }
+}
+
+// An exact u64 sum proved strictly below a slice length is strictly below
+// u64::MAX, so adding one cannot overflow u64.
+machine OmegaScalarCompiler::strict_sum_below_max(@mutable self, source: @[u8], state: i32, before: i32, expression: i32) -> i32 {
+    let origin: i32 = self.immutable_value_source(expression);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::WidthBoundArithmetic -> binary(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+        OmegaCheckedValueKind::ExactWordArithmetic -> binary(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+        OmegaCheckedValueKind::ExactAddition -> binary(self.parser.binary_expressions[self.value_payloads[origin]])
+        _ -> return 0
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> return self.slice_sum_order(source, state, before, -1,
+                self.sum_order_slot(state, row.left), self.sum_order_offset(state, row.left),
+                self.sum_order_slot(state, row.right), self.sum_order_offset(state, row.right), 64, 1)
+            _ -> return 0
+        }
+    }
+}
+
 // The exactness of a retained u32 expression extends to every subexpression.
 // Unresolved or mutable actuals have no slot identity and cannot match.
 machine OmegaScalarCompiler::term_contains_addends(@mutable self, term: i32, a: i32, b: i32) -> i32 {
@@ -393,7 +429,7 @@ machine OmegaScalarCompiler::term_contains_addends(@mutable self, term: i32, a: 
 // If x <= a and y <= b, a bound on a+b also bounds x+y. A strict
 // comparison at either operand or at the original endpoint makes it strict.
 machine OmegaScalarCompiler::slice_sum_order(@mutable self, source: @[u8], state: i32, before: i32,
-    descriptor: i32, x: i32, y: i32, width: i32, strict: i32) -> i32 {
+    descriptor: i32, x: i32, x_off: i32, y: i32, y_off: i32, width: i32, strict: i32) -> i32 {
     transition (x >= 0) && (y >= 0) { true -> next(0) _ -> return 0 }
     machine next(index: i32) {
         transition index < self.bound_count[state] {
@@ -423,8 +459,8 @@ machine OmegaScalarCompiler::slice_sum_order(@mutable self, source: @[u8], state
     }
     machine parameters(index: i32, a: i32, a_off: i32, b: i32, b_off: i32, need: i32) {
         transition (a >= 0) && (b >= 0) && (
-            (self.sum_order_pair(source, state, before, x, y, a, a_off, b, b_off, need) == 1) ||
-            (self.sum_order_pair(source, state, before, x, y, b, b_off, a, a_off, need) == 1)) {
+            (self.sum_order_pair(source, state, before, x, x_off, y, y_off, a, a_off, b, b_off, need) == 1) ||
+            (self.sum_order_pair(source, state, before, x, x_off, y, y_off, b, b_off, a, a_off, need) == 1)) {
             true -> return 1
             _ -> next(index + 1)
         }
@@ -432,7 +468,7 @@ machine OmegaScalarCompiler::slice_sum_order(@mutable self, source: @[u8], state
 }
 
 machine OmegaScalarCompiler::sum_order_pair(@mutable self, source: @[u8], state: i32, before: i32,
-    x: i32, y: i32, a: i32, a_off: i32, b: i32, b_off: i32, need: i32) -> i32 {
+    x: i32, x_off: i32, y: i32, y_off: i32, a: i32, a_off: i32, b: i32, b_off: i32, need: i32) -> i32 {
     // Entry evidence follows unchanged addends. A later assignment to a or b
     // would make comparing with their current values unsound.
     transition (self.preserve_entry_place(state, before, a, a_off) == 1) &&
@@ -443,9 +479,9 @@ machine OmegaScalarCompiler::sum_order_pair(@mutable self, source: @[u8], state:
     machine compare() {
         let guard: i32 = self.value_guard.condition;
         let truth: i32 = self.value_guard.truth;
-        return (self.parameter_order(source, state, before, x, 0, a, a_off, guard, truth, 0) == 1) &&
-            (self.parameter_order(source, state, before, y, 0, b, b_off, guard, truth, 0) == 1) &&
-            ((need <= 0) || (self.parameter_order(source, state, before, x, 0, a, a_off, guard, truth, 1) == 1) ||
-             (self.parameter_order(source, state, before, y, 0, b, b_off, guard, truth, 1) == 1));
+        return (self.parameter_order(source, state, before, x, x_off, a, a_off, guard, truth, 0) == 1) &&
+            (self.parameter_order(source, state, before, y, y_off, b, b_off, guard, truth, 0) == 1) &&
+            ((need <= 0) || (self.parameter_order(source, state, before, x, x_off, a, a_off, guard, truth, 1) == 1) ||
+             (self.parameter_order(source, state, before, y, y_off, b, b_off, guard, truth, 1) == 1));
     }
 }
