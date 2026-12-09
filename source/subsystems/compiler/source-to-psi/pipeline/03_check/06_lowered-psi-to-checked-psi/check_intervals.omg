@@ -1230,3 +1230,74 @@ public machine ir_max_p(ir: @|fir|::FlatIR) -> u64 terminates? {
     match ir.check_slots > ir.place_count { true -> ir.check_slots, _ -> ir.place_count }
 }
 
+// Pure-integer IEEE 754 float bit ordering helpers (sound with NaN and -0.0 == +0.0).
+public machine flt_is_nan(bits: u64, is_f64: bool) -> bool terminates? {
+    let exp_raw: u64 = match is_f64 { true -> ((bits >> 52) & 2047), _ -> ((bits >> 23) & 255) };
+    let exp_max: u64 = match is_f64 { true -> 2047, _ -> 255 };
+    let frac: u64 = match is_f64 { true -> (bits & 4503599627370495u64), _ -> (bits & 8388607u64) };
+    exp_raw == exp_max && frac != 0
+}
+
+public machine flt_is_finite(bits: u64, is_f64: bool) -> bool terminates? {
+    let exp_raw: u64 = match is_f64 { true -> ((bits >> 52) & 2047), _ -> ((bits >> 23) & 255) };
+    let exp_max: u64 = match is_f64 { true -> 2047, _ -> 255 };
+    exp_raw < exp_max
+}
+
+public machine flt_is_zero(bits: u64, is_f64: bool) -> bool terminates? {
+    match is_f64 { true -> ((bits & 9223372036854775807u64) == 0), _ -> ((bits & 2147483647u64) == 0) }
+}
+
+public machine flt_ord_key(bits: u64, is_f64: bool) -> u64 terminates? {
+    let b: u64 = match flt_is_zero(bits, is_f64) { true -> 0u64, _ -> bits };
+    transition is_f64 {
+        true -> match (b >> 63) != 0 { true -> (~b), _ -> (b | 9223372036854775808u64) },
+        _ -> {
+            let b32: u64 = b & 4294967295u64;
+            match (b32 >> 31) != 0 { true -> ((~b32) & 4294967295u64), _ -> (b32 | 2147483648u64) }
+        }
+    }
+}
+
+public machine flt_bits_lt(a: u64, b: u64, is_f64: bool) -> bool terminates? {
+    !flt_is_nan(a, is_f64) && !flt_is_nan(b, is_f64) && flt_ord_key(a, is_f64) < flt_ord_key(b, is_f64)
+}
+
+public machine flt_bits_le(a: u64, b: u64, is_f64: bool) -> bool terminates? {
+    !flt_is_nan(a, is_f64) && !flt_is_nan(b, is_f64) && flt_ord_key(a, is_f64) <= flt_ord_key(b, is_f64)
+}
+
+public machine flt_bits_eq(a: u64, b: u64, is_f64: bool) -> bool terminates? {
+    !flt_is_nan(a, is_f64) && !flt_is_nan(b, is_f64) && flt_ord_key(a, is_f64) == flt_ord_key(b, is_f64)
+}
+
+public machine flt_bits_min(a: u64, b: u64, is_f64: bool) -> u64 terminates? {
+    match flt_ord_key(a, is_f64) <= flt_ord_key(b, is_f64) { true -> a, _ -> b }
+}
+
+public machine flt_bits_max(a: u64, b: u64, is_f64: bool) -> u64 terminates? {
+    match flt_ord_key(a, is_f64) >= flt_ord_key(b, is_f64) { true -> a, _ -> b }
+}
+
+public machine val_has_flt_lo(cs: @|cst|::CheckState, v: u64) -> bool terminates? {
+    transition v > 0 && v < |fir|::MAX_VALS {
+        true -> chk(cs, v),
+        _ -> false
+    }
+    machine chk(cs: @|cst|::CheckState, v: u64) -> bool
+    requires v < |fir|::MAX_VALS terminates? {
+        cs.val_known[v] == 1 && (cs.val_lo_neg[v] == 1 || ((cs.val_flt_flags[v] & |cst|::FLT_KNOWN_CONST) != 0 && (cs.val_flt_flags[v] & |cst|::FLT_KNOWN_NAN) == 0))
+    }
+}
+
+public machine val_has_flt_hi(cs: @|cst|::CheckState, v: u64) -> bool terminates? {
+    transition v > 0 && v < |fir|::MAX_VALS {
+        true -> chk(cs, v),
+        _ -> false
+    }
+    machine chk(cs: @|cst|::CheckState, v: u64) -> bool
+    requires v < |fir|::MAX_VALS terminates? {
+        cs.val_known[v] == 1 && (cs.val_hi_neg[v] == 1 || ((cs.val_flt_flags[v] & |cst|::FLT_KNOWN_CONST) != 0 && (cs.val_flt_flags[v] & |cst|::FLT_KNOWN_NAN) == 0))
+    }
+}
+

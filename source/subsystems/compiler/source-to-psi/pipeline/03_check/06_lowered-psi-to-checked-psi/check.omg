@@ -85,8 +85,8 @@ machine dispatch_check_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins
         17 -> |cplc|::check_index_write_inst(prog, ir, ins, idx, cs),      // OP_INDEX_WRITE
         18 -> |cplc|::check_borrow_inst(prog, ir, ins, idx, cs),           // OP_BORROW
         19 -> |cari|::check_mul_inst(prog, ir, ins, idx, cs),              // OP_MUL_TRAP
-        20 -> |cari|::check_divmod_inst(prog, ins, idx, false, cs),        // OP_DIV_TRAP
-        21 -> |cari|::check_divmod_inst(prog, ins, idx, true, cs),         // OP_MOD_TRAP
+        20 -> |cari|::check_divmod_inst(prog, ir, ins, idx, false, cs),    // OP_DIV_TRAP
+        21 -> |cari|::check_divmod_inst(prog, ir, ins, idx, true, cs),     // OP_MOD_TRAP
         22 -> |cari|::check_bitwise_inst(prog, ins, idx, true, cs),        // OP_BIT_AND
         23 -> |cari|::check_bitwise_inst(prog, ins, idx, false, cs),       // OP_BIT_OR
         24 -> |cari|::check_cast_inst(prog, ir, ins, idx, cs),             // OP_CAST

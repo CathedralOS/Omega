@@ -298,10 +298,32 @@ machine release_one_call_loan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, s
             true -> widen_mut_borrow_arg(ir, di, cs),
             _ -> {}
         };
+        match lid > 0 && lid < 32 && !keep_facts && cs.loan_kind[lid] != (|fir|::ACCESS_SHARED as u8) {
+            true -> taint_mut_call_loan(prog, ir, lid, cs),
+            _ -> {}
+        };
         transition lid > 0 && lid < 32 && !is_kept {
             true -> release_loan_id_ex(prog, ir, lid, keep_facts, cs),
             _ -> {}
         }
+    }
+    machine taint_mut_call_loan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, lid: u64, cs: @mutable |cst|::CheckState)
+    requires lid < 32 terminates? {
+        cs.loan_field_written[lid] = 3;
+        let root: u64 = cs.loan_root[lid] as u64;
+        let rfidx: u64 = cs.loan_root_fidx[lid] as u64;
+        let plid: u64 = cs.loan_parent[lid] as u64;
+        match plid > 0 && plid < 32 {
+            true -> { cs.loan_field_written[plid] = 3; },
+            _ -> {}
+        };
+        match cs.loan_carrier[lid] != 0 && root > 0 && root < 128 {
+            true -> match rfidx < 65535 {
+                true -> |cown|::invalidate_root_field_facts_p(prog, ir, root, rfidx, cs),
+                _ -> |cown|::invalidate_root_facts_p(prog, ir, root, cs)
+            },
+            _ -> {}
+        };
     }
     machine widen_mut_borrow_arg(ir: @|fir|::FlatIR, di: u64, cs: @mutable |cst|::CheckState)
     requires di < 1024 terminates? {
@@ -395,7 +417,7 @@ machine release_one_call_loan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, s
         match kind != (|fir|::ACCESS_SHARED as u8) && (plid == 0 || rfidx < 65535) && !keep_facts {
             true -> {
                 match rfidx < 65535 {
-                    true -> match cs.loan_field_written[lid] != 0 {
+                    true -> match cs.loan_field_written[lid] == 1 {
                         true -> |cown|::invalidate_place_keys(ir, root, cs),
                         _ -> {
                             |cown|::invalidate_root_field_facts_p(prog, ir, root, rfidx, cs);
@@ -413,7 +435,20 @@ machine release_one_call_loan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, s
                 };
             },
             _ -> match kind != (|fir|::ACCESS_SHARED as u8) && !keep_facts {
-                true -> |cown|::invalidate_place_keys(ir, root, cs),
+                true -> {
+                    |cown|::invalidate_root_facts_p(prog, ir, root, cs);
+                    match plid > 0 && plid < 32 {
+                        true -> {
+                            cs.loan_field_written[plid] = 3;
+                            let pcar: u64 = cs.loan_carrier[plid] as u64;
+                            match pcar > 0 && pcar < 128 && pcar != root {
+                                true -> |cown|::invalidate_root_facts_p(prog, ir, pcar, cs),
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
                 _ -> {}
             }
         };
@@ -463,7 +498,7 @@ machine release_one_call_loan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, s
         machine clear_alias_facts(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, alid: u64, aroot: u64, arfidx: u64, cs: @mutable |cst|::CheckState)
         requires alid < 32 terminates? {
             match arfidx < 65535 {
-                true -> match cs.loan_field_written[alid] != 0 {
+                true -> match cs.loan_field_written[alid] == 1 {
                     true -> {},
                     _ -> |cown|::invalidate_root_field_facts_p(prog, ir, aroot, arfidx, cs)
                 },
@@ -1278,8 +1313,11 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
     machine record_ret(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, ret_lid: u8, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
         let raw_cid: u64 = match idx < |fir|::MAX_INSTS { true -> ir.inst_contract[idx], _ -> 0 };
         let is_contract_call: bool = raw_cid > 0 && raw_cid != ins.arg0;
+        let eff_cid: u64 = match raw_cid > 0 && raw_cid < |arena|::MAX_DECLS { true -> raw_cid, _ -> ins.arg0 };
+        let must_crash: bool = (eff_cid > 0 && eff_cid < |arena|::MAX_DECLS && (prog.effects.decl_must_flags[eff_cid] & |arena|::EFF_MUST_CRASH) != 0)
+            || (ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS && (prog.effects.decl_must_flags[ins.arg0] & |arena|::EFF_MUST_CRASH) != 0);
         transition {
-            ins.type_id == |fir|::TY_NEVER -> mark_never_call(cs),
+            ins.type_id == |fir|::TY_NEVER || must_crash -> mark_never_call(cs),
             ins.dst == 0 -> true,
             ins.dst < |fir|::MAX_VALS -> write_ret(prog, ir, ins.arg0, ins.arg1, ins.imm, ins.dst, match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ins.type_id), _ -> ins.type_id }, ret_lid, is_contract_call, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
