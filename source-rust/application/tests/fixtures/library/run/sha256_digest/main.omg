@@ -8,7 +8,7 @@
 //   `out32` holds zeros, not a digest of the bytes that did fit.
 // The run also shows that a refusal does not stick: the next valid digest
 // clears `bad`.
-use {omega}/language/core/crypto/sha256.omg;
+use {omega}/language/core/cryptography/sha256.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine fill_a(state: @mutable |sha256|::Sha256) {

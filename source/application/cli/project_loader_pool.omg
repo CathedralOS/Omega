@@ -1188,10 +1188,10 @@ public machine is_scannable_omega_rel(buf: @[u8], rel_s: u64, rel_l: u64) -> boo
 }
 
 public machine is_emittable_bundled_rel(buf: @[u8], rel_s: u64, rel_l: u64) -> bool terminates? {
-    buf_span_eq_lit(buf, rel_s, rel_l, "language/core/crypto/blake3.omg")
+    buf_span_eq_lit(buf, rel_s, rel_l, "language/core/cryptography/blake3.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/numeric/numeric_conversion.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/collections/byte_observation.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/crypto/sha256.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/cryptography/sha256.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/math.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/types/conversion.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/proof/equality.omg")
