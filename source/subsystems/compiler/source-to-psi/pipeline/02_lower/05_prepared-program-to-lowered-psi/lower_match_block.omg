@@ -2715,6 +2715,10 @@ public machine lower_one_match_arm(
             true -> { _ = assume_sum_data_inv(src, prog, subj_pid, pos, ir); },
             _ -> {}
         };
+        match saved_pc < |fir|::MAX_PLACES {
+            true -> { _ = |lcon|::emit_place_range_domain_assumes(src, prog, saved_pc + 1, pos, ir); },
+            _ -> {}
+        };
         transition rec_ty != res_ty && |mfld|::is_placeholder_ty(prog, res_ty) {
             true -> finish_recovered_arm(src, prog, mono, prov, ts, br_id, arm_i, res_p, res_ty, rec_ty, saved_pc, pos, base, ir),
             _ -> finish_match_arm_body(src, prog, mono, prov, ts, br_id, arm_i, res_p, res_ty, saved_pc, 0, pos, base, ir)
@@ -2853,7 +2857,8 @@ requires k < 16, cur < 4093 terminates? {
     machine eval_bf(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, expr_i: u64, k: u64, m_slot: u64, arg_vals: @mutable [u64; 16], arg_offs: @mutable [u64; 16], pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
     requires k < 16, m_slot < |arena|::MAX_MEMBERS terminates? {
         let m: |ptab|::Member = prog.members[m_slot];
-        let exp_ty: u16 = |lcor|::arena_tid_to_ir_tid(prog, m.type_id);
+        let cur_fid: u64 = match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS { true -> prog.decls[ir.decl_id].file_id, _ -> prog.mods.active_fid };
+        let exp_ty: u16 = |llfp|::resolve_variant_member_ty(src, prog, cur_fid, m);
         let e: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, expr_i, base, exp_ty, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA { true -> e.next_tok + 1, _ -> e.next_tok };
         arg_vals[k] = e.val_id;
@@ -2883,7 +2888,8 @@ machine lower_sum_paren_fields(src: @[u8], prog: @mutable |pops|::ProgramArena, 
     machine step(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, pid: u64, vi: |lcor|::VariantInfo, k: u64, m_slot: u64, arg_vals: @mutable [u64; 16], arg_offs: @mutable [u64; 16], pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
     requires k < 16, m_slot < |arena|::MAX_MEMBERS terminates? {
         let m: |ptab|::Member = prog.members[m_slot];
-        let exp_ty: u16 = |lcor|::arena_tid_to_ir_tid(prog, m.type_id);
+        let cur_fid: u64 = match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS { true -> prog.decls[ir.decl_id].file_id, _ -> prog.mods.active_fid };
+        let exp_ty: u16 = |llfp|::resolve_variant_member_ty(src, prog, cur_fid, m);
         let e: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, cur, base, exp_ty, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA { true -> e.next_tok + 1, _ -> e.next_tok };
         arg_vals[k] = e.val_id;

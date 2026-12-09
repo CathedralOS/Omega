@@ -9,6 +9,7 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt_reduce.omg 
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_resources.omg as lres;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_rank.omg as lrnk;
 
 // Standalone acyclic helper for one parameter's domain assumes.
@@ -1703,6 +1704,14 @@ requires i < 4093 terminates? {
         let is_bits: bool = ls_pe > 0 && ls_pe < 256 && prog.layout_plans.entry_kind[ls_pe] == |arena|::FPLAN_BITS;
         let ltid: u64 = |fir|::layout_storage_tid(rec_ty);
         let plan_id: u64 = match ltid > 0 && ltid < |arena|::MAX_TYPES { true -> prog.types[ltid].decl_id, _ -> 0 };
+        let is_sl_field: bool = fp.ok && |fir|::strip_domains(prog, fp.type_id) == |fir|::TY_SLICE && cur_ic < 1016;
+        let is_sl_len: bool = is_sl_field && fp.next_tok < 4093 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_DOT
+            && |lcor|::tok_kind(ts, fp.next_tok + 1) == |lex|::TOK_IDENT
+            && |lcor|::span_eq(src, |lcor|::tok_abs_start(ts, fp.next_tok + 1, base), |lcor|::tok_len(ts, fp.next_tok + 1), @len_kw[..])
+            && (expected_ty == |fir|::TY_NONE || expected_ty == |fir|::TY_U64);
+        let is_sl_idx: bool = is_sl_field && fp.next_tok < 4092 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET;
+        let is_bor_idx: bool = fp.ok && |fir|::is_borrow_type(|fir|::strip_domains(prog, fp.type_id))
+            && fp.next_tok < 4092 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET && cur_ic < 1016;
         let is_bor_chain: bool = fp.ok && |fir|::is_borrow_type(|fir|::strip_domains(prog, fp.type_id))
             && fp.next_tok < 4093 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_DOT
             && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, fp.next_tok + 1)) && cur_ic < 1016;
@@ -1710,6 +1719,14 @@ requires i < 4093 terminates? {
             carrier != 0 && !force_move -> member(src, prog, ts, base, pid, fp, is_deref, carrier, expected_ty, pos, ir),
             is_arr_len && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4093 -> lower_field_arr_len(prog, fp.member_slot, fp.next_tok + 2, pos, ir),
             is_dyn_arr -> lower_dyn_arr_read(src, prog, ts, fp.next_tok + 1, pos, pid, fp.byte_off, fp.member_slot, expected_ty, base, ir),
+            is_sl_len || is_sl_idx -> {
+                let sr: |lcor|::ExprResult = finish_fr(src, prog, fp.next_tok, pos, pid, rec_ty, fp.leaf_slot, fp.byte_off, fp.type_id, fidx, fp.member_slot, is_deref, false, fw_k, owner_did, ir);
+                |lres|::spill_slice_val_and_access(src, prog, ts, fp.next_tok, sr.val_id, fp.member_slot, is_sl_len, expected_ty, pos, base, ir)
+            },
+            is_bor_idx -> {
+                let br: |lcor|::ExprResult = finish_fr(src, prog, fp.next_tok, pos, pid, rec_ty, fp.leaf_slot, fp.byte_off, fp.type_id, fidx, fp.member_slot, is_deref, false, fw_k, owner_did, ir);
+                |lres|::spill_borrow_arr_field_index(src, prog, ts, fp.next_tok, br.val_id, fp.type_id, fp.member_slot, expected_ty, pos, base, ir)
+            },
             is_bor_chain -> continue_borrow_chain(src, prog, ts, fp, pos, pid, rec_ty, fidx, is_deref, do_move, fw_k, owner_did, expected_ty, force_move, base, ir),
             is_bits && plan_id < 64 && (expected_ty == |fir|::TY_NONE || |fir|::strip_domains(prog, fp.type_id) == |fir|::strip_domains(prog, expected_ty)) -> {
                 let bvid: u64 = |lcor|::emit_ls_bits_read_val(prog, pid, is_deref, plan_id, fidx, fp.type_id, pos, ir);
@@ -1877,8 +1894,12 @@ requires i < 4093 terminates? {
             byte_off: match arr_off <= 16777215 && sub.byte_off <= 16777215 { true -> arr_off + sub.byte_off, _ -> 0 },
             type_id: sub.type_id, owner_did: sub.owner_did, member_slot: sub.member_slot
         };
+        let is_sub_bor: bool = sub.ok && |fir|::is_borrow_type(|fir|::strip_domains(prog, sub.type_id))
+            && sub.next_tok < 4093 && |lcor|::tok_kind(ts, sub.next_tok) == |lex|::TOK_DOT
+            && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, sub.next_tok + 1));
         transition {
             carrier != 0 && arr_off <= 16777215 && sub.byte_off <= 16777215 -> member(src, prog, ts, base, pid, sub_fp, is_deref, carrier, expected_ty, pos, ir),
+            is_sub_bor && arr_off <= 16777215 && sub.byte_off <= 16777215 -> |lres|::lower_dar_borrow_chain(src, prog, ts, pid, idx_v, arr_off + sub.byte_off, stride, arr_len, sub, expected_ty, pos, base, ir),
             sub.ok && arr_off <= 16777215 && sub.byte_off <= 16777215 -> |llfp|::emit_array_field_read(sub.next_tok, pos, pid, idx_v, arr_off + sub.byte_off, stride, arr_len, sub.type_id, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 207, pos)
         }
@@ -2565,6 +2586,7 @@ public machine pratt_after_atom(
         };
         transition {
             !dom_ok -> { _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos); |lcor|::PrattState { mode: 3, tok: 0, val_id: 0, type_id: |fir|::TY_NONE } },
+            src_p == 0 && (|fir|::is_borrow_type(bty) || is_sl) -> |lres|::lower_paren_borrow_index(src, prog, ts, vid, bty, idx_r, pos, ir),
             out_v > 0 -> |lcor|::PrattState { mode: 1, tok: idx_r.next_tok + 1, val_id: out_v, type_id: ety },
             _ -> fail_st(ir, pos)
         }

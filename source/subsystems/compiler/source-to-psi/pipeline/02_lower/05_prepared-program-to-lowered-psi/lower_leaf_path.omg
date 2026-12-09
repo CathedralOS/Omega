@@ -121,7 +121,20 @@ public machine resolve_member_borrow_elem(src: @[u8], prog: @|pops|::ProgramAren
         let te: |ptab|::TypeEntry = prog.types[tid];
         let et: u64 = te.elem_ty as u64;
         transition {
-            te.kind == |arena|::TYK_BORROW && et > 0 && et < |arena|::MAX_TYPES -> |lcor|::resolve_type_entry_to_fir(prog, et),
+            te.kind == |arena|::TYK_BORROW && et > 0 && et < |arena|::MAX_TYPES -> {
+                let be0: u16 = |lcor|::resolve_type_entry_to_fir(prog, et);
+                let dm: u64 = match m.type_len > 0 && |fir|::type_domain_mask(prog, be0) == 0 {
+                    true -> |lcor|::field_domain_mask(src, prog, m, prog.mods.active_fid, te.elem_ty),
+                    _ -> 0
+                };
+                let q1: u16 = match dm != 0 { true -> |fir|::lookup_qual_type(prog, te.elem_ty, dm), _ -> 0 };
+                let q2: u16 = match dm != 0 && q1 == 0 { true -> |fir|::lookup_qual_type(prog, be0, dm), _ -> 0 };
+                match {
+                    q1 != 0 -> q1,
+                    q2 != 0 -> q2,
+                    _ -> be0
+                }
+            },
             te.kind == |arena|::TYK_BORROW && et >= |arena|::MAX_TYPES -> te.elem_ty,
             m.type_len > 0 -> resolve_borrow_pointee_in_file(src, prog, prog.mods.active_fid, m.type_start, m.type_len),
             _ -> |fir|::TY_NONE
@@ -169,7 +182,16 @@ public machine ensure_data_field_qual_types(src: @[u8], prog: @mutable |pops|::P
         let raw_be: u64 = |lcor|::trim_span_ws_end(src, start, in_off);
         let be: u64 = match raw_be >= start && raw_be <= in_off { true -> raw_be, _ -> start };
         let b0: u16 = |lcor|::resolve_base_type_in_file(src, prog, 0, start, be - start);
-        let bty: u16 = match b0 != |fir|::TY_NONE { true -> b0, _ -> |fir|::strip_domains(prog, mem_ty) };
+        let mem_u: u64 = mem_ty as u64;
+        let unwrap_br: u16 = match b0 == |fir|::TY_NONE && mem_u > 31 && mem_u < |arena|::MAX_TYPES && prog.types[mem_u].kind == |arena|::TYK_BORROW {
+            true -> prog.types[mem_u].elem_ty,
+            _ -> |fir|::TY_NONE
+        };
+        let bty: u16 = match {
+            b0 != |fir|::TY_NONE -> b0,
+            unwrap_br != |fir|::TY_NONE -> unwrap_br,
+            _ -> |fir|::strip_domains(prog, mem_ty)
+        };
         let mask: u64 = match bty != |fir|::TY_NONE {
             true -> |fir|::resolve_domain_list_mask(src, prog, bty, in_off + 2, end_pos),
             _ -> 0
@@ -287,7 +309,10 @@ machine count_data_leaves_rec(src: @[u8], prog: @|pops|::ProgramArena, did: u64,
                         true -> |fir|::TY_SLICE,
                         _ -> match prog.types[tid].kind == |arena|::TYK_ATOMIC {
                             true -> (|fir|::TY_ATOMIC_BASE + (tid as u16)),
-                            _ -> |fir|::TY_NONE
+                            _ -> match prog.types[tid].kind == |arena|::TYK_QUAL {
+                                true -> |lcor|::resolve_type_entry_to_fir(prog, tid),
+                                _ -> |fir|::TY_NONE
+                            }
                         }
                     }
                 },
@@ -338,6 +363,25 @@ public machine resolve_member_ir_ty(src: @[u8], prog: @|pops|::ProgramArena, own
             true -> |lcor|::resolve_type_entry_to_fir(prog, tid),
             _ -> |fir|::TY_NONE
         }
+    }
+}
+
+// Resolve a sum variant payload member's IR type while preserving layout storage and domain qualifications.
+public machine resolve_variant_member_ty(src: @[u8], prog: @|pops|::ProgramArena, owner_fid: u64, m: |ptab|::Member) -> u16 terminates? {
+    let tid: u64 = m.type_id as u64;
+    let base_ty: u16 = match {
+        m.type_id >= |fir|::TY_DATA_BASE -> m.type_id,
+        tid > 31 && tid < |arena|::MAX_TYPES -> |lcor|::resolve_type_entry_to_fir(prog, tid),
+        _ -> m.type_id
+    };
+    let rty: u16 = match m.type_len > 0 && (base_ty == |fir|::TY_NONE || |fir|::type_domain_mask(prog, base_ty) == 0) {
+        true -> resolve_type_in_file(src, prog, owner_fid, m.type_start, m.type_len),
+        _ -> |fir|::TY_NONE
+    };
+    match {
+        base_ty == |fir|::TY_NONE && rty != |fir|::TY_NONE -> rty,
+        rty != |fir|::TY_NONE && |fir|::type_domain_mask(prog, rty) != 0 && |fir|::strip_domains(prog, rty) == base_ty -> rty,
+        _ -> base_ty
     }
 }
 
@@ -495,7 +539,10 @@ public machine find_data_field(src: @[u8], prog: @|pops|::ProgramArena, data_dec
                         true -> (|fir|::TY_LAYOUT_BASE + (tid as u16)),
                         _ -> match prog.types[tid].kind == |arena|::TYK_ATOMIC {
                             true -> (|fir|::TY_ATOMIC_BASE + (tid as u16)),
-                            _ -> |fir|::TY_NONE
+                            _ -> match prog.types[tid].kind == |arena|::TYK_QUAL {
+                                true -> |lcor|::resolve_type_entry_to_fir(prog, tid),
+                                _ -> |fir|::TY_NONE
+                            }
                         }
                     }
                 }
@@ -922,8 +969,10 @@ public machine lower_leaf_slice(src: @[u8], toks: @[|lex|::Token], tcnt: u64, i:
     requires pid < |fir|::MAX_PLACES terminates? {
         let p: |fir|::Place = ir.places[pid];
         let ety: u16 = match ir.borrowed_array_params[pid] { true -> |fir|::TY_ARRAY, _ -> p.elem_type };
+        let is_qual_br: bool = p.type_id >= |fir|::TY_QUAL_BASE && p.type_id < |fir|::TY_LAYOUT_BASE
+            && (ir.borrowed_array_params[pid] || p.field_count <= 1);
         let cur_ic: u64 = ir.inst_count;
-        transition |fir|::is_borrow_type(p.type_id) && ety != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || ety == expected_ty || (expected_ty == |fir|::TY_DATA_BASE && |fir|::is_data_type(ety))) && cur_ic < |fir|::MAX_INSTS - 1 {
+        transition (|fir|::is_borrow_type(p.type_id) || is_qual_br) && ety != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || ety == expected_ty || (expected_ty == |fir|::TY_DATA_BASE && |fir|::is_data_type(ety))) && cur_ic < |fir|::MAX_INSTS - 1 {
             true -> emit_dr(next_i, pos, cur_ic + 1, pid, ety, ir),
             _ -> |lcor|::err_expr_d(ir, 215, pos)
         }
