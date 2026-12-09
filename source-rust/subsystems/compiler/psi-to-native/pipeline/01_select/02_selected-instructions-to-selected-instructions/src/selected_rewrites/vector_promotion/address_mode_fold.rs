@@ -1223,13 +1223,17 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         }
                     }
 
-                    // 6. x86-64: Fold `ShiftLeftI64Immediate(idx, 1..=3)` + `WrappingAddI64` /
-                    //    `ByteViewAddress` -> `AddShiftedLeftI64 { shift }` (`lea dst, [base + idx*scale]`).
-                    if is_x86_64
+                    // 6. Fold `ShiftLeftI64Immediate(idx, shift)` + `WrappingAddI64` /
+                    //    `ByteViewAddress` -> `AddShiftedLeftI64 { shift }`
+                    //    (x86-64 `lea dst, [base + idx*scale]` for `1..=3`,
+                    //    AArch64 `add dst, base, idx, lsl #shift` for `1..=63`).
+                    let max_add_shift = if is_x86_64 { 3 } else { 63 };
+                    if (is_x86_64 || is_aarch64)
                         && !is_protected_addr_op
                         && matches!(
                             inst.kind,
                             SelectedInstructionKind::WrappingAddI64
+                                | SelectedInstructionKind::ExactAddI64 { .. }
                                 | SelectedInstructionKind::ByteViewAddress
                         )
                         && inst.operands.len() == 3
@@ -1247,13 +1251,13 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         let folded = if let Some(&(idx, shift)) = local_shift_left
                             .get(&b)
                             .or_else(|| global_shift_left.get(&b))
-                            && matches!(shift, 1..=3)
+                            && (1..=max_add_shift).contains(&shift)
                         {
                             Some((a, idx, shift))
                         } else if let Some(&(idx, shift)) = local_shift_left
                             .get(&a)
                             .or_else(|| global_shift_left.get(&a))
-                            && matches!(shift, 1..=3)
+                            && (1..=max_add_shift).contains(&shift)
                         {
                             Some((b, idx, shift))
                         } else {
