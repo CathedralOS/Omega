@@ -1647,7 +1647,7 @@ impl<'a> BlockCtx<'a> {
             *slot = match (lhs_bytes[i], rhs_bytes[i]) {
                 (SymByte::Const(0), other) | (other, SymByte::Const(0)) => other,
                 (SymByte::Const(a), SymByte::Const(b)) => SymByte::Const(a | b),
-                (a, b) if a == b => a,
+                (a, b) if !matches!(a, SymByte::Unknown) && a == b => a,
                 _ => SymByte::GprByte {
                     vreg: dst,
                     byte_index: i as u8,
@@ -1671,7 +1671,7 @@ impl<'a> BlockCtx<'a> {
             *slot = match (lhs_bytes[i], rhs_bytes[i]) {
                 (SymByte::Const(0), _) | (_, SymByte::Const(0)) => SymByte::Const(0),
                 (SymByte::Const(a), SymByte::Const(b)) => SymByte::Const(a & b),
-                (a, b) if a == b => a,
+                (a, b) if !matches!(a, SymByte::Unknown) && a == b => a,
                 _ => SymByte::GprByte {
                     vreg: dst,
                     byte_index: i as u8,
