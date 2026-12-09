@@ -8076,3 +8076,736 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
         );
     }
 }
+
+#[test]
+fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_limits() {
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+    };
+
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let ret_edge = EdgeId::new(1).unwrap();
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: u64_ty,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: super::make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        if let Some(madd_key) = keys.multiply_add_i64 {
+            let build_madd = |stride: u64| {
+                let madd_row = env.constraint(madd_key).unwrap();
+                SelectedFunction {
+                    contracts: std::sync::Arc::new(
+                        selected_instructions::SelectedFunctionContracts {
+                            machine: MachineId::new(10).unwrap(),
+                            attachment: None,
+                            provenance: Default::default(),
+                            structural: None,
+                            local_storage_slots: Vec::new(),
+                            outgoing_arguments: Vec::new(),
+                            calls: Vec::new(),
+                            normalized_foreign_calls: Vec::new(),
+                            boundary_settlements: Vec::new(),
+                            memory_accesses: Vec::new(),
+                            virtual_registers: vec![
+                                mk_vreg(
+                                    0,
+                                    VirtualRegisterOrigin::EntryParameter {
+                                        parameter_index: 0,
+                                        source_value: ValueId::new(1).unwrap(),
+                                    },
+                                ),
+                                mk_vreg(
+                                    1,
+                                    VirtualRegisterOrigin::EntryParameter {
+                                        parameter_index: 1,
+                                        source_value: ValueId::new(2).unwrap(),
+                                    },
+                                ),
+                                mk_vreg(
+                                    2,
+                                    VirtualRegisterOrigin::InstructionScratch {
+                                        instruction: SelectedInstructionId(0),
+                                        operand: 0,
+                                    },
+                                ),
+                                mk_vreg(
+                                    3,
+                                    VirtualRegisterOrigin::InstructionResult {
+                                        instruction: SelectedInstructionId(1),
+                                        source_value: ValueId::new(3).unwrap(),
+                                    },
+                                ),
+                            ],
+                            structural_block_parameters: Vec::new(),
+                        },
+                    ),
+                    entry_block: SelectedBlockId(0),
+                    blocks: SelectedBlocks::from(vec![SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: vec![
+                            mk_inst(
+                                0,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(stride)),
+                                },
+                                keys.materialize_i64,
+                                mat_row,
+                                &[VirtualRegisterId(2)],
+                            ),
+                            mk_inst(
+                                1,
+                                SelectedInstructionKind::MultiplyAddI64,
+                                madd_key,
+                                madd_row,
+                                &[
+                                    VirtualRegisterId(0),
+                                    VirtualRegisterId(2),
+                                    VirtualRegisterId(1),
+                                    VirtualRegisterId(3),
+                                ],
+                            ),
+                        ],
+                        terminator: SelectedTerminator::Return {
+                            instruction: mk_inst(
+                                2,
+                                SelectedInstructionKind::ReturnScalar,
+                                keys.return_i64,
+                                ret_row,
+                                &[VirtualRegisterId(3)],
+                            ),
+                            psi_return_edge: ret_edge,
+                        },
+                    }]),
+                }
+            };
+
+            let mut f24 = build_madd(24);
+            assert!(
+                super::strength_reduce::strength_reduce_constant_multiplies(
+                    &mut f24, &env, &keys, gpr_class
+                ),
+                "{target:?}: madd by 24 must strength-reduce"
+            );
+            let kinds24: Vec<_> = f24.blocks[0].instructions.iter().map(|i| i.kind).collect();
+            assert!(
+                kinds24.contains(&SelectedInstructionKind::AddShiftedLeftI64 { shift: 1 })
+                    && kinds24.contains(&SelectedInstructionKind::AddShiftedLeftI64 { shift: 3 })
+                    && !kinds24.contains(&SelectedInstructionKind::MultiplyAddI64),
+                "{target:?}: expected AddShiftedLeftI64(1) + AddShiftedLeftI64(3), got {kinds24:?}"
+            );
+
+            let mut f48 = build_madd(48);
+            assert!(
+                super::strength_reduce::strength_reduce_constant_multiplies(
+                    &mut f48, &env, &keys, gpr_class
+                ),
+                "{target:?}: madd by 48 must strength-reduce"
+            );
+            assert!(
+                f48.blocks[0]
+                    .instructions
+                    .iter()
+                    .any(|i| i.kind == SelectedInstructionKind::AddShiftedLeftI64 { shift: 4 })
+            );
+
+            let mut f200 = build_madd(200);
+            assert!(
+                !super::strength_reduce::strength_reduce_constant_multiplies(
+                    &mut f200, &env, &keys, gpr_class
+                ),
+                "{target:?}: non-decomposable constant 200 must stay MultiplyAddI64"
+            );
+        }
+
+        // WrappingMultiplyI64 by 48 -> AddShiftedLeftI64(1) + ShiftLeftI64Immediate(4) on AArch64;
+        // on targets with 2-address tied add_i64 (x86-64), verify it stays unchanged or produces valid ops.
+        let mul_row = env.constraint(keys.multiply_i64).unwrap();
+        let mut fmul48 = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: MachineId::new(11).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                boundary_settlements: Vec::new(),
+                memory_accesses: Vec::new(),
+                virtual_registers: vec![
+                    mk_vreg(
+                        0,
+                        VirtualRegisterOrigin::EntryParameter {
+                            parameter_index: 0,
+                            source_value: ValueId::new(1).unwrap(),
+                        },
+                    ),
+                    mk_vreg(
+                        1,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(0),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(
+                        2,
+                        VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(1),
+                            source_value: ValueId::new(2).unwrap(),
+                        },
+                    ),
+                ],
+                structural_block_parameters: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    mk_inst(
+                        0,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(48),
+                        },
+                        keys.materialize_i64,
+                        mat_row,
+                        &[VirtualRegisterId(1)],
+                    ),
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::WrappingMultiplyI64,
+                        keys.multiply_i64,
+                        mul_row,
+                        &[
+                            VirtualRegisterId(0),
+                            VirtualRegisterId(1),
+                            VirtualRegisterId(2),
+                        ],
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        2,
+                        SelectedInstructionKind::ReturnScalar,
+                        keys.return_i64,
+                        ret_row,
+                        &[VirtualRegisterId(2)],
+                    ),
+                    psi_return_edge: ret_edge,
+                },
+            }]),
+        };
+        let mul48_changed = super::strength_reduce::strength_reduce_constant_multiplies(
+            &mut fmul48,
+            &env,
+            &keys,
+            gpr_class,
+        );
+        let mul_kinds: Vec<_> = fmul48.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| i.kind)
+            .collect();
+        if target == NativeTarget::macos_arm64() || mul48_changed {
+            assert!(
+                mul48_changed
+                    && mul_kinds.contains(&SelectedInstructionKind::AddShiftedLeftI64 { shift: 1 })
+                    && mul_kinds
+                        .contains(&SelectedInstructionKind::ShiftLeftI64Immediate { shift: 4 }),
+                "{target:?}: expected AddShiftedLeftI64(1) + ShiftLeftI64Immediate(4), got {mul_kinds:?}"
+            );
+        } else {
+            assert!(
+                mul_kinds.contains(&SelectedInstructionKind::WrappingMultiplyI64),
+                "{target:?}: expected unchanged WrappingMultiplyI64, got {mul_kinds:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use operation_operands::values::ValueBinding;
+    use selected_instructions::{
+        SelectI64Condition, SelectedSuccessor, SelectedValueBinding, SelectedValueTransport,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+    };
+
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+        let cmp_row = env.constraint(keys.compare_i64_immediate).unwrap();
+        let br_row = env.constraint(keys.conditional_branch).unwrap();
+        let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
+        let sel_key = keys.select_i64.expect("target has select_i64");
+        let sel_row = env.constraint(sel_key).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: u64_ty,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: super::make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let build_branch_range = |lo: u64, hi_excl: u64, mismatch_binding: bool| {
+            let e_fail1 = EdgeId::new(1).unwrap();
+            let e_fall1 = EdgeId::new(2).unwrap();
+            let e_fail2 = EdgeId::new(3).unwrap();
+            let e_ok = EdgeId::new(4).unwrap();
+            let shared_binding_1 = SelectedValueBinding {
+                semantic: ValueBinding {
+                    argument: ValueId::new(1).unwrap(),
+                    parameter: ValueId::new(10).unwrap(),
+                    scalar_type: u64_ty,
+                },
+                transport: SelectedValueTransport::Registers {
+                    argument: VirtualRegisterId(0),
+                    parameter: VirtualRegisterId(1),
+                },
+            };
+            let shared_binding_2 = SelectedValueBinding {
+                semantic: ValueBinding {
+                    // Refined Psi value ID with identical runtime register transport
+                    argument: ValueId::new(2).unwrap(),
+                    parameter: ValueId::new(10).unwrap(),
+                    scalar_type: u64_ty,
+                },
+                transport: SelectedValueTransport::Registers {
+                    argument: if mismatch_binding {
+                        VirtualRegisterId(2)
+                    } else {
+                        VirtualRegisterId(0)
+                    },
+                    parameter: VirtualRegisterId(1),
+                },
+            };
+            SelectedFunction {
+                contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine: MachineId::new(20).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    virtual_registers: vec![
+                        mk_vreg(
+                            0,
+                            VirtualRegisterOrigin::EntryParameter {
+                                parameter_index: 0,
+                                source_value: ValueId::new(1).unwrap(),
+                            },
+                        ),
+                        mk_vreg(
+                            1,
+                            VirtualRegisterOrigin::BlockParameter {
+                                block: SelectedBlockId(2),
+                                parameter_index: 0,
+                                source_value: ValueId::new(10).unwrap(),
+                            },
+                        ),
+                        mk_vreg(
+                            2,
+                            VirtualRegisterOrigin::EntryParameter {
+                                parameter_index: 1,
+                                source_value: ValueId::new(2).unwrap(),
+                            },
+                        ),
+                    ],
+                    structural_block_parameters: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![
+                    SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: vec![mk_inst(
+                            0,
+                            SelectedInstructionKind::CompareI64Immediate {
+                                immediate: IntegerValue::Unsigned(u128::from(lo)),
+                            },
+                            keys.compare_i64_immediate,
+                            cmp_row,
+                            &[VirtualRegisterId(0)],
+                        )],
+                        terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                            instruction: mk_inst(
+                                1,
+                                SelectedInstructionKind::ConditionalBranchU64LessThan,
+                                keys.conditional_branch,
+                                br_row,
+                                &[],
+                            ),
+                            when_less: SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(e_fail1),
+                                block: SelectedBlockId(2),
+                                source_target: BlockId::new(3).unwrap(),
+                                bindings: vec![shared_binding_1],
+                                structural_bindings: Vec::new(),
+                                structural_case: None,
+                                work: vec![WorkSettlement {
+                                    site: PsiProvenance::Edge(e_fail1),
+                                    units: 1,
+                                }],
+                            },
+                            when_not_less: SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(e_fall1),
+                                block: SelectedBlockId(1),
+                                source_target: BlockId::new(2).unwrap(),
+                                bindings: Vec::new(),
+                                structural_bindings: Vec::new(),
+                                structural_case: None,
+                                work: vec![WorkSettlement {
+                                    site: PsiProvenance::Edge(e_fall1),
+                                    units: 1,
+                                }],
+                            },
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                        instructions: vec![mk_inst(
+                            2,
+                            SelectedInstructionKind::CompareI64Immediate {
+                                immediate: IntegerValue::Unsigned(u128::from(hi_excl)),
+                            },
+                            keys.compare_i64_immediate,
+                            cmp_row,
+                            &[VirtualRegisterId(0)],
+                        )],
+                        terminator: SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                            instruction: mk_inst(
+                                3,
+                                SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+                                keys.conditional_branch,
+                                br_row,
+                                &[],
+                            ),
+                            when_not_less: SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(e_fail2),
+                                block: SelectedBlockId(2),
+                                source_target: BlockId::new(3).unwrap(),
+                                bindings: vec![shared_binding_2],
+                                structural_bindings: Vec::new(),
+                                structural_case: None,
+                                work: vec![WorkSettlement {
+                                    site: PsiProvenance::Edge(e_fail2),
+                                    units: 1,
+                                }],
+                            },
+                            when_less: SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(e_ok),
+                                block: SelectedBlockId(3),
+                                source_target: BlockId::new(4).unwrap(),
+                                bindings: Vec::new(),
+                                structural_bindings: Vec::new(),
+                                structural_case: None,
+                                work: vec![WorkSettlement {
+                                    site: PsiProvenance::Edge(e_ok),
+                                    units: 1,
+                                }],
+                            },
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(2),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                        instructions: Vec::new(),
+                        terminator: SelectedTerminator::Return {
+                            instruction: mk_inst(
+                                4,
+                                SelectedInstructionKind::ReturnScalar,
+                                keys.return_i64,
+                                ret_row,
+                                &[VirtualRegisterId(1)],
+                            ),
+                            psi_return_edge: EdgeId::new(5).unwrap(),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(3),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                        instructions: Vec::new(),
+                        terminator: SelectedTerminator::Return {
+                            instruction: mk_inst(
+                                5,
+                                SelectedInstructionKind::ReturnScalar,
+                                keys.return_i64,
+                                ret_row,
+                                &[VirtualRegisterId(0)],
+                            ),
+                            psi_return_edge: EdgeId::new(6).unwrap(),
+                        },
+                    },
+                ]),
+            }
+        };
+
+        // Positive branch range fold: `0x61 <= x < 0x7b` collapses into `sub #0x61; cmp #0x1a; b.hs`.
+        let mut br_ok = build_branch_range(0x61, 0x7b, false);
+        assert!(
+            super::strength_reduce::fold_range_checks(&mut br_ok, &env, &keys, gpr_class),
+            "{target:?}: two-block range guard must fold"
+        );
+        assert_eq!(
+            br_ok.blocks.len(),
+            3,
+            "{target:?}: intermediate check block must be eliminated"
+        );
+        assert!(
+            br_ok.blocks[0].instructions.iter().any(|i| matches!(
+                i.kind,
+                SelectedInstructionKind::WrappingSubtractI64Immediate {
+                    immediate: IntegerValue::Unsigned(0x61)
+                }
+            )) && br_ok.blocks[0].instructions.iter().any(|i| matches!(
+                i.kind,
+                SelectedInstructionKind::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(0x1a)
+                }
+            )),
+            "{target:?}: expected sub #0x61 + cmp #0x1a"
+        );
+        let SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            instruction: br_inst,
+            when_not_less,
+            when_less,
+        } = &br_ok.blocks[0].terminator
+        else {
+            panic!("{target:?}: expected ConditionalBranchU64GreaterOrEqual");
+        };
+        assert_eq!(when_not_less.block, SelectedBlockId(2));
+        assert_eq!(when_less.block, SelectedBlockId(3));
+        assert!(
+            br_inst.provenance.work_settles_only_claimed_sites(),
+            "{target:?}: folded branch provenance must settle only claimed sites"
+        );
+
+        // Negative branch guards: mismatched edge transport, lo == 0, and width > 4095.
+        let mut br_mismatch = build_branch_range(0x61, 0x7b, true);
+        assert!(
+            !super::strength_reduce::fold_range_checks(&mut br_mismatch, &env, &keys, gpr_class),
+            "{target:?}: mismatched shared-edge register transport must not fold"
+        );
+        let mut br_lo0 = build_branch_range(0, 0x10, false);
+        assert!(
+            !super::strength_reduce::fold_range_checks(&mut br_lo0, &env, &keys, gpr_class),
+            "{target:?}: lo == 0 must not emit redundant sub #0"
+        );
+        let mut br_wide = build_branch_range(0x10, 0x10 + 5000, false);
+        assert!(
+            !super::strength_reduce::fold_range_checks(&mut br_wide, &env, &keys, gpr_class),
+            "{target:?}: width > 4095 must not fold"
+        );
+
+        // Select range check (`is_digit`: 0x30 <= x && x <= 0x39).
+        let build_select_range = |flags_live_after: bool| {
+            let mut insts = vec![
+                mk_inst(
+                    0,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(0),
+                    },
+                    keys.materialize_i64,
+                    mat_row,
+                    &[VirtualRegisterId(1)],
+                ),
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(0x39),
+                    },
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    &[VirtualRegisterId(0)],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::MaterializeBooleanU64LessOrEqual,
+                    keys.materialize_boolean,
+                    mat_bool_row,
+                    &[VirtualRegisterId(2)],
+                ),
+                mk_inst(
+                    3,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(0x30),
+                    },
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    &[VirtualRegisterId(0)],
+                ),
+                mk_inst(
+                    4,
+                    SelectedInstructionKind::SelectI64 {
+                        condition: SelectI64Condition::U64LessThan,
+                    },
+                    sel_key,
+                    sel_row,
+                    &[
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(3),
+                    ],
+                ),
+            ];
+            if flags_live_after {
+                insts.push(mk_inst(
+                    5,
+                    SelectedInstructionKind::MaterializeBooleanEqual,
+                    keys.materialize_boolean,
+                    mat_bool_row,
+                    &[VirtualRegisterId(3)],
+                ));
+            }
+            SelectedFunction {
+                contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine: MachineId::new(21).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    virtual_registers: vec![
+                        mk_vreg(
+                            0,
+                            VirtualRegisterOrigin::EntryParameter {
+                                parameter_index: 0,
+                                source_value: ValueId::new(1).unwrap(),
+                            },
+                        ),
+                        mk_vreg(
+                            1,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(0),
+                                operand: 0,
+                            },
+                        ),
+                        mk_vreg(
+                            2,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(2),
+                                operand: 0,
+                            },
+                        ),
+                        mk_vreg(
+                            3,
+                            VirtualRegisterOrigin::InstructionResult {
+                                instruction: SelectedInstructionId(4),
+                                source_value: ValueId::new(2).unwrap(),
+                            },
+                        ),
+                    ],
+                    structural_block_parameters: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: insts,
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            6,
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            ret_row,
+                            &[VirtualRegisterId(3)],
+                        ),
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]),
+            }
+        };
+
+        let mut sel_ok = build_select_range(false);
+        assert!(
+            super::strength_reduce::fold_range_checks(&mut sel_ok, &env, &keys, gpr_class),
+            "{target:?}: is_digit select range check must fold"
+        );
+        let sel_kinds: Vec<_> = sel_ok.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| i.kind)
+            .collect();
+        assert!(
+            sel_kinds.contains(&SelectedInstructionKind::WrappingSubtractI64Immediate {
+                immediate: IntegerValue::Unsigned(0x30)
+            }) && sel_kinds.contains(&SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(0x9)
+            }) && sel_kinds.contains(&SelectedInstructionKind::MaterializeBooleanU64LessOrEqual)
+                && !sel_kinds
+                    .iter()
+                    .any(|k| matches!(k, SelectedInstructionKind::SelectI64 { .. })),
+            "{target:?}: expected sub #0x30 + cmp #0x9 + cset ls, got {sel_kinds:?}"
+        );
+
+        let mut sel_live_flags = build_select_range(true);
+        assert!(
+            !super::strength_reduce::fold_range_checks(&mut sel_live_flags, &env, &keys, gpr_class),
+            "{target:?}: select range check must not fold when flags are live afterward"
+        );
+    }
+}
