@@ -573,6 +573,28 @@ machine OmegaScalarCompiler::formal_successor_bound(
     machine bound(index: i32, cursor: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::StrictOrder -> pair(index, cursor, row)
+            OmegaEntryBoundKind::SliceExtent{term, order, width} -> extent(index, cursor, term, order, width)
+            _ -> next(index, cursor + 1)
+        }
+    }
+    machine extent(index: i32, cursor: i32, term: i32, order: OmegaSumRelation, width: i32) {
+        transition (width == 64) && (omega_integer_policy_carrier(self.parameter_types[index]) == 64) {
+            true -> extent_add(index, cursor, self.equation_terms[term], order)
+            _ -> next(index, cursor + 1)
+        }
+    }
+    machine extent_add(index: i32, cursor: i32, node: OmegaEquationTerm, order: OmegaSumRelation) {
+        transition node {
+            OmegaEquationTerm::Addition{a, b} -> extent_pair(index, cursor, a, b, order)
+            _ -> next(index, cursor + 1)
+        }
+    }
+    machine extent_pair(index: i32, cursor: i32, a: i32, b: i32, order: OmegaSumRelation) {
+        transition ((self.term_slot(a) == index) && ((omega_sum_entails(order, OmegaSumRelation::Strict) == 1) ||
+                (self.term_positive_entry(source, state_index, before, b) == 1))) ||
+            ((self.term_slot(b) == index) && ((omega_sum_entails(order, OmegaSumRelation::Strict) == 1) ||
+                (self.term_positive_entry(source, state_index, before, a) == 1))) {
+            true -> return 1
             _ -> next(index, cursor + 1)
         }
     }
@@ -585,6 +607,19 @@ machine OmegaScalarCompiler::formal_successor_bound(
             true -> return 1
             _ -> next(index, cursor + 1)
         }
+    }
+}
+
+machine OmegaScalarCompiler::term_positive_entry(
+    @mutable self, source: @[u8], state_index: i32, before: i32, term: i32
+) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Constant{value} -> return value >= 1
+        OmegaEquationTerm::Parameter{slot} -> return (self.preserve_entry_place(state_index, before, slot, 0) == 1) &&
+            (self.prove_place_bound(source, state_index, before, slot, 0, -1, 64, 1, -1, -1, 0) == 1)
+        OmegaEquationTerm::SliceLength{slot} -> return (self.preserve_entry_place(state_index, before, slot, 8) == 1) &&
+            (self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, 1, -1, -1, 0) == 1)
+        _ -> return 0
     }
 }
 
@@ -689,14 +724,77 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         // comparison proves one unit of separation; it cannot prove two.
         let needed: i32 = strict + self.order_shift(left, a) - self.order_shift(right, b);
         transition needed <= 1 {
-            true -> return self.parameter_order(source, state_index, before,
-                self.ordered_scalar_cell(source, state_index, before, a, 1, 1), 0,
-                self.ordered_scalar_cell(source, state_index, before, b, 1, 1), 0, guard, truth, needed > 0) ||
-                (self.checked_field_upper(source, state_index, before, left, right, guard, truth, strict) == 1) ||
-                (self.checked_place_order(a, b, guard, truth, needed > 0) == 1) ||
-                (self.sum_implies_scalar_order(state_index, left, right, strict, guard, truth) == 1)
+            true -> ordered(a, b, self.ordered_scalar_cell(source, state_index, before, a, 1, 1),
+                self.ordered_scalar_cell(source, state_index, before, b, 1, 1), needed > 0)
             _ -> return 0
         }
+    }
+    machine ordered(a: i32, b: i32, left_cell: i32, right_cell: i32, need_strict: i32) {
+        let a_slot: i32 = self.checked_slice_length_slot(a);
+        let b_slot: i32 = self.checked_slice_length_slot(b);
+        transition left_cell >= 0 {
+            true -> ordered_right(a, b, left_cell, 0, right_cell, b_slot, need_strict)
+            _ -> ordered_right(a, b, a_slot, 8, right_cell, b_slot, need_strict)
+        }
+    }
+    machine ordered_right(a: i32, b: i32, lcell: i32, loff: i32, right_cell: i32, b_slot: i32, need_strict: i32) {
+        transition right_cell >= 0 {
+            true -> prove_ordered(a, b, lcell, loff, right_cell, 0, need_strict)
+            _ -> prove_ordered(a, b, lcell, loff, b_slot, 8, need_strict)
+        }
+    }
+    machine prove_ordered(a: i32, b: i32, lcell: i32, loff: i32, rcell: i32, roff: i32, need_strict: i32) {
+        return self.parameter_order(source, state_index, before,
+                lcell, loff, rcell, roff, guard, truth, need_strict) ||
+            (self.checked_field_upper(source, state_index, before, left, right, guard, truth, strict) == 1) ||
+            (self.checked_place_order(a, b, guard, truth, need_strict) == 1) ||
+            (self.sum_implies_scalar_order(state_index, left, right, strict, guard, truth) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::checked_slice_length_slot(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
+        _ -> return -1
+    }
+    machine place(slot: i32) {
+        transition (slot >= 0) && (slot < 16384) && (self.place_offsets[expression] == 8) &&
+            (self.place_fields[expression] < 0) && (self.place_types[expression] == 64) &&
+            (self.place_extent[expression] == 8) && (omega_slice_element(self.view_cell_type(slot)) > 0) {
+            true -> return slot
+            _ -> return -1
+        }
+    }
+}
+
+// Return a known logical extent only for checked values without reparsing source.
+machine OmegaScalarCompiler::checked_known_slice_length(@mutable self, value: i32) -> i32 {
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::QuotedBytes -> return self.parser.expressions[value].payload2
+        OmegaCheckedValueKind::SliceRange -> return self.slice_ranges[value].length
+        OmegaCheckedValueKind::SliceSubrange -> range(self.slice_subranges[value])
+        _ -> return -1
+    }
+    machine range(view: OmegaSliceSubrange) {
+        transition view.end >= 0 {
+            true -> start(view.start, self.interval_literal(view.end))
+            _ -> backing(view.start, view.backing)
+        }
+    }
+    machine backing(first: i32, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Array{place, extent} -> start(first, extent)
+            _ -> return -1
+        }
+    }
+    machine start(first: i32, limit: i32) {
+        transition first >= 0 {
+            true -> span(self.interval_literal(first), limit)
+            _ -> return limit
+        }
+    }
+    machine span(first: i32, limit: i32) {
+        transition (first >= 0) && (limit >= first) { true -> return limit - first _ -> return -1 }
     }
 }
 
@@ -811,8 +909,34 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             (self.parameter_order(source, state_index, before,
                 self.ordered_scalar_cell(source, state_index, before, value, 1, 1), 0, slot, 8, guard, truth, needed) == 1) {
             true -> return 1
-            _ -> return (guard >= 0) && (self.pure_value(guard) == 1) &&
-                (self.guard_implies(OmegaGuardGoal::IndexAtLength(index, slot, strict), guard, truth) == 1)
+            _ -> guarded()
+        }
+    }
+    machine guarded() {
+        transition (guard >= 0) && (self.pure_value(guard) == 1) &&
+            (self.guard_implies(OmegaGuardGoal::IndexAtLength(index, slot, strict), guard, truth) == 1) {
+            true -> return 1
+            _ -> subtraction(self.immutable_value_source(index))
+        }
+    }
+    // A checked unsigned subtraction from slot.length stays at or below
+    // slot.length, and strictly below it when the subtrahend is at least one.
+    machine subtraction(expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[expr]])
+            _ -> return 0
+        }
+    }
+    machine difference(row: OmegaBinaryExpressionSyntax) {
+        transition self.slice_length_operand(row.left, slot) {
+            1 -> difference_strict(row.right)
+            _ -> return 0
+        }
+    }
+    machine difference_strict(amount: i32) {
+        transition strict {
+            0 -> return 1
+            _ -> return self.prove_bound(source, state_index, before, amount, 1, -1, guard, truth)
         }
     }
 }

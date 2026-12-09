@@ -74,18 +74,49 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     }
     machine right_formal(strict: i32, left: i32, right: i32, limit: i32) {
         transition self.parser.expressions[right].kind {
-            OmegaExpressionKind::Path -> endpoints(strict, self.unsigned_formal(source, state, 0, left, 1),
+            OmegaExpressionKind::Path -> endpoints(strict, left, right,
+                self.unsigned_formal(source, state, 0, left, 1),
                 self.unsigned_formal(source, state, 0, right, 1), limit)
             _ -> unsupported()
         }
     }
-    machine endpoints(strict: i32, left: i32, right: i32, limit: i32) {
+    machine endpoints(strict: i32, left_expr: i32, right_expr: i32, left: i32, right: i32, limit: i32) {
         transition (left >= 0) && (right >= 0) && (self.parameter_types[left] == self.parameter_types[right]) &&
             ((self.parameter_types[left] == 32) || (self.parameter_types[left] == 64)) &&
             (self.bound_total < 16384) {
             true -> limit_kind(strict, left, right, limit, self.parser.expressions[limit])
+            _ -> slice_addends(strict, left_expr, right_expr, limit)
+        }
+    }
+    machine slice_addends(strict: i32, left_expr: i32, right_expr: i32, limit: i32) {
+        let slot: i32 = self.slice_length_cell(source, state, 0, limit);
+        let first: i32 = self.state_first_parameter(state);
+        transition (strict < 2) && (self.bound_total < 16384) &&
+            (slot >= first) && (slot - first < self.state_parameter_count(state)) {
+            true -> capture_slice_left(strict, slot, right_expr, self.capture_equation_term(source, state, left_expr, 64, 0))
             _ -> unsupported()
         }
+    }
+    machine capture_slice_left(strict: i32, slot: i32, right_expr: i32, left_term: i32) {
+        transition left_term >= 0 {
+            true -> capture_slice_right(strict, slot, left_term, self.capture_equation_term(source, state, right_expr, 64, 0))
+            _ -> unsupported()
+        }
+    }
+    machine capture_slice_right(strict: i32, slot: i32, left_term: i32, right_term: i32) {
+        let sum_term: i32 = self.equation_term_count;
+        transition (right_term >= 0) && (sum_term < 16384) {
+            true -> retain_slice_terms(strict, slot, left_term, right_term, sum_term)
+            _ -> unsupported()
+        }
+    }
+    machine retain_slice_terms(strict: i32, slot: i32, left_term: i32, right_term: i32, sum_term: i32) {
+        self.equation_terms[sum_term] = OmegaEquationTerm::Addition(left_term, right_term);
+        self.equation_term_count = sum_term + 1;
+        self.entry_bounds[self.bound_total].root = slot;
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SliceExtent(sum_term, omega_sum_relation(strict), 64);
+        self.bound_total = self.bound_total + 1;
+        return 1;
     }
     machine limit_kind(strict: i32, left: i32, right: i32, limit: i32, value: OmegaExpressionSyntax) {
         transition value.kind {
