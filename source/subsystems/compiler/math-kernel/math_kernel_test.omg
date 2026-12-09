@@ -11,6 +11,7 @@ use inductive.omg as ind;
 use signature.omg as sig;
 use quotient.omg as quot;
 use certificate.omg as cert;
+use decl_expr.omg as dexpr;
 
 machine check_sig_n(ks: @mutable |cert|::MathKernelState, decls: @[|tm|::Declaration; 64], n: u32, b: @mutable |lvl|::Budget) -> |sig|::SigCheckRes terminates? {
     transition n <= 64 {
@@ -548,8 +549,8 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |cert|::MathKerne
     // 141..142 "Q"
     // 143..146 "Two"
     // 147..159 "id_two(true)"
-    mutable aliases: [|cert|::MathImport; 1];
-    mutable parameters: [|cert|::MathParameter; 1];
+    mutable aliases: [|dexpr|::MathImport; 1];
+    mutable parameters: [|dexpr|::MathParameter; 1];
     mutable d_pos: [|cert|::MathDeclDesc; 7];
     d_pos[0] = |cert|::math_decl_axiom(0, 1, 2, 6);
     d_pos[1] = |cert|::math_decl_theorem(9, 6, 16, 16, 33, 11);
@@ -629,10 +630,10 @@ machine identity_verdict(ks: @mutable |cert|::MathKernelState, body: u32, import
     definition.file_id = 1;
     definition.parameter_count = 2;
     let decls: [|cert|::MathDeclDesc; 1] = [definition];
-    let aliases: [|cert|::MathImport; 1] = [|cert|::MathImport { file_id: import_file, name_start: 0, name_len: 10, target_file: |cert|::FOUNDATION_FILE, public_only: false }];
-    let params: [|cert|::MathParameter; 2] = [
-        |cert|::MathParameter { name_start: 14, name_len: 1, type_start: 17, type_len: 21 },
-        |cert|::MathParameter { name_start: 40, name_len: 1, type_start: 43, type_len: 1 }
+    let aliases: [|dexpr|::MathImport; 1] = [|dexpr|::MathImport { file_id: import_file, name_start: 0, name_len: 10, target_file: |cert|::FOUNDATION_FILE, public_only: false }];
+    let params: [|dexpr|::MathParameter; 2] = [
+        |dexpr|::MathParameter { name_start: 14, name_len: 1, type_start: 17, type_len: 21 },
+        |dexpr|::MathParameter { name_start: 40, name_len: 1, type_start: 43, type_len: 1 }
     ];
     mutable budget: |lvl|::Budget = |lvl|::budget_new(200000);
     let result: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src, @decls[..], @aliases[..], @params[..], @mutable budget);
@@ -664,8 +665,8 @@ machine test_authored_foundation(ks: @mutable |cert|::MathKernelState) -> bool t
                 definition.authored = true;
                 definition.file_id = 1;
                 let declarations: [|cert|::MathDeclDesc; 1] = [definition];
-                let aliases: [|cert|::MathImport; 1] = [|cert|::MathImport { file_id: 1, name_start: 0, name_len: 1, target_file: |cert|::FOUNDATION_FILE, public_only: false }];
-                mutable unused: [|cert|::MathParameter; 1];
+                let aliases: [|dexpr|::MathImport; 1] = [|dexpr|::MathImport { file_id: 1, name_start: 0, name_len: 1, target_file: |cert|::FOUNDATION_FILE, public_only: false }];
+                mutable unused: [|dexpr|::MathParameter; 1];
                 mutable budget: |lvl|::Budget = |lvl|::budget_default();
                 let result: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, source, @declarations[..], @aliases[..], @unused[0..0], @mutable budget);
                 result.err
@@ -707,17 +708,17 @@ machine test_data_fields_and_machine_axioms(ks: @mutable |cert|::MathKernelState
         d_eq.authored = true; d_eq.exported = false; d_eq.file_id = 2;
         d_eq.first_parameter = 4; d_eq.parameter_count = 2;
         let decls: [|cert|::MathDeclDesc; 6] = [d_nat, d_pair, d_neg, d_pos, d_add, d_eq];
-        let aliases: [|cert|::MathImport; 2] = [
-            |cert|::MathImport { file_id: 2, name_start: 0, name_len: 1, target_file: |cert|::FOUNDATION_FILE, public_only: false },
-            |cert|::MathImport { file_id: 2, name_start: 2, name_len: 3, target_file: 1, public_only: nat_pub_only }
+        let aliases: [|dexpr|::MathImport; 2] = [
+            |dexpr|::MathImport { file_id: 2, name_start: 0, name_len: 1, target_file: |cert|::FOUNDATION_FILE, public_only: false },
+            |dexpr|::MathImport { file_id: 2, name_start: 2, name_len: 3, target_file: 1, public_only: nat_pub_only }
         ];
-        let params: [|cert|::MathParameter; 6] = [
-            |cert|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
-            |cert|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
-            |cert|::MathParameter { name_start: 0, name_len: 0, type_start: 6, type_len: 3 },
-            |cert|::MathParameter { name_start: 0, name_len: 0, type_start: 6, type_len: 3 },
-            |cert|::MathParameter { name_start: 54, name_len: 4, type_start: 10, type_len: 7 },
-            |cert|::MathParameter { name_start: 59, name_len: 5, type_start: 10, type_len: 7 }
+        let params: [|dexpr|::MathParameter; 6] = [
+            |dexpr|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
+            |dexpr|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
+            |dexpr|::MathParameter { name_start: 0, name_len: 0, type_start: 6, type_len: 3 },
+            |dexpr|::MathParameter { name_start: 0, name_len: 0, type_start: 6, type_len: 3 },
+            |dexpr|::MathParameter { name_start: 54, name_len: 4, type_start: 10, type_len: 7 },
+            |dexpr|::MathParameter { name_start: 59, name_len: 5, type_start: 10, type_len: 7 }
         ];
         mutable budget: |lvl|::Budget = |lvl|::budget_default();
         let res: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src, @decls[..], @aliases[..], @params[..], @mutable budget);
@@ -738,19 +739,124 @@ machine test_data_fields_and_machine_axioms(ks: @mutable |cert|::MathKernelState
         d_eq.authored = true; d_eq.exported = false; d_eq.file_id = 2;
         d_eq.first_parameter = 2; d_eq.parameter_count = 2;
         let decls: [|cert|::MathDeclDesc; 4] = [d_pair, d_neg, d_pos, d_eq];
-        let aliases: [|cert|::MathImport; 2] = [
-            |cert|::MathImport { file_id: 2, name_start: 0, name_len: 1, target_file: |cert|::FOUNDATION_FILE, public_only: false },
-            |cert|::MathImport { file_id: 2, name_start: 2, name_len: 3, target_file: |cert|::NAT_CORE_FILE, public_only: false }
+        let aliases: [|dexpr|::MathImport; 2] = [
+            |dexpr|::MathImport { file_id: 2, name_start: 0, name_len: 1, target_file: |cert|::FOUNDATION_FILE, public_only: false },
+            |dexpr|::MathImport { file_id: 2, name_start: 2, name_len: 3, target_file: |cert|::NAT_CORE_FILE, public_only: false }
         ];
-        let params: [|cert|::MathParameter; 4] = [
-            |cert|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
-            |cert|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
-            |cert|::MathParameter { name_start: 54, name_len: 4, type_start: 10, type_len: 7 },
-            |cert|::MathParameter { name_start: 59, name_len: 5, type_start: 10, type_len: 7 }
+        let params: [|dexpr|::MathParameter; 4] = [
+            |dexpr|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
+            |dexpr|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
+            |dexpr|::MathParameter { name_start: 54, name_len: 4, type_start: 10, type_len: 7 },
+            |dexpr|::MathParameter { name_start: 59, name_len: 5, type_start: 10, type_len: 7 }
         ];
         mutable budget: |lvl|::Budget = |lvl|::budget_default();
         let res: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src, @decls[..], @aliases[..], @params[..], @mutable budget);
         res.err
+    }
+}
+
+// Generic indexed data families (`Vector<Length: u64, Total: u64>`), bare type
+// parameters + `const` parameters + turbofish calls (`terminal_relation::<T, Limit>(value)`),
+// and universe level parameters (`u: |p|::Level`, `|p|::Type<u>`), each paired
+// with negative twins that must be rejected by the kernel.
+machine test_generic_params_turbofish_and_levels(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
+    run_vec(ks, 37, 21, 37, 21) == |lvl|::ERR_OK
+        && run_vec(ks, 37, 21, 59, 21) == |lvl|::ERR_TYPE_MISMATCH
+        && run_vec(ks, 81, 19, 81, 19) == |lvl|::ERR_ARG_TYPE_MISMATCH
+        && run_vec(ks, 101, 12, 101, 12) == |lvl|::ERR_OK
+        && run_turbo(ks, 88, 36) == |lvl|::ERR_OK
+        && run_turbo(ks, 234, 33) == |lvl|::ERR_OK
+        && run_turbo(ks, 125, 36) == |lvl|::ERR_ARG_TYPE_MISMATCH
+        && run_turbo(ks, 162, 36) == |lvl|::ERR_ARG_TYPE_MISMATCH
+        && run_turbo(ks, 199, 34) != |lvl|::ERR_OK
+        && run_levels(ks, 17, 12, false) == |lvl|::ERR_OK
+        && run_levels(ks, 17, 12, true) == |lvl|::ERR_OK
+        && run_levels(ks, 30, 12, false) == |lvl|::ERR_TYPE_MISMATCH
+        && run_levels(ks, 43, 12, false) == |lvl|::ERR_UNBOUND_LEVEL_PARAM
+
+    machine run_vec(ks: @mutable |cert|::MathKernelState, p_ty_s: u32, p_ty_l: u32, r_ty_s: u32, r_ty_l: u32) -> u8 terminates? {
+        |cert|::math_kernel_reset(ks);
+        let src: @[u8] = "Vector Length Total u64 retain value Vector<Length, Total> Vector<Total, Length> Vector<true, Total> Vector<0, 0>";
+        mutable d_vec: |cert|::MathDeclDesc = |cert|::math_decl_axiom(0, 6, 0, 0);
+        d_vec.authored = true; d_vec.exported = true; d_vec.file_id = 1;
+        d_vec.flags = |cert|::MATH_AXIOM_TYPE0;
+        d_vec.first_parameter = 0; d_vec.parameter_count = 2;
+        mutable d_ret: |cert|::MathDeclDesc = |cert|::math_decl_theorem(24, 6, r_ty_s, r_ty_l, 31, 5);
+        d_ret.authored = true; d_ret.exported = false; d_ret.file_id = 1;
+        d_ret.first_parameter = 2; d_ret.parameter_count = 3;
+        let decls: [|cert|::MathDeclDesc; 2] = [d_vec, d_ret];
+        mutable aliases: [|dexpr|::MathImport; 1];
+        let params: [|dexpr|::MathParameter; 5] = [
+            |dexpr|::MathParameter { name_start: 7, name_len: 6, type_start: 20, type_len: 3 },
+            |dexpr|::MathParameter { name_start: 14, name_len: 5, type_start: 20, type_len: 3 },
+            |dexpr|::MathParameter { name_start: 7, name_len: 6, type_start: 20, type_len: 3 },
+            |dexpr|::MathParameter { name_start: 14, name_len: 5, type_start: 20, type_len: 3 },
+            |dexpr|::MathParameter { name_start: 31, name_len: 5, type_start: p_ty_s, type_len: p_ty_l }
+        ];
+        mutable budget: |lvl|::Budget = |lvl|::budget_default();
+        let res: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src, @decls[..], @aliases[0..0], @params[..], @mutable budget);
+        res.err
+    }
+    machine run_turbo(ks: @mutable |cert|::MathKernelState, alias_body_s: u32, alias_body_l: u32) -> u8 terminates? {
+        |cert|::math_kernel_reset(ks);
+        let src: @[u8] = "p T Limit u32 value |p|::Strict<0> terminal_relation Limit == 7 terminal_relation_alias terminal_relation::<T, Limit>(value) terminal_relation::<Limit, T>(value) terminal_relation::<T, Limit>(Limit) terminal_relation<T, Limit>(value) terminal_relation::<i32, 7>(7i32)";
+        mutable d_rel: |cert|::MathDeclDesc = |cert|::math_decl_theorem(35, 17, 20, 14, 53, 10);
+        d_rel.authored = true; d_rel.exported = false; d_rel.file_id = 1;
+        d_rel.first_parameter = 0; d_rel.parameter_count = 3;
+        mutable d_alias: |cert|::MathDeclDesc = |cert|::math_decl_theorem(64, 23, 20, 14, alias_body_s, alias_body_l);
+        d_alias.authored = true; d_alias.exported = false; d_alias.file_id = 1;
+        d_alias.first_parameter = 3; d_alias.parameter_count = 3;
+        let decls: [|cert|::MathDeclDesc; 2] = [d_rel, d_alias];
+        let aliases: [|dexpr|::MathImport; 1] = [
+            |dexpr|::MathImport { file_id: 1, name_start: 0, name_len: 1, target_file: |cert|::FOUNDATION_FILE, public_only: false }
+        ];
+        let params: [|dexpr|::MathParameter; 6] = [
+            |dexpr|::MathParameter { name_start: 2, name_len: 1, type_start: 0, type_len: 0 },
+            |dexpr|::MathParameter { name_start: 4, name_len: 5, type_start: 10, type_len: 3 },
+            |dexpr|::MathParameter { name_start: 14, name_len: 5, type_start: 2, type_len: 1 },
+            |dexpr|::MathParameter { name_start: 2, name_len: 1, type_start: 0, type_len: 0 },
+            |dexpr|::MathParameter { name_start: 4, name_len: 5, type_start: 10, type_len: 3 },
+            |dexpr|::MathParameter { name_start: 14, name_len: 5, type_start: 2, type_len: 1 }
+        ];
+        mutable budget: |lvl|::Budget = |lvl|::budget_default();
+        let res: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src, @decls[..], @aliases[..], @params[..], @mutable budget);
+        res.err
+    }
+    machine run_levels(ks: @mutable |cert|::MathKernelState, ret_s: u32, ret_l: u32, is_mere: bool) -> u8 terminates? {
+        |cert|::math_kernel_reset(ks);
+        let src: @[u8] = "p u |p|::Level A |p|::Type<u> |p|::Type<0> |p|::Type<w> left right same_result |p|::Identity::<A>(left, right) IsMere P (p: P) -> (q: P) -> |p|::Identity::<P>(p, q)";
+        let aliases: [|dexpr|::MathImport; 1] = [
+            |dexpr|::MathImport { file_id: 1, name_start: 0, name_len: 1, target_file: |cert|::FOUNDATION_FILE, public_only: false }
+        ];
+        mutable budget: |lvl|::Budget = |lvl|::budget_default();
+        transition is_mere {
+            true -> {
+                mutable d_mere: |cert|::MathDeclDesc = |cert|::math_decl_theorem(111, 6, ret_s, ret_l, 120, 44);
+                d_mere.authored = true; d_mere.exported = true; d_mere.file_id = 1;
+                d_mere.first_parameter = 0; d_mere.parameter_count = 2;
+                let decls: [|cert|::MathDeclDesc; 1] = [d_mere];
+                let params: [|dexpr|::MathParameter; 2] = [
+                    |dexpr|::MathParameter { name_start: 2, name_len: 1, type_start: 4, type_len: 10 },
+                    |dexpr|::MathParameter { name_start: 118, name_len: 1, type_start: 17, type_len: 12 }
+                ];
+                let res: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src, @decls[..], @aliases[..], @params[..], @mutable budget);
+                res.err
+            },
+            false -> {
+                mutable d_same: |cert|::MathDeclDesc = |cert|::math_decl_theorem(67, 11, ret_s, ret_l, 79, 31);
+                d_same.authored = true; d_same.exported = false; d_same.file_id = 1;
+                d_same.first_parameter = 0; d_same.parameter_count = 4;
+                let decls: [|cert|::MathDeclDesc; 1] = [d_same];
+                let params: [|dexpr|::MathParameter; 4] = [
+                    |dexpr|::MathParameter { name_start: 2, name_len: 1, type_start: 4, type_len: 10 },
+                    |dexpr|::MathParameter { name_start: 15, name_len: 1, type_start: 17, type_len: 12 },
+                    |dexpr|::MathParameter { name_start: 56, name_len: 4, type_start: 15, type_len: 1 },
+                    |dexpr|::MathParameter { name_start: 61, name_len: 5, type_start: 15, type_len: 1 }
+                ];
+                let res: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src, @decls[..], @aliases[..], @params[..], @mutable budget);
+                res.err
+            }
+        }
     }
 }
 
@@ -954,8 +1060,8 @@ machine g13d_ast_lowering_pos(ks: @mutable |cert|::MathKernelState)
 {
     mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
     let src_pos: @[u8] = "A|Type 0|id_two|(x : Two) -> Two|\\x : Two. x|id_a|(x : A) -> A|\\x : A. x|eq_zero|Id(Two, false, false)|refl(Two, false)|MyNat|MyNat -> MyNat|Q|Two|id_two(true)";
-    mutable aliases: [|cert|::MathImport; 1];
-    mutable parameters: [|cert|::MathParameter; 1];
+    mutable aliases: [|dexpr|::MathImport; 1];
+    mutable parameters: [|dexpr|::MathParameter; 1];
     mutable d_pos: [|cert|::MathDeclDesc; 7];
     d_pos[0] = |cert|::math_decl_axiom(0, 1, 2, 6);
     d_pos[1] = |cert|::math_decl_theorem(9, 6, 16, 16, 33, 11);
@@ -987,8 +1093,8 @@ machine g13e_ast_lowering_neg_quotient(ks: @mutable |cert|::MathKernelState)
 {
     mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
     let src_n3: @[u8] = "Bad|Type 0|(Bad -> Two) -> Bad";
-    mutable aliases: [|cert|::MathImport; 1];
-    mutable parameters: [|cert|::MathParameter; 1];
+    mutable aliases: [|dexpr|::MathImport; 1];
+    mutable parameters: [|dexpr|::MathParameter; 1];
     let d_n4: [|cert|::MathDeclDesc; 1] = [
         |cert|::math_decl_quotient(0, 3, |cert|::QUOT_FLAG_MERE_EQ | |cert|::QUOT_FLAG_OPAQUE, 4, 6)
     ];
@@ -1002,8 +1108,8 @@ machine g13f_ast_lowering_neg_and_identity(ks: @mutable |cert|::MathKernelState)
     terminates?
 {
     mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
-    mutable aliases: [|cert|::MathImport; 1];
-    mutable parameters: [|cert|::MathParameter; 1];
+    mutable aliases: [|dexpr|::MathImport; 1];
+    mutable parameters: [|dexpr|::MathParameter; 1];
 
     let src_n1: @[u8] = "bad|Two|Type 0";
     let d_n1: [|cert|::MathDeclDesc; 1] = [|cert|::math_decl_theorem(0, 3, 4, 3, 8, 6)];
@@ -1056,4 +1162,12 @@ machine g15_data_fields_and_machine_axioms(ks: @mutable |cert|::MathKernelState)
     terminates?
 {
     require_true(test_data_fields_and_machine_axioms(ks));
+}
+
+machine g16_generic_params_turbofish_and_levels(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_generic_params_turbofish_and_levels(ks));
 }
