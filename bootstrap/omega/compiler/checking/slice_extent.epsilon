@@ -331,9 +331,9 @@ machine OmegaScalarCompiler::sum_order_pair(@mutable self, source: @[u8], state:
     machine compare() {
         let guard: i32 = self.value_guard.condition;
         let truth: i32 = self.value_guard.truth;
-        return (self.parameter_order(source, state, before, x, a, 0, guard, truth, 0) == 1) &&
-            (self.parameter_order(source, state, before, y, b, 0, guard, truth, 0) == 1) &&
-            ((need <= 0) || (self.parameter_order(source, state, before, x, a, 0, guard, truth, 1) == 1) ||
-             (self.parameter_order(source, state, before, y, b, 0, guard, truth, 1) == 1));
+        return (self.parameter_order(source, state, before, x, 0, a, 0, guard, truth, 0) == 1) &&
+            (self.parameter_order(source, state, before, y, 0, b, 0, guard, truth, 0) == 1) &&
+            ((need <= 0) || (self.parameter_order(source, state, before, x, 0, a, 0, guard, truth, 1) == 1) ||
+             (self.parameter_order(source, state, before, y, 0, b, 0, guard, truth, 1) == 1));
     }
 }

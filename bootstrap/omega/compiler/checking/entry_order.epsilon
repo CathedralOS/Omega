@@ -1,13 +1,15 @@
-// Reverse edges are indexed by their upper formal. Only the first endpoint
-// can be a projected field or slice length. Every predecessor is scalar.
+// Reverse edges are indexed by their upper formal. Intermediate nodes may be
+// scalar formals (offset 0) or slice lengths (offset 8); each parameter slot
+// has a fixed type so its offset is uniquely determined by its slot.
 data OmegaOrderVisit {
     root: i32;
+    offset: i32;
     strict: i32;
 }
 
 data OmegaEntryOrderSearch {
     heads: [i32; 16384];
-    links: [i32; 16384];
+    links: [i32; 32768];
     seen: [i32; 16384];
     pending: [OmegaOrderVisit; 32768];
     read: i32;
@@ -18,7 +20,7 @@ data OmegaEntryOrderSearch {
 }
 
 machine OmegaScalarCompiler::entry_order_path(
-    @mutable self, state_index: i32, left: i32, right: i32, offset: i32, field: i32, strict: i32
+    @mutable self, state_index: i32, left: i32, left_offset: i32, right: i32, offset: i32, field: i32, strict: i32
 ) -> i32 {
     let first: i32 = self.state_first_parameter(state_index);
     let end: i32 = first + self.state_parameter_count(state_index);
@@ -43,16 +45,22 @@ machine OmegaScalarCompiler::entry_order_path(
     }
     machine index_row(index: i32, row: OmegaEntryBound) {
         transition row.kind {
-            OmegaEntryBoundKind::StrictOrder -> link(index, row.right)
-            OmegaEntryBoundKind::InclusiveOrder -> link(index, row.right)
-            OmegaEntryBoundKind::EqualOrder -> link(index, row.right)
+            OmegaEntryBoundKind::StrictOrder -> link(index * 2, row.right, index + 1)
+            OmegaEntryBoundKind::InclusiveOrder -> link(index * 2, row.right, index + 1)
+            OmegaEntryBoundKind::EqualOrder -> link_equal(index, row.right, row.root)
             _ -> index_edges(index + 1)
         }
     }
-    machine link(index: i32, upper: i32) {
-        self.order_search.links[index] = self.order_search.heads[upper];
-        self.order_search.heads[upper] = index;
-        transition true { true -> index_edges(index + 1) }
+    machine link(edge_id: i32, upper: i32, next_index: i32) {
+        self.order_search.links[edge_id] = self.order_search.heads[upper];
+        self.order_search.heads[upper] = edge_id;
+        transition true { true -> index_edges(next_index) }
+    }
+    machine link_equal(index: i32, upper: i32, lower: i32) {
+        let forward: i32 = index * 2;
+        self.order_search.links[forward] = self.order_search.heads[upper];
+        self.order_search.heads[upper] = forward;
+        transition true { true -> link(forward + 1, lower, index + 1) }
     }
     machine start() {
         self.order_search.read = 0;
@@ -62,44 +70,58 @@ machine OmegaScalarCompiler::entry_order_path(
         self.order_search.field = field;
         transition true { true -> scan(self.order_search.heads[right]) }
     }
-    machine scan(index: i32) {
-        transition index >= 0 {
-            true -> edge(index, self.entry_bounds[self.bound_first[state_index] + index])
+    machine scan(edge_id: i32) {
+        transition edge_id >= 0 {
+            true -> edge(edge_id, edge_id % 2, self.entry_bounds[self.bound_first[state_index] + edge_id / 2])
             _ -> next()
         }
     }
-    machine edge(index: i32, row: OmegaEntryBound) {
-        transition (row.right_offset == self.order_search.offset) && (row.right_field == self.order_search.field) {
-            true -> strength(index, row)
-            _ -> scan(self.order_search.links[index])
+    machine edge(edge_id: i32, reversed: i32, row: OmegaEntryBound) {
+        transition reversed {
+            0 -> forward_edge(edge_id, row)
+            _ -> reverse_edge(edge_id, row)
         }
     }
-    machine strength(index: i32, row: OmegaEntryBound) {
+    machine forward_edge(edge_id: i32, row: OmegaEntryBound) {
+        transition (row.right_offset == self.order_search.offset) && (row.right_field == self.order_search.field) {
+            true -> strength(edge_id, row)
+            _ -> scan(self.order_search.links[edge_id])
+        }
+    }
+    machine reverse_edge(edge_id: i32, row: OmegaEntryBound) {
+        transition (row.offset == self.order_search.offset) && (self.order_search.field == -1) && (row.right_field == -1) {
+            true -> reached(edge_id, row.right, row.right_offset, self.order_search.active.strict)
+            _ -> scan(self.order_search.links[edge_id])
+        }
+    }
+    machine strength(edge_id: i32, row: OmegaEntryBound) {
         transition row.kind {
-            OmegaEntryBoundKind::StrictOrder -> reached(index, row.root, 1)
-            _ -> reached(index, row.root, self.order_search.active.strict)
+            OmegaEntryBoundKind::StrictOrder -> reached(edge_id, row.root, row.offset, 1)
+            _ -> reached(edge_id, row.root, row.offset, self.order_search.active.strict)
         }
     }
     // left == -1 asks whether any nonnegative entry operand was strictly smaller.
-    machine reached(index: i32, root: i32, evidence: i32) {
-        transition ((left == -1) || (left == root)) && (evidence >= strict) {
+    machine reached(edge_id: i32, root: i32, root_offset: i32, evidence: i32) {
+        transition (((left == -1) && ((root_offset == 0) || (root_offset == 8))) ||
+            ((left == root) && (left_offset == root_offset))) && (evidence >= strict) {
             true -> return 1
-            _ -> visit(index, root, evidence)
+            _ -> visit(edge_id, root, root_offset, evidence)
         }
     }
-    machine visit(index: i32, root: i32, evidence: i32) {
+    machine visit(edge_id: i32, root: i32, root_offset: i32, evidence: i32) {
         transition self.order_search.seen[root] < 1 + evidence {
-            true -> enqueue(index, root, evidence)
-            _ -> scan(self.order_search.links[index])
+            true -> enqueue(edge_id, root, root_offset, evidence)
+            _ -> scan(self.order_search.links[edge_id])
         }
     }
-    // An unsigned formal enters at most twice, once per increasing strength.
-    machine enqueue(index: i32, root: i32, evidence: i32) {
+    // Each formal enters at most twice, once per increasing strength.
+    machine enqueue(edge_id: i32, root: i32, root_offset: i32, evidence: i32) {
         self.order_search.seen[root] = 1 + evidence;
         self.order_search.pending[self.order_search.count].root = root;
+        self.order_search.pending[self.order_search.count].offset = root_offset;
         self.order_search.pending[self.order_search.count].strict = evidence;
         self.order_search.count = self.order_search.count + 1;
-        transition true { true -> scan(self.order_search.links[index]) }
+        transition true { true -> scan(self.order_search.links[edge_id]) }
     }
     machine next() {
         transition self.order_search.read < self.order_search.count { true -> dequeue() _ -> return 0 }
@@ -107,7 +129,7 @@ machine OmegaScalarCompiler::entry_order_path(
     machine dequeue() {
         self.order_search.active = self.order_search.pending[self.order_search.read];
         self.order_search.read = self.order_search.read + 1;
-        self.order_search.offset = 0;
+        self.order_search.offset = self.order_search.active.offset;
         self.order_search.field = -1;
         transition true { true -> scan(self.order_search.heads[self.order_search.active.root]) }
     }
