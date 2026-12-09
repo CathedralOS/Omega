@@ -9452,9 +9452,21 @@ machine OmegaScalarCompiler::prove_place_bound(
         }
     }
     machine preserved() {
+        transition (root >= 16384) && (offset == 8) && (field < 0) {
+            true -> check_local_slice_len(self.local_slice_known_length(root))
+            _ -> preserved_entry()
+        }
+    }
+    machine preserved_entry() {
         transition self.preserve_entry_place(state_index, before, root, offset) {
             1 -> contract(0)
             _ -> return 0
+        }
+    }
+    machine check_local_slice_len(known: i32) {
+        transition (known >= 0) && (minimum <= known) && ((maximum < 0) || (known <= maximum)) {
+            true -> return 1
+            _ -> preserved_entry()
         }
     }
     machine contract(index: i32) {

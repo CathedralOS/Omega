@@ -843,64 +843,159 @@ machine OmegaScalarCompiler::checked_slice_length_slot(@mutable self, expression
 
 // Return a known logical extent only for checked values without reparsing source.
 machine OmegaScalarCompiler::checked_known_slice_length(@mutable self, value: i32) -> i32 {
-    transition self.value_kinds[value] {
-        OmegaCheckedValueKind::QuotedBytes -> return self.parser.expressions[value].payload2
-        OmegaCheckedValueKind::SliceRange -> return self.slice_ranges[value].length
-        OmegaCheckedValueKind::SliceSubrange -> range(self.slice_subranges[value])
+    let resolved: i32 = self.immutable_value_source(value);
+    transition self.value_kinds[resolved] {
+        OmegaCheckedValueKind::QuotedBytes -> return self.parser.expressions[resolved].payload2
+        OmegaCheckedValueKind::SliceRange -> return self.slice_ranges[resolved].length
+        OmegaCheckedValueKind::SliceSubrange -> range(self.slice_subranges[resolved])
         _ -> return -1
     }
     machine range(view: OmegaSliceSubrange) {
         transition view.end >= 0 {
-            true -> start(view.start, self.interval_literal(view.end))
+            true -> range_end(view, self.interval_literal(view.end))
             _ -> backing(view.start, view.backing)
+        }
+    }
+    machine range_end(view: OmegaSliceSubrange, limit: i32) {
+        transition limit >= 0 {
+            true -> start(view, view.start, limit)
+            _ -> return self.slice_subrange_fixed_length(view)
         }
     }
     machine backing(first: i32, backing: OmegaSliceBacking) {
         transition backing {
-            OmegaSliceBacking::Array{place, extent} -> start(first, extent)
+            OmegaSliceBacking::Array{place, extent} -> backing_start(first, extent)
             _ -> return -1
         }
     }
-    machine start(first: i32, limit: i32) {
+    machine backing_start(first: i32, limit: i32) {
         transition first >= 0 {
-            true -> span(self.interval_literal(first), limit)
+            true -> backing_span(self.interval_literal(first), limit)
             _ -> return limit
         }
     }
-    machine span(first: i32, limit: i32) {
+    machine backing_span(first: i32, limit: i32) {
         transition (first >= 0) && (limit >= first) { true -> return limit - first _ -> return -1 }
+    }
+    machine start(view: OmegaSliceSubrange, first: i32, limit: i32) {
+        transition first >= 0 {
+            true -> span(view, self.interval_literal(first), limit)
+            _ -> return limit
+        }
+    }
+    machine span(view: OmegaSliceSubrange, first: i32, limit: i32) {
+        transition (first >= 0) && (limit >= first) {
+            true -> return limit - first
+            _ -> return self.slice_subrange_fixed_length(view)
+        }
+    }
+}
+
+// A dynamic subrange `@slice[base..base + k]` (or `@slice[base..base]`) has exact
+// constant logical length `k` (or `0`) because both endpoints were already checked
+// without overflow and share the same immutable base expression.
+machine OmegaScalarCompiler::slice_subrange_fixed_length(@mutable self, view: OmegaSliceSubrange) -> i32 {
+    transition (view.start >= 0) && (view.end >= 0) {
+        true -> check_equal(self.immutable_value_source(view.start), self.immutable_value_source(view.end))
+        _ -> return -1
+    }
+    machine check_equal(lo: i32, hi: i32) {
+        transition self.same_unsigned_value(lo, hi) {
+            1 -> return 0
+            _ -> end_sum(lo, hi)
+        }
+    }
+    machine end_sum(lo: i32, hi: i32) {
+        transition self.value_kinds[hi] {
+            OmegaCheckedValueKind::ExactAddition -> addends(lo, self.parser.binary_expressions[self.value_payloads[hi]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_add(lo, self.parser.binary_expressions[self.parser.expressions[hi].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word_add(lo, self.parser.binary_expressions[self.parser.expressions[hi].payload0])
+            _ -> return -1
+        }
+    }
+    machine word_add(lo: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> addends(lo, row)
+            _ -> return -1
+        }
+    }
+    machine addends(lo: i32, row: OmegaBinaryExpressionSyntax) {
+        let kr: i32 = self.interval_literal(row.right);
+        transition (kr >= 0) && (self.same_unsigned_value(row.left, lo) == 1) {
+            true -> return kr
+            _ -> swapped(lo, row)
+        }
+    }
+    machine swapped(lo: i32, row: OmegaBinaryExpressionSyntax) {
+        let kl: i32 = self.interval_literal(row.left);
+        transition (kl >= 0) && (self.same_unsigned_value(row.right, lo) == 1) {
+            true -> return kl
+            _ -> return -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::local_slice_known_length(@mutable self, slot: i32) -> i32 {
+    transition (slot >= 16384) && (slot < 32768) {
+        true -> check_local(self.parser.local_data_statements[slot - 16384])
+        _ -> return -1
+    }
+    machine check_local(row: OmegaLocalDataStatementSyntax) {
+        transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
+            true -> return self.checked_known_slice_length(row.initial_value)
+            _ -> return -1
+        }
     }
 }
 
 // Return a known logical extent only for checked values. Dynamic endpoints
 // keep their standing proof in the caller and never become literal bounds.
 machine OmegaScalarCompiler::known_slice_length(@mutable self, source: @[u8], value: i32) -> i32 {
-    transition self.value_kinds[value] {
-        OmegaCheckedValueKind::QuotedBytes -> return self.parser.expressions[value].payload2
-        OmegaCheckedValueKind::SliceRange -> return self.slice_ranges[value].length
-        OmegaCheckedValueKind::SliceSubrange -> range(self.slice_subranges[value])
+    let resolved: i32 = self.immutable_value_source(value);
+    transition self.value_kinds[resolved] {
+        OmegaCheckedValueKind::QuotedBytes -> return self.parser.expressions[resolved].payload2
+        OmegaCheckedValueKind::SliceRange -> return self.slice_ranges[resolved].length
+        OmegaCheckedValueKind::SliceSubrange -> range(self.slice_subranges[resolved])
         _ -> return -1
     }
     machine range(view: OmegaSliceSubrange) {
         transition view.end >= 0 {
-            true -> start(view.start, self.slice_range_bound(source, 1, view.end, 0))
+            true -> range_end(view, self.slice_range_bound(source, 1, view.end, 0))
             _ -> backing(view.start, view.backing)
+        }
+    }
+    machine range_end(view: OmegaSliceSubrange, limit: i32) {
+        transition limit >= 0 {
+            true -> start(view, view.start, limit)
+            _ -> return self.slice_subrange_fixed_length(view)
         }
     }
     machine backing(first: i32, backing: OmegaSliceBacking) {
         transition backing {
-            OmegaSliceBacking::Array{place, extent} -> start(first, extent)
+            OmegaSliceBacking::Array{place, extent} -> backing_start(first, extent)
             _ -> return -1
         }
     }
-    machine start(first: i32, limit: i32) {
+    machine backing_start(first: i32, limit: i32) {
         transition first >= 0 {
-            true -> span(self.slice_range_bound(source, 1, first, 0), limit)
+            true -> backing_span(self.slice_range_bound(source, 1, first, 0), limit)
             _ -> return limit
         }
     }
-    machine span(first: i32, limit: i32) {
+    machine backing_span(first: i32, limit: i32) {
         transition (first >= 0) && (limit >= first) { true -> return limit - first _ -> return -1 }
+    }
+    machine start(view: OmegaSliceSubrange, first: i32, limit: i32) {
+        transition first >= 0 {
+            true -> span(view, self.slice_range_bound(source, 1, first, 0), limit)
+            _ -> return limit
+        }
+    }
+    machine span(view: OmegaSliceSubrange, first: i32, limit: i32) {
+        transition (first >= 0) && (limit >= first) {
+            true -> return limit - first
+            _ -> return self.slice_subrange_fixed_length(view)
+        }
     }
 }
 
@@ -1052,12 +1147,26 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine difference_positive(proved: i32) {
         transition proved { 1 -> return 1 _ -> entry_minimum() }
     }
-    // If slot.length has an entry lower bound M >= strict and index <= M - strict,
-    // then index < slot.length (or <= when strict == 0).
+    // If slot.length has an entry lower bound M >= strict (or an immutable local
+    // slice has known fixed length M >= strict) and index <= M - strict, then
+    // index < slot.length (or <= when strict == 0).
     machine entry_minimum() {
+        transition slot >= 16384 {
+            true -> local_known(self.local_slice_known_length(slot))
+            _ -> entry_preserved()
+        }
+    }
+    machine entry_preserved() {
         transition self.preserve_entry_place(state_index, before, slot, 8) {
             1 -> next_bound(0)
             _ -> return 0
+        }
+    }
+    machine local_known(known: i32) {
+        transition (known >= strict) &&
+            (self.prove_bound(source, state_index, before, index, 0, known - strict, guard, truth) == 1) {
+            true -> return 1
+            _ -> entry_preserved()
         }
     }
     machine next_bound(cursor: i32) {
