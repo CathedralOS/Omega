@@ -472,7 +472,7 @@ fn nonneg_div_rem_int(
 }
 
 /// Build `int_le x y` from `not_lt : int_lt y x -> Empty`, by casing on `int_sub y x`.
-fn int_le_or_lt_elim(
+pub(super) fn int_le_or_lt_elim(
     b: &Builder<'_>,
     c: IntegerCore,
     o: IntegerOrderLaws,

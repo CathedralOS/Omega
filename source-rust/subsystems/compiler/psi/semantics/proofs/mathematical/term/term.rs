@@ -761,6 +761,17 @@ impl FrozenTermPrefix {
     pub(crate) fn prefix_id(&self) -> u64 {
         self.prefix_id
     }
+
+    pub(crate) fn len(&self) -> u32 {
+        self.terms.len() as u32
+    }
+
+    pub(crate) fn all_constants_below(&self, decl_limit: usize) -> bool {
+        self.terms.iter().all(|term| match term {
+            Term::Constant { declaration, .. } => (*declaration as usize) < decl_limit,
+            _ => true,
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -897,6 +908,11 @@ impl TermArena {
     #[inline]
     fn base_len(&self) -> usize {
         self.base_len as usize
+    }
+
+    #[inline]
+    pub(crate) fn delta_len(&self) -> usize {
+        self.terms.len()
     }
 
     #[inline]

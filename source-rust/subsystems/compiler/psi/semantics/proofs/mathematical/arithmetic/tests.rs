@@ -1385,3 +1385,125 @@ fn checked_div_bitwise_prefix_prechecks_both_theories() {
     assert!(div_bitwise.floor_div.is_some());
     assert!(div_bitwise.bitwise.is_some());
 }
+
+#[test]
+fn standard_and_ieee_prefixes_precheck_required_theories() {
+    let (_, standard_decls, standard) =
+        CheckedIntegerPrefix::get(IntegerTheoryTier::Standard).instantiate();
+    let mul = standard.mul.expect("Standard prefix prechecks mul laws");
+    assert!(standard.div.is_none(), "Standard prefix must not load div");
+    assert!(
+        (mul.int_mul_interval_lower as usize) < standard_decls.len()
+            && (mul.int_mul_interval_upper as usize) < standard_decls.len()
+            && (mul.int_mul_step_double as usize) < standard_decls.len()
+            && (mul.int_mul_step_odd as usize) < standard_decls.len(),
+        "pure multiplication interval/step laws must live inside the Standard prefix"
+    );
+
+    let (_, _, ieee_arith) = CheckedIntegerPrefix::get(IntegerTheoryTier::IeeeArith).instantiate();
+    assert!(ieee_arith.mul.is_some());
+    assert!(ieee_arith.ieee_order.is_some());
+    assert!(ieee_arith.ieee_arith.is_some());
+    assert!(ieee_arith.div.is_none());
+
+    let (_, _, ieee_div_sqrt) =
+        CheckedIntegerPrefix::get(IntegerTheoryTier::IeeeDivSqrt).instantiate();
+    assert!(ieee_div_sqrt.div.is_some());
+    assert!(ieee_div_sqrt.bitwise.is_some());
+    assert!(ieee_div_sqrt.ieee_order.is_some());
+    assert!(ieee_div_sqrt.ieee_div_sqrt.is_some());
+}
+
+#[test]
+fn prefix_assumption_closure_count_matches_full_walk_and_falls_back_on_mismatch() {
+    let prefix = CheckedIntegerPrefix::get(IntegerTheoryTier::Order);
+    let (mut arena, mut decls, theory) = prefix.instantiate();
+    let core = theory.core().expect("core emitted");
+    let order = theory.order.expect("order emitted");
+
+    let int_ty = arena.insert(Term::Constant {
+        declaration: core.int,
+        levels: Vec::new(),
+    });
+    let zero = arena.insert(Term::Constant {
+        declaration: core.int_zero,
+        levels: Vec::new(),
+    });
+    let le = arena.insert(Term::Constant {
+        declaration: core.int_le,
+        levels: Vec::new(),
+    });
+    let refl = arena.insert(Term::Constant {
+        declaration: order.int_le_refl,
+        levels: Vec::new(),
+    });
+
+    // Zero-assumption tail definition referencing only prefix constants.
+    let expected_zero = arena.apply_binary(le, zero, zero);
+    let proof_zero = arena.apply_arguments(refl, &[zero]);
+    let zero_cert = crate::MathematicalCertificate::with_signature(
+        decls.clone(),
+        Vec::new(),
+        proof_zero,
+        expected_zero,
+    );
+    let fast_zero = prefix
+        .verify_certificate_with_assumption_count(&mut arena, &zero_cert, &mut Budget::default())
+        .expect("zero-assumption tail verifies");
+    assert_eq!(fast_zero, 0);
+    assert_eq!(
+        prefix.certificate_assumption_closure_count(&arena, &zero_cert),
+        crate::certificate_assumption_closure_count(&arena, &zero_cert)
+    );
+
+    // Tail assumption referenced through a tail definition must be counted exactly.
+    let x_pos = u32::try_from(decls.len()).unwrap();
+    decls.push(Declaration::assumption(0, int_ty));
+    let x_ref = arena.insert(Term::Constant {
+        declaration: x_pos,
+        levels: Vec::new(),
+    });
+    let expected_x = arena.apply_binary(le, x_ref, x_ref);
+    let proof_x = arena.apply_arguments(refl, &[x_ref]);
+    let def_pos = u32::try_from(decls.len()).unwrap();
+    decls.push(Declaration::definition(0, expected_x, proof_x));
+    let def_ref = arena.insert(Term::Constant {
+        declaration: def_pos,
+        levels: Vec::new(),
+    });
+    let one_cert =
+        crate::MathematicalCertificate::with_signature(decls, Vec::new(), def_ref, expected_x);
+    let fast_one = prefix
+        .verify_certificate_with_assumption_count(&mut arena, &one_cert, &mut Budget::default())
+        .expect("one-assumption tail verifies");
+    assert_eq!(fast_one, 1);
+    assert_eq!(
+        prefix.certificate_assumption_closure_count(&arena, &one_cert),
+        crate::certificate_assumption_closure_count(&arena, &one_cert)
+    );
+
+    // Negative: replacing a prefix declaration with an assumption must fall back
+    // and count the prefix assumption instead of trusting the prefix shortcut.
+    let mut tampered = zero_cert.clone();
+    tampered.signature[core.int_zero as usize] = Declaration::assumption(0, int_ty);
+    assert_eq!(
+        prefix.certificate_assumption_closure_count(&arena, &tampered),
+        1
+    );
+    assert_eq!(
+        prefix.certificate_assumption_closure_count(&arena, &tampered),
+        crate::certificate_assumption_closure_count(&arena, &tampered)
+    );
+    // And verification rejects an ill-typed tampered prefix declaration.
+    let mut bad_prefix = zero_cert;
+    bad_prefix.signature[core.int_zero as usize].body = Some(le);
+    assert!(
+        prefix
+            .verify_certificate_with_assumption_count(
+                &mut arena,
+                &bad_prefix,
+                &mut Budget::default()
+            )
+            .is_err()
+    );
+}

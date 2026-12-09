@@ -469,6 +469,78 @@ pub(crate) fn declaration_assumption_closure_count(
     count
 }
 
+/// Counts reachable assumption declarations when every term in `1..=prefix_terms`
+/// and every declaration in `0..prefix_decls` is already known to be closed and
+/// assumption-free (such as a sealed `CheckedIntegerPrefix`).
+pub(crate) fn declaration_assumption_closure_count_beyond_prefix(
+    arena: &TermArena,
+    declarations: &[Declaration],
+    roots: impl IntoIterator<Item = TermHandle>,
+    prefix_terms: u32,
+    prefix_decls: usize,
+) -> usize {
+    let mut seen_terms = vec![0u64; (arena.delta_len() + 65) / 64];
+    let mut visited_decls =
+        vec![0u64; declarations.len().saturating_sub(prefix_decls).div_ceil(64)];
+    let mut term_stack = Vec::new();
+    let mut decl_stack = Vec::new();
+    let mut count = 0;
+
+    let drain_terms = |term_stack: &mut Vec<TermHandle>,
+                       seen_terms: &mut Vec<u64>,
+                       visited_decls: &mut Vec<u64>,
+                       decl_stack: &mut Vec<u32>| {
+        while let Some(term) = term_stack.pop() {
+            let slot = term.arena_index();
+            if slot <= prefix_terms {
+                continue;
+            }
+            if !mark_bitset(seen_terms, (slot - prefix_terms) as usize) {
+                continue;
+            }
+            let node = arena.node(term);
+            if let Term::Constant { declaration, .. } = node {
+                let index = *declaration as usize;
+                if index >= prefix_decls
+                    && index < declarations.len()
+                    && mark_bitset(visited_decls, index - prefix_decls)
+                {
+                    decl_stack.push(*declaration);
+                }
+            } else {
+                term_stack.extend(node.subterms().iter().rev().map(|(child, _)| child));
+            }
+        }
+    };
+
+    term_stack.extend(roots);
+    drain_terms(
+        &mut term_stack,
+        &mut seen_terms,
+        &mut visited_decls,
+        &mut decl_stack,
+    );
+
+    while let Some(index) = decl_stack.pop() {
+        let declaration = &declarations[index as usize];
+        if declaration.is_assumption() {
+            count += 1;
+        }
+        term_stack.push(declaration.ty);
+        if let Some(body) = declaration.body {
+            term_stack.push(body);
+        }
+        drain_terms(
+            &mut term_stack,
+            &mut seen_terms,
+            &mut visited_decls,
+            &mut decl_stack,
+        );
+    }
+
+    count
+}
+
 pub fn assumption_closure(
     arena: &TermArena,
     signature: &Signature,

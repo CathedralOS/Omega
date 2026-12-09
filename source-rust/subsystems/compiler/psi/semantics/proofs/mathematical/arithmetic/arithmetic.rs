@@ -156,6 +156,10 @@ pub struct IntegerMulLaws {
     pub int_mul_antitone_neg: u32,
     pub int_mul_neg_left: u32,
     pub int_mul_assoc: u32,
+    pub int_mul_interval_lower: u32,
+    pub int_mul_interval_upper: u32,
+    pub int_mul_step_double: u32,
+    pub int_mul_step_odd: u32,
 }
 
 /// Declaration indices of checked `pow2` definitions and theorems.
@@ -276,10 +280,6 @@ pub struct IntegerDivLaws {
     pub int_quot_bound_pos_lower_strict: u32,
     pub int_quot_bound_neg_upper_strict: u32,
     pub int_quot_bound_neg_lower_strict: u32,
-    pub int_mul_interval_lower: u32,
-    pub int_mul_interval_upper: u32,
-    pub int_mul_step_double: u32,
-    pub int_mul_step_odd: u32,
     pub int_rem_mul_zero_pos: u32,
     pub int_rem_mul_zero_neg: u32,
 }
@@ -974,6 +974,7 @@ pub struct CheckedIntegerPrefix {
     prefix_id: u64,
     signature: Signature,
     theory: IntegerTheory,
+    assumption_free_closed: bool,
 }
 
 impl CheckedIntegerPrefix {
@@ -1016,6 +1017,19 @@ impl CheckedIntegerPrefix {
         certificate: &crate::MathematicalCertificate,
         budget: &mut crate::Budget,
     ) -> Result<(), crate::CoreError> {
+        self.verify_certificate_with_assumption_count(arena, certificate, budget)
+            .map(|_| ())
+    }
+
+    /// Like [`Self::verify_certificate`], returning the exact count of
+    /// assumption declarations reachable from the certificate's roots without
+    /// re-walking the assumption-free frozen prefix.
+    pub fn verify_certificate_with_assumption_count(
+        &self,
+        arena: &mut TermArena,
+        certificate: &crate::MathematicalCertificate,
+        budget: &mut crate::Budget,
+    ) -> Result<usize, crate::CoreError> {
         let prefix_len = self.signature.len();
         if self.prefix_id == 0
             || arena.prefix_id() != self.prefix_id
@@ -1023,7 +1037,11 @@ impl CheckedIntegerPrefix {
             || certificate.signature.len() < prefix_len
             || certificate.signature[..prefix_len] != *self.signature.declarations()
         {
-            return crate::verify_mathematical_certificate(arena, certificate, budget);
+            crate::verify_mathematical_certificate(arena, certificate, budget)?;
+            return Ok(crate::certificate_assumption_closure_count(
+                arena,
+                certificate,
+            ));
         }
         for declaration in &certificate.signature[prefix_len..] {
             arena
@@ -1035,7 +1053,7 @@ impl CheckedIntegerPrefix {
         }
         let mut inferred = crate::typing::InferredTypes::new();
         if certificate.signature.len() == prefix_len {
-            return crate::certificate::verify_certificate_judgment_with_signature(
+            crate::certificate::verify_certificate_judgment_with_signature(
                 arena,
                 &self.signature,
                 &mut inferred,
@@ -1044,26 +1062,71 @@ impl CheckedIntegerPrefix {
                 certificate.term,
                 certificate.expected,
                 budget,
-            );
+            )?;
+        } else {
+            let signature = crate::signature::check_signature_extension_with_cache(
+                arena,
+                self.signature.clone(),
+                &certificate.signature,
+                prefix_len,
+                budget,
+                &mut inferred,
+            )
+            .map_err(|failure| failure.error)?;
+            crate::certificate::verify_certificate_judgment_with_signature(
+                arena,
+                &signature,
+                &mut inferred,
+                certificate.level_arity,
+                &certificate.context,
+                certificate.term,
+                certificate.expected,
+                budget,
+            )?;
         }
-        let signature = crate::signature::check_signature_extension_with_cache(
+        Ok(self.assumption_closure_count_checked(arena, certificate))
+    }
+
+    /// Counts reachable assumption declarations in `certificate`, skipping the
+    /// verified assumption-free frozen prefix when `arena` and `certificate`
+    /// still match this prefix.
+    pub fn certificate_assumption_closure_count(
+        &self,
+        arena: &TermArena,
+        certificate: &crate::MathematicalCertificate,
+    ) -> usize {
+        let prefix_len = self.signature.len();
+        if self.assumption_free_closed
+            && self.prefix_id != 0
+            && arena.prefix_id() == self.prefix_id
+            && arena.is_all_valid_and_interned()
+            && certificate.signature.len() >= prefix_len
+            && certificate.signature[..prefix_len] == *self.signature.declarations()
+        {
+            return self.assumption_closure_count_checked(arena, certificate);
+        }
+        crate::certificate_assumption_closure_count(arena, certificate)
+    }
+
+    fn assumption_closure_count_checked(
+        &self,
+        arena: &TermArena,
+        certificate: &crate::MathematicalCertificate,
+    ) -> usize {
+        if !self.assumption_free_closed {
+            return crate::certificate_assumption_closure_count(arena, certificate);
+        }
+        let roots = certificate
+            .context
+            .iter()
+            .copied()
+            .chain([certificate.term, certificate.expected]);
+        crate::signature::declaration_assumption_closure_count_beyond_prefix(
             arena,
-            self.signature.clone(),
             &certificate.signature,
-            prefix_len,
-            budget,
-            &mut inferred,
-        )
-        .map_err(|failure| failure.error)?;
-        crate::certificate::verify_certificate_judgment_with_signature(
-            arena,
-            &signature,
-            &mut inferred,
-            certificate.level_arity,
-            &certificate.context,
-            certificate.term,
-            certificate.expected,
-            budget,
+            roots,
+            self.frozen.len(),
+            self.signature.len(),
         )
     }
 
@@ -1084,11 +1147,17 @@ impl CheckedIntegerPrefix {
         .expect("static integer arithmetic theory extension must check in kernel");
         let frozen = arena.seal_frozen_prefix();
         let prefix_id = frozen.prefix_id();
+        let assumption_free_closed = signature
+            .declarations()
+            .iter()
+            .all(|decl| !decl.is_assumption())
+            && frozen.all_constants_below(signature.len());
         Self {
             frozen,
             prefix_id,
             signature,
             theory,
+            assumption_free_closed,
         }
     }
 }
@@ -1107,11 +1176,17 @@ fn checked_core_prefix() -> &'static CheckedIntegerPrefix {
             .expect("static integer core theory must check in kernel");
         let frozen = arena.seal_frozen_prefix();
         let prefix_id = frozen.prefix_id();
+        let assumption_free_closed = signature
+            .declarations()
+            .iter()
+            .all(|decl| !decl.is_assumption())
+            && frozen.all_constants_below(signature.len());
         CheckedIntegerPrefix {
             frozen,
             prefix_id,
             signature,
             theory,
+            assumption_free_closed,
         }
     })
 }
@@ -1199,8 +1274,11 @@ fn checked_ieee_arith_prefix() -> &'static CheckedIntegerPrefix {
     static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
     PREFIX.get_or_init(|| {
         let with_bridge = CheckedIntegerPrefix::extend_from(
-            checked_core_prefix(),
+            checked_standard_prefix(),
             |theory, arena, declarations| {
+                theory
+                    .ensure_ieee_order_laws(arena, declarations)
+                    .expect("emit ieee order laws");
                 theory
                     .ensure_binary_int_bridge(arena, declarations)
                     .expect("emit binary int bridge");
@@ -1221,8 +1299,14 @@ fn checked_ieee_div_sqrt_prefix() -> &'static CheckedIntegerPrefix {
     static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
     PREFIX.get_or_init(|| {
         let with_bds = CheckedIntegerPrefix::extend_from(
-            checked_bitwise_prefix(),
+            checked_div_bitwise_prefix(),
             |theory, arena, declarations| {
+                theory
+                    .ensure_ieee_order_laws(arena, declarations)
+                    .expect("emit ieee order laws");
+                theory
+                    .ensure_binary_int_bridge(arena, declarations)
+                    .expect("emit binary int bridge");
                 theory
                     .ensure_binary_div_sqrt_ops(arena, declarations)
                     .expect("emit binary div/sqrt ops");
