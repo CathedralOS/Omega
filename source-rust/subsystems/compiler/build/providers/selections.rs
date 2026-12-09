@@ -1,7 +1,7 @@
 //! Keep the exact selected provider plans and their checked installation
 //! and specialization rows. Retained candidates must reproduce
 //! these identities when they re-enter Build or native admission.
-use crate::plans::{ProviderBinding, ProviderPlan, ProviderPlanDigest};
+use crate::plans::{ProviderBinding, ProviderPlan, ProviderPlanDigest, ServiceSchemaDigest};
 use std::collections::BTreeSet;
 use terminal_psi::{TerminalIdentityIndex, TerminalIdentityTable};
 use wire::digest_encoder::DomainDigestEncoder;
@@ -38,7 +38,10 @@ pub struct SelectedProviderPlanCandidate {
 pub struct SelectedProviderPlanFacts {
     plans: Vec<ProviderPlan>,
     plan_report_fingerprints: Vec<u64>,
+    plan_digests: Vec<ProviderPlanDigest>,
+    plan_schema_digests: Vec<ServiceSchemaDigest>,
     report_fingerprint: u64,
+    closure_digest: SelectedProviderClosureDigest,
     installation_reach_resolutions: Vec<InstallationReachResolution>,
     specialized_requirement_rows: Vec<SelectedRequirementSpecialization>,
     external_requirement_applications: Vec<SelectedExternalRequirementApplication>,
@@ -48,15 +51,20 @@ pub struct SelectedProviderPlanFacts {
 
 impl Default for SelectedProviderPlanFacts {
     fn default() -> Self {
+        let identities = terminal_psi::TerminalIdentityTable::default();
+        let closure_digest = selected_closure_identity_digest(&[], &[], &[], &[], &[], &identities);
         Self {
             plans: Vec::new(),
             plan_report_fingerprints: Vec::new(),
+            plan_digests: Vec::new(),
+            plan_schema_digests: Vec::new(),
             report_fingerprint: selected_plan_fingerprints_report_fingerprint(&[]),
+            closure_digest,
             installation_reach_resolutions: Vec::new(),
             specialized_requirement_rows: Vec::new(),
             external_requirement_applications: Vec::new(),
             toolchain_settled_identities: BTreeSet::new(),
-            identities: terminal_psi::TerminalIdentityTable::default(),
+            identities,
         }
     }
 }
@@ -66,7 +74,10 @@ impl SelectedProviderPlanFacts {
         let Self {
             plans,
             plan_report_fingerprints: _,
+            plan_digests: _,
+            plan_schema_digests: _,
             report_fingerprint,
+            closure_digest: _,
             installation_reach_resolutions,
             specialized_requirement_rows,
             external_requirement_applications,
@@ -85,21 +96,27 @@ impl SelectedProviderPlanFacts {
     }
 
     pub fn from_selected_plans(plans: Vec<ProviderPlan>) -> Result<Self, String> {
-        let mut entries: Vec<(ProviderPlan, u64)> = plans
+        let mut entries: Vec<(ProviderPlan, u64, ProviderPlanDigest, ServiceSchemaDigest)> = plans
             .into_iter()
             .map(|plan| {
                 let fingerprint = plan.report_fingerprint();
-                (plan, fingerprint)
+                let plan_digest = plan.identity_digest();
+                let schema_digest = plan.schema_identity_digest();
+                (plan, fingerprint, plan_digest, schema_digest)
             })
             .collect();
-        entries.sort_by(|(left, left_fp), (right, right_fp)| {
+        entries.sort_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
             left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
         });
         let mut plans = Vec::with_capacity(entries.len());
         let mut plan_report_fingerprints = Vec::with_capacity(entries.len());
-        for (plan, fingerprint) in entries {
+        let mut plan_digests = Vec::with_capacity(entries.len());
+        let mut plan_schema_digests = Vec::with_capacity(entries.len());
+        for (plan, fingerprint, plan_digest, schema_digest) in entries {
             plans.push(plan);
             plan_report_fingerprints.push(fingerprint);
+            plan_digests.push(plan_digest);
+            plan_schema_digests.push(schema_digest);
         }
 
         let mut identities = BTreeSet::new();
@@ -164,15 +181,21 @@ impl SelectedProviderPlanFacts {
                 requirement_identities.intern(plan.identities.text(row.requirement_identity));
             }
         }
+        let identities = requirement_identities.build();
+        let closure_digest =
+            selected_closure_identity_digest(&plans, &plan_digests, &[], &[], &[], &identities);
         Ok(Self {
             plans,
             plan_report_fingerprints,
+            plan_digests,
+            plan_schema_digests,
             report_fingerprint,
+            closure_digest,
             installation_reach_resolutions: Vec::new(),
             specialized_requirement_rows: Vec::new(),
             external_requirement_applications: Vec::new(),
             toolchain_settled_identities: BTreeSet::new(),
-            identities: requirement_identities.build(),
+            identities,
         })
     }
 
@@ -230,8 +253,12 @@ impl SelectedProviderPlanFacts {
                     == std::cmp::Ordering::Less
             })
             .unwrap_or(self.plans.len());
+        let plan_digest = plan.identity_digest();
+        let schema_digest = plan.schema_identity_digest();
         self.plans.insert(position, plan);
         self.plan_report_fingerprints.insert(position, identity);
+        self.plan_digests.insert(position, plan_digest);
+        self.plan_schema_digests.insert(position, schema_digest);
         self.toolchain_settled_identities.insert(identity);
         self.refresh_report_fingerprint();
         Ok(self)
@@ -254,6 +281,48 @@ impl SelectedProviderPlanFacts {
         self.plans
             .iter()
             .zip(self.plan_report_fingerprints.iter().copied())
+    }
+
+    pub fn plan_digests(&self) -> &[ProviderPlanDigest] {
+        &self.plan_digests
+    }
+
+    pub fn plan_schema_digests(&self) -> &[ServiceSchemaDigest] {
+        &self.plan_schema_digests
+    }
+
+    pub fn plans_with_digests(&self) -> impl Iterator<Item = (&ProviderPlan, ProviderPlanDigest)> {
+        self.plans.iter().zip(self.plan_digests.iter().copied())
+    }
+
+    pub fn plan_index_of(&self, plan: &ProviderPlan) -> Option<usize> {
+        let base = self.plans.as_ptr() as usize;
+        let ptr = (plan as *const ProviderPlan) as usize;
+        let stride = std::mem::size_of::<ProviderPlan>();
+        if stride == 0 || ptr < base {
+            return None;
+        }
+        let offset = ptr - base;
+        if !offset.is_multiple_of(stride) {
+            return None;
+        }
+        let index = offset / stride;
+        self.plans
+            .get(index)
+            .is_some_and(|slot| std::ptr::eq(slot, plan))
+            .then_some(index)
+    }
+
+    pub fn plan_digest_for(&self, plan: &ProviderPlan) -> ProviderPlanDigest {
+        self.plan_index_of(plan)
+            .map_or_else(|| plan.identity_digest(), |index| self.plan_digests[index])
+    }
+
+    pub fn schema_digest_for(&self, plan: &ProviderPlan) -> ServiceSchemaDigest {
+        self.plan_index_of(plan).map_or_else(
+            || plan.schema_identity_digest(),
+            |index| self.plan_schema_digests[index],
+        )
     }
 
     pub fn with_direct_boundary_plans(mut self, plans: Vec<ProviderPlan>) -> Result<Self, String> {
@@ -286,35 +355,48 @@ impl SelectedProviderPlanFacts {
             }
         }
         self.identities = identities.build();
-        let mut entries: Vec<(ProviderPlan, u64)> = self
+        let mut entries: Vec<(ProviderPlan, u64, ProviderPlanDigest, ServiceSchemaDigest)> = self
             .plans
             .into_iter()
             .zip(self.plan_report_fingerprints)
+            .zip(self.plan_digests)
+            .zip(self.plan_schema_digests)
+            .map(|(((plan, fp), digest), schema_digest)| (plan, fp, digest, schema_digest))
             .chain(
                 checked
                     .plans
                     .into_iter()
-                    .zip(checked.plan_report_fingerprints),
+                    .zip(checked.plan_report_fingerprints)
+                    .zip(checked.plan_digests)
+                    .zip(checked.plan_schema_digests)
+                    .map(|(((plan, fp), digest), schema_digest)| (plan, fp, digest, schema_digest)),
             )
             .collect();
-        entries.sort_by(|(left, left_fp), (right, right_fp)| {
+        entries.sort_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
             left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
         });
         self.plans = Vec::with_capacity(entries.len());
         self.plan_report_fingerprints = Vec::with_capacity(entries.len());
-        for (plan, fingerprint) in entries {
+        self.plan_digests = Vec::with_capacity(entries.len());
+        self.plan_schema_digests = Vec::with_capacity(entries.len());
+        for (plan, fingerprint, plan_digest, schema_digest) in entries {
             self.plans.push(plan);
             self.plan_report_fingerprints.push(fingerprint);
+            self.plan_digests.push(plan_digest);
+            self.plan_schema_digests.push(schema_digest);
         }
         self.refresh_report_fingerprint();
         Ok(self)
     }
 
-    fn plan_by_report_fingerprint(&self, report_fingerprint: u64) -> Option<&ProviderPlan> {
-        let index = self
-            .plan_report_fingerprints
+    fn plan_index_by_report_fingerprint(&self, report_fingerprint: u64) -> Option<usize> {
+        self.plan_report_fingerprints
             .iter()
-            .position(|&fingerprint| fingerprint == report_fingerprint)?;
+            .position(|&fingerprint| fingerprint == report_fingerprint)
+    }
+
+    fn plan_by_report_fingerprint(&self, report_fingerprint: u64) -> Option<&ProviderPlan> {
+        let index = self.plan_index_by_report_fingerprint(report_fingerprint)?;
         self.plans.get(index)
     }
 
@@ -343,72 +425,22 @@ impl SelectedProviderPlanFacts {
             &self.external_requirement_applications,
             &self.identities,
         );
+        self.closure_digest = selected_closure_identity_digest(
+            &self.plans,
+            &self.plan_digests,
+            &self.installation_reach_resolutions,
+            &self.specialized_requirement_rows,
+            &self.external_requirement_applications,
+            &self.identities,
+        );
     }
 
     pub const fn compatibility_report_identity(&self) -> u64 {
         self.report_fingerprint
     }
 
-    pub fn identity_digest(&self) -> SelectedProviderClosureDigest {
-        let mut encoder = DomainDigestEncoder::new(b"omega.selected-provider-closure.blake3.v6\0");
-        encoder.len(self.plans.len());
-        for plan in &self.plans {
-            encoder.bytes(plan.identity_digest().as_bytes());
-            // Equal provider values may have different selecting owners.
-            // Bind the retained custody here without changing the ABI plan's
-            // semantic identity or its row/report coordinates.
-            encoder.bool(plan.provider_declaration.is_some());
-            if let Some(owner) = &plan.provider_declaration {
-                encoder.string(owner);
-            }
-            encoder.len(plan.row_numeric_realizations.len());
-            let mut rows = plan
-                .rows
-                .iter()
-                .zip(&plan.row_numeric_realizations)
-                .collect::<Vec<_>>();
-            rows.sort_by(|(left, _), (right, _)| {
-                left.method
-                    .cmp(&right.method)
-                    .then_with(|| {
-                        plan.identity_text(left.requirement_identity)
-                            .cmp(plan.identity_text(right.requirement_identity))
-                    })
-                    .then_with(|| {
-                        left.requirement_lifetime_partition
-                            .cmp(&right.requirement_lifetime_partition)
-                    })
-            });
-            for (_, realization) in rows {
-                encoder.bool(realization.is_some());
-                if let Some(realization) = realization {
-                    encoder.string(realization);
-                }
-            }
-        }
-        encoder.len(self.installation_reach_resolutions.len());
-        for resolution in &self.installation_reach_resolutions {
-            encoder.string(self.identity_text(resolution.requirement_identity));
-            encoder.u64(resolution.provider_plan_report_identity);
-            encoder.strings(&resolution.upper_bound);
-            encoder.strings(&resolution.resolved_row);
-        }
-        encoder.len(self.specialized_requirement_rows.len());
-        for row in &self.specialized_requirement_rows {
-            encoder.u64(row.provider_plan_report_identity);
-            encoder.string(self.identity_text(row.selected_requirement_identity));
-            encoder.string(self.identity_text(row.selected_machine_identity));
-            encoder.string(self.identity_text(row.requirement_identity));
-            encoder.string(self.identity_text(row.machine_identity));
-        }
-        encoder.len(self.external_requirement_applications.len());
-        for row in &self.external_requirement_applications {
-            encoder.u64(row.provider_plan_report_identity);
-            encoder.bytes(row.provider_plan_digest.as_bytes());
-            encoder.string(self.identity_text(row.selected_requirement_identity));
-            encoder.string(self.identity_text(row.requirement_identity));
-        }
-        SelectedProviderClosureDigest(encoder.finish())
+    pub const fn identity_digest(&self) -> SelectedProviderClosureDigest {
+        self.closure_digest
     }
 
     pub const fn identities(&self) -> &terminal_psi::TerminalIdentityTable {
@@ -782,10 +814,11 @@ impl SelectedProviderPlanFacts {
                     "closed external requirement lost its distinct source identities".into(),
                 );
             }
-            let plan = self
-                .plan_by_report_fingerprint(row.provider_plan_report_identity)
+            let plan_index = self
+                .plan_index_by_report_fingerprint(row.provider_plan_report_identity)
                 .ok_or("closed external requirement names an unselected plan")?;
-            if plan.identity_digest() != row.provider_plan_digest {
+            let plan = &self.plans[plan_index];
+            if self.plan_digests[plan_index] != row.provider_plan_digest {
                 return Err("closed external requirement substituted its selected plan".into());
             }
             let mut matching = plan.rows.iter().filter(|selected| {
@@ -1049,6 +1082,75 @@ fn identity_text(
     identities.text(index).unwrap_or_default()
 }
 
+fn selected_closure_identity_digest(
+    plans: &[ProviderPlan],
+    plan_digests: &[ProviderPlanDigest],
+    installation_reach_resolutions: &[InstallationReachResolution],
+    specialized_requirement_rows: &[SelectedRequirementSpecialization],
+    external_requirement_applications: &[SelectedExternalRequirementApplication],
+    identities: &terminal_psi::TerminalIdentityTable,
+) -> SelectedProviderClosureDigest {
+    let mut encoder = DomainDigestEncoder::new(b"omega.selected-provider-closure.blake3.v6\0");
+    encoder.len(plans.len());
+    for (plan, plan_digest) in plans.iter().zip(plan_digests) {
+        encoder.bytes(plan_digest.as_bytes());
+        // Equal provider values may have different selecting owners.
+        // Bind the retained custody here without changing the ABI plan's
+        // semantic identity or its row/report coordinates.
+        encoder.bool(plan.provider_declaration.is_some());
+        if let Some(owner) = &plan.provider_declaration {
+            encoder.string(owner);
+        }
+        encoder.len(plan.row_numeric_realizations.len());
+        let mut rows = plan
+            .rows
+            .iter()
+            .zip(&plan.row_numeric_realizations)
+            .collect::<Vec<_>>();
+        rows.sort_by(|(left, _), (right, _)| {
+            left.method
+                .cmp(&right.method)
+                .then_with(|| {
+                    plan.identity_text(left.requirement_identity)
+                        .cmp(plan.identity_text(right.requirement_identity))
+                })
+                .then_with(|| {
+                    left.requirement_lifetime_partition
+                        .cmp(&right.requirement_lifetime_partition)
+                })
+        });
+        for (_, realization) in rows {
+            encoder.bool(realization.is_some());
+            if let Some(realization) = realization {
+                encoder.string(realization);
+            }
+        }
+    }
+    encoder.len(installation_reach_resolutions.len());
+    for resolution in installation_reach_resolutions {
+        encoder.string(identity_text(identities, resolution.requirement_identity));
+        encoder.u64(resolution.provider_plan_report_identity);
+        encoder.strings(&resolution.upper_bound);
+        encoder.strings(&resolution.resolved_row);
+    }
+    encoder.len(specialized_requirement_rows.len());
+    for row in specialized_requirement_rows {
+        encoder.u64(row.provider_plan_report_identity);
+        encoder.string(identity_text(identities, row.selected_requirement_identity));
+        encoder.string(identity_text(identities, row.selected_machine_identity));
+        encoder.string(identity_text(identities, row.requirement_identity));
+        encoder.string(identity_text(identities, row.machine_identity));
+    }
+    encoder.len(external_requirement_applications.len());
+    for row in external_requirement_applications {
+        encoder.u64(row.provider_plan_report_identity);
+        encoder.bytes(row.provider_plan_digest.as_bytes());
+        encoder.string(identity_text(identities, row.selected_requirement_identity));
+        encoder.string(identity_text(identities, row.requirement_identity));
+    }
+    SelectedProviderClosureDigest(encoder.finish())
+}
+
 fn selected_plan_fingerprints_report_fingerprint(plan_fingerprints: &[u64]) -> u64 {
     let mut hash = wire::fnv1a::Fnv1a::new();
     hash.u64(plan_fingerprints.len() as u64);
@@ -1269,9 +1371,45 @@ mod installation_tests {
         // Different calling plan promises on the shared inherited receiver do not compete.
         let first = make_plan("FirstChild", 1, 1);
         let distinct_second = make_plan("SecondChild", 2, 2);
-        assert!(
-            SelectedProviderPlanFacts::from_selected_plans(vec![first.clone(), distinct_second])
-                .is_ok()
+        let selected = SelectedProviderPlanFacts::from_selected_plans(vec![
+            first.clone(),
+            distinct_second.clone(),
+        ])
+        .expect("distinct promises compose");
+        for (index, plan) in selected.plans().iter().enumerate() {
+            assert_eq!(selected.plan_index_of(plan), Some(index));
+            assert_eq!(selected.plan_digests()[index], plan.identity_digest());
+            assert_eq!(selected.plan_digest_for(plan), plan.identity_digest());
+            assert_eq!(
+                selected.plan_schema_digests()[index],
+                plan.schema_identity_digest()
+            );
+            assert_eq!(
+                selected.schema_digest_for(plan),
+                plan.schema_identity_digest()
+            );
+        }
+        // External references fall back cleanly to recomputing the plan digest.
+        assert_eq!(selected.plan_index_of(&first), None);
+        assert_eq!(selected.plan_digest_for(&first), first.identity_digest());
+        assert_eq!(
+            selected.schema_digest_for(&distinct_second),
+            distinct_second.schema_identity_digest()
+        );
+        assert_eq!(
+            selected.identity_digest(),
+            selected_closure_identity_digest(
+                selected.plans(),
+                &selected
+                    .plans()
+                    .iter()
+                    .map(ProviderPlan::identity_digest)
+                    .collect::<Vec<_>>(),
+                selected.installation_reach_resolutions(),
+                selected.specialized_requirement_rows(),
+                selected.external_requirement_applications(),
+                selected.identities(),
+            )
         );
 
         // Same calling plan promise from different owner-bound commitments still competes.

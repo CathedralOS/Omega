@@ -583,11 +583,12 @@ fn project_callback_occurrences(
                         .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
                     ]);
                 }
+                let plan_digest = selected.plan_digest_for(plan);
                 let mut adapters = checked_adapters.iter().filter(|adapter| {
                     adapter.requirement_identity == requirement
                         && adapter.selected_requirement_identity
                             == plan.identities.text(row.requirement_identity)
-                        && adapter.provider_plan_digest == plan.identity_digest()
+                        && adapter.provider_plan_digest == plan_digest
                         && adapter.machine_identity == machine
                 });
                 if adapters.next().is_none() || adapters.next().is_some() || last != first {

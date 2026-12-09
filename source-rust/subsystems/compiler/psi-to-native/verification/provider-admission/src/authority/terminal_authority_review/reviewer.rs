@@ -316,12 +316,12 @@ impl<'a> Reviewer<'a> {
                     }
                     terminal_authority_receipts::TerminalAuthorityClosureCustody::ProgramRoot { .. } => {
                         self.admit_leaf(
-                            selected_plan.schema_identity_digest(),
+                            self.context.selected.schema_digest_for(selected_plan),
                             requirement,
                             selected_plan
                                 .identities
                                 .text(selected_row.declared_requirement_identity),
-                            selected_plan.identity_digest(),
+                            self.context.selected.plan_digest_for(selected_plan),
                             leaf.mechanism(),
                             leaf.origin(),
                         )?;
@@ -335,8 +335,8 @@ impl<'a> Reviewer<'a> {
                 let candidate = self.context.checked_adapter(requirement)?.ok_or_else(|| {
                     format!("checked adapter for `{requirement}` lost its selected role")
                 })?;
-                let schema = selected_plan.schema_identity_digest();
-                let provider_plan = selected_plan.identity_digest();
+                let schema = self.context.selected.schema_digest_for(selected_plan);
+                let provider_plan = self.context.selected.plan_digest_for(selected_plan);
                 let nested = self
                     .context
                     .graph
@@ -363,11 +363,11 @@ impl<'a> Reviewer<'a> {
                 let mechanism = self
                     .context
                     .exact_mechanism(boundary, &selected_row.binding)?;
-                let schema = selected_plan.schema_identity_digest();
+                let schema = self.context.selected.schema_digest_for(selected_plan);
                 let requirement = selected_plan
                     .identities
                     .text(selected_row.requirement_identity);
-                let provider_plan = selected_plan.identity_digest();
+                let provider_plan = self.context.selected.plan_digest_for(selected_plan);
                 self.admit_leaf(
                     schema,
                     requirement,

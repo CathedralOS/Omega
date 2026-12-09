@@ -78,10 +78,10 @@ pub(crate) enum SynchronousBoundaryTarget {
 }
 
 impl SynchronousBoundaryTarget {
-    fn matches(&self, target: &ProviderPlan) -> bool {
+    fn matches_application(&self, target: &ProviderPlan) -> bool {
         let schema = &target.schema;
         match self {
-            Self::Selected { plan, .. } => target.identity_digest() == *plan,
+            Self::Selected { .. } => false,
             Self::Application {
                 declaration,
                 package,
@@ -170,6 +170,7 @@ struct RowComposition<'plan> {
 
 pub(crate) fn validate_selected_synchronous_composition<'plan>(
     selected_plans: impl IntoIterator<Item = &'plan ProviderPlan>,
+    precomputed_digests: Option<&[build_providers::plans::ProviderPlanDigest]>,
     mut checked_row_facts: impl FnMut(
         &ProviderPlan,
         &build_providers::plans::ProviderPlanRow,
@@ -177,6 +178,8 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
         -> Result<ProviderRowInvocationFacts, diagnostics::Diagnostic>,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
     let selected = exact_selected_synchronous_plans(selected_plans)?;
+    let mut plans_by_digest: Option<Vec<(build_providers::plans::ProviderPlanDigest, usize)>> =
+        None;
     let mut plan_edges = vec![Vec::<usize>::new(); selected.len()];
     let mut rows_by_plan: Vec<Vec<RowComposition<'plan>>> =
         selected.iter().map(|_| Vec::new()).collect();
@@ -274,12 +277,41 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
             };
             let mut row_edges = Vec::new();
             for invoked in facts.targets {
-                let matching_targets = selected
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, target)| invoked.matches(target))
-                    .collect::<Vec<_>>();
-                match matching_targets.as_slice() {
+                let mut matching_targets: Vec<(usize, &ProviderPlan)> = match &invoked {
+                    SynchronousBoundaryTarget::Selected { plan, .. } => {
+                        let index = plans_by_digest.get_or_insert_with(|| {
+                            let mut entries = match precomputed_digests {
+                                Some(digests) if digests.len() == selected.len() => digests
+                                    .iter()
+                                    .copied()
+                                    .enumerate()
+                                    .map(|(i, digest)| (digest, i))
+                                    .collect::<Vec<_>>(),
+                                _ => selected
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, target)| (target.identity_digest(), i))
+                                    .collect::<Vec<_>>(),
+                            };
+                            entries.sort_unstable_by_key(|(digest, _)| *digest.as_bytes());
+                            entries
+                        });
+                        let first = index
+                            .partition_point(|(digest, _)| digest.as_bytes() < plan.as_bytes());
+                        index[first..]
+                            .iter()
+                            .take_while(|(digest, _)| digest == plan)
+                            .map(|&(_, target_index)| (target_index, selected[target_index]))
+                            .collect()
+                    }
+                    SynchronousBoundaryTarget::Application { .. } => selected
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, target)| invoked.matches_application(target))
+                        .map(|(index, target)| (index, *target))
+                        .collect(),
+                };
+                match matching_targets.as_mut_slice() {
                     [] => {}
                     [(target_index, target_plan)] => {
                         if !plan_edges[source_index].contains(target_index) {

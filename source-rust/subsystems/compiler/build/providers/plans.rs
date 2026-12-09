@@ -253,12 +253,18 @@ impl ProviderPlan {
             });
 
         let mut rows = self.rows.iter().collect::<Vec<_>>();
-        rows.sort_by_cached_key(|row| {
-            (
-                row.method.clone(),
-                self.identities.text(row.requirement_identity).to_owned(),
-                row.requirement_lifetime_partition.clone(),
-            )
+        rows.sort_by(|left, right| {
+            left.method
+                .cmp(&right.method)
+                .then_with(|| {
+                    self.identities
+                        .text(left.requirement_identity)
+                        .cmp(self.identities.text(right.requirement_identity))
+                })
+                .then_with(|| {
+                    left.requirement_lifetime_partition
+                        .cmp(&right.requirement_lifetime_partition)
+                })
         });
         encoder.len(rows.len());
         for row in rows {
