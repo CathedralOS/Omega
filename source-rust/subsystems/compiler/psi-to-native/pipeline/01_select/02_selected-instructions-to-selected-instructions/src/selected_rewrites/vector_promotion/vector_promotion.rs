@@ -2305,10 +2305,11 @@ fn promote_function(
     }
 
     // If-convert simple side-effect-free scalar diamonds/triangles to `SelectI64`
-    // (AArch64 `csel`), collapsing chains up to 4 levels deep, then fold
-    // `cset`/`SelectI64` + `cmp #0` + `csel` flag reuse across fused blocks.
+    // (AArch64 `csel`), collapsing chains up to 6 levels deep, then fold
+    // `cset`/`SelectI64` + `cmp #0/#1` + `csel` flag reuse and `ccmp` chains
+    // across fused blocks.
     let mut if_converted_any = false;
-    for _ in 0..4 {
+    for _ in 0..6 {
         if !if_convert::if_convert_diamonds(function, environment, keys, gpr64_class) {
             break;
         }
@@ -2326,13 +2327,12 @@ fn promote_function(
     }
     if if_converted_any {
         let post_if_multi_def = collect_multi_def_vregs(function);
-        let empty_non_escaping = HashSet::new();
-        let empty_edge_reads = HashMap::new();
+        let post_if_slots = analyze_non_escaping_slots(function, &slot_sizes, &post_if_multi_def);
         dce_and_copy_prop(
             function,
             &slot_sizes,
-            &empty_non_escaping,
-            &empty_edge_reads,
+            &post_if_slots.non_escaping_slots,
+            &post_if_slots.structural_edge_read_slots,
             &post_if_multi_def,
             &folded_ext_load_ids,
         );
@@ -2364,24 +2364,6 @@ fn promote_function(
     );
     let cse_addr = address_cse::cse_same_block_address_offsets_and_immediates(function);
     if folded_addr || folded_mem_alu || cse_addr {
-        if folded_addr {
-            let mut post_addr_if_converted = false;
-            for _ in 0..2 {
-                if !if_convert::if_convert_diamonds(function, environment, keys, gpr64_class) {
-                    break;
-                }
-                post_addr_if_converted = true;
-                prune_dead_metadata(function);
-                crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
-                crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
-            }
-            if post_addr_if_converted {
-                if_convert::fold_select_flag_reuse(function, environment, keys);
-                if ccmp::fold_select_chains_to_ccmp(function, environment, keys) {
-                    if_convert::fold_select_flag_reuse(function, environment, keys);
-                }
-            }
-        }
         let post_fold_multi_def = collect_multi_def_vregs(function);
         cleanup::eliminate_redundant_sign_extends(
             function,
@@ -2401,6 +2383,37 @@ fn promote_function(
         );
         reconcile_memory_accesses(function, &post_addr_mem_remap, &HashSet::new());
         prune_dead_metadata(function);
+        if folded_addr {
+            let mut post_addr_if_converted = false;
+            for _ in 0..6 {
+                if !if_convert::if_convert_diamonds(function, environment, keys, gpr64_class) {
+                    break;
+                }
+                post_addr_if_converted = true;
+                prune_dead_metadata(function);
+                crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
+                crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+            }
+            if post_addr_if_converted {
+                if_convert::fold_select_flag_reuse(function, environment, keys);
+                if ccmp::fold_select_chains_to_ccmp(function, environment, keys) {
+                    if_convert::fold_select_flag_reuse(function, environment, keys);
+                }
+                let post_if_multi_def = collect_multi_def_vregs(function);
+                let post_if_slots =
+                    analyze_non_escaping_slots(function, &slot_sizes, &post_if_multi_def);
+                dce_and_copy_prop(
+                    function,
+                    &slot_sizes,
+                    &post_if_slots.non_escaping_slots,
+                    &post_if_slots.structural_edge_read_slots,
+                    &post_if_multi_def,
+                    &folded_ext_load_ids,
+                );
+                reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+                prune_dead_metadata(function);
+            }
+        }
         renumber_function(function);
     }
 
@@ -2887,6 +2900,7 @@ mod ccmp;
 mod cleanup;
 mod cleanup_passes;
 mod external_coalescing;
+mod flag_reuse;
 mod if_convert;
 mod licm;
 mod scalar_float_promotion;
