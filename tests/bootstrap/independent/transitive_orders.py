@@ -1381,6 +1381,71 @@ def callee_exit_bounds_and_slice_length_sum_cases():
     )
 
 
+def wide_u64_sum_and_slice_sum_successor_cases():
+    pos = (
+        b"data Acc [copy] { total_bytes: u64; }\n"
+        b"machine add_large(acc: Acc, bytes_per_blob: u64) -> u64 {\n"
+        b"    match acc.total_bytes <= 1000000000000 && bytes_per_blob <= 1000000000000 {\n"
+        b"        true -> acc.total_bytes + bytes_per_blob,\n"
+        b"        _ -> 0\n"
+        b"    }\n"
+        b"}\n"
+        b"machine advance_lit(buf: @[u8], p: u64, lit: @[u8]) -> u64\n"
+        b"requires p <= buf.length, lit.length <= buf.length - p {\n"
+        b"    p + lit.length\n"
+        b"}\n"
+        b"machine advance_delim(buf: @[u8], d_start: u64, plen: u64) -> u64\n"
+        b"requires d_start <= buf.length, plen < buf.length - d_start {\n"
+        b"    d_start + plen + 1\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let a: Acc = Acc { total_bytes: 5000000000 };\n"
+        b"    let tot: u64 = add_large(a, 7000000000);\n"
+        b"    let p1: u64 = advance_lit(\"abcdef\", 2, \"cd\");\n"
+        b"    let p2: u64 = advance_delim(\"abcdef\", 1, 3);\n"
+        b"    transition tot == 12000000000 && p1 == 4 && p2 == 5 { true -> 42, _ -> 1 }\n"
+        b"}\n"
+    )
+    neg_wide_overflow = (
+        b"data Acc [copy] { total_bytes: u64; }\n"
+        b"machine bad(acc: Acc, bytes_per_blob: u64) -> u64 {\n"
+        b"    match acc.total_bytes <= 10000000000000000000 && bytes_per_blob <= 10000000000000000000 {\n"
+        b"        true -> acc.total_bytes + bytes_per_blob,\n"
+        b"        _ -> 0\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { let a: Acc = Acc { total_bytes: 1 }; _ = bad(a, 1); 0 }\n"
+    )
+    neg_lit_unguarded = (
+        b"machine bad(buf: @[u8], p: u64, lit: @[u8]) -> u64\n"
+        b"requires p <= buf.length {\n"
+        b"    p + lit.length\n"
+        b"}\n"
+        b"machine main() -> u8 { _ = bad(\"abcd\", 1, \"xy\"); 0 }\n"
+    )
+    neg_non_strict_plus_one = (
+        b"machine bad(buf: @[u8], d_start: u64, plen: u64) -> u64\n"
+        b"requires d_start <= buf.length, plen <= buf.length - d_start {\n"
+        b"    d_start + plen + 1\n"
+        b"}\n"
+        b"machine main() -> u8 { _ = bad(\"abcd\", 1, 3); 0 }\n"
+    )
+    return (
+        [
+            ("wide-u64-sum-and-slice-sum-successor",
+             encode([("app", 0)], [], [(0, pos)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("wide-u64-sum-64bit-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_wide_overflow)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-length-sum-without-extent-refused",
+             encode([("app", 0)], [], [(0, neg_lit_unguarded)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("non-strict-slice-sum-plus-one-refused",
+             encode([("app", 0)], [], [(0, neg_non_strict_plus_one)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -1420,4 +1485,7 @@ if __name__ == "__main__":
     ce_pos, ce_neg = callee_exit_bounds_and_slice_length_sum_cases()
     programs.extend(ce_pos)
     refusals.extend(ce_neg)
+    ws_pos, ws_neg = wide_u64_sum_and_slice_sum_successor_cases()
+    programs.extend(ws_pos)
+    refusals.extend(ws_neg)
     run_cases(__doc__, programs, refusals)
