@@ -1650,6 +1650,95 @@ def scalar_slice_extent_and_offset_cases():
     )
 
 
+def signed_i64_range_and_arithmetic_cases():
+    pos = (
+        b"data Norm [copy] { exp2: i64; }\n"
+        b"machine do_sub(sh: u64) -> u64 requires sh >= 12, sh < 64 { sh }\n"
+        b"machine pack_normal(e: i64, ovf: bool) -> u64 requires e >= -1022, e <= 1023 {\n"
+        b"    let ef: i64 = match ovf { true -> (e + 1), _ -> e };\n"
+        b"    transition ef > 1023 {\n"
+        b"        true -> 999,\n"
+        b"        _ -> ((ef + 1023) as u64) << 52\n"
+        b"    }\n"
+        b"}\n"
+        b"machine pack_sub(e: i64) -> u64 requires e >= -1075, e < -1022 {\n"
+        b"    let sh: u64 = (-1011 - e) as u64;\n"
+        b"    transition sh < 64 { true -> do_sub(sh), _ -> 0 }\n"
+        b"}\n"
+        b"machine dispatch_exp(n: Norm) -> u64 {\n"
+        b"    let sh: u64 = 2;\n"
+        b"    let e: i64 = match n.exp2 > -100000 && n.exp2 < 100000 { true -> n.exp2 + (sh as i64) + 1, _ -> n.exp2 };\n"
+        b"    transition {\n"
+        b"        e > 1023 -> 999,\n"
+        b"        e >= -1022 -> pack_normal(e, false),\n"
+        b"        e >= -1075 -> pack_sub(e),\n"
+        b"        _ -> 0\n"
+        b"    }\n"
+        b"}\n"
+        b"machine sign_mag(v: i64) -> u64 {\n"
+        b"    transition v < 0 {\n"
+        b"        true -> neg_small(v),\n"
+        b"        _ -> v as u64\n"
+        b"    }\n"
+        b"    machine neg_small(v: i64) -> u64 requires v < 0 {\n"
+        b"        match v >= -100 { true -> (0 - v) as u64, _ -> 100 }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let a: u64 = dispatch_exp(Norm { exp2: -1026 });\n"
+        b"    let b: u64 = dispatch_exp(Norm { exp2: -1025 });\n"
+        b"    let c: u64 = sign_mag(-42);\n"
+        b"    let d: u64 = sign_mag(42);\n"
+        b"    transition a == 12 && b == (1u64 << 52) && c == 42 && d == 42 { true -> 42, _ -> 7 }\n"
+        b"}\n"
+    )
+    neg_add_unbounded = (
+        b"machine bad(e: i64) -> i64 { e + 1 }\n"
+        b"machine main() -> u8 { _ = bad(0); 0 }\n"
+    )
+    neg_sub_unbounded = (
+        b"machine bad(e: i64) -> i64 { e - 1 }\n"
+        b"machine main() -> u8 { _ = bad(0); 0 }\n"
+    )
+    neg_cast_maybe_neg = (
+        b"machine bad(v: i64) -> u64 requires v >= -1 { v as u64 }\n"
+        b"machine main() -> u8 { _ = bad(0); 0 }\n"
+    )
+    neg_entry_off_by_one = (
+        b"machine pack_sub(e: i64) -> u64 requires e >= -1075, e < -1022 { 1 }\n"
+        b"machine bad(e: i64) -> u64 {\n"
+        b"    transition e >= -1075 && e <= -1022 { true -> pack_sub(e), _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { _ = bad(-1030); 0 }\n"
+    )
+    neg_sub_shift_off_by_one = (
+        b"machine do_sub(sh: u64) -> u64 requires sh >= 12 { sh }\n"
+        b"machine bad(e: i64) -> u64 requires e >= -1075, e < -1021 {\n"
+        b"    let sh: u64 = (-1011 - e) as u64;\n"
+        b"    do_sub(sh)\n"
+        b"}\n"
+        b"machine main() -> u8 { _ = bad(-1030); 0 }\n"
+    )
+    return (
+        [
+            ("signed-i64-range-and-arithmetic",
+             encode([("app", 0)], [], [(0, pos)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("signed-i64-add-unbounded-refused",
+             encode([("app", 0)], [], [(0, neg_add_unbounded)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("signed-i64-sub-unbounded-refused",
+             encode([("app", 0)], [], [(0, neg_sub_unbounded)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("signed-i64-cast-maybe-negative-refused",
+             encode([("app", 0)], [], [(0, neg_cast_maybe_neg)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("signed-i64-entry-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_entry_off_by_one)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("signed-i64-sub-shift-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_sub_shift_off_by_one)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -1701,4 +1790,7 @@ if __name__ == "__main__":
     se_pos, se_neg = scalar_slice_extent_and_offset_cases()
     programs.extend(se_pos)
     refusals.extend(se_neg)
+    si_pos, si_neg = signed_i64_range_and_arithmetic_cases()
+    programs.extend(si_pos)
+    refusals.extend(si_neg)
     run_cases(__doc__, programs, refusals)

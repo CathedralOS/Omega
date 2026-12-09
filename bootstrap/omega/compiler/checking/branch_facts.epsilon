@@ -571,6 +571,7 @@ data OmegaMatchBound {
     case Interval(minimum: i32, maximum: i32);
     case Word(low: i32, high: i32);
     case ScalarUpper(upper: i32, strict: i32);
+    case Signed(has_min: i32, minimum: i32, has_max: i32, maximum: i32);
 }
 
 machine OmegaScalarCompiler::match_meets_bound(
@@ -623,6 +624,8 @@ machine OmegaScalarCompiler::match_result_meets_bound(
                 return self.prove_word_ceiling(source, state, before, value, low, high, guard, truth)
             OmegaMatchBound::ScalarUpper{upper, strict} ->
                 return self.prove_actual_scalar_order(source, state, before, value, upper, guard, truth, strict)
+            OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} ->
+                return self.prove_signed_range(source, state, before, value, has_min, minimum, has_max, maximum, guard, truth)
         }
     }
 }
