@@ -2104,6 +2104,98 @@ machine main() -> u8 terminates? { f(0, 0) }
     )
 
 
+def wide_scaled_radix_accumulate_cases():
+    pos_src = rb"""
+machine acc_radix(acc: u64, radix: u64, d: u64) -> u64 terminates? {
+    transition {
+        radix == 16 && d < 16 && acc <= 1152921504606846975 -> acc * 16 + d,
+        radix == 10 && d < 10 && acc < 1844674407370955161 -> acc * 10 + d,
+        radix == 10 && acc == 1844674407370955161 && d <= 5 -> d + acc * 10,
+        radix == 8 && d < 8 && acc <= 2305843009213693951 -> acc * 8 + d,
+        radix == 2 && d < 2 && acc <= 9223372036854775807 -> acc * 2 + d,
+        _ -> 0
+    }
+}
+
+machine acc_u32_max(acc: u32, d: u32) -> u32 terminates? {
+    transition acc == 429496729 && d <= 5 {
+        true -> acc * 10 + d,
+        _ -> 0
+    }
+}
+
+machine main() -> u8 terminates? {
+    let h: u64 = acc_radix(1152921504606846975, 16, 15);
+    let d1: u64 = acc_radix(1844674407370955160, 10, 9);
+    let d2: u64 = acc_radix(1844674407370955161, 10, 5);
+    let o: u64 = acc_radix(2305843009213693951, 8, 7);
+    let b: u64 = acc_radix(9223372036854775807, 2, 1);
+    let w: u32 = acc_u32_max(429496729, 5);
+    transition h == 18446744073709551615 &&
+        d1 == 18446744073709551609 &&
+        d2 == 18446744073709551615 &&
+        o == 18446744073709551615 &&
+        b == 18446744073709551615 &&
+        w == 4294967295 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_dec_ovf = rb"""
+machine bad(acc: u64, d: u64) -> u64 terminates? {
+    transition acc == 1844674407370955161 && d <= 6 {
+        true -> acc * 10 + d,
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? { let _: u64 = bad(1844674407370955161, 6); 0 }
+"""
+    neg_hex_ovf = rb"""
+machine bad(acc: u64, d: u64) -> u64 terminates? {
+    transition acc <= 1152921504606846976 && d < 16 {
+        true -> acc * 16 + d,
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? { let _: u64 = bad(1152921504606846976, 0); 0 }
+"""
+    neg_digit_ovf = rb"""
+machine bad(acc: u64, d: u64) -> u64 terminates? {
+    transition acc <= 1152921504606846975 && d <= 16 {
+        true -> acc * 16 + d,
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? { let _: u64 = bad(1152921504606846975, 16); 0 }
+"""
+    neg_mul_ovf = rb"""
+machine bad(acc: u64) -> u64 terminates? {
+    transition acc <= 1844674407370955162 {
+        true -> acc * 10,
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? { let _: u64 = bad(1844674407370955162); 0 }
+"""
+    return (
+        [
+            ("wide-scaled-radix-accumulate",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("wide-scaled-radix-dec-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_dec_ovf)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("wide-scaled-radix-hex-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_hex_ovf)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("wide-scaled-radix-digit-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_digit_ovf)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("wide-scaled-mul-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_mul_ovf)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -2167,4 +2259,7 @@ if __name__ == "__main__":
     sb_pos, sb_neg = subword_bounded_add_and_mul_cases()
     programs.extend(sb_pos)
     refusals.extend(sb_neg)
+    wr_pos, wr_neg = wide_scaled_radix_accumulate_cases()
+    programs.extend(wr_pos)
+    refusals.extend(wr_neg)
     run_cases(__doc__, programs, refusals)

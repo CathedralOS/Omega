@@ -92,8 +92,9 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         }
     }
     machine scale() {
-        transition (self.cell_types[49152 + expression] == 32) && (cap_high == 0) && (self.scaled_word_fits(source, state_index, before,
-            self.parser.binary_expressions[self.parser.expressions[expression].payload0], maximum, guard, truth) == 1) {
+        let kind: i32 = self.cell_types[49152 + expression];
+        transition (((kind == 32) && (cap_high == 0)) || (kind == 64)) && (self.scaled_wide_fits(source, state_index, before,
+            self.parser.binary_expressions[self.parser.expressions[expression].payload0], maximum, cap_high, guard, truth) == 1) {
             true -> return 1 _ -> small()
         }
     }
