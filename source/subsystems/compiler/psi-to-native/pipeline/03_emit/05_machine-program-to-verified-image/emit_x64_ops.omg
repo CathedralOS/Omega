@@ -280,10 +280,15 @@ public machine arg_reg_to_r10_modrm(abi: u8, k: u64) -> u8 terminates? {
     match m >= 128 { true -> ((m - 128) + 192 - 3), _ -> 0 }
 }
 
+public machine is_record_or_layout(ty: u16) -> bool terminates? {
+    |fir|::is_data_type(ty) || |fir|::is_layout_storage_type(ty)
+}
+
 public machine type_byte_size(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
     let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ty), _ -> ty };
     transition {
         |fir|::is_data_type(bty) -> lookup_d(prog, |fir|::data_decl_id(bty)),
+        |fir|::is_layout_storage_type(bty) -> lookup_ls(prog, |fir|::layout_storage_tid(bty)),
         bty == |fir|::TY_SLICE -> 16,
         bty == |fir|::TY_UNIT || bty == |fir|::TY_NEVER -> 0,
         _ -> |fir|::scalar_byte_size(bty)
@@ -298,10 +303,20 @@ public machine type_byte_size(prog: @|pops|::ProgramArena, ty: u16) -> u64 termi
     requires did < |arena|::MAX_DECLS terminates? {
         prog.decls[did].byte_size
     }
+    machine lookup_ls(prog: @|pops|::ProgramArena, tid: u64) -> u64 terminates? {
+        transition tid > 0 && tid < |arena|::MAX_TYPES {
+            true -> read_ls(prog, tid),
+            _ -> 0
+        }
+    }
+    machine read_ls(prog: @|pops|::ProgramArena, tid: u64) -> u64
+    requires tid < |arena|::MAX_TYPES terminates? {
+        prog.types[tid].byte_size
+    }
 }
 
 public machine aggregate_carrier(ty: u16) -> bool terminates? {
-    |fir|::is_data_type(ty) || ty == |fir|::TY_SLICE || ty == |fir|::TY_ARRAY
+    is_record_or_layout(ty) || ty == |fir|::TY_SLICE || ty == |fir|::TY_ARRAY
 }
 
 public machine aggregate_result_size(prog: @|pops|::ProgramArena, decl_id: u64, ty: u16) -> u64 terminates? {
@@ -960,7 +975,7 @@ public machine emit_deref_field_read(ir: @|fir|::FlatIR, out: @mutable |obuf|::O
         let sz: u64 = |fir|::scalar_byte_size(ty);
         let sig: bool = |fir|::is_signed_type(ty);
         let ok_ld: bool = emit_rbp_byte(out, 139, place_off(ir, borrow_p));
-        let ok_f: bool = match |fir|::is_data_type(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE {
+        let ok_f: bool = match is_record_or_layout(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE {
             true -> emit_add_rax_imm(out, f_off),
             _ -> match sz == 1 && !sig {
                 true -> (push_u8(out, 15) && push_u8(out, 182) && emit_modrm_pos_off(out, 0, f_off)),
@@ -2065,7 +2080,7 @@ requires pid < |fir|::MAX_PLACES terminates? {
         machine r_d(prog: @|pops|::ProgramArena, did: u64) -> u64 requires did < |arena|::MAX_DECLS terminates? { prog.decls[did].byte_size }
     }
     machine arr_sz(prog: @|pops|::ProgramArena, ety: u16, cnt: u64) -> u64 terminates? {
-        let esz: u64 = match |fir|::is_data_type(ety) { true -> data_sz(prog, |fir|::data_decl_id(ety)), _ -> |fir|::scalar_byte_size(ety) };
+        let esz: u64 = match is_record_or_layout(ety) { true -> type_byte_size(prog, ety), _ -> |fir|::scalar_byte_size(ety) };
         transition esz <= 65536 && cnt <= 1024 { true -> (esz * cnt), _ -> 0 }
     }
 }

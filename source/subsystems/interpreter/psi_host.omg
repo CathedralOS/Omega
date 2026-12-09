@@ -15,6 +15,7 @@ This file implements M27's authority-gated Psi host services (`PsiHostEnv`,
     5-case `Classify`: Zero, Subnormal, Normal, Infinite, NaN).
 */
 
+use {compiler_foundation}/flat_ir.omg as fir;
 use psi_wire.omg as psi;
 use psi_wire_codec.omg as pw_cod;
 use psi_memory.omg as pmem;
@@ -814,7 +815,52 @@ machine dispatch_host_svc_call(
         2017 -> |pmem|::psi_mem_store_u8(mem, a0, a1, (a2 & 255) as u8),
         2018 -> |pmem|::psi_mem_load_u64(mem, a0, a1, out_rval),
         2019 -> |pmem|::psi_mem_store_u64(mem, a0, a1, a2),
+        2020 -> svc_io_call(m, st, env, f, oidx, out_rval),
         _ -> CHK_HOST_DENIED
+    }
+
+    machine svc_io_call(
+        m: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState, env: @mutable PsiHostEnv,
+        f: u64, oidx: u64, out_rval: @mutable u64
+    ) -> u8 terminates? {
+        transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
+            true -> do_io(m, st, env, f, oidx, out_rval),
+            _ -> CHK_HOST_DENIED
+        }
+        machine do_io(
+            m: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState, env: @mutable PsiHostEnv,
+            f: u64, oidx: u64, out_rval: @mutable u64
+        ) -> u8
+        requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? {
+            let raw_imm: u64 = m.op_imm[oidx];
+            let io_op: u64 = raw_imm & 255;
+            let is_byte: bool = (raw_imm & 65536) != 0;
+            let v0: u64 = |pw_cod|::get_val(st, f, m.op_arg0[oidx]);
+            let is_err: bool = io_op == |fir|::IO_ERROR_WRITE || io_op == |fir|::IO_ERROR_WRITE_LINE;
+            let is_line: bool = io_op == |fir|::IO_CONSOLE_WRITE_LINE || io_op == |fir|::IO_ERROR_WRITE_LINE;
+            transition {
+                is_byte && io_op == |fir|::IO_CONSOLE_WRITE -> {
+                    let b: [u8; 1] = [(v0 & 255) as u8];
+                    host_console_write_stdout(env, @b[..])
+                },
+                |fir|::is_stream_write(io_op) -> {
+                    let dptr: u64 = |pw_cod|::mem_read_le(st, v0, 8);
+                    let slen: u64 = |pw_cod|::mem_read_le(st, |pw_cod|::add_addr(v0, 8), 8);
+                    let rc0: u8 = svc_write_console(st, env, dptr, slen, is_err, out_rval);
+                    match rc0 == CHK_HOST_OK && is_line {
+                        true -> {
+                            let nl: [u8; 1] = [10u8];
+                            match is_err {
+                                true -> host_console_write_stderr(env, @nl[..]),
+                                _ -> host_console_write_stdout(env, @nl[..])
+                            }
+                        },
+                        _ -> rc0
+                    }
+                },
+                _ -> CHK_HOST_DENIED
+            }
+        }
     }
 
     machine svc_write_console(

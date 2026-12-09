@@ -33,7 +33,7 @@ public machine lifecycle_example(
 // Deref field write through `@mutable`/`@write` (positive `+f_off`, width-aware or aggregate copy):
 machine emit_deref_field_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, borrow_p: u64, src_v: u64, f_off: u64, ty: u16) -> bool terminates? {
     transition vb <= 16777216 && src_v > 0 && src_v <= |fir|::MAX_VALS && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < |fir|::MAX_PLACES && f_off <= 33554432 {
-        true -> match |fir|::is_data_type(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE {
+        true -> match |xops|::is_record_or_layout(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE {
             true -> do_dfw_agg(prog, ir, out, plan, vb, borrow_p, src_v, f_off as u32, ty),
             _ -> do_dfw(ir, plan, out, vb, borrow_p, src_v, f_off as u32, ty)
         },
@@ -45,7 +45,7 @@ machine emit_deref_field_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let is_pk_v: bool = sdi > 0 && sdi < |fir|::MAX_INSTS && ir.insts[sdi].op == |fir|::OP_SIMD_PACKED && (ir.insts[sdi].imm & 255) != 59;
         let is_zero_const: bool = src_v < |fir|::MAX_VALS && ir.vals[src_v].kind == |fir|::VAL_CONST_INT;
         let fsz: u64 = match {
-            |fir|::is_data_type(ty) -> |xops|::type_byte_size(prog, ty),
+            |xops|::is_record_or_layout(ty) -> |xops|::type_byte_size(prog, ty),
             ty == |fir|::TY_SLICE -> 16,
             ty == |fir|::TY_ARRAY -> |xpln|::arr_val_byte_size(prog, ir, src_v),
             _ -> 0
@@ -140,9 +140,9 @@ machine emit_make_case(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         };
         let sdi: u64 = ir.vals[vid].def_inst;
         let is_pk_v: bool = sdi > 0 && sdi < |fir|::MAX_INSTS && ir.insts[sdi].op == |fir|::OP_SIMD_PACKED && (ir.insts[sdi].imm & 255) != 59;
-        let is_agg_f: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_ARRAY || bty == |fir|::TY_SLICE;
+        let is_agg_f: bool = |xops|::is_record_or_layout(bty) || bty == |fir|::TY_ARRAY || bty == |fir|::TY_SLICE;
         let fsz: u64 = match {
-            |fir|::is_data_type(bty) -> |xops|::type_byte_size(prog, bty),
+            |xops|::is_record_or_layout(bty) -> |xops|::type_byte_size(prog, bty),
             bty == |fir|::TY_SLICE -> 16,
             bty == |fir|::TY_ARRAY -> |xpln|::arr_val_byte_size(prog, ir, vid),
             _ -> 0
@@ -286,7 +286,7 @@ machine emit_make_subslice(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan
         let a_off: u64 = |xops|::place_off(ir, arr_p);
         let h_off: u64 = |xops|::place_off(ir, hdr_p);
         let elem_ty: u16 = ir.places[arr_p].elem_type;
-        let stride: u64 = match |fir|::is_data_type(elem_ty) { true -> |xops|::type_byte_size(prog, elem_ty), _ -> |fir|::scalar_byte_size(elem_ty) };
+        let stride: u64 = match |xops|::is_record_or_layout(elem_ty) { true -> |xops|::type_byte_size(prog, elem_ty), _ -> |fir|::scalar_byte_size(elem_ty) };
         let sh_imm: u8 = match stride == 2 { true -> 1, _ -> match stride == 4 { true -> 2, _ -> match stride == 8 { true -> 3, _ -> 0 } } };
         let use_imul: bool = stride > 1 && sh_imm == 0 && stride <= 16777216;
         let arr_bt: u16 = |fir|::strip_domains(prog, ir.places[arr_p].type_id);
@@ -395,9 +395,9 @@ machine emit_param_setup_plan(
         let in_r: u8 = |ra|::abi_arg_reg(plan.arch, rk);
         let bty: u16 = match p.type_id > |fir|::TY_QUAL_BASE || p.type_id == |fir|::TY_U32_WRAP || p.type_id == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, p.type_id), _ -> p.type_id };
         let reg_cnt: u64 = |xops|::abi_reg_count(abi);
-        let sz: u64 = match |fir|::is_data_type(bty) { true -> |xops|::type_byte_size(prog, bty), _ -> 8 };
-        let is_2reg: bool = |xops|::is_sysv_abi(abi) && (bty == |fir|::TY_SLICE || (|fir|::is_data_type(bty) && sz > 8 && sz <= 16));
-        let is_big_sysv: bool = |xops|::is_sysv_abi(abi) && |fir|::is_data_type(bty) && sz > 16;
+        let sz: u64 = match |xops|::is_record_or_layout(bty) { true -> |xops|::type_byte_size(prog, bty), _ -> 8 };
+        let is_2reg: bool = |xops|::is_sysv_abi(abi) && (bty == |fir|::TY_SLICE || (|xops|::is_record_or_layout(bty) && sz > 8 && sz <= 16));
+        let is_big_sysv: bool = |xops|::is_sysv_abi(abi) && |xops|::is_record_or_layout(bty) && sz > 16;
         let is_vec: bool = |fir|::is_simd_type(bty);
         let nrk: u64 = next_lps_rk(rk, reg_cnt, p.kind != |fir|::PLACE_PARAM || is_er || is_big_sysv || is_vec, is_2reg);
         let need_ld: bool = p.kind == |fir|::PLACE_PARAM && !is_er && !is_vec && preg != |ra|::REG_NONE && in_r == |ra|::REG_NONE;
@@ -663,7 +663,7 @@ machine emit_store_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @
         is_fp && pr != |ra|::REG_NONE && vb <= 16777216 && src_v > 0 && src_v <= |fir|::MAX_VALS -> |xops|::x64_sse_rbp_reg(out, pfx, 16, pr, |xops|::val_off(plan, vb, src_v)),
         is_fp && sr != |ra|::REG_NONE && dst_p > 0 && dst_p < |fir|::MAX_PLACES -> |xops|::x64_sse_rbp_reg(out, pfx, 17, sr, |xops|::place_off(ir, dst_p)),
         !is_fp && !is_vec && pr != |ra|::REG_NONE -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, src_v, pr),
-        !is_fp && !is_vec && sr != |ra|::REG_NONE && dst_p > 0 && dst_p <= ir.place_count && dst_p < |fir|::MAX_PLACES && !|fir|::is_data_type(ty) && ty != |fir|::TY_ARRAY -> (
+        !is_fp && !is_vec && sr != |ra|::REG_NONE && dst_p > 0 && dst_p <= ir.place_count && dst_p < |fir|::MAX_PLACES && !|xops|::is_record_or_layout(ty) && ty != |fir|::TY_ARRAY -> (
             |xpln|::x64_mov_rr(out, 0, sr) && |xops|::emit_rbp_store_typed(out, |xops|::place_off(ir, dst_p), ty)
         ),
         _ -> |xpln|::emit_store(prog, ir, out, plan, vb, dst_p, src_v, ty)
@@ -1617,7 +1617,7 @@ machine emit_call_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
     ) -> bool
     requires vb <= 16777216, first_a <= 512, argc <= 512, first_a + argc <= 512, k < 512, rk <= 64, vk <= 64, sk <= |xops|::X64_STACK_WORDS, vid < |fir|::MAX_VALS terminates? {
         let bty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
-        let is_agg: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_SLICE || bty == |fir|::TY_ARRAY;
+        let is_agg: bool = |xops|::is_record_or_layout(bty) || bty == |fir|::TY_SLICE || bty == |fir|::TY_ARRAY;
         let is_vec: bool = |fir|::is_simd_type(bty);
         let reg_cnt: u64 = |xops|::abi_reg_count(abi);
         let max_v: u64 = match abi == |obuf|::ABI_WIN64 { true -> 4, _ -> 8 };
@@ -1741,7 +1741,7 @@ machine emit_call_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         let vid: u64 = ir.call_args[slot];
         let is_er: bool = (ins.op == |fir|::OP_CALL && |xops|::is_callee_param_erased(prog, ins.arg0, k)) || (vid > 0 && vid < |fir|::MAX_VALS && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
         let bty: u16 = match !is_er && vid > 0 && vid < |fir|::MAX_VALS { true -> |fir|::strip_domains(prog, ir.vals[vid].type_id), _ -> |fir|::TY_NONE };
-        let is_agg: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_SLICE || bty == |fir|::TY_ARRAY;
+        let is_agg: bool = |xops|::is_record_or_layout(bty) || bty == |fir|::TY_SLICE || bty == |fir|::TY_ARRAY;
         let is_vec: bool = |fir|::is_simd_type(bty);
         let reg_cnt: u64 = |xops|::abi_reg_count(abi);
         transition {
