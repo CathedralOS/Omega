@@ -14,6 +14,7 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as 
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_data_init.omg as ldin;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_calls.omg as lcal;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt.omg as lprt;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_match_block.omg as lmat;
@@ -1130,10 +1131,14 @@ machine lower_record_init(src: @[u8], prog: @mutable |pops|::ProgramArena, mono:
         _ -> |lcor|::fail_zero_d(ir, 185, pos)
     }
     machine walk(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, pid: u64, did: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
-        transition {
+        let done_n: u64 = match {
             |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < 4094 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_SEMI -> (cur + 2),
             cur < 4093 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_DOT2 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_RBRACE && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_SEMI -> (cur + 3),
-            true -> step(src, prog, mono, prov, ts, cur, pid, did, base, ir)
+            _ -> 0
+        };
+        transition done_n > 0 {
+            true -> match |ldin|::emit_data_construction_reqs(src, prog, mono, did, pid, |lcor|::tok_abs_start(ts, cur, base), ir) { true -> done_n, _ -> 0 },
+            _ -> step(src, prog, mono, prov, ts, cur, pid, did, base, ir)
         }
     }
     machine step(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, pid: u64, did: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
@@ -1145,9 +1150,35 @@ machine lower_record_init(src: @[u8], prog: @mutable |pops|::ProgramArena, mono:
     }
 }
 
-// Lower `mutable a: [T; N];` or `let a: [u8; N] = "ascii\n\x41";` -> next_tok (0 = fail).
+// Lower `mutable a: [T; N];` or `let a: [u8; N] = "ascii\n\x41";` (and array type aliases) -> next_tok (0 = fail).
 machine lower_let_array(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, lb_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, base: u64, ir: @mutable |fir|::FlatIR) -> u64
 requires lb_i < 4087 terminates? {
+    transition |lcor|::tok_kind(ts, lb_i) != |lex|::TOK_LBRACKET {
+        true -> do_alias_arr(src, prog, mono, prov, ts, lb_i, n_pos, n_len, mut_flag, base, ir),
+        _ -> do_bracket_arr(src, prog, mono, prov, ts, lb_i, n_pos, n_len, mut_flag, base, ir)
+    }
+    machine do_alias_arr(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, ty_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, base: u64, ir: @mutable |fir|::FlatIR) -> u64
+    requires ty_i < 4087 terminates? {
+        let term_i: u64 = find_arr_term(ts, ty_i);
+        let t_s: u64 = |lcor|::tok_abs_start(ts, ty_i, base);
+        let e_tok: u64 = match term_i > ty_i && term_i < 4090 { true -> term_i - 1, _ -> ty_i };
+        let l_s: u64 = |lcor|::tok_abs_start(ts, e_tok, base);
+        let l_l: u64 = |lcor|::tok_len(ts, e_tok);
+        let t_e: u64 = match term_i > ty_i && l_s < 1000000000 && l_l < 1000000000 { true -> l_s + l_l, _ -> 0 };
+        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
+        let cur_d: u64 = mono.cur_depth;
+        let rt: |mcor|::ResolvedType = match t_e > t_s && t_e <= src.length {
+            true -> |mono|::resolve_type_mono(src, prog, mono, t_s, t_e - t_s, @cur_s, cur_d),
+            _ -> |mcor|::ResolvedType { type_id: |fir|::TY_NONE, elem_type: 0, array_len: 0, copy_kind: 0, ok: false }
+        };
+        let dm: u64 = match rt.ok { true -> |fir|::type_domain_mask(prog, rt.type_id), _ -> 0 };
+        transition rt.ok && |fir|::strip_domains(prog, rt.type_id) == |fir|::TY_ARRAY && rt.elem_type != |fir|::TY_NONE && rt.array_len <= 16777216 && term_i > ty_i && term_i < 4090 {
+            true -> dispatch_arr(src, prog, mono, prov, ts, term_i, n_pos, n_len, mut_flag, rt.type_id, dm, rt.elem_type, rt.array_len, |fir|::TY_NONE, 0, base, ir),
+            _ -> |lcor|::fail_zero_d(ir, 186, n_pos)
+        }
+    }
+    machine do_bracket_arr(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, lb_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, base: u64, ir: @mutable |fir|::FlatIR) -> u64
+    requires lb_i < 4087 terminates? {
     let semi_i: u64 = find_arr_semi(ts, lb_i + 1, 0);
     let et_pos: u64 = |lcor|::tok_abs_start(ts, lb_i + 1, base);
     let et_end_tok: u64 = match semi_i > lb_i + 1 && semi_i < 4088 { true -> semi_i - 1, _ -> lb_i + 1 };
@@ -1206,6 +1237,7 @@ requires lb_i < 4087 terminates? {
         true -> dispatch_arr(src, prog, mono, prov, ts, term_i, n_pos, n_len, mut_flag, arr_ty, arr_dm, ety, n_ev.val, in_ety, in_len, base, ir),
         _ -> |lcor|::fail_zero_d(ir, 186, n_pos)
     }
+    }
     machine dispatch_arr(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, term_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, arr_ty: u16, arr_dm: u64, ety: u16, arr_len: u64, in_ety: u16, in_len: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
     requires term_i < 4090, arr_len <= 16777216 terminates? {
         transition {
@@ -1215,7 +1247,7 @@ requires lb_i < 4087 terminates? {
                 -> alloc_str_arr(src, ts, term_i + 1, term_i + 3, n_pos, n_len, mut_flag, arr_len, base, ir),
             arr_dm == 0 && arr_len <= 128 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_LBRACKET
                 -> alloc_lit_arr(src, prog, mono, prov, ts, term_i + 2, n_pos, n_len, mut_flag, ety, arr_len, base, ir),
-            arr_dm == 0 && arr_len <= 128 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, term_i + 2) == |lex|::TOK_SEMI
+            arr_dm == 0 && arr_len <= 128 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, term_i + 2) == |lex|::TOK_SEMI && |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, term_i + 1, base), |lcor|::tok_len(ts, term_i + 1)) == 0
                 -> alloc_const_arr(src, prog, ts, term_i + 1, term_i + 3, n_pos, n_len, mut_flag, ety, arr_len, base, ir),
             arr_dm != 0 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && (|lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_STRING || |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_LBRACKET)
                 -> { _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, n_pos); 0 },
@@ -2219,6 +2251,7 @@ requires let_idx < 4084 terminates? {
             || |ldix|::check_indexed_domain_let(src, prog, mono, ts, t_s, t_e, eq_i + 1, base, ir);
         transition {
             pti.type_id != |fir|::TY_NONE && !dom_idx_ok -> fail_mono_k(ir, |arena|::CHK_DOMAIN_MISMATCH, n_pos),
+            |fir|::strip_domains(prog, pti.type_id) == |fir|::TY_ARRAY && ty_start_i < 4087 -> lower_let_array(src, prog, mono, prov, ts, ty_start_i, n_pos, n_len, mut_flag, base, ir),
             pti.type_id != |fir|::TY_NONE -> dispatch_init(src, prog, mono, prov, ts, eq_i + 1, n_pos, n_len, mut_flag, writable_referent, pti.type_id, pti.elem_type, base, ir),
             mono.err_code != 0 -> fail_mono_k(ir, mono.err_code, n_pos),
             _ -> |lcor|::fail_zero_d(ir, 193, n_pos)
@@ -2269,8 +2302,7 @@ requires let_idx < 4084 terminates? {
             && |lcor|::tok_kind(ts, expr_i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, expr_i + 4) == |lex|::TOK_IDENT
             && |lcor|::tok_kind(ts, expr_i + 5) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, expr_i + 6) == |lex|::TOK_IDENT;
         transition {
-            pid > 0 && is_sum_ctor -> |lmat|::lower_sum_init(src, prog, mono, prov, ts, expr_i, pid, did, base, ir),
-            pid > 0 && is_q_sum_ctor -> |lmat|::lower_sum_init(src, prog, mono, prov, ts, expr_i + 4, pid, did, base, ir),
+            pid > 0 && (is_sum_ctor || is_q_sum_ctor) -> |lmat|::lower_sum_init(src, prog, mono, prov, ts, expr_i, pid, did, base, ir),
             pid > 0 && is_lit && !is_some_rec && !|fir|::is_qual_type(ty) -> lower_record_init(src, prog, mono, prov, ts, expr_i, pid, did, base, ir),
             pid > 0 -> init_record_expr(src, prog, mono, prov, ts, expr_i, pid, n_pos, ty, base, ir),
             _ -> 0

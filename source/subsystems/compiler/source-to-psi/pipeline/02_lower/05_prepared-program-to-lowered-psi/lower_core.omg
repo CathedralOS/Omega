@@ -8,6 +8,7 @@ use representations/layout.omg as lay;
 use representations/mono.omg as mono;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/const_patterns.omg as cpat;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
 
 public machine span_eq(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
     transition {
@@ -124,7 +125,7 @@ public machine lookup_machine_decl(src: @[u8], prog: @|pops|::ProgramArena, cur_
 }
 
 public machine lookup_data_decl(src: @[u8], prog: @|pops|::ProgramArena, name_s: u64, name_l: u64) -> u64 terminates? {
-    |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_DATA, false, name_s, name_l)
+    |lali|::lookup_data_or_alias_unqual(src, prog, prog.mods.active_fid, name_s, name_l)
 }
 
 public machine lookup_const_decl(src: @[u8], prog: @|pops|::ProgramArena, name_s: u64, name_l: u64) -> u64 terminates? {
@@ -133,7 +134,10 @@ public machine lookup_const_decl(src: @[u8], prog: @|pops|::ProgramArena, name_s
 
 // Resolve `|alias|::name` from cur_fid via ProgramArena.mods / imports[] -> files[] -> visibility-checked Decl[].
 public machine lookup_qualified_decl(src: @[u8], prog: @|pops|::ProgramArena, cur_fid: u64, alias_s: u64, alias_l: u64, name_s: u64, name_l: u64, want_kind: u8) -> u64 terminates? {
-    |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, alias_s, alias_l, name_s, name_l, want_kind)
+    transition want_kind == |arena|::DECL_DATA {
+        true -> |lali|::lookup_data_or_alias_qual(src, prog, cur_fid, alias_s, alias_l, name_s, name_l),
+        _ -> |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, alias_s, alias_l, name_s, name_l, want_kind)
+    }
 }
 
 machine resolve_omega_special_ty(src: @[u8], prog: @|pops|::ProgramArena, did: u64, qn: |ptab|::QualNameSpan, cdid: u64) -> u16 terminates? {

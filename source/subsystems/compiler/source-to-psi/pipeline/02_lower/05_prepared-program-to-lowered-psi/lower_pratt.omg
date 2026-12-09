@@ -375,6 +375,31 @@ public machine lower_byte_obs_word_call(src: @[u8], prog: @|pops|::ProgramArena,
     }
 }
 
+machine is_qual_sum_variant(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, i: u64, cur_fid: u64, a_s: u64, a_l: u64, n_s: u64, n_l: u64, base: u64) -> bool terminates? {
+    transition i < 4087 && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 6) == |lex|::TOK_IDENT {
+        true -> {
+            let did: u64 = |lcor|::lookup_qualified_decl(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_DATA);
+            did > 0 && did < |arena|::MAX_DECLS && |lcor|::is_sum_decl(prog, did)
+                && |lcor|::find_sum_variant(src, prog, did, |lcor|::tok_abs_start(ts, i + 6, base), |lcor|::tok_len(ts, i + 6)).found
+        },
+        _ -> false
+    }
+}
+
+machine span_has_semi_nb(src: @[u8], i: u64, e: u64) -> bool terminates? {
+    transition i < e && i < src.length {
+        true -> match src[i] == 59 { true -> true, _ -> span_has_semi_nb(src, i + 1, e) },
+        _ -> false
+    }
+}
+
+machine is_slice_type_span_nb(src: @[u8], s: u64, e: u64) -> bool terminates? {
+    transition s < e && e - s > 2 && e <= src.length {
+        true -> (src[s] == 91 && src[e - 1] == 93 && !span_has_semi_nb(src, s + 1, e - 1)),
+        _ -> false
+    }
+}
+
 // Qualified `|alias|::name`, `|alias|::callee(args...)`, or `|alias|::callee::<...>(args...)` atom lowerer.
 public machine lower_qualified_atom(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
 requires i < 4089 terminates? {
@@ -400,10 +425,13 @@ requires i < 4089 terminates? {
         let k5: u16 = |lcor|::tok_kind(ts, i + 5);
         let k6: u16 = |lcor|::tok_kind(ts, i + 6);
         let is_mem_tf: bool = k5 == |lex|::TOK_COLON2 && (k6 == |lex|::TOK_IDENT || k6 == |lex|::TOK_WRITE) && i < 4083 && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 8) == |lex|::TOK_LT;
+        let is_q_sum: bool = !is_mem_tf && is_qual_sum_variant(src, prog, ts, i, cur_fid, a_s, a_l, n_s, n_l, base);
         transition {
             is_mem_tf -> lower_path_tf_call(src, prog, mono, prov, ts, i + 4, base, expected_ty, ir),
             k5 == |lex|::TOK_COLON2 && k6 == |lex|::TOK_LT
                 -> do_q_tf_call(src, prog, mono, prov, ts, i + 6, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir),
+            is_q_sum && i < 4087
+                -> do_q_sum_case(src, prog, mono, prov, ts, i + 6, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir),
             k5 == |lex|::TOK_COLON2 && (k6 == |lex|::TOK_IDENT || k6 == |lex|::TOK_WRITE) && i < 4086 && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_LPAREN
                 -> |lpth|::lower_path_call(src, prog, mono, prov, ts, n_s, n_l, |lcor|::tok_abs_start(ts, i + 6, base), |lcor|::tok_len(ts, i + 6), i + 8, 0, pos, base, expected_ty, ir),
             k5 == |lex|::TOK_COLON2 && k6 == |lex|::TOK_IDENT && i < 4087
@@ -531,12 +559,16 @@ requires i < 4089 terminates? {
     machine lower_native_borrow(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ts: @|lex|::TokenStream, nb_op: u8, arg_i: u64, targ_s: u64, targ_e: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
         let cur_s: |mcor|::TypeSubst = mono.cur_subst;
         let cur_d: u64 = mono.cur_depth;
-        let elem_ty: u16 = match targ_e > targ_s {
-            true -> |mono|::resolve_type_mono(src, prog, mono, targ_s, targ_e - targ_s, @cur_s, cur_d).type_id,
+        let is_sl_targ: bool = is_slice_type_span_nb(src, targ_s, targ_e);
+        let elem_ty: u16 = match {
+            is_sl_targ && targ_s < targ_e && targ_e - targ_s > 2
+                -> |mono|::resolve_type_mono(src, prog, mono, targ_s + 1, (targ_e - targ_s) - 2, @cur_s, cur_d).type_id,
+            targ_e > targ_s
+                -> |mono|::resolve_type_mono(src, prog, mono, targ_s, targ_e - targ_s, @cur_s, cur_d).type_id,
             _ -> |fir|::TY_NONE
         };
         transition nb_op == 3 {
-            true -> do_upgrade(src, ts, arg_i, elem_ty, pos, base, ir),
+            true -> do_upgrade(src, ts, arg_i, is_sl_targ, elem_ty, pos, base, ir),
             _ -> do_borrow_at(src, ts, arg_i, nb_op, elem_ty, pos, base, ir)
         }
         machine do_borrow_at(src: @[u8], ts: @|lex|::TokenStream, arg_i: u64, nb_op: u8, elem_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
@@ -549,24 +581,25 @@ requires i < 4089 terminates? {
                 _ -> |lcor|::err_expr_d(ir, 165, pos)
             }
         }
-        machine do_upgrade(src: @[u8], ts: @|lex|::TokenStream, arg_i: u64, elem_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        machine do_upgrade(src: @[u8], ts: @|lex|::TokenStream, arg_i: u64, is_sl: bool, elem_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
             transition arg_i < 4093 && |lcor|::tok_kind(ts, arg_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, arg_i + 1) == |lex|::TOK_RPAREN {
-                true -> find_p(src, ts, arg_i, elem_ty, pos, base, ir),
+                true -> find_p(src, ts, arg_i, is_sl, elem_ty, pos, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 165, pos)
             }
         }
-        machine find_p(src: @[u8], ts: @|lex|::TokenStream, arg_i: u64, elem_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
+        machine find_p(src: @[u8], ts: @|lex|::TokenStream, arg_i: u64, is_sl: bool, elem_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
         requires arg_i < 4093 terminates? {
             let pid: u64 = |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, arg_i, base), |lcor|::tok_len(ts, arg_i));
             transition pid > 0 && pid < |fir|::MAX_PLACES {
-                true -> emit_up(pid, elem_ty, arg_i + 2, pos, ir),
+                true -> emit_up(pid, is_sl, elem_ty, arg_i + 2, pos, ir),
                 _ -> |lcor|::err_expr_d(ir, 165, pos)
             }
         }
-        machine emit_up(pid: u64, elem_ty: u16, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
+        machine emit_up(pid: u64, is_sl: bool, elem_ty: u16, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
         requires pid < |fir|::MAX_PLACES terminates? {
             let ety: u16 = match elem_ty != |fir|::TY_NONE { true -> elem_ty, _ -> ir.places[pid].elem_type };
-            emit_nb(|fir|::OP_NATIVE_UPGRADE_MUT, |fir|::TY_BORROW_MUT, pid, ety as u64, |fir|::ACCESS_MUT, next_i, pos, ir)
+            let bty: u16 = match is_sl || ir.places[pid].type_id == |fir|::TY_SLICE { true -> |fir|::TY_SLICE, _ -> |fir|::TY_BORROW_MUT };
+            emit_nb(|fir|::OP_NATIVE_UPGRADE_MUT, bty, pid, ety as u64, |fir|::ACCESS_MUT, next_i, pos, ir)
         }
         machine emit_nb(op: u8, bty: u16, a0: u64, a1: u64, imm: u64, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
             ir.has_borrow = 1;

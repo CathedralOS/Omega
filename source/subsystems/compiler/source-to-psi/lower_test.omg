@@ -873,3 +873,52 @@ machine lower_layouts_and_foreign_contracts(ts: @mutable |lex|::TokenStream, pro
 {
     require_true(test_layouts_and_foreign_contracts(ts, prog, mono, ir));
 }
+
+machine test_data_reqs_invokes_and_aliases(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+    mutable cs: |cst|::CheckState;
+
+    // 1. Record construction enforces `data ... requires` (positive + negative twin).
+    let rec_pos: [u8; 102] = "data Pos [copy] requires self.v > 0 { v: u64; } machine ok() -> u64 { let p: Pos = Pos { v: 1 }; p.v }";
+    let ok_rec_pos: bool = |index|::scan_file(@rec_pos[..], ts, prog)
+        && lower_plain(@rec_pos[..], prog, mono, 2, ts, ir) && ir.ok
+        && |chk|::check_machine(prog, ir, @mutable cs);
+    let rec_neg: [u8; 103] = "data Pos [copy] requires self.v > 0 { v: u64; } machine bad() -> u64 { let p: Pos = Pos { v: 0 }; p.v }";
+    let ok_rec_neg: bool = |index|::scan_file(@rec_neg[..], ts, prog)
+        && lower_plain(@rec_neg[..], prog, mono, 2, ts, ir) && ir.ok
+        && !|chk|::check_machine(prog, ir, @mutable cs);
+
+    // 2. Sum construction enforces variant inhabitation under `data ... requires` (positive + negative twin).
+    let sum_pos: [u8; 195] = "data Val<T> [copy] requires ((self in Val::I) && T == i32) || ((self in Val::B) && T == bool) { case I(v: i32); case B(v: bool); } machine ok() -> u64 { let x: Val<bool> = Val::B { v: true }; 0 }";
+    let ok_sum_pos: bool = |index|::scan_file(@sum_pos[..], ts, prog)
+        && lower_plain(@sum_pos[..], prog, mono, 2, ts, ir) && ir.ok
+        && |chk|::check_machine(prog, ir, @mutable cs);
+    let sum_neg: [u8; 195] = "data Val<T> [copy] requires ((self in Val::I) && T == i32) || ((self in Val::B) && T == bool) { case I(v: i32); case B(v: bool); } machine bad() -> u64 { let x: Val<i32> = Val::B { v: true }; 0 }";
+    let ok_sum_neg: bool = |index|::scan_file(@sum_neg[..], ts, prog)
+        && !lower_plain(@sum_neg[..], prog, mono, 2, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED;
+
+    // 3. Boundary provider indirect callable call enforces `invokes` ceiling (positive + negative twin).
+    let inv_pos: [u8; 193] = "data H = machine(x: u32) -> u32 reaches none; boundary trait R { machine run(f: H, x: u32) -> u32 reaches none invokes f; } P satisfies R { machine run(f: H, x: u32) -> u32 invokes f { f(x) } }";
+    let s_ip: bool = |index|::scan_file(@inv_pos[..], ts, prog);
+    let d_ip: u64 = find_last_machine_did(prog);
+    let ok_inv_pos: bool = s_ip && lower_plain(@inv_pos[..], prog, mono, d_ip, ts, ir) && ir.ok;
+    let inv_neg: [u8; 173] = "data H = machine(x: u32) -> u32 reaches none; boundary trait R { machine run(f: H, x: u32) -> u32 reaches none; } P satisfies R { machine run(f: H, x: u32) -> u32 { f(x) } }";
+    let s_in: bool = |index|::scan_file(@inv_neg[..], ts, prog);
+    let d_in: u64 = find_last_machine_did(prog);
+    let ok_inv_neg: bool = s_in && !lower_plain(@inv_neg[..], prog, mono, d_in, ts, ir) && !ir.ok && ir.err_kind == 45;
+
+    // 4. Transparent generic array alias literal init and local array copy.
+    let arr_pos: [u8; 109] = "data Bytes<const N: u64> = [u8; N]; machine ok() -> u8 { let a: Bytes<2> = [1, 2]; let b: [u8; 2] = a; b[1] }";
+    let ok_arr_pos: bool = |index|::scan_file(@arr_pos[..], ts, prog)
+        && lower_plain(@arr_pos[..], prog, mono, 2, ts, ir) && ir.ok
+        && |chk|::check_machine(prog, ir, @mutable cs);
+
+    ok_rec_pos && ok_rec_neg && ok_sum_pos && ok_sum_neg && ok_inv_pos && ok_inv_neg && ok_arr_pos
+}
+
+machine lower_data_reqs_invokes_and_aliases(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_data_reqs_invokes_and_aliases(ts, prog, mono, ir));
+}
