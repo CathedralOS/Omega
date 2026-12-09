@@ -458,7 +458,7 @@ struct ScopeState {
     pool: Option<Arc<PoolState>>,
     pending: AtomicUsize,
     panic: Mutex<Option<Box<dyn Any + Send>>>,
-    done_mu: Mutex<()>,
+    done_mu: Mutex<bool>,
     done_cv: Condvar,
     local_queue: Mutex<VecDeque<Task>>,
 }
@@ -473,7 +473,8 @@ impl ScopeState {
 
     fn finish_one(&self) {
         if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
-            let _guard = self.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+            let mut done = self.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+            *done = true;
             self.done_cv.notify_one();
         }
     }
@@ -539,11 +540,13 @@ where
     R: Send,
 {
     let pool = current_pool().filter(|p| p.workers > 1);
+    // Start `pending` at 1 for the root `op` call so spawned tasks cannot drive
+    // `pending` to 0 (and touch `done_mu`) before `op` finishes spawning.
     let state = ScopeState {
         pool,
-        pending: AtomicUsize::new(0),
+        pending: AtomicUsize::new(1),
         panic: Mutex::new(None),
-        done_mu: Mutex::new(()),
+        done_mu: Mutex::new(false),
         done_cv: Condvar::new(),
         local_queue: Mutex::new(VecDeque::new()),
     };
@@ -555,17 +558,24 @@ where
     let body_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| op(&scope_handle)));
 
     if let Some(pool) = state.pool.as_ref() {
-        while state.pending.load(Ordering::Acquire) > 0 {
-            if let Some(task) = pool.try_pop() {
-                task.execute();
-            } else {
-                let guard = state.done_mu.lock().unwrap_or_else(|e| e.into_inner());
-                if state.pending.load(Ordering::Acquire) > 0 {
-                    let _ = state.done_cv.wait_timeout(guard, Duration::from_micros(50));
+        if state.pending.fetch_sub(1, Ordering::AcqRel) > 1 {
+            while state.pending.load(Ordering::Acquire) > 0 {
+                if let Some(task) = pool.try_pop() {
+                    task.execute();
+                } else {
+                    let guard = state.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+                    if !*guard {
+                        let _ = state.done_cv.wait_timeout(guard, Duration::from_micros(50));
+                    }
                 }
             }
+            // Wait until the single final worker has both set `*done = true` and
+            // released `done_mu` so no worker can access `state` after return.
+            let mut done = state.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+            while !*done {
+                done = state.done_cv.wait(done).unwrap_or_else(|e| e.into_inner());
+            }
         }
-        let _guard = state.done_mu.lock().unwrap_or_else(|e| e.into_inner());
     } else {
         loop {
             let next = state
@@ -617,13 +627,13 @@ where
         step: usize,
         remaining_helpers: AtomicUsize,
         panic: Mutex<Option<Box<dyn Any + Send>>>,
-        done_mu: Mutex<()>,
+        done_mu: Mutex<bool>,
         done_cv: Condvar,
         run_worker: &'a W,
     }
 
     unsafe fn run_helper<W: Fn(&AtomicUsize, usize, usize) + Sync>(ptr: *mut ()) {
-        // SAFETY: Caller blocks until `remaining_helpers == 0` and acquires `done_mu`.
+        // SAFETY: Caller waits until `*done == true` under `done_mu` before returning.
         let shared = unsafe { &*ptr.cast::<BatchShared<'_, W>>() };
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             (shared.run_worker)(&shared.next_idx, shared.len, shared.step);
@@ -636,7 +646,8 @@ where
             shared.next_idx.store(shared.len, Ordering::Relaxed);
         }
         if shared.remaining_helpers.fetch_sub(1, Ordering::AcqRel) == 1 {
-            let _guard = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+            let mut done = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+            *done = true;
             shared.done_cv.notify_one();
         }
     }
@@ -648,7 +659,7 @@ where
         step,
         remaining_helpers: AtomicUsize::new(helpers),
         panic: Mutex::new(None),
-        done_mu: Mutex::new(()),
+        done_mu: Mutex::new(false),
         done_cv: Condvar::new(),
         run_worker: &run_worker,
     };
@@ -670,14 +681,19 @@ where
             task.execute();
         } else {
             let guard = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
-            if shared.remaining_helpers.load(Ordering::Acquire) > 0 {
+            if !*guard {
                 let _ = shared
                     .done_cv
                     .wait_timeout(guard, Duration::from_micros(50));
             }
         }
     }
-    let _guard = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+    // Wait until the single final helper has both set `*done = true` and
+    // released `done_mu` so no worker can access `shared` after return.
+    let mut done = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
+    while !*done {
+        done = shared.done_cv.wait(done).unwrap_or_else(|e| e.into_inner());
+    }
 
     if let Err(payload) = caller_res {
         std::panic::resume_unwind(payload);
@@ -820,6 +836,29 @@ mod tests {
                 .map(|x| if x == 17 || x == 33 { Err(x) } else { Ok(x) })
                 .collect();
             assert_eq!(err, Err(17));
+        });
+    }
+
+    #[test]
+    fn repeated_short_batches_and_scopes_keep_stack_barriers_alive_until_final_unlock() {
+        let budget = ExecutionBudget::with_workers(6).unwrap();
+        budget.run(|| {
+            for round in 0..4_000usize {
+                let items = [round, round + 1, round + 2, round + 3];
+                let sum: usize = items.par_iter().map(|&v| v).sum();
+                assert_eq!(sum, round * 4 + 6);
+
+                let acc = AtomicUsize::new(0);
+                scope(|s| {
+                    for k in 1..=4usize {
+                        let acc_ref = &acc;
+                        s.spawn(move |_| {
+                            acc_ref.fetch_add(k, Ordering::Relaxed);
+                        });
+                    }
+                });
+                assert_eq!(acc.load(Ordering::Relaxed), 10);
+            }
         });
     }
 }
