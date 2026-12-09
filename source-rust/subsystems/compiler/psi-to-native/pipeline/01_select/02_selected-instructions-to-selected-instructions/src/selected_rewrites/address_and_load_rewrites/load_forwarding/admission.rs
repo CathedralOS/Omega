@@ -86,6 +86,12 @@ pub(crate) fn admit<'source>(
         .get(block_index)
         .and_then(|block| block.instructions.get(load_index))
         .ok_or(StoredLoadForwardingError::SourceMismatch)?;
+    if crate::selected_rewrites::rewrites::belongs_to_normalized_foreign_call(
+        function,
+        forwarded_load,
+    ) {
+        return Err(StoredLoadForwardingError::UnsupportedInstruction);
+    }
     let load = forwarded_load.id;
     let indexed = matches!(forwarded_load.kind, SelectedInstructionKind::Load8Indexed);
     #[allow(clippy::wildcard_enum_match_arm)]

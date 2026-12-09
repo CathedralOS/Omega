@@ -160,3 +160,37 @@ pub(crate) fn required_stage_phase<E>(
     }
     Ok(phase.clone())
 }
+
+/// Whether `instruction` carries provenance for any `NormalizedForeignCall` in
+/// `function`, either the foreign call itself (return transport /
+/// normalization) or a scalar argument producer (`defining_operation`) whose
+/// exact instruction Stage 09 (`foreign_call_plans`) validates.
+pub(crate) fn belongs_to_normalized_foreign_call(
+    function: &SelectedFunction,
+    instruction: &selected_instructions::SelectedInstruction,
+) -> bool {
+    use target_vocabulary::TargetUnitScalarArgumentSource as Src;
+    !function.normalized_foreign_calls.is_empty()
+        && function.normalized_foreign_calls.iter().any(|record| {
+            record
+                .invocation_site
+                .operation()
+                .is_some_and(|op| instruction.provenance.operations.contains(&op))
+                || record.call.scalar_arguments.iter().any(|arg| {
+                    let op = match arg.source {
+                        Src::Home(home) => Some(home.defining_operation),
+                        Src::IntegerImmediate {
+                            defining_operation, ..
+                        }
+                        | Src::BooleanImmediate {
+                            defining_operation, ..
+                        }
+                        | Src::IeeeFloatImmediate {
+                            defining_operation, ..
+                        } => Some(defining_operation),
+                        Src::BlockParameter(_) | Src::Parameter { .. } => None,
+                    };
+                    op.is_some_and(|op| instruction.provenance.operations.contains(&op))
+                })
+        })
+}

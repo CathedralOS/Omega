@@ -124,6 +124,12 @@ pub(crate) fn admit<'source>(
     let (block_index, extension_index) =
         member_position(function, extension_id).ok_or(RedundantExtensionError::SourceMismatch)?;
     let extension_instruction = &function.blocks[block_index].instructions[extension_index];
+    if crate::selected_rewrites::rewrites::belongs_to_normalized_foreign_call(
+        function,
+        extension_instruction,
+    ) {
+        return Err(RedundantExtensionError::UnsupportedInstruction);
+    }
     let form = extension(extension_instruction.kind)
         .ok_or(RedundantExtensionError::UnsupportedInstruction)?;
     let Some((use_operand, def_operand)) = crate::selected_rewrites::rewrites::carrier_pair(
