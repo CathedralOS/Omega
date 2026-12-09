@@ -2377,6 +2377,54 @@ fn rotate_right_i64_immediate_encodes_rorq_and_rejects_out_of_range_shift() {
 }
 
 #[test]
+fn rotate_right_i32_immediate_encodes_rorl_and_rejects_out_of_range_shift() {
+    let p = phys();
+    let alt = Key {
+        family: Family::RotateRightI32Immediate,
+        variant: 0,
+    };
+
+    // rorl $25, %eax == c1 c8 19
+    let same = encode_x86_64_selected_form(
+        p,
+        Kind::RotateRightI32Immediate { shift: 25 },
+        alt,
+        &views(p, &["rax", "rax"]),
+    )
+    .expect("rorl $25, %eax");
+    assert_eq!(same.bytes(), [0xc1, 0xc8, 0x19]);
+
+    // movl %eax, %r12d; rorl $17, %r12d == 41 89 c4 41 c1 cc 11
+    let distinct = encode_x86_64_selected_form(
+        p,
+        Kind::RotateRightI32Immediate { shift: 17 },
+        alt,
+        &views(p, &["rax", "r12"]),
+    )
+    .expect("movl + rorl $17, %r12d");
+    assert_eq!(distinct.bytes(), [0x41, 0x89, 0xc4, 0x41, 0xc1, 0xcc, 0x11]);
+
+    assert!(
+        encode_x86_64_selected_form(
+            p,
+            Kind::RotateRightI32Immediate { shift: 0 },
+            alt,
+            &views(p, &["rax", "rax"]),
+        )
+        .is_err()
+    );
+    assert!(
+        encode_x86_64_selected_form(
+            p,
+            Kind::RotateRightI32Immediate { shift: 32 },
+            alt,
+            &views(p, &["rax", "rax"]),
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
     let p = phys();
     // `LoadIndexed` / `StoreIndexed` with nonzero disp, scale, and base=r13 SIB edge case.

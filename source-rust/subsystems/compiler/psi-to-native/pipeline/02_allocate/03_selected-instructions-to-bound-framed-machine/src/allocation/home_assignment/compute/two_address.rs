@@ -79,6 +79,7 @@ impl PreparedTwoAddressPreferences {
                         | SelectedInstructionKind::ShiftRightU64Immediate { .. }
                         | SelectedInstructionKind::ShiftRightI64Immediate { .. }
                         | SelectedInstructionKind::RotateRightI64Immediate { .. }
+                        | SelectedInstructionKind::RotateRightI32Immediate { .. }
                         | SelectedInstructionKind::BitwiseAndI64Mask { .. }
                         | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
                         | SelectedInstructionKind::BitwiseOrI64Immediate { .. }

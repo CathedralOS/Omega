@@ -532,6 +532,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::ShiftRightU64Immediate { .. }
         | SelectedInstructionKind::ShiftRightI64Immediate { .. }
         | SelectedInstructionKind::RotateRightI64Immediate { .. }
+        | SelectedInstructionKind::RotateRightI32Immediate { .. }
         | SelectedInstructionKind::BitwiseAndI64Mask { .. }
         | SelectedInstructionKind::ExtractBitsU64 { .. }
         | SelectedInstructionKind::BitwiseAndI64Immediate { .. }

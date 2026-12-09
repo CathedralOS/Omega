@@ -503,6 +503,26 @@ impl<'a> Expressions<'a> {
                     Expr::binary(Binary::Left, source, Expr::constant(u64::from(64 - *shift))),
                 )
             }
+            Kind::RotateRightI32Immediate { shift } if (1..=31).contains(shift) => {
+                let source = Expr::binary(
+                    Binary::And,
+                    self.input(row, 0)?,
+                    Expr::constant(0xffff_ffff),
+                );
+                Expr::binary(
+                    Binary::And,
+                    Expr::binary(
+                        Binary::Or,
+                        Expr::binary(
+                            Binary::Right,
+                            source.clone(),
+                            Expr::constant(u64::from(*shift)),
+                        ),
+                        Expr::binary(Binary::Left, source, Expr::constant(u64::from(32 - *shift))),
+                    ),
+                    Expr::constant(0xffff_ffff),
+                )
+            }
             Kind::MaterializeBooleanEqual
             | Kind::MaterializeBooleanU64LessThan
             | Kind::MaterializeBooleanU64LessOrEqual => {

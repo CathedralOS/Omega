@@ -540,6 +540,47 @@ pub(super) fn fold_scalar_immediates(
                         }
                         continue;
                     }
+                    SelectedInstructionKind::RotateRightI32Immediate { shift }
+                        if inst.operands.len() == 2 && (1..=31).contains(&shift) =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = u64::from((c as u32).rotate_right(u32::from(shift)));
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                u32_clean.insert(dst);
+                            }
+                        } else if !multi_def_vregs.contains(&dst) {
+                            u32_clean.insert(dst);
+                            clean_bits.insert(dst, 32);
+                        }
+                        continue;
+                    }
                     SelectedInstructionKind::WrappingAddI64Immediate { offset }
                         if inst.operands.len() == 2 =>
                     {

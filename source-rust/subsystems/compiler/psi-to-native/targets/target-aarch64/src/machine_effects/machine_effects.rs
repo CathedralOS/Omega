@@ -995,6 +995,7 @@ fn encoded_effects(
         | S::ShiftRightU64Immediate
         | S::ShiftRightI64Immediate
         | S::RotateRightI64Immediate
+        | S::RotateRightI32Immediate
         | S::BitwiseAndI64Mask
         | S::ExtractBitsU64
         | S::WrappingAddI64Immediate

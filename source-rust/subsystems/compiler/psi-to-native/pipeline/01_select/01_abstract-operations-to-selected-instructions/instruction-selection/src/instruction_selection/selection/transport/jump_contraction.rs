@@ -2369,10 +2369,11 @@ pub(crate) fn fuse_rotate_right(
             else {
                 continue;
             };
-            if left0 == left1
-                || sh0.saturating_add(sh1) != 64
-                || src0.virtual_register != src1.virtual_register
-            {
+            if left0 == left1 || src0.virtual_register != src1.virtual_register {
+                continue;
+            }
+            let sum_shift = sh0.saturating_add(sh1);
+            if sum_shift != 64 && sum_shift != 32 {
                 continue;
             }
             let ror_shift = if left0 { sh1 } else { sh0 };
@@ -2380,9 +2381,256 @@ pub(crate) fn fuse_rotate_right(
             let del0 = uses[r0_idx] == 1;
             let del1 = uses[r1_idx] == 1;
 
+            // For 32-bit rotate (`l + r == 32`), verify that `src_reg` is
+            // already zero-extended to 32 bits (so `src >> r` brings in zeros)
+            // and that `dst_op` feeds a single 32-bit masking instruction `z`
+            // in this block. We then rewrite `z` into `RotateRightI32Immediate`
+            // and delete `k` (plus single-use shifts `i0`/`i1`).
+            let is_const_u32_mask =
+                |vreg: selected_instructions::VirtualRegisterId, before: usize| -> bool {
+                    for p in (0..before).rev() {
+                        if deleted[p] {
+                            continue;
+                        }
+                        let inst = &block.instructions[p];
+                        if inst.operands.len() == 1
+                            && inst.operands[0].access == register_model::RegisterOperandAccess::Def
+                            && inst.operands[0].virtual_register == vreg
+                        {
+                            return matches!(
+                                inst.kind,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: semantic_vocabulary::IntegerValue::Unsigned(0xffff_ffff),
+                                }
+                            );
+                        }
+                    }
+                    false
+                };
+
+            let mut target_idx = k;
+            let mut target_dst = dst_op;
+            let mut ror_src_op = src0;
+            let mut del_src_def: Option<usize> = None;
+            let mut is_ror32 = false;
+            if sum_shift == 32 {
+                let src_idx = src_reg.0 as usize;
+                let comb_reg = dst_op.virtual_register;
+                let comb_idx = comb_reg.0 as usize;
+                if src_idx >= vreg_count
+                    || comb_idx >= vreg_count
+                    || defs[src_idx] != 1
+                    || defs[comb_idx] != 1
+                    || uses[comb_idx] != 1
+                    || pinned_or_tied[comb_idx]
+                    || !block.instructions[k].provenance.edges.is_empty()
+                {
+                    continue;
+                }
+                // Check that `src_reg` is zero-extended to <= 32 bits earlier in this block.
+                let mut src_u32_clean = false;
+                let mut src_unmasked: Option<(usize, selected_instructions::SelectedOperand)> =
+                    None;
+                for p in (0..i0.min(i1)).rev() {
+                    if deleted[p] {
+                        continue;
+                    }
+                    let inst = &block.instructions[p];
+                    let def_op = inst.operands.iter().find(|op| {
+                        op.access == register_model::RegisterOperandAccess::Def
+                            && op.virtual_register == src_reg
+                    });
+                    if def_op.is_some() {
+                        src_u32_clean = match inst.kind {
+                            SelectedInstructionKind::ZeroExtendU32
+                            | SelectedInstructionKind::ZeroExtendU16
+                            | SelectedInstructionKind::ZeroExtendU8
+                            | SelectedInstructionKind::RotateRightI32Immediate { .. } => true,
+                            SelectedInstructionKind::BitwiseAndI64Mask { width } => width <= 32,
+                            SelectedInstructionKind::BitwiseAndI64Immediate { mask } => {
+                                mask <= 0xffff_ffff
+                            }
+                            SelectedInstructionKind::BitwiseAndI64 if inst.operands.len() == 3 => {
+                                is_const_u32_mask(inst.operands[0].virtual_register, p)
+                                    || is_const_u32_mask(inst.operands[1].virtual_register, p)
+                            }
+                            _ => false,
+                        };
+                        // If `src_reg` is purely a 32-bit mask of an unmasked operand `raw`,
+                        // `RotateRightI32Immediate` ignores bits 32..63 so we can feed `raw`
+                        // directly and drop the leading mask when `src_reg` has no other uses.
+                        if inst.implicit_uses.is_empty()
+                            && inst.implicit_defs.is_empty()
+                            && inst.provenance.edges.is_empty()
+                            && del0
+                            && del1
+                            && uses[src_idx] == 2
+                            && !pinned_or_tied[src_idx]
+                        {
+                            let raw_op = match inst.kind {
+                                SelectedInstructionKind::ZeroExtendU32
+                                | SelectedInstructionKind::BitwiseAndI64Mask { width: 32 }
+                                | SelectedInstructionKind::BitwiseAndI64Immediate {
+                                    mask: 0xffff_ffff,
+                                } if inst.operands.len() == 2
+                                    && inst.operands[0].access
+                                        == register_model::RegisterOperandAccess::Use =>
+                                {
+                                    Some(inst.operands[0])
+                                }
+                                SelectedInstructionKind::BitwiseAndI64
+                                    if inst.operands.len() == 3
+                                        && inst.operands[0].access
+                                            == register_model::RegisterOperandAccess::Use
+                                        && inst.operands[1].access
+                                            == register_model::RegisterOperandAccess::Use =>
+                                {
+                                    if is_const_u32_mask(inst.operands[1].virtual_register, p) {
+                                        Some(inst.operands[0])
+                                    } else if is_const_u32_mask(
+                                        inst.operands[0].virtual_register,
+                                        p,
+                                    ) {
+                                        Some(inst.operands[1])
+                                    } else {
+                                        None
+                                    }
+                                }
+                                _ => None,
+                            };
+                            if let Some(rop) = raw_op
+                                && rop.fixed_view.is_none()
+                                && rop.tied_to.is_none()
+                                && is_expected_class
+                                    .get(rop.virtual_register.0 as usize)
+                                    .copied()
+                                    .unwrap_or(false)
+                            {
+                                src_unmasked = Some((p, rop));
+                            }
+                        }
+                        break;
+                    }
+                }
+                if !src_u32_clean {
+                    continue;
+                }
+                // Locate the single 32-bit mask consumer `z > k` of `comb_reg`.
+                let mut mask_match: Option<(usize, selected_instructions::SelectedOperand)> = None;
+                for z in (k + 1)..len {
+                    if deleted[z] {
+                        continue;
+                    }
+                    let cand = &block.instructions[z];
+                    if !cand.implicit_uses.is_empty() || !cand.implicit_defs.is_empty() {
+                        continue;
+                    }
+                    let matched_dst = match cand.kind {
+                        SelectedInstructionKind::ZeroExtendU32
+                        | SelectedInstructionKind::BitwiseAndI64Mask { width: 32 }
+                        | SelectedInstructionKind::BitwiseAndI64Immediate { mask: 0xffff_ffff }
+                            if cand.operands.len() == 2
+                                && cand.operands[0].access
+                                    == register_model::RegisterOperandAccess::Use
+                                && cand.operands[0].virtual_register == comb_reg
+                                && cand.operands[1].access
+                                    == register_model::RegisterOperandAccess::Def =>
+                        {
+                            Some(cand.operands[1])
+                        }
+                        SelectedInstructionKind::BitwiseAndI64
+                            if cand.operands.len() == 3
+                                && cand.operands[0].access
+                                    == register_model::RegisterOperandAccess::Use
+                                && cand.operands[1].access
+                                    == register_model::RegisterOperandAccess::Use
+                                && cand.operands[2].access
+                                    == register_model::RegisterOperandAccess::Def
+                                && ((cand.operands[0].virtual_register == comb_reg
+                                    && is_const_u32_mask(
+                                        cand.operands[1].virtual_register,
+                                        z,
+                                    ))
+                                    || (cand.operands[1].virtual_register == comb_reg
+                                        && is_const_u32_mask(
+                                            cand.operands[0].virtual_register,
+                                            z,
+                                        ))) =>
+                        {
+                            Some(cand.operands[2])
+                        }
+                        _ => None,
+                    };
+                    if let Some(mdst) = matched_dst {
+                        if mdst.fixed_view.is_none()
+                            && mdst.tied_to.is_none()
+                            && is_expected_class
+                                .get(mdst.virtual_register.0 as usize)
+                                .copied()
+                                .unwrap_or(false)
+                        {
+                            mask_match = Some((z, mdst));
+                        }
+                        break;
+                    }
+                    if cand
+                        .operands
+                        .iter()
+                        .any(|op| op.virtual_register == comb_reg)
+                    {
+                        break;
+                    }
+                }
+                let Some((z, mdst)) = mask_match else {
+                    continue;
+                };
+                target_idx = z;
+                target_dst = mdst;
+                is_ror32 = true;
+                if let Some((sp, rop)) = src_unmasked {
+                    let work_sp = !block.instructions[sp].provenance.work.is_empty()
+                        || !block.instructions[sp].provenance.obligations.is_empty();
+                    let mut raw_blocked = false;
+                    for m in (sp + 1)..target_idx {
+                        if deleted[m] {
+                            continue;
+                        }
+                        let mid = &block.instructions[m];
+                        let writes_raw = mid.operands.iter().any(|op| {
+                            matches!(
+                                op.access,
+                                register_model::RegisterOperandAccess::Def
+                                    | register_model::RegisterOperandAccess::UseDef
+                            ) && op.virtual_register == rop.virtual_register
+                        });
+                        if writes_raw {
+                            raw_blocked = true;
+                            break;
+                        }
+                        let is_call_barrier = mid.kind.call_target().is_some()
+                            || matches!(
+                                mid.kind,
+                                SelectedInstructionKind::NormalizedForeignCall { .. }
+                                    | SelectedInstructionKind::AtomicFence
+                                    | SelectedInstructionKind::Crash
+                            );
+                        if is_call_barrier && work_sp {
+                            raw_blocked = true;
+                            break;
+                        }
+                    }
+                    if !raw_blocked {
+                        ror_src_op = rop;
+                        del_src_def = Some(sp);
+                    }
+                }
+            }
+
+            let work_k = !block.instructions[k].provenance.work.is_empty()
+                || !block.instructions[k].provenance.obligations.is_empty();
             let earliest = i0.min(i1);
             let mut blocked = false;
-            for m in earliest..k {
+            for m in earliest..target_idx {
                 if deleted[m] {
                     continue;
                 }
@@ -2405,7 +2653,11 @@ pub(crate) fn fuse_rotate_right(
                             | SelectedInstructionKind::AtomicFence
                             | SelectedInstructionKind::Crash
                     );
-                if is_call_barrier && ((del0 && work0 && m > i0) || (del1 && work1 && m > i1)) {
+                if is_call_barrier
+                    && ((del0 && work0 && m > i0)
+                        || (del1 && work1 && m > i1)
+                        || (is_ror32 && work_k && m > k))
+                {
                     blocked = true;
                     break;
                 }
@@ -2413,18 +2665,18 @@ pub(crate) fn fuse_rotate_right(
             if blocked {
                 continue;
             }
-            // If replacing `block.instructions[k]` introduces a new clobber
+            // If replacing `block.instructions[target_idx]` introduces a new clobber
             // (e.g. `WrappingAddI64` (`lea`) -> `RotateRightI64Immediate` (`ror`)
             // on x86-64 clobbers `condition_flags`), ensure every newly clobbered
-            // unit is dead after `k` (overwritten before any use in this block, or
+            // unit is dead after `target_idx` (overwritten before any use in this block, or
             // unused by a Return terminator).
             if clobbers
                 .iter()
-                .any(|u| !block.instructions[k].clobbers.contains(u))
+                .any(|u| !block.instructions[target_idx].clobbers.contains(u))
             {
                 let mut dead_after = false;
                 let mut live_after = false;
-                for m in (k + 1)..len {
+                for m in (target_idx + 1)..len {
                     if deleted[m] {
                         continue;
                     }
@@ -2455,14 +2707,24 @@ pub(crate) fn fuse_rotate_right(
 
             let prov0 = del0.then(|| block.instructions[i0].provenance.clone().into_data());
             let prov1 = del1.then(|| block.instructions[i1].provenance.clone().into_data());
-            let dst_inst = &mut block.instructions[k];
-            dst_inst.kind = SelectedInstructionKind::RotateRightI64Immediate { shift: ror_shift };
+            let prov_k = is_ror32.then(|| block.instructions[k].provenance.clone().into_data());
+            let prov_sp =
+                del_src_def.map(|sp| block.instructions[sp].provenance.clone().into_data());
+            let dst_inst = &mut block.instructions[target_idx];
+            dst_inst.kind = if is_ror32 {
+                SelectedInstructionKind::RotateRightI32Immediate { shift: ror_shift }
+            } else {
+                SelectedInstructionKind::RotateRightI64Immediate { shift: ror_shift }
+            };
             dst_inst.constraint = ror_key;
             dst_inst.operands = vec![
-                selected_instructions::SelectedOperand { operand: 0, ..src0 },
+                selected_instructions::SelectedOperand {
+                    operand: 0,
+                    ..ror_src_op
+                },
                 selected_instructions::SelectedOperand {
                     operand: 1,
-                    ..dst_op
+                    ..target_dst
                 },
             ];
             dst_inst.implicit_uses = implicit_uses.clone();
@@ -2475,6 +2737,17 @@ pub(crate) fn fuse_rotate_right(
             if let Some(p) = prov1 {
                 merge_provenance(&mut dst_inst.provenance, p);
                 deleted[i1] = true;
+            }
+            if let Some(p) = prov_k {
+                merge_provenance(&mut dst_inst.provenance, p);
+                deleted[k] = true;
+                uses[dst_op.virtual_register.0 as usize] =
+                    uses[dst_op.virtual_register.0 as usize].saturating_sub(1);
+            }
+            if let (Some(sp), Some(p)) = (del_src_def, prov_sp) {
+                merge_provenance(&mut dst_inst.provenance, p);
+                deleted[sp] = true;
+                uses[src_reg.0 as usize] = 0;
             }
             uses[r0_idx] = uses[r0_idx].saturating_sub(1);
             uses[r1_idx] = uses[r1_idx].saturating_sub(1);
