@@ -2389,87 +2389,87 @@
       },
       "apps": [
         {
-            "id":  "squalr",
-            "name":  "Squalr",
-            "comparator":  "Rust (nightly --release)",
-            "summary":  "squalr-engine-scanning (6 scan kernels, 1-thread parity)",
-            "verify":  "6/6 BIT-EXACT",
-            "build":  {
-                          "omega_wall_s":  5.3,
-                          "rust_wall_s":  38.6,
-                          "omega_bin_kib":  183,
-                          "rust_bin_kib":  983,
-                          "omega_rss_mib":  5,
-                          "rust_rss_mib":  4.7
-                      },
-            "workloads":  [
-                              {
-                                  "name":  "byte_array_boyer_moore",
-                                  "label":  "Byte Array Boyer-Moore",
-                                  "unit":  "MiB/s",
-                                  "omega_rate":  475.2,
-                                  "rust_rate":  2692.8,
-                                  "omega_ms":  210.42,
-                                  "rust_ms":  37.14,
-                                  "matches":  25600,
-                                  "verify":  "BIT-EXACT"
-                              },
-                              {
-                                  "name":  "byte_array_masked",
-                                  "label":  "Byte Array Masked",
-                                  "unit":  "MiB/s",
-                                  "omega_rate":  125,
-                                  "rust_rate":  559.5,
-                                  "omega_ms":  239.98,
-                                  "rust_ms":  53.62,
-                                  "matches":  7680,
-                                  "verify":  "BIT-EXACT"
-                              },
-                              {
-                                  "name":  "element_scan_u32_scalar",
-                                  "label":  "Element Scan u32 (Scalar)",
-                                  "unit":  "MiB/s",
-                                  "omega_rate":  301.6,
-                                  "rust_rate":  2959.4,
-                                  "omega_ms":  331.6,
-                                  "rust_ms":  33.79,
-                                  "matches":  102400,
-                                  "verify":  "BIT-EXACT"
-                              },
-                              {
-                                  "name":  "element_scan_u32_vector",
-                                  "label":  "Element Scan u32 (Vector)",
-                                  "unit":  "MiB/s",
-                                  "omega_rate":  330.3,
-                                  "rust_rate":  11373.8,
-                                  "omega_ms":  302.75,
-                                  "rust_ms":  8.79,
-                                  "matches":  102400,
-                                  "verify":  "BIT-EXACT"
-                              },
-                              {
-                                  "name":  "pointer_scan_binary",
-                                  "label":  "Pointer Scan (Binary 128)",
-                                  "unit":  "MiB/s",
-                                  "omega_rate":  137.9,
-                                  "rust_rate":  1049.2,
-                                  "omega_ms":  928.21,
-                                  "rust_ms":  122,
-                                  "matches":  32768,
-                                  "verify":  "BIT-EXACT"
-                              },
-                              {
-                                  "name":  "pointer_scan_linear",
-                                  "label":  "Pointer Scan (Linear 4)",
-                                  "unit":  "MiB/s",
-                                  "omega_rate":  341.4,
-                                  "rust_rate":  10403.4,
-                                  "omega_ms":  374.97,
-                                  "rust_ms":  12.3,
-                                  "matches":  1024,
-                                  "verify":  "BIT-EXACT"
-                              }
-                          ]
+          "id": "squalr",
+          "name": "Squalr",
+          "comparator": "Rust (nightly --release)",
+          "summary": "squalr-engine-scanning (6 scan kernels, 1-thread parity)",
+          "verify": "6/6 BIT-EXACT",
+          "build": {
+            "omega_wall_s": 3.8,
+            "rust_wall_s": 29.8,
+            "omega_bin_kib": 75.5,
+            "rust_bin_kib": 980,
+            "omega_rss_mib": 3.9,
+            "rust_rss_mib": 4.7
+          },
+          "workloads": [
+            {
+              "name": "byte_array_boyer_moore",
+              "label": "Byte Array Boyer-Moore",
+              "unit": "MiB/s",
+              "omega_rate": 3192.6,
+              "rust_rate": 2801.9,
+              "omega_ms": 31.32,
+              "rust_ms": 35.69,
+              "matches": 25600,
+              "verify": "BIT-EXACT"
+            },
+            {
+              "name": "byte_array_masked",
+              "label": "Byte Array Masked",
+              "unit": "MiB/s",
+              "omega_rate": 643.3,
+              "rust_rate": 568.6,
+              "omega_ms": 46.63,
+              "rust_ms": 52.76,
+              "matches": 7680,
+              "verify": "BIT-EXACT"
+            },
+            {
+              "name": "element_scan_u32_scalar",
+              "label": "Element Scan u32 (Scalar)",
+              "unit": "MiB/s",
+              "omega_rate": 3573.7,
+              "rust_rate": 3042.1,
+              "omega_ms": 27.98,
+              "rust_ms": 32.87,
+              "matches": 102400,
+              "verify": "BIT-EXACT"
+            },
+            {
+              "name": "element_scan_u32_vector",
+              "label": "Element Scan u32 (Vector)",
+              "unit": "MiB/s",
+              "omega_rate": 10139.6,
+              "rust_rate": 11638.1,
+              "omega_ms": 9.86,
+              "rust_ms": 8.59,
+              "matches": 102400,
+              "verify": "BIT-EXACT"
+            },
+            {
+              "name": "pointer_scan_binary",
+              "label": "Pointer Scan (Binary 128)",
+              "unit": "MiB/s",
+              "omega_rate": 1207.1,
+              "rust_rate": 1167.2,
+              "omega_ms": 106.04,
+              "rust_ms": 109.67,
+              "matches": 32768,
+              "verify": "BIT-EXACT"
+            },
+            {
+              "name": "pointer_scan_linear",
+              "label": "Pointer Scan (Linear 4)",
+              "unit": "MiB/s",
+              "omega_rate": 22866.9,
+              "rust_rate": 14730.3,
+              "omega_ms": 5.6,
+              "rust_ms": 8.69,
+              "matches": 1024,
+              "verify": "BIT-EXACT"
+            }
+          ]
         }
       ]
     }
@@ -7706,48 +7706,48 @@
       },
       "apps": {
         "squalr": {
-          "build_wall_s": 5.3,
-          "rust_wall_s": 38.6,
-          "bin_kib": 183,
-          "rust_bin_kib": 983,
-          "rss_mib": 5,
+          "build_wall_s": 3.8,
+          "rust_wall_s": 29.8,
+          "bin_kib": 75.5,
+          "rust_bin_kib": 980,
+          "rss_mib": 3.9,
           "rust_rss_mib": 4.7,
           "workloads": {
             "byte_array_boyer_moore": [
-              475.2,
-              2692.8,
-              210.42,
-              37.14
+              3192.6,
+              2801.9,
+              31.32,
+              35.69
             ],
             "byte_array_masked": [
-              125,
-              559.5,
-              239.98,
-              53.62
+              643.3,
+              568.6,
+              46.63,
+              52.76
             ],
             "element_scan_u32_scalar": [
-              301.6,
-              2959.4,
-              331.6,
-              33.79
+              3573.7,
+              3042.1,
+              27.98,
+              32.87
             ],
             "element_scan_u32_vector": [
-              330.3,
-              11373.8,
-              302.75,
-              8.79
+              10139.6,
+              11638.1,
+              9.86,
+              8.59
             ],
             "pointer_scan_binary": [
-              137.9,
-              1049.2,
-              928.21,
-              122
+              1207.1,
+              1167.2,
+              106.04,
+              109.67
             ],
             "pointer_scan_linear": [
-              341.4,
-              10403.4,
-              374.97,
-              12.3
+              22866.9,
+              14730.3,
+              5.6,
+              8.69
             ]
           }
         }

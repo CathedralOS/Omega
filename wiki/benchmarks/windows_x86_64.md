@@ -62,20 +62,20 @@ history keeps earlier revisions.
 
 ### App Benchmarks: Squalr (`squalr-engine-scanning`, Omega vs. Rust)
 
-6 real `squalr-engine-scanning` scan kernels built and executed natively on `windows_x86_64` in both Omega (`samples/apps/squalr` at `33acfb3`, built with `omega.exe` at `09ef8f7d331`, updated mechanically in a temporary staging copy for current core domain paths, writable locals, and explicit `requires`/`terminates?`/domain-strip casts) and upstream Rust (`Squalr/Squalr` at pinned commit `568aa7589b68`, `nightly-2026-02-07 --release`, `RAYON_NUM_THREADS=1`). Medians are over 3 runs after 1 warmup run; all 6 workloads verified exact match counts and FNV-1a address/value checksums (**6/6 BIT-EXACT**).
+6 real `squalr-engine-scanning` scan kernels built and executed natively on `windows_x86_64` in both Omega (`CathedralOS/Squalr-Omega` at `ae6c629`, built with `omega.exe` at `09ef8f7d331`) and upstream Rust (`Squalr/Squalr` at pinned commit `568aa7589b68`, `nightly-2026-02-07 --release`, `RAYON_NUM_THREADS=1`). Medians are over 3 runs after 1 warmup run; all 6 workloads verified exact match counts and FNV-1a address/value checksums (**6/6 BIT-EXACT**).
 
-- **Clean build wall time:** `5.3 s` (Omega `omega build --target windows_x86_64`) vs `38.6 s` (Rust clean `CARGO_TARGET_DIR`, `cargo build --release -p squalr-engine-scanning --bin squalr_bench_rust`) — **7.3x** faster
-- **Native PE binary size:** `183.0 KiB` (`187,392` bytes) vs `983.0 KiB` (`1,006,592` bytes) — **5.4x** smaller
-- **Peak working set (Win32 `GetProcessMemoryInfo`):** `5.0 MiB` vs `4.7 MiB`
+- **Clean build wall time:** `3.8 s` (Omega `omega --target windows_x86_64`) vs `29.8 s` (Rust clean `CARGO_TARGET_DIR`, `cargo +nightly-2026-02-07 build --release -p squalr-engine-scanning --bin squalr_bench_rust`) — **7.8x** faster
+- **Native PE binary size:** `75.5 KiB` (`77,312` bytes) vs `980.0 KiB` (`1,003,520` bytes) — **13.0x** smaller
+- **Peak working set (Win32 `GetProcessMemoryInfo`):** `3.9 MiB` vs `4.7 MiB`
 
 | Workload | Verify | Matches | Omega (MiB/s) | Rust (MiB/s) | Share | Omega (ms) | Rust (ms) | Checksum (FNV-1a) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Byte Array (Boyer-Moore) | BIT-EXACT | 25,600 | **475.2** | 2,692.8 | 17.6% | 210.4 | 37.1 | `336097170023527205` |
-| Byte Array (Masked) | BIT-EXACT | 7,680 | **125.0** | 559.5 | 22.3% | 240.0 | 53.6 | `3031459206005545765` |
-| Element Scan u32 (Scalar) | BIT-EXACT | 102,400 | **301.6** | 2,959.4 | 10.2% | 331.6 | 33.8 | `15672750662771237669` |
-| Element Scan u32 (Vector) | BIT-EXACT | 102,400 | **330.3** | 11,373.8 | 2.9% | 302.8 | 8.8 | `15672750662771237669` |
-| Pointer Scan (Binary, 128 ranges) | BIT-EXACT | 32,768 | **137.9** | 1,049.2 | 13.1% | 928.2 | 122.0 | `14117460274232697637` |
-| Pointer Scan (Linear, 4 ranges) | BIT-EXACT | 1,024 | **341.4** | 10,403.4 | 3.3% | 375.0 | 12.3 | `5858831575567069989` |
+| Byte Array (Boyer-Moore) | BIT-EXACT | 25,600 | **3,192.6** | 2,801.9 | 113.9% | 31.3 | 35.7 | `336097170023527205` |
+| Byte Array (Masked) | BIT-EXACT | 7,680 | **643.3** | 568.6 | 113.1% | 46.6 | 52.8 | `3031459206005545765` |
+| Element Scan u32 (Scalar) | BIT-EXACT | 102,400 | **3,573.7** | 3,042.1 | 117.5% | 28.0 | 32.9 | `15672750662771237669` |
+| Element Scan u32 (Vector) | BIT-EXACT | 102,400 | **10,139.6** | 11,638.1 | 87.1% | 9.9 | 8.6 | `15672750662771237669` |
+| Pointer Scan (Binary, 128 ranges) | BIT-EXACT | 32,768 | **1,207.1** | 1,167.2 | 103.4% | 106.0 | 109.7 | `14117460274232697637` |
+| Pointer Scan (Linear, 4 ranges) | BIT-EXACT | 1,024 | **22,866.9** | 14,730.3 | 155.2% | 5.6 | 8.7 | `5858831575567069989` |
 
 ---
 
