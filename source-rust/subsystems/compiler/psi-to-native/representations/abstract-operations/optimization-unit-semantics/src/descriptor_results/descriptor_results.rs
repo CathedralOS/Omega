@@ -215,9 +215,13 @@ fn catalog_graph<'function, 'boundary>(
 ) -> Option<Vec<DescriptorMachine>> {
     let functions = functions.into_iter().collect::<Vec<_>>();
     let boundaries = boundaries.into_iter().collect::<Vec<_>>();
-    let mut identities = BTreeSet::new();
-    for function in &functions {
-        if !identities.insert(function.machine) {
+    if !functions
+        .windows(2)
+        .all(|pair| pair[0].machine < pair[1].machine)
+    {
+        let mut ids: Vec<MachineId> = functions.iter().map(|function| function.machine).collect();
+        ids.sort_unstable();
+        if ids.windows(2).any(|pair| pair[0] == pair[1]) {
             return None;
         }
     }
@@ -386,13 +390,32 @@ fn adapt<'a>(
         calls: BTreeMap::new(),
         normal_exits: Vec::new(),
     };
-    let declaration = |place| {
-        let mut matching = function
-            .structural_places
-            .iter()
-            .filter(|row| row.id == place);
-        let row = matching.next()?;
-        matching.next().is_none().then_some(row)
+    let places_sorted = function
+        .structural_places
+        .windows(2)
+        .all(|pair| pair[0].id <= pair[1].id);
+    let sorted_places: Vec<&terminal_psi::StructuralPlaceDeclaration> = if places_sorted {
+        Vec::new()
+    } else {
+        let mut refs: Vec<_> = function.structural_places.iter().collect();
+        refs.sort_unstable_by_key(|row| row.id);
+        refs
+    };
+    let declaration = |place: PlaceId| -> Option<&terminal_psi::StructuralPlaceDeclaration> {
+        if places_sorted {
+            let slice = function.structural_places.as_slice();
+            let pos = slice.binary_search_by_key(&place, |row| row.id).ok()?;
+            let prev_dup = pos > 0 && slice[pos - 1].id == place;
+            let next_dup = pos + 1 < slice.len() && slice[pos + 1].id == place;
+            (!prev_dup && !next_dup).then_some(&slice[pos])
+        } else {
+            let pos = sorted_places
+                .binary_search_by_key(&place, |row| row.id)
+                .ok()?;
+            let prev_dup = pos > 0 && sorted_places[pos - 1].id == place;
+            let next_dup = pos + 1 < sorted_places.len() && sorted_places[pos + 1].id == place;
+            (!prev_dup && !next_dup).then_some(sorted_places[pos])
+        }
     };
     for (position, parameter) in function.structural_parameters.iter().enumerate() {
         if declaration(parameter.place)?.kind

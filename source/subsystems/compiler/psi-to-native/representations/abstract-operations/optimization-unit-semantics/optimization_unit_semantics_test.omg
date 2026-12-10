@@ -1,0 +1,424 @@
+use storage_and_access.omg as sa;
+use results_and_case_conditions.omg as rc;
+
+public data OusTestBufs {
+    memo: |sa|::LoanFreedomMemo;
+    trace: |rc|::CaseTraceScratch;
+    kv: |rc|::SortedKvTable;
+}
+
+public data OusTestFn = machine(bufs: @mutable OusTestBufs) crashes? Trap terminates?;
+
+public machine with_ous_bufs<const Test: OusTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: OusTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait OptimizationUnitSemanticsTests {
+    machine run(
+        bufs: @mutable OusTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_loan_freedom_and_structural_access_lattice(
+    bufs: @mutable OusTestBufs
+)
+    satisfies OptimizationUnitSemanticsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 4x4 structural access supply lattice.
+    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, |sa|::ACCESS_OWNED));
+    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, |sa|::ACCESS_SHARED_BORROW));
+    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, |sa|::ACCESS_MUTABLE_BORROW));
+    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, |sa|::ACCESS_WRITE_ONLY_BORROW));
+    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_SHARED_BORROW, |sa|::ACCESS_SHARED_BORROW));
+    require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_SHARED_BORROW, |sa|::ACCESS_MUTABLE_BORROW));
+    require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_SHARED_BORROW, |sa|::ACCESS_WRITE_ONLY_BORROW));
+    require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_SHARED_BORROW, |sa|::ACCESS_OWNED));
+    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_MUTABLE_BORROW, |sa|::ACCESS_SHARED_BORROW));
+    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_MUTABLE_BORROW, |sa|::ACCESS_MUTABLE_BORROW));
+    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_MUTABLE_BORROW, |sa|::ACCESS_WRITE_ONLY_BORROW));
+    require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_MUTABLE_BORROW, |sa|::ACCESS_OWNED));
+    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_WRITE_ONLY_BORROW, |sa|::ACCESS_WRITE_ONLY_BORROW));
+    require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_WRITE_ONLY_BORROW, |sa|::ACCESS_SHARED_BORROW));
+
+    // Loan-freedom type graph:
+    //  1: PrimitiveScalar -> loan-free
+    //  2: Owned ByteSequence -> loan-free
+    //  3: Borrowed ByteSequence -> retains loan (false)
+    //  4: Record { scalar, owned-bytes, erased(is_erased=true) } -> loan-free
+    //  5: Record { scalar, borrowed-bytes } -> retains loan (false)
+    //  6: FixedArray(4) -> loan-free
+    //  7: Sum { case0(4) } -> loan-free
+    //  8: Recursive Record { child: 8 } -> fails closed (false)
+    let types: [|sa|::LoanTypeDecl; 8] = [
+        |sa|::LoanTypeDecl {
+            type_id: 1u64,
+            shape_kind: |sa|::SHAPE_PRIMITIVE_OR_ATOMIC,
+            is_borrowed: false,
+            element_type_id: 0u64,
+            field_offset: 0u64,
+            field_count: 0u64,
+            case_offset: 0u64,
+            case_count: 0u64
+        },
+        |sa|::LoanTypeDecl {
+            type_id: 2u64,
+            shape_kind: |sa|::SHAPE_BYTE_SEQUENCE,
+            is_borrowed: false,
+            element_type_id: 0u64,
+            field_offset: 0u64,
+            field_count: 0u64,
+            case_offset: 0u64,
+            case_count: 0u64
+        },
+        |sa|::LoanTypeDecl {
+            type_id: 3u64,
+            shape_kind: |sa|::SHAPE_BYTE_SEQUENCE,
+            is_borrowed: true,
+            element_type_id: 0u64,
+            field_offset: 0u64,
+            field_count: 0u64,
+            case_offset: 0u64,
+            case_count: 0u64
+        },
+        |sa|::LoanTypeDecl {
+            type_id: 4u64,
+            shape_kind: |sa|::SHAPE_RECORD,
+            is_borrowed: false,
+            element_type_id: 0u64,
+            field_offset: 0u64,
+            field_count: 3u64,
+            case_offset: 0u64,
+            case_count: 0u64
+        },
+        |sa|::LoanTypeDecl {
+            type_id: 5u64,
+            shape_kind: |sa|::SHAPE_RECORD,
+            is_borrowed: false,
+            element_type_id: 0u64,
+            field_offset: 3u64,
+            field_count: 2u64,
+            case_offset: 0u64,
+            case_count: 0u64
+        },
+        |sa|::LoanTypeDecl {
+            type_id: 6u64,
+            shape_kind: |sa|::SHAPE_FIXED_ARRAY,
+            is_borrowed: false,
+            element_type_id: 4u64,
+            field_offset: 0u64,
+            field_count: 0u64,
+            case_offset: 0u64,
+            case_count: 0u64
+        },
+        |sa|::LoanTypeDecl {
+            type_id: 7u64,
+            shape_kind: |sa|::SHAPE_SUM,
+            is_borrowed: false,
+            element_type_id: 0u64,
+            field_offset: 0u64,
+            field_count: 0u64,
+            case_offset: 0u64,
+            case_count: 1u64
+        },
+        |sa|::LoanTypeDecl {
+            type_id: 8u64,
+            shape_kind: |sa|::SHAPE_RECORD,
+            is_borrowed: false,
+            element_type_id: 0u64,
+            field_offset: 5u64,
+            field_count: 1u64,
+            case_offset: 0u64,
+            case_count: 0u64
+        }
+    ];
+    let fields: [|sa|::LoanFieldDecl; 7] = [
+        |sa|::LoanFieldDecl {
+            field_kind: |sa|::FIELD_SCALAR_OR_ATOMIC,
+            is_borrowed: false,
+            child_type_id: 0u64,
+            is_erased_relevance: false
+        },
+        |sa|::LoanFieldDecl {
+            field_kind: |sa|::FIELD_BYTE_SEQUENCE,
+            is_borrowed: false,
+            child_type_id: 0u64,
+            is_erased_relevance: false
+        },
+        |sa|::LoanFieldDecl {
+            field_kind: |sa|::FIELD_ERASED,
+            is_borrowed: false,
+            child_type_id: 0u64,
+            is_erased_relevance: true
+        },
+        |sa|::LoanFieldDecl {
+            field_kind: |sa|::FIELD_SCALAR_OR_ATOMIC,
+            is_borrowed: false,
+            child_type_id: 0u64,
+            is_erased_relevance: false
+        },
+        |sa|::LoanFieldDecl {
+            field_kind: |sa|::FIELD_BYTE_SEQUENCE,
+            is_borrowed: true,
+            child_type_id: 0u64,
+            is_erased_relevance: false
+        },
+        |sa|::LoanFieldDecl {
+            field_kind: |sa|::FIELD_STRUCTURAL,
+            is_borrowed: false,
+            child_type_id: 8u64,
+            is_erased_relevance: false
+        },
+        |sa|::LoanFieldDecl {
+            field_kind: |sa|::FIELD_STRUCTURAL,
+            is_borrowed: false,
+            child_type_id: 4u64,
+            is_erased_relevance: false
+        }
+    ];
+    let cases: [|sa|::LoanCaseDecl; 1] = [|sa|::LoanCaseDecl { field_offset: 6u64, field_count: 1u64 }];
+
+    |sa|::clear_loan_freedom_memo(@mutable bufs.memo);
+    require_ok(|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 1u64, @mutable bufs.memo));
+    require_ok(|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 2u64, @mutable bufs.memo));
+    require_ok(!|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 3u64, @mutable bufs.memo));
+    require_ok(|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 4u64, @mutable bufs.memo));
+    require_ok(!|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 5u64, @mutable bufs.memo));
+    require_ok(|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 6u64, @mutable bufs.memo));
+    require_ok(|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 7u64, @mutable bufs.memo));
+    require_ok(!|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 8u64, @mutable bufs.memo));
+
+    // View recipe chain validation.
+    let view_nodes: [|sa|::ViewNode; 5] = [
+        |sa|::ViewNode {
+            kind: |sa|::VIEW_ROOT_PARAM,
+            access: |sa|::ACCESS_MUTABLE_BORROW,
+            multiplicity: 0u8,
+            source_access: 0u8,
+            parent_idx: 0u64,
+            has_disallowed_quals: false
+        },
+        |sa|::ViewNode {
+            kind: |sa|::VIEW_STEP_ELEMENT_VIEW,
+            access: 0u8,
+            multiplicity: |sa|::MULT_AFFINE,
+            source_access: |sa|::ACCESS_MUTABLE_BORROW,
+            parent_idx: 0u64,
+            has_disallowed_quals: false
+        },
+        |sa|::ViewNode {
+            kind: |sa|::VIEW_STEP_SUBSLICE,
+            access: 0u8,
+            multiplicity: |sa|::MULT_UNRESTRICTED,
+            source_access: |sa|::ACCESS_SHARED_BORROW,
+            parent_idx: 1u64,
+            has_disallowed_quals: false
+        },
+        |sa|::ViewNode {
+            kind: |sa|::VIEW_ROOT_BYTE_LITERAL,
+            access: 0u8,
+            multiplicity: 0u8,
+            source_access: 0u8,
+            parent_idx: 0u64,
+            has_disallowed_quals: false
+        },
+        |sa|::ViewNode {
+            kind: |sa|::VIEW_STEP_SUBSLICE,
+            access: 0u8,
+            multiplicity: |sa|::MULT_AFFINE,
+            source_access: |sa|::ACCESS_MUTABLE_BORROW,
+            parent_idx: 3u64,
+            has_disallowed_quals: false
+        }
+    ];
+    let ok_mut: |sa|::OptAccess = |sa|::view_access_supply_chain(@view_nodes[..], 1u64);
+    let ok_shared: |sa|::OptAccess = |sa|::view_access_supply_chain(@view_nodes[..], 2u64);
+    let bad_lit_mut: |sa|::OptAccess = |sa|::view_access_supply_chain(@view_nodes[..], 4u64);
+    require_ok(ok_mut.some && ok_mut.access == |sa|::ACCESS_MUTABLE_BORROW);
+    require_ok(ok_shared.some && ok_shared.access == |sa|::ACCESS_SHARED_BORROW);
+    require_ok(!bad_lit_mut.some);
+}
+
+public machine test_access_results_derive_agree_and_reconcile(
+    bufs: @mutable OusTestBufs
+)
+    satisfies OptimizationUnitSemanticsTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(bufs.kv.count == 0u64);
+    let unanimous: [|rc|::OptU64; 3] = [
+        |rc|::OptU64 { some: true, value: 42u64 },
+        |rc|::OptU64 { some: true, value: 42u64 },
+        |rc|::OptU64 { some: true, value: 42u64 }
+    ];
+    let with_gap: [|rc|::OptU64; 3] = [
+        |rc|::OptU64 { some: true, value: 42u64 },
+        |rc|::OptU64 { some: false, value: 0u64 },
+        |rc|::OptU64 { some: true, value: 42u64 }
+    ];
+    let conflicting: [|rc|::OptU64; 3] = [
+        |rc|::OptU64 { some: true, value: 42u64 },
+        |rc|::OptU64 { some: false, value: 0u64 },
+        |rc|::OptU64 { some: true, value: 99u64 }
+    ];
+
+    let d_ok: |rc|::DeriveOutcome = |rc|::derive_interpretations(@unanimous[..], 0u64, 3u64);
+    let d_inc: |rc|::DeriveOutcome = |rc|::derive_interpretations(@with_gap[..], 0u64, 3u64);
+    let d_conf: |rc|::DeriveOutcome = |rc|::derive_interpretations(@conflicting[..], 0u64, 3u64);
+    require_ok(d_ok.status == |rc|::DERIVE_OK && d_ok.value == 42u64);
+    require_ok(d_inc.status == |rc|::DERIVE_INCOMPLETE);
+    require_ok(d_conf.status == |rc|::DERIVE_CONFLICT);
+
+    let a_ok: |rc|::OptU64 = |rc|::agree_interpretations(@unanimous[..]);
+    let a_gap: |rc|::OptU64 = |rc|::agree_interpretations(@with_gap[..]);
+    require_ok(a_ok.some && a_ok.value == 42u64);
+    require_ok(!a_gap.some);
+
+    let pub42: |rc|::OptU64 = |rc|::OptU64 { some: true, value: 42u64 };
+    let pub99: |rc|::OptU64 = |rc|::OptU64 { some: true, value: 99u64 };
+    let pub_none: |rc|::OptU64 = |rc|::OptU64 { some: false, value: 0u64 };
+    require_ok(|rc|::reconcile_interpretations(pub42, d_ok).some);
+    require_ok(!|rc|::reconcile_interpretations(pub99, d_ok).some);
+    require_ok(!|rc|::reconcile_interpretations(pub42, d_conf).some);
+    require_ok(|rc|::reconcile_interpretations(pub42, d_inc).some);
+    require_ok(|rc|::reconcile_interpretations(pub_none, d_ok).some);
+    require_ok(!|rc|::reconcile_interpretations(pub_none, d_inc).some);
+
+    let slots: [|rc|::SlotDescriptor; 3] = [
+        |rc|::SlotDescriptor { path_hash: 100u64, source_offset: 0u64, source_count: 3u64 },
+        |rc|::SlotDescriptor { path_hash: 200u64, source_offset: 0u64, source_count: 1u64 },
+        |rc|::SlotDescriptor { path_hash: 200u64, source_offset: 1u64, source_count: 1u64 }
+    ];
+    let r_ok: |rc|::DeriveOutcome = |rc|::resolve_result_slot(@slots[..], @unanimous[..], 100u64);
+    let r_dup: |rc|::DeriveOutcome = |rc|::resolve_result_slot(@slots[..], @unanimous[..], 200u64);
+    let r_miss: |rc|::DeriveOutcome = |rc|::resolve_result_slot(@slots[..], @unanimous[..], 300u64);
+    require_ok(r_ok.status == |rc|::DERIVE_OK && r_ok.value == 42u64);
+    require_ok(r_dup.status == |rc|::DERIVE_CONFLICT);
+    require_ok(r_miss.status == |rc|::DERIVE_INCOMPLETE);
+}
+
+public machine test_case_conditions_and_sorted_kv_tables(
+    bufs: @mutable OusTestBufs
+)
+    satisfies OptimizationUnitSemanticsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Value 1: StructuralCaseMembership(subject=77, case=3) at block 10, node 0
+    // Value 2: BooleanNot(1) at block 10, node 1
+    // Value 3: BlockParam at block 20 (incoming from block 10 node 2 with arg=2)
+    // Value 4: BlockParam at block 30 (self-loop cycle -> must refuse!)
+    let defs: [|rc|::CaseValueDef; 4] = [
+        |rc|::CaseValueDef {
+            value_id: 1u64,
+            kind: |rc|::DEF_CASE_MEMBERSHIP,
+            block_id: 10u64,
+            node_idx: 0u64,
+            subject_id: 77u64,
+            case_id: 3u64,
+            operand_value: 0u64
+        },
+        |rc|::CaseValueDef {
+            value_id: 2u64,
+            kind: |rc|::DEF_BOOL_NOT,
+            block_id: 10u64,
+            node_idx: 1u64,
+            subject_id: 0u64,
+            case_id: 0u64,
+            operand_value: 1u64
+        },
+        |rc|::CaseValueDef {
+            value_id: 3u64,
+            kind: |rc|::DEF_BLOCK_PARAM,
+            block_id: 20u64,
+            node_idx: 0u64,
+            subject_id: 0u64,
+            case_id: 0u64,
+            operand_value: 0u64
+        },
+        |rc|::CaseValueDef {
+            value_id: 4u64,
+            kind: |rc|::DEF_BLOCK_PARAM,
+            block_id: 30u64,
+            node_idx: 0u64,
+            subject_id: 0u64,
+            case_id: 0u64,
+            operand_value: 0u64
+        }
+    ];
+    let edges: [|rc|::CaseIncomingEdge; 2] = [
+        |rc|::CaseIncomingEdge {
+            target_block: 20u64,
+            source_block: 10u64,
+            source_node: 2u64,
+            has_structural_bindings: false,
+            param_value: 3u64,
+            arg_value: 2u64
+        },
+        |rc|::CaseIncomingEdge {
+            target_block: 30u64,
+            source_block: 30u64,
+            source_node: 1u64,
+            has_structural_bindings: false,
+            param_value: 4u64,
+            arg_value: 4u64
+        }
+    ];
+    let no_mut: [|rc|::CaseMutatingNode; 0] = [];
+    let with_mut: [|rc|::CaseMutatingNode; 1] = [|rc|::CaseMutatingNode { block_id: 10u64, node_idx: 1u64 }];
+
+    // Trace through BlockParam -> BooleanNot -> StructuralCaseMembership.
+    let res_ok: |rc|::CapturedCaseTest = |rc|::trace_case_condition(@defs[..], @edges[..], @no_mut[..], 3u64, 20u64, 0u64, @mutable bufs.trace);
+    require_ok(res_ok.found && res_ok.obs_block == 10u64 && res_ok.obs_node == 0u64 && res_ok.subject_id == 77u64 && res_ok.case_id == 3u64 && !res_ok.truth);
+
+    // Intervening mutation between node 0 and node 2 blocks tracing of value 1 at node 2.
+    let res_mut: |rc|::CapturedCaseTest = |rc|::trace_case_condition(@defs[..], @edges[..], @with_mut[..], 1u64, 10u64, 2u64, @mutable bufs.trace);
+    require_ok(!res_mut.found);
+
+    // Self-looping block param terminates cleanly and refuses via cycle stack.
+    let res_cyc: |rc|::CapturedCaseTest = |rc|::trace_case_condition(@defs[..], @edges[..], @no_mut[..], 4u64, 30u64, 1u64, @mutable bufs.trace);
+    require_ok(!res_cyc.found);
+
+    // First-wins vs last-wins sorted lookup tables.
+    let pairs: [|rc|::KvPair; 4] = [
+        |rc|::KvPair { key: 20u64, value: 1u64 },
+        |rc|::KvPair { key: 10u64, value: 2u64 },
+        |rc|::KvPair { key: 20u64, value: 9u64 },
+        |rc|::KvPair { key: 5u64, value: 3u64 }
+    ];
+    require_ok(|rc|::build_kv_table(@pairs[..], false, @mutable bufs.kv));
+    require_ok(bufs.kv.count == 3u64);
+    let f20: |rc|::OptU64 = |rc|::lookup_kv(@bufs.kv, 20u64);
+    require_ok(f20.some && f20.value == 1u64);
+
+    require_ok(|rc|::build_kv_table(@pairs[..], true, @mutable bufs.kv));
+    require_ok(bufs.kv.count == 3u64);
+    let l20: |rc|::OptU64 = |rc|::lookup_kv(@bufs.kv, 20u64);
+    let l10: |rc|::OptU64 = |rc|::lookup_kv(@bufs.kv, 10u64);
+    let l99: |rc|::OptU64 = |rc|::lookup_kv(@bufs.kv, 99u64);
+    require_ok(l20.some && l20.value == 9u64);
+    require_ok(l10.some && l10.value == 2u64);
+    require_ok(!l99.some);
+}
