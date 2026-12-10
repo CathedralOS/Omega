@@ -1,0 +1,8 @@
+use settled_roster_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_providers_settled_roster" };
+    _ = builder.tests.group::<|test|::SettledRosterTests::run>();
+}
