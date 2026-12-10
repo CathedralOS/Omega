@@ -18,6 +18,18 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_data_init.omg as 
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_calls.omg as lcal;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt.omg as lprt;
 
+// Contextual constructor and pattern names may refer to a concrete type or its template.
+machine matches_data_owner(
+    prog: @|pops|::ProgramArena,
+    named_did: u64,
+    concrete_did: u64
+) -> bool
+    terminates?
+{
+    named_did > 0 && named_did <= prog.decl_count && concrete_did > 0 && concrete_did <= prog.decl_count && concrete_did < |arena|::MAX_DECLS
+        && (named_did == concrete_did || prog.decls[concrete_did].mono_origin_decl == named_did)
+}
+
 // A match joins descriptors, so its result must use the same element
 // geometry and qualifications on every incoming edge.
 machine slice_arm_element(
@@ -261,7 +273,8 @@ public machine lower_nested_match(
                 true -> prog.decls[cur_did].file_id,
                 _ -> prog.mods.active_fid
             };
-            let did: u64 = match is_q {
+            let sum_did: u64 = |lcor|::sum_place_decl(prog, ir, pid);
+            let named_did: u64 = match is_q {
                 true ->
                     |lcor|::lookup_qualified_decl(
                         src,
@@ -287,8 +300,8 @@ public machine lower_nested_match(
                 true -> pat_i + 7,
                 _ -> pat_i + 3
             };
-            let vi: |lcor|::VariantInfo = match did > 0 && did < |arena|::MAX_DECLS && |lcor|::is_sum_decl(prog, did) && v_tok < 4094 {
-                true -> |lcor|::find_sum_variant(src, prog, did, |lcor|::tok_abs_start(ts, v_tok, base), |lcor|::tok_len(ts, v_tok)),
+            let vi: |lcor|::VariantInfo = match v_tok < 4094 && matches_data_owner(prog, named_did, sum_did) {
+                true -> |lcor|::find_sum_variant(src, prog, sum_did, |lcor|::tok_abs_start(ts, v_tok, base), |lcor|::tok_len(ts, v_tok)),
                 _ -> |lcor|::VariantInfo {
                         found: false,
                         slot: 0,
@@ -301,7 +314,7 @@ public machine lower_nested_match(
                 true -> 1,
                 _ -> 0
             };
-            let tag_v: u64 = match vi.found && pid > 0 && pid < |fir|::MAX_PLACES && arr_i < 4092 && |lcor|::tok_kind(ts, arr_i) == |lex|::TOK_ARROW {
+            let tag_v: u64 = match vi.found && vi.field_count == 0 && pid > 0 && pid < |fir|::MAX_PLACES && arr_i < 4092 && |lcor|::tok_kind(ts, arr_i) == |lex|::TOK_ARROW {
                 true -> |lcor|::emit_val_inst(|fir|::OP_GET_TAG, |fir|::TY_U8, pid, 0, is_deref, pos, ir),
                 _ -> 0
             };
@@ -2320,7 +2333,7 @@ public machine lower_block_expr(
             requires eq_i > ty_s_i, eq_i < 4094
             terminates?
         {
-            transition ty_s_i < 4087 && |lcor|::tok_kind(ts, ty_s_i) == |lex|::TOK_LBRACKET {
+            transition ty_s_i < 4087 && (|lcor|::tok_kind(ts, ty_s_i) == |lex|::TOK_LBRACKET || |lcor|::tok_kind(ts, eq_i + 1) == |lex|::TOK_LBRACKET) {
                 true -> step_let_arr_b(src, prog, mono, prov, ts, cur, ty_s_i, eq_i, n_pos, n_len, mut_flag, pos, base, expected_ty, ir),
                 _ -> step_let_scalar_b(src, prog, mono, prov, ts, cur, ty_s_i, eq_i, n_pos, n_len, mut_flag, pos, base, expected_ty, ir)
             }
@@ -2332,7 +2345,7 @@ public machine lower_block_expr(
             prov: @|ptab|::ProviderTable,
             ts: @|lex|::TokenStream,
             cur: u64,
-            lb_i: u64,
+            ty_s_i: u64,
             eq_i: u64,
             n_pos: u64,
             n_len: u64,
@@ -2342,35 +2355,26 @@ public machine lower_block_expr(
             expected_ty: u16,
             ir: @mutable |fir|::FlatIR
         ) -> |lcor|::ExprResult
-            requires lb_i < 4087, eq_i > lb_i, eq_i < 4094
+            requires ty_s_i < 4087, eq_i > ty_s_i, eq_i < 4094
             terminates?
         {
-            let semi_i: u64 = find_arr_semi(ts, lb_i + 1, eq_i);
-            let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-            let cur_d: u64 = mono.cur_depth;
-            let et_s: u64 = |lcor|::tok_abs_start(ts, lb_i + 1, base);
-            let et_ls: u64 = match semi_i > lb_i + 1 && semi_i < 4094 {
-                true -> |lcor|::tok_abs_start(ts, semi_i - 1, base),
-                _ -> 0
+            let type_start: u64 = |lcor|::tok_abs_start(ts, ty_s_i, base);
+            let last_start: u64 = |lcor|::tok_abs_start(ts, eq_i - 1, base);
+            let last_len: u64 = |lcor|::tok_len(ts, eq_i - 1);
+            let sub: |mcor|::TypeSubst = mono.cur_subst;
+            let depth: u64 = mono.cur_depth;
+            let array: |mcor|::ResolvedType = match last_start >= type_start && last_start <= src.length && last_len > 0 && last_len <= src.length - last_start {
+                true -> |mono|::resolve_type_mono(src, prog, mono, type_start, last_start + last_len - type_start, @sub, depth),
+                _ -> |mcor|::ResolvedType {
+                        type_id: |fir|::TY_NONE,
+                        elem_type: |fir|::TY_NONE,
+                        array_len: 0,
+                        copy_kind: 0,
+                        ok: false
+                    }
             };
-            let et_ll: u64 = match semi_i > lb_i + 1 && semi_i < 4094 {
-                true -> |lcor|::tok_len(ts, semi_i - 1),
-                _ -> 0
-            };
-            let et_e: u64 = match et_ls < 1000000000 && et_ll < 1000000000 {
-                true -> et_ls + et_ll,
-                _ -> 0
-            };
-            let ety: u16 = match semi_i > lb_i + 1 && et_e >= et_s && et_e > 0 {
-                true -> |lcor|::resolve_type_subst(src, prog, mono, et_s, et_e - et_s, @cur_s, cur_d).type_id,
-                _ -> |fir|::TY_NONE
-            };
-            let n_ev: |mcor|::ConstEvalRes = match semi_i > 0 && semi_i < 4092 {
-                true -> |mono|::eval_const_u64(src, prog, |lcor|::tok_abs_start(ts, semi_i + 1, base), |lcor|::tok_len(ts, semi_i + 1), @cur_s),
-                _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
-            };
-            let hdr_ok: bool = semi_i > lb_i + 1 && semi_i < 4092 && (|lcor|::tok_kind(ts, semi_i + 1) == |lex|::TOK_INT || |lcor|::tok_kind(ts, semi_i + 1) == |lex|::TOK_IDENT)
-                && |lcor|::tok_kind(ts, semi_i + 2) == |lex|::TOK_RBRACKET && ety != |fir|::TY_NONE && n_ev.ok && n_ev.val > 0 && n_ev.val <= 128
+            let ety: u16 = array.elem_type;
+            let hdr_ok: bool = array.ok && array.type_id == |fir|::TY_ARRAY && ety != |fir|::TY_NONE && array.array_len > 0 && array.array_len <= 128
                 && |lcor|::tok_kind(ts, eq_i + 1) == |lex|::TOK_LBRACKET;
             let ebty: u16 = |fir|::strip_domains(prog, ety);
             let edid: u64 = match |fir|::is_data_type(ebty) {
@@ -2382,7 +2386,7 @@ public machine lower_block_expr(
                 _ -> |fir|::scalar_byte_size(ebty)
             };
             let total_sz: u64 = match hdr_ok && stride > 0 && stride <= 4096 {
-                true -> n_ev.val * stride,
+                true -> array.array_len * stride,
                 _ -> 0
             };
             let pid: u64 = match hdr_ok && total_sz > 0 {
@@ -2401,7 +2405,7 @@ public machine lower_block_expr(
                             name_len: n_len,
                             byte_offset: 0,
                             check_slot: 0,
-                            field_count: n_ev.val
+                            field_count: array.array_len
                         },
                         total_sz,
                         8,
@@ -2410,23 +2414,10 @@ public machine lower_block_expr(
                 _ -> 0
             };
             let next_i: u64 = match hdr_ok && pid > 0 && stride > 0 && stride <= 4096 {
-                true -> fill_arr_b(src, prog, mono, prov, ts, eq_i + 2, 0, n_ev.val, stride, ety, pid, n_pos, base, ir),
+                true -> fill_arr_b(src, prog, mono, prov, ts, eq_i + 2, 0, array.array_len, stride, ety, pid, n_pos, base, ir),
                 _ -> 0
             };
             cont(src, prog, mono, prov, ts, next_i, cur, pos, base, expected_ty, ir)
-            machine find_arr_semi(
-                ts: @|lex|::TokenStream,
-                i: u64,
-                lim: u64
-            ) -> u64
-                terminates?
-            {
-                transition {
-                    i < lim && i < 4094 && |lcor|::tok_kind(ts, i) == |lex|::TOK_SEMI -> i,
-                    i < lim && i < 4094 -> find_arr_semi(ts, i + 1, lim),
-                    _ -> 0
-                }
-            }
             machine fill_arr_b(
                 src: @[u8],
                 prog: @mutable |pops|::ProgramArena,
@@ -2473,7 +2464,9 @@ public machine lower_block_expr(
                 terminates?
             {
                 let er: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, cur_i, base, ety, ir);
-                let ok_w: bool = er.val_id > 0 && |fir|::push_inst(
+                let separator: u16 = |lcor|::tok_kind(ts, er.next_tok);
+                let end_ok: bool = separator == |lex|::TOK_COMMA || (separator == |lex|::TOK_RBRACKET && k + 1 == alen);
+                let ok_w: bool = er.val_id > 0 && end_ok && |lcor|::arg_domain_matches(prog, er, ety, |fir|::TY_NONE, ir) && |fir|::push_inst(
                     ir,
                     |fir|::Inst {
                         op: |fir|::OP_FIELD_WRITE,
@@ -2486,7 +2479,7 @@ public machine lower_block_expr(
                     },
                     n_pos
                 ) > 0;
-                let nxt: u64 = match er.next_tok < 4094 && |lcor|::tok_kind(ts, er.next_tok) == |lex|::TOK_COMMA {
+                let nxt: u64 = match er.next_tok < 4094 && separator == |lex|::TOK_COMMA {
                     true -> er.next_tok + 1,
                     _ -> er.next_tok
                 };
@@ -2552,6 +2545,10 @@ public machine lower_block_expr(
             };
             let ck: u8 = |lcor|::type_copy_kind(prog, pti.type_id);
             let bty_l: u16 = |fir|::strip_domains(prog, pti.type_id);
+            let access: u8 = match |fir|::is_reference_descriptor(bty_l) {
+                true -> pti.is_mut,
+                _ -> mut_flag
+            };
             let fc_l: u64 = match |fir|::is_data_type(bty_l) {
                 true -> |llfp|::count_data_leaves(src, prog, |fir|::data_decl_id(bty_l)),
                 _ -> 1
@@ -2564,7 +2561,7 @@ public machine lower_block_expr(
                         ir,
                         |fir|::Place {
                             kind: |fir|::PLACE_LOCAL,
-                            mutable_flag: mut_flag,
+                            mutable_flag: access,
                             copy_kind: ck,
                             lifetime_origin: 0,
                             type_id: pti.type_id,
@@ -2579,6 +2576,7 @@ public machine lower_block_expr(
                     ),
                 _ -> 0
             };
+            |fir|::record_descriptor_binding(ir, pid, mut_flag);
             let ok: bool = pid > 0 && |fir|::push_inst(
                 ir,
                 |fir|::Inst {
@@ -5792,8 +5790,8 @@ public machine lower_one_match_arm(
         let d_s: u64 = |lcor|::tok_abs_start(ts, cur + 2, base);
         let d_l: u64 = |lcor|::tok_len(ts, cur + 2);
         let named_did: u64 = |lcor|::lookup_data_decl(src, prog, c_s, c_l);
-        let ok_rec: bool = rec_did > 0 && rec_did < |arena|::MAX_DECLS && (named_did == rec_did || prog.decls[rec_did].mono_origin_decl == named_did);
-        let bit: u8 = match ok_rec {
+        let ok_rec: bool = matches_data_owner(prog, named_did, rec_did);
+        let bit: u8 = match ok_rec && rec_did < 4096 {
             true -> |fir|::lookup_domain_bit(src, prog, |fir|::TY_DATA_BASE + (rec_did as u16), d_s, d_l),
             _ -> 0
         };
@@ -5972,7 +5970,7 @@ public machine lower_one_match_arm(
             _ -> cur + 2
         };
         let saved_pc: u64 = ir.place_count;
-        let after_b: u64 = match named_did == rec_did || (rec_did < |arena|::MAX_DECLS && prog.decls[rec_did].mono_origin_decl == named_did) {
+        let after_b: u64 = match matches_data_owner(prog, named_did, rec_did) {
             true -> |lidx|::bind_rec_pat_fields(src, prog, ts, f_start, subj_pid, rec_did, is_deref, base, ir),
             _ -> 0
         };
@@ -6033,7 +6031,7 @@ public machine lower_one_match_arm(
         let v_l: u64 = |lcor|::tok_len(ts, v_tok);
         let vi: |lcor|::VariantInfo = |lcor|::find_sum_variant(src, prog, sum_did, v_s, v_l);
         let v_uninh: bool = vi.found && vi.slot > 0 && vi.slot < |arena|::MAX_VARIANTS && prog.variants[vi.slot].uninhabited != 0;
-        let tv: u64 = match (named_did == sum_did || (sum_did < |arena|::MAX_DECLS && prog.decls[sum_did].mono_origin_decl == named_did)) && vi.found {
+        let tv: u64 = match matches_data_owner(prog, named_did, sum_did) && vi.found {
             true ->
                 |lcor|::emit_val_inst(
                     |fir|::OP_CONST_INT,
@@ -7113,8 +7111,10 @@ public machine lower_sum_init(
         true -> i + 4,
         _ -> i
     };
-    transition head_i < 4091 && (is_q || |lcor|::tok_kind(ts, head_i) == |lex|::TOK_IDENT) && (named_did == did || (did < |arena|::MAX_DECLS && prog.decls[did].mono_origin_decl == named_did))
-            && |lcor|::tok_kind(ts, head_i + 1) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, head_i + 2) == |lex|::TOK_IDENT {
+    transition head_i < 4091 && (is_q || |lcor|::tok_kind(ts, head_i) == |lex|::TOK_IDENT) && matches_data_owner(prog, named_did, did) && |lcor|::tok_kind(
+            ts,
+            head_i + 1
+        ) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, head_i + 2) == |lex|::TOK_IDENT {
         true -> lookup_v(src, prog, mono, prov, ts, head_i + 2, pid, did, pos, base, ir),
         _ -> |lcor|::fail_zero_d(ir, 191, pos)
     }
