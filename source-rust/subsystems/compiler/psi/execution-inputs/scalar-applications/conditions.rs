@@ -68,15 +68,46 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
             super::ScalarConditionScope::Invocation(_) | super::ScalarConditionScope::AbiStorage(_)
         );
         let all_declarations = applications.declarations();
+        let sorted_lookup = |slice: &[ProofDeclarationId]| {
+            if slice.len() > 16 {
+                let mut sorted = slice.to_vec();
+                sorted.sort_unstable();
+                Some(sorted)
+            } else {
+                None
+            }
+        };
+        let machines_sorted = sorted_lookup(&machines);
+        let declarations_sorted = sorted_lookup(&declarations);
+        let all_declarations_sorted = sorted_lookup(all_declarations);
+        let demanded_sorted = if demanded.len() > 16 {
+            let mut sorted = demanded.to_vec();
+            sorted.sort_unstable();
+            Some(sorted)
+        } else {
+            None
+        };
+        let has_decl = |slice: &[ProofDeclarationId],
+                        sorted: &Option<Vec<ProofDeclarationId>>,
+                        owner: &ProofDeclarationId| match sorted {
+            Some(sorted) => sorted.binary_search(owner).is_ok(),
+            None => slice.contains(owner),
+        };
+        let has_demanded = |application: &ScalarApplicationId| match &demanded_sorted {
+            Some(sorted) => sorted.binary_search(application).is_ok(),
+            None => demanded.contains(application),
+        };
         let applies = |subject, address_model| match subject {
             ScalarConditionSubject::Module => true,
             ScalarConditionSubject::Declaration(owner) => {
-                machines.contains(&owner)
+                has_decl(&machines, &machines_sorted, &owner)
                     || (address_model
-                        && (declarations.contains(&owner)
-                            || (source_formation && primary && all_declarations.contains(&owner))))
+                        && (has_decl(&declarations, &declarations_sorted, &owner)
+                            || (source_formation
+                                && primary
+                                && has_decl(all_declarations, &all_declarations_sorted, &owner))))
             }
-            ScalarConditionSubject::Application(application) => demanded.contains(&application),
+            ScalarConditionSubject::Application(application) => has_demanded(&application),
         };
         let mut ranges = Vec::new();
         let mut predicates = Vec::new();
@@ -198,30 +229,53 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
     }
 
     pub fn include_applications(&mut self, demanded: &[ScalarApplicationId]) {
+        if demanded.is_empty() {
+            return;
+        }
+        let demanded_sorted = if demanded.len() > 16 {
+            let mut sorted = demanded.to_vec();
+            sorted.sort_unstable();
+            Some(sorted)
+        } else {
+            None
+        };
+        let is_demanded = |application: &ScalarApplicationId| match &demanded_sorted {
+            Some(sorted) => sorted.binary_search(application).is_ok(),
+            None => demanded.contains(application),
+        };
+        let initial_ranges = self.ranges.len();
         for (position, condition) in self.conditions.ranges().iter().enumerate() {
-            if matches!(condition, ScalarRangeCondition::Range { subject: ScalarConditionSubject::Application(application), .. } if demanded.contains(application))
-                && !self.ranges.contains(&position)
+            if matches!(condition, ScalarRangeCondition::Range { subject: ScalarConditionSubject::Application(application), .. } if is_demanded(application))
             {
                 self.ranges.push(position);
             }
         }
+        if self.ranges.len() > initial_ranges {
+            self.ranges.sort_unstable();
+            self.ranges.dedup();
+        }
+        let initial_predicates = self.predicates.len();
         for (position, condition) in self.conditions.predicates().iter().enumerate() {
-            if matches!(condition.subject, ScalarConditionSubject::Application(application) if demanded.contains(&application))
-                && !self.predicates.contains(&position)
+            if matches!(condition.subject, ScalarConditionSubject::Application(application) if is_demanded(&application))
             {
                 self.predicates.push(position);
             }
         }
-        self.ranges.sort_unstable();
-        self.predicates.sort_unstable();
+        if self.predicates.len() > initial_predicates {
+            self.predicates.sort_unstable();
+            self.predicates.dedup();
+        }
+        let initial_completions = self.completions.len();
         for (position, condition) in self.conditions.completions().iter().enumerate() {
-            if matches!(condition, ScalarCompletionCondition::Complete { subject: ScalarConditionSubject::Application(application), .. } if demanded.contains(application))
-                && !self.completions.contains(&position)
+            if matches!(condition, ScalarCompletionCondition::Complete { subject: ScalarConditionSubject::Application(application), .. } if is_demanded(application))
             {
                 self.completions.push(position);
             }
         }
-        self.completions.sort_unstable();
+        if self.completions.len() > initial_completions {
+            self.completions.sort_unstable();
+            self.completions.dedup();
+        }
     }
 
     pub fn discharge_ready(

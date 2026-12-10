@@ -1,0 +1,163 @@
+// Unit tests for `source/subsystems/compiler/psi/execution-inputs/scalar-applications/`.
+
+use conditions.omg as cond;
+use identity_bytes.omg as idb;
+
+public trait PsiScalarApplicationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_condition_selection_and_sorted_merge()
+    satisfies PsiScalarApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|cond|::ScalarConditionRowView; 5] = [
+        |cond|::ScalarConditionRowView {
+            subject_kind: |cond|::SUBJECT_MODULE,
+            subject_id: 0u64,
+            address_model: false,
+            row_kind: |cond|::ROW_RANGE,
+            position: 1u64
+        },
+        |cond|::ScalarConditionRowView {
+            subject_kind: |cond|::SUBJECT_DECLARATION,
+            subject_id: 2u64,
+            address_model: false,
+            row_kind: |cond|::ROW_PREDICATE,
+            position: 3u64
+        },
+        |cond|::ScalarConditionRowView {
+            subject_kind: |cond|::SUBJECT_DECLARATION,
+            subject_id: 5u64,
+            address_model: true,
+            row_kind: |cond|::ROW_RANGE,
+            position: 4u64
+        },
+        |cond|::ScalarConditionRowView {
+            subject_kind: |cond|::SUBJECT_APPLICATION,
+            subject_id: 7u64,
+            address_model: false,
+            row_kind: |cond|::ROW_PREDICATE,
+            position: 5u64
+        },
+        |cond|::ScalarConditionRowView {
+            subject_kind: |cond|::SUBJECT_DECLARATION,
+            subject_id: 2u64,
+            address_model: false,
+            row_kind: |cond|::ROW_COMPLETION,
+            position: 0u64
+        }
+    ];
+    let machines: [u64; 1] = [2u64];
+    let declarations: [u64; 0] = [];
+    let all_decls: [u64; 2] = [2u64, 5u64];
+    let demanded: [u64; 1] = [7u64];
+
+    mutable out_r: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_p: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_c: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Invocation scope: excludes product-only address_model declaration 5.
+    let inv_cnt: |cond|::SelectCounts = |cond|::select_condition_rows(
+        @rows[..],
+        |cond|::SCOPE_INVOCATION,
+        true,
+        @machines[..],
+        @declarations[..],
+        @all_decls[..],
+        @demanded[..],
+        @mutable out_r[..],
+        @mutable out_p[..],
+        @mutable out_c[..]
+    );
+    require_true(inv_cnt.ranges == 1u64 && out_r[0u64] == 1u64 && inv_cnt.predicates == 2u64 && out_p[0u64] == 3u64 && out_p[1u64] == 5u64 && inv_cnt.completions == 1u64
+        && out_c[0u64] == 0u64);
+
+    // SourceRoots scope on primary: includes address_model declaration 5.
+    let src_cnt: |cond|::SelectCounts = |cond|::select_condition_rows(
+        @rows[..],
+        |cond|::SCOPE_SOURCE_ROOTS,
+        true,
+        @machines[..],
+        @declarations[..],
+        @all_decls[..],
+        @demanded[..],
+        @mutable out_r[..],
+        @mutable out_p[..],
+        @mutable out_c[..]
+    );
+    require_true(src_cnt.ranges == 2u64 && out_r[0u64] == 1u64 && out_r[1u64] == 4u64);
+
+    // Sorted merge with deduplication.
+    let a: [u64; 3] = [1u64, 3u64, 5u64];
+    let b: [u64; 3] = [2u64, 3u64, 6u64];
+    mutable merged: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let m_len: u64 = |cond|::merge_unique_sorted_u64(@a[..], @b[..], @mutable merged[..]);
+    require_true(m_len == 5u64 && merged[0u64] == 1u64 && merged[1u64] == 2u64 && merged[2u64] == 3u64 && merged[3u64] == 5u64 && merged[4u64] == 6u64
+        && |cond|::contains_sorted_u64(@merged[0u64..5u64], 5u64) && !|cond|::contains_sorted_u64(@merged[0u64..5u64], 4u64));
+
+    // Machine admission across Source / None / Selected memberships.
+    require_true(|cond|::admits_machine(|cond|::ENTRY_MEMBERSHIP_SOURCE, false, false, 0u64, @machines[..]));
+    require_true(!|cond|::admits_machine(|cond|::ENTRY_MEMBERSHIP_NONE, true, true, 2u64, @machines[..]));
+    require_true(|cond|::admits_machine(|cond|::ENTRY_MEMBERSHIP_SELECTED, false, true, 2u64, @machines[..]));
+    require_true(!|cond|::admits_machine(|cond|::ENTRY_MEMBERSHIP_SELECTED, false, true, 9u64, @machines[..]));
+    require_true(|cond|::admits_machine(|cond|::ENTRY_MEMBERSHIP_SELECTED, true, false, 0u64, @machines[..]));
+}
+
+public machine test_native_value_identity_encoding_and_discharge()
+    satisfies PsiScalarApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: [u8; 128];
+    let r0: |idb|::EncodeIdentityResult = |idb|::encode_boolean_observation(@mutable buf[..], 0u64, 1u64, true);
+    require_true(r0.ok && r0.next_offset == 10u64 && buf[8u64] == |idb|::SCALAR_VAL_BOOLEAN && buf[9u64] == 1u8);
+
+    let r1: |idb|::EncodeIdentityResult = |idb|::encode_float32_observation(@mutable buf[..], r0.next_offset, 2u64, 1065353216u32);
+    require_true(r1.ok && r1.next_offset == 23u64 && buf[18u64] == |idb|::SCALAR_VAL_FLOAT32);
+
+    let r2: |idb|::EncodeIdentityResult = |idb|::encode_callable_observation(@mutable buf[..], r1.next_offset, 3u64, 10u64, 20u64);
+    require_true(r2.ok && r2.next_offset == 48u64 && buf[31u64] == |idb|::SCALAR_VAL_CALLABLE);
+
+    let r3: |idb|::EncodeIdentityResult = |idb|::encode_undetermined_nan_observation(@mutable buf[..], r2.next_offset, 4u64, |idb|::FLOAT_FORMAT_BINARY64);
+    require_true(r3.ok && r3.next_offset == 58u64 && buf[56u64] == |idb|::SCALAR_VAL_UNDETERMINED_NAN && buf[57u64] == 1u8);
+
+    let wide_ty: |idb|::IntegerTypeKey = |idb|::IntegerTypeKey {
+        sign: |idb|::INT_SIGN_UNSIGNED,
+        width_kind: |idb|::INT_WIDTH_FIXED,
+        width_bits: 256u16,
+        param_id: 0u32
+    };
+    let words: [u64; 2] = [1u64, 2u64];
+    let r4: |idb|::EncodeIdentityResult = |idb|::encode_wide_integer_observation(@mutable buf[..], r3.next_offset, 5u64, wide_ty, false, @words[..]);
+    // 8 (app_id) + 1 (tag 7) + 4 (fixed u256) + 1 (neg) + 4 (len) + 16 (2 words) = 34 -> 58 + 34 = 92.
+    require_true(r4.ok && r4.next_offset == 92u64 && buf[66u64] == |idb|::SCALAR_VAL_WIDE_INTEGER);
+
+    // Discharge tracking check.
+    let sel: [u64; 2] = [0u64, 2u64];
+    let flags_ok: [bool; 3] = [true, false, true];
+    let flags_bad: [bool; 3] = [true, true, false];
+    require_true(|idb|::all_selected_discharged(@sel[..], @flags_ok[..]));
+    require_true(!|idb|::all_selected_discharged(@sel[..], @flags_bad[..]));
+}
