@@ -1,0 +1,173 @@
+// Nominal and checked machine declaration cross-table identity equality.
+// 1:1 port of source-rust/subsystems/compiler/psi/identities/declarations.rs.
+
+use table.omg as tbl;
+
+public data CheckedMachineCapture [copy] {
+    template_identity: u32;
+    template_commitment: u64;
+    specialization_commitment: u64;
+}
+
+public data CheckedMachineSpecialization [copy] {
+    has_capture: bool;
+    capture: CheckedMachineCapture;
+    template: u32;
+    template_entry: u32;
+    template_callable: u32;
+    template_semantic_declaration: u32;
+    commitment: u64;
+}
+
+public data CheckedMachineDeclaration [copy] {
+    machine: u32;
+    state: u32;
+    semantic_declaration: u32;
+    parameter_types: [u32; 4];
+    parameter_types_len: u64;
+    callable: u32;
+    result_type: u32;
+    contract: u64;
+    published_may_suspend: bool;
+    published_may_block: bool;
+    has_specialization: bool;
+    specialization: CheckedMachineSpecialization;
+}
+
+public machine nominal_same_identity_as(
+    a_id: u32,
+    a_tbl: @|tbl|::IdentityTable,
+    b_id: u32,
+    b_tbl: @|tbl|::IdentityTable
+) -> bool
+    terminates?
+{
+    transition |tbl|::table_is_invocation_local(a_tbl, a_id) || |tbl|::table_is_invocation_local(b_tbl, b_id) {
+        true -> |tbl|::table_same_invocation_declaration(a_tbl, a_id, b_tbl, b_id),
+        false -> |tbl|::table_texts_equal(a_tbl, a_id, b_tbl, b_id, true)
+    }
+}
+
+public machine checked_declaration_matches_selection(
+    decl: CheckedMachineDeclaration,
+    identity: u32,
+    contract: u64
+) -> bool {
+    decl.semantic_declaration == identity && decl.contract == contract && contract != 0u64
+}
+
+machine capture_same_identity_as(
+    a: CheckedMachineCapture,
+    a_tbl: @|tbl|::IdentityTable,
+    b: CheckedMachineCapture,
+    b_tbl: @|tbl|::IdentityTable
+) -> bool
+    terminates?
+{
+    a.template_commitment == b.template_commitment && a.specialization_commitment == b.specialization_commitment && |tbl|::table_texts_equal(
+        a_tbl,
+        a.template_identity,
+        b_tbl,
+        b.template_identity,
+        true
+    )
+}
+
+machine param_types_same_step(
+    a_params: [u32; 4],
+    a_tbl: @|tbl|::IdentityTable,
+    b_params: [u32; 4],
+    b_tbl: @|tbl|::IdentityTable,
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= 4u64
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            transition !|tbl|::table_texts_equal(a_tbl, a_params[idx], b_tbl, b_params[idx], false) {
+                true -> false,
+                false -> param_types_same_step(a_params, a_tbl, b_params, b_tbl, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+machine clamp4(
+    n: u64
+) -> u64
+    ensures result <= 4u64
+{
+    transition n <= 4u64 {
+        true -> n,
+        false -> 4u64
+    }
+}
+
+machine spec_same_identity_as(
+    a: CheckedMachineSpecialization,
+    a_tbl: @|tbl|::IdentityTable,
+    b: CheckedMachineSpecialization,
+    b_tbl: @|tbl|::IdentityTable
+) -> bool
+    terminates?
+{
+    transition a.commitment != b.commitment || a.has_capture != b.has_capture {
+        true -> false,
+        false -> {
+            let cap_ok: bool = !a.has_capture || capture_same_identity_as(a.capture, a_tbl, b.capture, b_tbl);
+            cap_ok && |tbl|::table_texts_equal(a_tbl, a.template_callable, b_tbl, b.template_callable, true) && |tbl|::table_texts_equal(
+                a_tbl,
+                a.template_semantic_declaration,
+                b_tbl,
+                b.template_semantic_declaration,
+                true
+            ) && nominal_same_identity_as(a.template, a_tbl, b.template, b_tbl) && nominal_same_identity_as(a.template_entry, a_tbl, b.template_entry, b_tbl)
+        }
+    }
+}
+
+public machine checked_declaration_same_identity_as(
+    a: CheckedMachineDeclaration,
+    a_tbl: @|tbl|::IdentityTable,
+    b: CheckedMachineDeclaration,
+    b_tbl: @|tbl|::IdentityTable
+) -> bool
+    terminates?
+{
+    // Cheap O(1) checks first before string table lookups.
+    transition a.published_may_suspend != b.published_may_suspend || a.published_may_block != b.published_may_block || a.contract != b.contract
+            || a.parameter_types_len != b.parameter_types_len || a.has_specialization != b.has_specialization {
+        true -> false,
+        false -> {
+            let plen: u64 = clamp4(a.parameter_types_len);
+            let base_ok: bool = nominal_same_identity_as(a.machine, a_tbl, b.machine, b_tbl) && nominal_same_identity_as(a.state, a_tbl, b.state, b_tbl)
+                && |tbl|::table_texts_equal(a_tbl, a.semantic_declaration, b_tbl, b.semantic_declaration, false) && param_types_same_step(
+                a.parameter_types,
+                a_tbl,
+                b.parameter_types,
+                b_tbl,
+                0u64,
+                plen
+            ) && |tbl|::table_texts_equal(a_tbl, a.callable, b_tbl, b.callable, false) && |tbl|::table_texts_equal(
+                a_tbl,
+                a.result_type,
+                b_tbl,
+                b.result_type,
+                false
+            );
+            transition !base_ok {
+                true -> false,
+                false -> {
+                    transition !a.has_specialization {
+                        true -> true,
+                        false -> spec_same_identity_as(a.specialization, a_tbl, b.specialization, b_tbl)
+                    }
+                }
+            }
+        }
+    }
+}
