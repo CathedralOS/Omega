@@ -145,6 +145,29 @@ impl DataDefinitions {
             .map(|position| &self.arena[position as usize])
     }
 
+    /// Returns the first declaration and the first generic declaration for a valid symbol.
+    pub fn by_symbol_with_generic(
+        &self,
+        symbol: SymbolHandle,
+    ) -> (Option<&DataDefinition>, Option<&DataDefinition>) {
+        let Some((position, has_duplicate)) = self.symbol_position(symbol) else {
+            return (None, None);
+        };
+        let position = position as usize;
+        let first = &self.arena[position];
+        let generic = if !first.type_parameters.is_empty() {
+            Some(first)
+        } else if has_duplicate {
+            // A later declaration can be the first generic match.
+            ((position + 1)..self.arena.len())
+                .map(|position| &self.arena[position])
+                .find(|data| data.symbol == symbol && !data.type_parameters.is_empty())
+        } else {
+            None
+        };
+        (Some(first), generic)
+    }
+
     pub fn unique_by_symbol(&self, symbol: SymbolHandle) -> Option<&DataDefinition> {
         self.symbol_position(symbol)
             .filter(|(_, duplicate)| !duplicate)
@@ -211,7 +234,7 @@ impl DataDefinitions {
 mod tests {
     use super::DataDefinitions;
     use crate::source_resolved::data::DataDefinition;
-    use arena::OrderedRootArena;
+    use arena::{Handle, HandleSpan, OrderedRootArena};
     use symbols::SymbolHandle;
 
     fn definition(symbol: SymbolHandle, is_public: bool) -> DataDefinition {
@@ -220,6 +243,58 @@ mod tests {
             is_public,
             ..DataDefinition::default()
         }
+    }
+
+    fn generic_definition(symbol: SymbolHandle, parameter_index: u32) -> DataDefinition {
+        let mut data = definition(symbol, false);
+        data.type_parameters = HandleSpan::from_parts(Handle::from_parts(parameter_index, 1), 1);
+        data
+    }
+
+    #[test]
+    fn attached_generic_owner_is_both_matches() {
+        let symbol = SymbolHandle::from_parts(3, 1);
+        let mut definitions = DataDefinitions::default();
+        definitions.push(generic_definition(symbol, 0));
+
+        let (owner, generic_owner) = definitions.by_symbol_with_generic(symbol);
+        assert_eq!(owner, Some(&definitions[0]));
+        assert_eq!(generic_owner, owner);
+    }
+
+    #[test]
+    fn unattached_machine_has_no_owner() {
+        let mut definitions = DataDefinitions::default();
+        definitions.push(generic_definition(SymbolHandle::from_parts(3, 1), 0));
+
+        assert_eq!(
+            definitions.by_symbol_with_generic(SymbolHandle::invalid()),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn first_generic_owner_can_follow_the_first_declaration() {
+        let symbol = SymbolHandle::from_parts(3, 1);
+        let mut definitions = DataDefinitions::default();
+        definitions.push(definition(symbol, false));
+        definitions.push(generic_definition(SymbolHandle::from_parts(3, 2), 0));
+        definitions.push(generic_definition(symbol, 1));
+        definitions.push(generic_definition(symbol, 2));
+
+        let (owner, generic_owner) = definitions.by_symbol_with_generic(symbol);
+        assert_eq!(owner, Some(&definitions[0]));
+        assert_eq!(generic_owner, Some(&definitions[2]));
+    }
+
+    #[test]
+    fn invalid_declaration_cannot_be_an_owner() {
+        let invalid = SymbolHandle::invalid();
+        let mut definitions = DataDefinitions::default();
+        definitions.push(generic_definition(invalid, 0));
+
+        assert_eq!(definitions.by_symbol_with_generic(invalid), (None, None));
+        assert!(definitions.by_symbol(invalid).is_none());
     }
 
     #[test]

@@ -135,19 +135,14 @@ pub(in crate::names) fn assign_machine_symbols(
             conformance_scopes.parameters(machine.symbol),
         );
 
-        if machine.attached_data_application.is_none() {
-        machine.attached_data_application = data_definitions
-            .iter()
-            .find(|definition| {
-                machine.attached_data_symbol.is_valid()
-                    && definition.symbol == machine.attached_data_symbol
-                    && !definition.type_parameters.is_empty()
-            })
-            .and_then(|definition| {
+        let owner = if machine.attached_data_application.is_none() {
+            let (owner, generic_owner) =
+                data_definitions.by_symbol_with_generic(machine.attached_data_symbol);
+            machine.attached_data_application = generic_owner.and_then(|definition| {
                 let arguments = data_type_parameters
                     .span_or_empty(definition.type_parameters)
                     .iter()
-                    .filter(|parameter| !matches!(parameter.kind, crate::source_resolved::data::TypeParameterKind::SomeType))
+                    .filter(|parameter| !matches!(parameter.kind, TypeParameterKind::SomeType))
                     .map(|owner_parameter| {
                         let parameter = local_type_parameters
                             .iter()
@@ -156,7 +151,7 @@ pub(in crate::names) fn assign_machine_symbols(
                                     && parameter.kind == owner_parameter.kind
                             })?;
                         Some(crate::source_resolved::types::TypeReference::Named {
- supplied_operand_owner: Default::default(),
+                            supplied_operand_owner: Default::default(),
                             symbol: parameter.symbol,
                             name: parameter.name.clone(),
                         })
@@ -178,11 +173,12 @@ pub(in crate::names) fn assign_machine_symbols(
                     ),
                 ))
             });
-        }
+            owner
+        } else {
+            data_definitions.by_symbol(machine.attached_data_symbol)
+        };
 
-        if let Some(owner) = data_definitions.iter().find(|definition| {
-            definition.symbol == machine.attached_data_symbol
-        }) {
+        if let Some(owner) = owner {
             local_type_parameters = crate::names::scopes::declaration_type_scope(
                 &local_type_parameters,
                 data_type_parameters.span_or_empty(owner.type_parameters),
