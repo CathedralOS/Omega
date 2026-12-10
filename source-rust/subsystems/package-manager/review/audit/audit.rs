@@ -18,12 +18,11 @@ mod snapshot;
 use crate::Hex;
 use crate::resolution::source::{PackageSourceCustody, PackageSourceSelectionEvidenceError};
 use crate::review::timings;
+use build_consent::source_acquisition::SourceResolveError;
 use snapshot::{
     capture_snapshot, file_content_requires_standalone_audit, render_entry, render_resolution,
     revalidate_snapshot, side_token,
 };
-use build_consent::source_acquisition::SourceResolveError;
-use std::collections::BTreeSet;
 use std::fmt;
 
 pub(crate) const MAXIMUM_ENTRIES_PER_SNAPSHOT: usize = 4096;
@@ -160,25 +159,67 @@ pub(crate) fn render_package_source_patch(
 
     let baseline_entries = baseline
         .map(|baseline| capture_snapshot(baseline, PackageSourcePatchSide::Baseline))
-        .transpose()?;
+        .transpose()?
+        .unwrap_or_default();
     let candidate_entries = capture_snapshot(candidate, PackageSourcePatchSide::Candidate)?;
-    let baseline_entries = baseline_entries.unwrap_or_default();
-    let changed_paths = baseline_entries
-        .keys()
-        .chain(candidate_entries.keys())
-        .filter(|path| baseline_entries.get(*path) != candidate_entries.get(*path))
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    let mut changed: Vec<(
+        &[u8],
+        Option<&build_consent::source_acquisition::local::resolution_observations::VerifiedPackageSourceEntryKind>,
+        Option<&build_consent::source_acquisition::local::resolution_observations::VerifiedPackageSourceEntryKind>,
+    )> = Vec::new();
+    let (mut bi, mut ci) = (0usize, 0usize);
+    while bi < baseline_entries.len() && ci < candidate_entries.len() {
+        match baseline_entries[bi].0.cmp(&candidate_entries[ci].0) {
+            std::cmp::Ordering::Less => {
+                changed.push((
+                    baseline_entries[bi].0.as_slice(),
+                    Some(&baseline_entries[bi].1),
+                    None,
+                ));
+                bi += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                changed.push((
+                    candidate_entries[ci].0.as_slice(),
+                    None,
+                    Some(&candidate_entries[ci].1),
+                ));
+                ci += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                if baseline_entries[bi].1 != candidate_entries[ci].1 {
+                    changed.push((
+                        baseline_entries[bi].0.as_slice(),
+                        Some(&baseline_entries[bi].1),
+                        Some(&candidate_entries[ci].1),
+                    ));
+                }
+                bi += 1;
+                ci += 1;
+            }
+        }
+    }
+    while bi < baseline_entries.len() {
+        changed.push((
+            baseline_entries[bi].0.as_slice(),
+            Some(&baseline_entries[bi].1),
+            None,
+        ));
+        bi += 1;
+    }
+    while ci < candidate_entries.len() {
+        changed.push((
+            candidate_entries[ci].0.as_slice(),
+            None,
+            Some(&candidate_entries[ci].1),
+        ));
+        ci += 1;
+    }
 
-    let changed_entries = changed_paths.len();
-    let incomplete_model_content_entries = changed_paths
+    let changed_entries = changed.len();
+    let incomplete_model_content_entries = changed
         .iter()
-        .filter(|path| {
-            file_content_requires_standalone_audit(
-                baseline_entries.get(*path),
-                candidate_entries.get(*path),
-            )
-        })
+        .filter(|(_, before, after)| file_content_requires_standalone_audit(*before, *after))
         .count();
     let mut output = BoundedOutput::new(MAXIMUM_OUTPUT_BYTES);
     output.push(PATCH_SCHEMA)?;
@@ -213,14 +254,8 @@ pub(crate) fn render_package_source_patch(
     output.push("\n")?;
 
     let mut budget = DiffBudget::new();
-    for path in &changed_paths {
-        render_entry(
-            &mut output,
-            &mut budget,
-            path,
-            baseline_entries.get(path),
-            candidate_entries.get(path),
-        )?;
+    for (path, before, after) in changed {
+        render_entry(&mut output, &mut budget, path, before, after)?;
     }
     output.push("end_source_patch\n")?;
 

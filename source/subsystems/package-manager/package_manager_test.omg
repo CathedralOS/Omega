@@ -5,6 +5,7 @@ use occurrences_and_compare.omg as oc;
 use closure_graph.omg as cg;
 use reconcile.omg as rec;
 use source_acquisition.omg as sa;
+use review_and_proposal.omg as rp;
 
 public data PackageManagerTestBufs {
     occ_ws: |oc|::OccurrenceWorkspace;
@@ -21,6 +22,9 @@ public data PackageManagerTestBufs {
     seen_dirs: [bool; 8];
     seen_leaves: [bool; 8];
     unique_members: [u64; 8];
+    seen_roles: [|rp|::SeenRoleRow; 8];
+    snap_changes: [|rp|::SnapshotChangeRow; 8];
+    build_reqs: [|rp|::RestrictedBuildRequestRow; 8];
 }
 
 public data PackageManagerTestFn = machine(bufs: @mutable PackageManagerTestBufs) crashes? Trap terminates?;
@@ -770,4 +774,111 @@ public machine test_git_snapshot_shape_verification(
         @mutable bufs.seen_dirs[..],
         @mutable bufs.seen_leaves[..]
     ) == |sa|::ACQ_ERR_MISSING_EXPECTED);
+}
+
+public machine test_semantic_bindings_and_restricted_build_grants(
+    bufs: @mutable PackageManagerTestBufs
+)
+    satisfies PackageManagerTests::run
+    crashes? Trap
+    terminates?
+{
+    let closure_keys: [u64; 2] = [10u64, 20u64];
+    let roster: [|rp|::RosterOccurrenceRow; 2] = [
+        |rp|::RosterOccurrenceRow { consumer_key: 10u64, purpose: |rp|::PURPOSE_PRODUCT },
+        |rp|::RosterOccurrenceRow { consumer_key: 20u64, purpose: |rp|::PURPOSE_BUILD }
+    ];
+    let ok_inputs: [|rp|::SemanticBindingInputRow; 2] = [
+        |rp|::SemanticBindingInputRow {
+            consumer_key: 10u64,
+            purpose: |rp|::PURPOSE_PRODUCT,
+            checked_target: 1u32,
+            has_exec_profile: true,
+            exec_profile: 2u32,
+            role_id: 7u32
+        },
+        |rp|::SemanticBindingInputRow {
+            consumer_key: 20u64,
+            purpose: |rp|::PURPOSE_BUILD,
+            checked_target: 2u32,
+            has_exec_profile: true,
+            exec_profile: 2u32,
+            role_id: 7u32
+        }
+    ];
+    assert_true(|rp|::validate_consumer_semantic_bindings(@closure_keys[..], @roster[..], 1u32, true, 2u32, @ok_inputs[..], @mutable bufs.seen_roles[..]) == |rp|::RP_OK);
+
+    // Duplicate (consumer, purpose, role) rejected.
+    let dup_inputs: [|rp|::SemanticBindingInputRow; 2] = [ok_inputs[0], ok_inputs[0]];
+    assert_true(|rp|::validate_consumer_semantic_bindings(@closure_keys[..], @roster[..], 1u32, true, 2u32, @dup_inputs[..], @mutable bufs.seen_roles[..]) == |rp|::RP_ERR_DUPLICATE_ROLE);
+
+    // Absent consumer rejected.
+    let absent_input: [|rp|::SemanticBindingInputRow; 1] = [|rp|::SemanticBindingInputRow { consumer_key: 99u64, purpose: |rp|::PURPOSE_PRODUCT, checked_target: 1u32, has_exec_profile: true, exec_profile: 2u32, role_id: 7u32 }];
+    assert_true(|rp|::validate_consumer_semantic_bindings(@closure_keys[..], @roster[..], 1u32, true, 2u32, @absent_input[..], @mutable bufs.seen_roles[..]) == |rp|::RP_ERR_CONSUMER_ABSENT);
+
+    // Restricted Build request upsert keeps sorted order and admits exact (key, description) only.
+    let r1: |rp|::RequestMergeOutcome = |rp|::upsert_restricted_build_request(
+        @mutable bufs.build_reqs[..],
+        0u64,
+        |rp|::RestrictedBuildRequestRow { key_hash: 300u64, description_hash: 3000u64 }
+    );
+    assert_true(r1.status == |rp|::RP_OK && r1.count == 1u64);
+    let r2: |rp|::RequestMergeOutcome = |rp|::upsert_restricted_build_request(
+        @mutable bufs.build_reqs[..],
+        1u64,
+        |rp|::RestrictedBuildRequestRow { key_hash: 100u64, description_hash: 1000u64 }
+    );
+    assert_true(r2.status == |rp|::RP_OK && r2.count == 2u64);
+    assert_true(bufs.build_reqs[0].key_hash == 100u64 && bufs.build_reqs[1].key_hash == 300u64);
+    assert_true(|rp|::phase_grants_admit_request(@bufs.build_reqs[..], 2u64, 100u64, 1000u64));
+    assert_true(!|rp|::phase_grants_admit_request(@bufs.build_reqs[..], 2u64, 100u64, 9999u64));
+}
+
+public machine test_two_pointer_snapshot_patch_merge(
+    bufs: @mutable PackageManagerTestBufs
+)
+    satisfies PackageManagerTests::run
+    crashes? Trap
+    terminates?
+{
+    let baseline: [|rp|::SnapshotEntryRow; 3] = [
+        |rp|::SnapshotEntryRow {
+            path_hash: 10u64,
+            content_hash: 1u64,
+            requires_standalone_audit: false
+        },
+        |rp|::SnapshotEntryRow {
+            path_hash: 20u64,
+            content_hash: 2u64,
+            requires_standalone_audit: false
+        },
+        |rp|::SnapshotEntryRow {
+            path_hash: 30u64,
+            content_hash: 3u64,
+            requires_standalone_audit: true
+        }
+    ];
+    let candidate: [|rp|::SnapshotEntryRow; 3] = [
+        |rp|::SnapshotEntryRow {
+            path_hash: 10u64,
+            content_hash: 1u64,
+            requires_standalone_audit: false
+        },
+        |rp|::SnapshotEntryRow {
+            path_hash: 20u64,
+            content_hash: 99u64,
+            requires_standalone_audit: false
+        },
+        |rp|::SnapshotEntryRow {
+            path_hash: 40u64,
+            content_hash: 4u64,
+            requires_standalone_audit: true
+        }
+    ];
+    let res: |rp|::SnapshotMergeOutcome = |rp|::merge_snapshot_patch_changes(@baseline[..], @candidate[..], @mutable bufs.snap_changes[..]);
+    assert_true(res.status == |rp|::RP_OK && res.changed_count == 3u64 && res.standalone_audit_count == 2u64);
+    // 10 unchanged; 20 modified; 30 removed (binary); 40 added (binary).
+    assert_true(bufs.snap_changes[0].path_hash == 20u64 && bufs.snap_changes[0].change_kind == |rp|::PATCH_MODIFIED);
+    assert_true(bufs.snap_changes[1].path_hash == 30u64 && bufs.snap_changes[1].change_kind == |rp|::PATCH_REMOVED);
+    assert_true(bufs.snap_changes[2].path_hash == 40u64 && bufs.snap_changes[2].change_kind == |rp|::PATCH_ADDED);
 }

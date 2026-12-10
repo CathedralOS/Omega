@@ -1,0 +1,480 @@
+// Consumer-scoped semantic binding validation, two-pointer sorted source-patch
+// snapshot merging, and restricted Build request/grant admission.
+// Mirrors `source-rust/subsystems/package-manager/{review/candidate/semantic_bindings.rs,review/audit/{snapshot.rs,audit.rs},review/restricted_build_grants.rs,transaction/restricted_build.rs}` 1:1.
+
+public const RP_OK: u8 = 0u8;
+public const RP_ERR_CONSUMER_ABSENT: u8 = 1u8;
+public const RP_ERR_CONTEXT_MISMATCH: u8 = 2u8;
+public const RP_ERR_DUPLICATE_ROLE: u8 = 3u8;
+public const RP_ERR_CAPACITY: u8 = 4u8;
+public const RP_ERR_UNORDERED_KEYS: u8 = 5u8;
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public const PATCH_ADDED: u8 = 0u8;
+public const PATCH_REMOVED: u8 = 1u8;
+public const PATCH_MODIFIED: u8 = 2u8;
+
+public data SemanticBindingInputRow [copy] {
+    consumer_key: u64;
+    purpose: u8;
+    checked_target: u32;
+    has_exec_profile: bool;
+    exec_profile: u32;
+    role_id: u32;
+}
+
+public data RosterOccurrenceRow [copy] {
+    consumer_key: u64;
+    purpose: u8;
+}
+
+public data SeenRoleRow [copy] {
+    consumer_key: u64;
+    purpose: u8;
+    role_id: u32;
+}
+
+public data SnapshotEntryRow [copy] {
+    path_hash: u64;
+    content_hash: u64;
+    requires_standalone_audit: bool;
+}
+
+public data SnapshotChangeRow [copy] {
+    path_hash: u64;
+    change_kind: u8;
+    needs_standalone_audit: bool;
+}
+
+public data SnapshotMergeOutcome [copy] {
+    status: u8;
+    changed_count: u64;
+    standalone_audit_count: u64;
+}
+
+public data RestrictedBuildRequestRow [copy] {
+    key_hash: u64;
+    description_hash: u64;
+}
+
+public data RequestMergeOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine contains_sorted_u64_loop(
+    items: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> bool
+    requires lo <= hi && hi <= items.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> false,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> false,
+                true -> {
+                    let cur: u64 = items[mid];
+                    match cur == target {
+                        true -> true,
+                        false ->
+                            match cur < target {
+                                true -> contains_sorted_u64_loop(items, target, mid + 1u64, hi, rem - 1u64),
+                                false -> contains_sorted_u64_loop(items, target, lo, mid, rem - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine roster_has_occurrence_loop(
+    roster: @[RosterOccurrenceRow],
+    consumer_key: u64,
+    purpose: u8,
+    idx: u64
+) -> bool
+    requires idx <= roster.length
+    terminates by roster.length - idx
+{
+    match idx < roster.length {
+        false -> false,
+        true ->
+            match roster[idx].consumer_key == consumer_key && roster[idx].purpose == purpose {
+                true -> true,
+                false -> roster_has_occurrence_loop(roster, consumer_key, purpose, idx + 1u64)
+            }
+    }
+}
+
+machine seen_role_contains_loop(
+    seen: @[SeenRoleRow],
+    count: u64,
+    consumer_key: u64,
+    purpose: u8,
+    role_id: u32,
+    idx: u64
+) -> bool
+    requires count <= seen.length && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> false,
+        true ->
+            match seen[idx].consumer_key == consumer_key && seen[idx].purpose == purpose && seen[idx].role_id == role_id {
+                true -> true,
+                false -> seen_role_contains_loop(seen, count, consumer_key, purpose, role_id, idx + 1u64)
+            }
+    }
+}
+
+machine validate_bindings_loop(
+    closure_keys: @[u64],
+    roster: @[RosterOccurrenceRow],
+    target_profile: u32,
+    has_exec_profile: bool,
+    exec_profile: u32,
+    inputs: @[SemanticBindingInputRow],
+    idx: u64,
+    seen_buf: @mutable [SeenRoleRow],
+    seen_count: u64
+) -> u8
+    requires idx <= inputs.length && seen_count <= seen_buf.length
+    terminates by inputs.length - idx
+{
+    match idx < inputs.length {
+        false -> RP_OK,
+        true -> {
+            let inp: SemanticBindingInputRow = inputs[idx];
+            match contains_sorted_u64_loop(closure_keys, inp.consumer_key, 0u64, closure_keys.length, closure_keys.length) {
+                false -> RP_ERR_CONSUMER_ABSENT,
+                true -> {
+                    let target_ok: bool = match inp.purpose == PURPOSE_PRODUCT {
+                        true -> inp.checked_target == target_profile,
+                        false -> has_exec_profile && inp.checked_target == exec_profile
+                    };
+                    let profile_ok: bool = inp.has_exec_profile == has_exec_profile && (!has_exec_profile || inp.exec_profile == exec_profile);
+                    let occ_ok: bool = roster_has_occurrence_loop(roster, inp.consumer_key, inp.purpose, 0u64);
+                    match occ_ok && target_ok && profile_ok {
+                        false -> RP_ERR_CONTEXT_MISMATCH,
+                        true ->
+                            match seen_role_contains_loop(seen_buf, seen_count, inp.consumer_key, inp.purpose, inp.role_id, 0u64) {
+                                true -> RP_ERR_DUPLICATE_ROLE,
+                                false ->
+                                    match seen_count < seen_buf.length {
+                                        false -> RP_ERR_CAPACITY,
+                                        true -> {
+                                            seen_buf[seen_count] = SeenRoleRow {
+                                                consumer_key: inp.consumer_key,
+                                                purpose: inp.purpose,
+                                                role_id: inp.role_id
+                                            };
+                                            validate_bindings_loop(
+                                                closure_keys,
+                                                roster,
+                                                target_profile,
+                                                has_exec_profile,
+                                                exec_profile,
+                                                inputs,
+                                                idx + 1u64,
+                                                seen_buf,
+                                                seen_count + 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_consumer_semantic_bindings(
+    closure_keys: @[u64],
+    roster: @[RosterOccurrenceRow],
+    target_profile: u32,
+    has_exec_profile: bool,
+    exec_profile: u32,
+    inputs: @[SemanticBindingInputRow],
+    seen_buf: @mutable [SeenRoleRow]
+) -> u8 {
+    validate_bindings_loop(closure_keys, roster, target_profile, has_exec_profile, exec_profile, inputs, 0u64, seen_buf, 0u64)
+}
+
+machine merge_snapshot_loop(
+    baseline: @[SnapshotEntryRow],
+    candidate: @[SnapshotEntryRow],
+    bi: u64,
+    ci: u64,
+    rem: u64,
+    out_changes: @mutable [SnapshotChangeRow],
+    changed_count: u64,
+    audit_count: u64
+) -> SnapshotMergeOutcome
+    requires bi <= baseline.length && ci <= candidate.length
+    requires changed_count <= out_changes.length && audit_count <= changed_count
+    terminates by rem
+{
+    match rem == 0u64 || (bi == baseline.length && ci == candidate.length) {
+        true -> SnapshotMergeOutcome {
+                status: RP_OK,
+                changed_count: changed_count,
+                standalone_audit_count: audit_count
+            },
+        false ->
+            match bi < baseline.length && ci < candidate.length {
+                true -> {
+                    let b: SnapshotEntryRow = baseline[bi];
+                    let c: SnapshotEntryRow = candidate[ci];
+                    match b.path_hash == c.path_hash {
+                        true ->
+                            match b.content_hash == c.content_hash && b.requires_standalone_audit == c.requires_standalone_audit {
+                                true -> merge_snapshot_loop(baseline, candidate, bi + 1u64, ci + 1u64, rem - 1u64, out_changes, changed_count, audit_count),
+                                false ->
+                                    match changed_count < out_changes.length {
+                                        false ->
+                                            SnapshotMergeOutcome {
+                                                status: RP_ERR_CAPACITY,
+                                                changed_count: changed_count,
+                                                standalone_audit_count: audit_count
+                                            },
+                                        true -> {
+                                            let needs_audit: bool = b.requires_standalone_audit || c.requires_standalone_audit;
+                                            out_changes[changed_count] = SnapshotChangeRow {
+                                                path_hash: b.path_hash,
+                                                change_kind: PATCH_MODIFIED,
+                                                needs_standalone_audit: needs_audit
+                                            };
+                                            let next_audit: u64 = match needs_audit {
+                                                true -> audit_count + 1u64,
+                                                false -> audit_count
+                                            };
+                                            merge_snapshot_loop(
+                                                baseline,
+                                                candidate,
+                                                bi + 1u64,
+                                                ci + 1u64,
+                                                rem - 1u64,
+                                                out_changes,
+                                                changed_count + 1u64,
+                                                next_audit
+                                            )
+                                        }
+                                    }
+                            },
+                        false ->
+                            match b.path_hash < c.path_hash {
+                                true ->
+                                    match changed_count < out_changes.length {
+                                        false ->
+                                            SnapshotMergeOutcome {
+                                                status: RP_ERR_CAPACITY,
+                                                changed_count: changed_count,
+                                                standalone_audit_count: audit_count
+                                            },
+                                        true -> {
+                                            out_changes[changed_count] = SnapshotChangeRow {
+                                                path_hash: b.path_hash,
+                                                change_kind: PATCH_REMOVED,
+                                                needs_standalone_audit: b.requires_standalone_audit
+                                            };
+                                            let next_audit: u64 = match b.requires_standalone_audit {
+                                                true -> audit_count + 1u64,
+                                                false -> audit_count
+                                            };
+                                            merge_snapshot_loop(baseline, candidate, bi + 1u64, ci, rem - 1u64, out_changes, changed_count + 1u64, next_audit)
+                                        }
+                                    },
+                                false ->
+                                    match changed_count < out_changes.length {
+                                        false ->
+                                            SnapshotMergeOutcome {
+                                                status: RP_ERR_CAPACITY,
+                                                changed_count: changed_count,
+                                                standalone_audit_count: audit_count
+                                            },
+                                        true -> {
+                                            out_changes[changed_count] = SnapshotChangeRow {
+                                                path_hash: c.path_hash,
+                                                change_kind: PATCH_ADDED,
+                                                needs_standalone_audit: c.requires_standalone_audit
+                                            };
+                                            let next_audit: u64 = match c.requires_standalone_audit {
+                                                true -> audit_count + 1u64,
+                                                false -> audit_count
+                                            };
+                                            merge_snapshot_loop(baseline, candidate, bi, ci + 1u64, rem - 1u64, out_changes, changed_count + 1u64, next_audit)
+                                        }
+                                    }
+                            }
+                    }
+                },
+                false ->
+                    match bi < baseline.length {
+                        true ->
+                            match changed_count < out_changes.length {
+                                false -> SnapshotMergeOutcome {
+                                        status: RP_ERR_CAPACITY,
+                                        changed_count: changed_count,
+                                        standalone_audit_count: audit_count
+                                    },
+                                true -> {
+                                    let b: SnapshotEntryRow = baseline[bi];
+                                    out_changes[changed_count] = SnapshotChangeRow {
+                                        path_hash: b.path_hash,
+                                        change_kind: PATCH_REMOVED,
+                                        needs_standalone_audit: b.requires_standalone_audit
+                                    };
+                                    let next_audit: u64 = match b.requires_standalone_audit {
+                                        true -> audit_count + 1u64,
+                                        false -> audit_count
+                                    };
+                                    merge_snapshot_loop(baseline, candidate, bi + 1u64, ci, rem - 1u64, out_changes, changed_count + 1u64, next_audit)
+                                }
+                            },
+                        false ->
+                            match changed_count < out_changes.length {
+                                false -> SnapshotMergeOutcome {
+                                        status: RP_ERR_CAPACITY,
+                                        changed_count: changed_count,
+                                        standalone_audit_count: audit_count
+                                    },
+                                true -> {
+                                    let c: SnapshotEntryRow = candidate[ci];
+                                    out_changes[changed_count] = SnapshotChangeRow {
+                                        path_hash: c.path_hash,
+                                        change_kind: PATCH_ADDED,
+                                        needs_standalone_audit: c.requires_standalone_audit
+                                    };
+                                    let next_audit: u64 = match c.requires_standalone_audit {
+                                        true -> audit_count + 1u64,
+                                        false -> audit_count
+                                    };
+                                    merge_snapshot_loop(baseline, candidate, bi, ci + 1u64, rem - 1u64, out_changes, changed_count + 1u64, next_audit)
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine merge_snapshot_patch_changes(
+    baseline: @[SnapshotEntryRow],
+    candidate: @[SnapshotEntryRow],
+    out_changes: @mutable [SnapshotChangeRow]
+) -> SnapshotMergeOutcome {
+    match baseline.length <= 4096u64 && candidate.length <= 4096u64 {
+        false -> SnapshotMergeOutcome {
+                status: RP_ERR_CAPACITY,
+                changed_count: 0u64,
+                standalone_audit_count: 0u64
+            },
+        true -> merge_snapshot_loop(baseline, candidate, 0u64, 0u64, baseline.length + candidate.length, out_changes, 0u64, 0u64)
+    }
+}
+
+machine find_request_pos_loop(
+    rows: @[RestrictedBuildRequestRow],
+    count: u64,
+    key_hash: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    requires count <= rows.length && lo <= hi && hi <= count
+    ensures result <= count
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match rows[mid].key_hash < key_hash {
+                        true -> find_request_pos_loop(rows, count, key_hash, mid + 1u64, hi, rem - 1u64),
+                        false -> find_request_pos_loop(rows, count, key_hash, lo, mid, rem - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_requests_right_loop(
+    rows: @mutable [RestrictedBuildRequestRow],
+    pos: u64,
+    cur: u64
+) -> bool
+    requires pos <= cur && cur < rows.length
+    terminates by cur - pos
+{
+    match cur > pos {
+        false -> true,
+        true -> {
+            rows[cur] = rows[cur - 1u64];
+            shift_requests_right_loop(rows, pos, cur - 1u64)
+        }
+    }
+}
+
+public machine upsert_restricted_build_request(
+    rows: @mutable [RestrictedBuildRequestRow],
+    count: u64,
+    incoming: RestrictedBuildRequestRow
+) -> RequestMergeOutcome
+    requires count <= rows.length
+    ensures result.count <= rows.length
+{
+    let pos: u64 = find_request_pos_loop(rows, count, incoming.key_hash, 0u64, count, count);
+    match pos < count {
+        true ->
+            match rows[pos].key_hash == incoming.key_hash {
+                true -> {
+                    rows[pos] = incoming;
+                    RequestMergeOutcome { status: RP_OK, count: count }
+                },
+                false ->
+                    match count < rows.length {
+                        false -> RequestMergeOutcome { status: RP_ERR_CAPACITY, count: count },
+                        true -> {
+                            _ = shift_requests_right_loop(rows, pos, count);
+                            rows[pos] = incoming;
+                            RequestMergeOutcome { status: RP_OK, count: count + 1u64 }
+                        }
+                    }
+            },
+        false ->
+            match count < rows.length {
+                false -> RequestMergeOutcome { status: RP_ERR_CAPACITY, count: count },
+                true -> {
+                    rows[count] = incoming;
+                    RequestMergeOutcome { status: RP_OK, count: count + 1u64 }
+                }
+            }
+    }
+}
+
+public machine phase_grants_admit_request(
+    accepted: @[RestrictedBuildRequestRow],
+    accepted_count: u64,
+    key_hash: u64,
+    description_hash: u64
+) -> bool
+    requires accepted_count <= accepted.length
+{
+    let pos: u64 = find_request_pos_loop(accepted, accepted_count, key_hash, 0u64, accepted_count, accepted_count);
+    match pos < accepted_count {
+        false -> false,
+        true -> accepted[pos].key_hash == key_hash && accepted[pos].description_hash == description_hash
+    }
+}

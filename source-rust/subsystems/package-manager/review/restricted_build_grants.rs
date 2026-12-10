@@ -84,11 +84,7 @@ impl std::fmt::Display for UngrantedRestrictedBuildRequest {
 pub(crate) struct OccurrenceBuildGrants {
     pub(crate) subject: package_compilation::RestrictedBuildSubject,
     pub(crate) phase: Option<crate::transaction::restricted_build::BuildPhaseGrants>,
-    deployments: Vec<(
-        PackageKeyIdentity,
-        PackageCheckedContext,
-        std::collections::BTreeSet<String>,
-    )>,
+    deployments: Vec<(PackageKeyIdentity, PackageCheckedContext, Vec<String>)>,
 }
 
 impl OccurrenceBuildGrants {
@@ -133,7 +129,8 @@ impl OccurrenceBuildGrants {
             name = Some(key.name().as_str().to_owned());
             let package = key.identity();
             let context = PackageCheckedContext::new(
-                purpose.unwrap_or(package_compilation::build_declarations::DependencyPurpose::Product),
+                purpose
+                    .unwrap_or(package_compilation::build_declarations::DependencyPurpose::Product),
                 section.target(),
                 Some(host),
             );
@@ -141,13 +138,17 @@ impl OccurrenceBuildGrants {
                 .occurrences()
                 .iter()
                 .find(|row| row.acceptance().package() == package && row.context() == context)?;
-            let rows = occurrence
+            let mut rows: Vec<String> = occurrence
                 .acceptance()
                 .rows()
                 .iter()
                 .filter(|row| row.kind() == PackagePolicyRowKind::RestrictedBuildRequest)
                 .map(|row| row.canonical_text().to_owned())
                 .collect();
+            if rows.len() > 1 {
+                rows.sort_unstable();
+                rows.dedup();
+            }
             deployments.push((package, context, rows));
         }
         Some(Self {
@@ -183,7 +184,7 @@ impl package_compilation::build_execution::RestrictedBuildGrants for OccurrenceB
                             ),
                         ]
                     })?;
-            if !accepted.contains(&requested.request_meaning) {
+            if accepted.binary_search(&requested.request_meaning).is_err() {
                 return Ok(false);
             }
         }

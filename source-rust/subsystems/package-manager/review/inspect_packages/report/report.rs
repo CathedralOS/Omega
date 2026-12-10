@@ -190,7 +190,7 @@ fn contents(
         writeln!(output, "audit-recommended {}", change.audit_recommended())?;
         for review in reviews.reviews_for(package.key()) {
             checked_context(output, "fresh", review.checked_context())?;
-            let accepted_restricted_domains: std::collections::BTreeSet<[u8; 32]> = accepted
+            let mut accepted_restricted_domains: Vec<[u8; 32]> = accepted
                 .into_iter()
                 .flat_map(|lock| lock.occurrences().iter())
                 .filter(|occurrence| {
@@ -203,6 +203,10 @@ fn contents(
                 })
                 .filter_map(|row| <[u8; 32]>::try_from(row.key_bytes()).ok())
                 .collect();
+            if accepted_restricted_domains.len() > 1 {
+                accepted_restricted_domains.sort_unstable();
+                accepted_restricted_domains.dedup();
+            }
             policy::render(
                 output,
                 "fresh-policy",
@@ -286,7 +290,10 @@ fn build_snapshot(
                 build_consent::build_output::BuildStagedOutputEntryKind::Directory => {
                     writeln!(output, "  sealed-output {path:?} directory")?;
                 }
-                build_consent::build_output::BuildStagedOutputEntryKind::File { bytes, executable } => {
+                build_consent::build_output::BuildStagedOutputEntryKind::File {
+                    bytes,
+                    executable,
+                } => {
                     writeln!(
                         output,
                         "  sealed-output {path:?} file {} bytes{}",
