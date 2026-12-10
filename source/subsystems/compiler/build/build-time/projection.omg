@@ -1,0 +1,474 @@
+// Build-time value projection validation: published integer width admission,
+// finite-family callable descriptor recognition/projection, opaque binding
+// lookup, and complete field-roster projection checks.
+// Mirrors `source-rust/subsystems/compiler/build/build-time/projection.rs` 1:1.
+// Integer signs (`IntegerSign`).
+public const SIGN_SIGNED: u8 = 0u8;
+public const SIGN_UNSIGNED: u8 = 1u8;
+
+// Projection status codes.
+public const PROJ_OK: u8 = 0u8;
+public const PROJ_ERR_UNSUPPORTED_WIDTH: u8 = 1u8;
+public const PROJ_ERR_INTEGER_RANGE: u8 = 2u8;
+public const PROJ_ERR_FIELD_COUNT: u8 = 3u8;
+public const PROJ_ERR_ERASED_FIELD: u8 = 4u8;
+public const PROJ_ERR_MISSING_FIELD: u8 = 5u8;
+public const PROJ_ERR_DUPLICATE_FIELD: u8 = 6u8;
+public const PROJ_ERR_NONCANONICAL_OPAQUE: u8 = 7u8;
+public const PROJ_ERR_OPAQUE_ABSENT: u8 = 8u8;
+public const PROJ_ERR_OPAQUE_CUSTODY_MISMATCH: u8 = 9u8;
+public const PROJ_ERR_FAMILY_NO_ROWS: u8 = 10u8;
+public const PROJ_ERR_FAMILY_CAPTURED: u8 = 11u8;
+public const PROJ_ERR_FAMILY_NOT_SPECIALIZED: u8 = 12u8;
+public const PROJ_ERR_FAMILY_MISMATCH: u8 = 13u8;
+
+public data FieldDeclSummary [copy] {
+    name_hash: u64;
+    is_erased: bool;
+}
+
+public data OpaqueBindingSummary [copy] {
+    opaque_identity: u64;
+    structural_type: u32;
+    custody_digest: u64;
+    value_slot: u64;
+}
+
+public data OpaqueLookupResult [copy] {
+    status: u8;
+    value_slot: u64;
+}
+
+public data FamilyRowSummary [copy] {
+    is_erased: bool;
+    is_specialized: bool;
+    has_capture: bool;
+    template_owner_id: u64;
+    template_callable_id: u64;
+    requirement_id: u64;
+}
+
+public data FamilyProjectionResult [copy] {
+    status: u8;
+    owner_id: u64;
+    callable_id: u64;
+    requirement_id: u64;
+}
+
+// Mirrors `projection.rs::scalar_value` integer width check (`1..=64` bits):
+// signed values must fit `[-2^(bits-1), 2^(bits-1)-1]`; unsigned values carry
+// their raw 64-bit bit pattern in `value` (`i64`) and must fit `[0, 2^bits - 1]`.
+public machine admit_projected_integer(
+    sign: u8,
+    bits: u16,
+    value: i64
+) -> u8
+    reaches none
+{
+    match bits == 0u16 || bits > 64u16 {
+        true -> PROJ_ERR_UNSUPPORTED_WIDTH,
+        false ->
+            match sign == SIGN_UNSIGNED {
+                true ->
+                    match bits == 64u16 {
+                        true -> PROJ_OK,
+                        false ->
+                            match value < 0i64 {
+                                true -> PROJ_ERR_INTEGER_RANGE,
+                                false -> {
+                                    let shift: u64 = bits as u64;
+                                    let max_u: u64 = (1u64 << shift) - 1u64;
+                                    match (value as u64) <= max_u {
+                                        true -> PROJ_OK,
+                                        false -> PROJ_ERR_INTEGER_RANGE
+                                    }
+                                }
+                            }
+                    },
+                false ->
+                    match bits == 64u16 {
+                        true -> PROJ_OK,
+                        false -> {
+                            let half_shift: u64 = (bits - 1u16) as u64;
+                            let max_pos: u64 = (1u64 << half_shift) - 1u64;
+                            let max_neg_mag: u64 = 1u64 << half_shift;
+                            match value >= 0i64 {
+                                true ->
+                                    match (value as u64) <= max_pos {
+                                        true -> PROJ_OK,
+                                        false -> PROJ_ERR_INTEGER_RANGE
+                                    },
+                                false ->
+                                    match value <= -9223372036854775807i64 - 1i64 {
+                                        true -> PROJ_ERR_INTEGER_RANGE,
+                                        false -> {
+                                            let mag: i64 = -value;
+                                            match mag >= 0i64 && (mag as u64) <= max_neg_mag {
+                                                true -> PROJ_OK,
+                                                false -> PROJ_ERR_INTEGER_RANGE
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Strips any leading `...::` qualifier and trailing `)` or `\` bytes, then
+// checks whether the remaining tail starts with `prefix` followed by 1+ ASCII digits.
+machine match_prefixed_digits_tail(
+    text: @[u8],
+    prefix: @[u8]
+) -> bool
+    reaches none
+{
+    let start: u64 = find_after_last_colon_pair(text, 0u64, 0u64);
+    let end: u64 = trim_trailing_delims(text, text.length);
+    match end <= text.length && start <= end && prefix.length < end - start {
+        false -> false,
+        true ->
+            match prefix_eq(text, start, prefix, 0u64) {
+                false -> false,
+                true -> all_ascii_digits(text, start + prefix.length, end)
+            }
+    }
+
+    machine find_after_last_colon_pair(
+        s: @[u8],
+        i: u64,
+        last_after: u64
+    ) -> u64
+        requires i <= s.length
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            false -> last_after,
+            true ->
+                match i + 1u64 < s.length && s[i] == 58u8 && s[i + 1u64] == 58u8 {
+                    true -> find_after_last_colon_pair(s, i + 2u64, i + 2u64),
+                    false -> find_after_last_colon_pair(s, i + 1u64, last_after)
+                }
+        }
+    }
+
+    machine trim_trailing_delims(
+        s: @[u8],
+        end: u64
+    ) -> u64
+        requires end <= s.length
+        terminates by end
+    {
+        transition end == 0u64 {
+            true -> 0u64,
+            false -> {
+                let b: u8 = s[end - 1u64];
+                match b == 41u8 || b == 92u8 {
+                    true -> trim_trailing_delims(s, end - 1u64),
+                    false -> end
+                }
+            }
+        }
+    }
+
+    machine prefix_eq(
+        s: @[u8],
+        off: u64,
+        p: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= p.length
+        terminates by p.length - i
+    {
+        transition i < p.length {
+            false -> true,
+            true ->
+                match i <= 18446744073709551615u64 - off && off + i < s.length && s[off + i] == p[i] {
+                    false -> false,
+                    true -> prefix_eq(s, off, p, i + 1u64)
+                }
+        }
+    }
+
+    machine all_ascii_digits(
+        s: @[u8],
+        i: u64,
+        end: u64
+    ) -> bool
+        requires i <= end && end <= s.length
+        terminates by end - i
+    {
+        transition i < end {
+            false -> true,
+            true -> {
+                let b: u8 = s[i];
+                match b >= 48u8 && b <= 57u8 {
+                    false -> false,
+                    true -> all_ascii_digits(s, i + 1u64, end)
+                }
+            }
+        }
+    }
+}
+
+const PREFIX_FINITE_FAMILY: [u8; 15] = "$finite_family_";
+const PREFIX_ROW: [u8; 4] = "row_";
+
+// Mirrors `projection.rs::is_finite_family_descriptor_record` type-name check.
+public machine is_finite_family_type_name(
+    type_name: @[u8]
+) -> bool
+    reaches none
+{
+    match_prefixed_digits_tail(type_name, @PREFIX_FINITE_FAMILY[..])
+}
+
+// Mirrors `projection.rs::is_finite_family_descriptor_record` field-name check.
+public machine is_finite_family_row_name(
+    field_name: @[u8]
+) -> bool
+    reaches none
+{
+    match_prefixed_digits_tail(field_name, @PREFIX_ROW[..])
+}
+
+// Mirrors `projection.rs::read_finite_family_callable`: verifies every
+// non-erased row is an uncaptured specialization of the exact same template
+// declaration and requirement.
+public machine project_finite_family_rows(
+    rows: @[FamilyRowSummary]
+) -> FamilyProjectionResult
+    reaches none
+{
+    scan(rows, 0u64, false, 0u64, 0u64, 0u64)
+
+    machine scan(
+        rs: @[FamilyRowSummary],
+        i: u64,
+        has_sel: bool,
+        sel_owner: u64,
+        sel_call: u64,
+        sel_req: u64
+    ) -> FamilyProjectionResult
+        requires i <= rs.length
+        terminates by rs.length - i
+    {
+        transition i < rs.length {
+            false ->
+                match has_sel {
+                    false -> FamilyProjectionResult {
+                            status: PROJ_ERR_FAMILY_NO_ROWS,
+                            owner_id: 0u64,
+                            callable_id: 0u64,
+                            requirement_id: 0u64
+                        },
+                    true -> FamilyProjectionResult {
+                            status: PROJ_OK,
+                            owner_id: sel_owner,
+                            callable_id: sel_call,
+                            requirement_id: sel_req
+                        }
+                },
+            true -> {
+                let r: FamilyRowSummary = rs[i];
+                match r.is_erased {
+                    true -> scan(rs, i + 1u64, has_sel, sel_owner, sel_call, sel_req),
+                    false ->
+                        match !r.is_specialized {
+                            true -> FamilyProjectionResult {
+                                    status: PROJ_ERR_FAMILY_NOT_SPECIALIZED,
+                                    owner_id: 0u64,
+                                    callable_id: 0u64,
+                                    requirement_id: 0u64
+                                },
+                            false ->
+                                match r.has_capture {
+                                    true -> FamilyProjectionResult {
+                                            status: PROJ_ERR_FAMILY_CAPTURED,
+                                            owner_id: 0u64,
+                                            callable_id: 0u64,
+                                            requirement_id: 0u64
+                                        },
+                                    false ->
+                                        match has_sel {
+                                            false -> scan(rs, i + 1u64, true, r.template_owner_id, r.template_callable_id, r.requirement_id),
+                                            true ->
+                                                match sel_owner == r.template_owner_id && sel_call == r.template_callable_id && sel_req == r.requirement_id {
+                                                    false ->
+                                                        FamilyProjectionResult {
+                                                            status: PROJ_ERR_FAMILY_MISMATCH,
+                                                            owner_id: 0u64,
+                                                            callable_id: 0u64,
+                                                            requirement_id: 0u64
+                                                        },
+                                                    true -> scan(rs, i + 1u64, true, sel_owner, sel_call, sel_req)
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `projection.rs::write_fields`: validates field-count agreement,
+// forbids erased fields, and verifies each declared field appears exactly once
+// in `supplied_names`.
+public machine validate_field_roster_projection(
+    declared: @[FieldDeclSummary],
+    supplied_names: @[u64]
+) -> u8
+    reaches none
+{
+    match declared.length != supplied_names.length {
+        true -> PROJ_ERR_FIELD_COUNT,
+        false -> check_each(declared, supplied_names, 0u64)
+    }
+
+    machine check_each(
+        decls: @[FieldDeclSummary],
+        supplied: @[u64],
+        i: u64
+    ) -> u8
+        requires i <= decls.length
+        terminates by decls.length - i
+    {
+        transition i < decls.length {
+            false -> PROJ_OK,
+            true ->
+                match decls[i].is_erased {
+                    true -> PROJ_ERR_ERASED_FIELD,
+                    false -> {
+                        let matches: u64 = count_matches(supplied, decls[i].name_hash, 0u64, 0u64);
+                        match matches == 0u64 {
+                            true -> PROJ_ERR_MISSING_FIELD,
+                            false ->
+                                match matches > 1u64 {
+                                    true -> PROJ_ERR_DUPLICATE_FIELD,
+                                    false -> check_each(decls, supplied, i + 1u64)
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine count_matches(
+        supplied: @[u64],
+        name: u64,
+        j: u64,
+        acc: u64
+    ) -> u64
+        requires j <= supplied.length
+        terminates by supplied.length - j
+    {
+        transition j < supplied.length {
+            false -> acc,
+            true ->
+                match supplied[j] == name {
+                    true ->
+                        match acc >= 2u64 {
+                            true -> 2u64,
+                            false -> count_matches(supplied, name, j + 1u64, acc + 1u64)
+                        },
+                    false -> count_matches(supplied, name, j + 1u64, acc)
+                }
+        }
+    }
+}
+
+// Mirrors `projection.rs::result_value` + `StructuralTypeShape::Opaque`:
+// verifies strict `(opaque_identity, structural_type)` ordering and resolves an
+// observed opaque value in `O(log N)` while verifying retained context custody.
+public machine lookup_opaque_binding(
+    bindings: @[OpaqueBindingSummary],
+    opaque_identity: u64,
+    structural_type: u32,
+    custody_digest: u64
+) -> OpaqueLookupResult
+    reaches none
+{
+    let ordered: bool = match bindings.length <= 1u64 {
+        true -> true,
+        false -> is_strictly_ordered(bindings, 1u64)
+    };
+    match ordered {
+        false -> OpaqueLookupResult { status: PROJ_ERR_NONCANONICAL_OPAQUE, value_slot: 0u64 },
+        true -> {
+            let idx: u64 = search(bindings, opaque_identity, structural_type, 0u64, bindings.length);
+            match idx >= bindings.length {
+                true -> OpaqueLookupResult { status: PROJ_ERR_OPAQUE_ABSENT, value_slot: 0u64 },
+                false ->
+                    match bindings[idx].custody_digest != custody_digest {
+                        true -> OpaqueLookupResult { status: PROJ_ERR_OPAQUE_CUSTODY_MISMATCH, value_slot: 0u64 },
+                        false -> OpaqueLookupResult { status: PROJ_OK, value_slot: bindings[idx].value_slot }
+                    }
+            }
+        }
+    }
+
+    machine is_strictly_ordered(
+        bs: @[OpaqueBindingSummary],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= bs.length
+        terminates by bs.length - i
+    {
+        transition i < bs.length {
+            false -> true,
+            true -> {
+                let a: OpaqueBindingSummary = bs[i - 1u64];
+                let b: OpaqueBindingSummary = bs[i];
+                let lt: bool = a.opaque_identity < b.opaque_identity || (a.opaque_identity == b.opaque_identity && a.structural_type < b.structural_type);
+                match lt {
+                    false -> false,
+                    true -> is_strictly_ordered(bs, i + 1u64)
+                }
+            }
+        }
+    }
+
+    machine search(
+        arr: @[OpaqueBindingSummary],
+        oid: u64,
+        st: u32,
+        lo: u64,
+        span: u64
+    ) -> u64
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> arr.length,
+            false -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < arr.length {
+                            false -> arr.length,
+                            true -> {
+                                let cur: OpaqueBindingSummary = arr[mid];
+                                match cur.opaque_identity == oid && cur.structural_type == st {
+                                    true -> mid,
+                                    false ->
+                                        match cur.opaque_identity < oid || (cur.opaque_identity == oid && cur.structural_type < st) {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    true -> search(arr, oid, st, mid + 1u64, rem - 1u64),
+                                                    false -> arr.length
+                                                },
+                                            false -> search(arr, oid, st, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

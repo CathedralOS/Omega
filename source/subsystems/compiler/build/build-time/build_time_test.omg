@@ -4,6 +4,7 @@
 use demand.omg as dm;
 use receipts.omg as rc;
 use invocations.omg as inv;
+use projection.omg as prj;
 
 public trait BuildTimeEvaluationTests {
     machine run()
@@ -176,4 +177,103 @@ public machine test_receipts_and_invocations()
     require_true(|inv|::validate_receipt_inputs(true, true, true, 7, true, 7) == |inv|::INV_OK);
     require_true(|inv|::validate_receipt_inputs(true, true, true, 7, true, 8) == |inv|::INV_RECEIPT_INPUTS_CHANGED);
     require_true(|inv|::validate_receipt_inputs(true, true, false, 0, false, 0) == |inv|::INV_OK);
+}
+
+public machine test_projection_widths_finite_family_and_opaque_bindings()
+    satisfies BuildTimeEvaluationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors `projection.rs::projected_integer_inputs_respect_the_published_width`.
+    require_true(|prj|::admit_projected_integer(|prj|::SIGN_SIGNED, 8u16, -128i64) == |prj|::PROJ_OK);
+    require_true(|prj|::admit_projected_integer(|prj|::SIGN_SIGNED, 8u16, 127i64) == |prj|::PROJ_OK);
+    require_true(|prj|::admit_projected_integer(|prj|::SIGN_SIGNED, 8u16, -129i64) == |prj|::PROJ_ERR_INTEGER_RANGE);
+    require_true(|prj|::admit_projected_integer(|prj|::SIGN_SIGNED, 8u16, 128i64) == |prj|::PROJ_ERR_INTEGER_RANGE);
+
+    require_true(|prj|::admit_projected_integer(|prj|::SIGN_UNSIGNED, 8u16, 0i64) == |prj|::PROJ_OK);
+    require_true(|prj|::admit_projected_integer(|prj|::SIGN_UNSIGNED, 8u16, 255i64) == |prj|::PROJ_OK);
+    require_true(|prj|::admit_projected_integer(|prj|::SIGN_UNSIGNED, 8u16, -1i64) == |prj|::PROJ_ERR_INTEGER_RANGE);
+    require_true(|prj|::admit_projected_integer(|prj|::SIGN_UNSIGNED, 8u16, 256i64) == |prj|::PROJ_ERR_INTEGER_RANGE);
+
+    // 64-bit unsigned carries u64::MAX in i64 (-1).
+    require_true(|prj|::admit_projected_integer(|prj|::SIGN_UNSIGNED, 64u16, -1i64) == |prj|::PROJ_OK);
+    require_true(|prj|::admit_projected_integer(|prj|::SIGN_UNSIGNED, 65u16, 0i64) == |prj|::PROJ_ERR_UNSUPPORTED_WIDTH);
+
+    // Finite-family descriptor type and row naming checks.
+    let good_ty: [u8; 26] = "pkg::mod::$finite_family_3";
+    let bad_ty: [u8; 26] = "pkg::mod::$finite_family_x";
+    let good_row: [u8; 10] = "rec::row_0";
+    let bad_row: [u8; 10] = "rec::row_a";
+    require_true(|prj|::is_finite_family_type_name(@good_ty[..]));
+    require_true(!|prj|::is_finite_family_type_name(@bad_ty[..]));
+    require_true(|prj|::is_finite_family_row_name(@good_row[..]));
+    require_true(!|prj|::is_finite_family_row_name(@bad_row[..]));
+
+    // Finite-family row projection: homogeneous uncaptured rows succeed; capture/mismatch refused.
+    let ok_rows: [|prj|::FamilyRowSummary; 2] = [
+        |prj|::FamilyRowSummary {
+            is_erased: false,
+            is_specialized: true,
+            has_capture: false,
+            template_owner_id: 10u64,
+            template_callable_id: 20u64,
+            requirement_id: 30u64
+        },
+        |prj|::FamilyRowSummary {
+            is_erased: false,
+            is_specialized: true,
+            has_capture: false,
+            template_owner_id: 10u64,
+            template_callable_id: 20u64,
+            requirement_id: 30u64
+        }
+    ];
+    let fam_ok: |prj|::FamilyProjectionResult = |prj|::project_finite_family_rows(@ok_rows[..]);
+    require_true(fam_ok.status == |prj|::PROJ_OK && fam_ok.owner_id == 10u64 && fam_ok.callable_id == 20u64 && fam_ok.requirement_id == 30u64);
+
+    let cap_rows: [|prj|::FamilyRowSummary; 1] = [|prj|::FamilyRowSummary { is_erased: false, is_specialized: true, has_capture: true, template_owner_id: 10u64, template_callable_id: 20u64, requirement_id: 30u64 }];
+    require_true(|prj|::project_finite_family_rows(@cap_rows[..]).status == |prj|::PROJ_ERR_FAMILY_CAPTURED);
+
+    let mis_rows: [|prj|::FamilyRowSummary; 2] = [
+        ok_rows[0],
+        |prj|::FamilyRowSummary {
+            is_erased: false,
+            is_specialized: true,
+            has_capture: false,
+            template_owner_id: 10u64,
+            template_callable_id: 99u64,
+            requirement_id: 30u64
+        }
+    ];
+    require_true(|prj|::project_finite_family_rows(@mis_rows[..]).status == |prj|::PROJ_ERR_FAMILY_MISMATCH);
+
+    // Complete field roster validation.
+    let decls: [|prj|::FieldDeclSummary; 2] = [
+        |prj|::FieldDeclSummary { name_hash: 1u64, is_erased: false },
+        |prj|::FieldDeclSummary { name_hash: 2u64, is_erased: false }
+    ];
+    let supplied_ok: [u64; 2] = [2u64, 1u64];
+    let supplied_dup: [u64; 2] = [1u64, 1u64];
+    require_true(|prj|::validate_field_roster_projection(@decls[..], @supplied_ok[..]) == |prj|::PROJ_OK);
+    require_true(|prj|::validate_field_roster_projection(@decls[..], @supplied_dup[..]) == |prj|::PROJ_ERR_DUPLICATE_FIELD);
+
+    // Opaque binding canonical lookup and custody verification.
+    let bindings: [|prj|::OpaqueBindingSummary; 2] = [
+        |prj|::OpaqueBindingSummary {
+            opaque_identity: 10u64,
+            structural_type: 1u32,
+            custody_digest: 111u64,
+            value_slot: 0u64
+        },
+        |prj|::OpaqueBindingSummary {
+            opaque_identity: 20u64,
+            structural_type: 2u32,
+            custody_digest: 222u64,
+            value_slot: 1u64
+        }
+    ];
+    let o_ok: |prj|::OpaqueLookupResult = |prj|::lookup_opaque_binding(@bindings[..], 20u64, 2u32, 222u64);
+    require_true(o_ok.status == |prj|::PROJ_OK && o_ok.value_slot == 1u64);
+    require_true(|prj|::lookup_opaque_binding(@bindings[..], 20u64, 2u32, 999u64).status == |prj|::PROJ_ERR_OPAQUE_CUSTODY_MISMATCH);
+    require_true(|prj|::lookup_opaque_binding(@bindings[..], 30u64, 2u32, 222u64).status == |prj|::PROJ_ERR_OPAQUE_ABSENT);
 }

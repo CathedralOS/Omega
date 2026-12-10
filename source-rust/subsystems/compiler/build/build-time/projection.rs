@@ -27,10 +27,11 @@ pub fn input_contents(
     structural_type: StructuralTypeId,
     value: &BuildTimeValue,
 ) -> Result<TerminalStructuralContents, String> {
-    closed_types(program)?;
+    let owner = closed_types(program)?;
     let mut values = Vec::new();
     write_structural(
         program,
+        owner,
         structural_type,
         value,
         &mut Vec::new(),
@@ -58,6 +59,7 @@ fn label<'program>(
 
 fn write_structural(
     program: &TerminalProgram<'_>,
+    owner: &terminal_codec::ClosedTypeCatalog,
     structural_type: StructuralTypeId,
     value: &BuildTimeValue,
     path: &mut Vec<Path>,
@@ -81,7 +83,7 @@ fn write_structural(
             BuildTimeValue::Struct {
                 fields: supplied, ..
             },
-        ) => write_fields(program, fields, supplied, path, values),
+        ) => write_fields(program, owner, fields, supplied, path, values),
         (StructuralTypeShape::Sum { cases }, BuildTimeValue::Case { variant, payload }) => {
             let variant = variant.rsplit("::").next().unwrap_or(variant);
             let mut matching = cases
@@ -98,7 +100,7 @@ fn write_structural(
                 contents: TerminalStorageContents::Case(selected.id),
             });
             path.push(Path::Case(selected.id));
-            let result = write_fields(program, &selected.fields, payload, path, values);
+            let result = write_fields(program, owner, &selected.fields, payload, path, values);
             path.pop();
             result
         }
@@ -111,7 +113,8 @@ fn write_structural(
             }
             for (ordinal, element_value) in elements.iter().enumerate() {
                 path.push(Path::FixedIndex(ordinal as u64));
-                let result = write_structural(program, *element, element_value, path, values);
+                let result =
+                    write_structural(program, owner, *element, element_value, path, values);
                 path.pop();
                 result?;
             }
@@ -124,16 +127,25 @@ fn write_structural(
             },
             BuildTimeValue::Array(elements),
         ) => {
-            let mut contents = Vec::new();
+            let mut contents = Vec::with_capacity(elements.len());
             let mut element_path = vec![Path::FixedIndex(0)];
             for (ordinal, value) in elements.iter().enumerate() {
                 element_path[0] = Path::FixedIndex(
                     u64::try_from(ordinal)
                         .map_err(|_| "Terminal sequence input exceeds its index namespace")?,
                 );
-                write_structural(program, *element, value, &mut element_path, &mut contents)?;
+                write_structural(
+                    program,
+                    owner,
+                    *element,
+                    value,
+                    &mut element_path,
+                    &mut contents,
+                )?;
             }
-            contents.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+            if !contents.is_sorted_by(|left, right| left.path <= right.path) {
+                contents.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+            }
             values.push(TerminalBoundaryStorageValue {
                 path: path.clone(),
                 contents: TerminalStorageContents::Elements {
@@ -144,7 +156,7 @@ fn write_structural(
             Ok(())
         }
         (StructuralTypeShape::PrimitiveScalar(scalar), _) => {
-            write_scalar(program, *scalar, *scalar, value, path, values)
+            write_scalar(owner, *scalar, *scalar, value, path, values)
         }
         _ => Err("Terminal input is not a plain value of its exact formal shape".into()),
     }
@@ -152,6 +164,7 @@ fn write_structural(
 
 fn write_fields(
     program: &TerminalProgram<'_>,
+    owner: &terminal_codec::ClosedTypeCatalog,
     fields: &[StructuralFieldDeclaration],
     supplied: &[(String, BuildTimeValue)],
     path: &mut Vec<Path>,
@@ -175,7 +188,7 @@ fn write_fields(
         path.push(Path::Field(field.id));
         let result = match &field.field_type {
             StructuralFieldType::Structural(child) => {
-                write_structural(program, *child, value, path, values)
+                write_structural(program, owner, *child, value, path, values)
             }
             kind if kind
                 .byte_sequence_carrier()
@@ -202,7 +215,7 @@ fn write_fields(
                     .as_ref()
                     .and_then(|storage| storage.stored_scalar())
                     .unwrap_or(scalar);
-                write_scalar(program, scalar, stored, value, path, values)
+                write_scalar(owner, scalar, stored, value, path, values)
             }
         };
         path.pop();
@@ -310,33 +323,40 @@ fn is_finite_family_descriptor_record(
     if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
-    let relevant: Vec<_> = fields.iter().filter(|f| !f.relevance.is_erased()).collect();
-    !relevant.is_empty()
-        && relevant.iter().all(|field| {
-            let is_callable = match field.field_type {
-                StructuralFieldType::Scalar(ScalarType::Callable(_)) => true,
-                StructuralFieldType::Structural(child) => {
-                    program.structural_type(child).is_some_and(|decl| {
-                        matches!(
-                            decl.shape,
-                            StructuralTypeShape::PrimitiveScalar(ScalarType::Callable(_))
-                        )
-                    })
-                }
-                _ => false,
-            };
-            is_callable
-                && label(program, field.identity).is_ok_and(|name| {
-                    let field_tail = name
-                        .rsplit("::")
-                        .next()
-                        .unwrap_or(name)
-                        .trim_end_matches([')', '\\']);
-                    field_tail.strip_prefix("row_").is_some_and(|digits| {
-                        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-                    })
+    let mut has_relevant = false;
+    for field in fields {
+        if field.relevance.is_erased() {
+            continue;
+        }
+        has_relevant = true;
+        let is_callable = match field.field_type {
+            StructuralFieldType::Scalar(ScalarType::Callable(_)) => true,
+            StructuralFieldType::Structural(child) => {
+                program.structural_type(child).is_some_and(|decl| {
+                    matches!(
+                        decl.shape,
+                        StructuralTypeShape::PrimitiveScalar(ScalarType::Callable(_))
+                    )
                 })
-        })
+            }
+            _ => false,
+        };
+        if !is_callable
+            || !label(program, field.identity).is_ok_and(|name| {
+                let field_tail = name
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or(name)
+                    .trim_end_matches([')', '\\']);
+                field_tail.strip_prefix("row_").is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                })
+            })
+        {
+            return false;
+        }
+    }
+    has_relevant
 }
 
 /// Project a `$finite_family_<N>` descriptor record back to the single uncaptured
@@ -348,7 +368,7 @@ fn read_finite_family_callable(
     path: &mut Vec<Path>,
 ) -> Result<BuildTimeValue, String> {
     let module = program.module();
-    let mut selected: Option<(String, String, Option<String>)> = None;
+    let mut selected: Option<(&str, &str, Option<&str>)> = None;
     for field in fields {
         if field.relevance.is_erased() {
             continue;
@@ -382,7 +402,7 @@ fn read_finite_family_callable(
         let requirement = descriptor
             .origin
             .requirement
-            .map(|id| label(program, id).map(str::to_owned))
+            .map(|id| label(program, id))
             .transpose()?;
         let declaration = module
             .machine(descriptor.machine)
@@ -400,13 +420,13 @@ fn read_finite_family_callable(
             );
         }
         let row_identity = (
-            label(program, specialization.template.identity())?.to_owned(),
-            label(program, specialization.template_callable)?.to_owned(),
+            label(program, specialization.template.identity())?,
+            label(program, specialization.template_callable)?,
             requirement,
         );
-        match &selected {
+        match selected {
             None => selected = Some(row_identity),
-            Some(existing) if *existing == row_identity => {}
+            Some(existing) if existing == row_identity => {}
             Some(_) => {
                 return Err(
                     "Terminal finite-family result rows select different template declarations"
@@ -419,9 +439,9 @@ fn read_finite_family_callable(
         return Err("Terminal finite-family result has no rows".into());
     };
     Ok(BuildTimeValue::StaticCallable {
-        owner,
-        callable,
-        requirement,
+        owner: owner.to_owned(),
+        callable: callable.to_owned(),
+        requirement: requirement.map(str::to_owned),
     })
 }
 
@@ -477,14 +497,13 @@ fn integer_value(value: IntegerValue) -> Result<BuildTimeValue, String> {
 }
 
 fn write_scalar(
-    program: &TerminalProgram<'_>,
+    owner: &terminal_codec::ClosedTypeCatalog,
     scalar: ScalarType,
     stored_scalar: ScalarType,
     value: &BuildTimeValue,
     path: &[Path],
     values: &mut Vec<TerminalBoundaryStorageValue>,
 ) -> Result<(), String> {
-    let owner = closed_types(program)?;
     owner.scalar(stored_scalar).map_err(|error| {
         format!("Terminal stored scalar is not in its published type owner: {error:?}")
     })?;
@@ -693,7 +712,12 @@ fn read_structural(
             let length = length
                 .literal()
                 .ok_or("Terminal result array extent is not closed")?;
+            let count = usize::try_from(length)
+                .map_err(|_| "Terminal result array extent exceeds usize")?;
             let mut elements = Vec::new();
+            elements
+                .try_reserve_exact(count)
+                .map_err(|reason| format!("Terminal result array snapshot: {reason}"))?;
             for ordinal in 0..length {
                 path.push(Path::FixedIndex(ordinal));
                 if let Some(walker) = walker.as_deref_mut() {
@@ -804,9 +828,9 @@ fn read_fields(
             _ => read_leaf(program, owner, cursor, path),
         };
         path.pop();
-        let name = label(program, field.identity)?.to_owned();
+        let name = label(program, field.identity)?;
         let value = value.map_err(|reason| format!("Terminal result field `{name}`: {reason}"))?;
-        values.push((name, value));
+        values.push((name.to_owned(), value));
     }
     Ok(values)
 }
