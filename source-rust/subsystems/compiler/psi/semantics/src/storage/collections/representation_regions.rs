@@ -137,16 +137,16 @@ pub fn element_view_shape_region_geometry<'a>(
                 access,
             )?;
             let source = representation_element_layout(types.clone(), source_element)?;
+            if source.size == 0 || !source.is_tightly_tiled() {
+                return None;
+            }
             let target = representation_element_layout(types, element)?;
-            if source.size == 0
-                || target.size == 0
+            if target.size == 0
                 || !source.size.is_multiple_of(target.size)
                 || source.alignment < target.alignment
                 || !source.alignment.is_multiple_of(target.alignment)
+                || !target.is_tightly_tiled()
             {
-                return None;
-            }
-            if !source.is_tightly_tiled() || !target.is_tightly_tiled() {
                 return None;
             }
             Some(ElementViewRegionGeometry::WholeRepresentation {

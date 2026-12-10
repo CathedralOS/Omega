@@ -13,6 +13,7 @@ pub fn closed_owned_sequence_bounds(
             .map(|ty| (ty.id, (ty, None::<u64>))),
     )
     .map_err(|_| "owned sequence bounds require exact structural identities")?;
+    let mut any_bound = false;
     for machine in module
         .machines
         .iter()
@@ -38,8 +39,12 @@ pub fn closed_owned_sequence_bounds(
                 let count = u64::try_from(elements.len())
                     .map_err(|_| "sequence roster does not fit its extent carrier")?;
                 *bound = Some(bound.map_or(count, |earlier| earlier.max(count)));
+                any_bound = true;
             }
         }
+    }
+    if !any_bound {
+        return Ok(Vec::new());
     }
     let mut rows = module
         .types
@@ -52,6 +57,8 @@ pub fn closed_owned_sequence_bounds(
                 .map(|bound| (ty.id, bound))
         })
         .collect::<Vec<_>>();
-    rows.sort_unstable_by_key(|(identity, _)| *identity);
+    if rows.len() > 1 && !rows.is_sorted_by_key(|(identity, _)| *identity) {
+        rows.sort_unstable_by_key(|(identity, _)| *identity);
+    }
     Ok(rows)
 }

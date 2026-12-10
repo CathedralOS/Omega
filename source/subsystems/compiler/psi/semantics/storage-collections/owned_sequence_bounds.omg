@@ -1,0 +1,282 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/storage/collections/owned_sequence_bounds.rs`.
+// Computes maximum constructed length per owned ElementView type across included machines.
+
+public const SEQ_OK: u8 = 0u8;
+public const SEQ_ERR_DUP_TYPE: u8 = 1u8;
+public const SEQ_ERR_NO_RESULT: u8 = 2u8;
+public const SEQ_ERR_MISSING_DECL: u8 = 3u8;
+public const SEQ_ERR_CAPACITY: u8 = 4u8;
+
+public data SeqTypeRow [copy] {
+    type_id: u64;
+    is_owned_element_view: bool;
+}
+
+public data EstablishArrayOp [copy] {
+    machine_included: bool;
+    has_structural_result: bool;
+    result_type_id: u64;
+    element_count: u64;
+}
+
+public data SeqBoundRow [copy] {
+    type_id: u64;
+    max_length: u64;
+}
+
+public data SeqBoundsResult [copy] {
+    error: u8;
+    count: u64;
+}
+
+machine find_type_idx_loop(
+    types: @[SeqTypeRow],
+    target_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= types.length
+    ensures result <= types.length
+    terminates?
+{
+    transition (idx == types.length) {
+        true -> types.length,
+        false -> {
+            transition (types[idx].type_id == target_id) {
+                true -> idx,
+                false -> find_type_idx_loop(types, target_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine has_dup_type_inner(
+    types: @[SeqTypeRow],
+    target_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= types.length
+    terminates?
+{
+    transition (idx == types.length) {
+        true -> false,
+        false -> {
+            transition (types[idx].type_id == target_id) {
+                true -> true,
+                false -> has_dup_type_inner(types, target_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine has_dup_type_loop(
+    types: @[SeqTypeRow],
+    idx: u64
+) -> bool
+    requires idx <= types.length
+    terminates?
+{
+    transition (idx == types.length) {
+        true -> false,
+        false -> {
+            transition (has_dup_type_inner(types, types[idx].type_id, idx + 1u64)) {
+                true -> true,
+                false -> has_dup_type_loop(types, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_ops_loop(
+    types: @[SeqTypeRow],
+    ops: @[EstablishArrayOp],
+    idx: u64,
+    has_bound: @mutable [bool],
+    max_bound: @mutable [u64],
+    any_bound: bool
+) -> SeqBoundsResult
+    requires has_bound.length == types.length
+    requires max_bound.length == types.length
+    requires idx <= ops.length
+    terminates?
+{
+    transition (idx == ops.length) {
+        true -> {
+            transition (any_bound) {
+                true -> SeqBoundsResult { error: SEQ_OK, count: 1u64 },
+                false -> SeqBoundsResult { error: SEQ_OK, count: 0u64 }
+            }
+        },
+        false -> {
+            let op: EstablishArrayOp = ops[idx];
+            transition (!op.machine_included) {
+                true -> scan_ops_loop(types, ops, idx + 1u64, has_bound, max_bound, any_bound),
+                false -> {
+                    transition (!op.has_structural_result) {
+                        true -> SeqBoundsResult { error: SEQ_ERR_NO_RESULT, count: 0u64 },
+                        false -> {
+                            let tidx: u64 = find_type_idx_loop(types, op.result_type_id, 0u64);
+                            transition (tidx == types.length) {
+                                true -> SeqBoundsResult { error: SEQ_ERR_MISSING_DECL, count: 0u64 },
+                                false -> {
+                                    transition (!types[tidx].is_owned_element_view) {
+                                        true -> scan_ops_loop(types, ops, idx + 1u64, has_bound, max_bound, any_bound),
+                                        false -> {
+                                            transition (!has_bound[tidx] || op.element_count > max_bound[tidx]) {
+                                                true -> {
+                                                    has_bound[tidx] = true;
+                                                    max_bound[tidx] = op.element_count;
+                                                    scan_ops_loop(types, ops, idx + 1u64, has_bound, max_bound, true)
+                                                },
+                                                false -> scan_ops_loop(types, ops, idx + 1u64, has_bound, max_bound, true)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_bounds_loop(
+    types: @[SeqTypeRow],
+    has_bound: @[bool],
+    max_bound: @[u64],
+    idx: u64,
+    out: @mutable [SeqBoundRow],
+    count: u64
+) -> SeqBoundsResult
+    requires has_bound.length == types.length
+    requires max_bound.length == types.length
+    requires idx <= types.length
+    requires count <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (idx == types.length) {
+        true -> SeqBoundsResult { error: SEQ_OK, count: count },
+        false -> {
+            transition (!has_bound[idx]) {
+                true -> collect_bounds_loop(types, has_bound, max_bound, idx + 1u64, out, count),
+                false -> {
+                    transition (count == out.length) {
+                        true -> SeqBoundsResult { error: SEQ_ERR_CAPACITY, count: count },
+                        false -> {
+                            out[count] = SeqBoundRow { type_id: types[idx].type_id, max_length: max_bound[idx] };
+                            collect_bounds_loop(types, has_bound, max_bound, idx + 1u64, out, count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_sorted_bounds_loop(
+    rows: @[SeqBoundRow],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= rows.length
+    requires idx <= count
+    terminates?
+{
+    transition (count <= 1u64 || idx >= count - 1u64) {
+        true -> true,
+        false -> {
+            transition (rows[idx].type_id > rows[idx + 1u64].type_id) {
+                true -> false,
+                false -> is_sorted_bounds_loop(rows, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine insert_bound_row(
+    rows: @mutable [SeqBoundRow],
+    key: SeqBoundRow,
+    pos: u64
+)
+    requires pos < rows.length
+    terminates?
+{
+    transition (pos == 0u64) {
+        true -> {
+            rows[0u64] = key;
+        },
+        false -> {
+            let prev: SeqBoundRow = rows[pos - 1u64];
+            transition (prev.type_id <= key.type_id) {
+                true -> {
+                    rows[pos] = key;
+                },
+                false -> {
+                    rows[pos] = prev;
+                    insert_bound_row(rows, key, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_bounds_loop(
+    rows: @mutable [SeqBoundRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= rows.length
+    requires idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> {
+        },
+        false -> {
+            let key: SeqBoundRow = rows[idx];
+            insert_bound_row(rows, key, idx);
+            sort_bounds_loop(rows, count, idx + 1u64)
+        }
+    }
+}
+
+public machine closed_owned_sequence_bounds(
+    types: @[SeqTypeRow],
+    ops: @[EstablishArrayOp],
+    has_bound: @mutable [bool],
+    max_bound: @mutable [u64],
+    out: @mutable [SeqBoundRow]
+) -> SeqBoundsResult
+    requires has_bound.length == types.length
+    requires max_bound.length == types.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (has_dup_type_loop(types, 0u64)) {
+        true -> SeqBoundsResult { error: SEQ_ERR_DUP_TYPE, count: 0u64 },
+        false -> {
+            let scanned: SeqBoundsResult = scan_ops_loop(types, ops, 0u64, has_bound, max_bound, false);
+            transition (scanned.error != SEQ_OK) {
+                true -> SeqBoundsResult { error: scanned.error, count: 0u64 },
+                false -> {
+                    // Fast path: when no owned ElementView was established, skip scanning types.
+                    transition (scanned.count == 0u64) {
+                        true -> SeqBoundsResult { error: SEQ_OK, count: 0u64 },
+                        false -> {
+                            let collected: SeqBoundsResult = collect_bounds_loop(types, has_bound, max_bound, 0u64, out, 0u64);
+                            transition (collected.error != SEQ_OK || collected.count <= 1u64 || is_sorted_bounds_loop(out, collected.count, 0u64)) {
+                                true -> collected,
+                                false -> {
+                                    sort_bounds_loop(out, collected.count, 1u64);
+                                    collected
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

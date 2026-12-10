@@ -1,0 +1,282 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/storage/collections/element_representation.rs`.
+// Computes scalar storage sizes, stack-allocated bit-value intervals (with signed wrap-around
+// merging), and structural leaf compatibility for element-view representation relations.
+
+public const SCALAR_BOOL: u8 = 0u8;
+public const SCALAR_UNSIGNED_INT: u8 = 1u8;
+public const SCALAR_SIGNED_INT: u8 = 2u8;
+public const SCALAR_F32: u8 = 3u8;
+public const SCALAR_F64: u8 = 4u8;
+public const SCALAR_OTHER: u8 = 5u8;
+
+public const ACCESS_SHARED: u8 = 0u8;
+public const ACCESS_MUTABLE: u8 = 1u8;
+public const ACCESS_OTHER: u8 = 2u8;
+
+public data RepLeaf [copy] {
+    offset: u64;
+    scalar_kind: u8;
+    bits: u8;
+    is_address: bool;
+    has_bounds: bool;
+    low_u64: u64;
+    high_u64: u64;
+    wraps_zero: bool;
+    neg_low_u64: u64;
+}
+
+public data BitIntervals [copy] {
+    valid: bool;
+    count: u8;
+    lo0: u64;
+    hi0: u64;
+    lo1: u64;
+    hi1: u64;
+}
+
+public machine scalar_size(
+    scalar_kind: u8,
+    bits: u8,
+    is_address: bool
+) -> u64
+    terminates?
+{
+    transition (scalar_kind == SCALAR_BOOL) {
+        true -> 1u64,
+        false -> {
+            transition (scalar_kind == SCALAR_F32) {
+                true -> 4u64,
+                false -> {
+                    transition (scalar_kind == SCALAR_F64) {
+                        true -> 8u64,
+                        false -> {
+                            transition ((scalar_kind == SCALAR_UNSIGNED_INT || scalar_kind == SCALAR_SIGNED_INT) && !is_address) {
+                                false -> 0u64,
+                                true -> {
+                                    transition (bits == 8u8) {
+                                        true -> 1u64,
+                                        false -> {
+                                            transition (bits == 16u8) {
+                                                true -> 2u64,
+                                                false -> {
+                                                    transition (bits == 32u8) {
+                                                        true -> 4u64,
+                                                        false -> {
+                                                            transition (bits == 64u8) {
+                                                                true -> 8u64,
+                                                                false -> 0u64
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine mask_for_byte_size(
+    bytes: u64
+) -> u64
+    terminates?
+{
+    transition (bytes == 1u64) {
+        true -> 255u64,
+        false -> {
+            transition (bytes == 2u64) {
+                true -> 65535u64,
+                false -> {
+                    transition (bytes == 4u64) {
+                        true -> 4294967295u64,
+                        false -> {
+                            transition (bytes == 8u64) {
+                                true -> 18446744073709551615u64,
+                                false -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine leaf_bit_intervals(
+    leaf: RepLeaf
+) -> BitIntervals
+    terminates?
+{
+    let size: u64 = scalar_size(leaf.scalar_kind, leaf.bits, leaf.is_address);
+    transition (size == 0u64) {
+        true -> BitIntervals {
+                valid: false,
+                count: 0u8,
+                lo0: 0u64,
+                hi0: 0u64,
+                lo1: 0u64,
+                hi1: 0u64
+            },
+        false -> {
+            let mask: u64 = mask_for_byte_size(size);
+            transition (!leaf.has_bounds) {
+                true -> {
+                    transition (leaf.scalar_kind == SCALAR_BOOL) {
+                        true -> BitIntervals {
+                                valid: true,
+                                count: 1u8,
+                                lo0: 0u64,
+                                hi0: 1u64,
+                                lo1: 0u64,
+                                hi1: 0u64
+                            },
+                        false -> BitIntervals {
+                                valid: true,
+                                count: 1u8,
+                                lo0: 0u64,
+                                hi0: mask,
+                                lo1: 0u64,
+                                hi1: 0u64
+                            }
+                    }
+                },
+                false -> {
+                    transition (leaf.scalar_kind != SCALAR_UNSIGNED_INT && leaf.scalar_kind != SCALAR_SIGNED_INT) {
+                        true -> BitIntervals {
+                                valid: false,
+                                count: 0u8,
+                                lo0: 0u64,
+                                hi0: 0u64,
+                                lo1: 0u64,
+                                hi1: 0u64
+                            },
+                        false -> {
+                            transition (!leaf.wraps_zero) {
+                                true -> BitIntervals {
+                                        valid: true,
+                                        count: 1u8,
+                                        lo0: leaf.low_u64 & mask,
+                                        hi0: leaf.high_u64 & mask,
+                                        lo1: 0u64,
+                                        hi1: 0u64
+                                    },
+                                false -> {
+                                    let pos_hi: u64 = leaf.high_u64 & mask;
+                                    let neg_lo: u64 = leaf.neg_low_u64 & mask;
+                                    // Merge adjacent/overlapping intervals [0..pos_hi] and [neg_lo..mask]
+                                    transition (neg_lo == 0u64 || pos_hi >= neg_lo - 1u64) {
+                                        true -> BitIntervals {
+                                                valid: true,
+                                                count: 1u8,
+                                                lo0: 0u64,
+                                                hi0: mask,
+                                                lo1: 0u64,
+                                                hi1: 0u64
+                                            },
+                                        false -> BitIntervals {
+                                                valid: true,
+                                                count: 2u8,
+                                                lo0: 0u64,
+                                                hi0: pos_hi,
+                                                lo1: neg_lo,
+                                                hi1: mask
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine range_covered_by(
+    lo: u64,
+    hi: u64,
+    target: BitIntervals
+) -> bool
+    terminates?
+{
+    let cov0: bool = target.count >= 1u8 && target.lo0 <= lo && hi <= target.hi0;
+    let cov1: bool = target.count == 2u8 && target.lo1 <= lo && hi <= target.hi1;
+    cov0 || cov1
+}
+
+public machine intervals_subset(
+    source: BitIntervals,
+    target: BitIntervals
+) -> bool
+    terminates?
+{
+    let ok0: bool = source.count < 1u8 || range_covered_by(source.lo0, source.hi0, target);
+    let ok1: bool = source.count < 2u8 || range_covered_by(source.lo1, source.hi1, target);
+    source.valid && target.valid && ok0 && ok1
+}
+
+public machine intervals_equal(
+    a: BitIntervals,
+    b: BitIntervals
+) -> bool
+    terminates?
+{
+    a.valid == b.valid && a.count == b.count && a.lo0 == b.lo0 && a.hi0 == b.hi0 && a.lo1 == b.lo1 && a.hi1 == b.hi1
+}
+
+machine leaves_relation_loop(
+    src: @[RepLeaf],
+    dst: @[RepLeaf],
+    access: u8,
+    idx: u64
+) -> bool
+    requires src.length == dst.length
+    requires idx <= src.length
+    terminates?
+{
+    transition (idx == src.length) {
+        true -> true,
+        false -> {
+            let s: RepLeaf = src[idx];
+            let t: RepLeaf = dst[idx];
+            let s_size: u64 = scalar_size(s.scalar_kind, s.bits, s.is_address);
+            let t_size: u64 = scalar_size(t.scalar_kind, t.bits, t.is_address);
+            transition (s.offset != t.offset || s_size == 0u64 || s_size != t_size) {
+                true -> false,
+                false -> {
+                    let s_iv: BitIntervals = leaf_bit_intervals(s);
+                    let t_iv: BitIntervals = leaf_bit_intervals(t);
+                    let ok: bool = intervals_subset(s_iv, t_iv) && (access != ACCESS_MUTABLE || intervals_equal(s_iv, t_iv));
+                    transition (!ok) {
+                        true -> false,
+                        false -> leaves_relation_loop(src, dst, access, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_element_representation_relation(
+    src_size: u64,
+    src_align: u64,
+    src_leaves: @[RepLeaf],
+    dst_size: u64,
+    dst_align: u64,
+    dst_leaves: @[RepLeaf],
+    access: u8
+) -> bool
+    terminates?
+{
+    transition ((access != ACCESS_SHARED && access != ACCESS_MUTABLE) || src_size == 0u64 || src_leaves.length == 0u64 || src_size != dst_size
+            || src_align != dst_align || src_leaves.length != dst_leaves.length) {
+        true -> false,
+        false -> leaves_relation_loop(src_leaves, dst_leaves, access, 0u64)
+    }
+}

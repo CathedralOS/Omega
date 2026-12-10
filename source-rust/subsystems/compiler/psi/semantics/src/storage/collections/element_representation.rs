@@ -88,7 +88,8 @@ pub(crate) fn element_representation_layout<'a>(
                 leaves.try_reserve_exact(count).ok()?;
                 for index in 0..*length {
                     for leaf in &child.leaves {
-                        let mut path = vec![StructuralPathSegment::FixedIndex(index)];
+                        let mut path = Vec::with_capacity(1 + leaf.path.len());
+                        path.push(StructuralPathSegment::FixedIndex(index));
                         path.extend_from_slice(&leaf.path);
                         leaves.push(ElementRepresentationLeaf {
                             path,
@@ -105,7 +106,6 @@ pub(crate) fn element_representation_layout<'a>(
                 }
             }
             StructuralTypeShape::Record { fields, .. } => {
-                let (size, alignment) = crate::reference_storage_layout(types.clone(), element)?;
                 let mut leaves = Vec::new();
                 for field in fields {
                     if field.relevance.is_erased() {
@@ -129,7 +129,8 @@ pub(crate) fn element_representation_layout<'a>(
                     *budget = budget.checked_sub(child.leaves.len())?;
                     leaves.try_reserve(child.leaves.len()).ok()?;
                     for leaf in child.leaves {
-                        let mut path = vec![StructuralPathSegment::Field(field.identity)];
+                        let mut path = Vec::with_capacity(1 + leaf.path.len());
+                        path.push(StructuralPathSegment::Field(field.identity));
                         path.extend(leaf.path);
                         leaves.push(ElementRepresentationLeaf {
                             path,
@@ -140,8 +141,8 @@ pub(crate) fn element_representation_layout<'a>(
                     }
                 }
                 ElementRepresentationLayout {
-                    size,
-                    alignment,
+                    size: 0,
+                    alignment: 1,
                     leaves,
                 }
             }
@@ -160,13 +161,42 @@ pub(crate) fn element_representation_layout<'a>(
         }
         layout.size = size;
         layout.alignment = alignment;
-        layout.leaves.sort_by_key(|leaf| leaf.offset);
+        if layout.leaves.len() > 1 && !layout.leaves.is_sorted_by_key(|leaf| leaf.offset) {
+            layout.leaves.sort_by_key(|leaf| leaf.offset);
+        }
         active.pop();
         (layout.size != 0 && !layout.leaves.is_empty()).then_some(layout)
     }
     visit(types, element, &mut Vec::new(), &mut 16384)
 }
-fn bit_intervals(leaf: &ElementRepresentationLeaf) -> Option<Vec<(u64, u64)>> {
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct BitIntervals {
+    items: [(u64, u64); 2],
+    len: usize,
+}
+
+impl BitIntervals {
+    const fn one(range: (u64, u64)) -> Self {
+        Self {
+            items: [range, (0, 0)],
+            len: 1,
+        }
+    }
+
+    const fn two(first: (u64, u64), second: (u64, u64)) -> Self {
+        Self {
+            items: [first, second],
+            len: 2,
+        }
+    }
+
+    fn as_slice(&self) -> &[(u64, u64)] {
+        &self.items[..self.len]
+    }
+}
+
+fn bit_intervals(leaf: &ElementRepresentationLeaf) -> Option<BitIntervals> {
     let bits = scalar_size(leaf.scalar_type)?.checked_mul(8)?;
     let mask = if bits == 64 {
         u64::MAX
@@ -174,36 +204,39 @@ fn bit_intervals(leaf: &ElementRepresentationLeaf) -> Option<Vec<(u64, u64)>> {
         (1u64 << bits) - 1
     };
     let Some(bounds) = leaf.bounds else {
-        return Some(vec![(
+        return Some(BitIntervals::one((
             0,
             if leaf.scalar_type == ScalarType::Boolean {
                 1
             } else {
                 mask
             },
-        )]);
+        )));
     };
     if leaf.scalar_type != ScalarType::Integer(bounds.integer_type()) {
         return None;
     }
-    let mut intervals = match (bounds.minimum(), bounds.maximum()) {
+    let intervals = match (bounds.minimum(), bounds.maximum()) {
         (IntegerValue::Unsigned(minimum), IntegerValue::Unsigned(maximum)) => {
-            vec![(u64::try_from(minimum).ok()?, u64::try_from(maximum).ok()?)]
+            BitIntervals::one((u64::try_from(minimum).ok()?, u64::try_from(maximum).ok()?))
         }
         (IntegerValue::Signed(minimum), IntegerValue::Signed(maximum)) => {
             let minimum = i64::try_from(minimum).ok()?;
             let maximum = i64::try_from(maximum).ok()?;
             if minimum < 0 && maximum >= 0 {
-                vec![(0, maximum as u64), ((minimum as u64) & mask, mask)]
+                let first = (0, maximum as u64);
+                let second = ((minimum as u64) & mask, mask);
+                if first.1.saturating_add(1) >= second.0 {
+                    BitIntervals::one((first.0, second.1))
+                } else {
+                    BitIntervals::two(first, second)
+                }
             } else {
-                vec![((minimum as u64) & mask, (maximum as u64) & mask)]
+                BitIntervals::one(((minimum as u64) & mask, (maximum as u64) & mask))
             }
         }
         _ => return None,
     };
-    if intervals.len() == 2 && intervals[0].1.saturating_add(1) >= intervals[1].0 {
-        intervals = vec![(intervals[0].0, intervals[1].1)];
-    }
     Some(intervals)
 }
 pub fn element_representation_relation<'a>(
@@ -231,8 +264,9 @@ pub fn element_representation_relation<'a>(
         }
         let source = bit_intervals(source)?;
         let target = bit_intervals(target)?;
-        if !source.iter().all(|(low, high)| {
+        if !source.as_slice().iter().all(|(low, high)| {
             target
+                .as_slice()
                 .iter()
                 .any(|(other_low, other_high)| other_low <= low && high <= other_high)
         }) || (access == StructuralAccess::MutableBorrow && source != target)
