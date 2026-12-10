@@ -1,0 +1,176 @@
+// Unit tests for interpreter/scalar-operations: trapping unsigned integer ops,
+// float result policies (trapping & saturating), and boolean/float/host-address comparisons.
+
+use boolean_and_float_ops.omg as bf;
+use float_result_policy.omg as fp;
+use trapping_integer.omg as ti;
+
+public trait InterpreterScalarOperationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_trapping_unsigned_integer_operations()
+    satisfies InterpreterScalarOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|ti|::max_unsigned_for_bits(8u64) == 255u64);
+    assert_true(|ti|::max_unsigned_for_bits(64u64) == |ti|::U64_MAX_TI);
+
+    let add_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_ADD, 8u64, 200u64, 55u64);
+    let add_ov: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_ADD, 8u64, 200u64, 56u64);
+    let sub_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_SUB, 8u64, 10u64, 4u64);
+    let sub_uf: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_SUB, 8u64, 4u64, 10u64);
+    let mul_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_MUL, 8u64, 15u64, 17u64);
+    let mul_ov: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_MUL, 8u64, 16u64, 16u64);
+    let div_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_DIV, 8u64, 25u64, 4u64);
+    let div_z: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_DIV, 8u64, 25u64, 0u64);
+    let rem_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_REM, 8u64, 25u64, 4u64);
+    let shl_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_SHL, 8u64, 15u64, 4u64);
+    let shl_ov: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_SHL, 8u64, 16u64, 4u64);
+    let shl_cnt: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_SHL, 8u64, 1u64, 8u64);
+    let shr_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_SHR, 8u64, 240u64, 4u64);
+    let cvt_ok: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_CONVERT, 8u64, 255u64, 0u64);
+    let cvt_ov: |ti|::TrappingResult = |ti|::eval_trapping_unsigned(|ti|::TRAP_OP_CONVERT, 8u64, 256u64, 0u64);
+
+    assert_true(!add_ok.trapped && add_ok.value == 255u64);
+    assert_true(add_ov.trapped);
+    assert_true(!sub_ok.trapped && sub_ok.value == 6u64);
+    assert_true(sub_uf.trapped);
+    assert_true(!mul_ok.trapped && mul_ok.value == 255u64);
+    assert_true(mul_ov.trapped);
+    assert_true(!div_ok.trapped && div_ok.value == 6u64);
+    assert_true(div_z.trapped);
+    assert_true(!rem_ok.trapped && rem_ok.value == 1u64);
+    assert_true(!shl_ok.trapped && shl_ok.value == 240u64);
+    assert_true(shl_ov.trapped && shl_cnt.trapped);
+    assert_true(!shr_ok.trapped && shr_ok.value == 15u64);
+    assert_true(!cvt_ok.trapped && cvt_ok.value == 255u64);
+    assert_true(cvt_ov.trapped);
+}
+
+machine test_float_result_policies_and_compile_time_nan()
+    satisfies InterpreterScalarOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let ct_nan: |fp|::FloatValueMeta = |fp|::arithmetic_result_meta(|fp|::EVAL_COMPILE_TIME, |fp|::FMT_BINARY64, |fp|::FLOAT_NAN, false, 0u64);
+    let rt_nan: |fp|::FloatValueMeta = |fp|::arithmetic_result_meta(|fp|::EVAL_RUNTIME, |fp|::FMT_BINARY64, |fp|::FLOAT_NAN, false, 99u64);
+    assert_true(ct_nan.is_undetermined_nan && !rt_nan.is_undetermined_nan && rt_nan.bits == 99u64);
+
+    let neg_inf: |fp|::FloatValueMeta = |fp|::FloatValueMeta {
+        format: |fp|::FMT_BINARY32,
+        class: |fp|::FLOAT_INF,
+        is_negative: true,
+        is_undetermined_nan: false,
+        bits: 4286578688u64
+    };
+    let finite: |fp|::FloatValueMeta = |fp|::FloatValueMeta {
+        format: |fp|::FMT_BINARY32,
+        class: |fp|::FLOAT_FINITE,
+        is_negative: false,
+        is_undetermined_nan: false,
+        bits: 1065353216u64
+    };
+
+    let trap_inf: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(|fp|::POLICY_TRAPPING, false, neg_inf);
+    let trap_ok: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(|fp|::POLICY_TRAPPING, false, finite);
+    let sat_elig: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(|fp|::POLICY_SATURATING, true, neg_inf);
+    let sat_inelig: |fp|::FloatPolicyOutcome = |fp|::apply_float_result_policy(|fp|::POLICY_SATURATING, false, neg_inf);
+
+    assert_true(trap_inf.trapped && !trap_ok.trapped);
+    assert_true(!sat_elig.trapped && sat_elig.value.class == |fp|::FLOAT_FINITE && sat_elig.value.bits == |fp|::F32_MAX_FINITE_NEG_BITS);
+    assert_true(!sat_inelig.trapped && sat_inelig.value.class == |fp|::FLOAT_INF);
+}
+
+machine test_boolean_float_and_host_address_comparisons()
+    satisfies InterpreterScalarOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|bf|::eval_boolean_not(false) && !|bf|::eval_boolean_not(true));
+    assert_true(|bf|::eval_boolean_equal(true, true) && !|bf|::eval_boolean_equal(true, false));
+
+    let pos_zero: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
+        is_nan: false,
+        is_zero: true,
+        is_negative: false,
+        magnitude_order: 0u64
+    };
+    let neg_zero: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
+        is_nan: false,
+        is_zero: true,
+        is_negative: true,
+        magnitude_order: 0u64
+    };
+    let nan_val: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
+        is_nan: true,
+        is_zero: false,
+        is_negative: false,
+        magnitude_order: 0u64
+    };
+    let neg_two: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
+        is_nan: false,
+        is_zero: false,
+        is_negative: true,
+        magnitude_order: 20u64
+    };
+    let neg_one: |bf|::OrderedFloatKey = |bf|::OrderedFloatKey {
+        is_nan: false,
+        is_zero: false,
+        is_negative: true,
+        magnitude_order: 10u64
+    };
+
+    assert_true(|bf|::eval_ieee_float_compare(|bf|::FCMP_EQ, pos_zero, neg_zero));
+    assert_true(!|bf|::eval_ieee_float_compare(|bf|::FCMP_EQ, nan_val, nan_val));
+    assert_true(|bf|::eval_ieee_float_compare(|bf|::FCMP_NE, nan_val, pos_zero));
+    assert_true(|bf|::eval_ieee_float_compare(|bf|::FCMP_LT, neg_two, neg_one));
+
+    let h1: |bf|::HostAddrOperand = |bf|::HostAddrOperand {
+        is_host_address: true,
+        is_address_zero: false,
+        type_tag: 1u64,
+        address: 4096u64
+    };
+    let h2: |bf|::HostAddrOperand = |bf|::HostAddrOperand {
+        is_host_address: true,
+        is_address_zero: false,
+        type_tag: 1u64,
+        address: 8192u64
+    };
+    let null_a: |bf|::HostAddrOperand = |bf|::HostAddrOperand {
+        is_host_address: false,
+        is_address_zero: true,
+        type_tag: 1u64,
+        address: 0u64
+    };
+    let plain: |bf|::HostAddrOperand = |bf|::HostAddrOperand {
+        is_host_address: false,
+        is_address_zero: false,
+        type_tag: 1u64,
+        address: 5u64
+    };
+
+    assert_true(|bf|::eval_host_address_ordering(null_a, h1) == |bf|::ORD_LESS);
+    assert_true(|bf|::eval_host_address_ordering(h1, h2) == |bf|::ORD_LESS);
+    assert_true(|bf|::eval_host_address_ordering(h1, plain) == |bf|::ORD_ERROR);
+    assert_true(|bf|::eval_host_address_ordering(plain, plain) == |bf|::ORD_NONE);
+}

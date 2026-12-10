@@ -1,0 +1,179 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/execution/scalar_operations/boolean_float.rs
+// and `host_address_ordering` from integer.rs.
+
+public const FCMP_EQ: u8 = 0u8;
+public const FCMP_NE: u8 = 1u8;
+public const FCMP_LT: u8 = 2u8;
+public const FCMP_LE: u8 = 3u8;
+public const FCMP_GT: u8 = 4u8;
+public const FCMP_GE: u8 = 5u8;
+
+public const ORD_NONE: u8 = 0u8;
+public const ORD_LESS: u8 = 1u8;
+public const ORD_EQUAL: u8 = 2u8;
+public const ORD_GREATER: u8 = 3u8;
+public const ORD_ERROR: u8 = 4u8;
+
+public data OrderedFloatKey [copy] {
+    is_nan: bool;
+    is_zero: bool;
+    is_negative: bool;
+    magnitude_order: u64;
+}
+
+public data HostAddrOperand [copy] {
+    is_host_address: bool;
+    is_address_zero: bool;
+    type_tag: u64;
+    address: u64;
+}
+
+public machine eval_boolean_not(
+    operand: bool
+) -> bool {
+    !operand
+}
+
+public machine eval_boolean_equal(
+    left: bool,
+    right: bool
+) -> bool {
+    left == right
+}
+
+machine ordered_float_cmp(
+    a: OrderedFloatKey,
+    b: OrderedFloatKey
+) -> u8 {
+    transition (a.is_zero && b.is_zero) {
+        true -> ORD_EQUAL,
+        false -> {
+            transition (a.is_negative != b.is_negative) {
+                true -> {
+                    transition (a.is_negative) {
+                        true -> ORD_LESS,
+                        false -> ORD_GREATER
+                    }
+                },
+                false -> {
+                    transition (a.magnitude_order == b.magnitude_order) {
+                        true -> ORD_EQUAL,
+                        false -> {
+                            transition (a.is_negative) {
+                                true -> {
+                                    transition (a.magnitude_order > b.magnitude_order) {
+                                        true -> ORD_LESS,
+                                        false -> ORD_GREATER
+                                    }
+                                },
+                                false -> {
+                                    transition (a.magnitude_order < b.magnitude_order) {
+                                        true -> ORD_LESS,
+                                        false -> ORD_GREATER
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors IEEE-754 comparison semantics: any NaN makes all comparisons false except Ne (true).
+public machine eval_ieee_float_compare(
+    cmp_kind: u8,
+    left: OrderedFloatKey,
+    right: OrderedFloatKey
+) -> bool {
+    transition (left.is_nan || right.is_nan) {
+        true -> {
+            cmp_kind == FCMP_NE
+        },
+        false -> {
+            let ord: u8 = ordered_float_cmp(left, right);
+            transition (cmp_kind == FCMP_EQ) {
+                true -> {
+                    ord == ORD_EQUAL
+                },
+                false -> {
+                    transition (cmp_kind == FCMP_NE) {
+                        true -> {
+                            ord != ORD_EQUAL
+                        },
+                        false -> {
+                            transition (cmp_kind == FCMP_LT) {
+                                true -> {
+                                    ord == ORD_LESS
+                                },
+                                false -> {
+                                    transition (cmp_kind == FCMP_LE) {
+                                        true -> {
+                                            ord == ORD_LESS || ord == ORD_EQUAL
+                                        },
+                                        false -> {
+                                            transition (cmp_kind == FCMP_GT) {
+                                                true -> {
+                                                    ord == ORD_GREATER
+                                                },
+                                                false -> {
+                                                    ord == ORD_GREATER || ord == ORD_EQUAL
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `host_address_ordering`: host addresses compare only against host
+// addresses or null address zero of the same type; null sorts below every host address.
+public machine eval_host_address_ordering(
+    left: HostAddrOperand,
+    right: HostAddrOperand
+) -> u8 {
+    transition (!left.is_host_address && !right.is_host_address) {
+        true -> ORD_NONE,
+        false -> {
+            let l_valid: bool = left.is_host_address || left.is_address_zero;
+            let r_valid: bool = right.is_host_address || right.is_address_zero;
+            transition (!l_valid || !r_valid || left.type_tag != right.type_tag) {
+                true -> ORD_ERROR,
+                false -> {
+                    transition (left.is_address_zero && right.is_address_zero) {
+                        true -> ORD_EQUAL,
+                        false -> {
+                            transition (left.is_address_zero) {
+                                true -> ORD_LESS,
+                                false -> {
+                                    transition (right.is_address_zero) {
+                                        true -> ORD_GREATER,
+                                        false -> {
+                                            transition (left.address < right.address) {
+                                                true -> ORD_LESS,
+                                                false -> {
+                                                    transition (left.address > right.address) {
+                                                        true -> ORD_GREATER,
+                                                        false -> ORD_EQUAL
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

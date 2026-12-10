@@ -2,7 +2,8 @@ use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::{OperationFlow, TerminalExecution, dispatched_operation};
 use crate::engine::scalar_operations::{
-    float_result_policy::operand_meaning, ieee_float_compare, nearest_ieee_float_fused_multiply_add,
+    float_result_policy::operand_meaning_ref, ieee_float_compare,
+    nearest_ieee_float_fused_multiply_add,
 };
 use semantic_vocabulary::ScalarType;
 use terminal_psi::OperationKind;
@@ -25,13 +26,19 @@ impl TerminalExecution<'_> {
         operation: &terminal_psi::Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => IeeeFloatCompare { comparison, left, right });
-        let left = self.scalar_value(left)?;
-        let right = self.scalar_value(right)?;
+        let left = self
+            .values
+            .get(&left)
+            .ok_or(TerminalInterpretError::VerifiedValueMissing(left))?;
+        let right = self
+            .values
+            .get(&right)
+            .ok_or(TerminalInterpretError::VerifiedValueMissing(right))?;
         if left.scalar_type() != right.scalar_type() {
             return Err(malformed());
         }
-        let left = operand_meaning(left)?;
-        let right = operand_meaning(right)?;
+        let left = operand_meaning_ref(left)?;
+        let right = operand_meaning_ref(right)?;
         self.require_boolean_result(operation)?;
         self.store_scalar(
             operation,
@@ -67,11 +74,14 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         };
         let read = |id| {
-            let operand = self.scalar_value(id)?;
+            let operand = self
+                .values
+                .get(&id)
+                .ok_or(TerminalInterpretError::VerifiedValueMissing(id))?;
             if operand.scalar_type() != ScalarType::IeeeFloat(format) {
                 return Err(malformed());
             }
-            operand_meaning(operand)
+            operand_meaning_ref(operand)
         };
         let result = nearest_ieee_float_fused_multiply_add(
             format,
@@ -98,7 +108,11 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => BooleanNot { operand });
         self.require_boolean_result(operation)?;
-        let TerminalScalarValue::Boolean(value) = self.scalar_value(operand)? else {
+        let &TerminalScalarValue::Boolean(value) = self
+            .values
+            .get(&operand)
+            .ok_or(TerminalInterpretError::VerifiedValueMissing(operand))?
+        else {
             return Err(malformed());
         };
         self.store_scalar(operation, TerminalScalarValue::Boolean(!value))
@@ -110,10 +124,18 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => BooleanEqual { left, right });
         self.require_boolean_result(operation)?;
-        let TerminalScalarValue::Boolean(left) = self.scalar_value(left)? else {
+        let &TerminalScalarValue::Boolean(left) = self
+            .values
+            .get(&left)
+            .ok_or(TerminalInterpretError::VerifiedValueMissing(left))?
+        else {
             return Err(malformed());
         };
-        let TerminalScalarValue::Boolean(right) = self.scalar_value(right)? else {
+        let &TerminalScalarValue::Boolean(right) = self
+            .values
+            .get(&right)
+            .ok_or(TerminalInterpretError::VerifiedValueMissing(right))?
+        else {
             return Err(malformed());
         };
         self.store_scalar(operation, TerminalScalarValue::Boolean(left == right))

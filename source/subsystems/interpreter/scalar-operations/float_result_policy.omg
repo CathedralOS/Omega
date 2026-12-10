@@ -1,0 +1,111 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/execution/scalar_operations/float_result_policy.rs.
+
+public const EVAL_RUNTIME: u8 = 0u8;
+public const EVAL_COMPILE_TIME: u8 = 1u8;
+
+public const FLOAT_FINITE: u8 = 0u8;
+public const FLOAT_INF: u8 = 1u8;
+public const FLOAT_NAN: u8 = 2u8;
+
+public const POLICY_TRAPPING: u8 = 0u8;
+public const POLICY_SATURATING: u8 = 1u8;
+
+public const FMT_BINARY32: u8 = 0u8;
+public const FMT_BINARY64: u8 = 1u8;
+
+public const F32_MAX_FINITE_POS_BITS: u64 = 2139095039u64;
+public const F32_MAX_FINITE_NEG_BITS: u64 = 4286578687u64;
+public const F64_MAX_FINITE_POS_BITS: u64 = 9218868437227405311u64;
+public const F64_MAX_FINITE_NEG_BITS: u64 = 18442240474082181119u64;
+
+public data FloatValueMeta [copy] {
+    format: u8;
+    class: u8;
+    is_negative: bool;
+    is_undetermined_nan: bool;
+    bits: u64;
+}
+
+public data FloatPolicyOutcome [copy] {
+    trapped: bool;
+    value: FloatValueMeta;
+}
+
+// Mirrors `FloatEvaluation::arithmetic_result`: preserves undetermined NaN at compile time.
+public machine arithmetic_result_meta(
+    eval_mode: u8,
+    format: u8,
+    class: u8,
+    is_negative: bool,
+    bits: u64
+) -> FloatValueMeta {
+    transition (eval_mode == EVAL_COMPILE_TIME && class == FLOAT_NAN) {
+        true -> FloatValueMeta {
+                format: format,
+                class: FLOAT_NAN,
+                is_negative: false,
+                is_undetermined_nan: true,
+                bits: 0u64
+            },
+        false -> FloatValueMeta {
+                format: format,
+                class: class,
+                is_negative: is_negative,
+                is_undetermined_nan: false,
+                bits: bits
+            }
+    }
+}
+
+machine max_finite_bits(
+    format: u8,
+    is_negative: bool
+) -> u64 {
+    transition (format == FMT_BINARY32) {
+        true -> {
+            transition (is_negative) {
+                true -> F32_MAX_FINITE_NEG_BITS,
+                false -> F32_MAX_FINITE_POS_BITS
+            }
+        },
+        false -> {
+            transition (is_negative) {
+                true -> F64_MAX_FINITE_NEG_BITS,
+                false -> F64_MAX_FINITE_POS_BITS
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalExecution::execute_float_result_policy`.
+public machine apply_float_result_policy(
+    policy_kind: u8,
+    eligible: bool,
+    raw: FloatValueMeta
+) -> FloatPolicyOutcome {
+    transition (policy_kind == POLICY_TRAPPING) {
+        true -> {
+            transition (raw.class != FLOAT_FINITE) {
+                true -> FloatPolicyOutcome { trapped: true, value: raw },
+                false -> FloatPolicyOutcome { trapped: false, value: raw }
+            }
+        },
+        false -> {
+            transition (eligible && raw.class == FLOAT_INF) {
+                true ->
+                    FloatPolicyOutcome {
+                        trapped: false,
+                        value: FloatValueMeta {
+                            format: raw.format,
+                            class: FLOAT_FINITE,
+                            is_negative: raw.is_negative,
+                            is_undetermined_nan: false,
+                            bits: max_finite_bits(raw.format, raw.is_negative)
+                        }
+                    },
+                false -> FloatPolicyOutcome { trapped: false, value: raw }
+            }
+        }
+    }
+}

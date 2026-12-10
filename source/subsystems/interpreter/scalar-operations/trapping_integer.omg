@@ -1,0 +1,235 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/execution/scalar_operations/trapping.rs.
+// Mirrors exact trapping unsigned integer arithmetic (Add, Subtract, Multiply,
+// Divide, Remainder, ShiftLeft, ShiftRight, Convert) over width <= 64 with
+// zero BigInt allocations on the compact fast path.
+
+public const TRAP_OP_ADD: u8 = 0u8;
+public const TRAP_OP_SUB: u8 = 1u8;
+public const TRAP_OP_MUL: u8 = 2u8;
+public const TRAP_OP_DIV: u8 = 3u8;
+public const TRAP_OP_REM: u8 = 4u8;
+public const TRAP_OP_SHL: u8 = 5u8;
+public const TRAP_OP_SHR: u8 = 6u8;
+public const TRAP_OP_CONVERT: u8 = 7u8;
+
+public const U64_MAX_TI: u64 = 18446744073709551615u64;
+
+public data TrappingResult [copy] {
+    trapped: bool;
+    value: u64;
+}
+
+machine ok_val(
+    v: u64
+) -> TrappingResult {
+    TrappingResult { trapped: false, value: v }
+}
+
+machine trapped_val(
+) -> TrappingResult {
+    TrappingResult { trapped: true, value: 0u64 }
+}
+
+// Computes `(1 << bits) - 1` for `1 <= bits <= 64` using linear doubling.
+machine max_unsigned_loop(
+    rem: u64,
+    acc: u64
+) -> u64
+    requires rem <= 64u64
+    terminates?
+{
+    transition (rem == 0u64) {
+        true -> acc,
+        false -> {
+            transition (acc > U64_MAX_TI / 2u64) {
+                true -> U64_MAX_TI,
+                false -> {
+                    let doubled: u64 = acc + acc;
+                    max_unsigned_loop(rem - 1u64, doubled + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine max_unsigned_for_bits(
+    bits: u64
+) -> u64
+    requires bits >= 1u64 && bits <= 64u64
+    terminates?
+{
+    transition (bits == 64u64) {
+        true -> U64_MAX_TI,
+        false -> max_unsigned_loop(bits, 0u64)
+    }
+}
+
+machine checked_mul_bounded_loop(
+    a: u64,
+    b: u64,
+    acc: u64,
+    max_val: u64
+) -> TrappingResult
+    terminates?
+{
+    transition (b == 0u64) {
+        true -> ok_val(acc),
+        false -> {
+            let odd: bool = b % 2u64 == 1u64;
+            let half: u64 = b / 2u64;
+            transition (odd) {
+                true -> {
+                    transition (a > max_val || acc > max_val - a) {
+                        true -> trapped_val(),
+                        false -> {
+                            let next_acc: u64 = acc + a;
+                            transition (half == 0u64) {
+                                true -> ok_val(next_acc),
+                                false -> {
+                                    transition (a > max_val - a) {
+                                        true -> trapped_val(),
+                                        false -> checked_mul_bounded_loop(a + a, half, next_acc, max_val)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (a > max_val || a > max_val - a) {
+                        true -> trapped_val(),
+                        false -> checked_mul_bounded_loop(a + a, half, acc, max_val)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_shl_bounded_loop(
+    v: u64,
+    rem: u64,
+    max_val: u64
+) -> TrappingResult
+    terminates?
+{
+    transition (rem == 0u64) {
+        true -> {
+            transition (v > max_val) {
+                true -> trapped_val(),
+                false -> ok_val(v)
+            }
+        },
+        false -> {
+            transition (v > max_val || v > max_val - v) {
+                true -> trapped_val(),
+                false -> checked_shl_bounded_loop(v + v, rem - 1u64, max_val)
+            }
+        }
+    }
+}
+
+machine exact_shr_loop(
+    v: u64,
+    rem: u64
+) -> u64
+    terminates?
+{
+    transition (rem == 0u64 || v == 0u64) {
+        true -> v,
+        false -> exact_shr_loop(v / 2u64, rem - 1u64)
+    }
+}
+
+// Mirrors `execute_trapping_integer` for compact unsigned integer types (`1 <= bits <= 64`).
+public machine eval_trapping_unsigned(
+    op: u8,
+    bits: u64,
+    left: u64,
+    right: u64
+) -> TrappingResult
+    requires bits >= 1u64 && bits <= 64u64
+    terminates?
+{
+    let max_val: u64 = max_unsigned_for_bits(bits);
+    transition (op == TRAP_OP_CONVERT) {
+        true -> {
+            transition (left > max_val) {
+                true -> trapped_val(),
+                false -> ok_val(left)
+            }
+        },
+        false -> {
+            transition (op == TRAP_OP_ADD) {
+                true -> {
+                    transition (left > max_val || right > max_val || left > max_val - right) {
+                        true -> trapped_val(),
+                        false -> ok_val(left + right)
+                    }
+                },
+                false -> {
+                    transition (op == TRAP_OP_SUB) {
+                        true -> {
+                            transition (left > max_val || right > max_val || left < right) {
+                                true -> trapped_val(),
+                                false -> ok_val(left - right)
+                            }
+                        },
+                        false -> {
+                            transition (op == TRAP_OP_MUL) {
+                                true -> {
+                                    transition (left > max_val || right > max_val) {
+                                        true -> trapped_val(),
+                                        false -> checked_mul_bounded_loop(left, right, 0u64, max_val)
+                                    }
+                                },
+                                false -> {
+                                    transition (op == TRAP_OP_DIV) {
+                                        true -> {
+                                            transition (left > max_val || right > max_val || right == 0u64) {
+                                                true -> trapped_val(),
+                                                false -> ok_val(left / right)
+                                            }
+                                        },
+                                        false -> {
+                                            transition (op == TRAP_OP_REM) {
+                                                true -> {
+                                                    transition (left > max_val || right > max_val || right == 0u64) {
+                                                        true -> trapped_val(),
+                                                        false -> ok_val(left % right)
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition (op == TRAP_OP_SHL) {
+                                                        true -> {
+                                                            transition (left > max_val || right >= bits) {
+                                                                true -> trapped_val(),
+                                                                false -> checked_shl_bounded_loop(left, right, max_val)
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition (op == TRAP_OP_SHR) {
+                                                                true -> {
+                                                                    transition (left > max_val || right >= bits) {
+                                                                        true -> trapped_val(),
+                                                                        false -> ok_val(exact_shr_loop(left, right))
+                                                                    }
+                                                                },
+                                                                false -> trapped_val()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

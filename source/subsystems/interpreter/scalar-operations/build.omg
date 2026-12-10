@@ -1,0 +1,8 @@
+use scalar_operations_test.omg as sotest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_scalar_operations" };
+    _ = builder.tests.group::<|sotest|::InterpreterScalarOperationsTests::run>();
+}
