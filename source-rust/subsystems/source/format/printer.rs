@@ -1308,53 +1308,67 @@ impl<'a> Printer<'a> {
 
     // --- Statements & expressions -------------------------------------------
 
-    fn format_statement(&mut self, start: usize, end: usize, indent: usize) -> usize {
+    fn format_statement(
+        &mut self,
+        start_token_index: usize,
+        end_token_index: usize,
+        indent: usize,
+    ) -> usize {
         self.start_line(indent);
-        let (stmt_end, semi) = self.find_statement_end(start, end);
-        self.format_expr_range(start, stmt_end, indent);
-        if let Some(s) = semi {
-            let mut broke = false;
-            if stmt_end > start && self.tokens[stmt_end - 1].has_trailing_comment() {
-                self.emit_trailing_comment(stmt_end - 1);
-                broke = true;
+        let (statement_end_index, semicolon) =
+            self.find_statement_end(start_token_index, end_token_index);
+        self.format_expr_range(start_token_index, statement_end_index, indent);
+        if let Some(semicolon_index) = semicolon {
+            let mut needs_line_break = false;
+            if statement_end_index > start_token_index
+                && self.tokens[statement_end_index - 1].has_trailing_comment()
+            {
+                self.emit_trailing_comment(statement_end_index - 1);
+                needs_line_break = true;
             }
-            if self.tokens[s].has_leading_comments() {
-                self.emit_leading_comments_and_blank(s, indent, false);
-                broke = true;
+            if self.tokens[semicolon_index].has_leading_comments() {
+                self.emit_leading_comments_and_blank(semicolon_index, indent, false);
+                needs_line_break = true;
             }
-            if broke {
+            if needs_line_break {
                 self.start_line(indent);
             }
-            self.emit_token_text(s);
-            self.emit_trailing_comment(s);
+            self.emit_token_text(semicolon_index);
+            self.emit_trailing_comment(semicolon_index);
             self.push_newline();
-            s + 1
+            semicolon_index + 1
         } else {
-            if stmt_end > start {
-                self.emit_trailing_comment(stmt_end - 1);
+            if statement_end_index > start_token_index {
+                self.emit_trailing_comment(statement_end_index - 1);
             }
             self.push_newline();
-            stmt_end
+            statement_end_index
         }
     }
 
-    fn find_statement_end(&self, start: usize, end: usize) -> (usize, Option<usize>) {
-        let mut i = start;
-        let mut paren = 0usize;
-        let mut bracket = 0usize;
-        let mut brace = 0usize;
-        while i < end {
-            let kind = self.tokens[i].kind;
-            let at_top = paren == 0 && bracket == 0 && brace == 0;
-            if at_top {
+    fn find_statement_end(
+        &self,
+        start_token_index: usize,
+        end_token_index: usize,
+    ) -> (usize, Option<usize>) {
+        let mut token_index = start_token_index;
+        let mut paren_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
+        while token_index < end_token_index {
+            let kind = self.tokens[token_index].kind;
+            let at_top_level = paren_depth == 0 && bracket_depth == 0 && brace_depth == 0;
+            if at_top_level {
                 if kind == TokenKind::Punctuation(PunctuationKind::Semicolon) {
-                    return (i, Some(i));
+                    return (token_index, Some(token_index));
                 }
-                if i > start
-                    && (self.detect_machine_decl(i, end).is_some()
-                        || self.is_decl_with_block(i, end))
+                if token_index > start_token_index
+                    && (self
+                        .detect_machine_decl(token_index, end_token_index)
+                        .is_some()
+                        || self.is_decl_with_block(token_index, end_token_index))
                 {
-                    return (i, None);
+                    return (token_index, None);
                 }
                 if matches!(
                     kind,
@@ -1364,146 +1378,184 @@ impl<'a> Printer<'a> {
                             | PunctuationKind::LeftBrace
                     )
                 ) {
-                    let m = self.delim_match[i];
-                    if m != 0 {
-                        let close = (m - 1) as usize;
-                        if close < end {
-                            i = close + 1;
+                    let encoded_match_index = self.delim_match[token_index];
+                    if encoded_match_index != 0 {
+                        let closing_token_index = (encoded_match_index - 1) as usize;
+                        if closing_token_index < end_token_index {
+                            token_index = closing_token_index + 1;
                             continue;
                         }
                     }
                 }
             }
             match kind {
-                TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftParen) => paren_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                    paren = paren.saturating_sub(1)
+                    paren_depth = paren_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                    bracket = bracket.saturating_sub(1)
+                    bracket_depth = bracket_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
-                    brace = brace.saturating_sub(1)
+                    brace_depth = brace_depth.saturating_sub(1)
                 }
                 _ => {}
             }
-            i += 1;
+            token_index += 1;
         }
-        (end, None)
+        (end_token_index, None)
     }
 
-    fn format_expr_range(&mut self, start: usize, end: usize, indent: usize) {
-        if start >= end {
+    fn format_expr_range(
+        &mut self,
+        start_token_index: usize,
+        end_token_index: usize,
+        indent: usize,
+    ) {
+        if start_token_index >= end_token_index {
             return;
         }
-        let mut i = start;
-        let mut prev: Option<usize> = None;
-        while i < end {
-            let tok = &self.tokens[i];
+        let mut token_index = start_token_index;
+        let mut previous_token_index: Option<usize> = None;
+        while token_index < end_token_index {
+            let token = &self.tokens[token_index];
             if matches!(
-                tok.kind,
+                token.kind,
                 TokenKind::Keyword(KeywordKind::Transition | KeywordKind::Match)
             ) && self
-                .find_top_level(i + 1, end, PunctuationKind::LeftBrace)
+                .find_top_level(token_index + 1, end_token_index, PunctuationKind::LeftBrace)
                 .is_some()
             {
-                self.emit_gap(prev, i, indent, i == start);
-                let next = self.format_transition_expr(i, end, indent);
-                prev = Some(next - 1);
-                i = next;
+                self.emit_gap(
+                    previous_token_index,
+                    token_index,
+                    indent,
+                    token_index == start_token_index,
+                );
+                let after_transition_index =
+                    self.format_transition_expr(token_index, end_token_index, indent);
+                previous_token_index = Some(after_transition_index - 1);
+                token_index = after_transition_index;
                 continue;
             }
 
             // Format structured delimited lists (`[...]`, `{...}`, `(...)`) with width awareness.
-            if tok.kind == TokenKind::Punctuation(PunctuationKind::LeftBracket)
-                && let Some(rbracket) = self.find_matching_delim(i, end)
+            if token.kind == TokenKind::Punctuation(PunctuationKind::LeftBracket)
+                && let Some(close_bracket_index) =
+                    self.find_matching_delim(token_index, end_token_index)
             {
-                self.emit_gap(prev, i, indent, i == start);
-                self.format_bracket_list(i, rbracket, indent);
-                prev = Some(rbracket);
-                i = rbracket + 1;
+                self.emit_gap(
+                    previous_token_index,
+                    token_index,
+                    indent,
+                    token_index == start_token_index,
+                );
+                self.format_bracket_list(token_index, close_bracket_index, indent);
+                previous_token_index = Some(close_bracket_index);
+                token_index = close_bracket_index + 1;
                 continue;
             }
 
-            if tok.kind == TokenKind::Punctuation(PunctuationKind::LeftBrace)
-                && let Some(rbrace) = self.find_matching_delim(i, end)
+            if token.kind == TokenKind::Punctuation(PunctuationKind::LeftBrace)
+                && let Some(close_brace_index) =
+                    self.find_matching_delim(token_index, end_token_index)
             {
-                self.emit_gap(prev, i, indent, i == start);
-                self.format_record_or_block_brace(i, rbrace, indent);
-                prev = Some(rbrace);
-                i = rbrace + 1;
+                self.emit_gap(
+                    previous_token_index,
+                    token_index,
+                    indent,
+                    token_index == start_token_index,
+                );
+                self.format_record_or_block_brace(token_index, close_brace_index, indent);
+                previous_token_index = Some(close_brace_index);
+                token_index = close_brace_index + 1;
                 continue;
             }
 
-            if tok.kind == TokenKind::Punctuation(PunctuationKind::LeftParen)
-                && let Some(rparen) = self.find_matching_delim(i, end)
+            if token.kind == TokenKind::Punctuation(PunctuationKind::LeftParen)
+                && let Some(close_paren_index) =
+                    self.find_matching_delim(token_index, end_token_index)
             {
-                self.emit_gap(prev, i, indent, i == start);
-                self.format_paren_expr(i, rparen, indent);
-                prev = Some(rparen);
-                i = rparen + 1;
+                self.emit_gap(
+                    previous_token_index,
+                    token_index,
+                    indent,
+                    token_index == start_token_index,
+                );
+                self.format_paren_expr(token_index, close_paren_index, indent);
+                previous_token_index = Some(close_paren_index);
+                token_index = close_paren_index + 1;
                 continue;
             }
 
             // Break long chains (`chain_width`) before `.` if we're already past `chain_width`
             // on the current expression or if `col()` would exceed `max_width`.
-            if tok.kind == TokenKind::Punctuation(PunctuationKind::Dot)
+            if token.kind == TokenKind::Punctuation(PunctuationKind::Dot)
                 && self.col() > indent + self.rules.chain_width
-                && i + 1 < end
-                && self.tokens[i + 1].kind == TokenKind::Identifier
+                && token_index + 1 < end_token_index
+                && self.tokens[token_index + 1].kind == TokenKind::Identifier
             {
                 // Only break `.method(...)` call chains, not simple field reads `a.b`.
-                let after_ident = i + 2;
-                let is_method = after_ident < end
+                let after_identifier_index = token_index + 2;
+                let is_method = after_identifier_index < end_token_index
                     && matches!(
-                        self.tokens[after_ident].kind,
+                        self.tokens[after_identifier_index].kind,
                         TokenKind::Punctuation(
                             PunctuationKind::LeftParen | PunctuationKind::ColonColon
                         )
                     );
                 if is_method {
-                    if let Some(p) = prev {
-                        self.emit_trailing_comment(p);
+                    if let Some(previous_index) = previous_token_index {
+                        self.emit_trailing_comment(previous_index);
                     }
-                    if i > start {
+                    if token_index > start_token_index {
                         self.emit_leading_comments_and_blank(
-                            i,
+                            token_index,
                             indent + self.rules.indent_width,
                             false,
                         );
                     }
                     self.start_line(indent + self.rules.indent_width);
-                    self.emit_token_text(i);
-                    prev = Some(i);
-                    i += 1;
+                    self.emit_token_text(token_index);
+                    previous_token_index = Some(token_index);
+                    token_index += 1;
                     continue;
                 }
             }
 
             // Break long binary expressions before `&&` / `||` when exceeding `max_width`.
-            if i > start
+            if token_index > start_token_index
                 && matches!(
-                    tok.kind,
+                    token.kind,
                     TokenKind::Punctuation(PunctuationKind::AndAnd | PunctuationKind::PipePipe)
                 )
                 && self.col() > self.rules.max_width.saturating_sub(20)
             {
-                if let Some(p) = prev {
-                    self.emit_trailing_comment(p);
+                if let Some(previous_index) = previous_token_index {
+                    self.emit_trailing_comment(previous_index);
                 }
-                self.emit_leading_comments_and_blank(i, indent + self.rules.indent_width, false);
+                self.emit_leading_comments_and_blank(
+                    token_index,
+                    indent + self.rules.indent_width,
+                    false,
+                );
                 self.start_line(indent + self.rules.indent_width);
-                self.emit_token_text(i);
-                prev = Some(i);
-                i += 1;
+                self.emit_token_text(token_index);
+                previous_token_index = Some(token_index);
+                token_index += 1;
                 continue;
             }
 
-            self.emit_token_in_expr(i, prev, indent + self.rules.indent_width, i == start);
-            prev = Some(i);
-            i += 1;
+            self.emit_token_in_expr(
+                token_index,
+                previous_token_index,
+                indent + self.rules.indent_width,
+                token_index == start_token_index,
+            );
+            previous_token_index = Some(token_index);
+            token_index += 1;
         }
     }
 
