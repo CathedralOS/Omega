@@ -20,17 +20,21 @@ impl ConstantRead {
         prepared
             .constants()
             .filter_map(|constant| {
+                if constant.symbol.is_valid()
+                    && source
+                        .symbols
+                        .symbol_source_span(constant.symbol)
+                        .and_then(|span| source.symbols.source_file(span))
+                        .is_some_and(is_immutable_toolchain_build_file)
+                    && is_immutable_toolchain_literal(source, constant)
+                {
+                    return None;
+                }
                 let declaration = source_symbol_table::source_symbols::retain_declaration(
                     &source.symbols,
                     constant.symbol,
                 )
                 .ok();
-                if declaration.as_ref().is_some_and(|declaration| {
-                    is_immutable_toolchain_build_file(declaration.source())
-                        && is_immutable_toolchain_literal(source, constant)
-                }) {
-                    return None;
-                }
                 Some(Self {
                     name: source.symbols.name(constant.symbol).to_owned(),
                     declaration,

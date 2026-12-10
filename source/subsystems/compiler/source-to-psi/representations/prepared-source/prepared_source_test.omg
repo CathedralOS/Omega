@@ -1,0 +1,295 @@
+use values.omg as val;
+use prepared_source.omg as ps;
+use constant_reads.omg as cr;
+
+public data PreparedTestBufs {
+    prepared: |ps|::PreparedTypedTrees;
+    resolved: |val|::ResolvedConstants;
+}
+
+public data PreparedTestFn = machine(bufs: @mutable PreparedTestBufs) crashes? Trap terminates?;
+
+public machine with_prepared_bufs<const Test: PreparedTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PreparedTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait PreparedSourceTests {
+    machine run(
+        bufs: @mutable PreparedTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sym(
+    idx: u32,
+    gen_num: u32
+) -> |val|::SymbolKey {
+    |val|::SymbolKey { arena_index: idx, generation: gen_num }
+}
+
+machine empty_extras(
+) -> [|val|::SymbolKey; 16] {
+    let z: |val|::SymbolKey = sym(0u32, 0u32);
+    [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]
+}
+
+machine empty_recipes(
+) -> [|val|::DeferredRecipeContext; 16] {
+    let r: |val|::DeferredRecipeContext = |val|::DeferredRecipeContext {
+        site: 0u32,
+        context_count: 0u64,
+        owner: sym(0u32, 0u32),
+        result_type: 0u32,
+        evaluation_expression: 0u32
+    };
+    [r, r, r, r, r, r, r, r, r, r, r, r, r, r, r, r]
+}
+
+machine make_view(
+    source_id: u64
+) -> |val|::ProgramValidationView {
+    |val|::ProgramValidationView {
+        source_identity: source_id,
+        max_symbol_index: 100u32,
+        max_type_ref: 50u32,
+        max_expression: 50u32,
+        recipe_count: 0u64,
+        recipes: empty_recipes()
+    }
+}
+
+public machine test_entry_application_and_prepared_snapshot(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    crashes? Trap
+    terminates?
+{
+    let issuer: |ps|::PreparationIssuer = |ps|::PreparationIssuer { seal: 1u8 };
+    let view: |val|::ProgramValidationView = make_view(42u64);
+    let e_app: |ps|::EntryApplication = |ps|::entry_application_new(42u64, 7u32);
+    require_ok(|ps|::entry_application_in_source(e_app, 42u64, 10u32) == 7u32);
+    require_ok(|ps|::entry_application_in_source(e_app, 99u64, 10u32) == 0u32);
+    require_ok(|ps|::entry_application_in_source(e_app, 42u64, 5u32) == 0u32);
+
+    let entries: [|ps|::EntryBinding; 1] = [|ps|::EntryBinding { application: e_app, machine_symbol: sym(12u32, 1u32) }];
+    let schemas: [|ps|::DomainSchema; 1] = [|ps|::DomainSchema { declaration: sym(3u32, 1u32), ok: true, semantic_domain_id: 9u32 }];
+    let dummy_vals: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 999u64, value_kind: |val|::VAL_CONSTANT, constant_symbol: sym(1u32, 1u32), owner: sym(0u32, 0u32), site: 0u32, expression: 0u32, carrier: 0u32, targets: |val|::TARGET_NONE, extra_const_count: 0u64, extra_consts: empty_extras() }];
+    let dummy_decls: [|val|::ConstDeclEntry; 1] = [|val|::ConstDeclEntry { handle: 1u32, symbol: sym(1u32, 1u32) }];
+
+    // Empty values succeeds and retains entries + domain schemas.
+    let st_ok: u8 = |ps|::prepared_new(issuer, @view, @dummy_vals[0u64..0u64], @dummy_decls[0u64..0u64], @entries[..], @schemas[..], @mutable bufs.prepared);
+    require_ok(st_ok == |val|::PREP_OK);
+    let found_entry: |ps|::OptSymbolKey = |ps|::prepared_entry_for_application(@bufs.prepared, e_app);
+    require_ok(found_entry.found && found_entry.symbol.arena_index == 12u32);
+    require_ok(bufs.prepared.domain_schema_count == 1u64);
+
+    // Foreign value inputs are refused.
+    let st_foreign: u8 = |ps|::prepared_new(
+        issuer,
+        @view,
+        @dummy_vals[..],
+        @dummy_decls[..],
+        @entries[0u64..0u64],
+        @schemas[0u64..0u64],
+        @mutable bufs.prepared
+    );
+    require_ok(st_foreign == |val|::PREP_ERR_FOREIGN_VALUE_INPUTS);
+
+    // Invalid static argument is refused.
+    let bad_static: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 42u64, value_kind: |val|::VAL_STATIC_ARGUMENT, constant_symbol: sym(0u32, 0u32), owner: sym(0u32, 0u32), site: 0u32, expression: 0u32, carrier: 0u32, targets: |val|::TARGET_NONE, extra_const_count: 0u64, extra_consts: empty_extras() }];
+    require_ok(|val|::resolve_constant_inputs(@view, @bad_static[..], @dummy_decls[0u64..0u64], @mutable bufs.resolved) == |val|::PREP_ERR_INVALID_STATIC_ARG);
+
+    // Deferred static argument requires matching single evaluation context.
+    mutable view_def: |val|::ProgramValidationView = make_view(42u64);
+    view_def.recipe_count = 1u64;
+    view_def.recipes[0u64] = |val|::DeferredRecipeContext {
+        site: 4u32,
+        context_count: 1u64,
+        owner: sym(8u32, 1u32),
+        result_type: 6u32,
+        evaluation_expression: 9u32
+    };
+    let good_deferred: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 42u64, value_kind: |val|::VAL_STATIC_ARGUMENT, constant_symbol: sym(0u32, 0u32), owner: sym(8u32, 1u32), site: 4u32, expression: 9u32, carrier: 6u32, targets: |val|::TARGET_DEFERRED, extra_const_count: 0u64, extra_consts: empty_extras() }];
+    require_ok(|val|::resolve_constant_inputs(@view_def, @good_deferred[..], @dummy_decls[0u64..0u64], @mutable bufs.resolved) == |val|::PREP_OK);
+    view_def.recipes[0u64].context_count = 2u64;
+    require_ok(|val|::resolve_constant_inputs(@view_def, @good_deferred[..], @dummy_decls[0u64..0u64], @mutable bufs.resolved) == |val|::PREP_ERR_DEFERRED_CONTEXT_LOST);
+}
+
+public machine test_constant_inputs_streaming_dedup_and_order(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    crashes? Trap
+    terminates?
+{
+    let view: |val|::ProgramValidationView = make_view(77u64);
+    let decls: [|val|::ConstDeclEntry; 4] = [
+        |val|::ConstDeclEntry { handle: 40u32, symbol: sym(40u32, 1u32) },
+        |val|::ConstDeclEntry { handle: 10u32, symbol: sym(10u32, 1u32) },
+        |val|::ConstDeclEntry { handle: 30u32, symbol: sym(30u32, 1u32) },
+        |val|::ConstDeclEntry { handle: 20u32, symbol: sym(20u32, 1u32) }
+    ];
+    mutable extras: [|val|::SymbolKey; 16] = empty_extras();
+    extras[0u64] = sym(10u32, 1u32);
+    extras[1u64] = sym(30u32, 1u32);
+
+    let vals: [|val|::ValueInputs; 2] = [
+        |val|::ValueInputs {
+            source_identity: 77u64,
+            value_kind: |val|::VAL_CONSTANT,
+            constant_symbol: sym(30u32, 1u32),
+            owner: sym(0u32, 0u32),
+            site: 0u32,
+            expression: 0u32,
+            carrier: 0u32,
+            targets: |val|::TARGET_NONE,
+            extra_const_count: 2u64,
+            extra_consts: extras
+        },
+        |val|::ValueInputs {
+            source_identity: 77u64,
+            value_kind: |val|::VAL_CONSTANT,
+            constant_symbol: sym(10u32, 1u32),
+            owner: sym(0u32, 0u32),
+            site: 0u32,
+            expression: 0u32,
+            carrier: 0u32,
+            targets: |val|::TARGET_NONE,
+            extra_const_count: 0u64,
+            extra_consts: empty_extras()
+        }
+    ];
+    let st: u8 = |val|::resolve_constant_inputs(@view, @vals[..], @decls[..], @mutable bufs.resolved);
+    require_ok(st == |val|::PREP_OK);
+    require_ok(bufs.resolved.count == 2u64);
+    // Output handles are deduplicated and ordered by symbol key (10, 30).
+    require_ok(bufs.resolved.handles[0u64] == 10u32 && bufs.resolved.handles[1u64] == 30u32);
+
+    // Missing demanded constant fails closed.
+    let missing_vals: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 77u64, value_kind: |val|::VAL_CONSTANT, constant_symbol: sym(99u32, 1u32), owner: sym(0u32, 0u32), site: 0u32, expression: 0u32, carrier: 0u32, targets: |val|::TARGET_NONE, extra_const_count: 0u64, extra_consts: empty_extras() }];
+    require_ok(|val|::resolve_constant_inputs(@view, @missing_vals[..], @decls[..], @mutable bufs.resolved) == |val|::PREP_ERR_MISSING_DEMANDED_CONSTANT);
+}
+
+public machine test_constant_reads_toolchain_literal_filter(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _p: u64 = bufs.prepared.source_identity;
+    let tc_file: |cr|::SourceFileMeta = |cr|::SourceFileMeta {
+        origin: |cr|::ORIGIN_TOOLCHAIN,
+        has_package_identity: false,
+        dependency_scope: |cr|::SCOPE_BUILD,
+        resolution_stratum: |cr|::STRATUM_BASE,
+        toolchain_path_kind: |cr|::PATH_CORE_ROOT
+    };
+    let user_file: |cr|::SourceFileMeta = |cr|::SourceFileMeta {
+        origin: |cr|::ORIGIN_USER,
+        has_package_identity: true,
+        dependency_scope: |cr|::SCOPE_PRODUCT,
+        resolution_stratum: |cr|::STRATUM_LOCAL,
+        toolchain_path_kind: |cr|::PATH_OTHER
+    };
+
+    // Expr 0: scalar literal
+    // Expr 1: unary ! on [0]
+    // Expr 2: struct literal with children [1, 3]
+    // Expr 3: toolchain variant name
+    // Expr 4: struct literal with zero_omitted_fields = true (must NOT be omitted)
+    let exprs: [|cr|::ExprNodeDesc; 5] = [
+        |cr|::ExprNodeDesc {
+            kind: |cr|::EXPR_LITERAL,
+            child_start: 0u64,
+            child_len: 0u64,
+            zero_omitted_fields: false,
+            type_is_toolchain_build: false,
+            case_is_toolchain_build: false,
+            variant_is_toolchain_build: false
+        },
+        |cr|::ExprNodeDesc {
+            kind: |cr|::EXPR_UNARY_BIT_OR_LOG_NOT,
+            child_start: 0u64,
+            child_len: 1u64,
+            zero_omitted_fields: false,
+            type_is_toolchain_build: false,
+            case_is_toolchain_build: false,
+            variant_is_toolchain_build: false
+        },
+        |cr|::ExprNodeDesc {
+            kind: |cr|::EXPR_STRUCT_LITERAL,
+            child_start: 1u64,
+            child_len: 2u64,
+            zero_omitted_fields: false,
+            type_is_toolchain_build: true,
+            case_is_toolchain_build: true,
+            variant_is_toolchain_build: false
+        },
+        |cr|::ExprNodeDesc {
+            kind: |cr|::EXPR_VARIANT_NAME,
+            child_start: 0u64,
+            child_len: 0u64,
+            zero_omitted_fields: false,
+            type_is_toolchain_build: false,
+            case_is_toolchain_build: false,
+            variant_is_toolchain_build: true
+        },
+        |cr|::ExprNodeDesc {
+            kind: |cr|::EXPR_STRUCT_LITERAL,
+            child_start: 1u64,
+            child_len: 2u64,
+            zero_omitted_fields: true,
+            type_is_toolchain_build: true,
+            case_is_toolchain_build: true,
+            variant_is_toolchain_build: false
+        }
+    ];
+    let children: [u64; 3] = [0u64, 1u64, 3u64];
+
+    let tc_const: |cr|::ConstReadDesc = |cr|::ConstReadDesc {
+        handle: 1u32,
+        source_file: tc_file,
+        has_evaluated_value: true,
+        pending_target_observation: false,
+        has_evaluation_entry: false,
+        has_evaluation_expression: false,
+        has_authored_initializer: true,
+        initializer_expr: 2u64
+    };
+    require_ok(|cr|::should_omit_constant_read(@tc_const, @exprs[..], @children[..]));
+
+    // User constant is retained.
+    mutable u_const: |cr|::ConstReadDesc = tc_const;
+    u_const.source_file = user_file;
+    require_ok(!|cr|::should_omit_constant_read(@u_const, @exprs[..], @children[..]));
+
+    // Pending target observation or zero_omitted_fields struct literal is retained.
+    mutable pend_const: |cr|::ConstReadDesc = tc_const;
+    pend_const.pending_target_observation = true;
+    require_ok(!|cr|::should_omit_constant_read(@pend_const, @exprs[..], @children[..]));
+
+    mutable zom_const: |cr|::ConstReadDesc = tc_const;
+    zom_const.initializer_expr = 4u64;
+    require_ok(!|cr|::should_omit_constant_read(@zom_const, @exprs[..], @children[..]));
+}

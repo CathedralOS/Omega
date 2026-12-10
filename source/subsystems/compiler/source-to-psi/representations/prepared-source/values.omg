@@ -1,0 +1,440 @@
+// Source computation inputs and streaming constant-declaration resolution.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/values.rs`
+// in the self-host Omega subset with zero heap allocations.
+
+public const PREP_OK: u8 = 0u8;
+public const PREP_ERR_FOREIGN_VALUE_INPUTS: u8 = 1u8;
+public const PREP_ERR_INVALID_STATIC_ARG: u8 = 2u8;
+public const PREP_ERR_DEFERRED_CONTEXT_LOST: u8 = 3u8;
+public const PREP_ERR_MISSING_DEMANDED_CONSTANT: u8 = 4u8;
+public const PREP_ERR_CAPACITY_EXCEEDED: u8 = 5u8;
+
+public const VAL_CONSTANT: u8 = 0u8;
+public const VAL_STATIC_ARGUMENT: u8 = 1u8;
+
+public const TARGET_NONE: u8 = 0u8;
+public const TARGET_DEFERRED: u8 = 1u8;
+
+public const MAX_INPUT_CONSTANTS: u64 = 16u64;
+public const MAX_WANTED_CONSTANTS: u64 = 64u64;
+
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data ValueInputs [copy] {
+    source_identity: u64;
+    value_kind: u8;
+    constant_symbol: SymbolKey;
+    owner: SymbolKey;
+    site: u32;
+    expression: u32;
+    carrier: u32;
+    targets: u8;
+    extra_const_count: u64;
+    extra_consts: [SymbolKey; 16];
+}
+
+// Descriptor of a constant declaration in `program.roots.const_declarations`.
+public data ConstDeclEntry [copy] {
+    handle: u32;
+    symbol: SymbolKey;
+}
+
+// Deferred constant-recipe evaluation context for a static argument site.
+public data DeferredRecipeContext [copy] {
+    site: u32;
+    context_count: u64;
+    owner: SymbolKey;
+    result_type: u32;
+    evaluation_expression: u32;
+}
+
+// Compact view of typed-source validity tables needed to check `ValueInputs`.
+public data ProgramValidationView [copy] {
+    source_identity: u64;
+    max_symbol_index: u32;
+    max_type_ref: u32;
+    max_expression: u32;
+    recipe_count: u64;
+    recipes: [DeferredRecipeContext; 16];
+}
+
+public data ResolvedConstants [copy] {
+    status: u8;
+    count: u64;
+    handles: [u32; 64];
+}
+
+public machine symbol_key_valid(
+    s: SymbolKey
+) -> bool {
+    s.generation != 0u32
+}
+
+public machine symbol_key_eq(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+public machine symbol_key_lt(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
+}
+
+machine find_deferred_recipe(
+    view: @ProgramValidationView,
+    site: u32,
+    owner: SymbolKey,
+    carrier: u32,
+    expression: u32
+) -> bool {
+    match view.recipe_count <= 16u64 {
+        true -> scan(view, 0u64, view.recipe_count, site, owner, carrier, expression),
+        _ -> false
+    }
+
+    machine scan(
+        view: @ProgramValidationView,
+        i: u64,
+        n: u64,
+        site: u32,
+        owner: SymbolKey,
+        carrier: u32,
+        expression: u32
+    ) -> bool
+        requires n <= 16u64 && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match view.recipes[i].site == site {
+                    true ->
+                        view.recipes[i].context_count == 1u64 && symbol_key_eq(view.recipes[i].owner, owner) && view.recipes[i].result_type == carrier
+                            && view.recipes[i].evaluation_expression == expression,
+                    _ -> scan(view, i + 1u64, n, site, owner, carrier, expression)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine insert_wanted_sorted(
+    wanted: @mutable [SymbolKey; 64],
+    count: u64,
+    sym: SymbolKey
+) -> u64
+    requires count <= MAX_WANTED_CONSTANTS
+{
+    let slot: u64 = find_slot(wanted, 0u64, count, sym, 8u64);
+    match slot < count && symbol_key_eq(wanted[slot], sym) {
+        true -> count,
+        _ ->
+            match count < MAX_WANTED_CONSTANTS && slot <= count {
+                true -> {
+                    shift_right(wanted, slot, count);
+                    wanted[slot] = sym;
+                    count + 1u64
+                },
+                _ -> MAX_WANTED_CONSTANTS + 1u64
+            }
+    }
+
+    machine find_slot(
+        wanted: @[SymbolKey; 64],
+        lo: u64,
+        hi: u64,
+        sym: SymbolKey,
+        rem: u64
+    ) -> u64
+        requires lo <= hi && hi <= MAX_WANTED_CONSTANTS
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match mid >= lo && mid < hi {
+                    true ->
+                        match symbol_key_lt(wanted[mid], sym) {
+                            true -> find_slot(wanted, mid + 1u64, hi, sym, rem - 1u64),
+                            _ -> find_slot(wanted, lo, mid, sym, rem - 1u64)
+                        },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine shift_right(
+        wanted: @mutable [SymbolKey; 64],
+        slot: u64,
+        pos: u64
+    )
+        requires slot <= pos && pos < MAX_WANTED_CONSTANTS
+        terminates by pos - slot
+    {
+        transition pos > slot {
+            true -> {
+                wanted[pos] = wanted[pos - 1u64];
+                shift_right(wanted, slot, pos - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine lookup_wanted(
+    wanted: @[SymbolKey; 64],
+    count: u64,
+    sym: SymbolKey
+) -> u64
+    requires count <= MAX_WANTED_CONSTANTS
+{
+    let slot: u64 = bsearch(wanted, 0u64, count, sym, 8u64);
+    match slot < count && symbol_key_eq(wanted[slot], sym) {
+        true -> slot,
+        _ -> MAX_WANTED_CONSTANTS
+    }
+
+    machine bsearch(
+        wanted: @[SymbolKey; 64],
+        lo: u64,
+        hi: u64,
+        sym: SymbolKey,
+        rem: u64
+    ) -> u64
+        requires lo <= hi && hi <= MAX_WANTED_CONSTANTS
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match mid >= lo && mid < hi {
+                    true ->
+                        match symbol_key_lt(wanted[mid], sym) {
+                            true -> bsearch(wanted, mid + 1u64, hi, sym, rem - 1u64),
+                            _ -> bsearch(wanted, lo, mid, sym, rem - 1u64)
+                        },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+data CollectRes [copy] {
+    status: u8;
+    count: u64;
+}
+
+// Validates all `ValueInputs` against `view` and streams once over
+// `const_decls` with early exit to resolve every demanded constant handle in
+// sorted symbol order.
+public machine resolve_constant_inputs(
+    view: @ProgramValidationView,
+    values: @[ValueInputs],
+    const_decls: @[ConstDeclEntry],
+    out: @mutable ResolvedConstants
+) -> u8 {
+    out.count = 0u64;
+    match values.length == 0u64 {
+        true -> {
+            out.status = PREP_OK;
+            PREP_OK
+        },
+        _ -> {
+            mutable wanted: [SymbolKey; 64];
+            let collect_st: CollectRes = collect_wanted(view, values, 0u64, @mutable wanted, 0u64);
+            match collect_st.status != PREP_OK {
+                true -> {
+                    out.status = collect_st.status;
+                    collect_st.status
+                },
+                _ ->
+                    match collect_st.count == 0u64 {
+                        true -> {
+                            out.status = PREP_OK;
+                            PREP_OK
+                        },
+                        _ ->
+                            match collect_st.count <= MAX_WANTED_CONSTANTS {
+                                true -> stream_decls(@wanted, collect_st.count, const_decls, out),
+                                _ -> {
+                                    out.status = PREP_ERR_CAPACITY_EXCEEDED;
+                                    PREP_ERR_CAPACITY_EXCEEDED
+                                }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine collect_extras(
+        row: @ValueInputs,
+        j: u64,
+        n: u64,
+        wanted: @mutable [SymbolKey; 64],
+        count: u64
+    ) -> CollectRes
+        requires n <= MAX_INPUT_CONSTANTS && j <= n && count <= MAX_WANTED_CONSTANTS
+        terminates by n - j
+    {
+        transition j < n {
+            true -> {
+                let next_c: u64 = insert_wanted_sorted(wanted, count, row.extra_consts[j]);
+                match next_c <= MAX_WANTED_CONSTANTS {
+                    true -> collect_extras(row, j + 1u64, n, wanted, next_c),
+                    _ -> CollectRes { status: PREP_ERR_CAPACITY_EXCEEDED, count: count }
+                }
+            },
+            _ -> CollectRes { status: PREP_OK, count: count }
+        }
+    }
+
+    machine collect_wanted(
+        view: @ProgramValidationView,
+        values: @[ValueInputs],
+        i: u64,
+        wanted: @mutable [SymbolKey; 64],
+        count: u64
+    ) -> CollectRes
+        requires i <= values.length && count <= MAX_WANTED_CONSTANTS
+        terminates by values.length - i
+    {
+        transition i < values.length {
+            true -> {
+                let row: @ValueInputs = @values[i];
+                match row.source_identity != view.source_identity {
+                    true -> CollectRes { status: PREP_ERR_FOREIGN_VALUE_INPUTS, count: count },
+                    _ ->
+                        match row.value_kind {
+                            0u8 -> {
+                                let next_c: u64 = insert_wanted_sorted(wanted, count, row.constant_symbol);
+                                match next_c <= MAX_WANTED_CONSTANTS && row.extra_const_count <= MAX_INPUT_CONSTANTS {
+                                    true -> {
+                                        let ex: CollectRes = collect_extras(row, 0u64, row.extra_const_count, wanted, next_c);
+                                        match ex.status == PREP_OK && ex.count <= MAX_WANTED_CONSTANTS {
+                                            true -> collect_wanted(view, values, i + 1u64, wanted, ex.count),
+                                            _ -> ex
+                                        }
+                                    },
+                                    _ -> CollectRes { status: PREP_ERR_CAPACITY_EXCEEDED, count: count }
+                                }
+                            },
+                            _ -> {
+                                let valid_static: bool = symbol_key_valid(row.owner) && row.owner.arena_index < view.max_symbol_index && row.site != 0u32
+                                    && row.site <= view.max_type_ref && row.expression != 0u32 && row.expression <= view.max_expression && row.carrier != 0u32
+                                    && row.carrier <= view.max_type_ref;
+                                match !valid_static {
+                                    true -> CollectRes { status: PREP_ERR_INVALID_STATIC_ARG, count: count },
+                                    _ -> {
+                                        let deferred_ok: bool = row.targets != TARGET_DEFERRED || find_deferred_recipe(
+                                            view,
+                                            row.site,
+                                            row.owner,
+                                            row.carrier,
+                                            row.expression
+                                        );
+                                        match !deferred_ok {
+                                            true -> CollectRes { status: PREP_ERR_DEFERRED_CONTEXT_LOST, count: count },
+                                            _ ->
+                                                match row.extra_const_count <= MAX_INPUT_CONSTANTS {
+                                                    true -> {
+                                                        let ex: CollectRes = collect_extras(row, 0u64, row.extra_const_count, wanted, count);
+                                                        match ex.status == PREP_OK && ex.count <= MAX_WANTED_CONSTANTS {
+                                                            true -> collect_wanted(view, values, i + 1u64, wanted, ex.count),
+                                                            _ -> ex
+                                                        }
+                                                    },
+                                                    _ -> CollectRes { status: PREP_ERR_CAPACITY_EXCEEDED, count: count }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> CollectRes { status: PREP_OK, count: count }
+        }
+    }
+
+    machine init_found(
+        found: @mutable [bool; 64],
+        i: u64,
+        n: u64
+    )
+        requires n <= MAX_WANTED_CONSTANTS && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                found[i] = false;
+                init_found(found, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine stream_decls(
+        wanted: @[SymbolKey; 64],
+        wanted_count: u64,
+        const_decls: @[ConstDeclEntry],
+        out: @mutable ResolvedConstants
+    ) -> u8
+        requires wanted_count > 0u64 && wanted_count <= MAX_WANTED_CONSTANTS
+    {
+        mutable found: [bool; 64];
+        init_found(@mutable found, 0u64, wanted_count);
+        let rem: u64 = scan_decls(wanted, wanted_count, const_decls, 0u64, @mutable found, out, wanted_count);
+        match rem == 0u64 {
+            true -> {
+                out.count = wanted_count;
+                out.status = PREP_OK;
+                PREP_OK
+            },
+            _ -> {
+                out.count = 0u64;
+                out.status = PREP_ERR_MISSING_DEMANDED_CONSTANT;
+                PREP_ERR_MISSING_DEMANDED_CONSTANT
+            }
+        }
+    }
+
+    machine scan_decls(
+        wanted: @[SymbolKey; 64],
+        wanted_count: u64,
+        const_decls: @[ConstDeclEntry],
+        i: u64,
+        found: @mutable [bool; 64],
+        out: @mutable ResolvedConstants,
+        remaining: u64
+    ) -> u64
+        requires wanted_count <= MAX_WANTED_CONSTANTS && i <= const_decls.length
+        terminates by const_decls.length - i
+    {
+        transition i < const_decls.length && remaining > 0u64 {
+            true -> {
+                let slot: u64 = lookup_wanted(wanted, wanted_count, const_decls[i].symbol);
+                match slot < MAX_WANTED_CONSTANTS && !found[slot] {
+                    true -> {
+                        found[slot] = true;
+                        out.handles[slot] = const_decls[i].handle;
+                        scan_decls(wanted, wanted_count, const_decls, i + 1u64, found, out, remaining - 1u64)
+                    },
+                    _ -> scan_decls(wanted, wanted_count, const_decls, i + 1u64, found, out, remaining)
+                }
+            },
+            _ -> remaining
+        }
+    }
+}
