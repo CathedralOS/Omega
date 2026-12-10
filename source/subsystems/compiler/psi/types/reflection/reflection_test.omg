@@ -1,0 +1,215 @@
+// Unit & parity tests for `source/subsystems/compiler/psi/types/reflection/`.
+// Covers schema node validation, governed fields, FNV-1a v2 revision hashing,
+// and binary runtime image v2 encoding and structural verification.
+
+use nodes.omg as n;
+use revision.omg as rev;
+use runtime_image.omg as img;
+
+public data ReflectionTestBufs {
+    graph: |n|::SchemaGraph;
+    image: [u8; 4096];
+    scratch: [u8; 1024];
+}
+
+public trait ReflectionTests {
+    machine run(
+        bufs: @mutable ReflectionTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ReflectionTestFn = machine(bufs: @mutable ReflectionTestBufs) crashes? Trap terminates?;
+
+public machine with_reflection_bufs<const Test: ReflectionTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ReflectionTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_primitive_schema_revision_and_image(
+    bufs: @mutable ReflectionTestBufs
+)
+    satisfies ReflectionTests::run
+    crashes? Trap
+    terminates?
+{
+    |n|::schema_init(@mutable bufs.graph, |n|::AUTH_FOREIGN_SCOPE);
+    let req: [u8; 11] = "schema-test";
+    bufs.graph.requester = |n|::schema_push_bytes(@mutable bufs.graph, @req[..]);
+
+    let owner_s: [u8; 23] = "compiler-type(atom(u8))";
+    let name_s: [u8; 2] = "u8";
+    let mult_s: [u8; 4] = "Copy";
+    let app_s: [u8; 36] = "named(name(compiler-type(atom(u8))))";
+    mutable decl: |n|::SchemaNode = |n|::node_invalid();
+    decl.kind = |n|::NODE_DECLARATION;
+    decl.shape = |n|::SHAPE_PRIMITIVE;
+    decl.prim_kind = |n|::PRIM_INTEGER;
+    decl.prim_width = 8u64;
+    decl.prim_signed = false;
+    decl.prim_atom_identity = |n|::schema_push_bytes(@mutable bufs.graph, @name_s[..]);
+    decl.identity_is_hermetic = true;
+    decl.text_a = |n|::schema_push_bytes(@mutable bufs.graph, @owner_s[..]);
+    decl.text_b = |n|::schema_push_bytes(@mutable bufs.graph, @name_s[..]);
+    decl.text_e = |n|::schema_push_bytes(@mutable bufs.graph, @mult_s[..]);
+    decl.text_f = |n|::schema_push_bytes(@mutable bufs.graph, @app_s[..]);
+    bufs.graph.root = |n|::schema_push_node(@mutable bufs.graph, decl);
+
+    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_OK);
+    let rev_unbound: u64 = |rev|::schema_graph_revision(@bufs.graph);
+    require_true(rev_unbound != 0u64);
+    bufs.graph.revision = rev_unbound;
+
+    let enc0: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    require_true(enc0.ok && enc0.len <= 4096u64);
+    let len0: u64 = match enc0.len <= 4096u64 {
+        true -> enc0.len,
+        _ -> 0u64
+    };
+    let hdr0: |img|::ImageHeaderInfo = |img|::schema_validate_image(@bufs.image[0u64..len0]);
+    require_true(hdr0.status == |img|::IMG_OK && hdr0.node_count == 2u64 && hdr0.root == 1u64 && hdr0.revision == rev_unbound && hdr0.source_rev_len == 0u64);
+
+    // Binding a source revision changes the FNV-1a v2 revision and suffix length.
+    let srev: [u8; 15] = "source revision";
+    bufs.graph.source_revision = |n|::schema_push_bytes(@mutable bufs.graph, @srev[..]);
+    let rev_bound: u64 = |rev|::schema_graph_revision(@bufs.graph);
+    require_true(rev_bound != rev_unbound);
+    bufs.graph.revision = rev_bound;
+
+    let enc1: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    require_true(enc1.ok && enc1.len <= 4096u64);
+    let len1: u64 = match enc1.len <= 4096u64 {
+        true -> enc1.len,
+        _ -> 0u64
+    };
+    let hdr1: |img|::ImageHeaderInfo = |img|::schema_validate_image(@bufs.image[0u64..len1]);
+    require_true(hdr1.status == |img|::IMG_OK && hdr1.source_rev_len == 15u64 && hdr1.revision == rev_bound);
+
+    // Version 1 image must be rejected.
+    bufs.image[0] = 1u8;
+    require_true(|img|::schema_validate_image(@bufs.image[0u64..len1]).status == |img|::IMG_ERR_VERSION);
+    bufs.image[0] = 2u8;
+
+    // Non-empty carry-policy span (word 23 of root Declaration node) must be rejected.
+    let enc2: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    require_true(enc2.ok && enc2.len <= 4096u64);
+    let len2: u64 = match enc2.len <= 4096u64 {
+        true -> enc2.len,
+        _ -> 0u64
+    };
+    // Node 1 directory entry starts at word 10 = byte 80; node 1 body starts after header+dir+req+node0.
+    // Mutate word 23 (carry len) inside node 1 directly via its stored offset:
+    let n1_off: u64 = (bufs.image[80] as u64) + ((bufs.image[81] as u64) * 256u64);
+    match n1_off < 3900u64 && n1_off + 192u64 <= len2 {
+        true -> {
+            bufs.image[n1_off + 184u64] = 1u8;
+        },
+        _ -> require_true(false)
+    };
+    require_true(|img|::schema_validate_image(@bufs.image[0u64..len2]).status == |img|::IMG_ERR_CARRY_POLICY);
+}
+
+public machine test_governed_fields_and_parameter_binders(
+    bufs: @mutable ReflectionTestBufs
+)
+    satisfies ReflectionTests::run
+    crashes? Trap
+    terminates?
+{
+    |n|::schema_init(@mutable bufs.graph, |n|::AUTH_OWNING_SCOPE);
+    let req: [u8; 6] = "helper";
+    let srev: [u8; 15] = "ledger revision";
+    bufs.graph.requester = |n|::schema_push_bytes(@mutable bufs.graph, @req[..]);
+    bufs.graph.source_revision = |n|::schema_push_bytes(@mutable bufs.graph, @srev[..]);
+
+    // Reserve node 1 (Declaration), node 2 (ParameterReference), node 3 (Field), node 4 (Case), node 5 (Payload Field).
+    let owner_s: [u8; 11] = "pkg::Ledger";
+    let name_s: [u8; 6] = "Ledger";
+    let app_s: [u8; 22] = "pkg::Ledger<helper::T>";
+    let p_id: [u8; 9] = "helper::T";
+    let p_name: [u8; 1] = "T";
+    let p_app: [u8; 13] = "type-argument";
+    let p_rev: [u8; 8] = "revision";
+    let f_name: [u8; 5] = "count";
+    let c_name: [u8; 4] = "Open";
+    let pf_name: [u8; 5] = "value";
+
+    let pref_arr: [u32; 1] = [2u32];
+    let mem_arr: [u32; 2] = [3u32, 4u32];
+    let pay_arr: [u32; 1] = [5u32];
+
+    mutable decl: |n|::SchemaNode = |n|::node_invalid();
+    decl.kind = |n|::NODE_DECLARATION;
+    decl.shape = |n|::SHAPE_MIXED;
+    decl.identity_is_hermetic = true;
+    decl.text_a = |n|::schema_push_bytes(@mutable bufs.graph, @owner_s[..]);
+    decl.text_b = |n|::schema_push_bytes(@mutable bufs.graph, @name_s[..]);
+    decl.text_f = |n|::schema_push_bytes(@mutable bufs.graph, @app_s[..]);
+    decl.handles_a = |n|::schema_push_handles(@mutable bufs.graph, @mem_arr[..]);
+    decl.handles_b = |n|::schema_push_handles(@mutable bufs.graph, @pref_arr[..]);
+    bufs.graph.root = |n|::schema_push_node(@mutable bufs.graph, decl);
+
+    mutable pref: |n|::SchemaNode = |n|::node_invalid();
+    pref.kind = |n|::NODE_PARAM_REF;
+    pref.declaration_position = 0u32;
+    pref.text_a = |n|::schema_push_bytes(@mutable bufs.graph, @p_id[..]);
+    pref.text_b = |n|::schema_push_bytes(@mutable bufs.graph, @p_name[..]);
+    pref.text_c = |n|::schema_push_bytes(@mutable bufs.graph, @p_app[..]);
+    pref.text_d = |n|::schema_push_bytes(@mutable bufs.graph, @req[..]);
+    pref.text_e = |n|::schema_push_bytes(@mutable bufs.graph, @p_rev[..]);
+    _ = |n|::schema_push_node(@mutable bufs.graph, pref);
+
+    mutable f0: |n|::SchemaNode = |n|::node_invalid();
+    f0.kind = |n|::NODE_FIELD;
+    f0.owner_case = 0u32;
+    f0.text_b = |n|::schema_push_bytes(@mutable bufs.graph, @f_name[..]);
+    _ = |n|::schema_push_node(@mutable bufs.graph, f0);
+
+    mutable c0: |n|::SchemaNode = |n|::node_invalid();
+    c0.kind = |n|::NODE_CASE;
+    c0.text_b = |n|::schema_push_bytes(@mutable bufs.graph, @c_name[..]);
+    c0.handles_a = |n|::schema_push_handles(@mutable bufs.graph, @pay_arr[..]);
+    _ = |n|::schema_push_node(@mutable bufs.graph, c0);
+
+    mutable pf0: |n|::SchemaNode = |n|::node_invalid();
+    pf0.kind = |n|::NODE_FIELD;
+    pf0.owner_case = 4u32;
+    pf0.text_b = |n|::schema_push_bytes(@mutable bufs.graph, @pf_name[..]);
+    _ = |n|::schema_push_node(@mutable bufs.graph, pf0);
+
+    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_OK);
+    let gf: |n|::GovernedFieldsResult = |n|::schema_governed_fields(@bufs.graph);
+    require_true(gf.status == |n|::SCHEMA_OK && gf.count == 2u64 && gf.fields[0] == 3u32 && gf.fields[1] == 5u32);
+
+    // Wrong payload case owner must be rejected.
+    bufs.graph.nodes[5].owner_case = 9u32;
+    require_true(|n|::schema_governed_fields(@bufs.graph).status == |n|::SCHEMA_ERR_WRONG_CASE_OWNER);
+    bufs.graph.nodes[5].owner_case = 4u32;
+
+    // Duplicate parameter binder reference must be rejected.
+    let dup_prefs: [u32; 2] = [2u32, 2u32];
+    bufs.graph.nodes[1].handles_b = |n|::schema_push_handles(@mutable bufs.graph, @dup_prefs[..]);
+    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_DUP_PARAM);
+}

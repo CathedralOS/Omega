@@ -105,9 +105,11 @@ impl SemanticSchemaGraph {
                 }
                 positions.push((&binder.declaring_owner, binder.declaration_position));
             }
-            positions.sort_unstable();
-            if positions.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err("schema application repeats a type parameter".into());
+            if positions.len() > 1 {
+                positions.sort_unstable();
+                if positions.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err("schema application repeats a type parameter".into());
+                }
             }
             let SchemaShape::Primitive(atom) = declaration.shape else {
                 continue;
@@ -199,7 +201,7 @@ impl SemanticSchemaGraph {
     /// Borrow the fields owned by this subject, including its own case
     /// payloads. Detached fields and payloads of another case are not regions.
     pub fn governed_fields(&self) -> Result<Vec<(SchemaNodeHandle, &FieldDescription)>, String> {
-        let mut fields = Vec::new();
+        let mut fields = Vec::with_capacity(self.declaration().members.len());
         for member in &self.declaration().members {
             match self.node(*member) {
                 SchemaNode::Field(field) if !field.owner_case.is_valid() => {
@@ -219,9 +221,11 @@ impl SemanticSchemaGraph {
                 _ => return Err("schema root member has another owner or kind".into()),
             }
         }
-        fields.sort_unstable_by_key(|(handle, _)| *handle);
-        if fields.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err("schema repeats a governed field".into());
+        if fields.len() > 1 {
+            fields.sort_unstable_by_key(|(handle, _)| *handle);
+            if fields.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err("schema repeats a governed field".into());
+            }
         }
         Ok(fields)
     }

@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use reflection_test.omg as rtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_schema_reflection" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|rtest|::ReflectionTests::run, |rtest|::with_reflection_bufs>();
+}
