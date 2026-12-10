@@ -1,0 +1,137 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/packages/fields.rs`.
+
+public const FIELD_SCALAR_PLAIN: u8 = 0u8;
+public const FIELD_SCALAR_CALLABLE: u8 = 1u8;
+public const FIELD_STRUCTURAL: u8 = 2u8;
+
+public const USE_PROJECTION: u8 = 0u8;
+public const USE_ELEMENT: u8 = 1u8;
+public const USE_CANONICAL: u8 = 2u8;
+public const USE_OTHER: u8 = 3u8;
+
+public const EVENT_NONE: u8 = 0u8;
+public const EVENT_PROJECT: u8 = 1u8;
+public const EVENT_STORE: u8 = 2u8;
+public const EVENT_INVOKE: u8 = 3u8;
+
+public const ACCESS_CHECK_OK: u8 = 0u8;
+public const ACCESS_CHECK_ERR_UNOPENED_PROJECTION: u8 = 1u8;
+public const ACCESS_CHECK_ERR_UNOPENED_ELEMENT: u8 = 2u8;
+public const ACCESS_CHECK_ERR_UNOPENED_CANONICAL: u8 = 3u8;
+
+public data FieldOpeningInput [copy] {
+    has_package_schema: bool;
+    field_kind: u8;
+    callable_contract_present: bool;
+    structural_type_found: bool;
+    structural_is_copyable: bool;
+    structural_is_reference: bool;
+    uses_any_witness: bool;
+}
+
+public data StorageUseRow [copy] {
+    kind: u8;
+    enters_package: bool;
+    matches_tested_invoke_arg: bool;
+    canonical_enters_opening_field: bool;
+}
+
+// 1:1 with `fields::field_needs_opening`.
+public machine field_needs_opening(
+    inp: FieldOpeningInput
+) -> bool
+    terminates?
+{
+    transition inp.has_package_schema {
+        false -> false,
+        true -> {
+            transition inp.field_kind {
+                1u8 -> {
+                    !inp.callable_contract_present || inp.uses_any_witness
+                },
+                2u8 -> {
+                    transition inp.structural_type_found {
+                        false -> true,
+                        true -> {
+                            (!inp.structural_is_copyable && !inp.structural_is_reference) || inp.uses_any_witness
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// 1:1 with `fields::enters_package` empty-schemas / empty-operand fast path.
+public machine enters_package_fast_skip(
+    schemas_empty: bool,
+    path_empty: bool,
+    has_explicit_field: bool
+) -> bool
+    terminates?
+{
+    schemas_empty || (path_empty && !has_explicit_field)
+}
+
+machine check_uses_loop(
+    uses: @[StorageUseRow],
+    idx: u64,
+    event_kind: u8,
+    has_checked_store_type: bool
+) -> u8
+    requires idx <= uses.length
+    terminates?
+{
+    transition idx < uses.length {
+        true -> {
+            let u: StorageUseRow = uses[idx];
+            transition u.kind {
+                0u8 -> {
+                    transition u.enters_package {
+                        false -> check_uses_loop(uses, idx + 1u64, event_kind, has_checked_store_type),
+                        true -> {
+                            let allowed: bool = event_kind == EVENT_PROJECT || (event_kind == EVENT_STORE && has_checked_store_type) || (event_kind == EVENT_INVOKE
+                                && u.matches_tested_invoke_arg);
+                            transition allowed {
+                                true -> check_uses_loop(uses, idx + 1u64, event_kind, has_checked_store_type),
+                                false -> ACCESS_CHECK_ERR_UNOPENED_PROJECTION
+                            }
+                        }
+                    }
+                },
+                1u8 -> {
+                    transition u.enters_package {
+                        true -> ACCESS_CHECK_ERR_UNOPENED_ELEMENT,
+                        false -> check_uses_loop(uses, idx + 1u64, event_kind, has_checked_store_type)
+                    }
+                },
+                2u8 -> {
+                    transition u.canonical_enters_opening_field {
+                        true -> ACCESS_CHECK_ERR_UNOPENED_CANONICAL,
+                        false -> check_uses_loop(uses, idx + 1u64, event_kind, has_checked_store_type)
+                    }
+                },
+                _ -> check_uses_loop(uses, idx + 1u64, event_kind, has_checked_store_type)
+            }
+        },
+        false -> ACCESS_CHECK_OK
+    }
+}
+
+// 1:1 with `fields::check_field_accesses` including empty-schemas fast skip
+// and `ReleaseReference` hidden-reference exemption.
+public machine check_field_accesses(
+    schemas_empty: bool,
+    is_release_ref_hidden_field: bool,
+    event_kind: u8,
+    has_checked_store_type: bool,
+    uses: @[StorageUseRow]
+) -> u8
+    terminates?
+{
+    transition schemas_empty || is_release_ref_hidden_field {
+        true -> ACCESS_CHECK_OK,
+        false -> check_uses_loop(uses, 0u64, event_kind, has_checked_store_type)
+    }
+}

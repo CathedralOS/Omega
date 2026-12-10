@@ -1,0 +1,152 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/packages/restoration.rs`.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public data EstablishSiteRow [copy] {
+    is_establish_record: bool;
+    result_record_type: u64;
+    has_checked_field: bool;
+    has_matching_arg: bool;
+    initializer_matches_pending: bool;
+}
+
+public data CallWriteArgRow [copy] {
+    arg_place: u64;
+    arg_access: u8;
+    direct_path_covers_package: bool;
+    is_mutable_elem_view: bool;
+    backing_place: u64;
+    backing_path_covers_package: bool;
+}
+
+public data OpenedCallArgRow [copy] {
+    has_borrowed_argument: bool;
+    ends_with_referent: bool;
+    has_hidden_reference_field: bool;
+    target_count: u64;
+    target_has_runtime_index: bool;
+    input_and_backing_valid: bool;
+}
+
+machine find_matching_establish_loop(
+    sites: @[EstablishSiteRow],
+    idx: u64,
+    member_record: u64
+) -> bool
+    requires idx <= sites.length
+    terminates?
+{
+    transition idx < sites.length {
+        true -> {
+            let s: EstablishSiteRow = sites[idx];
+            transition s.is_establish_record && s.result_record_type == member_record && s.has_checked_field && s.has_matching_arg && s.initializer_matches_pending {
+                true -> true,
+                false -> find_matching_establish_loop(sites, idx + 1u64, member_record)
+            }
+        },
+        false -> false
+    }
+}
+
+// 1:1 with `restoration::local_mutable_field_homes` + `field_homes`.
+public machine resolve_local_mutable_field_homes(
+    schemas_empty: bool,
+    path_empty: bool,
+    has_hidden_member: bool,
+    member_access: u8,
+    member_path_has_runtime_index: bool,
+    member_record: u64,
+    sites: @[EstablishSiteRow]
+) -> bool
+    terminates?
+{
+    transition schemas_empty || path_empty || !has_hidden_member {
+        true -> false,
+        false -> {
+            transition member_access == ACCESS_MUTABLE_BORROW && !member_path_has_runtime_index {
+                true -> find_matching_establish_loop(sites, 0u64, member_record),
+                false -> false
+            }
+        }
+    }
+}
+
+machine any_arg_writes_location_loop(
+    args: @[CallWriteArgRow],
+    idx: u64,
+    location_root: u64
+) -> bool
+    requires idx <= args.length
+    terminates?
+{
+    transition idx < args.length {
+        true -> {
+            let a: CallWriteArgRow = args[idx];
+            let direct: bool = a.arg_place == location_root && a.arg_access == ACCESS_MUTABLE_BORROW && a.direct_path_covers_package;
+            let via_view: bool = a.is_mutable_elem_view && a.backing_place == location_root && a.backing_path_covers_package;
+            transition direct || via_view {
+                true -> true,
+                false -> any_arg_writes_location_loop(args, idx + 1u64, location_root)
+            }
+        },
+        false -> false
+    }
+}
+
+// 1:1 with `restoration::local_call_write_origins`.
+public machine local_call_write_origins_resolved(
+    schemas_empty: bool,
+    path_ends_with_referent: bool,
+    carrier_has_field_tail: bool,
+    location_root: u64,
+    call_args: @[CallWriteArgRow],
+    homes_found: bool,
+    any_home_has_runtime_index: bool
+) -> bool
+    terminates?
+{
+    transition schemas_empty || !path_ends_with_referent || !carrier_has_field_tail {
+        true -> false,
+        false -> {
+            any_arg_writes_location_loop(call_args, 0u64, location_root) && homes_found && !any_home_has_runtime_index
+        }
+    }
+}
+
+machine count_opened_call_homes_loop(
+    args: @[OpenedCallArgRow],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= args.length
+    requires acc <= idx
+    terminates?
+{
+    transition idx < args.length {
+        true -> {
+            let a: OpenedCallArgRow = args[idx];
+            let emits: bool = a.has_borrowed_argument && a.ends_with_referent && a.has_hidden_reference_field && a.target_count == 1u64 && !a.target_has_runtime_index
+                && a.input_and_backing_valid;
+            transition emits {
+                true -> count_opened_call_homes_loop(args, idx + 1u64, acc + 1u64),
+                false -> count_opened_call_homes_loop(args, idx + 1u64, acc)
+            }
+        },
+        false -> acc
+    }
+}
+
+// 1:1 with `restoration::opened_call_homes` filtering & count.
+public machine count_opened_call_homes(
+    has_invocation_contract: bool,
+    args: @[OpenedCallArgRow]
+) -> u64
+    terminates?
+{
+    transition has_invocation_contract {
+        false -> 0u64,
+        true -> count_opened_call_homes_loop(args, 0u64, 0u64)
+    }
+}

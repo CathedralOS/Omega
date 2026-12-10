@@ -172,6 +172,9 @@ pub(super) fn hidden_reference_field_indexed<'path>(
     root: StructuralTypeId,
     path: &'path [StructuralPathSegment],
 ) -> Option<HiddenReferenceField<'path>> {
+    if module.execution.packages.schemas.is_empty() || path.is_empty() {
+        return None;
+    }
     let reference = crate::inline_descriptor_type(type_index, root, path)?;
     let StructuralTypeShape::Reference { referent, access } = reference.shape else {
         return None;
@@ -210,7 +213,9 @@ pub(super) fn enters_package(
     machine: &TerminalMachine,
     operand: terminal_psi::OperationProjection<'_>,
 ) -> bool {
-    if module.execution.packages.schemas.is_empty() {
+    if module.execution.packages.schemas.is_empty()
+        || (operand.path.is_empty() && operand.field.is_none())
+    {
         return false;
     }
     let Some(root) = machine.structural_place_type(operand.root) else {
@@ -243,6 +248,9 @@ pub(super) fn check_field_accesses(
     event: Option<&TerminalPackageEvent>,
     checked: &CheckedPackageSites,
 ) -> Result<(), &'static str> {
+    if module.execution.packages.schemas.is_empty() {
+        return Ok(());
+    }
     use terminal_psi::StructuralStorageUse as Use;
     // Last use ends the stored permission itself. Ordinary affine checking
     // still requires an owned, live carrier and restores each actual lender.
