@@ -1,0 +1,8 @@
+use target_lowering_test.omg as tltest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_target_lowering" };
+    _ = builder.tests.group::<|tltest|::TargetLoweringTests::run, |tltest|::with_tl_bufs>();
+}

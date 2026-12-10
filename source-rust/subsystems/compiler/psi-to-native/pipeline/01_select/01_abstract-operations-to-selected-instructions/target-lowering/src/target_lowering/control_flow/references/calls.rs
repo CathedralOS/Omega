@@ -529,7 +529,7 @@ pub(super) fn combine_candidate_origins(
     for candidate in candidates {
         origins.extend(candidate.origins());
     }
-    origins.sort();
+    origins.sort_unstable();
     origins.dedup();
     Ok(ReferenceRoot::Alternatives(origins))
 }

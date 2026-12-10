@@ -323,21 +323,21 @@ struct PrefixRecipe {
 fn coverage(recipes: &[&PrefixRecipe], depth: usize) -> Result<Vec<(u32, u32)>, &'static str> {
     let invalid = "descriptor prefix repetition exceeds native storage";
     let mut intervals = Vec::new();
-    let mut groups = std::collections::BTreeMap::<_, Vec<&PrefixRecipe>>::new();
-    for recipe in recipes {
+    let mut keyed: Vec<(
+        (
+            &[semantic_vocabulary::CanonicalStructuralPathSegment],
+            u32,
+            u64,
+        ),
+        &PrefixRecipe,
+    )> = Vec::new();
+    for &recipe in recipes {
         if let Some(dimension) = recipe.repetitions.get(depth) {
             if dimension.length == 0 {
                 continue;
             }
-            let path = recipe
-                .path
-                .get(..dimension.path_position)
-                .ok_or(invalid)?
-                .to_vec();
-            groups
-                .entry((path, dimension.byte_stride, dimension.length))
-                .or_default()
-                .push(*recipe);
+            let path = recipe.path.get(..dimension.path_position).ok_or(invalid)?;
+            keyed.push(((path, dimension.byte_stride, dimension.length), recipe));
         } else {
             intervals.push((
                 recipe.offset,
@@ -345,7 +345,17 @@ fn coverage(recipes: &[&PrefixRecipe], depth: usize) -> Result<Vec<(u32, u32)>, 
             ));
         }
     }
-    for ((_, stride, length), group) in groups {
+    keyed.sort_unstable_by_key(|&(key, _)| key);
+    let mut group = Vec::new();
+    let mut index = 0;
+    while index < keyed.len() {
+        let key = keyed[index].0;
+        let (_, stride, length) = key;
+        group.clear();
+        while index < keyed.len() && keyed[index].0 == key {
+            group.push(keyed[index].1);
+            index += 1;
+        }
         let mut element = coverage(&group, depth + 1)?;
         merge(&mut element);
         for (start, end) in element {

@@ -82,9 +82,17 @@ pub(crate) fn bind_native_callback_arguments(
             });
     }
     for callbacks in native_callbacks_by_operation.values_mut() {
-        callbacks.sort_by_key(|callback| callback.placement_index);
+        callbacks.sort_unstable_by_key(|callback| callback.placement_index);
     }
     Ok(native_callbacks_by_operation)
+}
+
+fn sole_match<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
+    let first = iter.next()?;
+    if iter.next().is_some() {
+        return None;
+    }
+    Some(first)
 }
 
 fn native_callback_application_is_exact(
@@ -136,26 +144,26 @@ fn native_callback_application_is_exact(
     {
         return false;
     }
-    let materializations = admitted
-        .registrar_boundary_entry_plan
-        .call
-        .callback_materializations
-        .iter()
-        .filter(|row| row.destination == admitted.destination)
-        .collect::<Vec<_>>();
-    let [materialization] = materializations.as_slice() else {
+    let Some(materialization) = sole_match(
+        admitted
+            .registrar_boundary_entry_plan
+            .call
+            .callback_materializations
+            .iter()
+            .filter(|row| row.destination == admitted.destination),
+    ) else {
         return false;
     };
-    let binders = admitted
-        .registrar_context
-        .binders
-        .iter()
-        .filter(|binder| binder.binder == materialization.binder)
-        .collect::<Vec<_>>();
-    let [binder] = binders.as_slice() else {
+    let Some(binder) = sole_match(
+        admitted
+            .registrar_context
+            .binders
+            .iter()
+            .filter(|binder| binder.binder == materialization.binder),
+    ) else {
         return false;
     };
-    let demands = admitted
+    let demand_count = admitted
         .registrar_context
         .demands
         .iter()
@@ -163,8 +171,8 @@ fn native_callback_application_is_exact(
             demand.destination == materialization.destination
                 && demand.requirement == binder.requirement
         })
-        .collect::<Vec<_>>();
-    if demands.len() != 1 {
+        .count();
+    if demand_count != 1 {
         return false;
     }
     match &admitted.destination {

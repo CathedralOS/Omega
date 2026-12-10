@@ -83,8 +83,21 @@ mod error {
 pub use error::AbstractInputError;
 
 use optimization_unit::{AcceptedObligationFact, PsiOptimizationUnit};
-use std::collections::BTreeSet;
 use verified_optimization_input::VerifiedPsiOptimizationInput;
+
+fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
+    if values.last().is_none_or(|last| *last < value) {
+        values.push(value);
+        return true;
+    }
+    match values.binary_search(&value) {
+        Ok(_) => false,
+        Err(index) => {
+            values.insert(index, value);
+            true
+        }
+    }
+}
 
 /// Builds the optimization unit for target lowering and returns the unchanged
 /// plan paired with its lowering facts.
@@ -340,10 +353,10 @@ fn source_checked_obligation_facts(
             }
         }
         window_goals.sort_unstable_by_key(|(key, _)| *key);
-        whole_reps.sort_by_key(|(key, _)| *key);
-        receiving_nodes.sort_by_key(|(key, _)| *key);
+        whole_reps.sort_unstable_by_key(|(key, _)| *key);
+        receiving_nodes.sort_unstable_by_key(|(key, _)| *key);
 
-        let mut coordinates = BTreeSet::new();
+        let mut coordinates = Vec::new();
         let mut facts = Vec::new();
         for fact in &function.facts {
             let optimization_unit::OptimizationFact::OperationObligationReference {
@@ -354,7 +367,7 @@ fn source_checked_obligation_facts(
                 continue;
             };
             let owner = optimization_unit::AcceptedObligationOwner::Operation(*support);
-            if coordinates.insert((owner, *obligation)) {
+            if insert_unique_sorted(&mut coordinates, (owner, *obligation)) {
                 let key = (*support, *obligation);
                 let window = window_goals.binary_search_by_key(&key, |(k, _)| *k).ok();
                 let proposition = if let Some(index) = window {
@@ -549,7 +562,7 @@ fn source_checked_obligation_facts(
                         .iter()
                         .filter_map(terminal_psi::StructuralPathSegment::runtime_index)
                     {
-                        if !coordinates.insert((owner, obligation)) {
+                        if !insert_unique_sorted(&mut coordinates, (owner, obligation)) {
                             continue;
                         }
                         let fingerprint = if sealed {

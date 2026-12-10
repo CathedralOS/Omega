@@ -1,7 +1,6 @@
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::{AbstractFunction, CompletionClaimSource};
 use semantic_vocabulary::{PlaceId, ValueId};
-use std::collections::BTreeSet;
 use target_operations::TargetStructuralParameter;
 
 pub(super) fn claim_completion_only_boundary_is_exact(
@@ -62,7 +61,7 @@ pub(super) fn claim_completion_only_boundary_is_exact(
                 });
             }
         }
-        expected_projected.sort();
+        expected_projected.sort_unstable();
         expected_projected.dedup();
         expected_qualifications.sort_unstable();
         expected_qualifications.dedup();
@@ -81,21 +80,20 @@ pub(super) fn claim_completion_only_boundary_is_exact(
         }
     }
 
-    let canonical_sources = function
-        .entry_claims
-        .iter()
-        .cloned()
-        .map(|entry| CompletionClaimSource {
-            claim: entry.claim,
-            entry: Some(entry),
-            content: None,
-        })
-        .collect::<Vec<_>>();
-    if completion_claim_sources != canonical_sources {
+    if completion_claim_sources.len() != function.entry_claims.len()
+        || !completion_claim_sources
+            .iter()
+            .zip(&function.entry_claims)
+            .all(|(source, entry)| {
+                source.claim == entry.claim
+                    && source.content.is_none()
+                    && source.entry.as_ref() == Some(entry)
+            })
+    {
         return false;
     }
 
-    let expected = structural_arguments
+    let mut expected: Vec<_> = structural_arguments
         .iter()
         .enumerate()
         .flat_map(|(argument_index, argument)| {
@@ -103,10 +101,14 @@ pub(super) fn claim_completion_only_boundary_is_exact(
                 (source.input() == argument.place).then_some((argument_index as u32, source.claim))
             })
         })
-        .collect::<BTreeSet<_>>();
-    let actual = completion_receipts
+        .collect();
+    expected.sort_unstable();
+    expected.dedup();
+    let mut actual: Vec<_> = completion_receipts
         .iter()
         .map(|receipt| (receipt.argument_index, receipt.claim))
-        .collect::<BTreeSet<_>>();
+        .collect();
+    actual.sort_unstable();
+    actual.dedup();
     expected == actual && actual.len() == completion_receipts.len()
 }
