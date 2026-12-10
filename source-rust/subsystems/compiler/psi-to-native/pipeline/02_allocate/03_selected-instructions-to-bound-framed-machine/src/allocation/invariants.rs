@@ -240,6 +240,9 @@ pub fn verify_spill_slot_disjointness(
     ranges: &FunctionLiveRanges,
     spill_slots: &[(VirtualRegisterId, LocalStorageSlotId)],
 ) -> Result<(), PostAllocationInvariantError> {
+    if spill_slots.len() < 2 || ranges.interference.is_empty() {
+        return Ok(());
+    }
     let max_vreg = spill_slots
         .iter()
         .map(|(v, _)| v.0 as usize)
@@ -306,9 +309,9 @@ pub fn verify_spill_reload_not_clobbered(
     let mut predecessors: Option<Vec<Vec<usize>>> = None;
     let block_count = function.blocks.len();
 
-    // Reuse a single visited stamp array across reloads so total work across
-    // all reloads of the same slot stays linear.
-    let mut visited_block = vec![false; block_count];
+    // Lazily allocate visited-block tracking only if a reload escapes its basic block,
+    // then reuse it across all reloads of the same slot so total work stays linear.
+    let mut visited_block: Vec<bool> = Vec::new();
     let mut worklist: Vec<usize> = Vec::new();
 
     for &(block_idx, reload_id) in victim_reloads {
@@ -356,6 +359,7 @@ pub fn verify_spill_reload_not_clobbered(
         // Reached the top of `block_idx` without hitting a victim boundary;
         // walk CFG predecessors (visiting each block at most once).
         let preds = predecessors.get_or_insert_with(|| {
+            visited_block.resize(block_count, false);
             let mut p = vec![Vec::new(); block_count];
             for (src_idx, src_block) in function.blocks.iter().enumerate() {
                 for succ in terminator_successors(&src_block.terminator) {
@@ -406,14 +410,18 @@ pub fn verify_spill_reload_not_clobbered(
     Ok(())
 }
 
-/// Verifies in O(S log S) time that all local/spill frame slots fit within
-/// `frame_size` and no two slots overlap in stack bytes `[offset, offset + size)`.
+/// Verifies in O(S) for sorted layouts (O(S log S) fallback) that all local/spill
+/// frame slots fit within `frame_size` and no two slots overlap in stack bytes
+/// `[offset, offset + size)`.
 pub fn verify_frame_layout_disjointness(
     machine: MachineId,
     frame_size: u64,
     slots: &[(LocalStorageSlotId, u64, u64)],
 ) -> Result<(), PostAllocationInvariantError> {
-    let mut intervals: Vec<(u64, u64, LocalStorageSlotId)> = Vec::with_capacity(slots.len());
+    let mut prev: Option<(u64, u64, LocalStorageSlotId)> = None;
+    let mut sorted = true;
+    let mut first_overlap: Option<(LocalStorageSlotId, LocalStorageSlotId)> = None;
+    let mut nonempty_count = 0usize;
     for &(slot, offset, size) in slots {
         let end = offset.saturating_add(size);
         if end > frame_size {
@@ -425,7 +433,37 @@ pub fn verify_frame_layout_disjointness(
             });
         }
         if size > 0 {
-            intervals.push((offset, end, slot));
+            nonempty_count += 1;
+            if sorted {
+                if let Some((prev_start, prev_end, prev_slot)) = prev {
+                    if (offset, end) < (prev_start, prev_end) {
+                        sorted = false;
+                        first_overlap = None;
+                    } else if offset < prev_end && first_overlap.is_none() {
+                        first_overlap = Some((prev_slot, slot));
+                    }
+                }
+                prev = Some((offset, end, slot));
+            }
+        }
+    }
+    if sorted {
+        if let Some((first, second)) = first_overlap {
+            return Err(PostAllocationInvariantError::OverlappingFrameLayoutSlots {
+                machine,
+                first,
+                second,
+            });
+        }
+        return Ok(());
+    }
+    if nonempty_count < 2 {
+        return Ok(());
+    }
+    let mut intervals: Vec<(u64, u64, LocalStorageSlotId)> = Vec::with_capacity(nonempty_count);
+    for &(slot, offset, size) in slots {
+        if size > 0 {
+            intervals.push((offset, offset.saturating_add(size), slot));
         }
     }
     intervals.sort_unstable_by_key(|&(start, end, _)| (start, end));

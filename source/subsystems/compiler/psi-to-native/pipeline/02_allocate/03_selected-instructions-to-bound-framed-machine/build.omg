@@ -1,0 +1,8 @@
+use allocate_registers_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_instructions_to_bound_framed_machine" };
+    _ = builder.tests.group::<|test|::AllocateRegistersTests::run>();
+}
