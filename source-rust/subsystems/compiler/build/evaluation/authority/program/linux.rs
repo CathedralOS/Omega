@@ -7,7 +7,6 @@ use bounded_process::{
 };
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::{
-    collections::BTreeMap,
     fs, io,
     os::fd::{AsRawFd, BorrowedFd},
     os::unix::{fs::PermissionsExt, process::CommandExt},
@@ -92,13 +91,13 @@ pub(super) fn run(
     let (observation, sender) = PrivateFilesystemOutputs::channel(files.outputs.clone())?;
     let encoded_request = encode_request_parts(
         arguments.iter().map(|text| text.as_bytes()),
-        files.initial.keys().map(Vec::as_slice),
+        files.initial.iter().map(|(path, _)| path.as_slice()),
         files.outputs.iter().map(Vec::as_slice),
         sender.as_raw_fd(),
         admission_probe,
     );
     let mut bytes_left = PRIVATE_BYTES;
-    for (index, bytes) in files.initial.values().enumerate() {
+    for (index, (_, bytes)) in files.initial.iter().enumerate() {
         bytes_left = bytes_left
             .checked_sub(bytes.len())
             .ok_or_else(|| io::Error::other("program inputs exceed their capture budget"))?;
@@ -192,9 +191,9 @@ pub(super) fn supervise(dir: &Path) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     let request = decode_request(&fs::read(dir.join("request"))?)?;
-    let mut initial = BTreeMap::new();
+    let mut initial = Vec::with_capacity(request.inputs.len());
     for (i, name) in request.inputs.into_iter().enumerate() {
-        initial.insert(name, Arc::from(fs::read(dir.join(format!("in-{i}")))?));
+        initial.push((name, Arc::from(fs::read(dir.join(format!("in-{i}")))?)));
     }
     let files = PrivateFilesystemFiles {
         initial,

@@ -1,13 +1,13 @@
 //! Retain the guest's private mount until the sponsor has read the declared files.
 //! The child sends its root before exec. The executable receives neither socket.
 use super::PrivateFilesystemPurpose;
-use std::{collections::BTreeMap, io, sync::Arc};
+use std::{io, sync::Arc};
 
 /// Byte paths are relative to the root of the new filesystem. Initial files are
 /// ordinary data. An output name asks only for presence and regular-file bytes.
 #[derive(Debug, Default)]
 pub struct PrivateFilesystemFiles {
-    pub initial: BTreeMap<Vec<u8>, Arc<[u8]>>,
+    pub initial: Vec<(Vec<u8>, Arc<[u8]>)>,
     pub outputs: Vec<Vec<u8>>,
 }
 
@@ -143,7 +143,12 @@ impl Setup {
         files: PrivateFilesystemFiles,
         purpose: PrivateFilesystemPurpose,
     ) -> io::Result<(Self, PrivateFilesystemOutputs)> {
-        for path in files.initial.keys().chain(&files.outputs) {
+        for path in files
+            .initial
+            .iter()
+            .map(|(path, _)| path)
+            .chain(&files.outputs)
+        {
             if !is_valid_private_relative_path(path) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -185,7 +190,6 @@ pub(super) mod linux {
         SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
     };
     use std::{
-        collections::BTreeSet,
         ffi::CString,
         io::{IoSlice, IoSliceMut},
         mem::MaybeUninit,
@@ -204,11 +208,25 @@ pub(super) mod linux {
 
     impl Contents {
         pub(super) fn new(
-            files: BTreeMap<Vec<u8>, Arc<[u8]>>,
+            mut files: Vec<(Vec<u8>, Arc<[u8]>)>,
             outputs: &[Vec<u8>],
             protect_inputs: bool,
         ) -> io::Result<(Self, Option<UnixDatagram>)> {
-            let mut parents: BTreeSet<&[u8]> = BTreeSet::new();
+            if files.len() > 1 {
+                files.sort_by(|(left, _), (right, _)| left.cmp(right));
+                let mut write = 0usize;
+                for read in 0..files.len() {
+                    if read + 1 < files.len() && files[read].0 == files[read + 1].0 {
+                        continue;
+                    }
+                    if write != read {
+                        files.swap(write, read);
+                    }
+                    write += 1;
+                }
+                files.truncate(write);
+            }
+            let mut parents: Vec<&[u8]> = Vec::new();
             let mut total = 0usize;
             for (path, bytes) in &files {
                 total = total
@@ -223,13 +241,16 @@ pub(super) mod linux {
                 for (index, &byte) in path.iter().enumerate() {
                     if byte == b'/' {
                         let parent = &path[..index];
-                        if files.contains_key(parent) {
+                        if files
+                            .binary_search_by(|(existing, _)| existing.as_slice().cmp(parent))
+                            .is_ok()
+                        {
                             return Err(io::Error::new(
                                 io::ErrorKind::InvalidInput,
                                 "an initial file is also a parent directory",
                             ));
                         }
-                        parents.insert(parent);
+                        parents.push(parent);
                     }
                 }
             }
@@ -237,11 +258,13 @@ pub(super) mod linux {
                 for path in outputs {
                     for (index, &byte) in path.iter().enumerate() {
                         if byte == b'/' {
-                            parents.insert(&path[..index]);
+                            parents.push(&path[..index]);
                         }
                     }
                 }
             }
+            parents.sort_unstable();
+            parents.dedup();
             let directories = parents
                 .into_iter()
                 .map(CString::new)
