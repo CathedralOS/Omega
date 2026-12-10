@@ -60,14 +60,28 @@ public data IndexLookup [copy] {
     index: u64;
 }
 
-// Binary search `function_abis` (sorted by `machine_id`).
+// O(1) dense 1-based MachineId probe + binary search over `function_abis` (sorted by `machine_id`).
 public machine plan_find_function_abi(
     abis: @[FunctionAbiRow],
     machine_id: u64
 ) -> IndexLookup
     terminates?
 {
-    search(abis, 0u64, abis.length, machine_id)
+    transition machine_id > 0u64 {
+        true -> {
+            let probe: u64 = machine_id - 1u64;
+            transition probe < abis.length {
+                true -> {
+                    transition abis[probe].machine_id == machine_id {
+                        true -> IndexLookup { found: true, index: probe },
+                        _ -> search(abis, 0u64, abis.length, machine_id)
+                    }
+                },
+                _ -> search(abis, 0u64, abis.length, machine_id)
+            }
+        },
+        _ -> search(abis, 0u64, abis.length, machine_id)
+    }
 
     machine search(
         abis: @[FunctionAbiRow],
@@ -97,13 +111,28 @@ public machine plan_find_function_abi(
     }
 }
 
+// O(1) dense 1-based MachineId probe + linear scan over `scalar_functions`.
 public machine plan_find_function(
     functions: @[LegalizedFunctionSummary],
     machine_id: u64
 ) -> IndexLookup
     terminates?
 {
-    scan(functions, machine_id, 0u64)
+    transition machine_id > 0u64 {
+        true -> {
+            let probe: u64 = machine_id - 1u64;
+            transition probe < functions.length {
+                true -> {
+                    transition functions[probe].machine_id == machine_id {
+                        true -> IndexLookup { found: true, index: probe },
+                        _ -> scan(functions, machine_id, 0u64)
+                    }
+                },
+                _ -> scan(functions, machine_id, 0u64)
+            }
+        },
+        _ -> scan(functions, machine_id, 0u64)
+    }
 
     machine scan(
         functions: @[LegalizedFunctionSummary],

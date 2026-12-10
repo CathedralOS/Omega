@@ -42,6 +42,10 @@ impl LegalizedScalarFunction {
     }
 
     pub fn block_index(&self, block: BlockId) -> Option<usize> {
+        let probe = block.get().saturating_sub(1) as usize;
+        if self.blocks.get(probe).is_some_and(|row| row.id == block) {
+            return Some(probe);
+        }
         self.blocks.binary_search_by_key(&block, |row| row.id).ok()
     }
 
@@ -137,13 +141,26 @@ pub struct LegalizedScalarParameter {
     pub placement: ValuePlacement,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct LegalizedScalarBlock {
     pub id: BlockId,
     pub parameters: Vec<LegalizedValueDefinition>,
     pub structural_parameters: std::sync::Arc<[terminal_psi::StructuralParameterDeclaration]>,
     pub instructions: Vec<LegalizedScalarInstruction>,
     pub terminator: LegalizedScalarTerminator,
+}
+
+impl PartialEq for LegalizedScalarBlock {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.parameters.len() == other.parameters.len()
+            && self.instructions.len() == other.instructions.len()
+            && (std::sync::Arc::ptr_eq(&self.structural_parameters, &other.structural_parameters)
+                || self.structural_parameters == other.structural_parameters)
+            && self.parameters == other.parameters
+            && self.terminator == other.terminator
+            && self.instructions == other.instructions
+    }
 }
 
 impl LegalizedScalarBlock {
