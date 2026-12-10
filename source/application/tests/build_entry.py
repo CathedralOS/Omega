@@ -39,6 +39,8 @@ data BuildProduct<'storage> { case Package(name: @'storage [u8]); }
     plan.product = BuildProduct::InterpretedBuild { entry: "next.omg" };
 }
 """
+    # Keep the later declaration outside the hosted loader's 256 KiB source arena.
+    next_batch = "\n" + " " * 300_000 + "\n"
     for name, files, expected in (
         ("product_declares_plan", {
             "build.omg": ENTRY,
@@ -49,8 +51,11 @@ data BuildProduct<'storage> { case Package(name: @'storage [u8]); }
                          + entry.replace("plan: @mutable BuildPlan", "plan: Receiver"),
             "types.omg": "public data Plan = BuildPlan;",
         }, None),
+        ("nested_field_plan", {
+            "build.omg": "data Item { plan: data BuildPlan { marker: u64; }; }\n" + entry,
+        }, None),
         ("authored_plan", {"build.omg": local_types + entry}, wrong_owner),
-        ("later_authored_plan", {"build.omg": entry + "\n" * 70000 + local_types}, wrong_owner),
+        ("later_authored_plan", {"build.omg": entry + next_batch + local_types}, wrong_owner),
         ("successor_authored_plan", {"build.omg": successor, "next.omg": local_types + entry}, wrong_owner),
     ):
         case = root / name
