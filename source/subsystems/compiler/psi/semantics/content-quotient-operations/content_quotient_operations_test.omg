@@ -1,0 +1,527 @@
+use quotient_origins.omg as origins;
+use quotient_operations_and_catalog.omg as qops;
+
+public trait ContentQuotientOperationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_op(
+    op_id: u64,
+    kind: u64,
+    has_struct: bool,
+    res_place: u64,
+    res_sty: u64,
+    res_unres: bool,
+    res_clean: bool,
+    has_scalar: bool,
+    res_val: u64,
+    res_vty: u64,
+    src_place: u64,
+    src_val: u64,
+    path_empty: bool,
+    callee: u64,
+    use_a: u64,
+    use_b: u64
+) -> |origins|::ProducingOp {
+    |origins|::ProducingOp {
+        op_id: op_id,
+        kind: kind,
+        has_structural_result: has_struct,
+        result_place: res_place,
+        result_structural_type: res_sty,
+        result_unrestricted: res_unres,
+        result_clean: res_clean,
+        has_scalar_result: has_scalar,
+        result_value: res_val,
+        result_scalar_type: res_vty,
+        source_place: src_place,
+        source_value: src_val,
+        source_path_empty: path_empty,
+        callee_machine: callee,
+        uses_place_a: use_a,
+        uses_place_b: use_b
+    }
+}
+
+public machine test_whole_and_scalar_origins_through_cfg_and_copies()
+    satisfies ContentQuotientOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable params: [|origins|::StructuralParam; 1];
+    params[0u64] = |origins|::StructuralParam {
+        place: 1u64,
+        structural_type: 10u64,
+        unrestricted: true,
+        clean: true,
+        access_owned: true
+    };
+    mutable ops: [|origins|::ProducingOp; 5];
+    ops[0u64] = mk_op(1u64, 2u64, true, 2u64, 10u64, true, true, false, 0u64, 0u64, 1u64, 0u64, true, 0u64, 1u64, 0u64);
+    ops[1u64] = mk_op(2u64, 1u64, true, 3u64, 10u64, true, true, false, 0u64, 0u64, 2u64, 0u64, true, 0u64, 2u64, 0u64);
+    ops[2u64] = mk_op(3u64, 4u64, true, 5u64, 20u64, true, true, false, 0u64, 0u64, 0u64, 100u64, true, 0u64, 0u64, 0u64);
+    ops[3u64] = mk_op(4u64, 5u64, false, 0u64, 0u64, true, true, true, 100u64, 7u64, 0u64, 0u64, true, 99u64, 0u64, 0u64);
+    ops[4u64] = mk_op(5u64, 3u64, false, 0u64, 0u64, true, true, true, 101u64, 7u64, 5u64, 0u64, true, 0u64, 5u64, 0u64);
+
+    mutable sbparams: [|origins|::BlockStructuralParam; 2];
+    sbparams[0u64] = |origins|::BlockStructuralParam {
+        block_id: 2u64,
+        position: 0u64,
+        place: 4u64,
+        structural_type: 10u64
+    };
+    sbparams[1u64] = |origins|::BlockStructuralParam {
+        block_id: 3u64,
+        position: 0u64,
+        place: 6u64,
+        structural_type: 10u64
+    };
+
+    mutable vbparams: [|origins|::BlockScalarParam; 1];
+    vbparams[0u64] = |origins|::BlockScalarParam { block_id: 2u64, position: 0u64, value_id: 102u64 };
+
+    mutable edges: [|origins|::ForwardedEdgeArg; 5];
+    edges[0u64] = |origins|::ForwardedEdgeArg {
+        target_block: 2u64,
+        position: 0u64,
+        is_scalar: false,
+        actual_id: 2u64,
+        path_empty: true
+    };
+    edges[1u64] = |origins|::ForwardedEdgeArg {
+        target_block: 2u64,
+        position: 0u64,
+        is_scalar: false,
+        actual_id: 3u64,
+        path_empty: true
+    };
+    edges[2u64] = |origins|::ForwardedEdgeArg {
+        target_block: 3u64,
+        position: 0u64,
+        is_scalar: false,
+        actual_id: 6u64,
+        path_empty: true
+    };
+    edges[3u64] = |origins|::ForwardedEdgeArg {
+        target_block: 2u64,
+        position: 0u64,
+        is_scalar: true,
+        actual_id: 100u64,
+        path_empty: true
+    };
+    edges[4u64] = |origins|::ForwardedEdgeArg {
+        target_block: 2u64,
+        position: 0u64,
+        is_scalar: true,
+        actual_id: 101u64,
+        path_empty: true
+    };
+
+    let w_ok: |origins|::MaybeU64 = |origins|::whole_origin(@params[..], @ops[..], @sbparams[..], @edges[..], 4u64);
+    assert_true(w_ok.present && w_ok.value == 1u64);
+
+    let w_cyc: |origins|::MaybeU64 = |origins|::whole_origin(@params[..], @ops[..], @sbparams[..], @edges[..], 6u64);
+    assert_true(!w_cyc.present);
+
+    let s_ok: |origins|::MaybeU64 = |origins|::scalar_origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @edges[..], 102u64);
+    assert_true(s_ok.present && s_ok.value == 100u64);
+
+    mutable bad_edges: [|origins|::ForwardedEdgeArg; 2];
+    bad_edges[0u64] = |origins|::ForwardedEdgeArg {
+        target_block: 2u64,
+        position: 0u64,
+        is_scalar: true,
+        actual_id: 100u64,
+        path_empty: true
+    };
+    bad_edges[1u64] = |origins|::ForwardedEdgeArg {
+        target_block: 2u64,
+        position: 0u64,
+        is_scalar: true,
+        actual_id: 999u64,
+        path_empty: true
+    };
+    let s_bad: |origins|::MaybeU64 = |origins|::scalar_origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @bad_edges[..], 102u64);
+    assert_true(!s_bad.present);
+}
+
+public machine test_quotient_copy_adaptation_licenses()
+    satisfies ContentQuotientOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable params: [|origins|::StructuralParam; 2];
+    params[0u64] = |origins|::StructuralParam {
+        place: 1u64,
+        structural_type: 100u64,
+        unrestricted: true,
+        clean: true,
+        access_owned: true
+    };
+    params[1u64] = |origins|::StructuralParam {
+        place: 2u64,
+        structural_type: 200u64,
+        unrestricted: true,
+        clean: true,
+        access_owned: true
+    };
+
+    mutable reps: [|qops|::QuotientRepresentationRow; 1];
+    reps[0u64] = |qops|::QuotientRepresentationRow {
+        quotient_type: 200u64,
+        carrier_type: 100u64,
+        formation: 77u64
+    };
+
+    mutable ops: [|origins|::ProducingOp; 4];
+    ops[0u64] = mk_op(10u64, 1u64, true, 3u64, 200u64, true, true, false, 0u64, 0u64, 1u64, 0u64, true, 0u64, 1u64, 0u64);
+    ops[1u64] = mk_op(11u64, 1u64, true, 4u64, 100u64, true, true, false, 0u64, 0u64, 2u64, 0u64, true, 0u64, 2u64, 0u64);
+    ops[2u64] = mk_op(12u64, 5u64, true, 5u64, 100u64, true, true, false, 0u64, 0u64, 0u64, 0u64, true, 50u64, 4u64, 0u64);
+    ops[3u64] = mk_op(13u64, 1u64, true, 6u64, 200u64, true, true, false, 0u64, 0u64, 5u64, 0u64, true, 0u64, 5u64, 0u64);
+
+    mutable call_args: [|qops|::CallStructuralArg; 1];
+    call_args[0u64] = |qops|::CallStructuralArg { place: 4u64, path_empty: true, access_owned: true };
+
+    mutable input_rels: [|qops|::PositionalRelation; 1];
+    input_rels[0u64] = |qops|::PositionalRelation {
+        kind: 0u64,
+        formation: 77u64,
+        public_type: 0u64,
+        representative_type: 0u64
+    };
+
+    mutable q_ops: [|qops|::QuotientOperationRow; 1];
+    q_ops[0u64] = |qops|::QuotientOperationRow {
+        public_machine: 10u64,
+        representative_machine: 50u64,
+        call_op_id: 12u64,
+        public_result_decl_type: 200u64,
+        rep_result_decl_type: 100u64,
+        public_result_scalar_type: 0u64,
+        rep_result_scalar_type: 0u64,
+        result_relation: |qops|::PositionalRelation {
+            kind: 0u64,
+            formation: 77u64,
+            public_type: 0u64,
+            representative_type: 0u64
+        }
+    };
+
+    mutable adapts: [|qops|::QuotientAdaptationRow; 3];
+    adapts[0u64] = |qops|::QuotientAdaptationRow {
+        machine_id: 10u64,
+        copy_op_id: 10u64,
+        source_place: 1u64,
+        result_place: 3u64,
+        source_type: 100u64,
+        result_type: 200u64,
+        representation_idx: 0u64,
+        license_kind: 0u64,
+        license_operation: 0u64,
+        license_position: 0u64
+    };
+    adapts[1u64] = |qops|::QuotientAdaptationRow {
+        machine_id: 10u64,
+        copy_op_id: 11u64,
+        source_place: 2u64,
+        result_place: 4u64,
+        source_type: 200u64,
+        result_type: 100u64,
+        representation_idx: 0u64,
+        license_kind: 1u64,
+        license_operation: 0u64,
+        license_position: 0u64
+    };
+    adapts[2u64] = |qops|::QuotientAdaptationRow {
+        machine_id: 10u64,
+        copy_op_id: 13u64,
+        source_place: 5u64,
+        result_place: 6u64,
+        source_type: 100u64,
+        result_type: 200u64,
+        representation_idx: 0u64,
+        license_kind: 2u64,
+        license_operation: 0u64,
+        license_position: 0u64
+    };
+
+    let m0: |origins|::MaybeU64 = |qops|::quotient_copy_adaptation(
+        10u64,
+        @params[..],
+        @ops[..],
+        ops[0u64],
+        @call_args[..],
+        @input_rels[..],
+        @reps[..],
+        @q_ops[..],
+        @adapts[..]
+    );
+    let m1: |origins|::MaybeU64 = |qops|::quotient_copy_adaptation(
+        10u64,
+        @params[..],
+        @ops[..],
+        ops[1u64],
+        @call_args[..],
+        @input_rels[..],
+        @reps[..],
+        @q_ops[..],
+        @adapts[..]
+    );
+    let m2: |origins|::MaybeU64 = |qops|::quotient_copy_adaptation(
+        10u64,
+        @params[..],
+        @ops[..],
+        ops[3u64],
+        @call_args[..],
+        @input_rels[..],
+        @reps[..],
+        @q_ops[..],
+        @adapts[..]
+    );
+    assert_true(m0.present && m0.value == 0u64);
+    assert_true(m1.present && m1.value == 1u64);
+    assert_true(m2.present && m2.value == 2u64);
+
+    let dirty_copy: |origins|::ProducingOp = mk_op(10u64, 1u64, true, 3u64, 200u64, true, false, false, 0u64, 0u64, 1u64, 0u64, true, 0u64, 1u64, 0u64);
+    let m_dirty: |origins|::MaybeU64 = |qops|::quotient_copy_adaptation(
+        10u64,
+        @params[..],
+        @ops[..],
+        dirty_copy,
+        @call_args[..],
+        @input_rels[..],
+        @reps[..],
+        @q_ops[..],
+        @adapts[..]
+    );
+    assert_true(!m_dirty.present);
+
+    mutable bad_rels: [|qops|::PositionalRelation; 1];
+    bad_rels[0u64] = |qops|::PositionalRelation {
+        kind: 0u64,
+        formation: 88u64,
+        public_type: 0u64,
+        representative_type: 0u64
+    };
+    let m_bad: |origins|::MaybeU64 = |qops|::quotient_copy_adaptation(
+        10u64,
+        @params[..],
+        @ops[..],
+        ops[1u64],
+        @call_args[..],
+        @bad_rels[..],
+        @reps[..],
+        @q_ops[..],
+        @adapts[..]
+    );
+    assert_true(!m_bad.present);
+}
+
+public machine test_validate_quotient_operation_and_catalog()
+    satisfies ContentQuotientOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pub_params: [|origins|::StructuralParam; 2];
+    pub_params[0u64] = |origins|::StructuralParam {
+        place: 1u64,
+        structural_type: 200u64,
+        unrestricted: true,
+        clean: true,
+        access_owned: true
+    };
+    pub_params[1u64] = |origins|::StructuralParam {
+        place: 2u64,
+        structural_type: 300u64,
+        unrestricted: true,
+        clean: true,
+        access_owned: true
+    };
+
+    mutable rep_params: [|origins|::StructuralParam; 2];
+    rep_params[0u64] = |origins|::StructuralParam {
+        place: 11u64,
+        structural_type: 100u64,
+        unrestricted: true,
+        clean: true,
+        access_owned: true
+    };
+    rep_params[1u64] = |origins|::StructuralParam {
+        place: 12u64,
+        structural_type: 300u64,
+        unrestricted: true,
+        clean: true,
+        access_owned: true
+    };
+
+    mutable reps: [|qops|::QuotientRepresentationRow; 1];
+    reps[0u64] = |qops|::QuotientRepresentationRow {
+        quotient_type: 200u64,
+        carrier_type: 100u64,
+        formation: 77u64
+    };
+
+    mutable pub_ops: [|origins|::ProducingOp; 3];
+    pub_ops[0u64] = mk_op(11u64, 1u64, true, 4u64, 100u64, true, true, false, 0u64, 0u64, 1u64, 0u64, true, 0u64, 1u64, 0u64);
+    pub_ops[1u64] = mk_op(12u64, 5u64, true, 5u64, 100u64, true, true, false, 0u64, 0u64, 0u64, 0u64, true, 50u64, 4u64, 2u64);
+    pub_ops[2u64] = mk_op(13u64, 1u64, true, 6u64, 200u64, true, true, false, 0u64, 0u64, 5u64, 0u64, true, 0u64, 5u64, 0u64);
+
+    mutable sbparams: [|origins|::BlockStructuralParam; 1];
+    sbparams[0u64] = |origins|::BlockStructuralParam {
+        block_id: 99u64,
+        position: 0u64,
+        place: 999u64,
+        structural_type: 1u64
+    };
+    mutable vbparams: [|origins|::BlockScalarParam; 1];
+    vbparams[0u64] = |origins|::BlockScalarParam { block_id: 99u64, position: 0u64, value_id: 999u64 };
+    mutable edges: [|origins|::ForwardedEdgeArg; 1];
+    edges[0u64] = |origins|::ForwardedEdgeArg {
+        target_block: 99u64,
+        position: 0u64,
+        is_scalar: false,
+        actual_id: 0u64,
+        path_empty: true
+    };
+
+    mutable terms: [|qops|::BlockTerminatorRow; 1];
+    terms[0u64] = |qops|::BlockTerminatorRow {
+        tag: 1u64,
+        source_place: 6u64,
+        return_value: 0u64,
+        returned_claims_empty: true,
+        uses_place_a: 6u64,
+        uses_place_b: 0u64
+    };
+
+    mutable call_args: [|qops|::CallStructuralArg; 2];
+    call_args[0u64] = |qops|::CallStructuralArg { place: 4u64, path_empty: true, access_owned: true };
+    call_args[1u64] = |qops|::CallStructuralArg { place: 2u64, path_empty: true, access_owned: true };
+
+    mutable input_rels: [|qops|::PositionalRelation; 2];
+    input_rels[0u64] = |qops|::PositionalRelation {
+        kind: 0u64,
+        formation: 77u64,
+        public_type: 0u64,
+        representative_type: 0u64
+    };
+    input_rels[1u64] = |qops|::PositionalRelation {
+        kind: 1u64,
+        formation: 0u64,
+        public_type: 300u64,
+        representative_type: 300u64
+    };
+
+    let row: |qops|::QuotientOperationRow = |qops|::QuotientOperationRow {
+        public_machine: 10u64,
+        representative_machine: 50u64,
+        call_op_id: 12u64,
+        public_result_decl_type: 200u64,
+        rep_result_decl_type: 100u64,
+        public_result_scalar_type: 0u64,
+        rep_result_scalar_type: 0u64,
+        result_relation: |qops|::PositionalRelation {
+            kind: 0u64,
+            formation: 77u64,
+            public_type: 0u64,
+            representative_type: 0u64
+        }
+    };
+
+    mutable adapts: [|qops|::QuotientAdaptationRow; 2];
+    adapts[0u64] = |qops|::QuotientAdaptationRow {
+        machine_id: 10u64,
+        copy_op_id: 11u64,
+        source_place: 1u64,
+        result_place: 4u64,
+        source_type: 200u64,
+        result_type: 100u64,
+        representation_idx: 0u64,
+        license_kind: 1u64,
+        license_operation: 0u64,
+        license_position: 0u64
+    };
+    adapts[1u64] = |qops|::QuotientAdaptationRow {
+        machine_id: 10u64,
+        copy_op_id: 13u64,
+        source_place: 5u64,
+        result_place: 6u64,
+        source_type: 100u64,
+        result_type: 200u64,
+        representation_idx: 0u64,
+        license_kind: 2u64,
+        license_operation: 0u64,
+        license_position: 0u64
+    };
+
+    let ok_res: |qops|::ValidationOutcome = |qops|::validate_quotient_operation(
+        0u64,
+        row,
+        @pub_params[..],
+        @pub_ops[..],
+        @sbparams[..],
+        @vbparams[..],
+        @edges[..],
+        @terms[..],
+        @rep_params[..],
+        @call_args[..],
+        @input_rels[..],
+        @reps[..],
+        @adapts[..]
+    );
+    assert_true(ok_res.ok);
+
+    // Representative input escaping via terminator is refused (code 18).
+    mutable esc_terms: [|qops|::BlockTerminatorRow; 1];
+    esc_terms[0u64] = |qops|::BlockTerminatorRow {
+        tag: 1u64,
+        source_place: 6u64,
+        return_value: 0u64,
+        returned_claims_empty: true,
+        uses_place_a: 6u64,
+        uses_place_b: 4u64
+    };
+    let esc_res: |qops|::ValidationOutcome = |qops|::validate_quotient_operation(
+        0u64,
+        row,
+        @pub_params[..],
+        @pub_ops[..],
+        @sbparams[..],
+        @vbparams[..],
+        @edges[..],
+        @esc_terms[..],
+        @rep_params[..],
+        @call_args[..],
+        @input_rels[..],
+        @reps[..],
+        @adapts[..]
+    );
+    assert_true((!esc_res.ok) && esc_res.code == 18u64);
+
+    // Duplicate (public_machine, call_op_id) catalog entries are refused.
+    mutable dup_ops: [|qops|::QuotientOperationRow; 2];
+    dup_ops[0u64] = row;
+    dup_ops[1u64] = row;
+    assert_true(|qops|::has_duplicate_quotient_call_correspondence(@dup_ops[..]));
+
+    // Source cleanliness check for adaptation sources (param & produced op).
+    assert_true(|qops|::adaptation_source_is_clean(@pub_params[..], @pub_ops[..], 1u64));
+    assert_true(|qops|::adaptation_source_is_clean(@pub_params[..], @pub_ops[..], 5u64));
+    assert_true(!|qops|::adaptation_source_is_clean(@pub_params[..], @pub_ops[..], 999u64));
+}
