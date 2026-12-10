@@ -8,6 +8,7 @@ use permission_acceptance.omg as pa;
 use baseline_validation.omg as bv;
 use provider_and_boundary_validation.omg as pbv;
 use calling_and_representation.omg as cr;
+use public_and_callable_validation.omg as pcv;
 
 public data ReviewEvidenceTestBufs {
     accepted: [|pa|::AcceptedPermissionRow; 8];
@@ -922,4 +923,222 @@ public machine test_calling_formal_correspondence_callbacks_and_repr_policy(
     // Owned opaque absent from declarations -> CALL_ERR_REPR_MISSING_OPAQUE.
     let decls_empty: [u64; 0] = [];
     assert_true(|cr|::validate_representation_policy(7u64, linux_ok, @decls_empty[..], @producers[..], @selections[..], @demands_ok[..]) == |cr|::CALL_ERR_REPR_MISSING_OPAQUE);
+}
+
+public machine test_callable_policy_and_crash_route_guards(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.key_pool[0];
+    // Service pool: [0..2] = declared {10, 20}, [2..3] = dep/concrete {10}
+    let svc_pool: [u64; 3] = [10u64, 20u64, 10u64];
+    // Flow pool: [0..2] = reachable {1, 2}, [2..3] = local {2}
+    let flow_pool: [u64; 3] = [1u64, 2u64, 2u64];
+    let guards_ok: [|pcv|::CrashGuardSummary; 2] = [
+        |pcv|::CrashGuardSummary { kind: |pcv|::CRASH_GUARD_EXPRESSION, expr_order_key: 1u64 },
+        |pcv|::CrashGuardSummary { kind: |pcv|::CRASH_GUARD_EXPRESSION, expr_order_key: 2u64 }
+    ];
+    let guards_redundant_truth: [|pcv|::CrashGuardSummary; 2] = [
+        |pcv|::CrashGuardSummary { kind: |pcv|::CRASH_GUARD_TRUTH, expr_order_key: 0u64 },
+        |pcv|::CrashGuardSummary { kind: |pcv|::CRASH_GUARD_EXPRESSION, expr_order_key: 2u64 }
+    ];
+    let routes_ok: [|pcv|::CrashRouteSummary; 1] = [|pcv|::CrashRouteSummary { cause: 0u8, guard_start: 0u64, guard_len: 2u64 }];
+    let c0: |pcv|::CallablePolicyRow = |pcv|::CallablePolicyRow {
+        identity_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+        identity_owner_pkg: 7u64,
+        identity_id: 100u64,
+        role: |bv|::CALLABLE_ROLE_PUBLIC,
+        supply: |bv|::CALLABLE_SUPPLY_CHECKED_BODY,
+        has_declared_reach: true,
+        declared_reach_start: 0u64,
+        declared_reach_len: 2u64,
+        has_checked_body_reach: true,
+        realized_reach_start: 0u64,
+        realized_reach_len: 2u64,
+        concrete_reach_start: 2u64,
+        concrete_reach_len: 1u64,
+        dep_concrete_start: 2u64,
+        dep_concrete_len: 1u64,
+        has_declared_sync_invocations: true,
+        has_declared_may_suspend: true,
+        declared_may_suspend: false,
+        checked_may_suspend: false,
+        has_declared_may_block: true,
+        declared_may_block: false,
+        checked_may_block: false,
+        has_declared_termination: true,
+        unresolved_install_reach_len: 0u64,
+        req_realization_len: 1u64,
+        cap_flow_start: 2u64,
+        cap_flow_len: 1u64,
+        reach_cap_flow_start: 0u64,
+        reach_cap_flow_len: 2u64,
+        crash_interface: |pcv|::CRASH_IFACE_PUBLISHED_CEILING,
+        crash_inferred_kind: |pcv|::CRASH_INFERRED_ABSENT,
+        crash_route_start: 0u64,
+        crash_route_len: 1u64
+    };
+    let callables_ok: [|pcv|::CallablePolicyRow; 1] = [c0];
+    assert_true(|pcv|::validate_callable_policy(7u64, @callables_ok[..], @svc_pool[..], @flow_pool[..], @routes_ok[..], @guards_ok[..]) == |pcv|::PUB_OK);
+
+    // Redundant Truth alongside another crash guard -> PUB_ERR_CRASH_ROUTE_GUARDS.
+    assert_true(|pcv|::validate_callable_policy(7u64, @callables_ok[..], @svc_pool[..], @flow_pool[..], @routes_ok[..], @guards_redundant_truth[..]) == |pcv|::PUB_ERR_CRASH_ROUTE_GUARDS);
+
+    // Local capability flow omitted from reachable flows -> PUB_ERR_FLOWS_OMIT_LOCAL_FACT.
+    let bad_flow_pool: [u64; 3] = [1u64, 2u64, 9u64];
+    assert_true(|pcv|::validate_callable_policy(7u64, @callables_ok[..], @svc_pool[..], @bad_flow_pool[..], @routes_ok[..], @guards_ok[..]) == |pcv|::PUB_ERR_FLOWS_OMIT_LOCAL_FACT);
+
+    // Checked suspend exceeds declared limit (false) -> PUB_ERR_BEHAVIOR_EXCEEDS_LIMIT.
+    let c_bad_susp: |pcv|::CallablePolicyRow = |pcv|::CallablePolicyRow {
+        identity_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+        identity_owner_pkg: 7u64,
+        identity_id: 100u64,
+        role: |bv|::CALLABLE_ROLE_PUBLIC,
+        supply: |bv|::CALLABLE_SUPPLY_CHECKED_BODY,
+        has_declared_reach: true,
+        declared_reach_start: 0u64,
+        declared_reach_len: 2u64,
+        has_checked_body_reach: true,
+        realized_reach_start: 0u64,
+        realized_reach_len: 2u64,
+        concrete_reach_start: 2u64,
+        concrete_reach_len: 1u64,
+        dep_concrete_start: 2u64,
+        dep_concrete_len: 1u64,
+        has_declared_sync_invocations: true,
+        has_declared_may_suspend: true,
+        declared_may_suspend: false,
+        checked_may_suspend: true,
+        has_declared_may_block: true,
+        declared_may_block: false,
+        checked_may_block: false,
+        has_declared_termination: true,
+        unresolved_install_reach_len: 0u64,
+        req_realization_len: 0u64,
+        cap_flow_start: 2u64,
+        cap_flow_len: 1u64,
+        reach_cap_flow_start: 0u64,
+        reach_cap_flow_len: 2u64,
+        crash_interface: |pcv|::CRASH_IFACE_PUBLISHED_CEILING,
+        crash_inferred_kind: |pcv|::CRASH_INFERRED_ABSENT,
+        crash_route_start: 0u64,
+        crash_route_len: 0u64
+    };
+    let callables_bad: [|pcv|::CallablePolicyRow; 1] = [c_bad_susp];
+    assert_true(|pcv|::validate_callable_policy(7u64, @callables_bad[..], @svc_pool[..], @flow_pool[..], @routes_ok[..], @guards_ok[..]) == |pcv|::PUB_ERR_BEHAVIOR_EXCEEDS_LIMIT);
+}
+
+public machine test_public_data_domains_and_trait_requirement_surface(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.key_pool[0];
+    // Public data: live fields + variant payload disjoint from sorted retired IDs.
+    let retired_ids: [u64; 2] = [3u64, 9u64];
+    let retired_payload: [u64; 1] = [50u64];
+    let payload_ok: [|pcv|::DataPayloadFieldSummary; 2] = [
+        |pcv|::DataPayloadFieldSummary { name_hash: 1u64, has_identity: true, identity: 51u64 },
+        |pcv|::DataPayloadFieldSummary { name_hash: 2u64, has_identity: true, identity: 52u64 }
+    ];
+    let members_ok: [|pcv|::DataMemberSummary; 2] = [
+        |pcv|::DataMemberSummary {
+            kind: |pcv|::DATA_MEMBER_FIELD,
+            name_hash: 10u64,
+            has_identity: true,
+            identity: 4u64,
+            payload_start: 0u64,
+            payload_len: 0u64,
+            retired_payload_start: 0u64,
+            retired_payload_len: 0u64
+        },
+        |pcv|::DataMemberSummary {
+            kind: |pcv|::DATA_MEMBER_VARIANT,
+            name_hash: 20u64,
+            has_identity: true,
+            identity: 5u64,
+            payload_start: 0u64,
+            payload_len: 2u64,
+            retired_payload_start: 0u64,
+            retired_payload_len: 1u64
+        }
+    ];
+    assert_true(|pcv|::validate_public_data(@members_ok[..], @retired_ids[..], @payload_ok[..], @retired_payload[..]) == |pcv|::PUB_OK);
+
+    // Payload reusing retired payload identity 50 -> PUB_ERR_DATA_REUSED_RETIRED_ID.
+    let payload_reused: [|pcv|::DataPayloadFieldSummary; 2] = [
+        |pcv|::DataPayloadFieldSummary { name_hash: 1u64, has_identity: true, identity: 50u64 },
+        |pcv|::DataPayloadFieldSummary { name_hash: 2u64, has_identity: true, identity: 52u64 }
+    ];
+    assert_true(|pcv|::validate_public_data(@members_ok[..], @retired_ids[..], @payload_reused[..], @retired_payload[..]) == |pcv|::PUB_ERR_DATA_REUSED_RETIRED_ID);
+
+    // Public domain: valid alias vs alias with issuance vs empty access plan.
+    let dom_alias_ok: |pcv|::DomainPolicySummary = |pcv|::DomainPolicySummary {
+        predicate_present: false,
+        predicate_fact_len: 0u64,
+        requirements_kind: |pcv|::DOMAIN_REQ_ALIAS,
+        constituent_len: 2u64,
+        has_issuance: false,
+        has_access_plan: false,
+        access_plan_rule_count: 0u64,
+        has_classification: false,
+        semantic_role_len: 0u64
+    };
+    assert_true(|pcv|::validate_public_domain(dom_alias_ok) == |pcv|::PUB_OK);
+    let dom_alias_bad: |pcv|::DomainPolicySummary = |pcv|::DomainPolicySummary {
+        predicate_present: false,
+        predicate_fact_len: 0u64,
+        requirements_kind: |pcv|::DOMAIN_REQ_ALIAS,
+        constituent_len: 2u64,
+        has_issuance: true,
+        has_access_plan: false,
+        access_plan_rule_count: 0u64,
+        has_classification: false,
+        semantic_role_len: 0u64
+    };
+    assert_true(|pcv|::validate_public_domain(dom_alias_bad) == |pcv|::PUB_ERR_DOMAIN_ALIAS_INVALID);
+
+    // Trait requirement surface: structural positions + projected borrow result-path deduplication.
+    let req_ok: |pcv|::TraitRequirementSummary = |pcv|::TraitRequirementSummary {
+        trait_is_boundary: true,
+        has_default_realization: false,
+        admitted_same_stack_bytes: 128u64,
+        service_reach_is_installation_bound: true,
+        has_service_reach: true,
+        has_return_type: true,
+        parameter_count: 3u64,
+        struct_pos_start: 0u64,
+        struct_pos_len: 2u64
+    };
+    let pos_ok: [u32; 2] = [0u32, 2u32];
+    let path_hashes_ok: [u64; 2] = [101u64, 202u64];
+    let path_hashes_dup: [u64; 2] = [101u64, 101u64];
+    let borrows: [|pcv|::BorrowOriginSummary; 2] = [
+        |pcv|::BorrowOriginSummary {
+            is_projected: true,
+            has_param_index: false,
+            param_index: 0u32,
+            has_projected_paths: true,
+            input_count: 1u64,
+            result_path_start: 0u64,
+            result_path_len: 1u64
+        },
+        |pcv|::BorrowOriginSummary {
+            is_projected: true,
+            has_param_index: false,
+            param_index: 0u32,
+            has_projected_paths: true,
+            input_count: 1u64,
+            result_path_start: 1u64,
+            result_path_len: 1u64
+        }
+    ];
+    mutable scratch: [u64; 8];
+    assert_true(|pcv|::validate_trait_requirement_surface(req_ok, @pos_ok[..], @borrows[..], @path_hashes_ok[..], @mutable scratch[..]) == |pcv|::PUB_OK);
+    assert_true(|pcv|::validate_trait_requirement_surface(req_ok, @pos_ok[..], @borrows[..], @path_hashes_dup[..], @mutable scratch[..]) == |pcv|::PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID);
 }

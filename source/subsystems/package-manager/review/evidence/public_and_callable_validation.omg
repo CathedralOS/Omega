@@ -1,0 +1,932 @@
+// Structural validation for callable policy rows, public data shapes, public
+// domains, trait requirements, and operational crash/reach guards.
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/{package/callable_policy/validation.rs,public_policy/validation/{declarations.rs,data.rs,behavior.rs}}` 1:1.
+
+use baseline_validation.omg as bv;
+
+// Crash interface & inferred crash tags (`PackageReviewCrashInterface`, `PackagePolicyInferredCrash`).
+public const CRASH_IFACE_INTERNAL_INFERRED: u8 = 0u8;
+public const CRASH_IFACE_PUBLISHED_CEILING: u8 = 1u8;
+
+public const CRASH_INFERRED_ABSENT: u8 = 0u8;
+public const CRASH_INFERRED_COMPLETE: u8 = 1u8;
+
+// Crash guard tags (`PackagePolicyCrashGuard`).
+public const CRASH_GUARD_TRUTH: u8 = 0u8;
+public const CRASH_GUARD_EXPRESSION: u8 = 1u8;
+
+// Domain requirement tags (`PackageReviewDomainRequirements`).
+public const DOMAIN_REQ_LEGACY: u8 = 0u8;
+public const DOMAIN_REQ_INHERITED: u8 = 1u8;
+public const DOMAIN_REQ_ALIAS: u8 = 2u8;
+
+// Data member tags (`PackageReviewDataMember`).
+public const DATA_MEMBER_FIELD: u8 = 0u8;
+public const DATA_MEMBER_VARIANT: u8 = 1u8;
+
+// Validation status codes.
+public const PUB_OK: u8 = 0u8;
+public const PUB_ERR_UNORDERED: u8 = 1u8;
+public const PUB_ERR_MULTIPLE_BUILDS: u8 = 2u8;
+public const PUB_ERR_FOREIGN_CALLABLE: u8 = 3u8;
+public const PUB_ERR_ROLE_SUPPLY_MISMATCH: u8 = 4u8;
+public const PUB_ERR_MISSING_AUTHORITY_LIMIT: u8 = 5u8;
+public const PUB_ERR_MISSING_TERMINATION_IFACE: u8 = 6u8;
+public const PUB_ERR_PUBLIC_UNRESOLVED_INSTALL_REACH: u8 = 7u8;
+public const PUB_ERR_BEHAVIOR_EXCEEDS_LIMIT: u8 = 8u8;
+public const PUB_ERR_CHECKED_REACH_SUPPLY: u8 = 9u8;
+public const PUB_ERR_REQ_REALIZATION_SUPPLY: u8 = 10u8;
+public const PUB_ERR_SERVICE_REACH_EXCEEDS_BOUND: u8 = 11u8;
+public const PUB_ERR_FLOWS_OMIT_LOCAL_FACT: u8 = 12u8;
+public const PUB_ERR_CRASH_INTERFACE_OWNER: u8 = 13u8;
+public const PUB_ERR_CRASH_ROUTE_GUARDS: u8 = 14u8;
+public const PUB_ERR_DATA_REPEATED_MEMBER: u8 = 15u8;
+public const PUB_ERR_DATA_REUSED_RETIRED_ID: u8 = 16u8;
+public const PUB_ERR_DOMAIN_BODYLESS_PREDICATES: u8 = 17u8;
+public const PUB_ERR_DOMAIN_ALIAS_INVALID: u8 = 18u8;
+public const PUB_ERR_DOMAIN_ACCESS_PLAN_EMPTY: u8 = 19u8;
+public const PUB_ERR_TRAIT_FOREIGN_STACK: u8 = 20u8;
+public const PUB_ERR_TRAIT_INSTALL_BOUND_NO_LIMIT: u8 = 21u8;
+public const PUB_ERR_TRAIT_STRUCTURAL_POS_OOB: u8 = 22u8;
+public const PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID: u8 = 23u8;
+
+public data CallablePolicyRow [copy] {
+    identity_owner_kind: u8;
+    identity_owner_pkg: u64;
+    identity_id: u64;
+    role: u8;
+    supply: u8;
+    has_declared_reach: bool;
+    declared_reach_start: u64;
+    declared_reach_len: u64;
+    has_checked_body_reach: bool;
+    realized_reach_start: u64;
+    realized_reach_len: u64;
+    concrete_reach_start: u64;
+    concrete_reach_len: u64;
+    dep_concrete_start: u64;
+    dep_concrete_len: u64;
+    has_declared_sync_invocations: bool;
+    has_declared_may_suspend: bool;
+    declared_may_suspend: bool;
+    checked_may_suspend: bool;
+    has_declared_may_block: bool;
+    declared_may_block: bool;
+    checked_may_block: bool;
+    has_declared_termination: bool;
+    unresolved_install_reach_len: u64;
+    req_realization_len: u64;
+    cap_flow_start: u64;
+    cap_flow_len: u64;
+    reach_cap_flow_start: u64;
+    reach_cap_flow_len: u64;
+    crash_interface: u8;
+    crash_inferred_kind: u8;
+    crash_route_start: u64;
+    crash_route_len: u64;
+}
+
+public data CrashRouteSummary [copy] {
+    cause: u8;
+    guard_start: u64;
+    guard_len: u64;
+}
+
+public data CrashGuardSummary [copy] {
+    kind: u8;
+    expr_order_key: u64;
+}
+
+public data DataMemberSummary [copy] {
+    kind: u8;
+    name_hash: u64;
+    has_identity: bool;
+    identity: u64;
+    payload_start: u64;
+    payload_len: u64;
+    retired_payload_start: u64;
+    retired_payload_len: u64;
+}
+
+public data DataPayloadFieldSummary [copy] {
+    name_hash: u64;
+    has_identity: bool;
+    identity: u64;
+}
+
+public data DomainPolicySummary [copy] {
+    predicate_present: bool;
+    predicate_fact_len: u64;
+    requirements_kind: u8;
+    constituent_len: u64;
+    has_issuance: bool;
+    has_access_plan: bool;
+    access_plan_rule_count: u64;
+    has_classification: bool;
+    semantic_role_len: u64;
+}
+
+public data TraitRequirementSummary [copy] {
+    trait_is_boundary: bool;
+    has_default_realization: bool;
+    admitted_same_stack_bytes: u64;
+    service_reach_is_installation_bound: bool;
+    has_service_reach: bool;
+    has_return_type: bool;
+    parameter_count: u64;
+    struct_pos_start: u64;
+    struct_pos_len: u64;
+}
+
+public data BorrowOriginSummary [copy] {
+    is_projected: bool;
+    has_param_index: bool;
+    param_index: u32;
+    has_projected_paths: bool;
+    input_count: u64;
+    result_path_start: u64;
+    result_path_len: u64;
+}
+
+machine u64_subset_sorted(
+    pool: @[u64],
+    sub_start: u64,
+    sub_len: u64,
+    sup_start: u64,
+    sup_len: u64
+) -> bool
+    reaches none
+{
+    match sub_start <= pool.length && sub_len <= pool.length - sub_start {
+        false -> false,
+        true -> check(pool, sub_start, sub_len, sup_start, sup_len, 0u64)
+    }
+
+    machine check(
+        pool: @[u64],
+        sub_start: u64,
+        sub_len: u64,
+        sup_start: u64,
+        sup_len: u64,
+        idx: u64
+    ) -> bool
+        requires sub_start <= pool.length && sub_len <= pool.length - sub_start && idx <= sub_len
+        terminates by sub_len - idx
+    {
+        transition idx < sub_len {
+            false -> true,
+            true ->
+                match |bv|::binary_search_u64_slice(pool, sup_start, sup_len, pool[sub_start + idx]) {
+                    false -> false,
+                    true -> check(pool, sub_start, sub_len, sup_start, sup_len, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Binary search for `CRASH_GUARD_TRUTH` in a strictly ordered crash-guard slice.
+public machine crash_guards_contain_truth(
+    guards: @[CrashGuardSummary],
+    start: u64,
+    len: u64
+) -> bool
+    reaches none
+{
+    match start <= guards.length && len <= guards.length - start {
+        false -> false,
+        true -> search(guards, start, len)
+    }
+
+    machine search(
+        guards: @[CrashGuardSummary],
+        lo: u64,
+        span: u64
+    ) -> bool
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> false,
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < guards.length {
+                            false -> false,
+                            true -> {
+                                let g: CrashGuardSummary = guards[mid];
+                                match g.kind == CRASH_GUARD_TRUTH {
+                                    true -> true,
+                                    false ->
+                                        match g.kind < CRASH_GUARD_TRUTH {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    false -> false,
+                                                    true -> search(guards, mid + 1u64, rem - 1u64)
+                                                },
+                                            false -> search(guards, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `callable_policy/validation.rs:267-283` and `public_policy/validation/behavior.rs::crash`.
+public machine validate_crash_routes(
+    routes: @[CrashRouteSummary],
+    r_start: u64,
+    r_len: u64,
+    guards: @[CrashGuardSummary]
+) -> u8
+    reaches none
+{
+    match r_start <= routes.length && r_len <= routes.length - r_start {
+        false -> PUB_ERR_CRASH_ROUTE_GUARDS,
+        true -> {
+            let r_ord: bool = match r_len <= 1u64 {
+                true -> true,
+                false -> routes_ordered(routes, r_start, r_len, 1u64)
+            };
+            match !r_ord {
+                true -> PUB_ERR_UNORDERED,
+                false -> check_routes(routes, r_start, r_len, guards, 0u64)
+            }
+        }
+    }
+
+    machine routes_ordered(
+        routes: @[CrashRouteSummary],
+        start: u64,
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires start <= routes.length && len <= routes.length - start && idx >= 1u64 && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true ->
+                match routes[start + idx - 1u64].cause < routes[start + idx].cause {
+                    false -> false,
+                    true -> routes_ordered(routes, start, len, idx + 1u64)
+                }
+        }
+    }
+
+    machine guards_ordered(
+        guards: @[CrashGuardSummary],
+        start: u64,
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires start <= guards.length && len <= guards.length - start && idx >= 1u64 && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true -> {
+                let a: CrashGuardSummary = guards[start + idx - 1u64];
+                let b: CrashGuardSummary = guards[start + idx];
+                match a.kind < b.kind || (a.kind == b.kind && a.expr_order_key < b.expr_order_key) {
+                    false -> false,
+                    true -> guards_ordered(guards, start, len, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_routes(
+        routes: @[CrashRouteSummary],
+        r_start: u64,
+        r_len: u64,
+        guards: @[CrashGuardSummary],
+        idx: u64
+    ) -> u8
+        requires r_start <= routes.length && r_len <= routes.length - r_start && idx <= r_len
+        terminates by r_len - idx
+    {
+        transition idx < r_len {
+            false -> PUB_OK,
+            true -> {
+                let rt: CrashRouteSummary = routes[r_start + idx];
+                match rt.guard_len == 0u64 || rt.guard_start > guards.length || rt.guard_len > guards.length - rt.guard_start {
+                    true -> PUB_ERR_CRASH_ROUTE_GUARDS,
+                    false -> {
+                        let g_ord: bool = match rt.guard_len <= 1u64 {
+                            true -> true,
+                            false -> guards_ordered(guards, rt.guard_start, rt.guard_len, 1u64)
+                        };
+                        match !g_ord {
+                            true -> PUB_ERR_UNORDERED,
+                            false ->
+                                match rt.guard_len != 1u64 && crash_guards_contain_truth(guards, rt.guard_start, rt.guard_len) {
+                                    true -> PUB_ERR_CRASH_ROUTE_GUARDS,
+                                    false -> check_routes(routes, r_start, r_len, guards, idx + 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PackagePolicyCallables::validate_canonical_structure`.
+public machine validate_callable_policy(
+    package_id: u64,
+    callables: @[CallablePolicyRow],
+    service_pool: @[u64],
+    flow_pool: @[u64],
+    crash_routes: @[CrashRouteSummary],
+    crash_guards: @[CrashGuardSummary]
+) -> u8
+    reaches none
+{
+    let c_ord: bool = match callables.length <= 1u64 {
+        true -> true,
+        false -> callables_ordered(callables, 1u64)
+    };
+    match !c_ord {
+        true -> PUB_ERR_UNORDERED,
+        false -> check_callables(package_id, callables, service_pool, flow_pool, crash_routes, crash_guards, 0u64, 0u64)
+    }
+
+    machine callables_ordered(
+        callables: @[CallablePolicyRow],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= callables.length
+        terminates by callables.length - idx
+    {
+        transition idx < callables.length {
+            false -> true,
+            true ->
+                match callables[idx - 1u64].identity_id < callables[idx].identity_id {
+                    false -> false,
+                    true -> callables_ordered(callables, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_callables(
+        package_id: u64,
+        callables: @[CallablePolicyRow],
+        service_pool: @[u64],
+        flow_pool: @[u64],
+        crash_routes: @[CrashRouteSummary],
+        crash_guards: @[CrashGuardSummary],
+        idx: u64,
+        build_count: u64
+    ) -> u8
+        requires idx <= callables.length
+        terminates by callables.length - idx
+    {
+        transition idx < callables.length {
+            false -> PUB_OK,
+            true -> {
+                let c: CallablePolicyRow = callables[idx];
+                let next_builds: u64 = match c.role == |bv|::CALLABLE_ROLE_BUILD {
+                    true ->
+                        match build_count < 2u64 {
+                            true -> build_count + 1u64,
+                            false -> build_count
+                        },
+                    false -> build_count
+                };
+                match next_builds > 1u64 {
+                    true -> PUB_ERR_MULTIPLE_BUILDS,
+                    false ->
+                        match c.identity_owner_kind != |bv|::OWNER_KIND_PACKAGE || c.identity_owner_pkg != package_id {
+                            true -> PUB_ERR_FOREIGN_CALLABLE,
+                            false -> {
+                                let boundary_supply: bool = c.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY || c.supply == |bv|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT
+                                    || c.supply == |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM;
+                                let bad_role_supply: bool = (c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION && c.supply != |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM)
+                                    || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL && c.supply != |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION)
+                                    || (c.role == |bv|::CALLABLE_ROLE_BOUNDARY && !boundary_supply) || (c.role == |bv|::CALLABLE_ROLE_PUBLIC && boundary_supply);
+                                match bad_role_supply {
+                                    true -> PUB_ERR_ROLE_SUPPLY_MISMATCH,
+                                    false -> {
+                                        let is_exported: bool = c.role == |bv|::CALLABLE_ROLE_PUBLIC || c.role == |bv|::CALLABLE_ROLE_BOUNDARY
+                                            || c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION || c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
+                                        let has_published_reach: bool = c.has_declared_reach || c.has_checked_body_reach;
+                                        match is_exported && (!has_published_reach || !c.has_declared_sync_invocations || !c.has_declared_may_suspend
+                                                || !c.has_declared_may_block) {
+                                            true -> PUB_ERR_MISSING_AUTHORITY_LIMIT,
+                                            false -> {
+                                                let needs_term: bool = c.role == |bv|::CALLABLE_ROLE_BOUNDARY || c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
+                                                    || c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
+                                                match needs_term && !c.has_declared_termination {
+                                                    true -> PUB_ERR_MISSING_TERMINATION_IFACE,
+                                                    false ->
+                                                        match c.role == |bv|::CALLABLE_ROLE_PUBLIC && c.unresolved_install_reach_len > 0u64 {
+                                                            true -> PUB_ERR_PUBLIC_UNRESOLVED_INSTALL_REACH,
+                                                            false ->
+                                                                match (c.has_declared_may_suspend && !c.declared_may_suspend && c.checked_may_suspend)
+                                                                        || (c.has_declared_may_block && !c.declared_may_block && c.checked_may_block) {
+                                                                    true -> PUB_ERR_BEHAVIOR_EXCEEDS_LIMIT,
+                                                                    false -> {
+                                                                        let bad_checked_reach: bool = (!c.has_checked_body_reach && c.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY)
+                                                                            || (c.has_checked_body_reach && c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
+                                                                            && c.supply != |bv|::CALLABLE_SUPPLY_BOUNDARY);
+                                                                        match bad_checked_reach {
+                                                                            true -> PUB_ERR_CHECKED_REACH_SUPPLY,
+                                                                            false ->
+                                                                                match c.req_realization_len > 0u64 && c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY {
+                                                                                    true -> PUB_ERR_REQ_REALIZATION_SUPPLY,
+                                                                                    false -> {
+                                                                                        let dep_ok: bool = match c.has_declared_reach {
+                                                                                            false -> true,
+                                                                                            true ->
+                                                                                                u64_subset_sorted(
+                                                                                                    service_pool,
+                                                                                                    c.dep_concrete_start,
+                                                                                                    c.dep_concrete_len,
+                                                                                                    c.declared_reach_start,
+                                                                                                    c.declared_reach_len
+                                                                                                )
+                                                                                        };
+                                                                                        let conc_ok: bool = match c.has_checked_body_reach {
+                                                                                            false -> true,
+                                                                                            true ->
+                                                                                                u64_subset_sorted(
+                                                                                                    service_pool,
+                                                                                                    c.concrete_reach_start,
+                                                                                                    c.concrete_reach_len,
+                                                                                                    c.realized_reach_start,
+                                                                                                    c.realized_reach_len
+                                                                                                )
+                                                                                        };
+                                                                                        match !dep_ok || !conc_ok {
+                                                                                            true -> PUB_ERR_SERVICE_REACH_EXCEEDS_BOUND,
+                                                                                            false ->
+                                                                                                match !u64_subset_sorted(
+                                                                                                        flow_pool,
+                                                                                                        c.cap_flow_start,
+                                                                                                        c.cap_flow_len,
+                                                                                                        c.reach_cap_flow_start,
+                                                                                                        c.reach_cap_flow_len
+                                                                                                    ) {
+                                                                                                    true -> PUB_ERR_FLOWS_OMIT_LOCAL_FACT,
+                                                                                                    false -> {
+                                                                                                        let bad_internal_crash: bool = c.crash_interface == CRASH_IFACE_INTERNAL_INFERRED
+                                                                                                            && (c.crash_route_len > 0u64 || c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
+                                                                                                            || c.role != |bv|::CALLABLE_ROLE_BUILD);
+                                                                                                        let bad_inferred_complete: bool = c.crash_inferred_kind == CRASH_INFERRED_COMPLETE
+                                                                                                            && ((c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
+                                                                                                            && c.supply != |bv|::CALLABLE_SUPPLY_REQUIREMENT)
+                                                                                                            || c.crash_route_len > 0u64);
+                                                                                                        match bad_internal_crash || bad_inferred_complete {
+                                                                                                            true -> PUB_ERR_CRASH_INTERFACE_OWNER,
+                                                                                                            false -> {
+                                                                                                                let cr_err: u8 = validate_crash_routes(
+                                                                                                                    crash_routes,
+                                                                                                                    c.crash_route_start,
+                                                                                                                    c.crash_route_len,
+                                                                                                                    crash_guards
+                                                                                                                );
+                                                                                                                match cr_err != PUB_OK {
+                                                                                                                    true -> cr_err,
+                                                                                                                    false ->
+                                                                                                                        check_callables(
+                                                                                                                            package_id,
+                                                                                                                            callables,
+                                                                                                                            service_pool,
+                                                                                                                            flow_pool,
+                                                                                                                            crash_routes,
+                                                                                                                            crash_guards,
+                                                                                                                            idx + 1u64,
+                                                                                                                            next_builds
+                                                                                                                        )
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `public_policy/validation/data.rs::validate` with `O(log R)` binary
+// searches into sorted retired identity tables.
+public machine validate_public_data(
+    members: @[DataMemberSummary],
+    retired_identities: @[u64],
+    payload_fields: @[DataPayloadFieldSummary],
+    retired_payload_pool: @[u64]
+) -> u8
+    reaches none
+{
+    let r_ord: bool = match retired_identities.length <= 1u64 {
+        true -> true,
+        false -> u64_strictly_ordered(retired_identities, 0u64, retired_identities.length, 1u64)
+    };
+    match !r_ord {
+        true -> PUB_ERR_UNORDERED,
+        false -> check_members(members, retired_identities, payload_fields, retired_payload_pool, 0u64)
+    }
+
+    machine u64_strictly_ordered(
+        pool: @[u64],
+        start: u64,
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires start <= pool.length && len <= pool.length - start && idx >= 1u64 && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true ->
+                match pool[start + idx - 1u64] < pool[start + idx] {
+                    false -> false,
+                    true -> u64_strictly_ordered(pool, start, len, idx + 1u64)
+                }
+        }
+    }
+
+    machine dup_member_prior(
+        members: @[DataMemberSummary],
+        curr: DataMemberSummary,
+        limit: u64,
+        idx: u64
+    ) -> bool
+        requires limit <= members.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> false,
+            true -> {
+                let p: DataMemberSummary = members[idx];
+                match p.name_hash == curr.name_hash || (curr.has_identity && p.has_identity && p.identity == curr.identity) {
+                    true -> true,
+                    false -> dup_member_prior(members, curr, limit, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine dup_payload_prior(
+        fields: @[DataPayloadFieldSummary],
+        start: u64,
+        curr: DataPayloadFieldSummary,
+        limit: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> false,
+            true ->
+                match start <= fields.length && idx < fields.length - start {
+                    false -> false,
+                    true -> {
+                        let p: DataPayloadFieldSummary = fields[start + idx];
+                        match p.name_hash == curr.name_hash || (curr.has_identity && p.has_identity && p.identity == curr.identity) {
+                            true -> true,
+                            false -> dup_payload_prior(fields, start, curr, limit, idx + 1u64)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine check_payload(
+        fields: @[DataPayloadFieldSummary],
+        p_start: u64,
+        p_len: u64,
+        retired_pool: @[u64],
+        r_start: u64,
+        r_len: u64,
+        idx: u64
+    ) -> u8
+        requires p_start <= fields.length && p_len <= fields.length - p_start && idx <= p_len
+        terminates by p_len - idx
+    {
+        transition idx < p_len {
+            false -> PUB_OK,
+            true -> {
+                let f: DataPayloadFieldSummary = fields[p_start + idx];
+                match dup_payload_prior(fields, p_start, f, idx, 0u64) {
+                    true -> PUB_ERR_DATA_REPEATED_MEMBER,
+                    false ->
+                        match f.has_identity && |bv|::binary_search_u64_slice(retired_pool, r_start, r_len, f.identity) {
+                            true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
+                            false -> check_payload(fields, p_start, p_len, retired_pool, r_start, r_len, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_members(
+        members: @[DataMemberSummary],
+        retired_identities: @[u64],
+        payload_fields: @[DataPayloadFieldSummary],
+        retired_payload_pool: @[u64],
+        idx: u64
+    ) -> u8
+        requires idx <= members.length
+        terminates by members.length - idx
+    {
+        transition idx < members.length {
+            false -> PUB_OK,
+            true -> {
+                let m: DataMemberSummary = members[idx];
+                match dup_member_prior(members, m, idx, 0u64) {
+                    true -> PUB_ERR_DATA_REPEATED_MEMBER,
+                    false ->
+                        match m.has_identity && |bv|::binary_search_u64_slice(retired_identities, 0u64, retired_identities.length, m.identity) {
+                            true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
+                            false ->
+                                match m.kind != DATA_MEMBER_VARIANT {
+                                    true -> check_members(members, retired_identities, payload_fields, retired_payload_pool, idx + 1u64),
+                                    false ->
+                                        match m.payload_start > payload_fields.length || m.payload_len > payload_fields.length - m.payload_start
+                                                || m.retired_payload_start > retired_payload_pool.length || m.retired_payload_len > retired_payload_pool.length - m.retired_payload_start {
+                                            true -> PUB_ERR_UNORDERED,
+                                            false -> {
+                                                let rp_ord: bool = match m.retired_payload_len <= 1u64 {
+                                                    true -> true,
+                                                    false -> u64_strictly_ordered(retired_payload_pool, m.retired_payload_start, m.retired_payload_len, 1u64)
+                                                };
+                                                match !rp_ord {
+                                                    true -> PUB_ERR_UNORDERED,
+                                                    false -> {
+                                                        let pe: u8 = check_payload(
+                                                            payload_fields,
+                                                            m.payload_start,
+                                                            m.payload_len,
+                                                            retired_payload_pool,
+                                                            m.retired_payload_start,
+                                                            m.retired_payload_len,
+                                                            0u64
+                                                        );
+                                                        match pe != PUB_OK {
+                                                            true -> pe,
+                                                            false ->
+                                                                check_members(members, retired_identities, payload_fields, retired_payload_pool, idx + 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `public_policy/validation/declarations.rs::{domain,domain_access_plan}`.
+public machine validate_public_domain(
+    d: DomainPolicySummary
+) -> u8
+    reaches none
+{
+    match !d.predicate_present && d.predicate_fact_len > 0u64 {
+        true -> PUB_ERR_DOMAIN_BODYLESS_PREDICATES,
+        false -> {
+            let bad_alias: bool = d.requirements_kind == DOMAIN_REQ_ALIAS && (d.constituent_len == 0u64 || d.has_issuance || d.has_access_plan
+                || d.has_classification || d.semantic_role_len > 0u64 || d.predicate_present || d.predicate_fact_len > 0u64);
+            match bad_alias {
+                true -> PUB_ERR_DOMAIN_ALIAS_INVALID,
+                false ->
+                    match d.has_access_plan && d.access_plan_rule_count == 0u64 {
+                        true -> PUB_ERR_DOMAIN_ACCESS_PLAN_EMPTY,
+                        false -> PUB_OK
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `public_policy/validation/declarations.rs::trait_shape` requirement
+// surface checks, replacing `BTreeSet` result-path deduplication with a flat
+// sorted scratch buffer (`result_path_scratch`) populated only when projected
+// returned borrows are present.
+public machine validate_trait_requirement_surface(
+    req: TraitRequirementSummary,
+    struct_positions: @[u32],
+    borrow_origins: @[BorrowOriginSummary],
+    result_path_hashes: @[u64],
+    result_path_scratch: @mutable [u64]
+) -> u8
+    reaches none
+{
+    match req.admitted_same_stack_bytes != 0u64 && (!req.trait_is_boundary || req.has_default_realization) {
+        true -> PUB_ERR_TRAIT_FOREIGN_STACK,
+        false ->
+            match req.service_reach_is_installation_bound && !req.has_service_reach {
+                true -> PUB_ERR_TRAIT_INSTALL_BOUND_NO_LIMIT,
+                false ->
+                    match req.struct_pos_start > struct_positions.length || req.struct_pos_len > struct_positions.length - req.struct_pos_start {
+                        true -> PUB_ERR_TRAIT_STRUCTURAL_POS_OOB,
+                        false -> {
+                            let sp_ok: bool = check_struct_positions(struct_positions, req.struct_pos_start, req.struct_pos_len, req.parameter_count, 0u64);
+                            match !sp_ok {
+                                true -> PUB_ERR_TRAIT_STRUCTURAL_POS_OOB,
+                                false -> check_borrows(req, borrow_origins, result_path_hashes, result_path_scratch, 0u64, 0u64, false)
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine check_struct_positions(
+        positions: @[u32],
+        start: u64,
+        len: u64,
+        param_count: u64,
+        idx: u64
+    ) -> bool
+        requires start <= positions.length && len <= positions.length - start && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true -> {
+                let p: u32 = positions[start + idx];
+                let ord_ok: bool = idx == 0u64 || positions[start + idx - 1u64] < p;
+                match !ord_ok || (p as u64) >= param_count {
+                    true -> false,
+                    false -> check_struct_positions(positions, start, len, param_count, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine append_paths(
+        hashes: @[u64],
+        start: u64,
+        len: u64,
+        scratch: @mutable [u64],
+        out_len: u64,
+        idx: u64
+    ) -> u64
+        requires start <= hashes.length && len <= hashes.length - start && idx <= len && out_len <= scratch.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> out_len,
+            true ->
+                match out_len >= scratch.length {
+                    true -> 18446744073709551615u64,
+                    false -> {
+                        scratch[out_len] = hashes[start + idx];
+                        append_paths(hashes, start, len, scratch, out_len + 1u64, idx + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine insert_u64(
+        buf: @mutable [u64],
+        pos: u64,
+        key: u64
+    ) -> u64
+        requires pos < buf.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            false -> {
+                buf[0] = key;
+                0u64
+            },
+            true -> {
+                let prev: u64 = buf[pos - 1u64];
+                match prev > key {
+                    false -> {
+                        buf[pos] = key;
+                        pos
+                    },
+                    true -> {
+                        buf[pos] = prev;
+                        insert_u64(buf, pos - 1u64, key)
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_u64(
+        buf: @mutable [u64],
+        n: u64,
+        i: u64
+    ) -> u64
+        requires n <= buf.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            false -> i,
+            true -> {
+                let key: u64 = buf[i];
+                let _p: u64 = insert_u64(buf, i, key);
+                sort_u64(buf, n, i + 1u64)
+            }
+        }
+    }
+
+    machine has_adj_dup(
+        buf: @[u64],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= buf.length && idx >= 1u64 && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> false,
+            true ->
+                match buf[idx - 1u64] == buf[idx] {
+                    true -> true,
+                    false -> has_adj_dup(buf, n, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_borrows(
+        req: TraitRequirementSummary,
+        origins: @[BorrowOriginSummary],
+        hashes: @[u64],
+        scratch: @mutable [u64],
+        idx: u64,
+        path_len: u64,
+        has_root_borrow: bool
+    ) -> u8
+        requires idx <= origins.length && path_len <= scratch.length
+        terminates by origins.length - idx
+    {
+        transition idx < origins.length {
+            false ->
+                match path_len <= 1u64 {
+                    true -> PUB_OK,
+                    false -> {
+                        let _s: u64 = sort_u64(scratch, path_len, 1u64);
+                        match has_adj_dup(scratch, path_len, 1u64) {
+                            true -> PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID,
+                            false -> PUB_OK
+                        }
+                    }
+                },
+            true -> {
+                let o: BorrowOriginSummary = origins[idx];
+                match o.has_param_index && (o.param_index as u64) >= req.struct_pos_len {
+                    true -> PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID,
+                    false -> {
+                        let next_root: bool = has_root_borrow || o.has_param_index;
+                        match !o.is_projected {
+                            true -> check_borrows(req, origins, hashes, scratch, idx + 1u64, path_len, next_root),
+                            false ->
+                                match !req.has_return_type || o.input_count == 0u64 || o.result_path_len == 0u64 || !o.has_projected_paths || o.result_path_start > hashes.length
+                                        || o.result_path_len > hashes.length - o.result_path_start {
+                                    true -> PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID,
+                                    false -> {
+                                        // If a root parameter borrow is already present, record the root sentinel (0u64)
+                                        // once so any projected root path collides cleanly.
+                                        let base_len: u64 = match next_root && !has_root_borrow && path_len < scratch.length {
+                                            true -> {
+                                                scratch[path_len] = 0u64;
+                                                path_len + 1u64
+                                            },
+                                            false -> path_len
+                                        };
+                                        let next_len: u64 = append_paths(hashes, o.result_path_start, o.result_path_len, scratch, base_len, 0u64);
+                                        match next_len > scratch.length {
+                                            true -> PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID,
+                                            false -> check_borrows(req, origins, hashes, scratch, idx + 1u64, next_len, next_root)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
