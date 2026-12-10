@@ -1,0 +1,324 @@
+// Check scalar assembly return registers and x86-64 hardware-entry arrival contracts.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/assembly_returns/assembly_returns.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use assembly_versions.omg as av;
+
+// Hardware entry contract kinds.
+public const HW_ENTRY_NONE: u32 = 0u32;
+public const HW_ENTRY_IDT_NO_ERROR_CODE: u32 = 1u32; // 5 qwords
+public const HW_ENTRY_IDT_ERROR_CODE: u32 = 2u32; // 6 qwords
+public const HW_ENTRY_SYSCALL: u32 = 3u32;
+
+// Register target applicability tags.
+public const REG_TARGET_ANY: u8 = 0u8;
+public const REG_TARGET_X86_64: u8 = 1u8;
+public const REG_TARGET_AARCH64: u8 = 2u8;
+
+// Assembly return / hardware entry binding status codes.
+public const ASM_BIND_NONE: u8 = 0u8;
+public const ASM_BIND_OK: u8 = 1u8;
+public const ASM_BIND_ERR_DISAGREEING_EXITS: u8 = 2u8;
+public const ASM_BIND_ERR_PROVIDER_CANDIDATE: u8 = 3u8;
+public const ASM_BIND_ERR_CALLING_SHAPE: u8 = 4u8;
+public const ASM_BIND_ERR_RESULT_SHAPE: u8 = 5u8;
+public const ASM_BIND_ERR_REGISTER_MISMATCH: u8 = 6u8;
+public const ASM_BIND_ERR_TARGET_REQUIRED: u8 = 7u8;
+public const ASM_BIND_ERR_MIXED_EXITS: u8 = 8u8;
+public const ASM_BIND_ERR_HW_PARAMS: u8 = 9u8;
+public const ASM_BIND_ERR_VERSIONS: u8 = 10u8;
+
+public data AsmMachineSummary [copy] {
+    machine_id: u64;
+    entry_block_id: u64;
+    is_provider_candidate: bool;
+    assembly_target_req: u8;
+    has_entry_claims: bool;
+    result_is_unit: bool;
+    result_is_scalar: bool;
+    result_byte_size: u32;
+    scalar_param_count: u32;
+    all_scalar_params_u64: bool;
+    // Register view match facts (supplied by register-environment lookup).
+    authored_view_bits: u32;
+    write_units_match_result_home: bool;
+    result_home_starts_with_authored: bool;
+    calling_plan_admits_direct_reg: bool;
+}
+
+public data HwStructParamDesc [copy] {
+    is_borrowed_u64_array: bool;
+    array_len: u64;
+    is_owned_linear_opaque: bool;
+}
+
+public data ScalarReturnBindResult [copy] {
+    status: u8;
+    result_view: u32;
+    version_count: u64;
+}
+
+data ExitScan [copy] {
+    found: bool;
+    disagree: bool;
+    tag: u32;
+}
+
+machine scan_exit_kind(
+    blocks: @[|av|::AsmBlockDesc],
+    wanted_exit_kind: u8,
+    i: u64,
+    found: bool,
+    tag: u32
+) -> ExitScan
+    requires i <=
+    blocks.length
+    terminates by
+    blocks.length - i
+{
+    match i < blocks.length {
+        false -> ExitScan { found: found, disagree: false, tag: tag },
+        _ ->
+            match blocks[i].exit_kind == wanted_exit_kind {
+                true ->
+                    match found {
+                        true ->
+                            match blocks[i].exit_tag == tag {
+                                true -> scan_exit_kind(blocks, wanted_exit_kind, i + 1u64, true, tag),
+                                _ -> ExitScan { found: true, disagree: true, tag: tag }
+                            },
+                        _ -> scan_exit_kind(blocks, wanted_exit_kind, i + 1u64, true, blocks[i].exit_tag)
+                    },
+                _ -> scan_exit_kind(blocks, wanted_exit_kind, i + 1u64, found, tag)
+            }
+    }
+}
+
+public machine bind_scalar_assembly_return(
+    summary: AsmMachineSummary,
+    struct_param_count: u64,
+    blocks: @[|av|::AsmBlockDesc],
+    ops: @[|av|::AsmOpDesc],
+    block_params: @[u64],
+    exit_regs: @[u32],
+    term_args: @[u64],
+    out_versions: @mutable [|av|::AssemblyRegisterVersion]
+) -> ScalarReturnBindResult {
+    let scan: ExitScan = scan_exit_kind(blocks, |av|::ASM_EXIT_SCALAR_RETURN, 0u64, false, 0u32);
+    match !scan.found {
+        true -> ScalarReturnBindResult {
+                status: ASM_BIND_NONE,
+                result_view: 0u32,
+                version_count: 0u64
+            },
+        _ ->
+            match scan.disagree {
+                true -> ScalarReturnBindResult {
+                        status: ASM_BIND_ERR_DISAGREEING_EXITS,
+                        result_view: 0u32,
+                        version_count: 0u64
+                    },
+                _ ->
+                    match summary.is_provider_candidate {
+                        true -> ScalarReturnBindResult {
+                                status: ASM_BIND_ERR_PROVIDER_CANDIDATE,
+                                result_view: 0u32,
+                                version_count: 0u64
+                            },
+                        _ ->
+                            match struct_param_count > 0u64 || summary.has_entry_claims {
+                                true -> ScalarReturnBindResult {
+                                        status: ASM_BIND_ERR_CALLING_SHAPE,
+                                        result_view: 0u32,
+                                        version_count: 0u64
+                                    },
+                                _ ->
+                                    match !summary.result_is_scalar || !summary.calling_plan_admits_direct_reg {
+                                        true -> ScalarReturnBindResult {
+                                                status: ASM_BIND_ERR_RESULT_SHAPE,
+                                                result_view: 0u32,
+                                                version_count: 0u64
+                                            },
+                                        _ ->
+                                            match summary.result_byte_size > 16u32 || summary.authored_view_bits != summary.result_byte_size * 8u32
+                                                    || !summary.write_units_match_result_home || !summary.result_home_starts_with_authored {
+                                                true ->
+                                                    ScalarReturnBindResult {
+                                                        status: ASM_BIND_ERR_REGISTER_MISMATCH,
+                                                        result_view: 0u32,
+                                                        version_count: 0u64
+                                                    },
+                                                _ -> {
+                                                    let vr: |av|::DeriveVersionsResult = |av|::derive_assembly_register_versions(
+                                                        summary.entry_block_id,
+                                                        scan.tag,
+                                                        blocks,
+                                                        ops,
+                                                        block_params,
+                                                        exit_regs,
+                                                        term_args,
+                                                        out_versions
+                                                    );
+                                                    match vr.status == |av|::VER_OK {
+                                                        true -> ScalarReturnBindResult {
+                                                                status: ASM_BIND_OK,
+                                                                result_view: scan.tag,
+                                                                version_count: vr.count
+                                                            },
+                                                        _ -> ScalarReturnBindResult {
+                                                                status: ASM_BIND_ERR_VERSIONS,
+                                                                result_view: 0u32,
+                                                                version_count: 0u64
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine check_hw_exit_blocks(
+    blocks: @[|av|::AsmBlockDesc],
+    entry: u32,
+    i: u64
+) -> bool
+    requires i <=
+    blocks.length
+    terminates by
+    blocks.length - i
+{
+    match i < blocks.length {
+        false -> true,
+        _ -> {
+            let b: |av|::AsmBlockDesc = blocks[i];
+            let has_scalar_ret: bool = b.exit_kind == |av|::ASM_EXIT_SCALAR_RETURN;
+            let has_ord_ret: bool = b.term_kind == |av|::TERM_RETURN || b.term_kind == |av|::TERM_RETURN_UNIT || b.term_kind == |av|::TERM_RETURN_STRUCTURAL;
+            let priv_ok: bool = (b.term_kind != |av|::TERM_PRIVILEGE_EXIT) || (b.exit_kind == |av|::ASM_EXIT_HARDWARE_ENTRY && b.exit_tag == entry);
+            let hw_ok: bool = (b.exit_kind != |av|::ASM_EXIT_HARDWARE_ENTRY) || (b.term_kind == |av|::TERM_PRIVILEGE_EXIT);
+            match !has_scalar_ret && !has_ord_ret && priv_ok && hw_ok {
+                true -> check_hw_exit_blocks(blocks, entry, i + 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine check_idt_params(
+    params: @[HwStructParamDesc],
+    expected_words: u64,
+    require_frame: bool,
+    i: u64,
+    saw_frame: bool,
+    saw_ack: bool
+) -> bool
+    requires i <= params.length
+    terminates by params.length - i
+{
+    match i < params.length {
+        false -> !require_frame || saw_frame,
+        _ -> {
+            let p: HwStructParamDesc = params[i];
+            let is_frame: bool = p.is_borrowed_u64_array && p.array_len == expected_words;
+            match is_frame && !saw_frame && !saw_ack {
+                true -> check_idt_params(params, expected_words, require_frame, i + 1u64, true, saw_ack),
+                _ ->
+                    match p.is_owned_linear_opaque && !saw_ack {
+                        true -> check_idt_params(params, expected_words, require_frame, i + 1u64, saw_frame, true),
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine all_linear_opaque(
+    params: @[HwStructParamDesc],
+    i: u64
+) -> bool
+    requires i <= params.length
+    terminates by params.length - i
+{
+    match i < params.length {
+        false -> true,
+        _ ->
+            match params[i].is_owned_linear_opaque {
+                true -> all_linear_opaque(params, i + 1u64),
+                _ -> false
+            }
+    }
+}
+
+public data HardwareEntryBindResult [copy] {
+    status: u8;
+    entry: u32;
+}
+
+public machine bind_hardware_entry(
+    arch: u8,
+    summary: AsmMachineSummary,
+    struct_params: @[HwStructParamDesc],
+    blocks: @[|av|::AsmBlockDesc]
+) -> HardwareEntryBindResult {
+    let scan: ExitScan = scan_exit_kind(blocks, |av|::ASM_EXIT_HARDWARE_ENTRY, 0u64, false, 0u32);
+    match !scan.found {
+        true -> HardwareEntryBindResult { status: ASM_BIND_NONE, entry: HW_ENTRY_NONE },
+        _ ->
+            match scan.disagree {
+                true -> HardwareEntryBindResult { status: ASM_BIND_ERR_DISAGREEING_EXITS, entry: HW_ENTRY_NONE },
+                _ ->
+                    match arch != |tp|::ARCH_X86_64 || summary.assembly_target_req != REG_TARGET_X86_64 {
+                        true -> HardwareEntryBindResult { status: ASM_BIND_ERR_TARGET_REQUIRED, entry: HW_ENTRY_NONE },
+                        _ ->
+                            match summary.is_provider_candidate {
+                                true -> HardwareEntryBindResult {
+                                        status: ASM_BIND_ERR_PROVIDER_CANDIDATE,
+                                        entry: HW_ENTRY_NONE
+                                    },
+                                _ ->
+                                    match summary.has_entry_claims || !summary.result_is_unit {
+                                        true -> HardwareEntryBindResult { status: ASM_BIND_ERR_RESULT_SHAPE, entry: HW_ENTRY_NONE },
+                                        _ ->
+                                            match !check_hw_exit_blocks(blocks, scan.tag, 0u64) {
+                                                true -> HardwareEntryBindResult { status: ASM_BIND_ERR_MIXED_EXITS, entry: HW_ENTRY_NONE },
+                                                _ -> {
+                                                    let params_ok: bool = match scan.tag {
+                                                        1u32 -> // HW_ENTRY_IDT_NO_ERROR_CODE (5 qwords)
+                                                            summary.scalar_param_count == 0u32 && check_idt_params(
+                                                                struct_params,
+                                                                5u64,
+                                                                false,
+                                                                0u64,
+                                                                false,
+                                                                false
+                                                            ),
+                                                        2u32 -> // HW_ENTRY_IDT_ERROR_CODE (6 qwords, frame required)
+                                                            summary.scalar_param_count == 0u32 && check_idt_params(
+                                                                struct_params,
+                                                                6u64,
+                                                                true,
+                                                                0u64,
+                                                                false,
+                                                                false
+                                                            ),
+                                                        3u32 -> { // HW_ENTRY_SYSCALL
+                                                            let sc_ok: bool = summary.scalar_param_count == 0u32 || (summary.scalar_param_count == 3u32
+                                                                && summary.all_scalar_params_u64);
+                                                            sc_ok && struct_params.length <= 1u64 && all_linear_opaque(struct_params, 0u64)
+                                                        },
+                                                        _ -> false
+                                                    };
+                                                    match params_ok {
+                                                        true -> HardwareEntryBindResult { status: ASM_BIND_OK, entry: scan.tag },
+                                                        _ -> HardwareEntryBindResult { status: ASM_BIND_ERR_HW_PARAMS, entry: HW_ENTRY_NONE }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
