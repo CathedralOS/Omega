@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_any_contains": [
+    "outside the callable contract",
+    "trait implementation does not satisfy requirement"
+  ]
+}
