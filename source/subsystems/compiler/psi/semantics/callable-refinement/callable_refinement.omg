@@ -1,0 +1,1718 @@
+// 1:1 port of `invocations/calls/callable_refinement.rs`:
+// positional contract refinement shape checks, formal substitution tables,
+// evidence-lane correspondence, connective normalization, goal ordering,
+// and runtime callable evidence roster validation.
+
+public const CRASH_POLICY_OPEN: u64 = 0u64;
+public const CRASH_POLICY_CLOSED: u64 = 1u64;
+
+public const RESULT_UNIT: u64 = 0u64;
+public const RESULT_SCALAR: u64 = 1u64;
+public const RESULT_STRUCTURAL: u64 = 2u64;
+
+public const LANE_REQUIRES: u64 = 0u64;
+public const LANE_ENSURES: u64 = 1u64;
+
+public const SUBJECT_UNKNOWN: u64 = 0u64;
+public const SUBJECT_CLOSED: u64 = 1u64;
+public const SUBJECT_POSITIONAL: u64 = 2u64;
+
+public const GOAL_INPUT: u64 = 0u64;
+public const GOAL_NORMAL_OUTPUT: u64 = 1u64;
+public const GOAL_GUARDED_OUTPUT: u64 = 2u64;
+public const GOAL_CRASH: u64 = 3u64;
+
+public const NORM_TRUTH: u64 = 0u64;
+public const NORM_FALSEHOOD: u64 = 1u64;
+public const NORM_SINGLE: u64 = 2u64;
+public const NORM_CONJUNCTION: u64 = 3u64;
+public const NORM_DISJUNCTION: u64 = 4u64;
+
+public const ERR_OK: u64 = 0u64;
+public const ERR_OPEN_CRASH_CONTRACT: u64 = 1u64;
+public const ERR_SHAPE_DIFFERS: u64 = 2u64;
+public const ERR_SCALAR_FORMAL_MISMATCH: u64 = 3u64;
+public const ERR_STRUCTURAL_FORMAL_MISMATCH: u64 = 4u64;
+public const ERR_RESULT_ALIAS_OR_TYPE: u64 = 5u64;
+public const ERR_EVIDENCE_TERM_ABSENT: u64 = 6u64;
+public const ERR_EVIDENCE_TERM_AMBIGUOUS: u64 = 7u64;
+public const ERR_EVIDENCE_APP_ABSENT: u64 = 8u64;
+public const ERR_EVIDENCE_SUBJECT_POSITION: u64 = 9u64;
+public const ERR_EVIDENCE_SUBJECT_UNKNOWN: u64 = 10u64;
+public const ERR_EVIDENCE_AMBIGUOUS: u64 = 11u64;
+public const ERR_DUPLICATE_GOAL_COORDINATE: u64 = 12u64;
+public const ERR_OBLIGATION_ORDER: u64 = 13u64;
+public const ERR_ROSTER_COUNT: u64 = 14u64;
+public const ERR_ROSTER_ORDER: u64 = 15u64;
+public const ERR_ROSTER_MEANING: u64 = 16u64;
+public const ERR_ROSTER_DECLARATION: u64 = 17u64;
+public const ERR_ROSTER_APPLICATION: u64 = 18u64;
+public const ERR_ROSTER_TERM: u64 = 19u64;
+public const ERR_BUFFER_OVERFLOW: u64 = 21u64;
+
+public data ScalarFormal [copy] {
+    id: u64;
+    scalar_type: u64;
+}
+
+public data StructuralFormal [copy] {
+    position: u64;
+    place: u64;
+    structural_type: u64;
+    access: u64;
+    multiplicity: u64;
+}
+
+public data ResultShape [copy] {
+    kind: u64;
+    id_or_place: u64;
+    type_id: u64;
+    multiplicity: u64;
+}
+
+public data IdPair [copy] {
+    source: u64;
+    target: u64;
+}
+
+public data EvidenceSubject [copy] {
+    kind: u64;
+    position: u64;
+    tag_hash: u64;
+}
+
+public data EvidenceTerm [copy] {
+    id: u64;
+    interface_hash: u64;
+    proposition_id: u64;
+}
+
+public data PropDeclaration [copy] {
+    id: u64;
+    body_hash: u64;
+}
+
+public data PropApplication [copy] {
+    id: u64;
+    declaration_id: u64;
+    binder_hash: u64;
+    has_interface: bool;
+    interface_hash: u64;
+    arg_start: u64;
+    arg_len: u64;
+}
+
+public data EvidenceLane [copy] {
+    owner_kind: u64;
+    owner_id: u64;
+    lane_kind: u64;
+    position: u64;
+    term_id: u64;
+    has_output_field: bool;
+    output_field_position: u64;
+    subject_start: u64;
+    subject_len: u64;
+}
+
+public data ExpectedEvidenceLane [copy] {
+    lane_kind: u64;
+    position: u64;
+    term_id: u64;
+    term_interface_hash: u64;
+    term_proposition_id: u64;
+    app_id: u64;
+    app_declaration_id: u64;
+    app_binder_hash: u64;
+    app_has_interface: bool;
+    app_interface_hash: u64;
+    app_arg_len: u64;
+    decl_id: u64;
+    decl_body_hash: u64;
+    subject_start: u64;
+    subject_len: u64;
+}
+
+public data GoalKey [copy] {
+    kind: u64;
+    guard_or_cause: u64;
+    position: u64;
+}
+
+public data PairBuildResult [copy] {
+    status: u64;
+    count: u64;
+}
+
+public data NormResult [copy] {
+    kind: u64;
+    count: u64;
+}
+
+public data SameMeaningResult [copy] {
+    status: u64;
+    same: bool;
+}
+
+public data PropLookupResult [copy] {
+    status: u64;
+    proposition_id: u64;
+}
+
+public data SubstBuildResult [copy] {
+    status: u64;
+    value_count: u64;
+    place_count: u64;
+}
+
+data MonoPushResult [copy] {
+    status: u64;
+    count: u64;
+    strictly_inc: bool;
+}
+
+// =========================================================================
+// Sorted-pair insertion, lookup, and connective normalization
+// =========================================================================
+
+machine insert_pair_shift_loop(
+    out: @mutable [IdPair],
+    idx: u64,
+    pos: u64
+)
+    requires pos <= idx && idx < out.length
+    terminates by idx - pos
+{
+    match idx == pos {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = idx - 1u64;
+            out[idx] = out[prev];
+            insert_pair_shift_loop(out, prev, pos)
+        }
+    }
+}
+
+machine find_pair_pos_loop(
+    pairs: @[IdPair],
+    count: u64,
+    key: u64,
+    idx: u64
+) -> u64
+    requires idx <= count && count <= pairs.length
+    ensures result <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> count,
+        false ->
+            match pairs[idx].source < key {
+                true -> find_pair_pos_loop(pairs, count, key, idx + 1u64),
+                false -> idx
+            }
+    }
+}
+
+machine sort_pairs_insert(
+    out: @mutable [IdPair],
+    idx: u64,
+    item: IdPair
+)
+    requires idx < out.length
+    terminates by idx
+{
+    match idx == 0u64 {
+        true -> {
+            out[0u64] = item;
+        },
+        false -> {
+            let prev: u64 = idx - 1u64;
+            match out[prev].source > item.source {
+                true -> {
+                    out[idx] = out[prev];
+                    sort_pairs_insert(out, prev, item)
+                },
+                false -> {
+                    out[idx] = item;
+                }
+            }
+        }
+    }
+}
+
+machine sort_pairs_loop(
+    out: @mutable [IdPair],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= out.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+        },
+        false -> {
+            let item: IdPair = out[idx];
+            sort_pairs_insert(out, idx, item);
+            sort_pairs_loop(out, count, idx + 1u64)
+        }
+    }
+}
+
+machine has_dup_pair_loop(
+    pairs: @[IdPair],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= pairs.length
+    terminates by count - idx
+{
+    match count > 1u64 && idx < count - 1u64 {
+        false -> false,
+        true ->
+            match pairs[idx].source == pairs[idx + 1u64].source {
+                true -> true,
+                false -> has_dup_pair_loop(pairs, count, idx + 1u64)
+            }
+    }
+}
+
+public machine lookup_mapped_id(
+    pairs: @[IdPair],
+    count: u64,
+    id: u64
+) -> u64
+    requires count <= pairs.length
+{
+    lookup_mapped_id_loop(pairs, count, id, 0u64)
+}
+
+machine lookup_mapped_id_loop(
+    pairs: @[IdPair],
+    count: u64,
+    id: u64,
+    idx: u64
+) -> u64
+    requires idx <= count && count <= pairs.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> id,
+        false ->
+            match pairs[idx].source == id {
+                true -> pairs[idx].target,
+                false -> lookup_mapped_id_loop(pairs, count, id, idx + 1u64)
+            }
+    }
+}
+
+machine sort_u64_insert(
+    out: @mutable [u64],
+    idx: u64,
+    item: u64
+)
+    requires idx < out.length
+    terminates by idx
+{
+    match idx == 0u64 {
+        true -> {
+            out[0u64] = item;
+        },
+        false -> {
+            let prev: u64 = idx - 1u64;
+            match out[prev] > item {
+                true -> {
+                    out[idx] = out[prev];
+                    sort_u64_insert(out, prev, item)
+                },
+                false -> {
+                    out[idx] = item;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_loop(
+    out: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= out.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+        },
+        false -> {
+            let item: u64 = out[idx];
+            sort_u64_insert(out, idx, item);
+            sort_u64_loop(out, count, idx + 1u64)
+        }
+    }
+}
+
+machine is_strictly_increasing_u64_loop(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= values.length
+    terminates by count - idx
+{
+    match count > 1u64 && idx < count - 1u64 {
+        false -> true,
+        true ->
+            match values[idx] < values[idx + 1u64] {
+                false -> false,
+                true -> is_strictly_increasing_u64_loop(values, count, idx + 1u64)
+            }
+    }
+}
+
+machine dedup_sorted_u64_loop(
+    values: @mutable [u64],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires write_idx <= read_idx && read_idx <= count && count <= values.length
+    ensures result <= count
+    terminates by count - read_idx
+{
+    match read_idx < count {
+        false -> write_idx,
+        true -> {
+            let v: u64 = values[read_idx];
+            match write_idx > 0u64 && values[write_idx - 1u64] == v {
+                true -> dedup_sorted_u64_loop(values, count, read_idx + 1u64, write_idx),
+                false -> {
+                    values[write_idx] = v;
+                    dedup_sorted_u64_loop(values, count, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine copy_u64_loop(
+    src: @[u64],
+    dst: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= src.length && count <= dst.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+        },
+        false -> {
+            dst[idx] = src[idx];
+            copy_u64_loop(src, dst, count, idx + 1u64)
+        }
+    }
+}
+
+// 1:1 port of conjunction / disjunction normalization (sort + dedup + 0/1/N collapse).
+public machine normalize_connective(
+    input: @[u64],
+    count: u64,
+    is_conjunction: bool,
+    out: @mutable [u64]
+) -> NormResult
+    requires count <= input.length && count <= out.length
+{
+    copy_u64_loop(input, out, count, 0u64);
+    let final_count: u64 = match count > 1u64 && !is_strictly_increasing_u64_loop(out, count, 0u64) {
+        true -> {
+            sort_u64_loop(out, count, 1u64);
+            dedup_sorted_u64_loop(out, count, 0u64, 0u64)
+        },
+        false -> count
+    };
+    match final_count == 0u64 {
+        true ->
+            NormResult {
+                kind: match is_conjunction {
+                    true -> NORM_TRUTH,
+                    false -> NORM_FALSEHOOD
+                },
+                count: 0u64
+            },
+        false ->
+            match final_count == 1u64 {
+                true -> NormResult { kind: NORM_SINGLE, count: 1u64 },
+                false ->
+                    NormResult {
+                        kind: match is_conjunction {
+                            true -> NORM_CONJUNCTION,
+                            false -> NORM_DISJUNCTION
+                        },
+                        count: final_count
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// Evidence lane lookup and meaning comparison
+// =========================================================================
+
+machine lookup_lane_prop_loop(
+    terms: @[EvidenceTerm],
+    term_id: u64,
+    idx: u64,
+    found: bool,
+    prop_id: u64
+) -> PropLookupResult
+    requires idx <= terms.length
+    terminates by terms.length - idx
+{
+    match idx == terms.length {
+        true ->
+            match found {
+                true -> PropLookupResult { status: ERR_OK, proposition_id: prop_id },
+                false -> PropLookupResult { status: ERR_EVIDENCE_TERM_ABSENT, proposition_id: 0u64 }
+            },
+        false ->
+            match terms[idx].id == term_id {
+                true ->
+                    match found {
+                        true -> PropLookupResult { status: ERR_EVIDENCE_TERM_AMBIGUOUS, proposition_id: 0u64 },
+                        false -> lookup_lane_prop_loop(terms, term_id, idx + 1u64, true, terms[idx].proposition_id)
+                    },
+                false -> lookup_lane_prop_loop(terms, term_id, idx + 1u64, found, prop_id)
+            }
+    }
+}
+
+public machine lane_proposition(
+    terms: @[EvidenceTerm],
+    term_id: u64
+) -> PropLookupResult {
+    lookup_lane_prop_loop(terms, term_id, 0u64, false, 0u64)
+}
+
+machine find_first_term_loop(
+    terms: @[EvidenceTerm],
+    term_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= terms.length
+    ensures result <= terms.length
+    terminates by terms.length - idx
+{
+    match idx == terms.length {
+        true -> terms.length,
+        false ->
+            match terms[idx].id == term_id {
+                true -> idx,
+                false -> find_first_term_loop(terms, term_id, idx + 1u64)
+            }
+    }
+}
+
+machine find_first_app_loop(
+    apps: @[PropApplication],
+    app_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= apps.length
+    ensures result <= apps.length
+    terminates by apps.length - idx
+{
+    match idx == apps.length {
+        true -> apps.length,
+        false ->
+            match apps[idx].id == app_id {
+                true -> idx,
+                false -> find_first_app_loop(apps, app_id, idx + 1u64)
+            }
+    }
+}
+
+machine subjects_equal_loop(
+    subjects: @[EvidenceSubject],
+    left_start: u64,
+    right_start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off == len {
+        true -> true,
+        false -> {
+            let li: u64 = left_start +% off;
+            let ri: u64 = right_start +% off;
+            match li < subjects.length && ri < subjects.length {
+                false -> false,
+                true -> {
+                    let l: EvidenceSubject = subjects[li];
+                    let r: EvidenceSubject = subjects[ri];
+                    match l.kind == r.kind && l.position == r.position && l.tag_hash == r.tag_hash {
+                        false -> false,
+                        true -> subjects_equal_loop(subjects, left_start, right_start, len, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_meaning_subjects_loop(
+    subjects: @[EvidenceSubject],
+    app_args: @[u64],
+    subj_start: u64,
+    left_arg_start: u64,
+    right_arg_start: u64,
+    len: u64,
+    off: u64
+) -> SameMeaningResult
+    requires off <= len
+    terminates by len - off
+{
+    match off == len {
+        true -> SameMeaningResult { status: ERR_OK, same: true },
+        false -> {
+            let si: u64 = subj_start +% off;
+            match si < subjects.length {
+                false -> SameMeaningResult { status: ERR_EVIDENCE_SUBJECT_POSITION, same: false },
+                true -> {
+                    let s: EvidenceSubject = subjects[si];
+                    match s.position == off {
+                        false -> SameMeaningResult { status: ERR_EVIDENCE_SUBJECT_POSITION, same: false },
+                        true ->
+                            match s.kind == SUBJECT_UNKNOWN {
+                                true -> SameMeaningResult { status: ERR_EVIDENCE_SUBJECT_UNKNOWN, same: false },
+                                false ->
+                                    match s.kind == SUBJECT_CLOSED {
+                                        true -> {
+                                            let lai: u64 = left_arg_start +% off;
+                                            let rai: u64 = right_arg_start +% off;
+                                            match lai < app_args.length && rai < app_args.length && app_args[lai] == app_args[rai] {
+                                                false -> SameMeaningResult { status: ERR_OK, same: false },
+                                                true ->
+                                                    check_meaning_subjects_loop(
+                                                        subjects,
+                                                        app_args,
+                                                        subj_start,
+                                                        left_arg_start,
+                                                        right_arg_start,
+                                                        len,
+                                                        off + 1u64
+                                                    )
+                                            }
+                                        },
+                                        false -> check_meaning_subjects_loop(subjects, app_args, subj_start, left_arg_start, right_arg_start, len, off + 1u64)
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of same_evidence_meaning.
+public machine same_evidence_meaning(
+    terms: @[EvidenceTerm],
+    apps: @[PropApplication],
+    subjects: @[EvidenceSubject],
+    app_args: @[u64],
+    left: EvidenceLane,
+    right: EvidenceLane
+) -> SameMeaningResult {
+    match left.subject_len == right.subject_len && subjects_equal_loop(subjects, left.subject_start, right.subject_start, left.subject_len, 0u64) {
+        false -> SameMeaningResult { status: ERR_OK, same: false },
+        true -> {
+            let lti: u64 = find_first_term_loop(terms, left.term_id, 0u64);
+            let rti: u64 = find_first_term_loop(terms, right.term_id, 0u64);
+            match lti < terms.length && rti < terms.length {
+                false -> SameMeaningResult { status: ERR_EVIDENCE_TERM_ABSENT, same: false },
+                true -> {
+                    let lt: EvidenceTerm = terms[lti];
+                    let rt: EvidenceTerm = terms[rti];
+                    match lt.interface_hash == rt.interface_hash {
+                        false -> SameMeaningResult { status: ERR_OK, same: false },
+                        true -> {
+                            let lai: u64 = find_first_app_loop(apps, lt.proposition_id, 0u64);
+                            let rai: u64 = find_first_app_loop(apps, rt.proposition_id, 0u64);
+                            match lai < apps.length && rai < apps.length {
+                                false -> SameMeaningResult { status: ERR_EVIDENCE_APP_ABSENT, same: false },
+                                true -> {
+                                    let la: PropApplication = apps[lai];
+                                    let ra: PropApplication = apps[rai];
+                                    let same_hdr: bool = la.declaration_id == ra.declaration_id && la.binder_hash == ra.binder_hash && la.has_interface == ra.has_interface
+                                        && la.interface_hash == ra.interface_hash && la.arg_len == ra.arg_len && la.arg_len == left.subject_len;
+                                    match same_hdr {
+                                        false -> SameMeaningResult { status: ERR_OK, same: false },
+                                        true ->
+                                            check_meaning_subjects_loop(
+                                                subjects,
+                                                app_args,
+                                                left.subject_start,
+                                                la.arg_start,
+                                                ra.arg_start,
+                                                left.subject_len,
+                                                0u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_atom_pair(
+    out: @mutable [IdPair],
+    count: u64,
+    source: u64,
+    target: u64
+) -> PairBuildResult
+    requires count <= out.length
+    ensures result.count <= out.length
+{
+    let pos: u64 = find_pair_pos_loop(out, count, source, 0u64);
+    match pos < count && out[pos].source == source {
+        true ->
+            match out[pos].target == target {
+                true -> PairBuildResult { status: ERR_OK, count: count },
+                false -> PairBuildResult { status: ERR_EVIDENCE_AMBIGUOUS, count: count }
+            },
+        false ->
+            match count < out.length {
+                false -> PairBuildResult { status: ERR_BUFFER_OVERFLOW, count: count },
+                true -> {
+                    insert_pair_shift_loop(out, count, pos);
+                    out[pos] = IdPair { source: source, target: target };
+                    PairBuildResult { status: ERR_OK, count: count + 1u64 }
+                }
+            }
+    }
+}
+
+machine match_evidence_target_loop(
+    terms: @[EvidenceTerm],
+    apps: @[PropApplication],
+    subjects: @[EvidenceSubject],
+    app_args: @[u64],
+    lanes: @[EvidenceLane],
+    src_lane: EvidenceLane,
+    req_owner_kind: u64,
+    req_owner_id: u64,
+    t_idx: u64,
+    out_atoms: @mutable [IdPair],
+    atom_count: u64
+) -> PairBuildResult
+    requires t_idx <= lanes.length && atom_count <= out_atoms.length
+    ensures result.count <= out_atoms.length
+    terminates by lanes.length - t_idx
+{
+    match t_idx == lanes.length {
+        true -> PairBuildResult { status: ERR_OK, count: atom_count },
+        false -> {
+            let tgt: EvidenceLane = lanes[t_idx];
+            match tgt.owner_kind == req_owner_kind && tgt.owner_id == req_owner_id {
+                false ->
+                    match_evidence_target_loop(
+                        terms,
+                        apps,
+                        subjects,
+                        app_args,
+                        lanes,
+                        src_lane,
+                        req_owner_kind,
+                        req_owner_id,
+                        t_idx + 1u64,
+                        out_atoms,
+                        atom_count
+                    ),
+                true -> {
+                    let sm: SameMeaningResult = same_evidence_meaning(terms, apps, subjects, app_args, src_lane, tgt);
+                    match sm.status != ERR_OK {
+                        true -> PairBuildResult { status: sm.status, count: atom_count },
+                        false ->
+                            match sm.same {
+                                false ->
+                                    match_evidence_target_loop(
+                                        terms,
+                                        apps,
+                                        subjects,
+                                        app_args,
+                                        lanes,
+                                        src_lane,
+                                        req_owner_kind,
+                                        req_owner_id,
+                                        t_idx + 1u64,
+                                        out_atoms,
+                                        atom_count
+                                    ),
+                                true -> {
+                                    let sp: PropLookupResult = lane_proposition(terms, src_lane.term_id);
+                                    match sp.status != ERR_OK {
+                                        true -> PairBuildResult { status: sp.status, count: atom_count },
+                                        false -> {
+                                            let tp: PropLookupResult = lane_proposition(terms, tgt.term_id);
+                                            match tp.status != ERR_OK {
+                                                true -> PairBuildResult { status: tp.status, count: atom_count },
+                                                false -> {
+                                                    let ins: PairBuildResult = insert_atom_pair(out_atoms, atom_count, sp.proposition_id, tp.proposition_id);
+                                                    match ins.status != ERR_OK {
+                                                        true -> ins,
+                                                        false ->
+                                                            match_evidence_target_loop(
+                                                                terms,
+                                                                apps,
+                                                                subjects,
+                                                                app_args,
+                                                                lanes,
+                                                                src_lane,
+                                                                req_owner_kind,
+                                                                req_owner_id,
+                                                                t_idx + 1u64,
+                                                                out_atoms,
+                                                                ins.count
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_evidence_source_loop(
+    terms: @[EvidenceTerm],
+    apps: @[PropApplication],
+    subjects: @[EvidenceSubject],
+    app_args: @[u64],
+    lanes: @[EvidenceLane],
+    req_owner_kind: u64,
+    req_owner_id: u64,
+    sel_owner_kind: u64,
+    sel_owner_id: u64,
+    s_idx: u64,
+    out_atoms: @mutable [IdPair],
+    atom_count: u64
+) -> PairBuildResult
+    requires s_idx <= lanes.length && atom_count <= out_atoms.length
+    ensures result.count <= out_atoms.length
+    terminates by lanes.length - s_idx
+{
+    match s_idx == lanes.length {
+        true -> PairBuildResult { status: ERR_OK, count: atom_count },
+        false -> {
+            let src: EvidenceLane = lanes[s_idx];
+            match src.owner_kind == sel_owner_kind && src.owner_id == sel_owner_id {
+                false ->
+                    build_evidence_source_loop(
+                        terms,
+                        apps,
+                        subjects,
+                        app_args,
+                        lanes,
+                        req_owner_kind,
+                        req_owner_id,
+                        sel_owner_kind,
+                        sel_owner_id,
+                        s_idx + 1u64,
+                        out_atoms,
+                        atom_count
+                    ),
+                true -> {
+                    let res: PairBuildResult = match_evidence_target_loop(
+                        terms,
+                        apps,
+                        subjects,
+                        app_args,
+                        lanes,
+                        src,
+                        req_owner_kind,
+                        req_owner_id,
+                        0u64,
+                        out_atoms,
+                        atom_count
+                    );
+                    match res.status != ERR_OK {
+                        true -> res,
+                        false ->
+                            build_evidence_source_loop(
+                                terms,
+                                apps,
+                                subjects,
+                                app_args,
+                                lanes,
+                                req_owner_kind,
+                                req_owner_id,
+                                sel_owner_kind,
+                                sel_owner_id,
+                                s_idx + 1u64,
+                                out_atoms,
+                                res.count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of evidence lane correspondence construction.
+public machine build_evidence_correspondence(
+    terms: @[EvidenceTerm],
+    apps: @[PropApplication],
+    subjects: @[EvidenceSubject],
+    app_args: @[u64],
+    lanes: @[EvidenceLane],
+    req_owner_kind: u64,
+    req_owner_id: u64,
+    sel_owner_kind: u64,
+    sel_owner_id: u64,
+    out_atoms: @mutable [IdPair]
+) -> PairBuildResult
+    ensures result.count <= out_atoms.length
+{
+    build_evidence_source_loop(terms, apps, subjects, app_args, lanes, req_owner_kind, req_owner_id, sel_owner_kind, sel_owner_id, 0u64, out_atoms, 0u64)
+}
+
+// =========================================================================
+// Contract formal shape check and monotonic substitution table construction
+// =========================================================================
+
+machine slices_u64_equal_loop(
+    a: @[u64],
+    b: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= a.length && a.length == b.length
+    terminates by a.length - idx
+{
+    match idx == a.length {
+        true -> true,
+        false ->
+            match a[idx] == b[idx] {
+                false -> false,
+                true -> slices_u64_equal_loop(a, b, idx + 1u64)
+            }
+    }
+}
+
+machine result_shapes_compatible(
+    req: ResultShape,
+    sel: ResultShape
+) -> bool {
+    match req.kind == sel.kind {
+        false -> false,
+        true ->
+            match req.kind == RESULT_UNIT {
+                true -> true,
+                false ->
+                    match req.kind == RESULT_SCALAR {
+                        true -> req.type_id == sel.type_id,
+                        false -> req.type_id == sel.type_id && req.multiplicity == sel.multiplicity
+                    }
+            }
+    }
+}
+
+machine push_scalar_formals_loop(
+    sel: @[ScalarFormal],
+    req: @[ScalarFormal],
+    idx: u64,
+    out: @mutable [IdPair],
+    count: u64,
+    strictly_inc: bool
+) -> MonoPushResult
+    requires idx <= sel.length && sel.length == req.length && count <= out.length
+    ensures result.count <= out.length
+    terminates by sel.length - idx
+{
+    match idx == sel.length {
+        true -> MonoPushResult { status: ERR_OK, count: count, strictly_inc: strictly_inc },
+        false -> {
+            let s: ScalarFormal = sel[idx];
+            let t: ScalarFormal = req[idx];
+            match s.scalar_type == t.scalar_type {
+                false -> MonoPushResult {
+                        status: ERR_SCALAR_FORMAL_MISMATCH,
+                        count: count,
+                        strictly_inc: false
+                    },
+                true ->
+                    match count < out.length {
+                        false -> MonoPushResult {
+                                status: ERR_BUFFER_OVERFLOW,
+                                count: count,
+                                strictly_inc: false
+                            },
+                        true -> {
+                            let next_inc: bool = match count > 0u64 {
+                                true -> strictly_inc && out[count - 1u64].source < s.id,
+                                false -> strictly_inc
+                            };
+                            out[count] = IdPair { source: s.id, target: t.id };
+                            push_scalar_formals_loop(sel, req, idx + 1u64, out, count + 1u64, next_inc)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine push_structural_formals_loop(
+    sel: @[StructuralFormal],
+    req: @[StructuralFormal],
+    idx: u64,
+    out: @mutable [IdPair],
+    count: u64,
+    strictly_inc: bool
+) -> MonoPushResult
+    requires idx <= sel.length && sel.length == req.length && count <= out.length
+    ensures result.count <= out.length
+    terminates by sel.length - idx
+{
+    match idx == sel.length {
+        true -> MonoPushResult { status: ERR_OK, count: count, strictly_inc: strictly_inc },
+        false -> {
+            let s: StructuralFormal = sel[idx];
+            let t: StructuralFormal = req[idx];
+            let ok: bool = s.position == t.position && s.structural_type == t.structural_type && s.access == t.access && s.multiplicity == t.multiplicity;
+            match ok {
+                false -> MonoPushResult {
+                        status: ERR_STRUCTURAL_FORMAL_MISMATCH,
+                        count: count,
+                        strictly_inc: false
+                    },
+                true ->
+                    match count < out.length {
+                        false -> MonoPushResult {
+                                status: ERR_BUFFER_OVERFLOW,
+                                count: count,
+                                strictly_inc: false
+                            },
+                        true -> {
+                            let next_inc: bool = match count > 0u64 {
+                                true -> strictly_inc && out[count - 1u64].source < s.place,
+                                false -> strictly_inc
+                            };
+                            out[count] = IdPair { source: s.place, target: t.place };
+                            push_structural_formals_loop(sel, req, idx + 1u64, out, count + 1u64, next_inc)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine insert_unique_result_pair(
+    out: @mutable [IdPair],
+    count: u64,
+    source: u64,
+    target: u64
+) -> PairBuildResult
+    requires count <= out.length
+    ensures result.count <= out.length
+{
+    let pos: u64 = find_pair_pos_loop(out, count, source, 0u64);
+    match pos < count && out[pos].source == source {
+        true -> PairBuildResult { status: ERR_RESULT_ALIAS_OR_TYPE, count: count },
+        false ->
+            match count < out.length {
+                false -> PairBuildResult { status: ERR_BUFFER_OVERFLOW, count: count },
+                true -> {
+                    insert_pair_shift_loop(out, count, pos);
+                    out[pos] = IdPair { source: source, target: target };
+                    PairBuildResult { status: ERR_OK, count: count + 1u64 }
+                }
+            }
+    }
+}
+
+// 1:1 port of contract_refinement_goals formal/result checking and substitution table construction.
+public machine build_refinement_substitutions(
+    req_crash_policy: u64,
+    sel_crash_policy: u64,
+    req_param_order: @[u64],
+    sel_param_order: @[u64],
+    req_scalars: @[ScalarFormal],
+    sel_scalars: @[ScalarFormal],
+    req_erased_scalars: @[ScalarFormal],
+    sel_erased_scalars: @[ScalarFormal],
+    req_erased_proofs: @[u64],
+    sel_erased_proofs: @[u64],
+    req_structurals: @[StructuralFormal],
+    sel_structurals: @[StructuralFormal],
+    req_result: ResultShape,
+    sel_result: ResultShape,
+    out_values: @mutable [IdPair],
+    out_places: @mutable [IdPair]
+) -> SubstBuildResult
+    ensures result.value_count <= out_values.length && result.place_count <= out_places.length
+{
+    match req_crash_policy == CRASH_POLICY_CLOSED && sel_crash_policy != CRASH_POLICY_CLOSED {
+        true -> SubstBuildResult {
+                status: ERR_OPEN_CRASH_CONTRACT,
+                value_count: 0u64,
+                place_count: 0u64
+            },
+        false -> {
+            let shapes_ok: bool = req_param_order.length == sel_param_order.length && slices_u64_equal_loop(req_param_order, sel_param_order, 0u64)
+                && req_scalars.length == sel_scalars.length && req_structurals.length == sel_structurals.length && req_erased_scalars.length == sel_erased_scalars.length
+                && req_erased_proofs.length == sel_erased_proofs.length && slices_u64_equal_loop(req_erased_proofs, sel_erased_proofs, 0u64) && result_shapes_compatible(
+                req_result,
+                sel_result
+            );
+            match shapes_ok {
+                false -> SubstBuildResult {
+                        status: ERR_SHAPE_DIFFERS,
+                        value_count: 0u64,
+                        place_count: 0u64
+                    },
+                true -> {
+                    let v1: MonoPushResult = push_scalar_formals_loop(sel_scalars, req_scalars, 0u64, out_values, 0u64, true);
+                    match v1.status != ERR_OK {
+                        true -> SubstBuildResult { status: v1.status, value_count: 0u64, place_count: 0u64 },
+                        false -> {
+                            let v2: MonoPushResult = push_scalar_formals_loop(
+                                sel_erased_scalars,
+                                req_erased_scalars,
+                                0u64,
+                                out_values,
+                                v1.count,
+                                v1.strictly_inc
+                            );
+                            match v2.status != ERR_OK {
+                                true -> SubstBuildResult { status: v2.status, value_count: 0u64, place_count: 0u64 },
+                                false -> {
+                                    let val_dup: bool = match v2.strictly_inc {
+                                        true -> false,
+                                        false -> {
+                                            match v2.count > 1u64 {
+                                                true -> {
+                                                    sort_pairs_loop(out_values, v2.count, 1u64);
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            has_dup_pair_loop(out_values, v2.count, 0u64)
+                                        }
+                                    };
+                                    match val_dup {
+                                        true -> SubstBuildResult {
+                                                status: ERR_SCALAR_FORMAL_MISMATCH,
+                                                value_count: 0u64,
+                                                place_count: 0u64
+                                            },
+                                        false -> {
+                                            let p1: MonoPushResult = push_structural_formals_loop(
+                                                sel_structurals,
+                                                req_structurals,
+                                                0u64,
+                                                out_places,
+                                                0u64,
+                                                true
+                                            );
+                                            match p1.status != ERR_OK {
+                                                true -> SubstBuildResult { status: p1.status, value_count: 0u64, place_count: 0u64 },
+                                                false -> {
+                                                    let place_dup: bool = match p1.strictly_inc {
+                                                        true -> false,
+                                                        false -> {
+                                                            match p1.count > 1u64 {
+                                                                true -> {
+                                                                    sort_pairs_loop(out_places, p1.count, 1u64);
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                            has_dup_pair_loop(out_places, p1.count, 0u64)
+                                                        }
+                                                    };
+                                                    match place_dup {
+                                                        true ->
+                                                            SubstBuildResult {
+                                                                status: ERR_STRUCTURAL_FORMAL_MISMATCH,
+                                                                value_count: 0u64,
+                                                                place_count: 0u64
+                                                            },
+                                                        false ->
+                                                            match sel_result.kind == RESULT_SCALAR {
+                                                                true -> {
+                                                                    let ins: PairBuildResult = insert_unique_result_pair(
+                                                                        out_values,
+                                                                        v2.count,
+                                                                        sel_result.id_or_place,
+                                                                        req_result.id_or_place
+                                                                    );
+                                                                    SubstBuildResult {
+                                                                        status: ins.status,
+                                                                        value_count: ins.count,
+                                                                        place_count: p1.count
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    match sel_result.kind == RESULT_STRUCTURAL {
+                                                                        true -> {
+                                                                            let ins: PairBuildResult = insert_unique_result_pair(
+                                                                                out_places,
+                                                                                p1.count,
+                                                                                sel_result.id_or_place,
+                                                                                req_result.id_or_place
+                                                                            );
+                                                                            SubstBuildResult {
+                                                                                status: ins.status,
+                                                                                value_count: v2.count,
+                                                                                place_count: ins.count
+                                                                            }
+                                                                        },
+                                                                        false ->
+                                                                            SubstBuildResult { status: ERR_OK, value_count: v2.count, place_count: p1.count }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Goal coordinate ordering and duplicate rejection
+// =========================================================================
+
+machine goal_key_lt(
+    a: GoalKey,
+    b: GoalKey
+) -> bool {
+    match a.kind != b.kind {
+        true -> a.kind < b.kind,
+        false ->
+            match a.guard_or_cause != b.guard_or_cause {
+                true -> a.guard_or_cause < b.guard_or_cause,
+                false -> a.position < b.position
+            }
+    }
+}
+
+machine goal_key_eq(
+    a: GoalKey,
+    b: GoalKey
+) -> bool {
+    a.kind == b.kind && a.guard_or_cause == b.guard_or_cause && a.position == b.position
+}
+
+machine sort_goal_insert(
+    out: @mutable [GoalKey],
+    idx: u64,
+    item: GoalKey
+)
+    requires idx < out.length
+    terminates by idx
+{
+    match idx == 0u64 {
+        true -> {
+            out[0u64] = item;
+        },
+        false -> {
+            let prev: u64 = idx - 1u64;
+            match goal_key_lt(item, out[prev]) {
+                true -> {
+                    out[idx] = out[prev];
+                    sort_goal_insert(out, prev, item)
+                },
+                false -> {
+                    out[idx] = item;
+                }
+            }
+        }
+    }
+}
+
+machine sort_goals_loop(
+    out: @mutable [GoalKey],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= out.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+        },
+        false -> {
+            let item: GoalKey = out[idx];
+            sort_goal_insert(out, idx, item);
+            sort_goals_loop(out, count, idx + 1u64)
+        }
+    }
+}
+
+machine has_dup_goal_loop(
+    goals: @[GoalKey],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= goals.length
+    terminates by count - idx
+{
+    match count > 1u64 && idx < count - 1u64 {
+        false -> false,
+        true ->
+            match goal_key_eq(goals[idx], goals[idx + 1u64]) {
+                true -> true,
+                false -> has_dup_goal_loop(goals, count, idx + 1u64)
+            }
+    }
+}
+
+machine append_guarded_goals_loop(
+    guards: @[u64],
+    positions: @[u64],
+    idx: u64,
+    out: @mutable [GoalKey],
+    count: u64
+) -> PairBuildResult
+    requires idx <= guards.length && guards.length == positions.length && count <= out.length
+    ensures result.count <= out.length
+    terminates by guards.length - idx
+{
+    match idx == guards.length {
+        true -> PairBuildResult { status: ERR_OK, count: count },
+        false ->
+            match count < out.length {
+                false -> PairBuildResult { status: ERR_BUFFER_OVERFLOW, count: count },
+                true -> {
+                    out[count] = GoalKey {
+                        kind: GOAL_GUARDED_OUTPUT,
+                        guard_or_cause: guards[idx],
+                        position: positions[idx]
+                    };
+                    append_guarded_goals_loop(guards, positions, idx + 1u64, out, count + 1u64)
+                }
+            }
+    }
+}
+
+machine append_crash_goals_loop(
+    causes: @[u64],
+    cause_count: u64,
+    idx: u64,
+    out: @mutable [GoalKey],
+    count: u64
+) -> PairBuildResult
+    requires idx <= cause_count && cause_count <= causes.length && count <= out.length
+    ensures result.count <= out.length
+    terminates by cause_count - idx
+{
+    match idx == cause_count {
+        true -> PairBuildResult { status: ERR_OK, count: count },
+        false ->
+            match count < out.length {
+                false -> PairBuildResult { status: ERR_BUFFER_OVERFLOW, count: count },
+                true -> {
+                    out[count] = GoalKey {
+                        kind: GOAL_CRASH,
+                        guard_or_cause: causes[idx],
+                        position: 0u64
+                    };
+                    append_crash_goals_loop(causes, cause_count, idx + 1u64, out, count + 1u64)
+                }
+            }
+    }
+}
+
+// 1:1 port of refinement goal coordinate assembly, crash cause dedup, sorting, and duplicate rejection.
+public machine collect_refinement_goal_keys(
+    req_guarded_guards: @[u64],
+    req_guarded_positions: @[u64],
+    sel_crash_causes: @[u64],
+    req_crash_policy: u64,
+    scratch_causes: @mutable [u64],
+    out_goals: @mutable [GoalKey]
+) -> PairBuildResult
+    requires req_guarded_guards.length == req_guarded_positions.length && sel_crash_causes.length <= scratch_causes.length
+    ensures result.count <= out_goals.length
+{
+    match out_goals.length < 2u64 {
+        true -> PairBuildResult { status: ERR_BUFFER_OVERFLOW, count: 0u64 },
+        false -> {
+            out_goals[0u64] = GoalKey { kind: GOAL_INPUT, guard_or_cause: 0u64, position: 0u64 };
+            out_goals[1u64] = GoalKey {
+                kind: GOAL_NORMAL_OUTPUT,
+                guard_or_cause: 0u64,
+                position: 0u64
+            };
+            let g1: PairBuildResult = append_guarded_goals_loop(req_guarded_guards, req_guarded_positions, 0u64, out_goals, 2u64);
+            match g1.status != ERR_OK {
+                true -> g1,
+                false -> {
+                    let g2: PairBuildResult = match req_crash_policy == CRASH_POLICY_CLOSED {
+                        false -> g1,
+                        true -> {
+                            copy_u64_loop(sel_crash_causes, scratch_causes, sel_crash_causes.length, 0u64);
+                            let unique_causes: u64 = match sel_crash_causes.length > 1u64 {
+                                true -> {
+                                    sort_u64_loop(scratch_causes, sel_crash_causes.length, 1u64);
+                                    dedup_sorted_u64_loop(scratch_causes, sel_crash_causes.length, 0u64, 0u64)
+                                },
+                                false -> sel_crash_causes.length
+                            };
+                            append_crash_goals_loop(scratch_causes, unique_causes, 0u64, out_goals, g1.count)
+                        }
+                    };
+                    match g2.status != ERR_OK {
+                        true -> g2,
+                        false -> {
+                            match g2.count > 1u64 {
+                                true -> {
+                                    sort_goals_loop(out_goals, g2.count, 1u64);
+                                },
+                                false -> {
+                                }
+                            };
+                            match has_dup_goal_loop(out_goals, g2.count, 0u64) {
+                                true -> PairBuildResult { status: ERR_DUPLICATE_GOAL_COORDINATE, count: g2.count },
+                                false -> g2
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Runtime callable evidence roster validation
+// =========================================================================
+
+machine lane_key_lt(
+    a: EvidenceLane,
+    b: EvidenceLane
+) -> bool {
+    match a.lane_kind != b.lane_kind {
+        true -> a.lane_kind < b.lane_kind,
+        false -> a.position < b.position
+    }
+}
+
+machine sort_lane_insert(
+    out: @mutable [EvidenceLane],
+    idx: u64,
+    item: EvidenceLane
+)
+    requires idx < out.length
+    terminates by idx
+{
+    match idx == 0u64 {
+        true -> {
+            out[0u64] = item;
+        },
+        false -> {
+            let prev: u64 = idx - 1u64;
+            match lane_key_lt(item, out[prev]) {
+                true -> {
+                    out[idx] = out[prev];
+                    sort_lane_insert(out, prev, item)
+                },
+                false -> {
+                    out[idx] = item;
+                }
+            }
+        }
+    }
+}
+
+machine sort_lanes_loop(
+    out: @mutable [EvidenceLane],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= out.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+        },
+        false -> {
+            let item: EvidenceLane = out[idx];
+            sort_lane_insert(out, idx, item);
+            sort_lanes_loop(out, count, idx + 1u64)
+        }
+    }
+}
+
+machine collect_runtime_lanes_loop(
+    lanes: @[EvidenceLane],
+    runtime_owner_kind: u64,
+    contract_id: u64,
+    idx: u64,
+    out: @mutable [EvidenceLane],
+    count: u64
+) -> PairBuildResult
+    requires idx <= lanes.length && count <= out.length
+    ensures result.count <= out.length
+    terminates by lanes.length - idx
+{
+    match idx == lanes.length {
+        true -> PairBuildResult { status: ERR_OK, count: count },
+        false -> {
+            let lane: EvidenceLane = lanes[idx];
+            match lane.owner_kind == runtime_owner_kind && lane.owner_id == contract_id {
+                false -> collect_runtime_lanes_loop(lanes, runtime_owner_kind, contract_id, idx + 1u64, out, count),
+                true ->
+                    match count < out.length {
+                        false -> PairBuildResult { status: ERR_BUFFER_OVERFLOW, count: count },
+                        true -> {
+                            out[count] = lane;
+                            collect_runtime_lanes_loop(lanes, runtime_owner_kind, contract_id, idx + 1u64, out, count + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine check_roster_subjects_loop(
+    subjects: @[EvidenceSubject],
+    start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off == len {
+        true -> true,
+        false -> {
+            let si: u64 = start +% off;
+            match si < subjects.length {
+                false -> false,
+                true -> {
+                    let s: EvidenceSubject = subjects[si];
+                    match s.position == off && s.kind != SUBJECT_UNKNOWN {
+                        false -> false,
+                        true -> check_roster_subjects_loop(subjects, start, len, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_unique_decl_loop(
+    decls: @[PropDeclaration],
+    id: u64,
+    body_hash: u64,
+    idx: u64,
+    found: bool
+) -> bool
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    match idx == decls.length {
+        true -> found,
+        false -> {
+            let d: PropDeclaration = decls[idx];
+            match d.id == id {
+                false -> match_unique_decl_loop(decls, id, body_hash, idx + 1u64, found),
+                true ->
+                    match found || d.body_hash != body_hash {
+                        true -> false,
+                        false -> match_unique_decl_loop(decls, id, body_hash, idx + 1u64, true)
+                    }
+            }
+        }
+    }
+}
+
+machine match_unique_app_loop(
+    apps: @[PropApplication],
+    exp: ExpectedEvidenceLane,
+    idx: u64,
+    found: bool
+) -> bool
+    requires idx <= apps.length
+    terminates by apps.length - idx
+{
+    match idx == apps.length {
+        true -> found,
+        false -> {
+            let a: PropApplication = apps[idx];
+            match a.id == exp.app_id {
+                false -> match_unique_app_loop(apps, exp, idx + 1u64, found),
+                true -> {
+                    let same: bool = a.declaration_id == exp.app_declaration_id && a.binder_hash == exp.app_binder_hash && a.has_interface == exp.app_has_interface
+                        && a.interface_hash == exp.app_interface_hash && a.arg_len == exp.app_arg_len;
+                    match found || !same {
+                        true -> false,
+                        false -> match_unique_app_loop(apps, exp, idx + 1u64, true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_unique_term_loop(
+    terms: @[EvidenceTerm],
+    exp: ExpectedEvidenceLane,
+    idx: u64,
+    found: bool
+) -> bool
+    requires idx <= terms.length
+    terminates by terms.length - idx
+{
+    match idx == terms.length {
+        true -> found,
+        false -> {
+            let t: EvidenceTerm = terms[idx];
+            match t.id == exp.term_id {
+                false -> match_unique_term_loop(terms, exp, idx + 1u64, found),
+                true -> {
+                    let same: bool = t.interface_hash == exp.term_interface_hash && t.proposition_id == exp.term_proposition_id;
+                    match found || !same {
+                        true -> false,
+                        false -> match_unique_term_loop(terms, exp, idx + 1u64, true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_roster_lanes_loop(
+    expected: @[ExpectedEvidenceLane],
+    actual: @[EvidenceLane],
+    decls: @[PropDeclaration],
+    apps: @[PropApplication],
+    terms: @[EvidenceTerm],
+    subjects: @[EvidenceSubject],
+    idx: u64,
+    has_prev: bool,
+    prev_kind: u64,
+    prev_pos: u64
+) -> u64
+    requires idx <= expected.length && expected.length <= actual.length
+    terminates by expected.length - idx
+{
+    match idx == expected.length {
+        true -> ERR_OK,
+        false -> {
+            let exp: ExpectedEvidenceLane = expected[idx];
+            let act: EvidenceLane = actual[idx];
+            let order_ok: bool = match has_prev {
+                false -> exp.position == 0u64,
+                true ->
+                    match prev_kind == exp.lane_kind {
+                        true -> exp.position == prev_pos +% 1u64 && prev_pos < exp.position,
+                        false -> prev_kind < exp.lane_kind && exp.position == 0u64
+                    }
+            };
+            match order_ok {
+                false -> ERR_ROSTER_ORDER,
+                true -> {
+                    let output_field_ok: bool = match exp.lane_kind == LANE_ENSURES {
+                        true -> act.has_output_field && act.output_field_position == exp.position,
+                        false -> !act.has_output_field
+                    };
+                    let meaning_ok: bool = act.lane_kind == exp.lane_kind && act.position == exp.position && act.term_id == exp.term_id && output_field_ok
+                        && act.subject_len == exp.subject_len && subjects_equal_loop(subjects, act.subject_start, exp.subject_start, exp.subject_len, 0u64)
+                        && exp.term_proposition_id == exp.app_id && exp.app_declaration_id == exp.decl_id && exp.app_has_interface && exp.app_interface_hash == exp.term_interface_hash
+                        && exp.app_arg_len == exp.subject_len && check_roster_subjects_loop(subjects, exp.subject_start, exp.subject_len, 0u64);
+                    match meaning_ok {
+                        false -> ERR_ROSTER_MEANING,
+                        true ->
+                            match match_unique_decl_loop(decls, exp.decl_id, exp.decl_body_hash, 0u64, false) {
+                                false -> ERR_ROSTER_DECLARATION,
+                                true ->
+                                    match match_unique_app_loop(apps, exp, 0u64, false) {
+                                        false -> ERR_ROSTER_APPLICATION,
+                                        true ->
+                                            match match_unique_term_loop(terms, exp, 0u64, false) {
+                                                false -> ERR_ROSTER_TERM,
+                                                true ->
+                                                    check_roster_lanes_loop(
+                                                        expected,
+                                                        actual,
+                                                        decls,
+                                                        apps,
+                                                        terms,
+                                                        subjects,
+                                                        idx + 1u64,
+                                                        true,
+                                                        exp.lane_kind,
+                                                        exp.position
+                                                    )
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of validate_callable_evidence_contracts_in for one runtime contract.
+public machine validate_contract_evidence_roster(
+    contract_id: u64,
+    runtime_owner_kind: u64,
+    ensures_obligations: @[u64],
+    expected_lanes: @[ExpectedEvidenceLane],
+    decls: @[PropDeclaration],
+    apps: @[PropApplication],
+    terms: @[EvidenceTerm],
+    subjects: @[EvidenceSubject],
+    all_lanes: @[EvidenceLane],
+    scratch_actual: @mutable [EvidenceLane]
+) -> u64 {
+    match is_strictly_increasing_u64_loop(ensures_obligations, ensures_obligations.length, 0u64) {
+        false -> ERR_OBLIGATION_ORDER,
+        true ->
+            match all_lanes.length == 0u64 && expected_lanes.length == 0u64 {
+                true -> ERR_OK,
+                false -> {
+                    let collected: PairBuildResult = collect_runtime_lanes_loop(all_lanes, runtime_owner_kind, contract_id, 0u64, scratch_actual, 0u64);
+                    match collected.status != ERR_OK {
+                        true -> collected.status,
+                        false ->
+                            match collected.count == expected_lanes.length {
+                                false -> ERR_ROSTER_COUNT,
+                                true -> {
+                                    match collected.count > 1u64 {
+                                        true -> {
+                                            sort_lanes_loop(scratch_actual, collected.count, 1u64);
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    check_roster_lanes_loop(expected_lanes, scratch_actual, decls, apps, terms, subjects, 0u64, false, 0u64, 0u64)
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}

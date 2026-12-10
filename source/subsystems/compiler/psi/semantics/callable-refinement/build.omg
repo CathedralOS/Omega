@@ -1,0 +1,8 @@
+use callable_refinement_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "callable_refinement" };
+    _ = builder.tests.group::<|test|::CallableRefinementTests::run>();
+}
