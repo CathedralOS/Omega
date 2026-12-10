@@ -554,11 +554,11 @@ fn send_all_nosignal(bytes: &[u8]) {
     }
 }
 
-fn send_spawn_reply(kind: i32, val: i32) {
-    let mut msg = [0u8; 8];
-    msg[0..4].copy_from_slice(&kind.to_le_bytes());
-    msg[4..8].copy_from_slice(&val.to_le_bytes());
-    send_all_nosignal(&msg);
+fn send_spawn_reply(reply_kind: i32, pid_or_errno: i32) {
+    let mut spawn_reply = [0u8; 8];
+    spawn_reply[0..4].copy_from_slice(&reply_kind.to_le_bytes());
+    spawn_reply[4..8].copy_from_slice(&pid_or_errno.to_le_bytes());
+    send_all_nosignal(&spawn_reply);
 }
 
 fn send_completion(raw_status: i32, raw_rusage: &[u8; 144]) {
