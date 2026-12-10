@@ -424,3 +424,63 @@ fn failed_generation_publication_does_not_register_or_publish_a_domain() {
     );
     assert!(input.generation::<Text>(3).is_err());
 }
+
+#[test]
+fn empty_singleton_and_multi_entry_collections_encode_canonically() {
+    use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+    let limits = RecordLimits::default();
+
+    let empty_map: HashMap<String, u32> = HashMap::new();
+    assert_eq!(
+        decode::<HashMap<String, u32>>(&encode(&empty_map, limits).unwrap(), limits).unwrap(),
+        empty_map
+    );
+    let single_map: HashMap<String, u32> = HashMap::from([("only".to_owned(), 7)]);
+    assert_eq!(
+        decode::<HashMap<String, u32>>(&encode(&single_map, limits).unwrap(), limits).unwrap(),
+        single_map
+    );
+    let single_set: HashSet<String> = HashSet::from(["only".to_owned()]);
+    assert_eq!(
+        decode::<HashSet<String>>(&encode(&single_set, limits).unwrap(), limits).unwrap(),
+        single_set
+    );
+
+    let map_a: HashMap<String, u32> = HashMap::from([
+        ("beta".to_owned(), 2),
+        ("alpha".to_owned(), 1),
+        ("gamma".to_owned(), 3),
+    ]);
+    let map_b: HashMap<String, u32> = HashMap::from([
+        ("gamma".to_owned(), 3),
+        ("beta".to_owned(), 2),
+        ("alpha".to_owned(), 1),
+    ]);
+    assert_eq!(
+        encode(&map_a, limits).unwrap(),
+        encode(&map_b, limits).unwrap()
+    );
+    assert_eq!(
+        decode::<HashMap<String, u32>>(&encode(&map_a, limits).unwrap(), limits).unwrap(),
+        map_a
+    );
+
+    let set_a: HashSet<u32> = HashSet::from([30, 10, 20]);
+    let set_b: HashSet<u32> = HashSet::from([10, 30, 20]);
+    assert_eq!(
+        encode(&set_a, limits).unwrap(),
+        encode(&set_b, limits).unwrap()
+    );
+
+    let bmap_single: BTreeMap<u32, u32> = BTreeMap::from([(1, 100)]);
+    let bset_single: BTreeSet<u32> = BTreeSet::from([1]);
+    assert_eq!(
+        decode::<BTreeMap<u32, u32>>(&encode(&bmap_single, limits).unwrap(), limits).unwrap(),
+        bmap_single
+    );
+    assert_eq!(
+        decode::<BTreeSet<u32>>(&encode(&bset_single, limits).unwrap(), limits).unwrap(),
+        bset_single
+    );
+}

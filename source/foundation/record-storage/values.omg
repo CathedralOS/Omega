@@ -1,0 +1,583 @@
+// Standard value `Record` codecs and canonical key ordering over `RecordWriter`/`RecordReader`.
+// 1:1 port of the value codecs and canonical map/set key ordering in
+// `source-rust/foundation/record-storage/values.rs`.
+
+use limits.omg as lim;
+use writer.omg as wr;
+use reader.omg as rd;
+
+public data ReadOptionU64Res [copy] {
+    status: |lim|::RecordStatus;
+    some: bool;
+    value: u64;
+}
+
+public data ReadResultU64U32Res [copy] {
+    status: |lim|::RecordStatus;
+    is_ok: bool;
+    ok_value: u64;
+    err_value: u32;
+}
+
+public data ReadRangeU64Res [copy] {
+    status: |lim|::RecordStatus;
+    start: u64;
+    end: u64;
+}
+
+public data KeyByteSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+// Mirrors `char::from_u32` Unicode scalar validation (`<= 0x10FFFF` and not surrogate `0xD800..=0xDFFF`).
+public machine is_unicode_scalar(
+    code_point: u32
+) -> bool {
+    match code_point > 0x10_FFFFu32 {
+        true -> false,
+        false -> code_point < 0xD800u32 || code_point > 0xDFFFu32
+    }
+}
+
+public machine rw_write_char(
+    w: @mutable |wr|::RecordWriter,
+    buf: @mutable [u8],
+    code_point: u32
+) -> |lim|::RecordStatus
+    terminates?
+{
+    match is_unicode_scalar(code_point) {
+        false -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, w.pos),
+        true -> |wr|::rw_write_u32(w, buf, code_point)
+    }
+}
+
+public machine rr_read_char(
+    r: @mutable |rd|::RecordReader,
+    bytes: @[u8]
+) -> |rd|::ReadU32Res {
+    let res: |rd|::ReadU32Res = |rd|::rr_read_u32(r, bytes);
+    match res.status.code == |lim|::REC_OK {
+        false -> res,
+        true ->
+            match is_unicode_scalar(res.value) {
+                true -> res,
+                false -> |rd|::ReadU32Res {
+                        status: |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, r.position),
+                        value: 0u32
+                    }
+            }
+    }
+}
+
+// Depth-framed `Option<u64>` codec matching `impl<T: Record> Record for Option<T>`.
+public machine rw_write_option_u64(
+    w: @mutable |wr|::RecordWriter,
+    buf: @mutable [u8],
+    some: bool,
+    value: u64
+) -> |lim|::RecordStatus
+    terminates?
+{
+    let enter: |lim|::RecordStatus = |wr|::rw_enter_record(w);
+    match enter.code == |lim|::REC_OK {
+        false -> enter,
+        true -> {
+            let tag: u8 = match some {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let st_tag: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, tag);
+            let final_st: |lim|::RecordStatus = match st_tag.code == |lim|::REC_OK {
+                false -> st_tag,
+                true ->
+                    match some {
+                        true -> |wr|::rw_write_u64(w, buf, value),
+                        false -> st_tag
+                    }
+            };
+            |wr|::rw_leave_record(w);
+            final_st
+        }
+    }
+}
+
+public machine rr_read_option_u64(
+    r: @mutable |rd|::RecordReader,
+    bytes: @[u8]
+) -> ReadOptionU64Res {
+    let enter: |lim|::RecordStatus = |rd|::rr_enter_record(r);
+    match enter.code == |lim|::REC_OK {
+        false -> ReadOptionU64Res { status: enter, some: false, value: 0u64 },
+        true -> {
+            let tag: |rd|::ReadU8Res = |rd|::rr_read_u8(r, bytes);
+            let out: ReadOptionU64Res = match tag.status.code == |lim|::REC_OK {
+                false -> ReadOptionU64Res { status: tag.status, some: false, value: 0u64 },
+                true ->
+                    match tag.value == 0u8 {
+                        true -> ReadOptionU64Res { status: tag.status, some: false, value: 0u64 },
+                        false ->
+                            match tag.value == 1u8 {
+                                true -> {
+                                    let val: |rd|::ReadU64Res = |rd|::rr_read_u64(r, bytes);
+                                    ReadOptionU64Res {
+                                        status: val.status,
+                                        some: val.status.code == |lim|::REC_OK,
+                                        value: val.value
+                                    }
+                                },
+                                false -> ReadOptionU64Res {
+                                        status: |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, r.position),
+                                        some: false,
+                                        value: 0u64
+                                    }
+                            }
+                    }
+            };
+            |rd|::rr_leave_record(r);
+            out
+        }
+    }
+}
+
+// Depth-framed `Result<u64, u32>` codec matching `impl<T: Record, E: Record> Record for Result<T, E>`.
+public machine rw_write_result_u64_u32(
+    w: @mutable |wr|::RecordWriter,
+    buf: @mutable [u8],
+    is_ok: bool,
+    ok_value: u64,
+    err_value: u32
+) -> |lim|::RecordStatus
+    terminates?
+{
+    let enter: |lim|::RecordStatus = |wr|::rw_enter_record(w);
+    match enter.code == |lim|::REC_OK {
+        false -> enter,
+        true -> {
+            let tag: u8 = match is_ok {
+                true -> 0u8,
+                false -> 1u8
+            };
+            let st_tag: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, tag);
+            let final_st: |lim|::RecordStatus = match st_tag.code == |lim|::REC_OK {
+                false -> st_tag,
+                true ->
+                    match is_ok {
+                        true -> |wr|::rw_write_u64(w, buf, ok_value),
+                        false -> |wr|::rw_write_u32(w, buf, err_value)
+                    }
+            };
+            |wr|::rw_leave_record(w);
+            final_st
+        }
+    }
+}
+
+public machine rr_read_result_u64_u32(
+    r: @mutable |rd|::RecordReader,
+    bytes: @[u8]
+) -> ReadResultU64U32Res {
+    let enter: |lim|::RecordStatus = |rd|::rr_enter_record(r);
+    match enter.code == |lim|::REC_OK {
+        false -> ReadResultU64U32Res { status: enter, is_ok: false, ok_value: 0u64, err_value: 0u32 },
+        true -> {
+            let tag: |rd|::ReadU8Res = |rd|::rr_read_u8(r, bytes);
+            let out: ReadResultU64U32Res = match tag.status.code == |lim|::REC_OK {
+                false -> ReadResultU64U32Res {
+                        status: tag.status,
+                        is_ok: false,
+                        ok_value: 0u64,
+                        err_value: 0u32
+                    },
+                true ->
+                    match tag.value == 0u8 {
+                        true -> {
+                            let val: |rd|::ReadU64Res = |rd|::rr_read_u64(r, bytes);
+                            ReadResultU64U32Res {
+                                status: val.status,
+                                is_ok: true,
+                                ok_value: val.value,
+                                err_value: 0u32
+                            }
+                        },
+                        false ->
+                            match tag.value == 1u8 {
+                                true -> {
+                                    let val: |rd|::ReadU32Res = |rd|::rr_read_u32(r, bytes);
+                                    ReadResultU64U32Res {
+                                        status: val.status,
+                                        is_ok: false,
+                                        ok_value: 0u64,
+                                        err_value: val.value
+                                    }
+                                },
+                                false ->
+                                    ReadResultU64U32Res {
+                                        status: |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, r.position),
+                                        is_ok: false,
+                                        ok_value: 0u64,
+                                        err_value: 0u32
+                                    }
+                            }
+                    }
+            };
+            |rd|::rr_leave_record(r);
+            out
+        }
+    }
+}
+
+// Mirrors `impl<T: Record> Record for Range<T>`.
+public machine rw_write_range_u64(
+    w: @mutable |wr|::RecordWriter,
+    buf: @mutable [u8],
+    start: u64,
+    end: u64
+) -> |lim|::RecordStatus
+    terminates?
+{
+    let st: |lim|::RecordStatus = |wr|::rw_write_u64(w, buf, start);
+    match st.code == |lim|::REC_OK {
+        true -> |wr|::rw_write_u64(w, buf, end),
+        false -> st
+    }
+}
+
+public machine rr_read_range_u64(
+    r: @mutable |rd|::RecordReader,
+    bytes: @[u8]
+) -> ReadRangeU64Res {
+    let s: |rd|::ReadU64Res = |rd|::rr_read_u64(r, bytes);
+    match s.status.code == |lim|::REC_OK {
+        false -> ReadRangeU64Res { status: s.status, start: 0u64, end: 0u64 },
+        true -> {
+            let e: |rd|::ReadU64Res = |rd|::rr_read_u64(r, bytes);
+            ReadRangeU64Res { status: e.status, start: s.value, end: e.value }
+        }
+    }
+}
+
+// Mirrors `impl<T: Record, const N: usize> Record for [T; N]` for fixed byte arrays.
+public machine rw_write_fixed_bytes(
+    w: @mutable |wr|::RecordWriter,
+    buf: @mutable [u8],
+    data: @[u8]
+) -> |lim|::RecordStatus
+    terminates?
+{
+    let st: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, data.length);
+    match st.code == |lim|::REC_OK {
+        true -> |wr|::rw_extend(w, buf, data),
+        false -> st
+    }
+}
+
+public machine rr_read_fixed_bytes(
+    r: @mutable |rd|::RecordReader,
+    bytes: @[u8],
+    expected_len: u64
+) -> |rd|::TakeResult
+    terminates?
+{
+    let seq: |rd|::ReadU64Res = |rd|::rr_sequence(r, bytes, 1u64);
+    match seq.status.code == |lim|::REC_OK {
+        false -> |rd|::TakeResult { status: seq.status, start: 0u64, end: 0u64 },
+        true ->
+            match seq.value == expected_len {
+                false -> |rd|::TakeResult {
+                        status: |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, r.position),
+                        start: 0u64,
+                        end: 0u64
+                    },
+                true -> |rd|::rr_take(r, bytes, expected_len)
+            }
+    }
+}
+
+// Mirrors Unix `OsString`/`PathBuf` framing (`0u8` tag + depth-framed sequence + bytes).
+public machine rw_write_unix_os_str(
+    w: @mutable |wr|::RecordWriter,
+    buf: @mutable [u8],
+    path_bytes: @[u8]
+) -> |lim|::RecordStatus
+    terminates?
+{
+    let st_tag: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, 0u8);
+    match st_tag.code == |lim|::REC_OK {
+        false -> st_tag,
+        true -> {
+            let st_seq: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, path_bytes.length);
+            match st_seq.code == |lim|::REC_OK {
+                true -> |wr|::rw_extend(w, buf, path_bytes),
+                false -> st_seq
+            }
+        }
+    }
+}
+
+public machine rr_read_unix_os_str(
+    r: @mutable |rd|::RecordReader,
+    bytes: @[u8]
+) -> |rd|::TakeResult
+    terminates?
+{
+    let tag: |rd|::ReadU8Res = |rd|::rr_read_u8(r, bytes);
+    match tag.status.code == |lim|::REC_OK {
+        false -> |rd|::TakeResult { status: tag.status, start: 0u64, end: 0u64 },
+        true ->
+            match tag.value == 0u8 {
+                false -> |rd|::TakeResult {
+                        status: |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, r.position),
+                        start: 0u64,
+                        end: 0u64
+                    },
+                true -> {
+                    let enter: |lim|::RecordStatus = |rd|::rr_enter_record(r);
+                    match enter.code == |lim|::REC_OK {
+                        false -> |rd|::TakeResult { status: enter, start: 0u64, end: 0u64 },
+                        true -> {
+                            let seq: |rd|::ReadU64Res = |rd|::rr_sequence(r, bytes, 1u64);
+                            let out: |rd|::TakeResult = match seq.status.code == |lim|::REC_OK {
+                                false -> |rd|::TakeResult { status: seq.status, start: 0u64, end: 0u64 },
+                                true -> |rd|::rr_take(r, bytes, seq.value)
+                            };
+                            |rd|::rr_leave_record(r);
+                            out
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine cmp_spans_loop(
+    blob: @[u8],
+    ls: u64,
+    le: u64,
+    rs: u64,
+    re: u64,
+    offset: u64
+) -> i8
+    requires ls <= le && le <= blob.length
+    requires rs <= re && re <= blob.length
+    terminates?
+{
+    let l_len: u64 = le - ls;
+    let r_len: u64 = re - rs;
+    match offset < l_len {
+        false ->
+            match offset < r_len {
+                true -> -1i8,
+                false -> 0i8
+            },
+        true ->
+            match offset < r_len {
+                false -> 1i8,
+                true -> {
+                    let lb: u8 = blob[ls + offset];
+                    let rb: u8 = blob[rs + offset];
+                    match lb < rb {
+                        true -> -1i8,
+                        false ->
+                            match lb > rb {
+                                true -> 1i8,
+                                false -> cmp_spans_loop(blob, ls, le, rs, re, offset + 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Lexicographical byte-span comparison (`-1`, `0`, `1`).
+public machine compare_key_spans(
+    blob: @[u8],
+    left: KeyByteSpan,
+    right: KeyByteSpan
+) -> i8
+    terminates?
+{
+    match left.start <= left.end {
+        false -> 0i8,
+        true ->
+            match left.end <= blob.length {
+                false -> 0i8,
+                true ->
+                    match right.start <= right.end {
+                        false -> 0i8,
+                        true ->
+                            match right.end <= blob.length {
+                                false -> 0i8,
+                                true -> cmp_spans_loop(blob, left.start, left.end, right.start, right.end, 0u64)
+                            }
+                    }
+            }
+    }
+}
+
+machine init_order_loop(
+    order: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= order.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            order[idx] = idx;
+            init_order_loop(order, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine insert_order_loop(
+    blob: @[u8],
+    spans: @[KeyByteSpan],
+    order: @mutable [u64],
+    key_idx: u64,
+    pos: u64
+)
+    requires pos < order.length
+    requires key_idx < spans.length
+    terminates?
+{
+    match pos > 0u64 {
+        false -> {
+            order[0u64] = key_idx;
+        },
+        true -> {
+            let prev_pos: u64 = pos - 1u64;
+            let prev_key: u64 = order[prev_pos];
+            match prev_key < spans.length {
+                false -> {
+                    order[pos] = key_idx;
+                },
+                true ->
+                    match compare_key_spans(blob, spans[key_idx], spans[prev_key]) < 0i8 {
+                        true -> {
+                            order[pos] = prev_key;
+                            insert_order_loop(blob, spans, order, key_idx, prev_pos)
+                        },
+                        false -> {
+                            order[pos] = key_idx;
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine sort_order_loop(
+    blob: @[u8],
+    spans: @[KeyByteSpan],
+    order: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= spans.length
+    requires count <= order.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let key_idx: u64 = order[idx];
+            match key_idx < spans.length {
+                true -> {
+                    insert_order_loop(blob, spans, order, key_idx, idx);
+                },
+                false -> {
+                }
+            };
+            sort_order_loop(blob, spans, order, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+// Mirrors `values.rs::canonical_order`: sorts `0..count` by encoded key bytes in `blob`,
+// fast-pathing `count <= 1` without sorting.
+public machine canonical_key_order(
+    blob: @[u8],
+    spans: @[KeyByteSpan],
+    count: u64,
+    order_out: @mutable [u64]
+) -> bool
+    terminates?
+{
+    match count <= spans.length {
+        false -> false,
+        true ->
+            match count <= order_out.length {
+                false -> false,
+                true -> {
+                    init_order_loop(order_out, count, 0u64);
+                    match count <= 1u64 {
+                        true -> true,
+                        false -> {
+                            sort_order_loop(blob, spans, order_out, count, 1u64);
+                            true
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine check_distinct_loop(
+    blob: @[u8],
+    spans: @[KeyByteSpan],
+    order: @[u64],
+    last: u64,
+    idx: u64
+) -> bool
+    requires last < order.length
+    terminates?
+{
+    match idx < last {
+        false -> true,
+        true -> {
+            let left_idx: u64 = order[idx];
+            let right_idx: u64 = order[idx + 1u64];
+            match left_idx < spans.length {
+                false -> false,
+                true ->
+                    match right_idx < spans.length {
+                        false -> false,
+                        true ->
+                            match compare_key_spans(blob, spans[left_idx], spans[right_idx]) == 0i8 {
+                                true -> false,
+                                false -> check_distinct_loop(blob, spans, order, last, idx + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Verifies no duplicate keys appear in a canonically ordered key roster (mirrors map/set decode checks).
+public machine sorted_keys_are_distinct(
+    blob: @[u8],
+    spans: @[KeyByteSpan],
+    order: @[u64],
+    count: u64
+) -> bool
+    terminates?
+{
+    match count <= 1u64 {
+        true -> true,
+        false ->
+            match count <= spans.length {
+                false -> false,
+                true ->
+                    match count <= order.length {
+                        false -> false,
+                        true -> check_distinct_loop(blob, spans, order, count - 1u64, 0u64)
+                    }
+            }
+    }
+}
