@@ -1,0 +1,37 @@
+// Opaque representation application schema version and BLAKE3 selected-application commitments.
+// Mirrors `source-rust/subsystems/compiler/psi/identities/applications/src/opaque_representations.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+
+public const OPAQUE_REP_SCHEMA_VERSION: u16 = 1u16;
+
+// OpaqueRepresentationLifecycleDisposition.
+public const OPAQUE_LIFECYCLE_INERT: u8 = 1u8;
+
+// OpaqueRepresentationCopyDisposition.
+public const OPAQUE_COPY_PLACEMENT_ONLY: u8 = 1u8;
+public const OPAQUE_COPY_CHECKED_SEMANTIC: u8 = 2u8;
+
+// OpaqueRepresentationApplicationOrigin.
+public const OPAQUE_ORIGIN_NAMED_CONFORMANCE: u8 = 1u8;
+
+const DOMAIN_OPAQUE_REP_APP: [u8; 42] = "omega.opaque-representation-application.v1";
+
+// Exact BLAKE3 commitment matching `opaque_representations::selected_application_commitment` bit-for-bit.
+public machine selected_application_commitment(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    conformance_commitment: [u8; 32],
+    lifecycle: u8,
+    copy_disposition: u8,
+    origin: u8
+) -> [u8; 32]
+    terminates?
+{
+    |dde|::dde_init(enc, @DOMAIN_OPAQUE_REP_APP[..]);
+    |dde|::dde_u16(enc, OPAQUE_REP_SCHEMA_VERSION);
+    |dde|::dde_byte(enc, origin);
+    |dde|::dde_byte(enc, lifecycle);
+    |dde|::dde_byte(enc, copy_disposition);
+    |dde|::dde_raw(enc, @conformance_commitment[..]);
+    |dde|::dde_finish(enc)
+}

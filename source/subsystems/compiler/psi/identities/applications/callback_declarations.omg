@@ -1,0 +1,84 @@
+// Private callback slot identity validation and boundary callback capacity constants.
+// Mirrors `source-rust/subsystems/compiler/psi/identities/applications/src/callback_declarations.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use conformance_identity.omg as ci;
+
+public const BOUNDARY_NATIVE_PARAMETER_CAPACITY: u64 = 32u64;
+public const BOUNDARY_CALLBACK_CAPACITY: u64 = 64u64;
+
+machine commitment_is_zero(
+    c: [u8; 32]
+) -> bool
+    terminates?
+{
+    loop_z(c, 0u64)
+
+    machine loop_z(
+        c: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match c[i] == 0u8 {
+                    true -> loop_z(c, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine commitment_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    loop_eq(a, b, 0u64)
+
+    machine loop_eq(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine private_callback_slot_validate(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    declaration_len: u64,
+    trait_len: u64,
+    semantic_len: u64,
+    layout_len: u64,
+    requirement_len: u64,
+    report_fingerprint: u64,
+    commitment: [u8; 32],
+    application_encoding: @[u8]
+) -> bool
+    terminates?
+{
+    let complete: bool = declaration_len > 0u64 && trait_len > 0u64 && semantic_len > 0u64 && layout_len > 0u64 && requirement_len > 0u64 && !commitment_is_zero(commitment)
+        && application_encoding.length > 0u64;
+    match complete {
+        false -> false,
+        true -> {
+            let computed: |ci|::SourceIdentityCommitments = |ci|::source_identity_commitments(enc, application_encoding);
+            computed.report_fingerprint == report_fingerprint && commitment_eq(computed.commitment, commitment)
+        }
+    }
+}

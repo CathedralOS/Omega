@@ -1,0 +1,59 @@
+// Unit tests for `source/subsystems/compiler/psi/identities/program/`.
+
+use identity.omg as pid;
+
+public trait PsiProgramIdentityTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_vocabulary_marker_and_fingerprint_hex()
+    satisfies PsiProgramIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|pid|::vocabulary_marker_is_current(143u16));
+    require_true(!|pid|::vocabulary_marker_is_current(142u16));
+    require_true(!|pid|::vocabulary_marker_is_current(0u16));
+
+    mutable raw: [u8; 32];
+    raw[0u64] = 10u8; // 0a
+    raw[1u64] = 255u8; // ff
+    raw[31u64] = 165u8; // a5
+    let fp: |pid|::SemanticFingerprint = |pid|::SemanticFingerprint { bytes: raw };
+    let hex: [u8; 64] = |pid|::fingerprint_format_hex(fp);
+    require_true(hex[0u64] == 48u8 && hex[1u64] == 97u8); // "0a"
+    require_true(hex[2u64] == 102u8 && hex[3u64] == 102u8); // "ff"
+    require_true(hex[62u64] == 97u8 && hex[63u64] == 53u8); // "a5"
+
+    let id_a: |pid|::TerminalPsiIdentity = |pid|::TerminalPsiIdentity {
+        vocabulary_marker: |pid|::VOCABULARY_MARKER_CURRENT,
+        program_fingerprint: fp
+    };
+    require_true(|pid|::terminal_psi_identity_eq(id_a, id_a));
+    raw[0u64] = 11u8;
+    let id_b: |pid|::TerminalPsiIdentity = |pid|::TerminalPsiIdentity {
+        vocabulary_marker: |pid|::VOCABULARY_MARKER_CURRENT,
+        program_fingerprint: |pid|::SemanticFingerprint { bytes: raw }
+    };
+    require_true(!|pid|::terminal_psi_identity_eq(id_a, id_b));
+}

@@ -1,0 +1,221 @@
+// Source-v4 conformance identity commitments and lowered machine application commitments.
+// Mirrors `source-rust/subsystems/compiler/psi/identities/applications/src/conformance_identity.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use {wire}/fnv1a.omg as fnv;
+
+const DOMAIN_SOURCE_V4: [u8; 44] = "omega.psi.closed-conformance-application.v4\0";
+const DOMAIN_MACHINE_APP_V1: [u8; 44] = "omega.lowered-machine-static-application.v1\0";
+
+// MachineOperandSelectionIdentity tags (1..=4).
+public const MACHINE_OP_SEL_CONST: u8 = 1u8;
+public const MACHINE_OP_SEL_TYPE: u8 = 2u8;
+public const MACHINE_OP_SEL_CONFORMANCE: u8 = 3u8;
+public const MACHINE_OP_SEL_MACHINE: u8 = 4u8;
+
+// ConformanceConstIdentity tags (0..=2).
+public const CONF_CONST_EVALUATED: u8 = 0u8;
+public const CONF_CONST_CALLER_BINDER: u8 = 1u8;
+public const CONF_CONST_CALLER_EXPR: u8 = 2u8;
+
+const TAG_VALUE: [u8; 5] = "value";
+const TAG_MACHINE: [u8; 7] = "machine";
+const TAG_CONFORMANCE: [u8; 11] = "conformance";
+const TAG_IMPLEMENTATION: [u8; 14] = "implementation";
+const TAG_CANONICAL_VALUE_V2: [u8; 18] = "canonical-value.v2";
+
+public data SourceIdentityCommitments [copy] {
+    report_fingerprint: u64;
+    commitment: [u8; 32];
+}
+
+public data OptCommitment [copy] {
+    ok: bool;
+    commitment: [u8; 32];
+}
+
+public data MachineOperandArgView [copy] {
+    kind: u8;
+    start: u64;
+    len: u64;
+}
+
+// Computes the exact `(Fnv1a, BLAKE3)` Source-v4 identity commitments over preimage `bytes`.
+public machine source_identity_commitments(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    bytes: @[u8]
+) -> SourceIdentityCommitments
+    terminates?
+{
+    mutable report: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes(@mutable report, bytes);
+    |dde|::dde_init(enc, @DOMAIN_SOURCE_V4[..]);
+    |dde|::dde_raw(enc, bytes);
+    SourceIdentityCommitments {
+        report_fingerprint: |fnv|::fnv1a_finish(report),
+        commitment: |dde|::dde_finish(enc)
+    }
+}
+
+// Rust's `str::hash` writes `str.as_bytes()` followed by a single `0xff` byte.
+public machine machine_app_hash_str(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    text: @[u8]
+)
+    terminates?
+{
+    |dde|::dde_raw(enc, text);
+    |dde|::dde_byte(enc, 255u8);
+}
+
+public machine machine_app_commitment_init(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    callable: @[u8]
+) -> bool
+    terminates?
+{
+    match callable.length == 0u64 {
+        true -> false,
+        _ -> {
+            |dde|::dde_init(enc, @DOMAIN_MACHINE_APP_V1[..]);
+            machine_app_hash_str(enc, callable);
+            true
+        }
+    }
+}
+
+public machine machine_app_add_type_arg(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    identity: @[u8]
+) -> bool
+    terminates?
+{
+    match identity.length == 0u64 {
+        true -> false,
+        _ -> {
+            machine_app_hash_str(enc, identity);
+            true
+        }
+    }
+}
+
+public machine machine_app_add_const_arg(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    type_name: @[u8],
+    encoding: @[u8]
+) -> bool
+    terminates?
+{
+    match type_name.length == 0u64 || encoding.length == 0u64 {
+        true -> false,
+        _ -> {
+            machine_app_hash_str(enc, @TAG_CANONICAL_VALUE_V2[..]);
+            machine_app_hash_str(enc, type_name);
+            machine_app_hash_str(enc, encoding);
+            true
+        }
+    }
+}
+
+public machine machine_app_add_conformance_arg(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    identity: @[u8]
+) -> bool
+    terminates?
+{
+    match identity.length == 0u64 {
+        true -> false,
+        _ -> {
+            machine_app_hash_str(enc, @TAG_IMPLEMENTATION[..]);
+            machine_app_hash_str(enc, identity);
+            true
+        }
+    }
+}
+
+public machine machine_app_add_machine_arg(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    identity: @[u8]
+) -> bool
+    terminates?
+{
+    match identity.length == 0u64 {
+        true -> false,
+        _ -> {
+            machine_app_hash_str(enc, @TAG_MACHINE[..]);
+            machine_app_hash_str(enc, identity);
+            true
+        }
+    }
+}
+
+public machine requirement_application_commitment(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    callable: @[u8],
+    args: @[MachineOperandArgView],
+    pool: @[u8]
+) -> OptCommitment
+    terminates?
+{
+    mutable zero: [u8; 32];
+    match machine_app_commitment_init(enc, callable) {
+        false -> OptCommitment { ok: false, commitment: zero },
+        true ->
+            match feed_args(enc, args, pool, 0u64) {
+                true -> OptCommitment { ok: true, commitment: |dde|::dde_finish(enc) },
+                _ -> OptCommitment { ok: false, commitment: zero }
+            }
+    }
+
+    machine feed_args(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        args: @[MachineOperandArgView],
+        pool: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= args.length
+        terminates?
+    {
+        transition i < args.length {
+            true -> feed_one(enc, args, pool, i),
+            _ -> true
+        }
+    }
+
+    machine feed_one(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        args: @[MachineOperandArgView],
+        pool: @[u8],
+        i: u64
+    ) -> bool
+        requires i < args.length
+        terminates?
+    {
+        let arg: MachineOperandArgView = args[i];
+        match arg.len > 0u64 && arg.start <= pool.length && arg.len <= pool.length - arg.start {
+            false -> false,
+            true -> {
+                let text: @[u8] = @pool[arg.start..(arg.start + arg.len)];
+                let ok: bool = match arg.kind {
+                    1u8 -> {
+                        machine_app_hash_str(enc, @TAG_VALUE[..]);
+                        machine_app_hash_str(enc, text);
+                        true
+                    },
+                    2u8 -> machine_app_add_type_arg(enc, text),
+                    3u8 -> {
+                        machine_app_hash_str(enc, @TAG_CONFORMANCE[..]);
+                        machine_app_hash_str(enc, text);
+                        true
+                    },
+                    4u8 -> machine_app_add_machine_arg(enc, text),
+                    _ -> false
+                };
+                match ok {
+                    true -> feed_args(enc, args, pool, i + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
