@@ -281,9 +281,10 @@ impl CanonicalConstValue {
             DecodedCanonicalConstValue::Integer { value, .. } => {
                 Some(atom(IndexForm::Integer, &value.to_string()))
             }
-            DecodedCanonicalConstValue::Boolean(value) => {
-                Some(atom(IndexForm::Boolean, &value.to_string()))
-            }
+            DecodedCanonicalConstValue::Boolean(value) => Some(atom(
+                IndexForm::Boolean,
+                if value { "true" } else { "false" },
+            )),
             _ => None,
         }
     }
@@ -317,8 +318,12 @@ impl CanonicalConstValue {
     }
 
     pub fn boolean(value: bool) -> Self {
-        let spelling = value.to_string();
-        Self::new("bool", framed("boolean", [spelling.as_str()]), spelling)
+        let (encoding, display) = if value {
+            ("boolean4:true", "true")
+        } else {
+            ("boolean5:false", "false")
+        };
+        Self::new("bool", encoding, display)
     }
 
     pub fn new(
@@ -407,22 +412,20 @@ fn decode_node(
         if !declaration {
             return None;
         }
-        let (format, spelling) = rest.split_once(':')?;
-        let bits = u64::from_str_radix(spelling, 16).ok()?;
-        let format = match format {
-            "f32" if bits <= u64::from(u32::MAX) && spelling == format!("{bits:08x}") => {
-                FloatFormat::F32
-            }
-            "f64" if spelling == format!("{bits:016x}") => FloatFormat::F64,
+        let (format_name, spelling) = rest.split_once(':')?;
+        let (format, expected_len) = match format_name {
+            "f32" => (FloatFormat::F32, 8usize),
+            "f64" => (FloatFormat::F64, 16usize),
             _ => return None,
         };
+        let bits = parse_canonical_lowercase_hex(spelling, expected_len)?;
         return Some(DecodedCanonicalConstValue::Float { format, bits });
     }
 
     if let Some(mut rest) = encoding.strip_prefix("integer") {
         let type_name = take_canonical_piece(&mut rest)?;
         let spelling = take_canonical_piece(&mut rest)?;
-        if type_name.is_empty() || !rest.is_empty() {
+        if type_name.is_empty() || !rest.is_empty() || !is_canonical_decimal(spelling) {
             return None;
         }
         // Parse the integer type once on decode so callers use typed metadata.
@@ -431,9 +434,6 @@ fn decode_node(
             return None;
         }
         let value = BigInt::from_decimal_str(spelling)?;
-        if value.to_string() != spelling {
-            return None;
-        }
         if !integer_type.admits(&value) {
             return None;
         }
@@ -512,6 +512,33 @@ fn decode_node(
     None
 }
 
+fn parse_canonical_lowercase_hex(spelling: &str, expected_len: usize) -> Option<u64> {
+    if spelling.len() != expected_len {
+        return None;
+    }
+    let mut bits = 0u64;
+    for byte in spelling.bytes() {
+        let nibble = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            _ => return None,
+        };
+        bits = (bits << 4) | u64::from(nibble);
+    }
+    Some(bits)
+}
+
+fn is_canonical_decimal(spelling: &str) -> bool {
+    let bytes = spelling.as_bytes();
+    let digits = match bytes {
+        [b'0'] => return true,
+        [b'-', rest @ ..] => rest,
+        _ => bytes,
+    };
+    matches!(digits.first(), Some(b'1'..=b'9'))
+        && digits[1..].iter().all(|byte| byte.is_ascii_digit())
+}
+
 fn decode_fields(
     rest: &mut &str,
     depth: usize,
@@ -533,16 +560,29 @@ fn decode_fields(
 }
 
 fn take_canonical_piece<'a>(rest: &mut &'a str) -> Option<&'a str> {
-    let separator = rest.find(':')?;
-    let length_spelling = &rest[..separator];
-    if length_spelling.is_empty()
-        || !length_spelling.bytes().all(|byte| byte.is_ascii_digit())
-        || (length_spelling.len() > 1 && length_spelling.starts_with('0'))
-    {
+    let bytes = rest.as_bytes();
+    let mut length = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b':' {
+            break;
+        }
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        if index == 1 && bytes[0] == b'0' {
+            return None;
+        }
+        length = length
+            .checked_mul(10)?
+            .checked_add(usize::from(byte - b'0'))?;
+        index += 1;
+    }
+    if index == 0 || index == bytes.len() {
         return None;
     }
-    let length = length_spelling.parse::<usize>().ok()?;
-    let payload = &rest[separator + 1..];
+    let payload = &rest[index + 1..];
     if payload.len() < length || !payload.is_char_boundary(length) {
         return None;
     }
