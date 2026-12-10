@@ -300,7 +300,11 @@ pub(crate) fn resolve_dynamic_relocations(
             .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
     })?;
 
-    let mut plt_bytes = resolver.bytes.clone();
+    let mut plt_bytes = Vec::with_capacity(
+        plan.section(DynamicSectionIndex::ProcedureLinkage)
+            .byte_size as usize,
+    );
+    plt_bytes.extend_from_slice(&resolver.bytes);
     let mut plt_entry_offsets = Vec::with_capacity(plan.linkage.slots.len());
     let mut fixup_list = Vec::new();
     collect_plt_operands(&mut fixup_list, resolver, 0, None)?;
@@ -310,15 +314,19 @@ pub(crate) fn resolve_dynamic_relocations(
         plt_entry_offsets.push(checked_u64(entry_offset, "PLT entry offset")?);
         let request = &plan.imports[slot.request_index];
         let body = image.encoded_import_body(request.symbol_handle)?;
-        let mut bytes = body.bytes.clone();
-        patch_binding_ordinal(plan.target, &mut bytes, body, slot.logical_ordinal)?;
+        plt_bytes.extend_from_slice(&body.bytes);
+        patch_binding_ordinal(
+            plan.target,
+            &mut plt_bytes[entry_offset..],
+            body,
+            slot.logical_ordinal,
+        )?;
         collect_plt_operands(
             &mut fixup_list,
             body,
             entry_offset,
             Some(slot.logical_ordinal),
         )?;
-        plt_bytes.extend_from_slice(&bytes);
     }
 
     let got_plt_len = checked_product(

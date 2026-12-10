@@ -15,7 +15,7 @@ use crate::image_elf::imports::canonical_referenced_imports;
 const HEADER: usize = 64 + 5 * 56;
 const SECTION_COUNT: usize = 14;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Default)]
 struct Section {
     name: u32,
     kind: u32,
@@ -37,13 +37,12 @@ pub(super) fn emit(
         return Err(invalid("shared component has no selected exports"));
     }
     let mut entries = Vec::with_capacity(exports.len());
-    for (position, export) in exports.iter().enumerate() {
+    let mut names: Vec<&[u8]> = Vec::with_capacity(exports.len());
+    let mut commitments: Vec<&[u8; 32]> = Vec::with_capacity(exports.len());
+    for export in exports {
         if export.name.is_empty()
             || export.name.contains(&0)
             || export.slot_commitment == [0; 32]
-            || exports[..position].iter().any(|prior| {
-                prior.name == export.name || prior.slot_commitment == export.slot_commitment
-            })
             || !image.symbol_table.symbols.is_valid(export.symbol)
         {
             return Err(invalid(
@@ -63,7 +62,18 @@ pub(super) fn emit(
                 "component export is not a complete emitted text function",
             ));
         }
+        names.push(export.name.as_slice());
+        commitments.push(&export.slot_commitment);
         entries.push((export.symbol, export.name.as_slice()));
+    }
+    names.sort_unstable();
+    commitments.sort_unstable();
+    if names.windows(2).any(|pair| pair[0] == pair[1])
+        || commitments.windows(2).any(|pair| pair[0] == pair[1])
+    {
+        return Err(invalid(
+            "shared component has absent, duplicate or invalid export custody",
+        ));
     }
     emit_shared_entries(image, None, &entries)
 }
@@ -185,77 +195,73 @@ fn emit_shared_entries(
         .map(|symbol| name_at(&tables.dynstr, symbol.name, "dynamic symbol string"))
         .collect::<Result<Vec<_>, _>>()?;
     tables.sysv_hash = build_sysv_hash(&names)?;
-    let mut sections = vec![Section::default(); SECTION_COUNT];
+    let mut sections = [Section::default(); SECTION_COUNT];
     let mut output = vec![0; HEADER];
     let dynstr = append(&mut output, 1, &tables.dynstr)?;
     set_section(&mut sections, 4, 3, 2, dynstr, tables.dynstr.len(), 1);
-    let dynsym = append(
-        &mut output,
-        8,
-        &vec![
-            0;
-            tables
-                .dynsym
-                .len()
-                .checked_mul(24)
-                .ok_or_else(|| invalid("symbol table overflow"))?
-        ],
-    )?;
-    set_section(&mut sections, 5, 11, 2, dynsym, tables.dynsym.len() * 24, 8);
+    let dynsym_size = tables
+        .dynsym
+        .len()
+        .checked_mul(24)
+        .ok_or_else(|| invalid("symbol table overflow"))?;
+    let dynsym = append_zeros(&mut output, 8, dynsym_size)?;
+    set_section(&mut sections, 5, 11, 2, dynsym, dynsym_size, 8);
     sections[5].link = 4;
     sections[5].information = 1;
     sections[5].entry_size = 24;
-    let mut hash = Vec::new();
+    let hash_offset = align(output.len(), 8)?;
+    output.resize(hash_offset, 0);
     for value in [tables.sysv_hash.bucket_count, tables.sysv_hash.chain_count]
         .into_iter()
         .chain(tables.sysv_hash.buckets.iter().copied())
         .chain(tables.sysv_hash.chains.iter().copied())
     {
-        hash.extend(value.to_le_bytes());
+        output.extend_from_slice(&value.to_le_bytes());
     }
-    let hash_offset = append(&mut output, 8, &hash)?;
-    set_section(&mut sections, 6, 5, 2, hash_offset, hash.len(), 8);
+    let hash_len = output.len() - hash_offset;
+    set_section(&mut sections, 6, 5, 2, hash_offset, hash_len, 8);
     sections[6].link = 5;
     sections[6].entry_size = 4;
-    let versions = tables
-        .versym
-        .iter()
-        .flat_map(|value| value.to_le_bytes())
-        .collect::<Vec<_>>();
-    let version_offset = append(&mut output, 2, &versions)?;
+    let version_offset = align(output.len(), 2)?;
+    output.resize(version_offset, 0);
+    for value in &tables.versym {
+        output.extend_from_slice(&value.to_le_bytes());
+    }
+    let version_len = output.len() - version_offset;
     macro_rules! sec {
         ($a:expr => $b:expr => $c:expr => $d:expr => $e:expr => $f:expr => $g:expr) => {
             set_section($a, $b, $c, $d, $e, $f, $g)
         };
     }
 
-    sec!(&mut sections => 7 => 0x6fff_ffff => 2 => version_offset => versions.len() => 2);
+    sec!(&mut sections => 7 => 0x6fff_ffff => 2 => version_offset => version_len => 2);
     sections[7].link = 5;
     sections[7].entry_size = 2;
-    let mut needs = Vec::new();
+    let need_offset = align(output.len(), 8)?;
+    output.resize(need_offset, 0);
     for need in &tables.verneed {
-        needs.extend(need.version.to_le_bytes());
-        needs.extend(need.count.to_le_bytes());
-        needs.extend(need.file.to_le_bytes());
-        needs.extend(need.auxiliary_offset.to_le_bytes());
-        needs.extend(need.next_offset.to_le_bytes());
+        output.extend_from_slice(&need.version.to_le_bytes());
+        output.extend_from_slice(&need.count.to_le_bytes());
+        output.extend_from_slice(&need.file.to_le_bytes());
+        output.extend_from_slice(&need.auxiliary_offset.to_le_bytes());
+        output.extend_from_slice(&need.next_offset.to_le_bytes());
         for auxiliary in &need.auxiliaries {
-            needs.extend(auxiliary.hash.to_le_bytes());
-            needs.extend(auxiliary.flags.to_le_bytes());
-            needs.extend(auxiliary.other.to_le_bytes());
-            needs.extend(auxiliary.name.to_le_bytes());
-            needs.extend(auxiliary.next_offset.to_le_bytes());
+            output.extend_from_slice(&auxiliary.hash.to_le_bytes());
+            output.extend_from_slice(&auxiliary.flags.to_le_bytes());
+            output.extend_from_slice(&auxiliary.other.to_le_bytes());
+            output.extend_from_slice(&auxiliary.name.to_le_bytes());
+            output.extend_from_slice(&auxiliary.next_offset.to_le_bytes());
         }
     }
-    let need_offset = append(&mut output, 8, &needs)?;
-    sec!(&mut sections => 8 => 0x6fff_fffe => 2 => need_offset => needs.len() => 8);
+    let need_len = output.len() - need_offset;
+    sec!(&mut sections => 8 => 0x6fff_fffe => 2 => need_offset => need_len => 8);
     sections[8].link = 4;
     sections[8].information = tables.verneed.len() as u32;
     let relocation_size = imports
         .len()
         .checked_mul(24)
         .ok_or_else(|| invalid("component relocation table overflow"))?;
-    let relocation_offset = append(&mut output, 8, &vec![0; relocation_size])?;
+    let relocation_offset = append_zeros(&mut output, 8, relocation_size)?;
     sec!(&mut sections => 9 => 4 => 2 => relocation_offset => relocation_size => 8);
     sections[9].link = 5;
     sections[9].information = 10;
@@ -264,7 +270,7 @@ fn emit_shared_entries(
         .len()
         .checked_mul(24)
         .ok_or_else(|| invalid("component data relocation table overflow"))?;
-    let rela_dyn_offset = append(&mut output, 8, &vec![0; rela_dyn_size])?;
+    let rela_dyn_offset = append_zeros(&mut output, 8, rela_dyn_size)?;
     sec!(&mut sections => 12 => 4 => 2 => rela_dyn_offset => rela_dyn_size => 8);
     sections[12].link = 5;
     sections[12].entry_size = 24;
@@ -360,6 +366,12 @@ fn emit_shared_entries(
     };
     let mut relocated = image.clone();
     relocated.memory.text.resize(text_size, 0);
+    let mut import_remap: Vec<Option<(FinalImageSymbolHandle, FinalImageSymbolHandle)>> =
+        if imports.is_empty() {
+            Vec::new()
+        } else {
+            vec![None; relocated.symbol_table.symbols.len()]
+        };
     for (index, import) in imports.iter().enumerate() {
         let procedure = procedure_offset + index * 16;
         let got = got_offset + (index + 3) * 8;
@@ -376,19 +388,29 @@ fn emit_shared_entries(
             size: 16,
             kind: SymbolKind::Function,
         });
-        let uses = relocated
+        let slot = import.symbol_handle.arena_index() as usize;
+        if slot >= import_remap.len() {
+            import_remap.resize(slot + 1, None);
+        }
+        import_remap[slot] = Some((import.symbol_handle, symbol));
+    }
+    if !import_remap.is_empty() {
+        let updates: Vec<_> = relocated
             .relocation_table
             .relocations
             .iter()
-            .filter(|(_, row)| row.symbol_handle == import.symbol_handle)
-            .map(|(handle, _)| handle)
-            .collect::<Vec<_>>();
-        for handle in uses {
+            .filter_map(|(handle, row)| {
+                let (expected, replacement) =
+                    (*import_remap.get(row.symbol_handle.arena_index() as usize)?)?;
+                (expected == row.symbol_handle).then_some((handle, replacement))
+            })
+            .collect();
+        for (handle, replacement) in updates {
             relocated
                 .relocation_table
                 .relocations
                 .get_mut(handle)
-                .symbol_handle = symbol;
+                .symbol_handle = replacement;
         }
     }
     image::apply_relocations(&mut relocated, &layout, "shared ELF component")?;
@@ -483,32 +505,14 @@ fn emit_shared_entries(
     set_section(&mut sections, 11, 6, 3, dynamic_offset, dynamic_size, 8);
     sections[11].link = 4;
     sections[11].entry_size = 16;
-    let mut section_names = vec![0];
-    for (index, name) in [
-        ".text",
-        ".data",
-        ".bss",
-        ".dynstr",
-        ".dynsym",
-        ".hash",
-        ".gnu.version",
-        ".gnu.version_r",
-        ".rela.plt",
-        ".got.plt",
-        ".dynamic",
-        ".rela.dyn",
-        ".shstrtab",
-    ]
-    .iter()
-    .enumerate()
-    {
-        sections[index + 1].name =
-            u32::try_from(section_names.len()).map_err(|_| invalid("section strings overflow"))?;
-        section_names.extend(name.as_bytes());
-        section_names.push(0);
+    const SHARED_SECTION_NAMES: &[u8] = b"\0.text\0.data\0.bss\0.dynstr\0.dynsym\0.hash\0.gnu.version\0.gnu.version_r\0.rela.plt\0.got.plt\0.dynamic\0.rela.dyn\0.shstrtab\0";
+    const SHARED_SECTION_NAME_OFFSETS: [u32; 13] =
+        [1, 7, 13, 18, 26, 34, 40, 53, 68, 78, 87, 96, 106];
+    for (index, &name_offset) in SHARED_SECTION_NAME_OFFSETS.iter().enumerate() {
+        sections[index + 1].name = name_offset;
     }
-    let names_offset = append(&mut output, 1, &section_names)?;
-    sec!(&mut sections => 13 => 3 => 0 => names_offset => section_names.len() => 1);
+    let names_offset = append(&mut output, 1, SHARED_SECTION_NAMES)?;
+    sec!(&mut sections => 13 => 3 => 0 => names_offset => SHARED_SECTION_NAMES.len() => 1);
     sections[13].address = 0;
     let section_offset = align(output.len(), 8)?;
     output.resize(section_offset + SECTION_COUNT * 64, 0);
@@ -594,6 +598,14 @@ fn append(output: &mut Vec<u8>, alignment: usize, bytes: &[u8]) -> Result<usize,
         .ok_or_else(|| invalid("section extent overflow"))?;
     output.resize(offset, 0);
     output.extend_from_slice(bytes);
+    Ok(offset)
+}
+fn append_zeros(output: &mut Vec<u8>, alignment: usize, len: usize) -> Result<usize, Diagnostic> {
+    let offset = align(output.len(), alignment)?;
+    let end = offset
+        .checked_add(len)
+        .ok_or_else(|| invalid("section extent overflow"))?;
+    output.resize(end, 0);
     Ok(offset)
 }
 fn set_section(
