@@ -1,0 +1,8 @@
+use payload_entry_test.omg as petest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_payload_entry" };
+    _ = builder.tests.group::<|petest|::PsiSemanticsPayloadEntryTests::run>();
+}

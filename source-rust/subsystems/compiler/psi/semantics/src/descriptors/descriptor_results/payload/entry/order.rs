@@ -64,12 +64,12 @@ pub(crate) fn derive(
         return None;
     };
     let addend = IntegerMathTerm::Subtract(Box::new(goal_left.clone()), Box::new(left.clone()));
-    let translated_left = IntegerMathTerm::Add(Box::new(left.clone()), Box::new(addend.clone()));
     let translated_right = IntegerMathTerm::Add(Box::new(right.clone()), Box::new(addend.clone()));
     let upper = primitive(
         context,
         Proposition::IntegerMathLessOrEqual(translated_right.clone(), goal_right.clone()),
     )?;
+    let translated_left = IntegerMathTerm::Add(Box::new(left.clone()), Box::new(addend.clone()));
     relation = ProofNode {
         conclusion: Proposition::IntegerMathLessOrEqual(translated_left, translated_right),
         rule: ProofRule::IntegerMathOrderTranslation {
