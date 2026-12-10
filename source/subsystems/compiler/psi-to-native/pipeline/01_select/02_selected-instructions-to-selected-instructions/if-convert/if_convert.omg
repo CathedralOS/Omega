@@ -1,0 +1,366 @@
+// Diamond and triangle if-conversion to `SelectI64` (`csel`):
+// arm safety/budget checks, local-frame store/load matching, condition
+// inversion, arm-chain following, and symmetric/asymmetric multi-def validation.
+// Mirrors `selected_rewrites/vector_promotion/if_convert.rs`.
+
+public const MAX_PER_ARM_INSTS: u64 = 6u64;
+public const MAX_PER_ARM_NON_COPY: u64 = 3u64;
+public const MAX_TOTAL_NON_COPY: u64 = 4u64;
+public const MAX_RETURN_PER_ARM_INSTS: u64 = 16u64;
+public const MAX_RETURN_PER_ARM_NON_COPY: u64 = 12u64;
+public const MAX_RETURN_TOTAL_NON_COPY: u64 = 14u64;
+public const MAX_SELECTS_PER_DIAMOND: u64 = 4u64;
+public const MAX_ARM_CHAIN_LEN: u64 = 4u64;
+
+public const COND_NE: u8 = 0u8;
+public const COND_EQ: u8 = 1u8;
+public const COND_LT: u8 = 2u8;
+public const COND_GE: u8 = 3u8;
+public const COND_LE: u8 = 4u8;
+public const COND_GT: u8 = 5u8;
+public const COND_LO: u8 = 6u8;
+public const COND_HS: u8 = 7u8;
+public const COND_LS: u8 = 8u8;
+public const COND_HI: u8 = 9u8;
+
+public data ArmInst [copy] {
+    is_pure_gpr64: bool;
+    is_copy: bool;
+    has_mem_access: bool;
+    has_obligation: bool;
+    uses_flags: bool;
+    clobbers_flags: bool;
+    defines_flags: bool;
+}
+
+public data ChainBlock [copy] {
+    pred_count: u64;
+    is_plain_jump: bool;
+    jump_target: u64;
+    has_params: bool;
+    has_bindings: bool;
+    removed: bool;
+    touched: bool;
+}
+
+public data ChainResult [copy] {
+    end_idx: u64;
+    chain_len: u64;
+}
+
+public data MdefAudit [copy] {
+    admitted: bool;
+    shared_count: u64;
+    asymmetric_count: u64;
+}
+
+// Mirrors `if_convert.rs::local_frame_load_matches`.
+public machine local_frame_load_matches(
+    store_slot: u32,
+    store_off: u32,
+    store_width: u8,
+    load_slot: u32,
+    load_off: u32,
+    load_width: u8,
+    stored_is_bool_01: bool
+) -> bool {
+    let same_addr: bool = store_slot == load_slot && store_off == load_off && store_width == load_width;
+    match !same_addr {
+        true -> false,
+        _ ->
+            match store_width == 8u8 {
+                true -> true,
+                _ -> (store_width == 4u8 || store_width == 2u8 || store_width == 1u8) && stored_is_bool_01
+            }
+    }
+}
+
+public machine invert_select_condition(
+    cond: u8
+) -> u8 {
+    match cond == COND_NE {
+        true -> COND_EQ,
+        _ ->
+            match cond == COND_EQ {
+                true -> COND_NE,
+                _ ->
+                    match cond == COND_LT {
+                        true -> COND_GE,
+                        _ ->
+                            match cond == COND_GE {
+                                true -> COND_LT,
+                                _ ->
+                                    match cond == COND_LE {
+                                        true -> COND_GT,
+                                        _ ->
+                                            match cond == COND_GT {
+                                                true -> COND_LE,
+                                                _ ->
+                                                    match cond == COND_LO {
+                                                        true -> COND_HS,
+                                                        _ ->
+                                                            match cond == COND_HS {
+                                                                true -> COND_LO,
+                                                                _ ->
+                                                                    match cond == COND_LS {
+                                                                        true -> COND_HI,
+                                                                        _ -> COND_LS
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Checks whether a slice of arm instructions is side-effect-free, within the
+// per-arm instruction/non-copy limits, and preserves live condition flags
+// unless `allow_flag_clobber` is true. Mirrors `arm_instructions_are_safe_with_limits`.
+public machine arm_instructions_are_safe(
+    insts: @[ArmInst],
+    count: u64,
+    allow_flag_clobber: bool,
+    max_insts: u64,
+    max_non_copy: u64
+) -> bool
+    requires count <= insts.length
+{
+    match count > max_insts {
+        true -> false,
+        _ -> scan(insts, 0u64, count, allow_flag_clobber, max_non_copy, 0u64, false)
+    }
+
+    machine scan(
+        insts: @[ArmInst],
+        i: u64,
+        n: u64,
+        allow_flag_clobber: bool,
+        max_non_copy: u64,
+        non_copy: u64,
+        local_flags_defined: bool
+    ) -> bool
+        requires n <= insts.length && i <= n && non_copy <= i
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let row: ArmInst = insts[i];
+                let bad_op: bool = !row.is_pure_gpr64 || row.has_mem_access || row.has_obligation;
+                let bad_flags: bool = (row.uses_flags && !local_flags_defined) || ((row.clobbers_flags || row.defines_flags) && !allow_flag_clobber);
+                match bad_op || bad_flags {
+                    true -> false,
+                    _ -> {
+                        let next_nc: u64 = match !row.is_copy {
+                            true -> non_copy + 1u64,
+                            _ -> non_copy
+                        };
+                        match next_nc > max_non_copy {
+                            true -> false,
+                            _ -> {
+                                let next_flags: bool = match row.defines_flags {
+                                    true -> true,
+                                    _ ->
+                                        match row.clobbers_flags {
+                                            true -> false,
+                                            _ -> local_flags_defined
+                                        }
+                                };
+                                scan(insts, i + 1u64, n, allow_flag_clobber, max_non_copy, next_nc, next_flags)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Follows a chain of single-predecessor plain-jump arm blocks up to `MAX_ARM_CHAIN_LEN`.
+// Mirrors `if_convert.rs::follow_arm_chain`.
+public machine follow_arm_chain(
+    blocks: @[ChainBlock],
+    count: u64,
+    start_idx: u64,
+    header_idx: u64,
+    entry_idx: u64,
+    out_chain: @mutable [u64]
+) -> ChainResult
+    requires count <=
+    blocks.length && MAX_ARM_CHAIN_LEN <= out_chain.length
+{
+    step(blocks, count, start_idx, header_idx, entry_idx, out_chain, 0u64, MAX_ARM_CHAIN_LEN)
+
+    machine in_chain(
+        chain: @[u64],
+        len: u64,
+        i: u64,
+        target: u64
+    ) -> bool
+        requires len <= chain.length && i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            true ->
+                match chain[i] == target {
+                    true -> true,
+                    _ -> in_chain(chain, len, i + 1u64, target)
+                },
+            _ -> false
+        }
+    }
+
+    machine step(
+        blocks: @[ChainBlock],
+        count: u64,
+        cur_idx: u64,
+        header_idx: u64,
+        entry_idx: u64,
+        out_chain: @mutable [u64],
+        len: u64,
+        rem: u64
+    ) -> ChainResult
+        requires count <=
+        blocks.length && MAX_ARM_CHAIN_LEN <= out_chain.length && len <= MAX_ARM_CHAIN_LEN && rem <= MAX_ARM_CHAIN_LEN && len + rem == MAX_ARM_CHAIN_LEN
+        terminates by rem
+    {
+        transition rem > 0u64 && cur_idx < count {
+            true -> {
+                let blk: ChainBlock = blocks[cur_idx];
+                let stop: bool = cur_idx == entry_idx || cur_idx == header_idx || blk.removed || blk.touched || blk.pred_count != 1u64 || blk.has_params
+                    || blk.has_bindings || !blk.is_plain_jump || blk.jump_target >= count || blk.jump_target == cur_idx || in_chain(
+                    out_chain,
+                    len,
+                    0u64,
+                    cur_idx
+                );
+                match stop {
+                    true -> ChainResult { end_idx: cur_idx, chain_len: len },
+                    _ -> {
+                        out_chain[len] = cur_idx;
+                        step(blocks, count, blk.jump_target, header_idx, entry_idx, out_chain, len + 1u64, rem - 1u64)
+                    }
+                }
+            },
+            _ -> ChainResult { end_idx: cur_idx, chain_len: len }
+        }
+    }
+}
+
+// Audits sorted multi-def destination sets of the `then` and `else` arms:
+// computes union size (`shared_count`) and symmetric difference (`asymmetric_count`),
+// verifying every asymmetric multi-def is in sorted `live_before_branch` and
+// `binding_selects + shared_count + sunk_store <= MAX_SELECTS_PER_DIAMOND`.
+public machine audit_diamond_mdefs(
+    then_mdefs: @[u32],
+    then_len: u64,
+    else_mdefs: @[u32],
+    else_len: u64,
+    live_before_branch: @[u32],
+    live_len: u64,
+    binding_selects: u64,
+    has_sunk_store: bool
+) -> MdefAudit
+    requires then_len <= then_mdefs.length && else_len <= else_mdefs.length && live_len <= live_before_branch.length
+{
+    let sunk: u64 = match has_sunk_store {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let rem_init: u64 = match then_len <= 18446744073709551615u64 - else_len {
+        true -> then_len + else_len,
+        _ -> 18446744073709551615u64
+    };
+    merge_scan(then_mdefs, then_len, else_mdefs, else_len, live_before_branch, live_len, 0u64, 0u64, 0u64, 0u64, true, binding_selects, sunk, rem_init)
+
+    machine contains_sorted(
+        arr: @[u32],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        target: u32
+    ) -> bool
+        requires lo <= hi && hi <= arr.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u32 = arr[mid];
+                match v == target {
+                    true -> true,
+                    _ ->
+                        match v < target {
+                            true -> contains_sorted(arr, mid + 1u64, hi, rem - 1u64, target),
+                            _ -> contains_sorted(arr, lo, mid, rem - 1u64, target)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine merge_scan(
+        a: @[u32],
+        na: u64,
+        b: @[u32],
+        nb: u64,
+        live: @[u32],
+        nl: u64,
+        i: u64,
+        j: u64,
+        shared: u64,
+        asym: u64,
+        live_ok: bool,
+        binding_selects: u64,
+        sunk: u64,
+        rem: u64
+    ) -> MdefAudit
+        requires na <= a.length && nb <= b.length && nl <= live.length && i <= na && j <= nb
+        terminates by rem
+    {
+        transition (i < na || j < nb) && rem > 0u64 {
+            true -> {
+                let take_a: bool = i < na && (j >= nb || a[i] < b[j]);
+                let take_b: bool = j < nb && (i >= na || b[j] < a[i]);
+                let next_shared: u64 = match shared < 18446744073709551615u64 {
+                    true -> shared + 1u64,
+                    _ -> shared
+                };
+                match take_a {
+                    true -> {
+                        let ok: bool = live_ok && contains_sorted(live, 0u64, nl, nl, a[i]);
+                        let next_asym: u64 = match asym < 18446744073709551615u64 {
+                            true -> asym + 1u64,
+                            _ -> asym
+                        };
+                        merge_scan(a, na, b, nb, live, nl, i + 1u64, j, next_shared, next_asym, ok, binding_selects, sunk, rem - 1u64)
+                    },
+                    _ ->
+                        match take_b {
+                            true -> {
+                                let ok: bool = live_ok && contains_sorted(live, 0u64, nl, nl, b[j]);
+                                let next_asym: u64 = match asym < 18446744073709551615u64 {
+                                    true -> asym + 1u64,
+                                    _ -> asym
+                                };
+                                merge_scan(a, na, b, nb, live, nl, i, j + 1u64, next_shared, next_asym, ok, binding_selects, sunk, rem - 1u64)
+                            },
+                            _ -> merge_scan(a, na, b, nb, live, nl, i + 1u64, j + 1u64, next_shared, asym, live_ok, binding_selects, sunk, rem - 1u64)
+                        }
+                }
+            },
+            _ -> {
+                let cap_ok: bool = binding_selects <= MAX_SELECTS_PER_DIAMOND && shared <= MAX_SELECTS_PER_DIAMOND - binding_selects && sunk <= (MAX_SELECTS_PER_DIAMOND - binding_selects) - shared;
+                MdefAudit {
+                    admitted: live_ok && cap_ok,
+                    shared_count: shared,
+                    asymmetric_count: asym
+                }
+            }
+        }
+    }
+}
