@@ -61,6 +61,26 @@ pub(crate) fn access_ram_correspondence(
     )
 }
 
+fn structural_types_are_dense(declarations: &[terminal_psi::StructuralTypeDeclaration]) -> bool {
+    declarations
+        .iter()
+        .enumerate()
+        .all(|(index, row)| row.id.get() == (index + 1) as u64)
+}
+
+fn lookup_structural_type(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+    dense: bool,
+    id: StructuralTypeId,
+) -> Option<&terminal_psi::StructuralTypeDeclaration> {
+    if dense {
+        return usize::try_from(id.get().checked_sub(1)?)
+            .ok()
+            .and_then(|index| declarations.get(index));
+    }
+    declarations.iter().find(|row| row.id == id)
+}
+
 pub fn access_ram_plan_correspondence(
     declarations: &[terminal_psi::StructuralTypeDeclaration],
     plans: &[terminal_psi::TerminalAccessViewPlan],
@@ -76,18 +96,18 @@ pub fn access_ram_plan_correspondence(
     let (source_byte_length, _) =
         crate::reference_storage_layout(declarations.iter(), source_schema)
             .ok_or_else(|| "RAM source has no complete contiguous declared storage".to_owned())?;
+    let dense = structural_types_are_dense(declarations);
     let StructuralTypeShape::Record {
         fields: schema_fields,
         ..
-    } = &declarations
-        .iter()
-        .find(|row| row.id == source_schema)
+    } = &lookup_structural_type(declarations, dense, source_schema)
         .ok_or_else(|| "RAM source schema is missing".to_owned())?
         .shape
     else {
         return Err("RAM interpretation requires its exact record schema".to_owned());
     };
-    let mut fields = Vec::new();
+    let mut fields = Vec::with_capacity(plan.fields.len());
+    let mut path = Vec::new();
     'fields: for field in &plan.fields {
         let access = plan
             .placement
@@ -106,7 +126,8 @@ pub fn access_ram_plan_correspondence(
         let (Some(source_field), None) = (selected.next(), selected.next()) else {
             return Err("RAM interpretation lost its unique source field".to_owned());
         };
-        let mut path = vec![StructuralPathSegment::Field(source_field.identity)];
+        path.clear();
+        path.push(StructuralPathSegment::Field(source_field.identity));
         if let Some(region) = plan.placement.access().field_region(access.key()) {
             let source_region =
                 crate::reference_storage_region(declarations.iter(), source_schema, &path)
@@ -123,11 +144,7 @@ pub fn access_ram_plan_correspondence(
                 .as_structural()
                 .ok_or_else(|| "RAM region source is not structural".to_owned())?;
             loop {
-                match declarations
-                    .iter()
-                    .find(|row| row.id == child)
-                    .map(|row| &row.shape)
-                {
+                match lookup_structural_type(declarations, dense, child).map(|row| &row.shape) {
                     Some(StructuralTypeShape::FixedArray {
                         element,
                         length: terminal_psi::ArrayExtent::Literal(length),

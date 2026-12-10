@@ -23,10 +23,13 @@ pub fn validate_access_view_referent(
     if qualifications.windows(2).any(|pair| pair[0] >= pair[1]) {
         return Err(AccessViewReferentError::QualificationsNonCanonical);
     }
-    if declared_structural_type(module, structural_type).is_none() {
+    let declarations = &module.types.structural_types;
+    let dense = structural_types_are_dense(declarations);
+    let Some(root_declaration) = declared_structural_type(declarations, dense, structural_type)
+    else {
         return Err(AccessViewReferentError::BackingUndeclared(structural_type));
-    }
-    if resolve_referent_place(module, structural_type, path).is_none() {
+    };
+    if resolve_referent_place(declarations, dense, root_declaration, path).is_none() {
         return Err(AccessViewReferentError::RangeUnresolved);
     }
     for domain in qualifications {
@@ -40,13 +43,24 @@ pub fn validate_access_view_referent(
     Ok(())
 }
 
+fn structural_types_are_dense(declarations: &[StructuralTypeDeclaration]) -> bool {
+    declarations
+        .iter()
+        .enumerate()
+        .all(|(index, declaration)| declaration.id.get() == (index + 1) as u64)
+}
+
 fn declared_structural_type(
-    module: &TerminalModule,
+    declarations: &[StructuralTypeDeclaration],
+    dense: bool,
     structural_type: StructuralTypeId,
 ) -> Option<&StructuralTypeDeclaration> {
-    let mut matching = module
-        .types
-        .structural_types
+    if dense {
+        return usize::try_from(structural_type.get().checked_sub(1)?)
+            .ok()
+            .and_then(|index| declarations.get(index));
+    }
+    let mut matching = declarations
         .iter()
         .filter(|declaration| declaration.id == structural_type);
     let declaration = matching.next()?;
@@ -54,13 +68,17 @@ fn declared_structural_type(
 }
 
 fn resolve_referent_place(
-    module: &TerminalModule,
-    root: StructuralTypeId,
+    declarations: &[StructuralTypeDeclaration],
+    dense: bool,
+    root_declaration: &StructuralTypeDeclaration,
     path: &[StructuralPathSegment],
 ) -> Option<StructuralTypeId> {
-    let mut structural_type = root;
-    for segment in path {
-        let declaration = declared_structural_type(module, structural_type)?;
+    let mut declaration = root_declaration;
+    let mut structural_type = root_declaration.id;
+    for (index, segment) in path.iter().enumerate() {
+        if index > 0 {
+            declaration = declared_structural_type(declarations, dense, structural_type)?;
+        }
         structural_type = match (segment, &declaration.shape) {
             (
                 StructuralPathSegment::Field(identity),
@@ -73,7 +91,7 @@ fn resolve_referent_place(
                     StructuralFieldType::Structural(next) => *next,
                     leaf => {
                         leaf.canonical_leaf_type()?
-                            .leaf_declaration(module.types.structural_types.iter())?
+                            .leaf_declaration(declarations.iter())?
                             .id
                     }
                 }
@@ -110,27 +128,31 @@ pub fn access_view_input_parameter<'module>(
     if declaration.machine.identity() != row.source_machine_identity {
         return Err(AccessViewInputError::MachineIdentityMismatch);
     }
-    if !module
-        .types
-        .structural_types
-        .iter()
-        .any(|carrier| carrier.identity == row.carrier_identity)
-    {
+    let parameter = machine
+        .structural_parameters
+        .get(row.runtime_position as usize);
+    let target_type = parameter.map(|param| param.structural_type);
+    let mut has_carrier_identity = false;
+    let mut carrier_for_param = None;
+    for carrier in &module.types.structural_types {
+        if carrier.identity == row.carrier_identity {
+            has_carrier_identity = true;
+        }
+        if carrier_for_param.is_none() && target_type == Some(carrier.id) {
+            carrier_for_param = Some(carrier);
+        }
+        if has_carrier_identity && (target_type.is_none() || carrier_for_param.is_some()) {
+            break;
+        }
+    }
+    if !has_carrier_identity {
         return Err(AccessViewInputError::CarrierIdentityMissing);
     }
     if declaration.state.identity() != row.source_state_identity {
         return Err(AccessViewInputError::StateIdentityMismatch);
     }
-    let parameter = machine
-        .structural_parameters
-        .get(row.runtime_position as usize)
-        .ok_or(AccessViewInputError::ParameterMissing)?;
-    let carrier = module
-        .types
-        .structural_types
-        .iter()
-        .find(|carrier| carrier.id == parameter.structural_type)
-        .ok_or(AccessViewInputError::CarrierIdentityMissing)?;
+    let parameter = parameter.ok_or(AccessViewInputError::ParameterMissing)?;
+    let carrier = carrier_for_param.ok_or(AccessViewInputError::CarrierIdentityMissing)?;
     if carrier.identity != row.carrier_identity {
         return Err(AccessViewInputError::CarrierMismatch);
     }
