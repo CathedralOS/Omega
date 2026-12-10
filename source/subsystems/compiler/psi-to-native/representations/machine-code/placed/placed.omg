@@ -1,0 +1,236 @@
+// Issued placed text sections, placed body evidence, and retained frame applications
+// produced by stage 12 for object publication and independent replay verification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/placed/src/lib.rs` 1:1.
+
+use branches.omg as br;
+
+// check_installed_branches status codes.
+public const CHECK_BRANCHES_OK: u8 = 0u8;
+public const CHECK_BRANCHES_ERR_NOT_REQUESTED: u8 = 1u8;
+public const CHECK_BRANCHES_ERR_MISSING_FUNCTION: u8 = 2u8;
+public const CHECK_BRANCHES_ERR_RECORDED_ERROR: u8 = 3u8;
+public const CHECK_BRANCHES_ERR_LENGTH_MISMATCH: u8 = 4u8;
+public const CHECK_BRANCHES_ERR_BYTES_MISMATCH: u8 = 5u8;
+public const CHECK_BRANCHES_ERR_INVALID_SPAN: u8 = 6u8;
+
+public data PlacedBodyEvidenceSummary [copy] {
+    bindings_digest: [u8; 32];
+    code_digest: [u8; 32];
+    has_installed_branch_checks: bool;
+    branches_start: u64;
+    branches_len: u64;
+}
+
+public data PlacedFunctionTextSummary [copy] {
+    contracts_digest: [u8; 32];
+    encoding_subject_digest: [u8; 32];
+    body: PlacedBodyEvidenceSummary;
+    text_section_digest: [u8; 32];
+    has_native_layouts: bool;
+    native_layout_count: u64;
+    fixed_activation_count: u64;
+    selection_identity: [u8; 32];
+}
+
+public data RetainedFrameApplicationSummary [copy] {
+    layout_digest: [u8; 32];
+    exits_digest: [u8; 32];
+    unframed_digest: [u8; 32];
+    placed_body: PlacedBodyEvidenceSummary;
+}
+
+public data BranchCheckOutcome [copy] {
+    status: u8;
+    recorded_error: |br|::RelativeBranchError;
+    checked_index: u64;
+}
+
+public machine placed_body_has_branch_checks(
+    evidence: PlacedBodyEvidenceSummary
+) -> bool {
+    evidence.has_installed_branch_checks
+}
+
+// Find an InstalledFunctionBranches entry by MachineId using O(1) dense 1-based probe + binary search.
+public machine find_installed_branches(
+    entries: @[|br|::InstalledFunctionBranches],
+    machine: u64
+) -> u64
+    terminates?
+{
+    transition machine > 0u64 {
+        true -> {
+            let probe: u64 =
+            machine -1u64;
+            transition probe < entries.length {
+                true -> {
+                    transition entries[probe].machine == machine {
+                        true -> probe,
+                        _ -> bsearch(entries, machine, 0u64, entries.length)
+                    }
+                },
+                _ -> bsearch(entries, machine, 0u64, entries.length)
+            }
+        },
+        _ -> bsearch(entries, machine, 0u64, entries.length)
+    }
+
+    machine bsearch(
+        buf: @[|br|::InstalledFunctionBranches],
+        target: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi
+        requires hi <= buf.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: u64 = buf[mid].
+                machine;
+                transition cur == target {
+                    true -> mid,
+                    _ -> {
+                        transition cur < target {
+                            true -> bsearch(buf, target, mid + 1u64, hi),
+                            _ -> bsearch(buf, target, lo, mid)
+                        }
+                    }
+                }
+            },
+            _ -> buf.length
+        }
+    }
+}
+
+// Mirrors `PlacedBodyEvidence::check_installed_branches`.
+public machine check_installed_branches(
+    evidence: PlacedBodyEvidenceSummary,
+    all_entries: @[|br|::InstalledFunctionBranches],
+    all_rows: @[|br|::CheckedBranchSpan],
+    all_bytes: @[u8],
+    machine: u64,
+    actual_bytes: @[u8]
+) -> BranchCheckOutcome
+    terminates?
+{
+    let no_err: |br|::RelativeBranchError = |br|::branch_error_none();
+    transition !evidence.has_installed_branch_checks {
+        true -> BranchCheckOutcome {
+                status: CHECK_BRANCHES_ERR_NOT_REQUESTED,
+                recorded_error: no_err,
+                checked_index: 0u64
+            },
+        _ -> {
+            transition evidence.branches_start <= all_entries.length && evidence.branches_len <= all_entries.length - evidence.branches_start {
+                true -> {
+                    let entries: @[|br|::InstalledFunctionBranches] = all_entries[evidence.branches_start..evidence.branches_start + evidence.branches_len];
+                    let idx: u64 = find_installed_branches(entries, machine);
+                    transition idx < entries.length {
+                        true -> {
+                            let entry: |br|::InstalledFunctionBranches = entries[idx];
+                            transition entry.error.kind != |br|::BRANCH_ERR_NONE {
+                                true -> BranchCheckOutcome {
+                                        status: CHECK_BRANCHES_ERR_RECORDED_ERROR,
+                                        recorded_error: entry.error,
+                                        checked_index: idx
+                                    },
+                                _ -> {
+                                    let chk: |br|::CheckedFunctionBranchesSummary = entry.checked;
+                                    let r_start: u64 = chk.rows_start;
+                                    let r_len: u64 = chk.rows_len;
+                                    let b_start: u64 = chk.bytes_start;
+                                    let b_len: u64 = chk.bytes_len;
+                                    transition r_start <= all_rows.length {
+                                        true -> {
+                                            transition r_len <= all_rows.length - r_start {
+                                                true -> {
+                                                    transition b_start <= all_bytes.length {
+                                                        true -> {
+                                                            transition b_len <= all_bytes.length - b_start {
+                                                                true -> {
+                                                                    let r_slice: @[|br|::CheckedBranchSpan] = all_rows[r_start..r_start + r_len];
+                                                                    let b_slice: @[u8] = all_bytes[b_start..b_start + b_len];
+                                                                    let v: u8 = |br|::checked_branches_verify_bytes(
+                                                                        chk.function_length,
+                                                                        r_slice,
+                                                                        b_slice,
+                                                                        actual_bytes
+                                                                    );
+                                                                    match v {
+                                                                        0u8 ->
+                                                                            BranchCheckOutcome {
+                                                                                status: CHECK_BRANCHES_OK,
+                                                                                recorded_error: no_err,
+                                                                                checked_index: idx
+                                                                            },
+                                                                        1u8 ->
+                                                                            BranchCheckOutcome {
+                                                                                status: CHECK_BRANCHES_ERR_LENGTH_MISMATCH,
+                                                                                recorded_error: no_err,
+                                                                                checked_index: idx
+                                                                            },
+                                                                        2u8 ->
+                                                                            BranchCheckOutcome {
+                                                                                status: CHECK_BRANCHES_ERR_BYTES_MISMATCH,
+                                                                                recorded_error: no_err,
+                                                                                checked_index: idx
+                                                                            },
+                                                                        _ ->
+                                                                            BranchCheckOutcome {
+                                                                                status: CHECK_BRANCHES_ERR_INVALID_SPAN,
+                                                                                recorded_error: no_err,
+                                                                                checked_index: idx
+                                                                            }
+                                                                    }
+                                                                },
+                                                                _ ->
+                                                                    BranchCheckOutcome {
+                                                                        status: CHECK_BRANCHES_ERR_INVALID_SPAN,
+                                                                        recorded_error: no_err,
+                                                                        checked_index: idx
+                                                                    }
+                                                            }
+                                                        },
+                                                        _ ->
+                                                            BranchCheckOutcome {
+                                                                status: CHECK_BRANCHES_ERR_INVALID_SPAN,
+                                                                recorded_error: no_err,
+                                                                checked_index: idx
+                                                            }
+                                                    }
+                                                },
+                                                _ -> BranchCheckOutcome {
+                                                        status: CHECK_BRANCHES_ERR_INVALID_SPAN,
+                                                        recorded_error: no_err,
+                                                        checked_index: idx
+                                                    }
+                                            }
+                                        },
+                                        _ -> BranchCheckOutcome {
+                                                status: CHECK_BRANCHES_ERR_INVALID_SPAN,
+                                                recorded_error: no_err,
+                                                checked_index: idx
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> BranchCheckOutcome {
+                                status: CHECK_BRANCHES_ERR_MISSING_FUNCTION,
+                                recorded_error: no_err,
+                                checked_index: 0u64
+                            }
+                    }
+                },
+                _ -> BranchCheckOutcome {
+                        status: CHECK_BRANCHES_ERR_INVALID_SPAN,
+                        recorded_error: no_err,
+                        checked_index: 0u64
+                    }
+            }
+        }
+    }
+}

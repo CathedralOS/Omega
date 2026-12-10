@@ -1,0 +1,243 @@
+// Checked relative-branch records carried with placed body evidence.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/placed/src/branches.rs` 1:1.
+// RelativeBranchError tags.
+public const BRANCH_ERR_NONE: u8 = 0u8;
+public const BRANCH_ERR_MISSING_FUNCTION: u8 = 1u8;
+public const BRANCH_ERR_SOURCE_SHAPE_MISMATCH: u8 = 2u8;
+public const BRANCH_ERR_MISSING_TARGET_BLOCK: u8 = 3u8;
+public const BRANCH_ERR_FALLTHROUGH_MISMATCH: u8 = 4u8;
+public const BRANCH_ERR_EFFECTS_MISMATCH: u8 = 5u8;
+public const BRANCH_ERR_BRANCH_BYTES: u8 = 6u8;
+public const BRANCH_ERR_OFFSET_OVERFLOW: u8 = 7u8;
+public const BRANCH_ERR_ARTIFACT_MISMATCH: u8 = 8u8;
+
+// VerifyBytes status codes.
+public const VERIFY_BYTES_OK: u8 = 0u8;
+public const VERIFY_BYTES_ERR_LENGTH: u8 = 1u8;
+public const VERIFY_BYTES_ERR_MISMATCH: u8 = 2u8;
+public const VERIFY_BYTES_ERR_INVALID_SPAN: u8 = 3u8;
+
+public data RelativeBranchError [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data CheckedBranchSpan [copy] {
+    instruction: u64;
+    offset: u64;
+    checked_start: u64;
+    checked_end: u64;
+}
+
+public data CheckedFunctionBranchesSummary [copy] {
+    function_length: u64;
+    rows_start: u64;
+    rows_len: u64;
+    bytes_start: u64;
+    bytes_len: u64;
+}
+
+public data InstalledFunctionBranches [copy] {
+    machine: u64;
+    error: RelativeBranchError;
+    checked: CheckedFunctionBranchesSummary;
+}
+
+public machine branch_error_none(
+) -> RelativeBranchError {
+    RelativeBranchError { kind: BRANCH_ERR_NONE, id: 0u64 }
+}
+
+// Mirrors `CheckedFunctionBranches::from_placement` sorting invariant:
+// checks sortedness in one pass first, only sorting in place when out of order.
+public machine sort_branch_spans_by_instruction(
+    rows: @mutable [CheckedBranchSpan]
+)
+    terminates?
+{
+    transition is_sorted(rows, 1u64) {
+        true -> {
+        },
+        _ -> insertion_sort(rows, 1u64)
+    }
+
+    machine is_sorted(
+        buf: @[CheckedBranchSpan],
+        i: u64
+    ) -> bool
+        requires i >= 1u64
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                transition buf[i - 1u64].instruction <= buf[i].instruction {
+                    true -> is_sorted(buf, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine shift_row(
+        buf: @mutable [CheckedBranchSpan],
+        j: u64,
+        key: CheckedBranchSpan
+    )
+        requires j < buf.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: CheckedBranchSpan = buf[j - 1u64];
+                transition prev.instruction > key.instruction {
+                    true -> {
+                        buf[j] = prev;
+                        shift_row(buf, j - 1u64, key)
+                    },
+                    _ -> {
+                        buf[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                buf[0u64] = key;
+            }
+        }
+    }
+
+    machine insertion_sort(
+        buf: @mutable [CheckedBranchSpan],
+        i: u64
+    )
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                let key: CheckedBranchSpan = buf[i];
+                shift_row(buf, i, key);
+                insertion_sort(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `CheckedFunctionBranches::contains` with O(1) dense 0-based instruction probe + binary search.
+public machine checked_branches_contains(
+    rows: @[CheckedBranchSpan],
+    instruction: u64
+) -> bool
+    terminates?
+{
+    transition instruction < rows.length {
+        true -> {
+            transition rows[instruction].instruction == instruction {
+                true -> true,
+                _ -> bsearch(rows, instruction, 0u64, rows.length)
+            }
+        },
+        _ -> bsearch(rows, instruction, 0u64, rows.length)
+    }
+
+    machine bsearch(
+        buf: @[CheckedBranchSpan],
+        target: u64,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires lo <= hi
+        requires hi <= buf.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: u64 = buf[mid].instruction;
+                transition cur == target {
+                    true -> true,
+                    _ -> {
+                        transition cur < target {
+                            true -> bsearch(buf, target, mid + 1u64, hi),
+                            _ -> bsearch(buf, target, lo, mid)
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `CheckedFunctionBranches::verify_bytes`.
+public machine checked_branches_verify_bytes(
+    function_length: u64,
+    rows: @[CheckedBranchSpan],
+    expected_pool: @[u8],
+    actual: @[u8]
+) -> u8
+    terminates?
+{
+    transition actual.length != function_length {
+        true -> VERIFY_BYTES_ERR_LENGTH,
+        _ -> check_rows(rows, expected_pool, actual, 0u64)
+    }
+
+    machine bytes_match(
+        expected: @[u8],
+        exp_start: u64,
+        actual_buf: @[u8],
+        act_start: u64,
+        len: u64,
+        k: u64
+    ) -> bool
+        requires exp_start <= expected.length
+        requires len <= expected.length - exp_start
+        requires act_start <= actual_buf.length
+        requires len <= actual_buf.length - act_start
+        requires k <= len
+        terminates?
+    {
+        transition k < len {
+            true -> {
+                transition expected[exp_start + k] == actual_buf[act_start + k] {
+                    true -> bytes_match(expected, exp_start, actual_buf, act_start, len, k + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine check_rows(
+        spans: @[CheckedBranchSpan],
+        pool: @[u8],
+        actual_buf: @[u8],
+        i: u64
+    ) -> u8
+        terminates?
+    {
+        transition i < spans.length {
+            true -> {
+                let row: CheckedBranchSpan = spans[i];
+                transition row.checked_start <= row.checked_end && row.checked_end <= pool.length {
+                    true -> {
+                        let span_len: u64 = row.checked_end - row.checked_start;
+                        transition row.offset <= actual_buf.length && span_len <= actual_buf.length - row.offset {
+                            true -> {
+                                transition bytes_match(pool, row.checked_start, actual_buf, row.offset, span_len, 0u64) {
+                                    true -> check_rows(spans, pool, actual_buf, i + 1u64),
+                                    _ -> VERIFY_BYTES_ERR_MISMATCH
+                                }
+                            },
+                            _ -> VERIFY_BYTES_ERR_MISMATCH
+                        }
+                    },
+                    _ -> VERIFY_BYTES_ERR_INVALID_SPAN
+                }
+            },
+            _ -> VERIFY_BYTES_OK
+        }
+    }
+}
