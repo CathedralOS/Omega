@@ -1,0 +1,81 @@
+// Concrete target runtime ABI geometries (`FatDescriptorLayout`,
+// `TargetCarrierLayout`, `NativeForeignFrame` offsets) shared by Terminal
+// execution and emitted foreign adapters.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/runtime-abi/src/lib.rs` 1:1.
+
+public const CASE_TAG_BYTE_SIZE: u64 = 4u64;
+public const CASE_TAG_BYTE_ALIGNMENT: u64 = 4u64;
+
+public const NATIVE_FOREIGN_FRAME_ARGUMENTS_BYTE_OFFSET: u32 = 0u32;
+public const NATIVE_FOREIGN_FRAME_RESULT_BYTE_OFFSET: u32 = 8u32;
+public const NATIVE_FOREIGN_FRAME_BYTE_SIZE: u32 = 16u32;
+public const NATIVE_FOREIGN_FRAME_ALIGNMENT: u32 = 8u32;
+
+// Canonical target architecture / object format / deployment profile tags
+// matching `source/subsystems/compiler/psi-to-native/targets/target/target_profile.omg`.
+public const ARCH_AARCH64: u8 = 0u8;
+public const ARCH_X86_64: u8 = 1u8;
+public const FMT_ELF: u8 = 0u8;
+public const FMT_MACHO: u8 = 1u8;
+public const FMT_COFF: u8 = 2u8;
+
+public const PROFILE_LINUX_ARM64: u8 = 1u8;
+public const PROFILE_LINUX_X64: u8 = 2u8;
+public const PROFILE_MACOS_ARM64: u8 = 3u8;
+public const PROFILE_WINDOWS_X64: u8 = 4u8;
+public const PROFILE_MACOS_X64: u8 = 9u8;
+public const PROFILE_WINDOWS_ARM64: u8 = 10u8;
+
+public const FOREIGN_LOC_PE_BY_NAME: u8 = 1u8;
+public const FOREIGN_LOC_PE_BY_ORDINAL: u8 = 2u8;
+public const FOREIGN_LOC_ELF_VERSIONED: u8 = 3u8;
+public const FOREIGN_LOC_MACHO_DYLIB_SYMBOL: u8 = 4u8;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+const U64_HALF_MAX: u64 = 9223372036854775807u64;
+
+public data NativeTarget [copy] {
+    architecture: u8;
+    object_format: u8;
+    pointer_size: u64;
+    pointer_alignment: u64;
+}
+
+public data FatDescriptorLayout [copy] {
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data TargetCarrierLayout [copy] {
+    pointer_byte_size: u64;
+    pointer_byte_alignment: u64;
+    descriptor_byte_size: u64;
+    descriptor_byte_alignment: u64;
+    case_tag_byte_size: u64;
+    case_tag_byte_alignment: u64;
+}
+
+public machine fat_descriptor_layout(
+    target: NativeTarget
+) -> FatDescriptorLayout {
+    let ptr: u64 = target.pointer_size;
+    let byte_size: u64 = match ptr <= U64_HALF_MAX {
+        true -> ptr * 2u64,
+        _ -> U64_MAX
+    };
+    FatDescriptorLayout { byte_size: byte_size, alignment: target.pointer_alignment }
+}
+
+public machine target_carrier_layout(
+    target: NativeTarget
+) -> TargetCarrierLayout {
+    let descriptor: FatDescriptorLayout = fat_descriptor_layout(target);
+    TargetCarrierLayout {
+        pointer_byte_size: target.pointer_size,
+        pointer_byte_alignment: target.pointer_alignment,
+        descriptor_byte_size: descriptor.byte_size,
+        descriptor_byte_alignment: descriptor.alignment,
+        case_tag_byte_size: CASE_TAG_BYTE_SIZE,
+        case_tag_byte_alignment: CASE_TAG_BYTE_ALIGNMENT
+    }
+}

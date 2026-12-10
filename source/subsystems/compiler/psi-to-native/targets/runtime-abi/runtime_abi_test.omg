@@ -1,0 +1,1006 @@
+use {omega}/language/core/cryptography/blake3.omg;
+use {wire}/codec_bytes.omg as cb;
+use {wire}/cursor.omg as cur;
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/numerics/integer_carrier.omg as ic;
+use {compiler_foundation}/semantic-records/scalars.omg as sc;
+
+use runtime_abi.omg as ra;
+use activation_owners.omg as ao;
+use scalar_reference.omg as sr;
+use static_interrupts.omg as si;
+use network_address.omg as na;
+use windows_provider.omg as wp;
+use descriptor_io.omg as dio;
+use borrowed_storage.omg as bs;
+
+public data Trap [copy] {}
+
+public data RuntimeAbiTestBufs {
+    enc: |dde|::DomainDigestEncoder;
+    hasher: |blake3|::Hasher;
+    wire: [u8; 512];
+    reencode: [u8; 512];
+    expected: [u8; 105];
+    short_payload: [u8; 47];
+    dec_layouts: [|bs|::NativeBorrowedStorageLayout; 4];
+    dec_fields: [|bs|::NativeBorrowedStorageField; 8];
+    dec_discs: [|bs|::NativeBorrowedStorageDiscriminator; 8];
+    dec_cases: [|bs|::NativeStorageCaseTag; 8];
+    dec_opaques: [|bs|::NativeBorrowedStorageOpaqueRegion; 8];
+    dec_paths: [|bs|::NativeStoragePathStep; 32];
+    dec_reps: [|bs|::NativeStorageRepetition; 16];
+}
+
+public trait RuntimeAbiTests {
+    machine run(
+        bufs: @mutable RuntimeAbiTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data RuntimeAbiTestFn = machine(bufs: @mutable RuntimeAbiTestBufs) crashes? Trap terminates?;
+
+public machine with_runtime_abi_bufs<const Test: RuntimeAbiTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: RuntimeAbiTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine digest32_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    step(a, b, 0u64)
+
+    machine step(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                transition a[i] == b[i] {
+                    true -> step(a, b, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length != b.length {
+        true -> false,
+        _ -> step(a, b, 0u64)
+    }
+
+    machine step(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length
+        requires i <= a.length
+        terminates?
+    {
+        transition i < a.length {
+            true -> {
+                transition a[i] == b[i] {
+                    true -> step(a, b, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine test_descriptor_geometry_and_carrier_layout(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+    terminates?
+{
+    let t4: |ra|::NativeTarget = |ra|::NativeTarget {
+        architecture: |ra|::ARCH_X86_64,
+        object_format: |ra|::FMT_COFF,
+        pointer_size: 4u64,
+        pointer_alignment: 4u64
+    };
+    let l4: |ra|::FatDescriptorLayout = |ra|::fat_descriptor_layout(t4);
+    require_true(l4.byte_size == 8u64 && l4.alignment == 4u64);
+
+    let t8: |ra|::NativeTarget = |ra|::NativeTarget {
+        architecture: |ra|::ARCH_X86_64,
+        object_format: |ra|::FMT_COFF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let l8: |ra|::FatDescriptorLayout = |ra|::fat_descriptor_layout(t8);
+    require_true(l8.byte_size == 16u64 && l8.alignment == 8u64);
+
+    let carrier: |ra|::TargetCarrierLayout = |ra|::target_carrier_layout(t8);
+    require_true(carrier.pointer_byte_size == 8u64);
+    require_true(carrier.pointer_byte_alignment == 8u64);
+    require_true(carrier.descriptor_byte_size == 16u64);
+    require_true(carrier.descriptor_byte_alignment == 8u64);
+    require_true(carrier.case_tag_byte_size == 4u64);
+    require_true(carrier.case_tag_byte_alignment == 4u64);
+    require_true(|ra|::NATIVE_FOREIGN_FRAME_ARGUMENTS_BYTE_OFFSET == 0u32);
+    require_true(|ra|::NATIVE_FOREIGN_FRAME_RESULT_BYTE_OFFSET == 8u32);
+    require_true(|ra|::NATIVE_FOREIGN_FRAME_BYTE_SIZE == 16u32);
+    require_true(|ra|::NATIVE_FOREIGN_FRAME_ALIGNMENT == 8u32);
+}
+
+machine test_activation_owners(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+    terminates?
+{
+    let t8: |ra|::NativeTarget = |ra|::NativeTarget {
+        architecture: |ra|::ARCH_AARCH64,
+        object_format: |ra|::FMT_MACHO,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let h8: |ao|::OptExecutionOwnerHome = |ao|::execution_owner_home_for_target(7u64, t8);
+    require_true(h8.some && h8.value.ty == 7u64 && h8.value.bytes == 8u32 && h8.value.alignment == 8u16);
+
+    let h0: |ao|::OptExecutionOwnerHome = |ao|::execution_owner_home_for_target(0u64, t8);
+    require_true(!h0.some);
+
+    let bad_align: |ra|::NativeTarget = |ra|::NativeTarget {
+        architecture: |ra|::ARCH_AARCH64,
+        object_format: |ra|::FMT_MACHO,
+        pointer_size: 6u64,
+        pointer_alignment: 3u64
+    };
+    require_true(!|ao|::execution_owner_home_for_target(1u64, bad_align).some);
+
+    let bad_mult: |ra|::NativeTarget = |ra|::NativeTarget {
+        architecture: |ra|::ARCH_AARCH64,
+        object_format: |ra|::FMT_MACHO,
+        pointer_size: 6u64,
+        pointer_alignment: 4u64
+    };
+    require_true(!|ao|::execution_owner_home_for_target(1u64, bad_mult).some);
+}
+
+machine test_scalar_storage_codec_exhaustive(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(!|sr|::scalar_storage_codec_from_scalar(|bs|::scalar_unclosed_param(|ic|::SIGN_SIGNED)).some);
+    require_true(!|sr|::scalar_storage_codec_from_scalar(|bs|::scalar_unclosed_param(|ic|::SIGN_UNSIGNED)).some);
+
+    check_int_widths(|ic|::SIGN_SIGNED, 1u16);
+    check_int_widths(|ic|::SIGN_UNSIGNED, 1u16);
+
+    require_true(!|sr|::scalar_storage_codec_from_scalar(|bs|::scalar_address(24u16)).some);
+    let a32: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_from_scalar(|bs|::scalar_address(32u16));
+    require_true(a32.some && |sr|::scalar_storage_codec_eq(a32.value, |sr|::codec_address(4u8)));
+    let a64: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_from_scalar(|bs|::scalar_address(64u16));
+    require_true(a64.some && |sr|::scalar_storage_codec_eq(a64.value, |sr|::codec_address(8u8)));
+    require_true(!|sr|::scalar_storage_codec_from_scalar(|bs|::scalar_address(128u16)).some);
+
+    let cb_res: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_from_scalar(|bs|::scalar_boolean());
+    require_true(cb_res.some && |sr|::scalar_storage_codec_eq(cb_res.value, |sr|::codec_boolean()));
+    let f32_res: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_from_scalar(|bs|::scalar_float(|sc|::IEEE_FMT_BINARY32));
+    require_true(f32_res.some && |sr|::scalar_storage_codec_eq(f32_res.value, |sr|::codec_ieee_float(|sc|::IEEE_FMT_BINARY32)));
+    let f64_res: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_from_scalar(|bs|::scalar_float(|sc|::IEEE_FMT_BINARY64));
+    require_true(f64_res.some && |sr|::scalar_storage_codec_eq(f64_res.value, |sr|::codec_ieee_float(|sc|::IEEE_FMT_BINARY64)));
+
+    let c1: |sr|::ScalarStorageCodec = |sr|::codec_callable(1u64);
+    let c73: |sr|::ScalarStorageCodec = |sr|::codec_callable(73u64);
+    let e1: |sr|::OptU64 = |sr|::scalar_storage_codec_encode(c1);
+    let e73: |sr|::OptU64 = |sr|::scalar_storage_codec_encode(c73);
+    require_true(e1.some && e73.some && e1.value != e73.value);
+    let d1: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_decode(e1.value);
+    let d73: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_decode(e73.value);
+    require_true(d1.some && |sr|::scalar_storage_codec_eq(d1.value, c1));
+    require_true(d73.some && |sr|::scalar_storage_codec_eq(d73.value, c73));
+    require_true(|sr|::scalar_storage_codec_byte_size(c1) == 8u8);
+    require_true(!|sr|::scalar_storage_codec_decode(3080u64).some);
+    require_true(!|sr|::scalar_storage_codec_encode(|sr|::codec_callable(18446744073709551615u64)).some);
+
+    let admitted: u64 = count_admitted(0u64, 0u64);
+    require_true(admitted == 21u64);
+    require_true(!|sr|::scalar_storage_codec_decode(0u64).some);
+    require_true(!|sr|::scalar_storage_codec_decode(9u64).some);
+    require_true(!|sr|::scalar_storage_codec_decode(768u64).some);
+    require_true(!|sr|::scalar_storage_codec_decode(18446744073709551615u64).some);
+
+    let bool_enc: |sr|::OptU64 = |sr|::scalar_storage_codec_encode(|sr|::codec_boolean());
+    require_true(bool_enc.some && bool_enc.value == 1025u64);
+
+    let lay4: |sr|::ScalarReferenceLayout = |sr|::scalar_reference_layout_for_pointer_width(4u32);
+    require_true(lay4.address_byte_offset == 0u32 && lay4.address_byte_size == 4u32 && lay4.codec_byte_offset == 8u32 && lay4.codec_byte_size == 8u32
+        && lay4.byte_size == 16u32 && lay4.alignment == 8u16);
+
+    machine check_int_widths(
+        sign: u8,
+        bits: u16
+    )
+        crashes? Trap
+        requires bits <= 129u16
+        terminates?
+    {
+        transition bits <= 128u16 {
+            true -> {
+                let res: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_from_scalar(|bs|::scalar_fixed_int(sign, bits));
+                transition bits <= 64u16 {
+                    true -> {
+                        let expected_bytes: u8 = ((bits + 7u16) / 8u16) as u8;
+                        let expected: |sr|::ScalarStorageCodec = |sr|::codec_integer(expected_bytes, sign);
+                        require_true(res.some && |sr|::scalar_storage_codec_eq(res.value, expected));
+                        let enc: |sr|::OptU64 = |sr|::scalar_storage_codec_encode(expected);
+                        require_true(enc.some);
+                        let dec: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_decode(enc.value);
+                        require_true(dec.some && |sr|::scalar_storage_codec_eq(dec.value, expected));
+                        check_int_widths(sign, bits + 1u16)
+                    },
+                    _ -> {
+                        require_true(!res.some);
+                        check_int_widths(sign, bits + 1u16)
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine count_admitted(
+        word: u64,
+        acc: u64
+    ) -> u64
+        crashes? Trap
+        requires word <= 4097u64
+        requires acc <= word
+        terminates?
+    {
+        transition word <= 4096u64 {
+            true -> {
+                let dec: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_decode(word);
+                transition dec.some {
+                    true -> {
+                        let enc: |sr|::OptU64 = |sr|::scalar_storage_codec_encode(dec.value);
+                        require_true(enc.some && enc.value == word);
+                        let sz: u8 = |sr|::scalar_storage_codec_byte_size(dec.value);
+                        require_true(sz >= 1u8 && sz <= 8u8);
+                        count_admitted(word + 1u64, acc + 1u64)
+                    },
+                    _ -> count_admitted(word + 1u64, acc)
+                }
+            },
+            _ -> acc
+        }
+    }
+}
+
+machine test_static_interrupts_geometry(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|si|::ROOT_BYTES == 56u32 && |si|::ACK_BYTES == 40u32 && |si|::PERMIT_BYTES == 24u32);
+
+    let p_noerr: |si|::InstalledInterruptEntryPlan = |si|::interrupt_entry_plan_new(|si|::FRAME_NO_ERROR_CODE);
+    require_true(|si|::interrupt_entry_plan_has_canonical_geometry(p_noerr));
+    require_true(|si|::interrupt_entry_plan_hardware_frame_bytes(p_noerr) == 40u32);
+
+    let p_err: |si|::InstalledInterruptEntryPlan = |si|::interrupt_entry_plan_new(|si|::FRAME_ERROR_CODE);
+    require_true(|si|::interrupt_entry_plan_has_canonical_geometry(p_err));
+    require_true(|si|::interrupt_entry_plan_hardware_frame_bytes(p_err) == 48u32);
+
+    let p_bad_ack: |si|::InstalledInterruptEntryPlan = |si|::interrupt_entry_plan_new(|si|::FRAME_OPAQUE_FATAL);
+    require_true(!|si|::interrupt_entry_plan_has_canonical_geometry(p_bad_ack));
+
+    let fatal: |si|::OptInstalledInterruptEntryPlan = |si|::interrupt_entry_plan_fatal_context(0u32, 16u32, 4096u32);
+    require_true(fatal.some);
+    require_true(|si|::interrupt_entry_plan_has_canonical_geometry(fatal.value));
+    require_true(|si|::interrupt_entry_plan_hardware_frame_bytes(fatal.value) == 48u32);
+
+    require_true(!|si|::interrupt_entry_plan_fatal_context(8u32, 16u32, 64u32).some);
+    require_true(!|si|::interrupt_entry_plan_fatal_context(16u32, 16u32, 64u32).some);
+    require_true(!|si|::interrupt_entry_plan_fatal_context(0u32, 16u32, 8u32).some);
+    require_true(!|si|::interrupt_entry_plan_fatal_context(0u32, 16u32, 4112u32).some);
+    require_true(!|si|::interrupt_entry_plan_fatal_context(0u32, 64u32, 64u32).some);
+}
+
+machine test_network_address_classful(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+    terminates?
+{
+    let a1: |na|::HostInternetAddress = |na|::host_internet_address_make(10u32, 66051u32);
+    require_true(|na|::host_internet_address_host_number(a1) == 66051u32);
+
+    let a2: |na|::HostInternetAddress = |na|::host_internet_address_make(44048u32, 513u32);
+    require_true(|na|::host_internet_address_host_number(a2) == 513u32);
+
+    let a3: |na|::HostInternetAddress = |na|::host_internet_address_make(10u32, 1027u32);
+    require_true(|na|::host_internet_address_host_number(a3) == 1027u32);
+}
+
+machine test_windows_provider_companion(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+    terminates?
+{
+    let pool: [u8; 56] = "omega_host.dllOMEGA_HOST.DLLinet_lnaofinet_makeaddrother";
+
+    let ok_name: [|wp|::WindowsImportView; 1] = [|wp|::WindowsImportView { import_kind: |wp|::IMPORT_KIND_FOREIGN, target: |ra|::PROFILE_WINDOWS_X64, locator_kind: |ra|::FOREIGN_LOC_PE_BY_NAME, lib_start: 0u64, lib_len: 14u64, export_start: 28u64, export_len: 10u64, ordinal: 0u16 }];
+    require_true(|wp|::needs_windows_internet_companion(@ok_name[..], @pool[..]));
+
+    let upper_only: [|wp|::WindowsImportView; 1] = [|wp|::WindowsImportView { import_kind: |wp|::IMPORT_KIND_FOREIGN, target: |ra|::PROFILE_WINDOWS_X64, locator_kind: |ra|::FOREIGN_LOC_PE_BY_ORDINAL, lib_start: 14u64, lib_len: 14u64, export_start: 0u64, export_len: 0u64, ordinal: 1u16 }];
+    require_true(!|wp|::needs_windows_internet_companion(@upper_only[..], @pool[..]));
+
+    let poisoned: [|wp|::WindowsImportView; 2] = [
+        |wp|::WindowsImportView {
+            import_kind: |wp|::IMPORT_KIND_FOREIGN,
+            target: |ra|::PROFILE_WINDOWS_X64,
+            locator_kind: |ra|::FOREIGN_LOC_PE_BY_NAME,
+            lib_start: 0u64,
+            lib_len: 14u64,
+            export_start: 38u64,
+            export_len: 13u64,
+            ordinal: 0u16
+        },
+        |wp|::WindowsImportView {
+            import_kind: |wp|::IMPORT_KIND_FOREIGN,
+            target: |ra|::PROFILE_WINDOWS_X64,
+            locator_kind: |ra|::FOREIGN_LOC_PE_BY_NAME,
+            lib_start: 14u64,
+            lib_len: 14u64,
+            export_start: 51u64,
+            export_len: 5u64,
+            ordinal: 0u16
+        }
+    ];
+    require_true(!|wp|::needs_windows_internet_companion(@poisoned[..], @pool[..]));
+}
+
+machine test_descriptor_io_identities_and_syscalls(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+    terminates?
+{
+    let libc: [u8; 9] = "libc.so.6";
+    let other_so: [u8; 10] = "other.so.6";
+    let s_read: [u8; 4] = "read";
+    let s_write: [u8; 5] = "write";
+    let u_write: [u8; 6] = "_write";
+    let u_read: [u8; 5] = "_read";
+    let v_x64: [u8; 11] = "GLIBC_2.2.5";
+    let v_arm64: [u8; 10] = "GLIBC_2.17";
+
+    let lx_w: |dio|::ForeignLocatorDigest = |dio|::digest_elf_versioned(@mutable bufs.enc, |ra|::PROFILE_LINUX_X64, @libc[..], @s_write[..], @v_x64[..]);
+    let m1: |dio|::DescriptorMatch = |dio|::descriptor_import(@mutable bufs.enc, lx_w);
+    require_true(m1.some && m1.abi == |dio|::DESC_ABI_LINUX_LIBC && m1.operation == |dio|::DESC_OP_WRITE);
+
+    let sc1: |dio|::DescriptorMatch = |dio|::descriptor_system_call(|ra|::PROFILE_LINUX_X64, 1i64);
+    require_true(sc1.some && sc1.abi == |dio|::DESC_ABI_LINUX_KERNEL && sc1.operation == |dio|::DESC_OP_WRITE);
+
+    let lx_r: |dio|::ForeignLocatorDigest = |dio|::digest_elf_versioned(@mutable bufs.enc, |ra|::PROFILE_LINUX_X64, @libc[..], @s_read[..], @v_x64[..]);
+    let m2: |dio|::DescriptorMatch = |dio|::descriptor_import_identity(@mutable bufs.enc, lx_r);
+    require_true(m2.some && m2.abi == |dio|::DESC_ABI_LINUX_LIBC && m2.operation == |dio|::DESC_OP_READ);
+
+    let la_w: |dio|::ForeignLocatorDigest = |dio|::digest_elf_versioned(@mutable bufs.enc, |ra|::PROFILE_LINUX_ARM64, @libc[..], @s_write[..], @v_arm64[..]);
+    let m3: |dio|::DescriptorMatch = |dio|::descriptor_import(@mutable bufs.enc, la_w);
+    require_true(m3.some && m3.abi == |dio|::DESC_ABI_LINUX_LIBC && m3.operation == |dio|::DESC_OP_WRITE);
+    let sc64: |dio|::DescriptorMatch = |dio|::descriptor_system_call(|ra|::PROFILE_LINUX_ARM64, 64i64);
+    require_true(sc64.some && sc64.abi == |dio|::DESC_ABI_LINUX_KERNEL && sc64.operation == |dio|::DESC_OP_WRITE);
+
+    let bad_ver: |dio|::ForeignLocatorDigest = |dio|::digest_elf_versioned(@mutable bufs.enc, |ra|::PROFILE_LINUX_X64, @libc[..], @s_read[..], @v_arm64[..]);
+    require_true(!|dio|::descriptor_import(@mutable bufs.enc, bad_ver).some);
+
+    let bad_obj: |dio|::ForeignLocatorDigest = |dio|::digest_elf_versioned(@mutable bufs.enc, |ra|::PROFILE_LINUX_X64, @other_so[..], @s_write[..], @v_x64[..]);
+    require_true(!|dio|::descriptor_import(@mutable bufs.enc, bad_obj).some);
+
+    let bad_sym: |dio|::ForeignLocatorDigest = |dio|::digest_elf_versioned(@mutable bufs.enc, |ra|::PROFILE_LINUX_X64, @libc[..], @u_write[..], @v_x64[..]);
+    require_true(!|dio|::descriptor_import(@mutable bufs.enc, bad_sym).some);
+
+    let dylib: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+    let mac_r: |dio|::ForeignLocatorDigest = |dio|::digest_macho_dylib_symbol(@mutable bufs.enc, |ra|::PROFILE_MACOS_ARM64, @dylib[..], @u_read[..]);
+    let mm: |dio|::DescriptorMatch = |dio|::descriptor_import(@mutable bufs.enc, mac_r);
+    require_true(mm.some && mm.abi == |dio|::DESC_ABI_DARWIN_LIBSYSTEM && mm.operation == |dio|::DESC_OP_READ);
+
+    let msvcrt: [u8; 10] = "msvcrt.dll";
+    let setmode: [u8; 8] = "_setmode";
+    let win_w: |dio|::ForeignLocatorDigest = |dio|::digest_pe_by_name(@mutable bufs.enc, |ra|::PROFILE_WINDOWS_X64, @msvcrt[..], @u_write[..]);
+    let mw: |dio|::DescriptorMatch = |dio|::descriptor_import(@mutable bufs.enc, win_w);
+    require_true(mw.some && mw.abi == |dio|::DESC_ABI_WINDOWS_CRT && mw.operation == |dio|::DESC_OP_WRITE);
+
+    let win_sm: |dio|::ForeignLocatorDigest = |dio|::digest_pe_by_name(@mutable bufs.enc, |ra|::PROFILE_WINDOWS_X64, @msvcrt[..], @setmode[..]);
+    require_true(|dio|::descriptor_mode_import(@mutable bufs.enc, win_sm));
+    require_true(!|dio|::descriptor_mode_import(@mutable bufs.enc, win_w));
+    require_true(!|dio|::descriptor_mode_import(@mutable bufs.enc, mac_r));
+}
+
+machine test_borrowed_storage_canonical_bytes_and_roundtrip(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+    terminates?
+{
+    let layouts: [|bs|::NativeBorrowedStorageLayout; 1] = [|bs|::NativeBorrowedStorageLayout { structural_type: 1u64, byte_size: 8u32, alignment: 4u16, fields_start: 0u64, fields_len: 1u64, disc_start: 0u64, disc_len: 0u64, opaque_start: 0u64, opaque_len: 0u64 }];
+    let fields: [|bs|::NativeBorrowedStorageField; 1] = [|bs|::NativeBorrowedStorageField { path_start: 0u64, path_len: 0u64, rep_start: 0u64, rep_len: 0u64, byte_offset: 4u32, logical_scalar: |bs|::scalar_boolean(), stored_scalar: |bs|::scalar_fixed_int(|ic|::SIGN_UNSIGNED, 13u16) }];
+    let empty_discs: [|bs|::NativeBorrowedStorageDiscriminator; 0] = [];
+    let empty_cases: [|bs|::NativeStorageCaseTag; 0] = [];
+    let empty_opaques: [|bs|::NativeBorrowedStorageOpaqueRegion; 0] = [];
+    let empty_paths: [|bs|::NativeStoragePathStep; 0] = [];
+    let empty_reps: [|bs|::NativeStorageRepetition; 0] = [];
+
+    let sealed: |bs|::SealResult = |bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @layouts[..],
+        @fields[..],
+        @empty_discs[..],
+        @empty_cases[..],
+        @empty_opaques[..],
+        @empty_paths[..],
+        @empty_reps[..],
+        @mutable bufs.wire[..]
+    );
+    require_true(sealed.error == |bs|::BS_ERR_OK);
+    require_true(!sealed.explicit_widths);
+
+    let hdr: [u8; 33] = "omega.native-borrowed-storage.v1\0";
+    let w_h: |cb|::WriteResult = |cb|::write_bytes(@mutable bufs.expected[..], 0u64, @hdr[..]);
+    require_true(w_h.ok && w_h.next_pos == 33u64);
+    let tail: [u8; 72] = [
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        8u8,
+        0u8,
+        0u8,
+        0u8,
+        4u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        4u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        2u8,
+        1u8,
+        2u8,
+        13u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let w_t: |cb|::WriteResult = |cb|::write_bytes(@mutable bufs.expected[..], 33u64, @tail[..]);
+    require_true(w_t.ok && w_t.next_pos == 105u64);
+    require_true(sealed.written == 105u64);
+    require_true(bytes_eq(@bufs.wire[0..105], @bufs.expected[..]));
+
+    let expected_hash: [u8; 32] = |bs|::blake3_hash_slice(@mutable bufs.hasher, @bufs.expected[..]);
+    require_true(digest32_eq(sealed.identity, expected_hash));
+
+    let dec: |bs|::DecodeResult = |bs|::decode_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @bufs.expected[..],
+        @mutable bufs.dec_layouts[..],
+        @mutable bufs.dec_fields[..],
+        @mutable bufs.dec_discs[..],
+        @mutable bufs.dec_cases[..],
+        @mutable bufs.dec_opaques[..],
+        @mutable bufs.dec_paths[..],
+        @mutable bufs.dec_reps[..],
+        @mutable bufs.reencode[..]
+    );
+    require_true(dec.error == |bs|::BS_ERR_OK);
+    require_true(dec.counts.layouts == 1u64 && dec.counts.fields == 1u64);
+    require_true(digest32_eq(dec.identity, sealed.identity));
+
+    mutable tight_layouts: [|bs|::NativeBorrowedStorageLayout; 1] = layouts;
+    tight_layouts[0].byte_size = 6u32;
+    let s6: |bs|::SealResult = |bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @tight_layouts[..],
+        @fields[..],
+        @empty_discs[..],
+        @empty_cases[..],
+        @empty_opaques[..],
+        @empty_paths[..],
+        @empty_reps[..],
+        @mutable bufs.wire[..]
+    );
+    require_true(s6.error == |bs|::BS_ERR_OK);
+    tight_layouts[0].byte_size = 5u32;
+    let s5: |bs|::SealResult = |bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @tight_layouts[..],
+        @fields[..],
+        @empty_discs[..],
+        @empty_cases[..],
+        @empty_opaques[..],
+        @empty_paths[..],
+        @empty_reps[..],
+        @mutable bufs.wire[..]
+    );
+    require_true(s5.error == |bs|::BS_ERR_ROW_EXCEEDS_ROOT_EXTENT);
+
+    tight_layouts[0].byte_size = 8u32;
+    tight_layouts[0].alignment = 0u16;
+    require_true(|bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @tight_layouts[..],
+        @fields[..],
+        @empty_discs[..],
+        @empty_cases[..],
+        @empty_opaques[..],
+        @empty_paths[..],
+        @empty_reps[..],
+        @mutable bufs.wire[..]
+    ).error == |bs|::BS_ERR_INVALID_ALIGNMENT);
+    tight_layouts[0].alignment = 3u16;
+    require_true(|bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @tight_layouts[..],
+        @fields[..],
+        @empty_discs[..],
+        @empty_cases[..],
+        @empty_opaques[..],
+        @empty_paths[..],
+        @empty_reps[..],
+        @mutable bufs.wire[..]
+    ).error == |bs|::BS_ERR_INVALID_ALIGNMENT);
+}
+
+machine test_borrowed_storage_full_truncation_and_v2(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+    terminates?
+{
+    let paths: [|bs|::NativeStoragePathStep; 4] = [
+        |bs|::NativeStoragePathStep { tag: |bs|::PATH_SEG_FIELD, value: 2u64 },
+        |bs|::NativeStoragePathStep { tag: |bs|::PATH_SEG_FIXED_INDEX, value: 0u64 },
+        |bs|::NativeStoragePathStep { tag: |bs|::PATH_SEG_CASE, value: 3u64 },
+        |bs|::NativeStoragePathStep { tag: |bs|::PATH_SEG_REFERENT, value: 0u64 }
+    ];
+    mutable reps: [|bs|::NativeStorageRepetition; 1] = [|bs|::NativeStorageRepetition { path_position: 1u64, length: 3u64, byte_stride: 8u32 }];
+    let fields: [|bs|::NativeBorrowedStorageField; 1] = [|bs|::NativeBorrowedStorageField { path_start: 0u64, path_len: 4u64, rep_start: 0u64, rep_len: 1u64, byte_offset: 0u32, logical_scalar: |bs|::scalar_boolean(), stored_scalar: |bs|::scalar_boolean() }];
+    mutable cases: [|bs|::NativeStorageCaseTag; 1] = [|bs|::NativeStorageCaseTag { present: true, case_id: 3u64, native_tag: 4294967294u64 }];
+    mutable discs: [|bs|::NativeBorrowedStorageDiscriminator; 1] = [|bs|::NativeBorrowedStorageDiscriminator { present: true, path_start: 0u64, path_len: 4u64, rep_start: 0u64, rep_len: 1u64, cases_start: 0u64, cases_len: 1u64, structural_type: 4u64, byte_offset: 4u32, tag_byte_size: 4u8 }];
+    mutable opaques: [|bs|::NativeBorrowedStorageOpaqueRegion; 1] = [|bs|::NativeBorrowedStorageOpaqueRegion { path_start: 0u64, path_len: 4u64, rep_start: 0u64, rep_len: 1u64, byte_offset: 8u32, byte_size: 8u32 }];
+    let layouts: [|bs|::NativeBorrowedStorageLayout; 1] = [|bs|::NativeBorrowedStorageLayout { structural_type: 1u64, byte_size: 32u32, alignment: 8u16, fields_start: 0u64, fields_len: 1u64, disc_start: 0u64, disc_len: 1u64, opaque_start: 0u64, opaque_len: 1u64 }];
+
+    let sealed: |bs|::SealResult = |bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @layouts[..],
+        @fields[..],
+        @discs[..],
+        @cases[..],
+        @opaques[..],
+        @paths[..],
+        @reps[..],
+        @mutable bufs.wire[..]
+    );
+    require_true(sealed.error == |bs|::BS_ERR_OK);
+    let wlen: u64 = sealed.written;
+    verify_full_roundtrip_and_truncation(bufs, wlen, sealed.identity);
+
+    let max_u64_bytes: [u8; 8] = |cb|::u64_to_le_bytes(18446744073709551615u64);
+    mutable c_ovf: |cur|::Cursor = |cur|::cursor_new();
+    let r_ovf: |bs|::ListBudgetResult = |bs|::read_list_count_checked(@max_u64_bytes[..], @mutable c_ovf, 38u64);
+    require_true(r_ovf.error == |bs|::BS_ERR_ROW_BYTE_COUNT_OVERFLOW);
+
+    _ = |cb|::write_u64(@mutable bufs.short_payload[..], 0u64, 2u64);
+    mutable c_short: |cur|::Cursor = |cur|::cursor_new();
+    let r_short: |bs|::ListBudgetResult = |bs|::read_list_count_checked(@bufs.short_payload[..], @mutable c_short, 20u64);
+    require_true(r_short.error == |bs|::BS_ERR_ROW_COUNT_EXCEEDS_PAYLOAD);
+
+    reps[0].length = 0u64;
+    opaques[0].byte_size = 4294967295u32;
+    let s_empty: |bs|::SealResult = |bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @layouts[..],
+        @fields[..],
+        @discs[..],
+        @cases[..],
+        @opaques[..],
+        @paths[..],
+        @reps[..],
+        @mutable bufs.wire[..]
+    );
+    require_true(s_empty.error == |bs|::BS_ERR_OK);
+
+    reps[0].length = 18446744073709551615u64;
+    opaques[0].byte_size = 8u32;
+    let s_ovf: |bs|::SealResult = |bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @layouts[..],
+        @fields[..],
+        @discs[..],
+        @cases[..],
+        @opaques[..],
+        @paths[..],
+        @reps[..],
+        @mutable bufs.wire[..]
+    );
+    require_true(s_ovf.error == |bs|::BS_ERR_ROW_EXCEEDS_ROOT_EXTENT);
+    reps[0].length = 3u64;
+
+    cases[0].present = false;
+    require_true(|bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @layouts[..],
+        @fields[..],
+        @discs[..],
+        @cases[..],
+        @opaques[..],
+        @paths[..],
+        @reps[..],
+        @mutable bufs.wire[..]
+    ).error == |bs|::BS_ERR_MISSING_DISCRIMINATOR_CASE_ROW);
+    cases[0].present = true;
+
+    discs[0].present = false;
+    require_true(|bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @layouts[..],
+        @fields[..],
+        @discs[..],
+        @cases[..],
+        @opaques[..],
+        @paths[..],
+        @reps[..],
+        @mutable bufs.wire[..]
+    ).error == |bs|::BS_ERR_MISSING_DISCRIMINATOR_ROW);
+    discs[0].present = true;
+
+    discs[0].tag_byte_size = 1u8;
+    cases[0].native_tag = 256u64;
+    require_true(|bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @layouts[..],
+        @fields[..],
+        @discs[..],
+        @cases[..],
+        @opaques[..],
+        @paths[..],
+        @reps[..],
+        @mutable bufs.wire[..]
+    ).error == |bs|::BS_ERR_TAG_EXCEEDS_WIDTH);
+
+    cases[0].native_tag = 42u64;
+    let s_v2_1: |bs|::SealResult = |bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @layouts[..],
+        @fields[..],
+        @discs[..],
+        @cases[..],
+        @opaques[..],
+        @paths[..],
+        @reps[..],
+        @mutable bufs.wire[..]
+    );
+    require_true(s_v2_1.error == |bs|::BS_ERR_OK && s_v2_1.explicit_widths);
+    verify_decode_matches(bufs, s_v2_1.written, s_v2_1.identity);
+
+    discs[0].tag_byte_size = 8u8;
+    cases[0].native_tag = 9223372036854775815u64;
+    let s_v2_8: |bs|::SealResult = |bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @layouts[..],
+        @fields[..],
+        @discs[..],
+        @cases[..],
+        @opaques[..],
+        @paths[..],
+        @reps[..],
+        @mutable bufs.wire[..]
+    );
+    require_true(s_v2_8.error == |bs|::BS_ERR_OK && s_v2_8.explicit_widths);
+    verify_decode_matches(bufs, s_v2_8.written, s_v2_8.identity);
+
+    let two_fields: [|bs|::NativeBorrowedStorageField; 1] = [|bs|::NativeBorrowedStorageField { path_start: 0u64, path_len: 0u64, rep_start: 0u64, rep_len: 0u64, byte_offset: 4u32, logical_scalar: |bs|::scalar_boolean(), stored_scalar: |bs|::scalar_fixed_int(|ic|::SIGN_UNSIGNED, 13u16) }];
+    let two_layouts: [|bs|::NativeBorrowedStorageLayout; 2] = [
+        |bs|::NativeBorrowedStorageLayout {
+            structural_type: 1u64,
+            byte_size: 8u32,
+            alignment: 4u16,
+            fields_start: 0u64,
+            fields_len: 1u64,
+            disc_start: 0u64,
+            disc_len: 0u64,
+            opaque_start: 0u64,
+            opaque_len: 0u64
+        },
+        |bs|::NativeBorrowedStorageLayout {
+            structural_type: 2u64,
+            byte_size: 8u32,
+            alignment: 4u16,
+            fields_start: 0u64,
+            fields_len: 1u64,
+            disc_start: 0u64,
+            disc_len: 0u64,
+            opaque_start: 0u64,
+            opaque_len: 0u64
+        }
+    ];
+    let rev_layouts: [|bs|::NativeBorrowedStorageLayout; 2] = [two_layouts[1], two_layouts[0]];
+    let dup_layouts: [|bs|::NativeBorrowedStorageLayout; 2] = [two_layouts[0], two_layouts[0]];
+    let empty_d: [|bs|::NativeBorrowedStorageDiscriminator; 0] = [];
+    let empty_c: [|bs|::NativeStorageCaseTag; 0] = [];
+    let empty_o: [|bs|::NativeBorrowedStorageOpaqueRegion; 0] = [];
+    let empty_p: [|bs|::NativeStoragePathStep; 0] = [];
+    let empty_r: [|bs|::NativeStorageRepetition; 0] = [];
+
+    let s_dup: |bs|::SealResult = |bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @dup_layouts[..],
+        @two_fields[..],
+        @empty_d[..],
+        @empty_c[..],
+        @empty_o[..],
+        @empty_p[..],
+        @empty_r[..],
+        @mutable bufs.wire[..]
+    );
+    require_true(s_dup.error == |bs|::BS_ERR_DUPLICATE_STRUCTURAL_TYPE && s_dup.error_layout == 1u64);
+
+    let s_fwd: |bs|::SealResult = |bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @two_layouts[..],
+        @two_fields[..],
+        @empty_d[..],
+        @empty_c[..],
+        @empty_o[..],
+        @empty_p[..],
+        @empty_r[..],
+        @mutable bufs.wire[..]
+    );
+    require_true(s_fwd.error == |bs|::BS_ERR_OK);
+    verify_truncated_at_layout_one(bufs, s_fwd.written);
+
+    let s_rev: |bs|::SealResult = |bs|::seal_borrowed_storage_layouts(
+        @mutable bufs.hasher,
+        @rev_layouts[..],
+        @two_fields[..],
+        @empty_d[..],
+        @empty_c[..],
+        @empty_o[..],
+        @empty_p[..],
+        @empty_r[..],
+        @mutable bufs.wire[..]
+    );
+    require_true(s_rev.error == |bs|::BS_ERR_OK && !digest32_eq(s_fwd.identity, s_rev.identity));
+
+    machine verify_full_roundtrip_and_truncation(
+        bufs: @mutable RuntimeAbiTestBufs,
+        wlen: u64,
+        expected_id: [u8; 32]
+    )
+        crashes? Trap
+        terminates?
+    {
+        transition wlen == 0u64 || wlen >= 512u64 {
+            true -> {
+                crash Trap;
+            },
+            _ -> {
+                let ok_dec: |bs|::DecodeResult = |bs|::decode_borrowed_storage_layouts(
+                    @mutable bufs.hasher,
+                    @bufs.wire[0..wlen],
+                    @mutable bufs.dec_layouts[..],
+                    @mutable bufs.dec_fields[..],
+                    @mutable bufs.dec_discs[..],
+                    @mutable bufs.dec_cases[..],
+                    @mutable bufs.dec_opaques[..],
+                    @mutable bufs.dec_paths[..],
+                    @mutable bufs.dec_reps[..],
+                    @mutable bufs.reencode[..]
+                );
+                require_true(ok_dec.error == |bs|::BS_ERR_OK && digest32_eq(ok_dec.identity, expected_id));
+                check_all_prefixes(bufs, wlen, 0u64);
+                bufs.wire[wlen] = 0u8;
+                let trail_dec: |bs|::DecodeResult = |bs|::decode_borrowed_storage_layouts(
+                    @mutable bufs.hasher,
+                    @bufs.wire[0..wlen + 1u64],
+                    @mutable bufs.dec_layouts[..],
+                    @mutable bufs.dec_fields[..],
+                    @mutable bufs.dec_discs[..],
+                    @mutable bufs.dec_cases[..],
+                    @mutable bufs.dec_opaques[..],
+                    @mutable bufs.dec_paths[..],
+                    @mutable bufs.dec_reps[..],
+                    @mutable bufs.reencode[..]
+                );
+                require_true(trail_dec.error == |bs|::BS_ERR_TRAILING_BYTES);
+            }
+        }
+    }
+
+    machine verify_decode_matches(
+        bufs: @mutable RuntimeAbiTestBufs,
+        wlen: u64,
+        expected_id: [u8; 32]
+    )
+        crashes? Trap
+        terminates?
+    {
+        transition wlen > 512u64 {
+            true -> {
+                crash Trap;
+            },
+            _ -> {
+                let d: |bs|::DecodeResult = |bs|::decode_borrowed_storage_layouts(
+                    @mutable bufs.hasher,
+                    @bufs.wire[0..wlen],
+                    @mutable bufs.dec_layouts[..],
+                    @mutable bufs.dec_fields[..],
+                    @mutable bufs.dec_discs[..],
+                    @mutable bufs.dec_cases[..],
+                    @mutable bufs.dec_opaques[..],
+                    @mutable bufs.dec_paths[..],
+                    @mutable bufs.dec_reps[..],
+                    @mutable bufs.reencode[..]
+                );
+                require_true(d.error == |bs|::BS_ERR_OK && digest32_eq(d.identity, expected_id));
+            }
+        }
+    }
+
+    machine verify_truncated_at_layout_one(
+        bufs: @mutable RuntimeAbiTestBufs,
+        wlen: u64
+    )
+        crashes? Trap
+        terminates?
+    {
+        transition wlen < 2u64 || wlen > 512u64 {
+            true -> {
+                crash Trap;
+            },
+            _ -> {
+                let d_trunc_1: |bs|::DecodeResult = |bs|::decode_borrowed_storage_layouts(
+                    @mutable bufs.hasher,
+                    @bufs.wire[0..wlen - 1u64],
+                    @mutable bufs.dec_layouts[..],
+                    @mutable bufs.dec_fields[..],
+                    @mutable bufs.dec_discs[..],
+                    @mutable bufs.dec_cases[..],
+                    @mutable bufs.dec_opaques[..],
+                    @mutable bufs.dec_paths[..],
+                    @mutable bufs.dec_reps[..],
+                    @mutable bufs.reencode[..]
+                );
+                require_true(d_trunc_1.error == |bs|::BS_ERR_TRUNCATED && d_trunc_1.error_layout == 1u64);
+            }
+        }
+    }
+
+    machine check_all_prefixes(
+        bufs: @mutable RuntimeAbiTestBufs,
+        wlen: u64,
+        end: u64
+    )
+        crashes? Trap
+        requires wlen <= 512u64
+        requires end <= wlen
+        terminates?
+    {
+        transition end < wlen {
+            true -> {
+                let d: |bs|::DecodeResult = |bs|::decode_borrowed_storage_layouts(
+                    @mutable bufs.hasher,
+                    @bufs.wire[0..end],
+                    @mutable bufs.dec_layouts[..],
+                    @mutable bufs.dec_fields[..],
+                    @mutable bufs.dec_discs[..],
+                    @mutable bufs.dec_cases[..],
+                    @mutable bufs.dec_opaques[..],
+                    @mutable bufs.dec_paths[..],
+                    @mutable bufs.dec_reps[..],
+                    @mutable bufs.reencode[..]
+                );
+                require_true(d.error != |bs|::BS_ERR_OK);
+                check_all_prefixes(bufs, wlen, end + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

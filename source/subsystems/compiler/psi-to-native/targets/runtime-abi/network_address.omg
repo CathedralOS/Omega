@@ -1,0 +1,62 @@
+// Native IPv4 classful internet-address bit-packing (`inet_makeaddr` and `inet_lnaof`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/runtime-abi/src/network_address.rs` 1:1.
+
+public data HostInternetAddress [copy] {
+    address: u32;
+}
+
+machine swap_bytes_u32(
+    v: u32
+) -> u32 {
+    let b0: u32 = (v & 255u32) << 24u32;
+    let b1: u32 = ((v >> 8u32) & 255u32) << 16u32;
+    let b2: u32 = ((v >> 16u32) & 255u32) << 8u32;
+    let b3: u32 = (v >> 24u32) & 255u32;
+    b0 | b1 | b2 | b3
+}
+
+public machine classful_internet_address(
+    network: u32,
+    host: u32
+) -> u32 {
+    let host_order: u32 = match network < 128u32 {
+        true -> ((network & 255u32) << 24u32) | (host & 16777215u32),
+        _ ->
+            match network < 65536u32 {
+                true -> ((network & 65535u32) << 16u32) | (host & 65535u32),
+                _ ->
+                    match network < 16777216u32 {
+                        true -> ((network & 16777215u32) << 8u32) | (host & 255u32),
+                        _ -> network | host
+                    }
+            }
+    };
+    swap_bytes_u32(host_order)
+}
+
+public machine classful_local_address(
+    stored: u32
+) -> u32 {
+    let value: u32 = swap_bytes_u32(stored);
+    match (value & 2147483648u32) == 0u32 {
+        true -> value & 16777215u32,
+        _ ->
+            match (value & 3221225472u32) == 2147483648u32 {
+                true -> value & 65535u32,
+                _ -> value & 255u32
+            }
+    }
+}
+
+public machine host_internet_address_make(
+    network: u32,
+    host: u32
+) -> HostInternetAddress {
+    HostInternetAddress { address: classful_internet_address(network, host) }
+}
+
+public machine host_internet_address_host_number(
+    addr: HostInternetAddress
+) -> u32 {
+    classful_local_address(addr.address)
+}

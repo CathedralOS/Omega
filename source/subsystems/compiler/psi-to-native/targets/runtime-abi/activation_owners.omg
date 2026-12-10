@@ -1,0 +1,52 @@
+// Moving execution custody copies an address, not the stack behind it.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/runtime-abi/src/activation_owners.rs` 1:1.
+
+use runtime_abi.omg as ra;
+
+const U32_MAX_U64: u64 = 4294967295u64;
+const U16_MAX_U64: u64 = 65535u64;
+
+public data ExecutionOwnerHome [copy] {
+    ty: u64;
+    bytes: u32;
+    alignment: u16;
+}
+
+public data OptExecutionOwnerHome [copy] {
+    some: bool;
+    value: ExecutionOwnerHome;
+}
+
+machine is_power_of_two_u16(
+    x: u16
+) -> bool {
+    x != 0u16 && (x & (x - 1u16)) == 0u16
+}
+
+public machine execution_owner_home_for_target(
+    ty: u64,
+    target: |ra|::NativeTarget
+) -> OptExecutionOwnerHome {
+    let ps: u64 = target.pointer_size;
+    let pa: u64 = target.pointer_alignment;
+    let zero_home: ExecutionOwnerHome = ExecutionOwnerHome { ty: 0u64, bytes: 0u32, alignment: 0u16 };
+    match ty != 0u64 && ps <= U32_MAX_U64 && pa <= U16_MAX_U64 {
+        false -> OptExecutionOwnerHome { some: false, value: zero_home },
+        true -> {
+            let bytes: u32 = ps as u32;
+            let alignment: u16 = pa as u16;
+            let align_u32: u32 = alignment as u32;
+            match bytes != 0u32 && is_power_of_two_u16(alignment) && align_u32 != 0u32 {
+                true ->
+                    match (bytes % align_u32) == 0u32 {
+                        true -> OptExecutionOwnerHome {
+                                some: true,
+                                value: ExecutionOwnerHome { ty: ty, bytes: bytes, alignment: alignment }
+                            },
+                        _ -> OptExecutionOwnerHome { some: false, value: zero_home }
+                    },
+                _ -> OptExecutionOwnerHome { some: false, value: zero_home }
+            }
+        }
+    }
+}

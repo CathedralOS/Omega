@@ -1,0 +1,181 @@
+// Select the bundled Windows x64 Internet provider (`omega_host.dll`) for
+// compatible foreign imports.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/runtime-abi/src/windows_provider.rs` 1:1.
+
+use runtime_abi.omg as ra;
+
+public const IMPORT_KIND_FOREIGN: u8 = 1u8;
+public const IMPORT_KIND_OTHER: u8 = 0u8;
+
+public data WindowsImportView [copy] {
+    import_kind: u8;
+    target: u8;
+    locator_kind: u8;
+    lib_start: u64;
+    lib_len: u64;
+    export_start: u64;
+    export_len: u64;
+    ordinal: u16;
+}
+
+machine ascii_lower(
+    b: u8
+) -> u8 {
+    match b >= 65u8 && b <= 90u8 {
+        true -> b + 32u8,
+        _ -> b
+    }
+}
+
+machine slice_eq(
+    buf: @[u8],
+    start: u64,
+    len: u64,
+    expected: @[u8]
+) -> bool
+    requires start <= buf.length
+    requires len <= buf.length - start
+    terminates?
+{
+    match len != expected.length {
+        true -> false,
+        _ -> step(buf, start, expected, 0u64)
+    }
+
+    machine step(
+        buf: @[u8],
+        start: u64,
+        expected: @[u8],
+        i: u64
+    ) -> bool
+        requires start <= buf.length
+        requires expected.length <= buf.length - start
+        requires i <= expected.length
+        terminates?
+    {
+        transition i < expected.length {
+            true -> {
+                transition buf[start + i] == expected[i] {
+                    true -> step(buf, start, expected, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine slice_eq_ignore_ascii_case(
+    buf: @[u8],
+    start: u64,
+    len: u64,
+    expected: @[u8]
+) -> bool
+    requires start <= buf.length
+    requires len <= buf.length - start
+    terminates?
+{
+    match len != expected.length {
+        true -> false,
+        _ -> step(buf, start, expected, 0u64)
+    }
+
+    machine step(
+        buf: @[u8],
+        start: u64,
+        expected: @[u8],
+        i: u64
+    ) -> bool
+        requires start <= buf.length
+        requires expected.length <= buf.length - start
+        requires i <= expected.length
+        terminates?
+    {
+        transition i < expected.length {
+            true -> {
+                transition ascii_lower(buf[start + i]) == ascii_lower(expected[i]) {
+                    true -> step(buf, start, expected, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine needs_windows_internet_companion(
+    imports: @[WindowsImportView],
+    names: @[u8]
+) -> bool
+    terminates?
+{
+    walk(imports, names, 0u64, false)
+
+    machine walk(
+        imports: @[WindowsImportView],
+        names: @[u8],
+        i: u64,
+        requested: bool
+    ) -> bool
+        requires i <= imports.length
+        terminates?
+    {
+        transition i < imports.length {
+            true -> {
+                let imp: WindowsImportView = imports[i];
+                let lib_start: u64 = imp.lib_start;
+                let lib_len: u64 = imp.lib_len;
+                let exp_start: u64 = imp.export_start;
+                let exp_len: u64 = imp.export_len;
+                transition imp.import_kind != IMPORT_KIND_FOREIGN || imp.target != |ra|::PROFILE_WINDOWS_X64 {
+                    true -> walk(imports, names, i + 1u64, requested),
+                    _ -> {
+                        let is_pe_name: bool = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_NAME;
+                        let is_pe_ord: bool = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_ORDINAL;
+                        transition !(is_pe_name || is_pe_ord) {
+                            true -> walk(imports, names, i + 1u64, requested),
+                            _ -> {
+                                transition lib_start > names.length || lib_len > names.length - lib_start {
+                                    true -> false,
+                                    _ -> {
+                                        let provider: [u8; 14] = "omega_host.dll";
+                                        transition !slice_eq_ignore_ascii_case(names, lib_start, lib_len, @provider[..]) {
+                                            true -> walk(imports, names, i + 1u64, requested),
+                                            _ -> {
+                                                let exported: bool = match is_pe_ord {
+                                                    true -> imp.ordinal == 1u16 || imp.ordinal == 2u16,
+                                                    _ ->
+                                                        match exp_start <= names.length && exp_len <= names.length - exp_start {
+                                                            true -> {
+                                                                let lnaof: [u8; 10] = "inet_lnaof";
+                                                                let makeaddr: [u8; 13] = "inet_makeaddr";
+                                                                slice_eq(names, exp_start, exp_len, @lnaof[..]) || slice_eq(
+                                                                    names,
+                                                                    exp_start,
+                                                                    exp_len,
+                                                                    @makeaddr[..]
+                                                                )
+                                                            },
+                                                            _ -> false
+                                                        }
+                                                };
+                                                transition !exported {
+                                                    true -> false,
+                                                    _ -> {
+                                                        let exact: bool = slice_eq(names, lib_start, lib_len, @provider[..]);
+                                                        walk(imports, names, i + 1u64, requested || exact)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> requested
+        }
+    }
+}

@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use runtime_abi_test.omg as rat;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_runtime_abi" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = builder.tests.group::<|rat|::RuntimeAbiTests::run, |rat|::with_runtime_abi_bufs>();
+}
