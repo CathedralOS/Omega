@@ -1,0 +1,284 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/structural/establishment.rs.
+// Place occupancy checks, local/trivial-affine/byte-literal establishment,
+// direct scalar-field reads with zeroed-array fallback, and nested-resident
+// rejection during host-reference publication.
+
+public const MAX_PLACES: u64 = 8u64;
+public const MAX_REF_NODES: u64 = 8u64;
+
+public const MULT_UNRESTRICTED: u64 = 0u64;
+public const MULT_AFFINE: u64 = 1u64;
+public const MULT_LINEAR: u64 = 2u64;
+
+public const PAYLOAD_AGGREGATE: u64 = 0u64;
+public const PAYLOAD_RESIDENT: u64 = 1u64;
+public const PAYLOAD_ZEROED: u64 = 2u64;
+
+public const EST_OK: u64 = 0u64;
+public const EST_MALFORMED: u64 = 1u64;
+
+public data PlaceOccupancy [copy] {
+    structural_values: [bool; 8];
+    linear_homes: [bool; 8];
+    scalar_arrays: [bool; 8];
+    live_claims: [bool; 8];
+    affine_frontier: [bool; 8];
+    literal_digest: [u64; 8];
+    literal_type: [u64; 8];
+}
+
+public data EstablishOutcome [copy] {
+    status: u64;
+    state: PlaceOccupancy;
+    routed_to_linear_home: bool;
+}
+
+public data HostReferenceNode [copy] {
+    payload_kind: u64;
+    first_child: u64;
+    child_count: u64;
+}
+
+public data ScalarCellLookup [copy] {
+    found: bool;
+    value: u64;
+    from_zero_fallback: bool;
+}
+
+machine pick_bool(
+    cond: bool,
+    a: bool,
+    b: bool
+) -> bool {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_bool_8(
+    arr: [bool; 8],
+    idx: u64,
+    val: bool
+) -> [bool; 8] {
+    [
+        pick_bool(idx == 0u64, val, arr[0u64]),
+        pick_bool(idx == 1u64, val, arr[1u64]),
+        pick_bool(idx == 2u64, val, arr[2u64]),
+        pick_bool(idx == 3u64, val, arr[3u64]),
+        pick_bool(idx == 4u64, val, arr[4u64]),
+        pick_bool(idx == 5u64, val, arr[5u64]),
+        pick_bool(idx == 6u64, val, arr[6u64]),
+        pick_bool(idx == 7u64, val, arr[7u64])
+    ]
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    idx: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(idx == 0u64, val, arr[0u64]),
+        pick_u64(idx == 1u64, val, arr[1u64]),
+        pick_u64(idx == 2u64, val, arr[2u64]),
+        pick_u64(idx == 3u64, val, arr[3u64]),
+        pick_u64(idx == 4u64, val, arr[4u64]),
+        pick_u64(idx == 5u64, val, arr[5u64]),
+        pick_u64(idx == 6u64, val, arr[6u64]),
+        pick_u64(idx == 7u64, val, arr[7u64])
+    ]
+}
+
+public machine empty_occupancy(
+) -> PlaceOccupancy {
+    let f: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let z: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    PlaceOccupancy {
+        structural_values: f,
+        linear_homes: f,
+        scalar_arrays: f,
+        live_claims: f,
+        affine_frontier: f,
+        literal_digest: z,
+        literal_type: z
+    }
+}
+
+public machine result_place_in_use(
+    st: PlaceOccupancy,
+    place: u64
+) -> bool {
+    transition (place >= MAX_PLACES) {
+        true -> true,
+        false -> {
+            st.structural_values[place] || st.linear_homes[place] || st.scalar_arrays[place] || st.live_claims[place]
+        }
+    }
+}
+
+machine maybe_set_bool_8(
+    cond: bool,
+    arr: [bool; 8],
+    idx: u64,
+    val: bool
+) -> [bool; 8] {
+    transition (cond) {
+        true -> set_bool_8(arr, idx, val),
+        false -> arr
+    }
+}
+
+// Mirrors `execute_establish_structural_local`: Linear places reserve `linear_homes`,
+// Affine/Unrestricted reserve `structural_values`, and Affine adds to `live_affine_frontier`.
+public machine establish_structural_local(
+    st: PlaceOccupancy,
+    place: u64,
+    multiplicity: u64
+) -> EstablishOutcome {
+    transition (place >= MAX_PLACES || result_place_in_use(st, place)) {
+        true -> EstablishOutcome {
+                status: EST_MALFORMED,
+                state: st,
+                routed_to_linear_home: false
+            },
+        false -> {
+            let is_linear: bool = multiplicity == MULT_LINEAR;
+            let is_affine: bool = multiplicity == MULT_AFFINE;
+            let next_sv: [bool; 8] = maybe_set_bool_8(!is_linear, st.structural_values, place, true);
+            let next_lh: [bool; 8] = maybe_set_bool_8(is_linear, st.linear_homes, place, true);
+            let next_af: [bool; 8] = maybe_set_bool_8(is_affine, st.affine_frontier, place, true);
+            EstablishOutcome {
+                status: EST_OK,
+                state: PlaceOccupancy {
+                    structural_values: next_sv,
+                    linear_homes: next_lh,
+                    scalar_arrays: st.scalar_arrays,
+                    live_claims: st.live_claims,
+                    affine_frontier: next_af,
+                    literal_digest: st.literal_digest,
+                    literal_type: st.literal_type
+                },
+                routed_to_linear_home: is_linear
+            }
+        }
+    }
+}
+
+// Mirrors `execute_establish_byte_sequence_literal`: idempotent when the
+// existing place holds the exact same type and byte digest; malformed otherwise.
+public machine establish_byte_sequence_literal(
+    st: PlaceOccupancy,
+    place: u64,
+    structural_type: u64,
+    digest: u64,
+    qualifications_hold: bool
+) -> EstablishOutcome {
+    transition (place >= MAX_PLACES || !qualifications_hold) {
+        true -> EstablishOutcome {
+                status: EST_MALFORMED,
+                state: st,
+                routed_to_linear_home: false
+            },
+        false -> {
+            transition (st.structural_values[place]) {
+                true -> {
+                    let same: bool = st.literal_type[place] == structural_type && st.literal_digest[place] == digest;
+                    transition (same) {
+                        true -> EstablishOutcome { status: EST_OK, state: st, routed_to_linear_home: false },
+                        false -> EstablishOutcome {
+                                status: EST_MALFORMED,
+                                state: st,
+                                routed_to_linear_home: false
+                            }
+                    }
+                },
+                false ->
+                    EstablishOutcome {
+                        status: EST_OK,
+                        state: PlaceOccupancy {
+                            structural_values: set_bool_8(st.structural_values, place, true),
+                            linear_homes: st.linear_homes,
+                            scalar_arrays: st.scalar_arrays,
+                            live_claims: st.live_claims,
+                            affine_frontier: st.affine_frontier,
+                            literal_digest: set_u64_8(st.literal_digest, place, digest),
+                            literal_type: set_u64_8(st.literal_type, place, structural_type)
+                        },
+                        routed_to_linear_home: false
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `publish_host_reference_result`: root node 0 may be Resident,
+// Aggregate, or Zeroed, but NO nested reference node (index >= 1) may be Resident.
+public machine validate_host_reference_tree(
+    nodes: [HostReferenceNode; 8],
+    node_count: u64
+) -> u64 {
+    transition (node_count == 0u64 || node_count > MAX_REF_NODES) {
+        true -> EST_MALFORMED,
+        false -> check_nested_non_resident(nodes, 1u64, node_count)
+    }
+}
+
+machine check_nested_non_resident(
+    nodes: [HostReferenceNode; 8],
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= MAX_REF_NODES
+    terminates by MAX_REF_NODES - idx
+{
+    transition (idx >= count || idx >= MAX_REF_NODES) {
+        true -> EST_OK,
+        false -> {
+            transition (nodes[idx].payload_kind == PAYLOAD_RESIDENT) {
+                true -> EST_MALFORMED,
+                false -> check_nested_non_resident(nodes, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_field_contents`: direct read from `stored_values` without
+// intermediate cell cloning, falling back to `zero_fallback` when absent.
+public machine lookup_scalar_field_contents(
+    stored_present: [bool; 8],
+    stored_values: [u64; 8],
+    zero_fallback_present: [bool; 8],
+    slot: u64
+) -> ScalarCellLookup {
+    transition (slot >= MAX_PLACES) {
+        true -> ScalarCellLookup { found: false, value: 0u64, from_zero_fallback: false },
+        false -> {
+            transition (stored_present[slot]) {
+                true -> ScalarCellLookup {
+                        found: true,
+                        value: stored_values[slot],
+                        from_zero_fallback: false
+                    },
+                false -> {
+                    transition (zero_fallback_present[slot]) {
+                        true -> ScalarCellLookup { found: true, value: 0u64, from_zero_fallback: true },
+                        false -> ScalarCellLookup { found: false, value: 0u64, from_zero_fallback: false }
+                    }
+                }
+            }
+        }
+    }
+}

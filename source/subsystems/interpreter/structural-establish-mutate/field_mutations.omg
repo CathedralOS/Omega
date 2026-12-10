@@ -1,0 +1,259 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/structural/field_mutations.rs.
+// Scalar field store routing, owned structural move / content transformation
+// guards, lazy projected-qualification validation on field moves, and
+// enclosing-membership repair on structural field stores.
+
+public const MAX_OWNERS: u64 = 8u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+public const MULT_UNRESTRICTED: u64 = 0u64;
+public const MULT_AFFINE: u64 = 1u64;
+public const MULT_LINEAR: u64 = 2u64;
+
+public const MUT_OK: u64 = 0u64;
+public const MUT_MALFORMED: u64 = 1u64;
+public const MUT_UNSUPPORTED_AGGREGATE_VIEW: u64 = 2u64;
+public const MUT_MEMBERSHIP_MISMATCH: u64 = 3u64;
+
+public const STORE_ROUTE_DIRECT_FIELD: u64 = 1u64;
+public const STORE_ROUTE_BYTE_REGION: u64 = 2u64;
+public const STORE_ROUTE_AGGREGATE_VIEW: u64 = 3u64;
+
+public data EnclosingOwner [copy] {
+    present: bool;
+    opaque_identity: u64;
+    is_prefix_of_hole: bool;
+    is_exact_hole: bool;
+    restorable: bool;
+    whole_qual_mask: u64;
+    proj_qual_mask: u64;
+}
+
+public data MembershipRepairResult [copy] {
+    status: u64;
+    owners: [EnclosingOwner; 8];
+    repaired_count: u64;
+    skipped_aggregate_scan: bool;
+}
+
+machine pick_owner(
+    cond: bool,
+    a: EnclosingOwner,
+    b: EnclosingOwner
+) -> EnclosingOwner {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_owner_8(
+    arr: [EnclosingOwner; 8],
+    idx: u64,
+    val: EnclosingOwner
+) -> [EnclosingOwner; 8] {
+    [
+        pick_owner(idx == 0u64, val, arr[0u64]),
+        pick_owner(idx == 1u64, val, arr[1u64]),
+        pick_owner(idx == 2u64, val, arr[2u64]),
+        pick_owner(idx == 3u64, val, arr[3u64]),
+        pick_owner(idx == 4u64, val, arr[4u64]),
+        pick_owner(idx == 5u64, val, arr[5u64]),
+        pick_owner(idx == 6u64, val, arr[6u64]),
+        pick_owner(idx == 7u64, val, arr[7u64])
+    ]
+}
+
+// Mirrors `execute_structural_scalar_field_store`: owned parameters project
+// through `WriteOnlyBorrow`, while mutable/write-only keep their access.
+public machine scalar_store_projection_access(
+    param_access: u64
+) -> u64 {
+    transition (param_access == ACCESS_OWNED) {
+        true -> ACCESS_WRITE_ONLY,
+        false -> param_access
+    }
+}
+
+public machine select_scalar_store_route(
+    has_aggregate_view: bool,
+    has_any_referents: bool,
+    has_any_arg_backings: bool
+) -> u64 {
+    transition (has_aggregate_view) {
+        true -> STORE_ROUTE_AGGREGATE_VIEW,
+        false -> {
+            transition (has_any_referents || has_any_arg_backings) {
+                true -> STORE_ROUTE_BYTE_REGION,
+                false -> STORE_ROUTE_DIRECT_FIELD
+            }
+        }
+    }
+}
+
+// Mirrors `execute_move_structural_value` header validation.
+public machine validate_move_structural_header(
+    source_access: u64,
+    dest_in_use: bool,
+    result_multiplicity: u64,
+    whole_multiplicity: u64,
+    path_empty: bool,
+    has_empty_path_claim: bool,
+    has_establishments: bool
+) -> u64 {
+    let bad_subpath_claim: bool = !path_empty && result_multiplicity != MULT_LINEAR && has_empty_path_claim;
+    let bad_whole_mult: bool = path_empty && whole_multiplicity != result_multiplicity;
+    transition (source_access != ACCESS_OWNED || dest_in_use || result_multiplicity == MULT_UNRESTRICTED || whole_multiplicity == MULT_UNRESTRICTED
+            || bad_subpath_claim || has_establishments || bad_whole_mult) {
+        true -> MUT_MALFORMED,
+        false -> MUT_OK
+    }
+}
+
+// Mirrors `execute_move_structural_field` lazy projected-qualification check:
+// skips active-case projection resolution when `req_proj_mask == 0`.
+public machine validate_move_field_qualifications(
+    is_aggregate_view: bool,
+    types_match: bool,
+    req_whole_mask: u64,
+    avail_whole_mask: u64,
+    req_proj_mask: u64,
+    avail_proj_mask: u64
+) -> u64 {
+    transition (is_aggregate_view) {
+        true -> MUT_UNSUPPORTED_AGGREGATE_VIEW,
+        false -> {
+            let whole_ok: bool = (req_whole_mask & avail_whole_mask) == req_whole_mask;
+            transition (!types_match || !whole_ok) {
+                true -> MUT_MALFORMED,
+                false -> {
+                    transition (req_proj_mask == 0u64) {
+                        true -> MUT_OK,
+                        false -> {
+                            let proj_ok: bool = (req_proj_mask & avail_proj_mask) == req_proj_mask;
+                            transition (proj_ok) {
+                                true -> MUT_OK,
+                                false -> MUT_MALFORMED
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `execute_store_structural_field` enclosing-membership repair:
+// skips the entire call-stack/owner scan when `is_aggregate_view == true`.
+public machine repair_enclosing_memberships(
+    owners: [EnclosingOwner; 8],
+    owner_count: u64,
+    hole_identity: u64,
+    is_aggregate_view: bool,
+    new_whole_mask: u64,
+    new_proj_mask: u64
+) -> MembershipRepairResult {
+    transition (is_aggregate_view) {
+        true -> MembershipRepairResult {
+                status: MUT_OK,
+                owners: owners,
+                repaired_count: 0u64,
+                skipped_aggregate_scan: true
+            },
+        false -> repair_owners_loop(owners, 0u64, owner_count, hole_identity, new_whole_mask, new_proj_mask, 0u64)
+    }
+}
+
+machine repair_owners_loop(
+    owners: [EnclosingOwner; 8],
+    idx: u64,
+    count: u64,
+    hole_identity: u64,
+    new_whole_mask: u64,
+    new_proj_mask: u64,
+    repaired: u64
+) -> MembershipRepairResult
+    requires idx <= MAX_OWNERS
+    requires repaired <= MAX_OWNERS
+    terminates by MAX_OWNERS - idx
+{
+    transition (idx >= count || idx >= MAX_OWNERS) {
+        true -> MembershipRepairResult {
+                status: MUT_OK,
+                owners: owners,
+                repaired_count: repaired,
+                skipped_aggregate_scan: false
+            },
+        false -> {
+            let o: EnclosingOwner = owners[idx];
+            transition (!o.present || o.opaque_identity != hole_identity || !o.is_prefix_of_hole) {
+                true -> repair_owners_loop(owners, idx + 1u64, count, hole_identity, new_whole_mask, new_proj_mask, repaired),
+                false -> {
+                    transition (!o.restorable) {
+                        true ->
+                            MembershipRepairResult {
+                                status: MUT_MEMBERSHIP_MISMATCH,
+                                owners: owners,
+                                repaired_count: repaired,
+                                skipped_aggregate_scan: false
+                            },
+                        false -> {
+                            let updated: EnclosingOwner = update_owner_masks(o, new_whole_mask, new_proj_mask);
+                            let next_owners: [EnclosingOwner; 8] = set_owner_8(owners, idx, updated);
+                            let next_rep: u64 = sat_inc_owners(repaired);
+                            repair_owners_loop(next_owners, idx + 1u64, count, hole_identity, new_whole_mask, new_proj_mask, next_rep)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sat_inc_owners(
+    n: u64
+) -> u64
+    requires n <= MAX_OWNERS
+    ensures result <= MAX_OWNERS
+{
+    transition (n < MAX_OWNERS) {
+        true -> {
+            n + 1u64
+        },
+        false -> MAX_OWNERS
+    }
+}
+
+machine update_owner_masks(
+    o: EnclosingOwner,
+    new_whole_mask: u64,
+    new_proj_mask: u64
+) -> EnclosingOwner {
+    transition (o.is_exact_hole) {
+        true ->
+            EnclosingOwner {
+                present: o.present,
+                opaque_identity: o.opaque_identity,
+                is_prefix_of_hole: o.is_prefix_of_hole,
+                is_exact_hole: o.is_exact_hole,
+                restorable: o.restorable,
+                whole_qual_mask: new_whole_mask,
+                proj_qual_mask: new_proj_mask
+            },
+        false ->
+            EnclosingOwner {
+                present: o.present,
+                opaque_identity: o.opaque_identity,
+                is_prefix_of_hole: o.is_prefix_of_hole,
+                is_exact_hole: o.is_exact_hole,
+                restorable: o.restorable,
+                whole_qual_mask: o.whole_qual_mask,
+                proj_qual_mask: o.proj_qual_mask | new_whole_mask | new_proj_mask
+            }
+    }
+}

@@ -89,11 +89,16 @@ impl TerminalExecution<'_> {
             StructuralAccess::Owned => StructuralAccess::WriteOnlyBorrow,
             access => access,
         };
-        let (carrier_path, namespace) = match path.split_last() {
+        let case_namespace;
+        let (carrier_path, namespace): (
+            &[StructuralPathSegment],
+            &[CanonicalStructuralPathSegment],
+        ) = match path.split_last() {
             Some((StructuralPathSegment::Case(case), prefix)) => {
-                (prefix, vec![CanonicalStructuralPathSegment::Case(*case)])
+                case_namespace = [CanonicalStructuralPathSegment::Case(*case)];
+                (prefix, &case_namespace)
             }
-            _ => (path.as_slice(), Vec::new()),
+            _ => (path.as_slice(), &[]),
         };
         let projection =
             self.resolve_live_storage_projection(destination, carrier_path, projection_access)?;
@@ -108,7 +113,7 @@ impl TerminalExecution<'_> {
             Some(_) => return Err(malformed()),
         };
         let types = self.structural_types();
-        let member = observed_field_declaration(types.values(), declared_parent, &namespace, field)
+        let member = observed_field_declaration(types.values(), declared_parent, namespace, field)
             .ok_or(malformed())?;
         let sites = self.program.package_sites()?;
         let matches_field = if sites
@@ -134,7 +139,7 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         if let Some(view) = view {
-            let carrier = record_field_carrier(types.values(), declared_parent, &namespace)
+            let carrier = record_field_carrier(types.values(), declared_parent, namespace)
                 .ok_or(malformed())?;
             let mut logical = carrier.path;
             logical.push(StructuralPathSegment::Field(member.identity));
@@ -152,14 +157,24 @@ impl TerminalExecution<'_> {
             self.store_primitive_storage(destination, storage, scalar_type, source)?;
             return Ok(OperationFlow::Advance);
         }
-        let cell = self.observed_field_cell_in(&parent, None, &namespace, field)?;
-        let mut leaf = parent.clone();
-        leaf.path = cell.parent.path.clone();
-        leaf.path
-            .push(StructuralPathSegment::Field(member.identity));
-        if let Some((storage, scalar_type)) = self.reference_byte_region_access(&parent, &leaf)? {
-            self.store_primitive_storage(destination, storage, scalar_type, source)?;
-            return Ok(OperationFlow::Advance);
+        let cell = self.observed_field_cell_in(&parent, None, namespace, field)?;
+        if !self.reference_referents.is_empty() || !self.aggregate_argument_backings.is_empty() {
+            let mut leaf_path = Vec::with_capacity(cell.parent.path.len() + 1);
+            leaf_path.extend_from_slice(&cell.parent.path);
+            leaf_path.push(StructuralPathSegment::Field(member.identity));
+            let leaf = TerminalStructuralValue {
+                opaque_identity: parent.opaque_identity,
+                structural_type: parent.structural_type,
+                qualifications: parent.qualifications.clone(),
+                projected_qualifications: parent.projected_qualifications.clone(),
+                path: leaf_path,
+            };
+            if let Some((storage, scalar_type)) =
+                self.reference_byte_region_access(&parent, &leaf)?
+            {
+                self.store_primitive_storage(destination, storage, scalar_type, source)?;
+                return Ok(OperationFlow::Advance);
+            }
         }
         self.require_guest_storage_mutation(&cell.parent)?;
         self.invalidate_stored_provenance(&cell.parent);
@@ -371,29 +386,38 @@ impl TerminalExecution<'_> {
         if selected.structural_type != result.structural_type {
             return Err(malformed());
         }
-        let required_projected =
-            crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
-                &self.structural_types(),
-                &selected,
-                &self.array_initialization.cases(&self.structural_cases),
-                &result.projected_qualifications,
-            )?;
-        let available_projected =
-            crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
-                &self.structural_types(),
-                &selected,
-                &self.array_initialization.cases(&self.structural_cases),
-                &selected.projected_qualifications,
-            )?;
         if result
             .qualifications
             .iter()
             .any(|domain| !selected.qualifications.contains(domain))
-            || required_projected
-                .iter()
-                .any(|row| !available_projected.contains(row))
         {
             return Err(malformed());
+        }
+        if !result.projected_qualifications.is_empty() {
+            let types = self.structural_types();
+            let cases = self.array_initialization.cases(&self.structural_cases);
+            let required_projected =
+                crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
+                    &types,
+                    &selected,
+                    &cases,
+                    &result.projected_qualifications,
+                )?;
+            if !required_projected.is_empty() {
+                let available_projected =
+                    crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
+                        &types,
+                        &selected,
+                        &cases,
+                        &selected.projected_qualifications,
+                    )?;
+                if required_projected
+                    .iter()
+                    .any(|row| !available_projected.contains(row))
+                {
+                    return Err(malformed());
+                }
+            }
         }
         let hole = StructuralRuntimePlace::from(&selected);
         let mut frontier = self.live_affine_frontier.clone();
@@ -755,65 +779,66 @@ impl TerminalExecution<'_> {
             });
         }
         let mut memberships = Vec::new();
-        for (frame_index, place, owner) in self
-            .call_stack
-            .stored()
-            .flat_map(|(frame_index, frame)| {
-                frame
-                    .structural_values
-                    .iter()
-                    .map(move |(place, owner)| (frame_index, place, owner))
-            })
-            .chain(
-                self.structural_values
-                    .iter()
-                    .map(|(place, owner)| (self.call_stack.current(), place, owner)),
-            )
-            .chain(
-                self.linear_homes
-                    .iter()
-                    .map(|(place, owner)| (self.call_stack.current(), place, owner)),
-            )
-        {
-            if window.aggregate_view {
-                continue;
-            }
-            if owner.opaque_identity != hole.opaque_identity {
-                continue;
-            }
-            let Some(relative) = hole.path.strip_prefix(owner.path.as_slice()) else {
-                continue;
-            };
-            if StructuralPathQualification::select_restorable(
-                &owner.qualifications,
-                &owner.projected_qualifications,
-                relative,
-            )
-            .is_none()
+        if !window.aggregate_view {
+            for (frame_index, place, owner) in self
+                .call_stack
+                .stored()
+                .flat_map(|(frame_index, frame)| {
+                    frame
+                        .structural_values
+                        .iter()
+                        .map(move |(place, owner)| (frame_index, place, owner))
+                })
+                .chain(
+                    self.structural_values
+                        .iter()
+                        .map(|(place, owner)| (self.call_stack.current(), place, owner)),
+                )
+                .chain(
+                    self.linear_homes
+                        .iter()
+                        .map(|(place, owner)| (self.call_stack.current(), place, owner)),
+                )
             {
-                return Err(TerminalInterpretError::StructuralStorePreparation {
-                    stage: "preserve enclosing memberships",
-                    detail: format!("owner={owner:?}, hole={hole:?}, relative={relative:?}"),
-                });
-            }
-            let mut repaired = owner.clone();
-            if relative.is_empty() {
-                repaired.qualifications = qualifications.to_vec();
-                repaired.projected_qualifications = projected_qualifications.to_vec();
-            } else {
-                repaired
-                    .projected_qualifications
-                    .retain(|row| !row.path.starts_with(relative));
-                StructuralPathQualification::append_under(
-                    qualifications,
-                    projected_qualifications,
+                if owner.opaque_identity != hole.opaque_identity {
+                    continue;
+                }
+                let Some(relative) = hole.path.strip_prefix(owner.path.as_slice()) else {
+                    continue;
+                };
+                if StructuralPathQualification::select_restorable(
+                    &owner.qualifications,
+                    &owner.projected_qualifications,
                     relative,
-                    &mut repaired.projected_qualifications,
-                );
-                repaired.projected_qualifications.sort();
-                repaired.projected_qualifications.dedup();
+                )
+                .is_none()
+                {
+                    return Err(TerminalInterpretError::StructuralStorePreparation {
+                        stage: "preserve enclosing memberships",
+                        detail: format!("owner={owner:?}, hole={hole:?}, relative={relative:?}"),
+                    });
+                }
+                let mut repaired = owner.clone();
+                if relative.is_empty() {
+                    repaired.qualifications = qualifications.to_vec();
+                    repaired.projected_qualifications = projected_qualifications.to_vec();
+                } else {
+                    repaired
+                        .projected_qualifications
+                        .retain(|row| !row.path.starts_with(relative));
+                    StructuralPathQualification::append_under(
+                        qualifications,
+                        projected_qualifications,
+                        relative,
+                        &mut repaired.projected_qualifications,
+                    );
+                    if repaired.projected_qualifications.len() > 1 {
+                        repaired.projected_qualifications.sort();
+                        repaired.projected_qualifications.dedup();
+                    }
+                }
+                memberships.push((frame_index, *place, repaired));
             }
-            memberships.push((frame_index, *place, repaired));
         }
         let destination_path = window.path;
         let writes = if initializes_home || reserved.is_some() {

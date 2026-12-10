@@ -454,7 +454,12 @@ impl TerminalExecution<'_> {
                     if argument.access != StructuralAccess::Owned {
                         return Err(malformed());
                     }
-                    let mut claim_path = Vec::new();
+                    let mut claim_path =
+                        Vec::with_capacity(if namespace == StructuralFieldNamespace::CasePayload {
+                            2
+                        } else {
+                            1
+                        });
                     if namespace == StructuralFieldNamespace::CasePayload {
                         claim_path.push(StructuralPathSegment::Case(result_case));
                     }
@@ -496,8 +501,10 @@ impl TerminalExecution<'_> {
             }
         }
         storage.stage_case(member_root, result.structural_type, result_case)?;
-        value.projected_qualifications.sort();
-        value.projected_qualifications.dedup();
+        if value.projected_qualifications.len() > 1 {
+            value.projected_qualifications.sort();
+            value.projected_qualifications.dedup();
+        }
         let shape = &self
             .program
             .structural_declaration(result.structural_type)?
@@ -734,8 +741,12 @@ impl TerminalExecution<'_> {
         &self,
         field: &StructuralScalarRuntimeField,
     ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
-        self.scalar_field_cell(field)?
-            .map(|cell| cell.read())
+        if let Some(cell) = self.structural_scalar_fields.get(field) {
+            return cell.read().map(Some);
+        }
+        self.array_initialization
+            .zero_element_field(&self.structural_types(), &self.structural_cases, field)?
+            .map(|scalar| TerminalScalarValue::zero(scalar).ok_or(malformed()))
             .transpose()
     }
 
@@ -824,10 +835,10 @@ impl TerminalExecution<'_> {
         let mut overlay_groups = Vec::new();
         for leaf in leaves {
             let storage_path = || {
-                let mut path = value.path.clone();
-                path.extend_from_slice(crate::boundary::values::structural_storage_path(
-                    leaf.path(),
-                ));
+                let suffix = crate::boundary::values::structural_storage_path(leaf.path());
+                let mut path = Vec::with_capacity(value.path.len() + suffix.len());
+                path.extend_from_slice(&value.path);
+                path.extend_from_slice(suffix);
                 path
             };
             match leaf {
