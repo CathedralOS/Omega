@@ -1,0 +1,380 @@
+use zeroed_structural.omg as zs;
+
+public trait ZeroedStructuralTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_zeroed_declaration_graph_and_cycles()
+    satisfies ZeroedStructuralTests::run
+    crashes? Trap
+{
+    // Type 1: PrimitiveScalar (u8 byte)
+    // Type 2: ElementView (shared borrow of Type 1)
+    // Type 3: Sum (zero case has scalar field 0)
+    // Type 4: Reference (Type 1)
+    // Type 5: Record (fields 1..4: structural->3, established_erased, structural->4(ref))
+    // Type 6: Record (AccessView storage -> rejected)
+    // Type 7: FixedArray(length 4, element Type 5)
+    let types: [|zs|::ZeroedTypeDesc; 7] = [
+        |zs|::ZeroedTypeDesc {
+            id: 1u64,
+            shape: |zs|::SHAPE_PRIMITIVE_SCALAR,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: true,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 2u64,
+            shape: |zs|::SHAPE_ELEMENT_VIEW,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_SHARED,
+            element_type: 1u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 3u64,
+            shape: |zs|::SHAPE_SUM,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            has_zero_case: true,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 1u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 4u64,
+            shape: |zs|::SHAPE_REFERENCE,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 1u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 5u64,
+            shape: |zs|::SHAPE_RECORD,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 1u64,
+            fields_len: 3u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 6u64,
+            shape: |zs|::SHAPE_RECORD_ACCESS,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 7u64,
+            shape: |zs|::SHAPE_FIXED_ARRAY,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 5u64,
+            has_literal_length: true,
+            array_length: 4u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        }
+    ];
+    let fields: [|zs|::ZeroedFieldDesc; 4] = [
+        |zs|::ZeroedFieldDesc {
+            erased: false,
+            kind: |zs|::FIELD_SCALAR,
+            structural_target: 0u64,
+            scalar_accepts_zero: true,
+            byte_zero_valid: false
+        },
+        |zs|::ZeroedFieldDesc {
+            erased: false,
+            kind: |zs|::FIELD_STRUCTURAL,
+            structural_target: 3u64,
+            scalar_accepts_zero: false,
+            byte_zero_valid: false
+        },
+        |zs|::ZeroedFieldDesc {
+            erased: true,
+            kind: |zs|::FIELD_ESTABLISHED_ERASED,
+            structural_target: 0u64,
+            scalar_accepts_zero: false,
+            byte_zero_valid: false
+        },
+        |zs|::ZeroedFieldDesc {
+            erased: false,
+            kind: |zs|::FIELD_STRUCTURAL,
+            structural_target: 4u64,
+            scalar_accepts_zero: false,
+            byte_zero_valid: false
+        }
+    ];
+
+    require_true(|zs|::types_are_dense(@types[..]));
+    require_true(|zs|::zeroed_declaration_graph(@types[..], @fields[..], 2u64, false, false, false));
+    require_true(|zs|::zeroed_declaration_graph(@types[..], @fields[..], 3u64, false, false, false));
+    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 6u64, false, false, false));
+
+    // Type 5 requires both allow_established_fields and modulo_references to succeed.
+    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 5u64, false, false, false));
+    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 5u64, true, false, false));
+    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 5u64, false, true, false));
+    require_true(|zs|::zeroed_declaration_graph(@types[..], @fields[..], 7u64, true, true, false));
+
+    // Cycle: Type 10 (FixedArray length 2 -> Type 20) -> Type 20 (Record -> field -> Type 10)
+    // Also exercises sparse (non-dense) IDs.
+    let cyc_types: [|zs|::ZeroedTypeDesc; 2] = [
+        |zs|::ZeroedTypeDesc {
+            id: 10u64,
+            shape: |zs|::SHAPE_FIXED_ARRAY,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 20u64,
+            has_literal_length: true,
+            array_length: 2u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 20u64,
+            shape: |zs|::SHAPE_RECORD,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 0u64,
+            fields_len: 1u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        }
+    ];
+    let cyc_fields: [|zs|::ZeroedFieldDesc; 1] = [|zs|::ZeroedFieldDesc { erased: false, kind: |zs|::FIELD_STRUCTURAL, structural_target: 10u64, scalar_accepts_zero: false, byte_zero_valid: false }];
+    require_true(!|zs|::types_are_dense(@cyc_types[..]));
+    require_true(!|zs|::zeroed_declaration_graph(@cyc_types[..], @cyc_fields[..], 10u64, false, false, false));
+}
+
+public machine test_zeroed_sum_summary_and_byte_predicates()
+    satisfies ZeroedStructuralTests::run
+    crashes? Trap
+{
+    // Type 1: Sum (zero case has 2 scalar fields) -> cells=1, leaves=3 (1 tag + 2 fields), has_selection=true
+    // Type 2: Record (1 scalar + structural->1) -> cells=2, leaves=4, has_selection=true
+    // Type 3: FixedArray(length 100, element Type 2) -> cells=1+200=201, leaves=400, has_selection=true
+    // Type 4: FixedArray(length 50000, element Type 2) -> leaves=200000 > MAX_ZEROED_LEAVES -> invalid
+    // Type 5: ElementView (shared of Type 1) -> not eligible for element_uses_declared_zeroes
+    let types: [|zs|::ZeroedTypeDesc; 5] = [
+        |zs|::ZeroedTypeDesc {
+            id: 1u64,
+            shape: |zs|::SHAPE_SUM,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            has_zero_case: true,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 2u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 2u64,
+            shape: |zs|::SHAPE_RECORD,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 2u64,
+            fields_len: 2u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 3u64,
+            shape: |zs|::SHAPE_FIXED_ARRAY,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 2u64,
+            has_literal_length: true,
+            array_length: 100u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 4u64,
+            shape: |zs|::SHAPE_FIXED_ARRAY,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 2u64,
+            has_literal_length: true,
+            array_length: 50000u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 5u64,
+            shape: |zs|::SHAPE_ELEMENT_VIEW,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_SHARED,
+            element_type: 1u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        }
+    ];
+    let fields: [|zs|::ZeroedFieldDesc; 4] = [
+        |zs|::ZeroedFieldDesc {
+            erased: false,
+            kind: |zs|::FIELD_SCALAR,
+            structural_target: 0u64,
+            scalar_accepts_zero: true,
+            byte_zero_valid: false
+        },
+        |zs|::ZeroedFieldDesc {
+            erased: false,
+            kind: |zs|::FIELD_SCALAR,
+            structural_target: 0u64,
+            scalar_accepts_zero: true,
+            byte_zero_valid: false
+        },
+        |zs|::ZeroedFieldDesc {
+            erased: false,
+            kind: |zs|::FIELD_SCALAR,
+            structural_target: 0u64,
+            scalar_accepts_zero: true,
+            byte_zero_valid: false
+        },
+        |zs|::ZeroedFieldDesc {
+            erased: false,
+            kind: |zs|::FIELD_STRUCTURAL,
+            structural_target: 1u64,
+            scalar_accepts_zero: false,
+            byte_zero_valid: false
+        }
+    ];
+
+    let s3: |zs|::ZeroedSumSummary = |zs|::zeroed_sum_summary(@types[..], @fields[..], 3u64);
+    require_true(s3.valid);
+    require_true(s3.cells == 201u64);
+    require_true(s3.leaves == 400u64);
+    require_true(s3.has_selection);
+
+    let s4: |zs|::ZeroedSumSummary = |zs|::zeroed_sum_summary(@types[..], @fields[..], 4u64);
+    require_true(!s4.valid);
+
+    require_true(|zs|::element_uses_declared_zeroes(@types[..], @fields[..], 2u64));
+    require_true(!|zs|::element_uses_declared_zeroes(@types[..], @fields[..], 5u64));
+
+    let utf8_ascii: [u32; 2] = [|zs|::BPRED_VALID_UTF8, |zs|::BPRED_ASCII_ONLY];
+    let no_nul: [u32; 1] = [|zs|::BPRED_NO_NUL];
+    let non_empty: [u32; 1] = [|zs|::BPRED_NON_EMPTY];
+    require_true(|zs|::zeroed_byte_array_predicates_hold(@utf8_ascii[..], 0u64));
+    require_true(|zs|::zeroed_byte_array_predicates_hold(@utf8_ascii[..], 8u64));
+    require_true(|zs|::zeroed_byte_array_predicates_hold(@no_nul[..], 0u64));
+    require_true(!|zs|::zeroed_byte_array_predicates_hold(@no_nul[..], 1u64));
+    require_true(!|zs|::zeroed_byte_array_predicates_hold(@non_empty[..], 0u64));
+    require_true(|zs|::zeroed_byte_array_predicates_hold(@non_empty[..], 4u64));
+}
