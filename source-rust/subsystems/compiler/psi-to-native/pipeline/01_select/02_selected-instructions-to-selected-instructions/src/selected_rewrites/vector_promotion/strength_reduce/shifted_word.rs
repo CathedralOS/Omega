@@ -87,7 +87,14 @@ impl WordFolder<'_> {
                 return None;
             }
         }
-        let (direction, shift) = immediate_shift_kind(self.instructions[pos].kind)?;
+        let (direction, shift) =
+            if let SelectedInstructionKind::ExtractBitsU64 { shift, width: 32 } =
+                self.instructions[pos].kind
+            {
+                (ShiftDirection::RightUnsigned, shift)
+            } else {
+                immediate_shift_kind(self.instructions[pos].kind)?
+            };
         Some((
             self.instructions[pos].operands[0].virtual_register,
             direction,
@@ -96,41 +103,88 @@ impl WordFolder<'_> {
             normalization,
         ))
     }
-    fn low_shift_agrees(
+    fn word_direction(
         &self,
         reg: VirtualRegisterId,
-        dir: ShiftDirection,
+        direction: ShiftDirection,
         shift: u8,
         before: usize,
-    ) -> bool {
+    ) -> Option<ShiftDirection> {
+        use SelectedInstructionKind as K;
         if shift >= 32 {
-            return false;
+            return None;
         }
-        if shift == 0 || dir == ShiftDirection::Left {
-            return true;
+        if shift == 0 || direction == ShiftDirection::Left {
+            return Some(direction);
         }
-        let Some(pos) = self.definition(reg, before) else {
-            return false;
-        };
-        let k = self.instructions[pos].kind;
-        // A GPR type alone says nothing about bits 32..63 of an intermediate.
-        match dir {
-            ShiftDirection::RightUnsigned => matches!(
-                k,
-                SelectedInstructionKind::ZeroExtendU32
-                    | SelectedInstructionKind::ShiftedAluI32 { .. }
-                    | SelectedInstructionKind::ZeroExtendU16
-                    | SelectedInstructionKind::ZeroExtendU8
-            ),
-            ShiftDirection::RightSigned => matches!(
-                k,
-                SelectedInstructionKind::SignExtendI32
-                    | SelectedInstructionKind::SignExtendI16
-                    | SelectedInstructionKind::SignExtendI8
-            ),
-            ShiftDirection::Left => true,
+        // Bits entering the low word come from the high half of the carrier.
+        // A zero-extended source supplies zeros; a sign-extended one supplies
+        // bit 31. This holds for either 64-bit right shift when shift < 32.
+        let kind = self.instructions[self.definition(reg, before)?].kind;
+        if matches!(
+            kind,
+            K::ZeroExtendU32
+                | K::ZeroExtendU16
+                | K::ZeroExtendU8
+                | K::ShiftedAluI32 { .. }
+                | K::RotateRightI32Immediate { .. }
+        ) {
+            Some(ShiftDirection::RightUnsigned)
+        } else if matches!(kind, K::SignExtendI32 | K::SignExtendI16 | K::SignExtendI8) {
+            Some(ShiftDirection::RightSigned)
+        } else {
+            None
         }
     }
+    pub fn can_move(&self, fold: &WordFold, end: usize) -> bool {
+        fold.removed.iter().flatten().all(|&p| {
+            let prov = &self.instructions[p].provenance;
+            (prov.work.is_empty() && prov.obligations.is_empty())
+                || !self.instructions[p + 1..end].iter().any(|i| {
+                    i.kind.is_call_or_barrier() || matches!(i.kind, SelectedInstructionKind::Crash)
+                })
+        })
+    }
+    pub fn test(&self, end: usize) -> Option<(WordFold, bool)> {
+        use SelectedInstructionKind as K;
+        let cmp = &self.instructions[end];
+        let [tested] = cmp.operands.as_slice() else {
+            return None;
+        };
+        if tested.access != RegisterOperandAccess::Use
+            || tested.class != self.class
+            || !self.single(tested.virtual_register)
+            || self.memory.binary_search(&cmp.id).is_ok()
+        {
+            return None;
+        }
+        let p = self.definition(tested.virtual_register, end)?;
+        if !self.row(p, 3) {
+            return None;
+        }
+        let producer = &self.instructions[p];
+        let (shift_kind, shift, narrow) = shifted_and(producer.kind)?;
+        let lhs = producer.operands[0].virtual_register;
+        let rhs = producer.operands[1].virtual_register;
+        if !self.stable(lhs, p, end) || !self.stable(rhs, p, end) {
+            return None;
+        }
+        let kind = if narrow {
+            K::TestShiftedI32 { shift_kind, shift }
+        } else {
+            K::TestShiftedI64 { shift_kind, shift }
+        };
+        Some((
+            WordFold {
+                kind,
+                lhs,
+                rhs,
+                removed: [Some(p), None, None],
+            },
+            narrow,
+        ))
+    }
+
     pub fn compare(&self, end: usize) -> Option<(WordFold, bool)> {
         use SelectedInstructionKind as K;
         let cmp = &self.instructions[end];
@@ -149,24 +203,21 @@ impl WordFolder<'_> {
         }
         let (raw, dir, shift, producer, normalization) =
             self.shift_source(rhs.virtual_register, end)?;
-        let normalization = normalization?;
+
         let lhs_def = self.definition(lhs.virtual_register, end)?;
-        let norm = self.instructions[normalization].kind;
-        if self.instructions[lhs_def].kind != norm
-            || !self.low_shift_agrees(raw, dir, shift, producer)
-            || !self.stable(raw, producer, end)
-        {
+        let norm = if let Some(pos) = normalization {
+            self.instructions[pos].kind
+        } else if matches!(
+            self.instructions[producer].kind,
+            K::ExtractBitsU64 { width: 32, .. }
+        ) {
+            K::ZeroExtendU32
+        } else {
             return None;
-        }
-        for p in [normalization, producer] {
-            if (!self.instructions[p].provenance.work.is_empty()
-                || !self.instructions[p].provenance.obligations.is_empty())
-                && self.instructions[p + 1..end]
-                    .iter()
-                    .any(|i| i.kind.is_call_or_barrier() || matches!(i.kind, K::Crash))
-            {
-                return None;
-            }
+        };
+        let dir = self.word_direction(raw, dir, shift, producer)?;
+        if self.instructions[lhs_def].kind != norm || !self.stable(raw, producer, end) {
+            return None;
         }
         Some((
             WordFold {
@@ -176,7 +227,7 @@ impl WordFolder<'_> {
                 },
                 lhs: lhs.virtual_register,
                 rhs: raw,
-                removed: [Some(producer), Some(normalization), None],
+                removed: [Some(producer), normalization, None],
             },
             norm == K::SignExtendI32,
         ))
@@ -231,20 +282,11 @@ impl WordFolder<'_> {
             } else {
                 continue;
             };
-            if self.low_shift_agrees(rhs, dir, shift, pos)
+            if let Some(dir) = self.word_direction(rhs, dir, shift, pos)
                 && self.stable(rhs, pos, end)
                 && self.stable(lhs, alu, end)
             {
                 let removed = [Some(alu), extras[0], extras[1]];
-                if removed.iter().flatten().any(|&p| {
-                    (!self.instructions[p].provenance.work.is_empty()
-                        || !self.instructions[p].provenance.obligations.is_empty())
-                        && self.instructions[p + 1..end]
-                            .iter()
-                            .any(|i| i.kind.is_call_or_barrier() || matches!(i.kind, K::Crash))
-                }) {
-                    continue;
-                }
                 return Some(WordFold {
                     kind: K::ShiftedAluI32 {
                         op,

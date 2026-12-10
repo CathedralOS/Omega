@@ -860,7 +860,7 @@ macro_rules! effect_tag_arms {
             $enum::TestShiftedI64 => 697,
             $enum::TestShiftedI32 => 700,
             $enum::ShiftedAluI64 => 604,
-    $enum::ShiftedAluI32 => 698,
+            $enum::ShiftedAluI32 => 698,
             $enum::Load8Indexed => 21,
             $enum::Load16Indexed => 270,
             $enum::Load32Indexed => 271,

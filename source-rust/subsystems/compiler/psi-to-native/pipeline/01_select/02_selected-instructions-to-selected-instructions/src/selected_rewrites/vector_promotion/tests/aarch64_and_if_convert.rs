@@ -10456,6 +10456,37 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                     if let SelectedTerminator::Return { instruction, .. } = &mut block.terminator {
                         instruction.operands[0].virtual_register = VirtualRegisterId(7);
                     }
+                    if op == ShiftedAluOp::Subtract {
+                        for negative in 0..3 {
+                            let mut checked = pair.clone();
+                            let b = &mut checked.blocks[0];
+                            match negative {
+                                0 => b.instructions.insert(5, ext(18, K::CopyI64, 6, 8)),
+                                1 => {
+                                    b.instructions[4].operands[0].virtual_register =
+                                        VirtualRegisterId(6);
+                                    b.instructions[4].operands[1].virtual_register =
+                                        VirtualRegisterId(4);
+                                }
+                                _ if dir != ShiftDirection::Left => {
+                                    b.instructions[1].kind = K::CopyI64
+                                }
+                                _ => continue,
+                            }
+                            super::strength_reduce::fuse_shifted_alu_and_adds(
+                                &mut checked,
+                                &env,
+                                &keys,
+                                gpr_class,
+                            );
+                            assert!(
+                                !checked.blocks[0]
+                                    .instructions
+                                    .iter()
+                                    .any(|i| matches!(i.kind, K::ShiftedAluI32 { .. }))
+                            );
+                        }
+                    }
                     let mut cmp = pair.clone();
                     let mut test = pair.clone();
                     assert!(super::strength_reduce::fuse_shifted_alu_and_adds(

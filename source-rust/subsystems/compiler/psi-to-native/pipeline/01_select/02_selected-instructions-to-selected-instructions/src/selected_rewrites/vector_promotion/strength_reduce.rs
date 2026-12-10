@@ -2460,10 +2460,9 @@ fn shifted_and(kind: SelectedInstructionKind) -> Option<(ShiftDirection, u8, boo
     }
 }
 
-/// Fuse same-block single-use 64-bit immediate shifts produced by late scalar
-/// immediate folding or constant-multiply/divide strength reduction into
-/// following `AddShiftedLeftI64` (AArch64 `1..=63`, x86-64 `1..=3`) and AArch64
-/// `ShiftedAluI64` (`and`/`orr`/`eor`/`sub rd, rn, rm, lsl/lsr/asr #s`).
+/// Fold a single-use immediate shift into an ALU instruction or flag setter.
+/// AArch64 W forms require a proof of carrier normalization. On x86-64 only
+/// left shifts representable by an LEA scale can become an addition.
 pub(crate) fn fuse_shifted_alu_and_adds(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -2483,16 +2482,25 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     if !is_untied_row(add_row, 3) {
         return false;
     }
-    // Zero-allocation early exit when no block with len >= 2 contains an immediate shift.
-    if !function.blocks.iter().any(|block| {
-        block.instructions.len() >= 2
-            && block.instructions.iter().any(|inst| {
-                immediate_shift_kind(inst.kind).is_some()
-                    || (is_aarch64
-                        && (shifted_and(inst.kind).is_some()
-                            || inst.kind == SelectedInstructionKind::ZeroExtendU32))
-            })
-    }) {
+    let candidate = |inst: &SelectedInstruction| {
+        immediate_shift_kind(inst.kind).is_some()
+            || (is_aarch64
+                && matches!(
+                    inst.kind,
+                    SelectedInstructionKind::ShiftedAluI64 { .. }
+                        | SelectedInstructionKind::AddShiftedLeftI64 { .. }
+                        | SelectedInstructionKind::ShiftedAluI32 {
+                            op: ShiftedAluOp::BitwiseAnd,
+                            ..
+                        }
+                        | SelectedInstructionKind::ExtractBitsU64 { width: 32, .. }
+                ))
+    };
+    if !function
+        .blocks
+        .iter()
+        .any(|b| b.instructions.len() >= 2 && b.instructions.iter().any(candidate))
+    {
         return false;
     }
     let ext_row = environment
@@ -2539,14 +2547,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
 
     for block in &mut function.blocks {
         let len = block.instructions.len();
-        if len < 2
-            || !block.instructions.iter().any(|inst| {
-                immediate_shift_kind(inst.kind).is_some()
-                    || (is_aarch64
-                        && (shifted_and(inst.kind).is_some()
-                            || inst.kind == SelectedInstructionKind::ZeroExtendU32))
-            })
-        {
+        if len < 2 || !block.instructions.iter().any(candidate) {
             continue;
         }
         deleted.clear();
@@ -2555,8 +2556,12 @@ pub(crate) fn fuse_shifted_alu_and_adds(
 
         for k in 1..len {
             if is_aarch64
-                && block.instructions[k].kind == SelectedInstructionKind::CompareI64
-                && let (Some(row), Some(users)) = (cmp_row, flag_users.as_ref())
+                && matches!(
+                    block.instructions[k].kind,
+                    SelectedInstructionKind::CompareI64
+                        | SelectedInstructionKind::CompareI64Zero
+                        | SelectedInstructionKind::ZeroExtendU32
+                )
             {
                 let folder = WordFolder {
                     instructions: &block.instructions,
@@ -2567,42 +2572,55 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     memory: &mem_inst_ids,
                     class: gpr64_class,
                 };
-                if let Some((fold, signed)) = folder.compare(k)
-                    && users.allows_compare(block, k, &row.implicit_defs, signed)
-                    && !settlement_positions
-                        .iter()
-                        .any(|&(id, pos)| id == block.id && (fold.first()..=k).contains(&pos))
-                {
-                    for pos in fold.removed.into_iter().flatten() {
-                        let prov = std::mem::take(&mut block.instructions[pos].provenance);
-                        merge_provenance_into(&mut block.instructions[k].provenance, prov);
-                        deleted[pos] = true;
+                let fold = if block.instructions[k].kind == SelectedInstructionKind::ZeroExtendU32 {
+                    folder.fold(k)
+                } else if let (Some(row), Some(users)) = (cmp_row, flag_users.as_ref()) {
+                    if block.instructions[k].kind == SelectedInstructionKind::CompareI64 {
+                        folder
+                            .compare(k)
+                            .filter(|(_, signed)| {
+                                users.allows_compare(block, k, &row.implicit_defs, *signed)
+                            })
+                            .map(|(fold, _)| fold)
+                    } else {
+                        folder
+                            .test(k)
+                            .filter(|(_, narrow)| {
+                                users.allows_test(block, k, &row.implicit_defs, *narrow)
+                            })
+                            .map(|(fold, _)| fold)
                     }
-                    let cmp = &mut block.instructions[k];
-                    cmp.kind = fold.kind;
-                    cmp.operands = make_operands(row, &[fold.lhs, fold.rhs]);
-                    block_changed = true;
-                    any_fused = true;
-                    continue;
-                }
-            }
-            if is_aarch64 && block.instructions[k].kind == SelectedInstructionKind::ZeroExtendU32 {
-                let folder = WordFolder {
-                    instructions: &block.instructions,
-                    deleted: &deleted,
-                    defs: &defs,
-                    uses: &uses,
-                    pinned: &pinned_or_tied,
-                    memory: &mem_inst_ids,
-                    class: gpr64_class,
+                } else {
+                    None
                 };
-                if let Some(fold) = folder.fold(k)
+                if let Some(fold) = fold
+                    && folder.can_move(&fold, k)
                     && !settlement_positions
                         .iter()
                         .any(|&(id, pos)| id == block.id && (fold.first()..=k).contains(&pos))
                 {
-                    let destination = block.instructions[k].operands[1].virtual_register;
-                    let operands = make_operands(add_row, &[fold.lhs, fold.rhs, destination]);
+                    let (key, row, operands) =
+                        if block.instructions[k].kind == SelectedInstructionKind::ZeroExtendU32 {
+                            (
+                                keys.add_i64,
+                                add_row,
+                                make_operands(
+                                    add_row,
+                                    &[
+                                        fold.lhs,
+                                        fold.rhs,
+                                        block.instructions[k].operands[1].virtual_register,
+                                    ],
+                                ),
+                            )
+                        } else {
+                            let row = cmp_row.expect("flag folds require a compare row");
+                            (
+                                keys.compare_i64,
+                                row,
+                                make_operands(row, &[fold.lhs, fold.rhs]),
+                            )
+                        };
                     for pos in fold.removed.into_iter().flatten() {
                         let prov = std::mem::take(&mut block.instructions[pos].provenance);
                         merge_provenance_into(&mut block.instructions[k].provenance, prov);
@@ -2610,88 +2628,15 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     }
                     let inst = &mut block.instructions[k];
                     inst.kind = fold.kind;
+                    inst.constraint = key;
                     inst.operands = operands;
-                    inst.constraint = keys.add_i64;
-                    inst.implicit_defs = add_row.implicit_defs.clone();
-                    inst.implicit_uses = add_row.implicit_uses.clone();
-                    inst.clobbers = add_row.clobbers.clone();
+                    inst.implicit_defs = row.implicit_defs.clone();
+                    inst.implicit_uses = row.implicit_uses.clone();
+                    inst.clobbers = row.clobbers.clone();
                     block_changed = true;
                     any_fused = true;
                     continue;
                 }
-            }
-            if is_aarch64
-                && let Some(row) = cmp_row
-                && block.instructions[k].kind == SelectedInstructionKind::CompareI64Zero
-                && let [tested] = block.instructions[k].operands.as_slice()
-                && tested.access == RegisterOperandAccess::Use
-                && let idx = tested.virtual_register.0 as usize
-                && uses.get(idx) == Some(&1)
-                && defs[idx] == 1
-                && !pinned_or_tied[idx]
-                && let Some(p) = (0..k).rev().find(|&p| {
-                    !deleted[p]
-                        && shifted_and(block.instructions[p].kind).is_some()
-                        && block.instructions[p]
-                            .operands
-                            .get(2)
-                            .is_some_and(|op| op.virtual_register == tested.virtual_register)
-                })
-                && let producer = &block.instructions[p]
-                && let Some((shift_kind, shift, narrow)) = shifted_and(producer.kind)
-                && let [lhs, rhs, result] = producer.operands.as_slice()
-                && lhs.access == RegisterOperandAccess::Use
-                && rhs.access == RegisterOperandAccess::Use
-                && result.access == RegisterOperandAccess::Def
-                && producer.operands.iter().all(|op| {
-                    op.fixed_view.is_none() && op.tied_to.is_none() && op.class == gpr64_class
-                })
-                && producer.implicit_uses.is_empty()
-                && producer.implicit_defs.is_empty()
-                && producer.clobbers.is_empty()
-                && producer.provenance.edges.is_empty()
-                && mem_inst_ids.binary_search(&producer.id).is_err()
-                && mem_inst_ids
-                    .binary_search(&block.instructions[k].id)
-                    .is_err()
-                && !settlement_positions
-                    .iter()
-                    .any(|&(id, pos)| id == block.id && (p..=k).contains(&pos))
-                && !block.instructions[p + 1..k].iter().any(|i| {
-                    i.operands.iter().any(|o| {
-                        o.access != RegisterOperandAccess::Use
-                            && (o.virtual_register == lhs.virtual_register
-                                || o.virtual_register == rhs.virtual_register)
-                    }) || ((!producer.provenance.work.is_empty()
-                        || !producer.provenance.obligations.is_empty())
-                        && (i.kind.call_target().is_some()
-                            || matches!(
-                                i.kind,
-                                SelectedInstructionKind::NormalizedForeignCall { .. }
-                                    | SelectedInstructionKind::AtomicFence
-                                    | SelectedInstructionKind::Crash
-                            )))
-                })
-                && flag_users
-                    .as_ref()
-                    .is_some_and(|users| users.allows_test(block, k, &row.implicit_defs, narrow))
-            {
-                let inputs = [lhs.virtual_register, rhs.virtual_register];
-                let prov = std::mem::take(&mut block.instructions[p].provenance);
-                let cmp = &mut block.instructions[k];
-                cmp.kind = if narrow {
-                    SelectedInstructionKind::TestShiftedI32 { shift_kind, shift }
-                } else {
-                    SelectedInstructionKind::TestShiftedI64 { shift_kind, shift }
-                };
-                cmp.constraint = keys.compare_i64;
-                cmp.operands = make_operands(row, &inputs);
-                merge_provenance_into(&mut cmp.provenance, prov);
-                deleted[p] = true;
-                uses[idx] = 0;
-                block_changed = true;
-                any_fused = true;
-                continue;
             }
             if is_aarch64 && let Some(erow) = ext_row {
                 let mask_match = {
