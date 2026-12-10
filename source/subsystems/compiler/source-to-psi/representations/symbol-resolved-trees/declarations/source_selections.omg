@@ -1,0 +1,573 @@
+// Authored declaration selection ledger, transactional late finalization,
+// coordinate lookup, and prefix-preserving suffix rebasing.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/source_selections.rs` 1:1.
+
+use {omega_source_text}/source_text.omg as st;
+use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+use declaration_selection.omg as ds;
+
+// --- Error / status codes ---------------------------------------------------
+
+public const COORD_OK: u8 = 0u8;
+public const COORD_ERR_MISSING: u8 = 1u8;
+public const COORD_ERR_AMBIGUOUS: u8 = 2u8;
+public const COORD_ERR_COMPILER_COPY_REQUIRES_OWNER: u8 = 3u8;
+
+public const REC_OK: u8 = 0u8;
+public const REC_ERR_INVALID_SYMBOL: u8 = 1u8;
+public const REC_ERR_CAPACITY: u8 = 2u8;
+
+public const FIN_OK: u8 = 0u8;
+public const FIN_ERR_UNKNOWN_OCCURRENCE: u8 = 1u8;
+public const FIN_ERR_ALREADY_RESOLVED: u8 = 2u8;
+public const FIN_ERR_LATE_BINDING_MISMATCH: u8 = 3u8;
+public const FIN_ERR_INVALID_SYMBOL: u8 = 4u8;
+public const FIN_ERR_STATIC_ARG_POS_MISMATCH: u8 = 5u8;
+
+public const REBASE_OK: u8 = 0u8;
+public const REBASE_ERR_SOURCE_FRONTIER_OUT_OF_RANGE: u8 = 1u8;
+public const REBASE_ERR_DEST_PREFIX_TOO_SHORT: u8 = 2u8;
+public const REBASE_ERR_PREFIX_IDENTITY_MISMATCH: u8 = 3u8;
+public const REBASE_ERR_PREFIX_TARGET_MISMATCH: u8 = 4u8;
+public const REBASE_ERR_CAPACITY: u8 = 5u8;
+
+// --- Records ----------------------------------------------------------------
+
+public data AuthoredDeclarationSelection [copy] {
+    occurrence_id: u64;
+    source_span: |st|::SourceSpan;
+    exposure: u8;
+    kind: u8;
+    has_compiler_partition: bool;
+    compiler_partition: u64;
+    target: |ds|::AuthoredDeclarationSelectionTarget;
+    has_static_arg_position: bool;
+    static_arg_position: u64;
+}
+
+public data OccurrenceResult [copy] {
+    status: u8;
+    occurrence_id: u64;
+    new_len: u64;
+}
+
+public data OptionalOccurrence [copy] {
+    found: bool;
+    occurrence_id: u64;
+}
+
+public data SuffixRebase [copy] {
+    source_frontier: u64;
+    source_end: u64;
+    destination_frontier: u64;
+}
+
+public data SuffixRebaseResult [copy] {
+    status: u8;
+    new_len: u64;
+    rebase: SuffixRebase;
+}
+
+// --- SuffixRebase helpers ---------------------------------------------------
+
+public machine suffix_rebase_retain_base(
+    r: SuffixRebase,
+    occurrence: u64
+) -> OptionalOccurrence
+    reaches none
+{
+    match occurrence < r.source_frontier {
+        true -> OptionalOccurrence { found: true, occurrence_id: occurrence },
+        _ -> OptionalOccurrence { found: false, occurrence_id: 0u64 }
+    }
+}
+
+public machine suffix_rebase_extension(
+    r: SuffixRebase,
+    occurrence: u64
+) -> OptionalOccurrence
+    reaches none
+{
+    match occurrence >= r.source_frontier && occurrence < r.source_end {
+        true -> {
+            let offset: u64 = occurrence - r.source_frontier;
+            let df: u64 = r.destination_frontier;
+            match df <= 4294967295u64 {
+                true -> {
+                    let rem: u64 = 4294967295u64 - df;
+                    match offset <= rem {
+                        true -> OptionalOccurrence { found: true, occurrence_id: df + offset },
+                        _ -> OptionalOccurrence { found: false, occurrence_id: 0u64 }
+                    }
+                },
+                _ -> OptionalOccurrence { found: false, occurrence_id: 0u64 }
+            }
+        },
+        _ -> OptionalOccurrence { found: false, occurrence_id: 0u64 }
+    }
+}
+
+public machine suffix_rebase_appended(
+    r: SuffixRebase,
+    occurrence: u64
+) -> OptionalOccurrence
+    reaches none
+{
+    let base: OptionalOccurrence = suffix_rebase_retain_base(r, occurrence);
+    match base.found {
+        true -> base,
+        _ -> suffix_rebase_extension(r, occurrence)
+    }
+}
+
+// --- Flat Ledger Operations -------------------------------------------------
+
+public machine ledger_record_resolved_in_partition(
+    rows: @mutable [AuthoredDeclarationSelection],
+    cur_len: u64,
+    source_span: |st|::SourceSpan,
+    exposure: u8,
+    kind: u8,
+    has_partition: bool,
+    partition: u64,
+    selected_symbol: |sym|::SymbolHandle
+) -> OccurrenceResult
+    requires cur_len <= rows.length
+    ensures result.new_len <= rows.length
+    reaches none
+{
+    match selected_symbol.raw == |sym|::HANDLE_INVALID {
+        true -> OccurrenceResult {
+                status: REC_ERR_INVALID_SYMBOL,
+                occurrence_id: 0u64,
+                new_len: cur_len
+            },
+        _ ->
+            match cur_len < rows.length && cur_len < 4294967295u64 {
+                true -> {
+                    rows[cur_len] = AuthoredDeclarationSelection {
+                        occurrence_id: cur_len,
+                        source_span: source_span,
+                        exposure: exposure,
+                        kind: kind,
+                        has_compiler_partition: has_partition,
+                        compiler_partition: partition,
+                        target: |ds|::selection_target_resolved(selected_symbol),
+                        has_static_arg_position: false,
+                        static_arg_position: 0u64
+                    };
+                    OccurrenceResult {
+                        status: REC_OK,
+                        occurrence_id: cur_len,
+                        new_len: cur_len + 1u64
+                    }
+                },
+                _ -> OccurrenceResult {
+                        status: REC_ERR_CAPACITY,
+                        occurrence_id: 0u64,
+                        new_len: cur_len
+                    }
+            }
+    }
+}
+
+public machine ledger_record_resolved(
+    rows: @mutable [AuthoredDeclarationSelection],
+    cur_len: u64,
+    source_span: |st|::SourceSpan,
+    exposure: u8,
+    kind: u8,
+    selected_symbol: |sym|::SymbolHandle
+) -> OccurrenceResult
+    requires cur_len <= rows.length
+    ensures result.new_len <= rows.length
+    reaches none
+{
+    ledger_record_resolved_in_partition(rows, cur_len, source_span, exposure, kind, false, 0u64, selected_symbol)
+}
+
+public machine ledger_record_late_bound_in_partition(
+    rows: @mutable [AuthoredDeclarationSelection],
+    cur_len: u64,
+    source_span: |st|::SourceSpan,
+    exposure: u8,
+    kind: u8,
+    has_partition: bool,
+    partition: u64,
+    late_binding: u8
+) -> OccurrenceResult
+    requires cur_len <= rows.length
+    ensures result.new_len <= rows.length
+    reaches none
+{
+    match cur_len < rows.length && cur_len < 4294967295u64 {
+        true -> {
+            rows[cur_len] = AuthoredDeclarationSelection {
+                occurrence_id: cur_len,
+                source_span: source_span,
+                exposure: exposure,
+                kind: kind,
+                has_compiler_partition: has_partition,
+                compiler_partition: partition,
+                target: |ds|::selection_target_late_bound(late_binding),
+                has_static_arg_position: false,
+                static_arg_position: 0u64
+            };
+            OccurrenceResult {
+                status: REC_OK,
+                occurrence_id: cur_len,
+                new_len: cur_len + 1u64
+            }
+        },
+        _ -> OccurrenceResult {
+                status: REC_ERR_CAPACITY,
+                occurrence_id: 0u64,
+                new_len: cur_len
+            }
+    }
+}
+
+public machine ledger_record_late_bound(
+    rows: @mutable [AuthoredDeclarationSelection],
+    cur_len: u64,
+    source_span: |st|::SourceSpan,
+    exposure: u8,
+    kind: u8,
+    late_binding: u8
+) -> OccurrenceResult
+    requires cur_len <= rows.length
+    ensures result.new_len <= rows.length
+    reaches none
+{
+    ledger_record_late_bound_in_partition(rows, cur_len, source_span, exposure, kind, false, 0u64, late_binding)
+}
+
+public machine ledger_source_coordinate_occurrence(
+    rows: @[AuthoredDeclarationSelection],
+    len: u64,
+    source_span: |st|::SourceSpan,
+    exposure: u8,
+    kind: u8
+) -> OccurrenceResult
+    requires len <= rows.length
+    terminates?
+{
+    scan(rows, len, source_span, exposure, kind, 0u64, false, 0u64, false, false)
+
+    machine scan(
+        rows: @[AuthoredDeclarationSelection],
+        len: u64,
+        span: |st|::SourceSpan,
+        exp: u8,
+        k: u8,
+        idx: u64,
+        has_sel: bool,
+        sel_id: u64,
+        ambiguous: bool,
+        partitioned: bool
+    ) -> OccurrenceResult
+        requires idx <= len && len <= rows.length
+        terminates?
+    {
+        transition idx < len {
+            true -> {
+                let row: AuthoredDeclarationSelection = rows[idx];
+                match |st|::source_span_eq(row.source_span, span) && row.exposure == exp && row.kind == k {
+                    true -> scan(rows, len, span, exp, k, idx + 1u64, true, row.occurrence_id, ambiguous || has_sel, partitioned || row.has_compiler_partition),
+                    _ -> scan(rows, len, span, exp, k, idx + 1u64, has_sel, sel_id, ambiguous, partitioned)
+                }
+            },
+            _ ->
+                match partitioned {
+                    true -> OccurrenceResult {
+                            status: COORD_ERR_COMPILER_COPY_REQUIRES_OWNER,
+                            occurrence_id: 0u64,
+                            new_len: len
+                        },
+                    _ ->
+                        match ambiguous {
+                            true -> OccurrenceResult {
+                                    status: COORD_ERR_AMBIGUOUS,
+                                    occurrence_id: 0u64,
+                                    new_len: len
+                                },
+                            _ ->
+                                match has_sel {
+                                    true -> OccurrenceResult { status: COORD_OK, occurrence_id: sel_id, new_len: len },
+                                    _ -> OccurrenceResult { status: COORD_ERR_MISSING, occurrence_id: 0u64, new_len: len }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine ledger_resolved_occurrence(
+    rows: @[AuthoredDeclarationSelection],
+    len: u64,
+    source_span: |st|::SourceSpan,
+    exposure: u8,
+    kind: u8,
+    selected_symbol: |sym|::SymbolHandle
+) -> OptionalOccurrence
+    requires len <= rows.length
+    terminates?
+{
+    scan(rows, len, source_span, exposure, kind, selected_symbol, 0u64)
+
+    machine scan(
+        rows: @[AuthoredDeclarationSelection],
+        len: u64,
+        span: |st|::SourceSpan,
+        exp: u8,
+        k: u8,
+        sym_h: |sym|::SymbolHandle,
+        idx: u64
+    ) -> OptionalOccurrence
+        requires idx <= len && len <= rows.length
+        terminates?
+    {
+        transition idx < len {
+            true -> {
+                let row: AuthoredDeclarationSelection = rows[idx];
+                match |st|::source_span_eq(row.source_span, span) && row.exposure == exp && row.kind == k && !row.has_compiler_partition && row.target.kind == |ds|::TARGET_KIND_RESOLVED
+                        && row.target.symbol.raw == sym_h.raw {
+                    true -> OptionalOccurrence { found: true, occurrence_id: row.occurrence_id },
+                    _ -> scan(rows, len, span, exp, k, sym_h, idx + 1u64)
+                }
+            },
+            _ -> OptionalOccurrence { found: false, occurrence_id: 0u64 }
+        }
+    }
+}
+
+public machine ledger_retain_top_level_static_argument_position(
+    rows: @mutable [AuthoredDeclarationSelection],
+    len: u64,
+    occurrence: u64,
+    position: u64
+) -> u8
+    requires len <= rows.length
+    reaches none
+{
+    match occurrence < len && rows[occurrence].occurrence_id == occurrence {
+        false -> FIN_ERR_UNKNOWN_OCCURRENCE,
+        true -> {
+            let row: AuthoredDeclarationSelection = rows[occurrence];
+            let valid_kind: bool = row.kind == |ds|::SEL_KIND_STATIC_ARGUMENT || row.kind == |ds|::SEL_KIND_CONFORMANCE;
+            let drift: bool = row.has_static_arg_position && row.static_arg_position != position;
+            match !valid_kind || drift {
+                true -> FIN_ERR_STATIC_ARG_POS_MISMATCH,
+                _ -> {
+                    rows[occurrence].has_static_arg_position = true;
+                    rows[occurrence].static_arg_position = position;
+                    FIN_OK
+                }
+            }
+        }
+    }
+}
+
+public machine ledger_finalize_late_bound(
+    rows: @mutable [AuthoredDeclarationSelection],
+    len: u64,
+    occurrence: u64,
+    expected_binding: u8,
+    selected_symbol: |sym|::SymbolHandle
+) -> u8
+    requires len <= rows.length
+    reaches none
+{
+    match selected_symbol.raw == |sym|::HANDLE_INVALID {
+        true -> FIN_ERR_INVALID_SYMBOL,
+        _ ->
+            match occurrence < len && rows[occurrence].occurrence_id == occurrence {
+                false -> FIN_ERR_UNKNOWN_OCCURRENCE,
+                true -> {
+                    let row: AuthoredDeclarationSelection = rows[occurrence];
+                    match row.target.kind == |ds|::TARGET_KIND_LATE_BOUND {
+                        false -> FIN_ERR_ALREADY_RESOLVED,
+                        true ->
+                            match row.target.late_binding == expected_binding {
+                                false -> FIN_ERR_LATE_BINDING_MISMATCH,
+                                true -> {
+                                    rows[occurrence].target = |ds|::selection_target_resolved(selected_symbol);
+                                    FIN_OK
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine ledger_finalize_intrinsic(
+    rows: @mutable [AuthoredDeclarationSelection],
+    len: u64,
+    occurrence: u64,
+    expected_binding: u8,
+    intrinsic: |ds|::AuthoredDeclarationSelectionIntrinsic
+) -> u8
+    requires len <= rows.length
+    reaches none
+{
+    match occurrence < len && rows[occurrence].occurrence_id == occurrence {
+        false -> FIN_ERR_UNKNOWN_OCCURRENCE,
+        true -> {
+            let row: AuthoredDeclarationSelection = rows[occurrence];
+            match row.target.kind == |ds|::TARGET_KIND_LATE_BOUND {
+                false -> FIN_ERR_ALREADY_RESOLVED,
+                true ->
+                    match row.target.late_binding == expected_binding {
+                        false -> FIN_ERR_LATE_BINDING_MISMATCH,
+                        true -> {
+                            rows[occurrence].target = |ds|::selection_target_intrinsic(intrinsic);
+                            FIN_OK
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Replaces `source[0..source_frontier]` with `dest_base[0..dest_base_len]` after validating
+// prefix identity & target compatibility, writing the joined ledger into `out_rows`.
+public machine ledger_replace_prefix_and_rebase_suffix(
+    source_rows: @[AuthoredDeclarationSelection],
+    source_len: u64,
+    source_frontier: u64,
+    dest_base_rows: @[AuthoredDeclarationSelection],
+    dest_base_len: u64,
+    out_rows: @mutable [AuthoredDeclarationSelection]
+) -> SuffixRebaseResult
+    requires source_len <= source_rows.length
+    requires dest_base_len <= dest_base_rows.length
+    terminates?
+{
+    let empty_r: SuffixRebase = SuffixRebase {
+        source_frontier: 0u64,
+        source_end: 0u64,
+        destination_frontier: 0u64
+    };
+    match source_frontier <= source_len {
+        false -> SuffixRebaseResult {
+                status: REBASE_ERR_SOURCE_FRONTIER_OUT_OF_RANGE,
+                new_len: 0u64,
+                rebase: empty_r
+            },
+        true ->
+            match dest_base_len >= source_frontier {
+                false -> SuffixRebaseResult {
+                        status: REBASE_ERR_DEST_PREFIX_TOO_SHORT,
+                        new_len: 0u64,
+                        rebase: empty_r
+                    },
+                true -> {
+                    let ext_len: u64 = source_len - source_frontier;
+                    match dest_base_len <= out_rows.length && out_rows.length - dest_base_len >= ext_len && dest_base_len <= 4294967295u64 && ext_len <= 4294967295u64
+                            && dest_base_len + ext_len <= 4294967295u64 {
+                        false -> SuffixRebaseResult { status: REBASE_ERR_CAPACITY, new_len: 0u64, rebase: empty_r },
+                        true -> {
+                            let check_status: u8 = check_prefix(source_rows, dest_base_rows, source_frontier, 0u64);
+                            match check_status != REBASE_OK {
+                                true -> SuffixRebaseResult { status: check_status, new_len: 0u64, rebase: empty_r },
+                                _ -> {
+                                    copy_dest(dest_base_rows, dest_base_len, out_rows, 0u64);
+                                    let rebase: SuffixRebase = SuffixRebase {
+                                        source_frontier: source_frontier,
+                                        source_end: source_len,
+                                        destination_frontier: dest_base_len
+                                    };
+                                    let total_len: u64 = dest_base_len + ext_len;
+                                    copy_suffix(@source_rows[source_frontier..source_len], @mutable out_rows[dest_base_len..total_len], dest_base_len, 0u64);
+                                    SuffixRebaseResult { status: REBASE_OK, new_len: total_len, rebase: rebase }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine check_prefix(
+        src: @[AuthoredDeclarationSelection],
+        dst: @[AuthoredDeclarationSelection],
+        frontier: u64,
+        idx: u64
+    ) -> u8
+        requires idx <= frontier && frontier <= src.length && frontier <= dst.length
+        terminates?
+    {
+        transition idx < frontier {
+            true -> {
+                let s: AuthoredDeclarationSelection = src[idx];
+                let d: AuthoredDeclarationSelection = dst[idx];
+                let same_id: bool = s.occurrence_id == d.occurrence_id && |st|::source_span_eq(s.source_span, d.source_span) && s.exposure == d.exposure
+                    && s.kind == d.kind && s.has_compiler_partition == d.has_compiler_partition && (!s.has_compiler_partition || s.compiler_partition == d.compiler_partition)
+                    && s.has_static_arg_position == d.has_static_arg_position && (!s.has_static_arg_position || s.static_arg_position == d.static_arg_position);
+                match same_id {
+                    false -> REBASE_ERR_PREFIX_IDENTITY_MISMATCH,
+                    true -> {
+                        let compat: bool = |ds|::selection_target_eq(s.target, d.target) || (s.target.kind == |ds|::TARGET_KIND_LATE_BOUND && (d.target.kind == |ds|::TARGET_KIND_RESOLVED
+                            || d.target.kind == |ds|::TARGET_KIND_INTRINSIC));
+                        match compat {
+                            false -> REBASE_ERR_PREFIX_TARGET_MISMATCH,
+                            true -> check_prefix(src, dst, frontier, idx + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> REBASE_OK
+        }
+    }
+
+    machine copy_dest(
+        dst: @[AuthoredDeclarationSelection],
+        dst_len: u64,
+        out: @mutable [AuthoredDeclarationSelection],
+        idx: u64
+    )
+        requires idx <= dst_len && dst_len <= dst.length && dst_len <= out.length
+        terminates?
+    {
+        transition idx < dst_len {
+            true -> {
+                out[idx] = dst[idx];
+                copy_dest(dst, dst_len, out, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine copy_suffix(
+        ext_src: @[AuthoredDeclarationSelection],
+        ext_dst: @mutable [AuthoredDeclarationSelection],
+        dest_frontier: u64,
+        idx: u64
+    )
+        requires idx <= ext_src.length && ext_src.length == ext_dst.length
+        requires dest_frontier <= 4294967295u64 && ext_src.length <= 4294967295u64
+        terminates?
+    {
+        transition idx < ext_src.length {
+            true -> {
+                let s: AuthoredDeclarationSelection = ext_src[idx];
+                ext_dst[idx] = AuthoredDeclarationSelection {
+                    occurrence_id: dest_frontier + idx,
+                    source_span: s.source_span,
+                    exposure: s.exposure,
+                    kind: s.kind,
+                    has_compiler_partition: s.has_compiler_partition,
+                    compiler_partition: s.compiler_partition,
+                    target: s.target,
+                    has_static_arg_position: s.has_static_arg_position,
+                    static_arg_position: s.static_arg_position
+                };
+                copy_suffix(ext_src, ext_dst, dest_frontier, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

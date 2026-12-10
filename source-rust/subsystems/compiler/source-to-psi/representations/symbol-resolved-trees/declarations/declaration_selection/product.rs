@@ -218,6 +218,7 @@ impl ProductDeclarationRequest {
         if self.source_span.span.start >= self.source_span.span.end {
             return Err("Build product request has no authored occurrence".into());
         }
+        let mut seen_facts = 0u8;
         for (position, operand) in self.operands.iter().enumerate() {
             if operand.path.is_empty()
                 || operand.source_span.span.start >= operand.source_span.span.end
@@ -232,22 +233,14 @@ impl ProductDeclarationRequest {
                         &operand.path,
                     )
                     .ok_or_else(|| format!("unknown wire compatibility fact `{}`", operand.path))?;
-                if self.operands[..position]
-                    .iter()
-                    .enumerate()
-                    .any(|(index, previous)| {
-                        self.operation.product_operand_role(index)
-                            == Some(ProductOperandRole::WireCompatibilityFact)
-                            && semantic_vocabulary::source_selections::WireCompatibilityFact::from_name(
-                                &previous.path,
-                            ) == Some(fact)
-                    })
-                {
+                let bit = 1u8 << (fact as u8);
+                if (seen_facts & bit) != 0 {
                     return Err(format!(
                         "wire compatibility fact `{}` is requested twice",
                         operand.path
                     ));
                 }
+                seen_facts |= bit;
             }
         }
         Ok(())

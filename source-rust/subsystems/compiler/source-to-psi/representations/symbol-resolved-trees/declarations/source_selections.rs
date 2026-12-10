@@ -457,29 +457,61 @@ impl SpanIndex {
     }
 }
 
+fn source_span_wire_sort_key(span: SourceSpan) -> [[u8; 8]; 3] {
+    [
+        (span.source_id.0 as u64).to_le_bytes(),
+        (span.span.start as u64).to_le_bytes(),
+        (span.span.end as u64).to_le_bytes(),
+    ]
+}
+
 impl record_storage::Record for SpanIndex {
     fn write(
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
         output.record(|output| {
+            if self.retained.is_empty() {
+                let Some(map) = self.output.as_deref() else {
+                    return output.sequence(0);
+                };
+                let mut entries: Vec<(SourceSpan, &[u32])> = map
+                    .iter()
+                    .map(|(&key, positions)| (key, positions.as_slice()))
+                    .collect();
+                entries.sort_unstable_by_key(|(key, _)| source_span_wire_sort_key(*key));
+                output.sequence(entries.len())?;
+                for (key, positions) in entries {
+                    key.write(output)?;
+                    output.record(|output| {
+                        output.sequence(positions.len())?;
+                        for position in positions {
+                            position.write(output)?;
+                        }
+                        Ok(())
+                    })?;
+                }
+                return Ok(());
+            }
             let keys = self
                 .maps()
                 .flat_map(|map| map.keys().copied())
                 .collect::<std::collections::HashSet<_>>();
-            let mut encoded = Vec::with_capacity(keys.len());
-            for key in keys {
-                let mut scratch = output.scratch();
-                key.write(&mut scratch)?;
-                encoded.push((scratch.finish(), key));
-            }
-            encoded.sort_by(|left, right| left.0.cmp(&right.0));
-            output.sequence(encoded.len())?;
-            for (_, key) in encoded {
+            let mut sorted_keys: Vec<SourceSpan> = keys.into_iter().collect();
+            sorted_keys.sort_unstable_by_key(|&key| source_span_wire_sort_key(key));
+            output.sequence(sorted_keys.len())?;
+            let mut scratch_positions = Vec::new();
+            for key in sorted_keys {
                 key.write(output)?;
+                scratch_positions.clear();
+                for map in self.maps() {
+                    if let Some(positions) = map.get(&key) {
+                        scratch_positions.extend_from_slice(positions);
+                    }
+                }
                 output.record(|output| {
-                    output.sequence(self.positions(key).count())?;
-                    for position in self.positions(key) {
+                    output.sequence(scratch_positions.len())?;
+                    for position in &scratch_positions {
                         position.write(output)?;
                     }
                     Ok(())
@@ -1107,6 +1139,37 @@ mod tests {
         let limits = record_storage::RecordLimits::default();
         let mut original = AuthoredDeclarationSelections::default();
         record_fixture(&mut original);
+        original
+            .record_resolved(
+                source_span(256, 260),
+                AuthoredDeclarationSelectionExposure::PublicInterface,
+                AuthoredDeclarationSelectionKind::TypeReference,
+                SymbolHandle::from_arena_index(4),
+            )
+            .unwrap();
+        original
+            .record_resolved(
+                source_span(10, 14),
+                AuthoredDeclarationSelectionExposure::PublicInterface,
+                AuthoredDeclarationSelectionKind::TypeReference,
+                SymbolHandle::from_arena_index(6),
+            )
+            .unwrap();
+        let mut single_map = super::SpanPositions::new();
+        for row in original.iter() {
+            single_map
+                .entry(row.source_span())
+                .or_default()
+                .push(row.occurrence_id().ordinal() as u32);
+        }
+        let single_legacy = LegacySelections {
+            rows: original.iter().copied().collect(),
+            by_span: LegacyIndex(single_map),
+        };
+        assert_eq!(
+            record_storage::encode(&original, limits).unwrap(),
+            record_storage::encode(&single_legacy, limits).unwrap(),
+        );
         let mut fork = original.clone();
         fork.record_resolved(
             source_span(2, 6),
