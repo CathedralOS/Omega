@@ -226,12 +226,35 @@ pub fn step_shape(
     let StructuralTypeShape::Sum { cases } = &result.shape else {
         return Err("step must return its declared cases");
     };
-    let expected_result_name = if is_split {
-        "toolchain::SplitActivationStep"
+    let (
+        expected_result_name,
+        expected_cases,
+        returned_case_name,
+        parked_case_name,
+        returned_value_name,
+        returned_retained_name,
+        parked_owner_name,
+    ) = if is_split {
+        (
+            "toolchain::SplitActivationStep",
+            3,
+            "toolchain::SplitActivationStep::Returned",
+            "toolchain::SplitActivationStep::Parked",
+            "toolchain::SplitActivationStep::Returned::value",
+            "toolchain::SplitActivationStep::Returned::retained",
+            "toolchain::SplitActivationStep::Parked::owner",
+        )
     } else {
-        "toolchain::ActivationStep"
+        (
+            "toolchain::ActivationStep",
+            2,
+            "toolchain::ActivationStep::Returned",
+            "toolchain::ActivationStep::Parked",
+            "toolchain::ActivationStep::Returned::value",
+            "toolchain::ActivationStep::Returned::retained",
+            "toolchain::ActivationStep::Parked::owner",
+        )
     };
-    let expected_cases = if is_split { 3 } else { 2 };
     if text(result.declaration_identity)? != expected_result_name
         || cases.len() != expected_cases
         || output.multiplicity != result.multiplicity
@@ -240,43 +263,58 @@ pub fn step_shape(
     {
         return Err("step has a foreign or incomplete result");
     }
-    let case = |name: &str| {
-        cases
-            .iter()
-            .find(|case| text(case.declaration_identity) == Ok(name))
-            .ok_or("step is missing a declared case")
+    let (mut returned, mut parked, mut rejected_case) = (None, None, None);
+    for case in cases {
+        let Ok(case_name) = text(case.declaration_identity) else {
+            continue;
+        };
+        if case_name == returned_case_name && returned.is_none() {
+            returned = Some(case);
+        } else if case_name == parked_case_name && parked.is_none() {
+            parked = Some(case);
+        } else if is_split
+            && case_name == "toolchain::SplitActivationStep::Rejected"
+            && rejected_case.is_none()
+        {
+            rejected_case = Some(case);
+        }
+    }
+    let (Some(returned), Some(parked)) = (returned, parked) else {
+        return Err("step is missing a declared case");
     };
-    let returned = case(&format!("{expected_result_name}::Returned"))?;
-    let parked = case(&format!("{expected_result_name}::Parked"))?;
-    let rejected_case = if is_split {
-        Some(case("toolchain::SplitActivationStep::Rejected")?)
-    } else {
-        None
-    };
+    if is_split && rejected_case.is_none() {
+        return Err("step is missing a declared case");
+    }
     if returned.fields.len() != 2
         || parked.fields.len() != 1
         || rejected_case.is_some_and(|c| c.fields.len() != 1)
     {
         return Err("step changed a case's fields");
     }
+    let (mut value, mut retained) = (None, None);
+    for f in &returned.fields {
+        if f.storage.is_some() {
+            continue;
+        }
+        let Ok(field_name) = text(f.declaration_identity) else {
+            continue;
+        };
+        if field_name == returned_value_name && value.is_none() {
+            value = Some(f);
+        } else if field_name == returned_retained_name && retained.is_none() {
+            retained = Some(f);
+        }
+    }
+    let (Some(value), Some(retained)) = (value, retained) else {
+        return Err("step is missing a declared runtime field");
+    };
     let field = |fields: &[StructuralFieldDeclaration], name: &str| {
         fields
             .iter()
             .position(|f| text(f.declaration_identity) == Ok(name) && f.storage.is_none())
             .ok_or("step is missing a declared runtime field")
     };
-    let value = &returned.fields[field(
-        &returned.fields,
-        &format!("{expected_result_name}::Returned::value"),
-    )?];
-    let retained = &returned.fields[field(
-        &returned.fields,
-        &format!("{expected_result_name}::Returned::retained"),
-    )?];
-    let owner = &parked.fields[field(
-        &parked.fields,
-        &format!("{expected_result_name}::Parked::owner"),
-    )?];
+    let owner = &parked.fields[field(&parked.fields, parked_owner_name)?];
     let rejected = if let Some(rejected_case) = rejected_case {
         let rejected_owner = &rejected_case.fields[field(
             &rejected_case.fields,
@@ -417,14 +455,14 @@ fn execution_backing_carrier(
         }
         _ => return None,
     };
-    let access = crate::descriptors::descriptor_results::descriptor_value_access(
-        std::iter::once(input),
-        input.id,
-        input.multiplicity,
-    );
     match backing.access {
-        StructuralAccess::Owned if access == Some(StructuralAccess::MutableBorrow) => {
-            Some(input.id)
+        StructuralAccess::Owned => {
+            let access = crate::descriptors::descriptor_results::descriptor_value_access(
+                std::iter::once(input),
+                input.id,
+                input.multiplicity,
+            );
+            (access == Some(StructuralAccess::MutableBorrow)).then_some(input.id)
         }
         StructuralAccess::MutableBorrow
             if declared_access.is_none_or(|a| a == StructuralAccess::MutableBorrow) =>

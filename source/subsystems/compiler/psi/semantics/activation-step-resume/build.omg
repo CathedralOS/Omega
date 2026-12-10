@@ -1,0 +1,8 @@
+use activation_step_resume_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "activation_step_resume" };
+    _ = builder.tests.group::<|test|::ActivationStepResumeTests::run>();
+}

@@ -1,0 +1,609 @@
+// 1:1 port of `invocations/calls/owned_activation/step.rs` and
+// `invocations/calls/owned_activation/resume.rs`.
+
+public const ACCESS_NONE: u64 = 0u64;
+public const ACCESS_OWNED: u64 = 1u64;
+public const ACCESS_SHARED: u64 = 2u64;
+public const ACCESS_MUTABLE: u64 = 3u64;
+
+public const SHAPE_OTHER: u64 = 0u64;
+public const SHAPE_BORROWED_BYTE_VIEW: u64 = 1u64;
+public const SHAPE_ELEMENT_VIEW_U8: u64 = 2u64;
+
+public const STEP_CASE_OTHER: u64 = 0u64;
+public const STEP_CASE_RETURNED: u64 = 1u64;
+public const STEP_CASE_PARKED: u64 = 2u64;
+public const STEP_CASE_REJECTED: u64 = 3u64;
+
+public const STEP_FIELD_OTHER: u64 = 0u64;
+public const STEP_FIELD_VALUE: u64 = 1u64;
+public const STEP_FIELD_RETAINED: u64 = 2u64;
+public const STEP_FIELD_OWNER: u64 = 3u64;
+
+public const RESUME_CASE_OTHER: u64 = 0u64;
+public const RESUME_CASE_READY: u64 = 1u64;
+public const RESUME_CASE_MISMATCH: u64 = 2u64;
+
+public const RESUME_FIELD_OTHER: u64 = 0u64;
+public const RESUME_FIELD_READY_OWNER: u64 = 1u64;
+public const RESUME_FIELD_MISMATCH_OWNER: u64 = 2u64;
+public const RESUME_FIELD_MISMATCH_PERMIT: u64 = 3u64;
+public const RESUME_FIELD_MISMATCH_VALUE: u64 = 4u64;
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_ERR_FOREIGN_RESULT: u64 = 1u64;
+public const STATUS_ERR_MISSING_CASE: u64 = 2u64;
+public const STATUS_ERR_BAD_FIELD_COUNT: u64 = 3u64;
+public const STATUS_ERR_MISSING_FIELD: u64 = 4u64;
+public const STATUS_ERR_BAD_CARRIER: u64 = 5u64;
+public const STATUS_ERR_BAD_OWNER: u64 = 6u64;
+
+public data CrashRouteRow [copy] {
+    cause: u64;
+    has_truth_guard: bool;
+}
+
+public data BackingInputRow [copy] {
+    type_id: u64;
+    shape: u64;
+    declared_access: u64;
+    value_access: u64;
+    param_access: u64;
+}
+
+public data CaseRow [copy] {
+    id: u64;
+    tag: u64;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data FieldRow [copy] {
+    id: u64;
+    tag: u64;
+    is_erased: bool;
+    has_storage: bool;
+    structural_type: u64;
+    is_structural: bool;
+}
+
+public data StepShapeResult [copy] {
+    status: u64;
+    returned_case: u64;
+    value_field: u64;
+    retained_field: u64;
+    parked_case: u64;
+    owner_field: u64;
+    has_rejected: bool;
+    rejected_case: u64;
+    rejected_owner_field: u64;
+}
+
+public data ResumeShapeResult [copy] {
+    status: u64;
+    ready_case: u64;
+    ready_field: u64;
+    mismatch_case: u64;
+    mismatch_owner: u64;
+    mismatch_permit: u64;
+    mismatch_value: u64;
+}
+
+// =========================================================================
+// 1:1 port of `step.rs::{effects_covered, execution_backing_carrier, step_shape}`
+// =========================================================================
+
+machine slice_contains_u64_loop(
+    haystack: @[u64],
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= haystack.length
+    terminates by haystack.length - idx
+{
+    match idx < haystack.length {
+        false -> false,
+        true ->
+            match haystack[idx] == needle {
+                true -> true,
+                false -> slice_contains_u64_loop(haystack, needle, idx + 1u64)
+            }
+    }
+}
+
+machine services_covered_loop(
+    worker_ceiling: @[u64],
+    boundary_fixed: @[u64],
+    boundary_ceiling: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= worker_ceiling.length
+    terminates by worker_ceiling.length - idx
+{
+    match idx < worker_ceiling.length {
+        false -> true,
+        true -> {
+            let id: u64 = worker_ceiling[idx];
+            match slice_contains_u64_loop(boundary_fixed, id, 0u64) && slice_contains_u64_loop(boundary_ceiling, id, 0u64) {
+                false -> false,
+                true -> services_covered_loop(worker_ceiling, boundary_fixed, boundary_ceiling, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine sync_entries_covered_loop(
+    worker_entries: @[u64],
+    boundary_entries: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= worker_entries.length
+    terminates by worker_entries.length - idx
+{
+    match idx < worker_entries.length {
+        false -> true,
+        true ->
+            match slice_contains_u64_loop(boundary_entries, worker_entries[idx], 0u64) {
+                false -> false,
+                true -> sync_entries_covered_loop(worker_entries, boundary_entries, idx + 1u64)
+            }
+    }
+}
+
+machine boundary_covers_cause_loop(
+    boundary_routes: @[CrashRouteRow],
+    cause: u64,
+    idx: u64
+) -> bool
+    requires idx <= boundary_routes.length
+    terminates by boundary_routes.length - idx
+{
+    match idx < boundary_routes.length {
+        false -> false,
+        true -> {
+            let r: CrashRouteRow = boundary_routes[idx];
+            match r.cause == cause && r.has_truth_guard {
+                true -> true,
+                false -> boundary_covers_cause_loop(boundary_routes, cause, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine crash_routes_covered_loop(
+    worker_routes: @[CrashRouteRow],
+    boundary_routes: @[CrashRouteRow],
+    idx: u64
+) -> bool
+    requires idx <= worker_routes.length
+    terminates by worker_routes.length - idx
+{
+    match idx < worker_routes.length {
+        false -> true,
+        true ->
+            match boundary_covers_cause_loop(boundary_routes, worker_routes[idx].cause, 0u64) {
+                false -> false,
+                true -> crash_routes_covered_loop(worker_routes, boundary_routes, idx + 1u64)
+            }
+    }
+}
+
+public machine effects_covered(
+    worker_service_ceiling: @[u64],
+    boundary_fixed_reach: @[u64],
+    boundary_service_ceiling: @[u64],
+    worker_sync_entries: @[u64],
+    boundary_sync_entries: @[u64],
+    worker_crash_routes: @[CrashRouteRow],
+    boundary_crash_routes: @[CrashRouteRow]
+) -> bool {
+    services_covered_loop(worker_service_ceiling, boundary_fixed_reach, boundary_service_ceiling, 0u64) && sync_entries_covered_loop(
+        worker_sync_entries,
+        boundary_sync_entries,
+        0u64
+    ) && crash_routes_covered_loop(worker_crash_routes, boundary_crash_routes, 0u64)
+}
+
+public machine execution_backing_carrier(
+    backing: BackingInputRow
+) -> bool {
+    let shape_ok: bool = backing.shape == SHAPE_BORROWED_BYTE_VIEW || backing.shape == SHAPE_ELEMENT_VIEW_U8;
+    match shape_ok {
+        false -> false,
+        true ->
+            match backing.param_access == ACCESS_OWNED {
+                true -> backing.value_access == ACCESS_MUTABLE,
+                false -> backing.param_access == ACCESS_MUTABLE && (backing.declared_access == ACCESS_NONE || backing.declared_access == ACCESS_MUTABLE)
+            }
+    }
+}
+
+machine scan_step_cases_loop(
+    cases: @[CaseRow],
+    idx: u64,
+    has_ret: bool,
+    ret_idx: u64,
+    has_park: bool,
+    park_idx: u64,
+    has_rej: bool,
+    rej_idx: u64,
+    out_indices: @mutable [u64]
+) -> u64
+    requires idx <= cases.length
+    terminates by cases.length - idx
+{
+    match idx < cases.length {
+        false -> {
+            match out_indices.length >= 3u64 {
+                true -> {
+                    out_indices[0u64] = ret_idx;
+                    out_indices[1u64] = park_idx;
+                    out_indices[2u64] = rej_idx;
+                },
+                false -> {
+                }
+            };
+            let mask0: u64 = match has_ret {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let mask1: u64 = match has_park {
+                true -> 2u64,
+                false -> 0u64
+            };
+            let mask2: u64 = match has_rej {
+                true -> 4u64,
+                false -> 0u64
+            };
+            mask0 | mask1 | mask2
+        },
+        true -> {
+            let tag: u64 = cases[idx].tag;
+            match tag == STEP_CASE_RETURNED && !has_ret {
+                true -> scan_step_cases_loop(cases, idx + 1u64, true, idx, has_park, park_idx, has_rej, rej_idx, out_indices),
+                false ->
+                    match tag == STEP_CASE_PARKED && !has_park {
+                        true -> scan_step_cases_loop(cases, idx + 1u64, has_ret, ret_idx, true, idx, has_rej, rej_idx, out_indices),
+                        false ->
+                            match tag == STEP_CASE_REJECTED && !has_rej {
+                                true -> scan_step_cases_loop(cases, idx + 1u64, has_ret, ret_idx, has_park, park_idx, true, idx, out_indices),
+                                false -> scan_step_cases_loop(cases, idx + 1u64, has_ret, ret_idx, has_park, park_idx, has_rej, rej_idx, out_indices)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine empty_step_res(
+    status: u64
+) -> StepShapeResult {
+    StepShapeResult {
+        status: status,
+        returned_case: 0u64,
+        value_field: 0u64,
+        retained_field: 0u64,
+        parked_case: 0u64,
+        owner_field: 0u64,
+        has_rejected: false,
+        rejected_case: 0u64,
+        rejected_owner_field: 0u64
+    }
+}
+
+public machine check_step_result_shape(
+    is_split: bool,
+    header_ok: bool,
+    cases: @[CaseRow],
+    fields: @[FieldRow],
+    expected_ready_owner: u64,
+    expected_retained_type: u64,
+    value_matches: bool,
+    parked_owner_linear_valid: bool
+) -> StepShapeResult {
+    let expected_case_count: u64 = match is_split {
+        true -> 3u64,
+        false -> 2u64
+    };
+    match header_ok && cases.length == expected_case_count {
+        false -> empty_step_res(STATUS_ERR_FOREIGN_RESULT),
+        true -> {
+            mutable indices: [u64; 3] = [0u64, 0u64, 0u64];
+            let mask: u64 = scan_step_cases_loop(cases, 0u64, false, 0u64, false, 0u64, false, 0u64, @mutable indices[..]);
+            let want_mask: u64 = match is_split {
+                true -> 7u64,
+                false -> 3u64
+            };
+            match mask == want_mask && indices[0u64] < cases.length && indices[1u64] < cases.length {
+                false -> empty_step_res(STATUS_ERR_MISSING_CASE),
+                true -> {
+                    let ret_c: CaseRow = cases[indices[0u64]];
+                    let park_c: CaseRow = cases[indices[1u64]];
+                    let rej_ok_len: bool = match is_split {
+                        false -> true,
+                        true -> indices[2u64] < cases.length && cases[indices[2u64]].field_len == 1u64
+                    };
+                    match ret_c.field_len == 2u64 && park_c.field_len == 1u64 && rej_ok_len {
+                        false -> empty_step_res(STATUS_ERR_BAD_FIELD_COUNT),
+                        true ->
+                            match ret_c.field_start < fields.length && ret_c.field_start +% 1u64 < fields.length && park_c.field_start < fields.length {
+                                false -> empty_step_res(STATUS_ERR_MISSING_FIELD),
+                                true -> {
+                                    let rf0: FieldRow = fields[ret_c.field_start];
+                                    let rf1: FieldRow = fields[ret_c.field_start +% 1u64];
+                                    let val_is_0: bool = rf0.tag == STEP_FIELD_VALUE && !rf0.has_storage && rf1.tag == STEP_FIELD_RETAINED && !rf1.has_storage;
+                                    let val_is_1: bool = rf1.tag == STEP_FIELD_VALUE && !rf1.has_storage && rf0.tag == STEP_FIELD_RETAINED && !rf0.has_storage;
+                                    let pf: FieldRow = fields[park_c.field_start];
+                                    match (val_is_0 || val_is_1) && pf.tag == STEP_FIELD_OWNER && !pf.has_storage {
+                                        false -> empty_step_res(STATUS_ERR_MISSING_FIELD),
+                                        true -> {
+                                            let val_f: FieldRow = match val_is_0 {
+                                                true -> rf0,
+                                                false -> rf1
+                                            };
+                                            let ret_f: FieldRow = match val_is_0 {
+                                                true -> rf1,
+                                                false -> rf0
+                                            };
+                                            match !ret_f.is_erased && !pf.is_erased && ret_f.structural_type == expected_retained_type && value_matches
+                                                    && parked_owner_linear_valid {
+                                                false -> empty_step_res(STATUS_ERR_BAD_CARRIER),
+                                                true ->
+                                                    match is_split {
+                                                        false ->
+                                                            StepShapeResult {
+                                                                status: STATUS_OK,
+                                                                returned_case: ret_c.id,
+                                                                value_field: val_f.id,
+                                                                retained_field: ret_f.id,
+                                                                parked_case: park_c.id,
+                                                                owner_field: pf.id,
+                                                                has_rejected: false,
+                                                                rejected_case: 0u64,
+                                                                rejected_owner_field: 0u64
+                                                            },
+                                                        true ->
+                                                            match indices[2u64] < cases.length {
+                                                                false -> empty_step_res(STATUS_ERR_MISSING_CASE),
+                                                                true -> {
+                                                                    let rej_c: CaseRow = cases[indices[2u64]];
+                                                                    match rej_c.field_start < fields.length {
+                                                                        false -> empty_step_res(STATUS_ERR_MISSING_FIELD),
+                                                                        true -> {
+                                                                            let rejf: FieldRow = fields[rej_c.field_start];
+                                                                            match rejf.tag == STEP_FIELD_OWNER && !rejf.has_storage && !rejf.is_erased
+                                                                                    && rejf.is_structural && rejf.structural_type == expected_ready_owner {
+                                                                                false -> empty_step_res(STATUS_ERR_BAD_OWNER),
+                                                                                true ->
+                                                                                    StepShapeResult {
+                                                                                        status: STATUS_OK,
+                                                                                        returned_case: ret_c.id,
+                                                                                        value_field: val_f.id,
+                                                                                        retained_field: ret_f.id,
+                                                                                        parked_case: park_c.id,
+                                                                                        owner_field: pf.id,
+                                                                                        has_rejected: true,
+                                                                                        rejected_case: rej_c.id,
+                                                                                        rejected_owner_field: rejf.id
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 1:1 port of `resume.rs::resume_shape` single-pass case & field recognizer
+// =========================================================================
+
+machine scan_mismatch_fields_loop(
+    fields: @[FieldRow],
+    start: u64,
+    len: u64,
+    off: u64,
+    has_owner: bool,
+    owner_idx: u64,
+    has_permit: bool,
+    permit_idx: u64,
+    has_value: bool,
+    value_idx: u64,
+    out_indices: @mutable [u64]
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> {
+            match out_indices.length >= 3u64 {
+                true -> {
+                    out_indices[0u64] = owner_idx;
+                    out_indices[1u64] = permit_idx;
+                    out_indices[2u64] = value_idx;
+                },
+                false -> {
+                }
+            };
+            let m0: u64 = match has_owner {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let m1: u64 = match has_permit {
+                true -> 2u64,
+                false -> 0u64
+            };
+            let m2: u64 = match has_value {
+                true -> 4u64,
+                false -> 0u64
+            };
+            m0 | m1 | m2
+        },
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < fields.length {
+                false -> 0u64,
+                true -> {
+                    let f: FieldRow = fields[idx];
+                    match !f.has_storage && f.tag == RESUME_FIELD_MISMATCH_OWNER && !has_owner {
+                        true -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, true, idx, has_permit, permit_idx, has_value, value_idx, out_indices),
+                        false ->
+                            match !f.has_storage && f.tag == RESUME_FIELD_MISMATCH_PERMIT && !has_permit {
+                                true ->
+                                    scan_mismatch_fields_loop(
+                                        fields,
+                                        start,
+                                        len,
+                                        off + 1u64,
+                                        has_owner,
+                                        owner_idx,
+                                        true,
+                                        idx,
+                                        has_value,
+                                        value_idx,
+                                        out_indices
+                                    ),
+                                false ->
+                                    match !f.has_storage && f.tag == RESUME_FIELD_MISMATCH_VALUE && !has_value {
+                                        true ->
+                                            scan_mismatch_fields_loop(
+                                                fields,
+                                                start,
+                                                len,
+                                                off + 1u64,
+                                                has_owner,
+                                                owner_idx,
+                                                has_permit,
+                                                permit_idx,
+                                                true,
+                                                idx,
+                                                out_indices
+                                            ),
+                                        false ->
+                                            scan_mismatch_fields_loop(
+                                                fields,
+                                                start,
+                                                len,
+                                                off + 1u64,
+                                                has_owner,
+                                                owner_idx,
+                                                has_permit,
+                                                permit_idx,
+                                                has_value,
+                                                value_idx,
+                                                out_indices
+                                            )
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine empty_resume_res(
+    status: u64
+) -> ResumeShapeResult {
+    ResumeShapeResult {
+        status: status,
+        ready_case: 0u64,
+        ready_field: 0u64,
+        mismatch_case: 0u64,
+        mismatch_owner: 0u64,
+        mismatch_permit: 0u64,
+        mismatch_value: 0u64
+    }
+}
+
+public machine check_resume_result_shape(
+    header_ok: bool,
+    cases: @[CaseRow],
+    fields: @[FieldRow],
+    expected_ready_owner: u64,
+    expected_suspended_owner: u64,
+    expected_publication: u64,
+    reply_input_matches: bool
+) -> ResumeShapeResult {
+    match header_ok && cases.length == 2u64 {
+        false -> empty_resume_res(STATUS_ERR_FOREIGN_RESULT),
+        true -> {
+            let c0: CaseRow = cases[0u64];
+            let c1: CaseRow = cases[1u64];
+            let ready_is_0: bool = c0.tag == RESUME_CASE_READY && c1.tag == RESUME_CASE_MISMATCH;
+            let ready_is_1: bool = c1.tag == RESUME_CASE_READY && c0.tag == RESUME_CASE_MISMATCH;
+            match ready_is_0 || ready_is_1 {
+                false -> empty_resume_res(STATUS_ERR_MISSING_CASE),
+                true -> {
+                    let ready_c: CaseRow = match ready_is_0 {
+                        true -> c0,
+                        false -> c1
+                    };
+                    let mis_c: CaseRow = match ready_is_0 {
+                        true -> c1,
+                        false -> c0
+                    };
+                    match ready_c.field_len == 1u64 && mis_c.field_len == 3u64 {
+                        false -> empty_resume_res(STATUS_ERR_BAD_FIELD_COUNT),
+                        true ->
+                            match ready_c.field_start < fields.length {
+                                false -> empty_resume_res(STATUS_ERR_MISSING_FIELD),
+                                true -> {
+                                    let rf: FieldRow = fields[ready_c.field_start];
+                                    mutable midx: [u64; 3] = [0u64, 0u64, 0u64];
+                                    let mask: u64 = scan_mismatch_fields_loop(
+                                        fields,
+                                        mis_c.field_start,
+                                        mis_c.field_len,
+                                        0u64,
+                                        false,
+                                        0u64,
+                                        false,
+                                        0u64,
+                                        false,
+                                        0u64,
+                                        @mutable midx[..]
+                                    );
+                                    match rf.tag == RESUME_FIELD_READY_OWNER && !rf.has_storage && mask == 7u64 && midx[0u64] < fields.length
+                                            && midx[1u64] < fields.length && midx[2u64] < fields.length {
+                                        false -> empty_resume_res(STATUS_ERR_MISSING_FIELD),
+                                        true -> {
+                                            let mf_owner: FieldRow = fields[midx[0u64]];
+                                            let mf_permit: FieldRow = fields[midx[1u64]];
+                                            let mf_value: FieldRow = fields[midx[2u64]];
+                                            let carriers_ok: bool = !rf.is_erased && !mf_owner.is_erased && !mf_permit.is_erased && rf.is_structural
+                                                && rf.structural_type == expected_ready_owner && mf_owner.is_structural && mf_owner.structural_type == expected_suspended_owner
+                                                && mf_permit.is_structural && mf_permit.structural_type == expected_publication && reply_input_matches;
+                                            match carriers_ok {
+                                                false -> empty_resume_res(STATUS_ERR_BAD_CARRIER),
+                                                true ->
+                                                    ResumeShapeResult {
+                                                        status: STATUS_OK,
+                                                        ready_case: ready_c.id,
+                                                        ready_field: rf.id,
+                                                        mismatch_case: mis_c.id,
+                                                        mismatch_owner: mf_owner.id,
+                                                        mismatch_permit: mf_permit.id,
+                                                        mismatch_value: mf_value.id
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
