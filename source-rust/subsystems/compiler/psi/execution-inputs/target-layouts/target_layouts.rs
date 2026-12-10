@@ -88,6 +88,9 @@ impl<'a> TargetLayoutGeometry<'a> {
     }
     fn resolved_record(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         let records = &self.layouts?.records;
+        if records.is_empty() {
+            return None;
+        }
         let position = records.binary_search_by_key(&id, |row| row.id).ok()?;
         Some(&records[position])
     }
@@ -167,10 +170,12 @@ pub fn admit_target_layouts<'artifact>(
             "receiving catalog and selected target disagree".into(),
         ));
     }
-    let mut records = Vec::new();
-    let mut closures = Vec::new();
+    let module = artifact.module();
+    let app_count = module.layouts.target_layout_applications.len();
+    let mut records = Vec::with_capacity(app_count);
+    let mut closures = Vec::with_capacity(app_count);
     let mut overlay_fields = OverlayFields::default();
-    for application in &artifact.module().layouts.target_layout_applications {
+    for application in &module.layouts.target_layout_applications {
         let stale = || TargetLayoutSelectionError::StaleApplication(application.id);
         let Some(realization) = application
             .realizations
@@ -188,8 +193,7 @@ pub fn admit_target_layouts<'artifact>(
         {
             return Err(stale());
         }
-        let mut record = artifact
-            .module()
+        let mut record = module
             .structural_type(application.record)
             .ok_or_else(stale)?
             .clone();
@@ -243,9 +247,11 @@ pub fn admit_target_layouts<'artifact>(
     overlay_fields
         .finish()
         .map_err(|reason| TargetLayoutSelectionError::InvalidTargetInput(reason.into()))?;
-    records.sort_unstable_by_key(|record| record.id);
-    let mut lifecycles = Vec::new();
-    for plan in &artifact.module().access.access_lifecycle_plans {
+    if records.len() > 1 && !records.is_sorted_by_key(|record| record.id) {
+        records.sort_unstable_by_key(|record| record.id);
+    }
+    let mut lifecycles = Vec::with_capacity(module.access.access_lifecycle_plans.len());
+    for plan in &module.access.access_lifecycle_plans {
         if let Some(input) = &plan.target
             && !lifecycle_target_matches(input, target).map_err(|reason| {
                 TargetLayoutSelectionError::InvalidLifecycle {

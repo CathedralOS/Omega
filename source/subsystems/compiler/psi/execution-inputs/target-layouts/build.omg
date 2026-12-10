@@ -1,0 +1,8 @@
+use target_layouts_test.omg as tltest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_target_layouts" };
+    _ = builder.tests.group::<|tltest|::PsiTargetLayoutsTests::run>();
+}

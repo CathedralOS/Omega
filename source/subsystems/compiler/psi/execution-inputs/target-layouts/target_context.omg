@@ -1,0 +1,121 @@
+// Port of `source-rust/subsystems/compiler/psi/execution-inputs/target-layouts/target_context.rs`.
+//
+// Binds target-dependent observations to one Psi code artifact and resolves
+// executable entry machines without choosing source bodies or authorizing
+// boundary providers.
+
+public const TARGET_CALLABLE_MACHINE: u8 = 0u8;
+public const TARGET_CALLABLE_BOUNDARY: u8 = 1u8;
+public const TARGET_CALLABLE_EXTERNAL: u8 = 2u8;
+
+public const ENTRY_OK: u8 = 0u8;
+public const ENTRY_IDENTITY_MISMATCH: u8 = 1u8;
+public const ENTRY_MISSING_MACHINE: u8 = 2u8;
+public const ENTRY_NON_EXECUTABLE: u8 = 3u8;
+
+public data TerminalTargetContext {
+    terminal_psi: [u8; 32];
+    target_start: u64;
+    target_len: u64;
+}
+
+public data TargetMachineCallable {
+    kind: u8;
+    id: u32;
+}
+
+public data TerminalEntryResult {
+    status: u8;
+    machine_id: u32;
+}
+
+public machine terminal_target_context(
+    artifact_identity: [u8; 32],
+    target_start: u64,
+    target_len: u64
+) -> TerminalTargetContext
+    terminates?
+{
+    TerminalTargetContext {
+        terminal_psi: artifact_identity,
+        target_start: target_start,
+        target_len: target_len
+    }
+}
+
+public machine identity_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    loop_eq(a, b, 0u64)
+
+    machine loop_eq(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine contains_machine_id(
+    machine_ids: @[u32],
+    target: u32
+) -> bool
+    terminates?
+{
+    scan(machine_ids, target, 0u64)
+
+    machine scan(
+        machine_ids: @[u32],
+        target: u32,
+        i: u64
+    ) -> bool
+        requires i <= machine_ids.length
+        terminates?
+    {
+        transition i < machine_ids.length {
+            true ->
+                match machine_ids[i] == target {
+                    true -> true,
+                    _ -> scan(machine_ids, target, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine resolve_entry(
+    has_selected: bool,
+    selected: @TerminalTargetContext,
+    identity: [u8; 32],
+    machine_ids: @[u32],
+    root: TargetMachineCallable
+) -> TerminalEntryResult
+    terminates?
+{
+    match has_selected && !identity_eq(selected.terminal_psi, identity) {
+        true -> TerminalEntryResult { status: ENTRY_IDENTITY_MISMATCH, machine_id: 0u32 },
+        _ ->
+            match root.kind == TARGET_CALLABLE_MACHINE {
+                false -> TerminalEntryResult { status: ENTRY_NON_EXECUTABLE, machine_id: root.id },
+                true ->
+                    match contains_machine_id(machine_ids, root.id) {
+                        true -> TerminalEntryResult { status: ENTRY_OK, machine_id: root.id },
+                        false -> TerminalEntryResult { status: ENTRY_MISSING_MACHINE, machine_id: root.id }
+                    }
+            }
+    }
+}
