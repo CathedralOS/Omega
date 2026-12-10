@@ -1,0 +1,174 @@
+use publication.omg as pub_mod;
+
+public trait RuntimePublicationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine make_call(
+    boundary_id: u64,
+    provider_psi: [u8; 32],
+    locator: [u8; 32],
+    stack_bytes: u64
+) -> |pub_mod|::ComponentCallProvision {
+    let app: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let plan: [u8; 32] = "pppppppppppppppppppppppppppppppp";
+    |pub_mod|::ComponentCallProvision {
+        boundary_id: boundary_id,
+        provider_psi: provider_psi,
+        candidate_machine: 1u64,
+        locator_digest: locator,
+        application_commitment: app,
+        entry_plan_hash: 77u64,
+        same_stack_plan: plan,
+        same_stack_bytes: stack_bytes,
+        same_stack_alignment: 16u64,
+        same_stack_frames_hash: 0u64
+    }
+}
+
+machine make_component(
+    receiver_psi: [u8; 32],
+    boundary_id: u64,
+    provider_psi: [u8; 32],
+    locator: [u8; 32],
+    stack_bytes: u64,
+    calls_start: u64,
+    calls_len: u64
+) -> |pub_mod|::RuntimeComponentView {
+    let app: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let plan: [u8; 32] = "pppppppppppppppppppppppppppppppp";
+    |pub_mod|::RuntimeComponentView {
+        receiver_psi: receiver_psi,
+        receiving_boundary: boundary_id,
+        provider_psi: provider_psi,
+        candidate_machine: 1u64,
+        locator_digest: locator,
+        application_commitment: app,
+        entry_plan_hash: 77u64,
+        plan_commitment: plan,
+        stack_bytes: stack_bytes,
+        stack_alignment: 16u32,
+        hosted_frames_hash: 0u64,
+        calls_start: calls_start,
+        calls_len: calls_len
+    }
+}
+
+public machine test_roster_dag_cycles_and_refusals()
+    satisfies RuntimePublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    let psi_root: [u8; 32] = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr";
+    let psi_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let psi_b: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let loc_a: [u8; 32] = "11111111111111111111111111111111";
+    let loc_b: [u8; 32] = "22222222222222222222222222222222";
+
+    mutable states: [u8; 8];
+    mutable stack_idx: [u64; 16];
+    mutable stack_ret: [bool; 16];
+    mutable scratch: [u64; 8];
+
+    // 1. Valid chain: root -> A -> B.
+    let root_calls: [|pub_mod|::ComponentCallProvision; 1] = [make_call(10u64, psi_a, loc_a, 256u64)];
+    let comp_calls_chain: [|pub_mod|::ComponentCallProvision; 1] = [make_call(20u64, psi_b, loc_b, 128u64)];
+    let comps_chain: [|pub_mod|::RuntimeComponentView; 2] = [
+        make_component(psi_root, 10u64, psi_a, loc_a, 256u64, 0u64, 1u64),
+        make_component(psi_a, 20u64, psi_b, loc_b, 128u64, 0u64, 0u64)
+    ];
+    require_true(|pub_mod|::validate_component_roster(
+        psi_root,
+        @root_calls[..],
+        @comps_chain[..],
+        @comp_calls_chain[..],
+        @mutable states[..],
+        @mutable stack_idx[..],
+        @mutable stack_ret[..],
+        @mutable scratch[..]
+    ) == |pub_mod|::ROSTER_OK);
+
+    // 2. Unconsumed extra component B when A makes no calls -> ROSTER_ERR_UNCONSUMED.
+    let comps_extra: [|pub_mod|::RuntimeComponentView; 2] = [
+        make_component(psi_root, 10u64, psi_a, loc_a, 256u64, 0u64, 0u64),
+        make_component(psi_a, 20u64, psi_b, loc_b, 128u64, 0u64, 0u64)
+    ];
+    require_true(|pub_mod|::validate_component_roster(
+        psi_root,
+        @root_calls[..],
+        @comps_extra[..],
+        @comp_calls_chain[..],
+        @mutable states[..],
+        @mutable stack_idx[..],
+        @mutable stack_ret[..],
+        @mutable scratch[..]
+    ) == |pub_mod|::ROSTER_ERR_UNCONSUMED);
+
+    // 3. Cycle: root -> A -> A (self-loop via same component row) -> ROSTER_ERR_CYCLIC.
+    let comp_calls_cycle: [|pub_mod|::ComponentCallProvision; 1] = [make_call(10u64, psi_a, loc_a, 256u64)];
+    let comps_cycle: [|pub_mod|::RuntimeComponentView; 1] = [make_component(psi_a, 10u64, psi_a, loc_a, 256u64, 0u64, 1u64)];
+    require_true(|pub_mod|::validate_component_roster(
+        psi_a,
+        @root_calls[..],
+        @comps_cycle[..],
+        @comp_calls_cycle[..],
+        @mutable states[..],
+        @mutable stack_idx[..],
+        @mutable stack_ret[..],
+        @mutable scratch[..]
+    ) == |pub_mod|::ROSTER_ERR_CYCLIC);
+
+    // 4. Same-stack mismatch -> ROSTER_ERR_SAME_STACK.
+    let bad_stack_calls: [|pub_mod|::ComponentCallProvision; 1] = [make_call(10u64, psi_a, loc_a, 512u64)];
+    require_true(|pub_mod|::validate_component_roster(
+        psi_root,
+        @bad_stack_calls[..],
+        @comps_chain[..],
+        @comp_calls_chain[..],
+        @mutable states[..],
+        @mutable stack_idx[..],
+        @mutable stack_ret[..],
+        @mutable scratch[..]
+    ) == |pub_mod|::ROSTER_ERR_SAME_STACK);
+
+    // 5. Ambiguous duplicate component in roster -> ROSTER_ERR_AMBIGUOUS.
+    let comps_dup: [|pub_mod|::RuntimeComponentView; 2] = [
+        make_component(psi_root, 10u64, psi_a, loc_a, 256u64, 0u64, 0u64),
+        make_component(psi_root, 10u64, psi_a, loc_a, 256u64, 0u64, 0u64)
+    ];
+    require_true(|pub_mod|::validate_component_roster(
+        psi_root,
+        @root_calls[..],
+        @comps_dup[..],
+        @comp_calls_chain[..],
+        @mutable states[..],
+        @mutable stack_idx[..],
+        @mutable stack_ret[..],
+        @mutable scratch[..]
+    ) == |pub_mod|::ROSTER_ERR_AMBIGUOUS);
+
+    // 6. Spilled reload authentication + power-of-two alignment check.
+    require_true(|pub_mod|::validate_spilled_reload(psi_root, psi_a, psi_root, psi_a));
+    require_true(!|pub_mod|::validate_spilled_reload(psi_root, psi_a, psi_b, psi_a));
+    require_true(|pub_mod|::is_power_of_two_u32(16u32) && !|pub_mod|::is_power_of_two_u32(0u32) && !|pub_mod|::is_power_of_two_u32(12u32));
+}
