@@ -121,9 +121,20 @@ pub(super) fn referenced_array_predicates(
 }
 
 fn consequences(length: u64, clauses: &[Proposition]) -> ByteSequencePredicateSet {
+    let mut predicates = ByteSequencePredicateSet::EMPTY;
+    if length > 0 {
+        predicates.insert(ByteSequencePredicate::NonEmpty);
+    }
+    if clauses.is_empty() {
+        if length == 0 {
+            predicates.insert(ByteSequencePredicate::AsciiOnly);
+            predicates.insert(ByteSequencePredicate::ValidUtf8);
+            predicates.insert(ByteSequencePredicate::NoNul);
+        }
+        return predicates;
+    }
     let subject = PlaceId::new(1).expect("self is nonzero");
     let mut bounds = Vec::<(u64, u8, u8)>::new();
-    let mut predicates = ByteSequencePredicateSet::EMPTY;
     let mut pending = clauses.iter().collect::<Vec<_>>();
     let field = |term: &ScalarTerm| {
         let ScalarTerm::IntegerField {
@@ -200,7 +211,17 @@ fn consequences(length: u64, clauses: &[Proposition]) -> ByteSequencePredicateSe
     }
     // Storage follows the supplied clause roster, never the largest received
     // array extent. Missing cells contribute no predicate.
-    bounds.sort_unstable_by_key(|row| row.0);
+    if bounds.is_empty() {
+        if length == 0 {
+            predicates.insert(ByteSequencePredicate::AsciiOnly);
+            predicates.insert(ByteSequencePredicate::ValidUtf8);
+            predicates.insert(ByteSequencePredicate::NoNul);
+        }
+        return predicates;
+    }
+    if bounds.len() > 1 {
+        bounds.sort_unstable_by_key(|row| row.0);
+    }
     let mut merged = Vec::<(u64, u8, u8)>::with_capacity(bounds.len());
     for (index, low, high) in bounds {
         if let Some(previous) = merged.last_mut().filter(|row| row.0 == index) {
@@ -215,9 +236,6 @@ fn consequences(length: u64, clauses: &[Proposition]) -> ByteSequencePredicateSe
             .iter()
             .enumerate()
             .all(|(position, row)| u64::try_from(position).ok() == Some(row.0));
-    if length > 0 {
-        predicates.insert(ByteSequencePredicate::NonEmpty);
-    }
     if complete && merged.iter().all(|row| row.2 <= 127) {
         predicates.insert(ByteSequencePredicate::AsciiOnly);
         predicates.insert(ByteSequencePredicate::ValidUtf8);

@@ -1,0 +1,93 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/byte_carriers.rs`.
+
+public const FIELD_INT: u8 = 0u8;
+public const FIELD_BOOL: u8 = 1u8;
+public const FIELD_BOUNDED_INT: u8 = 2u8;
+public const FIELD_OTHER: u8 = 3u8;
+
+public data CarrierFieldRow [copy] {
+    is_erased: bool;
+    field_kind: u8;
+    has_bits: bool;
+    bits: u16;
+    projection_found: bool;
+    logical_matches_stored: bool;
+}
+
+public data CarrierLeafResult [copy] {
+    ok: bool;
+    byte_width: u64;
+}
+
+// 1:1 with `ByteCarrierLayout::fits_at` (overflow-safe).
+public machine layout_fits_at(
+    size: u64,
+    offset: u64,
+    byte_extent: u64
+) -> bool
+    terminates?
+{
+    offset <= byte_extent && size <= byte_extent - offset
+}
+
+// 1:1 with `byte_carriers::leaf_scalar_carriers`.
+public machine leaf_scalar_carrier_bytes(
+    field_kind: u8,
+    has_bits: bool,
+    bits: u16
+) -> CarrierLeafResult
+    terminates?
+{
+    transition field_kind {
+        0u8 -> {
+            transition has_bits && bits % 8u16 == 0u16 {
+                true -> CarrierLeafResult { ok: true, byte_width: (bits / 8u16) as u64 },
+                false -> CarrierLeafResult { ok: false, byte_width: 0u64 }
+            }
+        },
+        1u8 -> CarrierLeafResult { ok: true, byte_width: 1u64 },
+        2u8 -> {
+            transition has_bits && bits % 8u16 == 0u16 {
+                true -> CarrierLeafResult { ok: true, byte_width: (bits / 8u16) as u64 },
+                false -> CarrierLeafResult { ok: false, byte_width: 0u64 }
+            }
+        },
+        _ -> CarrierLeafResult { ok: false, byte_width: 0u64 }
+    }
+}
+
+machine check_carrier_fields_loop(
+    fields: @[CarrierFieldRow],
+    idx: u64
+) -> bool
+    requires idx <= fields.length
+    terminates?
+{
+    transition idx < fields.length {
+        true -> {
+            let f: CarrierFieldRow = fields[idx];
+            transition f.is_erased {
+                true -> false,
+                false -> {
+                    let leaf: CarrierLeafResult = leaf_scalar_carrier_bytes(f.field_kind, f.has_bits, f.bits);
+                    transition leaf.ok && f.projection_found && f.logical_matches_stored {
+                        true -> check_carrier_fields_loop(fields, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        },
+        false -> true
+    }
+}
+
+// 1:1 with `byte_carriers::byte_carrier_scalar_layout` validation pass.
+public machine validate_byte_carrier_layout(
+    is_record: bool,
+    has_storage_size: bool,
+    fields: @[CarrierFieldRow]
+) -> bool
+    terminates?
+{
+    is_record && has_storage_size && check_carrier_fields_loop(fields, 0u64)
+}

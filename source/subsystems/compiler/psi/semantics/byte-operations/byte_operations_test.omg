@@ -1,0 +1,126 @@
+// Tests for `byte_carriers.omg`, `fixed_arrays.omg`, and `operation_bounds.omg`.
+
+use byte_carriers.omg as bc;
+use fixed_arrays.omg as fa;
+use operation_bounds.omg as ob;
+
+public trait PsiSemanticsByteOperationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine byte_carrier_layout_and_fit_test()
+    satisfies PsiSemanticsByteOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|bc|::layout_fits_at(8u64, 4u64, 12u64));
+    assert_true(!|bc|::layout_fits_at(9u64, 4u64, 12u64));
+    // Overflow-safe check near u64::MAX.
+    assert_true(!|bc|::layout_fits_at(16u64, 18446744073709551610u64, 18446744073709551615u64));
+
+    let l_u32: |bc|::CarrierLeafResult = |bc|::leaf_scalar_carrier_bytes(|bc|::FIELD_INT, true, 32u16);
+    assert_true(l_u32.ok && l_u32.byte_width == 4u64);
+    let l_bool: |bc|::CarrierLeafResult = |bc|::leaf_scalar_carrier_bytes(|bc|::FIELD_BOOL, false, 0u16);
+    assert_true(l_bool.ok && l_bool.byte_width == 1u64);
+    assert_true(!|bc|::leaf_scalar_carrier_bytes(|bc|::FIELD_BOUNDED_INT, true, 7u16).ok);
+
+    let ok_fields: [|bc|::CarrierFieldRow; 2] = [
+        |bc|::CarrierFieldRow {
+            is_erased: false,
+            field_kind: |bc|::FIELD_INT,
+            has_bits: true,
+            bits: 16u16,
+            projection_found: true,
+            logical_matches_stored: true
+        },
+        |bc|::CarrierFieldRow {
+            is_erased: false,
+            field_kind: |bc|::FIELD_BOOL,
+            has_bits: false,
+            bits: 0u16,
+            projection_found: true,
+            logical_matches_stored: true
+        }
+    ];
+    assert_true(|bc|::validate_byte_carrier_layout(true, true, @ok_fields[..]));
+
+    // Erased field invalidates byte-carrier layout.
+    let bad_fields: [|bc|::CarrierFieldRow; 1] = [|bc|::CarrierFieldRow { is_erased: true, field_kind: |bc|::FIELD_BOOL, has_bits: false, bits: 0u16, projection_found: true, logical_matches_stored: true }];
+    assert_true(!|bc|::validate_byte_carrier_layout(true, true, @bad_fields[..]));
+}
+
+machine fixed_array_consequences_test()
+    satisfies PsiSemanticsByteOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let eb: |fa|::CellBoundRow = |fa|::empty_bound();
+    mutable scratch: [|fa|::CellBoundRow; 8] = [eb, eb, eb, eb, eb, eb, eb, eb];
+
+    // Merged duplicate bounds on index 0 ([1..255] & [0..127] -> [1..127]) + index 1 ([1..126])
+    // establish NonEmpty | AsciiOnly | ValidUtf8 | NoNul!
+    let full_bounds: [|fa|::CellBoundRow; 3] = [
+        |fa|::CellBoundRow { index: 1u64, low: 1u8, high: 126u8 },
+        |fa|::CellBoundRow { index: 0u64, low: 1u8, high: 255u8 },
+        |fa|::CellBoundRow { index: 0u64, low: 0u8, high: 127u8 }
+    ];
+    let p_full: u8 = |fa|::fixed_array_consequences(2u64, @full_bounds[..], |fa|::PRED_EMPTY, @mutable scratch[..]);
+    assert_true(p_full == (|fa|::PRED_NON_EMPTY | |fa|::PRED_ASCII_ONLY | |fa|::PRED_VALID_UTF8 | |fa|::PRED_NO_NUL));
+
+    // Missing cell 1 -> only NonEmpty (neither AsciiOnly nor NoNul).
+    let partial: [|fa|::CellBoundRow; 1] = [|fa|::CellBoundRow { index: 0u64, low: 1u8, high: 127u8 }];
+    let p_part: u8 = |fa|::fixed_array_consequences(2u64, @partial[..], |fa|::PRED_EMPTY, @mutable scratch[..]);
+    assert_true(p_part == |fa|::PRED_NON_EMPTY);
+
+    // Cell 1 high == 128 fails ASCII/UTF-8, keeps NonEmpty | NoNul.
+    let non_ascii: [|fa|::CellBoundRow; 2] = [
+        |fa|::CellBoundRow { index: 0u64, low: 1u8, high: 127u8 },
+        |fa|::CellBoundRow { index: 1u64, low: 1u8, high: 128u8 }
+    ];
+    let p_na: u8 = |fa|::fixed_array_consequences(2u64, @non_ascii[..], |fa|::PRED_EMPTY, @mutable scratch[..]);
+    assert_true(p_na == (|fa|::PRED_NON_EMPTY | |fa|::PRED_NO_NUL));
+
+    // Zero-length array with no bounds vacuously establishes AsciiOnly | ValidUtf8 | NoNul (not NonEmpty).
+    let p_zero: u8 = |fa|::fixed_array_consequences(0u64, @partial[..], |fa|::PRED_EMPTY, @mutable scratch[..]);
+    assert_true(p_zero == (|fa|::PRED_ASCII_ONLY | |fa|::PRED_VALID_UTF8 | |fa|::PRED_NO_NUL));
+}
+
+machine operation_bounds_width_and_goals_test()
+    satisfies PsiSemanticsByteOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|ob|::byte_sequence_access_width(|ob|::OP_BYTE_READ, false, true, true, false, 8u16) == 1u64);
+    assert_true(|ob|::byte_sequence_access_width(|ob|::OP_BYTE_READ, false, true, true, false, 32u16) == 4u64);
+    assert_true(|ob|::byte_sequence_access_width(|ob|::OP_BYTE_WRITE, true, true, true, false, 64u16) == 8u64);
+    // Qualified ByteSequenceRead result or signed/address/u16 is rejected (0).
+    assert_true(|ob|::byte_sequence_access_width(|ob|::OP_BYTE_READ, true, true, true, false, 8u16) == 0u64);
+    assert_true(|ob|::byte_sequence_access_width(|ob|::OP_BYTE_WRITE, false, true, false, false, 32u16) == 0u64);
+    assert_true(|ob|::byte_sequence_access_width(|ob|::OP_BYTE_WRITE, false, true, true, true, 64u16) == 0u64);
+    assert_true(|ob|::byte_sequence_access_width(|ob|::OP_BYTE_WRITE, false, true, true, false, 16u16) == 0u64);
+
+    let g1: |ob|::SafetyGoalResult = |ob|::classify_operation_safety_goal(|ob|::OP_BYTE_READ, 1u64, true);
+    assert_true(g1.kind == |ob|::GOAL_INDEX_LT_LENGTH && g1.width == 1u64);
+    let g4: |ob|::SafetyGoalResult = |ob|::classify_operation_safety_goal(|ob|::OP_BYTE_WRITE, 4u64, true);
+    assert_true(g4.kind == |ob|::GOAL_INDEX_PLUS_WIDTH_LE_LENGTH && g4.width == 4u64);
+    assert_true(|ob|::classify_operation_safety_goal(|ob|::OP_BYTE_SUBSLICE, 0u64, true).kind == |ob|::GOAL_SUBSLICE_BOUNDS);
+    assert_true(|ob|::classify_operation_safety_goal(|ob|::OP_ELEM_VIEW_FIXED_ARRAY, 0u64, true).kind == |ob|::GOAL_FIXED_ARRAY_LEN_EQ);
+    assert_true(|ob|::classify_operation_safety_goal(|ob|::OP_BYTE_READ, 0u64, true).kind == |ob|::GOAL_ERR_SHAPE);
+}
