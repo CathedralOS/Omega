@@ -1,0 +1,99 @@
+// 1:1 Omega port of scalar/case leaf validation, atomic cell lending policy,
+// and fixed-array selected-path range narrowing from
+// `source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/contents.rs`.
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+
+public const LEAF_SCALAR: u64 = 0u64;
+public const LEAF_CASE: u64 = 1u64;
+public const LEAF_OTHER: u64 = 2u64;
+
+public const VALIDATE_OK: u64 = 0u64;
+public const VALIDATE_PATH_MISMATCH: u64 = 1u64;
+public const VALIDATE_LOGICAL_TYPE: u64 = 2u64;
+public const VALIDATE_STORAGE_TYPE: u64 = 3u64;
+public const VALIDATE_RESTRICTION: u64 = 4u64;
+public const VALIDATE_KIND_MISMATCH: u64 = 5u64;
+
+public data LeafValidationInput [copy] {
+    path_matches: bool;
+    expected_kind: u64;
+    actual_kind: u64;
+    logical_type_matches: bool;
+    belongs_to_type: bool;
+    storage_type_matches: bool;
+    fits_storage: bool;
+    satisfies_restriction: bool;
+    expected_case: u64;
+    actual_case: u64;
+}
+
+public data ElementRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+// Mirrors `StorageLeaf::validate_value` + `validate_scalar_contents`.
+public machine validate_leaf_value(
+    input: LeafValidationInput
+) -> u64 {
+    transition (!input.path_matches) {
+        true -> VALIDATE_PATH_MISMATCH,
+        false -> {
+            transition (input.expected_kind == LEAF_SCALAR && input.actual_kind == LEAF_SCALAR) {
+                true -> {
+                    transition (!input.logical_type_matches || !input.belongs_to_type) {
+                        true -> VALIDATE_LOGICAL_TYPE,
+                        false -> {
+                            transition (!input.storage_type_matches || !input.fits_storage) {
+                                true -> VALIDATE_STORAGE_TYPE,
+                                false -> {
+                                    transition (!input.satisfies_restriction) {
+                                        true -> VALIDATE_RESTRICTION,
+                                        false -> VALIDATE_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (input.expected_kind == LEAF_CASE && input.actual_kind == LEAF_CASE && input.expected_case == input.actual_case) {
+                        true -> VALIDATE_OK,
+                        false -> VALIDATE_KIND_MISMATCH
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors atomic cell inclusion rule in `collect` and `collect_fields`.
+public machine include_atomic_leaf(
+    lend_atomic_cells: bool,
+    access: u64
+) -> bool {
+    lend_atomic_cells || access == ACCESS_MUTABLE
+}
+
+// Mirrors `collect` FixedArray element range narrowing under `selected_path`.
+public machine fixed_array_element_range(
+    length: u64,
+    has_selected: bool,
+    selected_is_fixed_index: bool,
+    selected_index: u64
+) -> ElementRange
+    requires length < 1000000u64
+{
+    transition (!has_selected) {
+        true -> ElementRange { start: 0u64, end: length },
+        false -> {
+            transition (selected_is_fixed_index && selected_index < length) {
+                true -> ElementRange { start: selected_index, end: selected_index + 1u64 },
+                false -> ElementRange { start: 0u64, end: 0u64 }
+            }
+        }
+    }
+}

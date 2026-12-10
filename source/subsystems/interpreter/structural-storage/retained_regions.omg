@@ -1,0 +1,274 @@
+// 1:1 Omega port of `Region::selected_suffix`, `may_retain_field_parent`,
+// `reference_is_retained`, and `view_is_retained` from
+// `source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/retirement.rs`.
+
+public const REGION_SUBTREE: u64 = 0u64;
+public const REGION_PROJECTION: u64 = 1u64;
+public const REGION_ELEMENTS: u64 = 2u64;
+
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_FIXED_INDEX: u64 = 1u64;
+public const SEG_CASE: u64 = 2u64;
+
+public const PROJ_EXACT: u64 = 0u64;
+public const PROJ_ELEMENT: u64 = 1u64;
+
+public data PathSegment [copy] {
+    kind: u64;
+    value: u64;
+}
+
+public data RuntimePlace [copy] {
+    opaque_identity: u64;
+    len: u64;
+    segments: [PathSegment; 8];
+}
+
+public data OriginProjection [copy] {
+    kind: u64;
+    seg: PathSegment;
+}
+
+public data RetainedRegion [copy] {
+    kind: u64;
+    root: RuntimePlace;
+    window_start: u64;
+    window_end: u64;
+    proj_len: u64;
+    proj: [OriginProjection; 8];
+}
+
+public data SuffixMatch [copy] {
+    matched: bool;
+    remaining_len: u64;
+    first_remaining: OriginProjection;
+}
+
+machine seg_eq(
+    a: PathSegment,
+    b: PathSegment
+) -> bool {
+    a.kind == b.kind && a.value == b.value
+}
+
+machine prefix_matches_step(
+    prefix: [PathSegment; 8],
+    full: [PathSegment; 8],
+    prefix_len: u64,
+    idx: u64
+) -> bool
+    requires prefix_len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= prefix_len) {
+        true -> true,
+        false -> {
+            transition (seg_eq(prefix[idx], full[idx])) {
+                false -> false,
+                true -> prefix_matches_step(prefix, full, prefix_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine proj_matches_seg(
+    proj: OriginProjection,
+    actual: PathSegment
+) -> bool {
+    transition (proj.kind == PROJ_EXACT) {
+        true -> seg_eq(proj.seg, actual),
+        false -> {
+            actual.kind == SEG_FIXED_INDEX
+        }
+    }
+}
+
+machine zero_proj(
+) -> OriginProjection {
+    OriginProjection {
+        kind: PROJ_EXACT,
+        seg: PathSegment { kind: SEG_FIELD, value: 0u64 }
+    }
+}
+
+machine match_projection_step(
+    proj: [OriginProjection; 8],
+    proj_len: u64,
+    proj_idx: u64,
+    storage: [PathSegment; 8],
+    storage_len: u64,
+    storage_idx: u64
+) -> SuffixMatch
+    requires proj_len <= 8u64
+    requires proj_idx <= 8u64
+    requires storage_len <= 8u64
+    requires storage_idx <= 8u64
+    terminates by 8u64 - proj_idx
+{
+    transition (proj_idx >= proj_len) {
+        true -> SuffixMatch {
+                matched: true,
+                remaining_len: 0u64,
+                first_remaining: zero_proj()
+            },
+        false -> {
+            transition (storage_idx >= storage_len) {
+                true -> SuffixMatch {
+                        matched: true,
+                        remaining_len: proj_len - proj_idx,
+                        first_remaining: proj[proj_idx]
+                    },
+                false -> {
+                    transition (proj_matches_seg(proj[proj_idx], storage[storage_idx])) {
+                        false -> SuffixMatch {
+                                matched: false,
+                                remaining_len: 0u64,
+                                first_remaining: zero_proj()
+                            },
+                        true -> match_projection_step(proj, proj_len, proj_idx + 1u64, storage, storage_len, storage_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Region::selected_suffix`.
+public machine region_selected_suffix(
+    region: RetainedRegion,
+    place: RuntimePlace
+) -> SuffixMatch
+    requires region.root.len <= 8u64
+    requires region.proj_len <= 8u64
+    requires place.len <= 8u64
+{
+    let no_match: SuffixMatch = SuffixMatch {
+        matched: false,
+        remaining_len: 0u64,
+        first_remaining: zero_proj()
+    };
+    transition (place.opaque_identity != region.root.opaque_identity) {
+        true -> no_match,
+        false -> {
+            transition (place.len < region.root.len) {
+                true -> no_match,
+                false -> {
+                    let pre_ok: bool = prefix_matches_step(region.root.segments, place.segments, region.root.len, 0u64);
+                    transition (!pre_ok) {
+                        true -> no_match,
+                        false -> {
+                            transition (region.kind == REGION_SUBTREE) {
+                                true -> SuffixMatch {
+                                        matched: true,
+                                        remaining_len: 0u64,
+                                        first_remaining: zero_proj()
+                                    },
+                                false -> {
+                                    transition (region.kind == REGION_PROJECTION) {
+                                        true -> match_projection_step(region.proj, region.proj_len, 0u64, place.segments, place.len, region.root.len),
+                                        false -> {
+                                            // REGION_ELEMENTS: first suffix segment must be FixedIndex in [window_start, window_end).
+                                            transition (region.root.len >= place.len || region.root.len >= 8u64) {
+                                                true -> no_match,
+                                                false -> {
+                                                    let first_seg: PathSegment = place.segments[region.root.len];
+                                                    let in_win: bool = first_seg.kind == SEG_FIXED_INDEX && first_seg.value >= region.window_start
+                                                        && first_seg.value < region.window_end;
+                                                    transition (!in_win) {
+                                                        true -> no_match,
+                                                        false ->
+                                                            match_projection_step(
+                                                                region.proj,
+                                                                region.proj_len,
+                                                                0u64,
+                                                                place.segments,
+                                                                place.len,
+                                                                region.root.len + 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Region::may_retain_field_parent`.
+public machine region_may_retain_field_parent(
+    region: RetainedRegion,
+    parent: RuntimePlace
+) -> bool
+    requires region.root.len <= 8u64
+    requires region.proj_len <= 8u64
+    requires parent.len <= 8u64
+{
+    transition (region.root.opaque_identity != parent.opaque_identity) {
+        true -> false,
+        false -> {
+            let root_under_parent: bool = check_root_under_parent(region.root, parent);
+            transition (root_under_parent) {
+                true -> true,
+                false -> {
+                    region_selected_suffix(region, parent).matched
+                }
+            }
+        }
+    }
+}
+
+machine check_root_under_parent(
+    root: RuntimePlace,
+    parent: RuntimePlace
+) -> bool
+    requires root.len <= 8u64
+    requires parent.len <= 8u64
+{
+    transition (parent.len > root.len) {
+        true -> false,
+        false -> prefix_matches_step(parent.segments, root.segments, parent.len, 0u64)
+    }
+}
+
+// Mirrors `RetainedStorage::reference_is_retained` for one region.
+public machine region_retains_reference(
+    region: RetainedRegion,
+    place: RuntimePlace
+) -> bool
+    requires region.root.len <= 8u64
+    requires region.proj_len <= 8u64
+    requires place.len <= 8u64
+{
+    let m: SuffixMatch = region_selected_suffix(region, place);
+    m.matched && m.remaining_len == 0u64
+}
+
+// Mirrors `RetainedStorage::view_is_retained` for one region.
+public machine region_retains_view(
+    region: RetainedRegion,
+    place: RuntimePlace
+) -> bool
+    requires region.root.len <= 8u64
+    requires region.proj_len <= 8u64
+    requires place.len <= 8u64
+{
+    let m: SuffixMatch = region_selected_suffix(region, place);
+    transition (!m.matched) {
+        true -> false,
+        false -> {
+            transition (m.remaining_len == 0u64) {
+                true -> true,
+                false -> {
+                    m.first_remaining.kind == PROJ_ELEMENT || (m.first_remaining.kind == PROJ_EXACT && m.first_remaining.seg.kind == SEG_FIXED_INDEX)
+                }
+            }
+        }
+    }
+}

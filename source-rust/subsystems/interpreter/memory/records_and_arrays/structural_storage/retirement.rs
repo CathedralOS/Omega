@@ -267,28 +267,35 @@ impl RetainedStorage {
 
 impl TerminalExecution<'_> {
     fn descriptor_cells_exist(&self, root: &StructuralRuntimePlace) -> bool {
-        super::cells(&self.reference_referents, root)
-            .next()
-            .is_some()
-            || super::cells(&self.structural_element_view_fields, root)
+        (!self.reference_referents.is_empty()
+            && super::cells(&self.reference_referents, root)
                 .next()
-                .is_some()
+                .is_some())
+            || (!self.structural_element_view_fields.is_empty()
+                && super::cells(&self.structural_element_view_fields, root)
+                    .next()
+                    .is_some())
             || self.contains_resident_cells(root)
     }
 
     pub(crate) fn contains_resident_cells(&self, root: &StructuralRuntimePlace) -> bool {
-        super::cells(&self.structural_primitive_storage, root).any(|(_, cell)| {
-            matches!(
-                cell,
-                crate::storage::scalar_storage::ScalarCell::Resident { .. }
-            )
-        }) || super::cells(&self.structural_scalar_fields, root).any(|(_, cell)| {
-            matches!(
-                cell,
-                crate::storage::scalar_storage::ScalarCell::Resident { .. }
-            )
-        }) || super::cells(&self.structural_byte_storage, root)
-            .any(|(_, array)| array.has_residents())
+        (self.structural_primitive_storage.len() > 0
+            && super::cells(&self.structural_primitive_storage, root).any(|(_, cell)| {
+                matches!(
+                    cell,
+                    crate::storage::scalar_storage::ScalarCell::Resident { .. }
+                )
+            }))
+            || (self.structural_scalar_fields.len() > 0
+                && super::cells(&self.structural_scalar_fields, root).any(|(_, cell)| {
+                    matches!(
+                        cell,
+                        crate::storage::scalar_storage::ScalarCell::Resident { .. }
+                    )
+                }))
+            || (!self.structural_byte_storage.is_empty()
+                && super::cells(&self.structural_byte_storage, root)
+                    .any(|(_, array)| array.has_residents()))
     }
 
     pub(crate) fn queue_retired_descriptor_home(&mut self, root: StructuralRuntimePlace) {
@@ -399,43 +406,56 @@ impl TerminalExecution<'_> {
         let mut cursor = 0;
         while let Some(region) = retained.regions.get(cursor).cloned() {
             cursor += 1;
-            for (carrier, reference) in super::cells(&self.reference_referents, region.root()) {
-                if region.selected_suffix(carrier).is_some_and(<[_]>::is_empty) {
-                    retained.reference(reference);
+            if !self.reference_referents.is_empty() {
+                for (carrier, reference) in super::cells(&self.reference_referents, region.root()) {
+                    if region.selected_suffix(carrier).is_some_and(<[_]>::is_empty) {
+                        retained.reference(reference);
+                    }
                 }
             }
-            let field_namespace = <StructuralRuntimePlace as super::StorageKey>::identity_start(
-                region.root().opaque_identity,
-            );
-            for (field, binding) in
-                super::cells(&self.structural_byte_sequence_fields, &field_namespace)
-            {
-                if region.may_retain_field_parent(&field.parent) {
-                    retained.byte_binding(binding);
-                }
-            }
-            for (carrier, binding) in super::cells(&self.structural_byte_descriptors, region.root())
-            {
-                if region.selected_suffix(carrier).is_some_and(<[_]>::is_empty) {
-                    retained.byte_binding(binding);
-                }
-            }
-            for (carrier, view) in super::cells(&self.structural_element_view_fields, region.root())
-            {
-                if let Some(suffix) = region.selected_suffix(carrier) {
-                    view.retain_projection_storage(&mut retained, suffix);
-                }
-            }
-            for (_, binding) in super::cells(&self.provider_storage.descriptors, region.root()) {
-                if binding.resident != arena::Handle::default()
-                    && let crate::storage_providers::ResidentStorageSlot::PlainElements {
-                        elements,
-                        ..
-                    } = self.provider_storage.residents.get(binding.resident)
+            if !self.structural_byte_sequence_fields.is_empty() {
+                let field_namespace = <StructuralRuntimePlace as super::StorageKey>::identity_start(
+                    region.root().opaque_identity,
+                );
+                for (field, binding) in
+                    super::cells(&self.structural_byte_sequence_fields, &field_namespace)
                 {
-                    for position in 0..elements.len() {
-                        if let Some(element) = elements.element(position) {
-                            retained.value(element);
+                    if region.may_retain_field_parent(&field.parent) {
+                        retained.byte_binding(binding);
+                    }
+                }
+            }
+            if !self.structural_byte_descriptors.is_empty() {
+                for (carrier, binding) in
+                    super::cells(&self.structural_byte_descriptors, region.root())
+                {
+                    if region.selected_suffix(carrier).is_some_and(<[_]>::is_empty) {
+                        retained.byte_binding(binding);
+                    }
+                }
+            }
+            if !self.structural_element_view_fields.is_empty() {
+                for (carrier, view) in
+                    super::cells(&self.structural_element_view_fields, region.root())
+                {
+                    if let Some(suffix) = region.selected_suffix(carrier) {
+                        view.retain_projection_storage(&mut retained, suffix);
+                    }
+                }
+            }
+            if !self.provider_storage.descriptors.is_empty() {
+                for (_, binding) in super::cells(&self.provider_storage.descriptors, region.root())
+                {
+                    if binding.resident != arena::Handle::default()
+                        && let crate::storage_providers::ResidentStorageSlot::PlainElements {
+                            elements,
+                            ..
+                        } = self.provider_storage.residents.get(binding.resident)
+                    {
+                        for position in 0..elements.len() {
+                            if let Some(element) = elements.element(position) {
+                                retained.value(element);
+                            }
                         }
                     }
                 }
@@ -477,35 +497,46 @@ impl TerminalExecution<'_> {
             return;
         }
         let retained = self.trace_retained_storage(continuation, bindings);
-        let current_depth = self.call_stack.current();
-        self.scalar_array_values
-            .collect_retired(|place| retained.frame_arrays.contains(&(current_depth, place)));
-        for (depth, frame) in self.call_stack.stored_mut() {
-            frame
-                .scalar_array_values
-                .collect_retired(|place| retained.frame_arrays.contains(&(depth, place)));
+        if has_retired_arrays {
+            let current_depth = self.call_stack.current();
+            if self.scalar_array_values.has_retired() {
+                self.scalar_array_values.collect_retired(|place| {
+                    retained.frame_arrays.contains(&(current_depth, place))
+                });
+            }
+            for (depth, frame) in self.call_stack.stored_mut() {
+                if frame.scalar_array_values.has_retired() {
+                    frame
+                        .scalar_array_values
+                        .collect_retired(|place| retained.frame_arrays.contains(&(depth, place)));
+                }
+            }
         }
         let candidates = std::mem::take(&mut self.retired_descriptor_homes);
+        let retained_identities = (!candidates.is_empty()).then(|| retained.retained_identities());
         for root in candidates {
-            for carrier in matching_keys(&self.reference_referents, &root, |carrier, _| {
-                !retained.reference_is_retained(carrier)
-            }) {
-                self.reference_referents.remove(&carrier);
+            if !self.reference_referents.is_empty() {
+                for carrier in matching_keys(&self.reference_referents, &root, |carrier, _| {
+                    !retained.reference_is_retained(carrier)
+                }) {
+                    self.reference_referents.remove(&carrier);
+                }
             }
-            for carrier in
-                matching_keys(&self.structural_element_view_fields, &root, |carrier, _| {
-                    !retained.view_is_retained(carrier)
-                })
-            {
-                self.structural_element_view_fields.remove(&carrier);
+            if !self.structural_element_view_fields.is_empty() {
+                for carrier in
+                    matching_keys(&self.structural_element_view_fields, &root, |carrier, _| {
+                        !retained.view_is_retained(carrier)
+                    })
+                {
+                    self.structural_element_view_fields.remove(&carrier);
+                }
             }
             // A materialized resident referent owns its cells even
             // though it has no local place. Keep the occurrence while
             // any carrier, reborrow or continuation reaches its identity.
-            if !retained
-                .regions
-                .iter()
-                .any(|region| region.root().opaque_identity == root.opaque_identity)
+            if !retained_identities
+                .as_ref()
+                .is_some_and(|ids| ids.contains(&root.opaque_identity))
             {
                 let is_resident = |cell: &crate::storage::scalar_storage::ScalarCell| {
                     matches!(
@@ -513,20 +544,28 @@ impl TerminalExecution<'_> {
                         crate::storage::scalar_storage::ScalarCell::Resident { .. }
                     )
                 };
-                for home in matching_keys(&self.structural_primitive_storage, &root, |_, cell| {
-                    is_resident(cell)
-                }) {
-                    self.structural_primitive_storage.remove(&home);
+                if self.structural_primitive_storage.len() > 0 {
+                    for home in
+                        matching_keys(&self.structural_primitive_storage, &root, |_, cell| {
+                            is_resident(cell)
+                        })
+                    {
+                        self.structural_primitive_storage.remove(&home);
+                    }
                 }
-                for home in matching_keys(&self.structural_scalar_fields, &root, |_, cell| {
-                    is_resident(cell)
-                }) {
-                    self.structural_scalar_fields.remove(&home);
+                if self.structural_scalar_fields.len() > 0 {
+                    for home in matching_keys(&self.structural_scalar_fields, &root, |_, cell| {
+                        is_resident(cell)
+                    }) {
+                        self.structural_scalar_fields.remove(&home);
+                    }
                 }
-                for home in matching_keys(&self.structural_byte_storage, &root, |_, array| {
-                    array.has_residents()
-                }) {
-                    self.structural_byte_storage.remove(&home);
+                if !self.structural_byte_storage.is_empty() {
+                    for home in matching_keys(&self.structural_byte_storage, &root, |_, array| {
+                        array.has_residents()
+                    }) {
+                        self.structural_byte_storage.remove(&home);
+                    }
                 }
             }
             if self.descriptor_cells_exist(&root) {
