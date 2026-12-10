@@ -106,13 +106,7 @@ pub fn loan_access_permitted<'a>(
     destination: StructuralAccess,
 ) -> bool {
     use StructuralAccess::{MutableBorrow, Owned, SharedBorrow, WriteOnlyBorrow};
-    if borrowed_address_access(declarations.clone(), root, path, destination).is_none()
-        || (referent_type(declarations.clone(), root, path).is_none()
-            && !matches!(
-                terminal_semantics::runtime_read_projection_tip(declarations.clone(), root, path),
-                Some(terminal_semantics::Position::ByteElement)
-            ))
-    {
+    if !is_address_projection(path) || destination == Owned {
         return false;
     }
     let mut ceiling = source;
@@ -128,23 +122,39 @@ pub fn loan_access_permitted<'a>(
         else {
             return false;
         };
-        let StructuralTypeShape::Reference { access, .. } = reference.shape else {
+        let StructuralTypeShape::Reference {
+            access: permission, ..
+        } = reference.shape
+        else {
             return false;
         };
+        if !(permission == destination
+            || permission == MutableBorrow && matches!(destination, SharedBorrow | WriteOnlyBorrow))
+            || permission == WriteOnlyBorrow && position + 1 != path.len()
+        {
+            return false;
+        }
         ceiling = match ceiling {
             SharedBorrow => SharedBorrow,
-            Owned | MutableBorrow => access,
+            Owned | MutableBorrow => permission,
             WriteOnlyBorrow => return false,
         };
     }
-    matches!(
+    if !matches!(
         (ceiling, destination),
         (
             Owned | MutableBorrow,
             SharedBorrow | MutableBorrow | WriteOnlyBorrow
         ) | (SharedBorrow, SharedBorrow)
             | (WriteOnlyBorrow, WriteOnlyBorrow)
-    )
+    ) {
+        return false;
+    }
+    referent_type(declarations.clone(), root, path).is_some()
+        || matches!(
+            terminal_semantics::runtime_read_projection_tip(declarations, root, path),
+            Some(terminal_semantics::Position::ByteElement)
+        )
 }
 
 pub fn borrowed_referent_type<'a>(

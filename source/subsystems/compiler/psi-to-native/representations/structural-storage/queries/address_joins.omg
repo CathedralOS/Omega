@@ -1,0 +1,557 @@
+// Classification of borrowed block-parameter joins (address joins vs descriptor joins)
+// and referent type + loan access ceiling resolution across projected paths.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/structural-storage/queries/src/address_joins.rs` 1:1.
+
+use {structural_storage}/structural_type_catalog.omg as stc;
+use schema.omg as sch;
+
+public machine is_address_join(
+    param: |sch|::StructuralParamDesc,
+    decls: @[|sch|::StructuralTypeDesc]
+) -> bool {
+    let borrow_ok: bool = param.access == |stc|::ACCESS_SHARED_BORROW || param.access == |stc|::ACCESS_MUTABLE_BORROW || param.access == |stc|::ACCESS_WRITE_ONLY_BORROW;
+    match borrow_ok && param.multiplicity == |sch|::MULT_UNRESTRICTED {
+        false -> false,
+        _ -> {
+            let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
+            match idx.found && idx.index < decls.length {
+                true -> !|sch|::is_view_descriptor_shape(decls[idx.index].shape_kind),
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine is_descriptor_join(
+    param: |sch|::StructuralParamDesc,
+    decls: @[|sch|::StructuralTypeDesc]
+) -> bool {
+    let access_ok: bool = |sch|::is_reading_borrow(param.access);
+    let mult_ok: bool = param.multiplicity == |sch|::MULT_UNRESTRICTED || param.multiplicity == |sch|::MULT_AFFINE;
+    match access_ok && mult_ok {
+        false -> false,
+        _ -> {
+            let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
+            match idx.found && idx.index < decls.length {
+                false -> false,
+                _ -> {
+                    let shape: u8 = decls[idx.index].shape_kind;
+                    let qual_ok: bool = param.projected_qual_count == 0u32 || (shape == |sch|::SHAPE_ELEMENT_VIEW && param.all_projected_are_element_membership);
+                    |sch|::is_view_descriptor_shape(shape) && qual_ok
+                }
+            }
+        }
+    }
+}
+
+public machine is_static_projection(
+    path: @[|sch|::PathSegment]
+) -> bool {
+    static_proj_loop(path, 0u64)
+}
+
+machine static_proj_loop(
+    path: @[|sch|::PathSegment],
+    i: u64
+) -> bool
+    requires i <= path.length
+    terminates by path.length - i
+{
+    match i < path.length {
+        false -> true,
+        _ -> {
+            let k: u8 = path[i].kind;
+            match k == |sch|::SEG_FIELD || k == |sch|::SEG_CASE || k == |sch|::SEG_FIXED_INDEX {
+                true -> static_proj_loop(path, i + 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine is_address_projection(
+    path: @[|sch|::PathSegment]
+) -> bool {
+    addr_proj_loop(path, 0u64)
+}
+
+machine addr_proj_loop(
+    path: @[|sch|::PathSegment],
+    i: u64
+) -> bool
+    requires i <= path.length
+    terminates by path.length - i
+{
+    match i < path.length {
+        false -> true,
+        _ -> {
+            let k: u8 = path[i].kind;
+            match k == |sch|::SEG_FIELD || k == |sch|::SEG_CASE || k == |sch|::SEG_FIXED_INDEX || k == |sch|::SEG_REFERENT || k == |sch|::SEG_RUNTIME_INDEX {
+                true -> addr_proj_loop(path, i + 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Result of walking a borrowed projection path (may reach a declared type OR a raw byte element).
+public data ProjectionWalkResult [copy] {
+    ok: bool;
+    is_byte_element: bool;
+    type_id: u64;
+}
+
+// Single non-recursive step outcome for `walk_borrowed_loop`.
+data BorrowStepResult [copy] {
+    kind: u8; // 0 = fail, 1 = advance to next_idx, 2 = terminal byte element
+    next_idx: u64;
+    is_byte_element: bool;
+    type_id: u64;
+}
+
+machine borrow_step(
+    decls: @[|sch|::StructuralTypeDesc],
+    fields: @[|sch|::StructuralFieldDesc],
+    cur: |sch|::StructuralTypeDesc,
+    has_payload: bool,
+    payload_range: |sch|::PoolRange,
+    seg: |sch|::PathSegment,
+    is_last: bool
+) -> BorrowStepResult {
+    match seg.kind {
+        0u8 -> { // SEG_FIELD
+            let fr: |sch|::PoolRange = match has_payload {
+                true -> payload_range,
+                _ -> cur.members_range
+            };
+            let shape_ok: bool = has_payload || cur.shape_kind == |sch|::SHAPE_RECORD || cur.shape_kind == |sch|::SHAPE_MIXED;
+            match shape_ok && fr.start <= fr.end && fr.end <= fields.length {
+                false -> BorrowStepResult {
+                        kind: 0u8,
+                        next_idx: 0u64,
+                        is_byte_element: false,
+                        type_id: 0u64
+                    },
+                _ -> {
+                    let fslice: @[|sch|::StructuralFieldDesc] = @fields[fr.start..fr.end];
+                    let fidx: |sch|::OptIndex = |sch|::live_field_by_identity(fslice, seg.tag_or_identity);
+                    match fidx.found && fidx.index < fslice.length {
+                        false -> BorrowStepResult {
+                                kind: 0u8,
+                                next_idx: 0u64,
+                                is_byte_element: false,
+                                type_id: 0u64
+                            },
+                        _ -> {
+                            let f: |sch|::StructuralFieldDesc = fslice[fidx.index];
+                            let next_id: |sch|::OptTypeId = match f.kind {
+                                0u8 -> |sch|::OptTypeId { found: true, type_id: f.target_or_capacity },
+                                1u8 -> |sch|::unique_owned_byte_decl(decls, f.target_or_capacity),
+                                3u8 -> |sch|::unique_scalar_decl(decls, f.access_or_scalar),
+                                _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
+                            };
+                            match next_id.found {
+                                false -> BorrowStepResult {
+                                        kind: 0u8,
+                                        next_idx: 0u64,
+                                        is_byte_element: false,
+                                        type_id: 0u64
+                                    },
+                                _ -> {
+                                    let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, next_id.type_id);
+                                    match nidx.found && nidx.index < decls.length {
+                                        true -> BorrowStepResult {
+                                                kind: 1u8,
+                                                next_idx: nidx.index,
+                                                is_byte_element: false,
+                                                type_id: next_id.type_id
+                                            },
+                                        _ -> BorrowStepResult {
+                                                kind: 0u8,
+                                                next_idx: 0u64,
+                                                is_byte_element: false,
+                                                type_id: 0u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        4u8 -> // SEG_REFERENT
+            match cur.shape_kind == |sch|::SHAPE_REFERENCE {
+                false -> BorrowStepResult {
+                        kind: 0u8,
+                        next_idx: 0u64,
+                        is_byte_element: false,
+                        type_id: 0u64
+                    },
+                _ -> {
+                    let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, cur.target_type);
+                    match nidx.found && nidx.index < decls.length {
+                        true -> BorrowStepResult {
+                                kind: 1u8,
+                                next_idx: nidx.index,
+                                is_byte_element: false,
+                                type_id: cur.target_type
+                            },
+                        _ -> BorrowStepResult {
+                                kind: 0u8,
+                                next_idx: 0u64,
+                                is_byte_element: false,
+                                type_id: 0u64
+                            }
+                    }
+                }
+            },
+        2u8 -> // SEG_FIXED_INDEX
+            match (cur.shape_kind == |sch|::SHAPE_FIXED_ARRAY && seg.arg0 < cur.extent) || cur.shape_kind == |sch|::SHAPE_ELEMENT_VIEW {
+                true -> {
+                    let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, cur.target_type);
+                    match nidx.found && nidx.index < decls.length {
+                        true -> BorrowStepResult {
+                                kind: 1u8,
+                                next_idx: nidx.index,
+                                is_byte_element: false,
+                                type_id: cur.target_type
+                            },
+                        _ -> BorrowStepResult {
+                                kind: 0u8,
+                                next_idx: 0u64,
+                                is_byte_element: false,
+                                type_id: 0u64
+                            }
+                    }
+                },
+                _ ->
+                    match is_last && ((cur.shape_kind == |sch|::SHAPE_BYTE_BOUNDED_OWNED && seg.arg0 < cur.extent) || cur.shape_kind == |sch|::SHAPE_BYTE_BORROWED_VIEW) {
+                        true -> {
+                            let u8_id: |sch|::OptTypeId = |sch|::unique_scalar_decl(decls, |sch|::SCALAR_U8);
+                            BorrowStepResult {
+                                kind: 2u8,
+                                next_idx: 0u64,
+                                is_byte_element: !u8_id.found,
+                                type_id: u8_id.type_id
+                            }
+                        },
+                        _ -> BorrowStepResult {
+                                kind: 0u8,
+                                next_idx: 0u64,
+                                is_byte_element: false,
+                                type_id: 0u64
+                            }
+                    }
+            },
+        3u8 -> // SEG_RUNTIME_INDEX
+            match cur.shape_kind == |sch|::SHAPE_FIXED_ARRAY || cur.shape_kind == |sch|::SHAPE_ELEMENT_VIEW {
+                true -> {
+                    let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, cur.target_type);
+                    match nidx.found && nidx.index < decls.length {
+                        true -> BorrowStepResult {
+                                kind: 1u8,
+                                next_idx: nidx.index,
+                                is_byte_element: false,
+                                type_id: cur.target_type
+                            },
+                        _ -> BorrowStepResult {
+                                kind: 0u8,
+                                next_idx: 0u64,
+                                is_byte_element: false,
+                                type_id: 0u64
+                            }
+                    }
+                },
+                _ ->
+                    match is_last && (cur.shape_kind == |sch|::SHAPE_BYTE_BOUNDED_OWNED || cur.shape_kind == |sch|::SHAPE_BYTE_BORROWED_VIEW) {
+                        true -> {
+                            let u8_id: |sch|::OptTypeId = |sch|::unique_scalar_decl(decls, |sch|::SCALAR_U8);
+                            BorrowStepResult {
+                                kind: 2u8,
+                                next_idx: 0u64,
+                                is_byte_element: !u8_id.found,
+                                type_id: u8_id.type_id
+                            }
+                        },
+                        _ -> BorrowStepResult {
+                                kind: 0u8,
+                                next_idx: 0u64,
+                                is_byte_element: false,
+                                type_id: 0u64
+                            }
+                    }
+            },
+        _ -> BorrowStepResult {
+                kind: 0u8,
+                next_idx: 0u64,
+                is_byte_element: false,
+                type_id: 0u64
+            }
+    }
+}
+
+// Walks a path from `root` through record/mixed/sum/array/view/reference/byte-sequence shapes.
+public machine walk_borrowed_projection(
+    decls: @[|sch|::StructuralTypeDesc],
+    fields: @[|sch|::StructuralFieldDesc],
+    cases: @[|sch|::StructuralCaseDesc],
+    root: u64,
+    path: @[|sch|::PathSegment]
+) -> ProjectionWalkResult {
+    let start_idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, root);
+    match start_idx.found && start_idx.index < decls.length {
+        false -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
+        _ -> walk_borrowed_loop(decls, fields, cases, start_idx.index, false, |sch|::PoolRange { start: 0u64, end: 0u64 }, path, 0u64)
+    }
+}
+
+machine walk_borrowed_loop(
+    decls: @[|sch|::StructuralTypeDesc],
+    fields: @[|sch|::StructuralFieldDesc],
+    cases: @[|sch|::StructuralCaseDesc],
+    cur_idx: u64,
+    has_payload: bool,
+    payload_range: |sch|::PoolRange,
+    path: @[|sch|::PathSegment],
+    i: u64
+) -> ProjectionWalkResult
+    requires cur_idx < decls.length && i <= path.length
+    terminates by path.length - i
+{
+    match i < path.length {
+        false ->
+            match has_payload {
+                true -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
+                _ -> ProjectionWalkResult { ok: true, is_byte_element: false, type_id: decls[cur_idx].id }
+            },
+        _ -> {
+            let seg: |sch|::PathSegment = path[i];
+            let cur: |sch|::StructuralTypeDesc = decls[cur_idx];
+            match seg.kind == |sch|::SEG_CASE {
+                true ->
+                    match has_payload || cur.shape_kind != |sch|::SHAPE_SUM {
+                        true -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
+                        _ -> {
+                            let cr: |sch|::PoolRange = cur.members_range;
+                            match cr.start <= cr.end && cr.end <= cases.length {
+                                false -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
+                                _ -> {
+                                    let cslice: @[|sch|::StructuralCaseDesc] = @cases[cr.start..cr.end];
+                                    let cidx: |sch|::OptIndex = |sch|::find_case_by_id(cslice, seg.arg0);
+                                    match cidx.found && cidx.index < cslice.length {
+                                        false -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
+                                        _ -> walk_borrowed_loop(decls, fields, cases, cur_idx, true, cslice[cidx.index].fields_range, path, i + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                _ ->
+                    match has_payload && seg.kind != |sch|::SEG_FIELD {
+                        true -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
+                        _ -> {
+                            let st: BorrowStepResult = borrow_step(decls, fields, cur, has_payload, payload_range, seg, i + 1u64 == path.length);
+                            match st.kind {
+                                1u8 ->
+                                    match st.next_idx < decls.length {
+                                        true ->
+                                            walk_borrowed_loop(
+                                                decls,
+                                                fields,
+                                                cases,
+                                                st.next_idx,
+                                                false,
+                                                |sch|::PoolRange { start: 0u64, end: 0u64 },
+                                                path,
+                                                i + 1u64
+                                            ),
+                                        _ -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 }
+                                    },
+                                2u8 -> ProjectionWalkResult {
+                                        ok: true,
+                                        is_byte_element: st.is_byte_element,
+                                        type_id: st.type_id
+                                    },
+                                _ -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine referent_type(
+    decls: @[|sch|::StructuralTypeDesc],
+    fields: @[|sch|::StructuralFieldDesc],
+    cases: @[|sch|::StructuralCaseDesc],
+    root: u64,
+    path: @[|sch|::PathSegment]
+) -> |sch|::OptTypeId {
+    match is_address_projection(path) {
+        false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
+        _ -> {
+            let res: ProjectionWalkResult = walk_borrowed_projection(decls, fields, cases, root, path);
+            match res.ok && !res.is_byte_element {
+                true -> |sch|::OptTypeId { found: true, type_id: res.type_id },
+                _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
+            }
+        }
+    }
+}
+
+machine permission_allows_access(
+    permission: u8,
+    access: u8,
+    is_last_segment: bool
+) -> bool {
+    let basic_ok: bool = permission == access || (permission == |stc|::ACCESS_MUTABLE_BORROW && (access == |stc|::ACCESS_SHARED_BORROW || access == |stc|::ACCESS_WRITE_ONLY_BORROW));
+    let write_only_tail_ok: bool = permission != |stc|::ACCESS_WRITE_ONLY_BORROW || is_last_segment;
+    basic_ok && write_only_tail_ok
+}
+
+machine check_referents_for_access(
+    decls: @[|sch|::StructuralTypeDesc],
+    fields: @[|sch|::StructuralFieldDesc],
+    cases: @[|sch|::StructuralCaseDesc],
+    root: u64,
+    path: @[|sch|::PathSegment],
+    access: u8,
+    i: u64
+) -> bool
+    requires i <= path.length
+    terminates by path.length - i
+{
+    match i < path.length {
+        false -> true,
+        _ ->
+            match path[i].kind != |sch|::SEG_REFERENT {
+                true -> check_referents_for_access(decls, fields, cases, root, path, access, i + 1u64),
+                _ -> {
+                    let r: |sch|::OptTypeId = referent_type(decls, fields, cases, root, @path[0u64..i]);
+                    match r.found {
+                        false -> false,
+                        _ -> {
+                            let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, r.type_id);
+                            match idx.found && idx.index < decls.length && decls[idx.index].shape_kind == |sch|::SHAPE_REFERENCE {
+                                false -> false,
+                                _ -> {
+                                    let perm: u8 = decls[idx.index].access_or_scalar;
+                                    match permission_allows_access(perm, access, i + 1u64 == path.length) {
+                                        true -> check_referents_for_access(decls, fields, cases, root, path, access, i + 1u64),
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine borrowed_referent_type(
+    decls: @[|sch|::StructuralTypeDesc],
+    fields: @[|sch|::StructuralFieldDesc],
+    cases: @[|sch|::StructuralCaseDesc],
+    root: u64,
+    path: @[|sch|::PathSegment],
+    access: u8
+) -> |sch|::OptTypeId {
+    match is_address_projection(path) && access != |stc|::ACCESS_OWNED {
+        false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
+        _ ->
+            match check_referents_for_access(decls, fields, cases, root, path, access, 0u64) {
+                false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
+                _ -> referent_type(decls, fields, cases, root, path)
+            }
+    }
+}
+
+data CeilingResult [copy] {
+    ok: bool;
+    ceiling: u8;
+}
+
+// Single-pass fused referent permission + ceiling attenuation loop.
+machine check_referents_and_ceiling(
+    decls: @[|sch|::StructuralTypeDesc],
+    fields: @[|sch|::StructuralFieldDesc],
+    cases: @[|sch|::StructuralCaseDesc],
+    root: u64,
+    path: @[|sch|::PathSegment],
+    destination: u8,
+    ceiling: u8,
+    i: u64
+) -> CeilingResult
+    requires i <= path.length
+    terminates by path.length - i
+{
+    match i < path.length {
+        false -> CeilingResult { ok: true, ceiling: ceiling },
+        _ ->
+            match path[i].kind != |sch|::SEG_REFERENT {
+                true -> check_referents_and_ceiling(decls, fields, cases, root, path, destination, ceiling, i + 1u64),
+                _ ->
+                    match ceiling == |stc|::ACCESS_WRITE_ONLY_BORROW {
+                        true -> CeilingResult { ok: false, ceiling: ceiling },
+                        _ -> {
+                            let r: |sch|::OptTypeId = referent_type(decls, fields, cases, root, @path[0u64..i]);
+                            match r.found {
+                                false -> CeilingResult { ok: false, ceiling: ceiling },
+                                _ -> {
+                                    let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, r.type_id);
+                                    match idx.found && idx.index < decls.length && decls[idx.index].shape_kind == |sch|::SHAPE_REFERENCE {
+                                        false -> CeilingResult { ok: false, ceiling: ceiling },
+                                        _ -> {
+                                            let perm: u8 = decls[idx.index].access_or_scalar;
+                                            match permission_allows_access(perm, destination, i + 1u64 == path.length) {
+                                                false -> CeilingResult { ok: false, ceiling: ceiling },
+                                                _ -> {
+                                                    let next_ceiling: u8 = match ceiling == |stc|::ACCESS_SHARED_BORROW {
+                                                        true -> |stc|::ACCESS_SHARED_BORROW,
+                                                        _ -> perm
+                                                    };
+                                                    check_referents_and_ceiling(decls, fields, cases, root, path, destination, next_ceiling, i + 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine ceiling_permits_destination(
+    ceiling: u8,
+    destination: u8
+) -> bool {
+    let dest_borrow: bool = destination == |stc|::ACCESS_SHARED_BORROW || destination == |stc|::ACCESS_MUTABLE_BORROW || destination == |stc|::ACCESS_WRITE_ONLY_BORROW;
+    ((ceiling == |stc|::ACCESS_OWNED || ceiling == |stc|::ACCESS_MUTABLE_BORROW) && dest_borrow) || (ceiling == |stc|::ACCESS_SHARED_BORROW && destination == |stc|::ACCESS_SHARED_BORROW)
+        || (ceiling == |stc|::ACCESS_WRITE_ONLY_BORROW && destination == |stc|::ACCESS_WRITE_ONLY_BORROW)
+}
+
+public machine loan_access_permitted(
+    decls: @[|sch|::StructuralTypeDesc],
+    fields: @[|sch|::StructuralFieldDesc],
+    cases: @[|sch|::StructuralCaseDesc],
+    root: u64,
+    path: @[|sch|::PathSegment],
+    source: u8,
+    destination: u8
+) -> bool {
+    match is_address_projection(path) && destination != |stc|::ACCESS_OWNED {
+        false -> false,
+        _ -> {
+            let cr: CeilingResult = check_referents_and_ceiling(decls, fields, cases, root, path, destination, source, 0u64);
+            match cr.ok && ceiling_permits_destination(cr.ceiling, destination) {
+                false -> false,
+                _ -> walk_borrowed_projection(decls, fields, cases, root, path).ok
+            }
+        }
+    }
+}

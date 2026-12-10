@@ -73,43 +73,81 @@ pub fn is_owned_bounded_byte_parameter_in(
 pub fn is_shared_view_carrier_loan<'a>(
     parameter: &StructuralParameterDeclaration,
     lookup: impl Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> + Copy,
-    types: &'a [StructuralTypeDeclaration],
 ) -> bool {
     parameter.access == StructuralAccess::SharedBorrow
         && parameter.multiplicity == StructuralMultiplicity::Unrestricted
         && parameter.projected_qualifications.is_empty()
-        && lookup(parameter.structural_type)
-            .is_some_and(|declaration| view_carrier_shape(declaration, types, &mut Vec::new()))
+        && lookup(parameter.structural_type).is_some_and(|declaration| {
+            let mut active = ActiveTypeStack::new();
+            view_carrier_shape(declaration, lookup, &mut active)
+        })
 }
 
 pub fn is_shared_view_carrier_loan_in(
     parameter: &StructuralParameterDeclaration,
     types: &[StructuralTypeDeclaration],
 ) -> bool {
-    is_shared_view_carrier_loan(
-        parameter,
-        |identity| unique_structural_type(types.iter(), identity),
-        types,
-    )
+    is_shared_view_carrier_loan(parameter, |identity| {
+        unique_structural_type(types.iter(), identity)
+    })
 }
 
-fn view_carrier_shape(
+const ACTIVE_STACK_INLINE: usize = 8;
+
+struct ActiveTypeStack {
+    inline: [Option<StructuralTypeId>; ACTIVE_STACK_INLINE],
+    inline_len: usize,
+    overflow: Vec<StructuralTypeId>,
+}
+
+impl ActiveTypeStack {
+    fn new() -> Self {
+        Self {
+            inline: [None; ACTIVE_STACK_INLINE],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    fn contains(&self, id: StructuralTypeId) -> bool {
+        self.inline[..self.inline_len].contains(&Some(id)) || self.overflow.contains(&id)
+    }
+
+    fn push(&mut self, id: StructuralTypeId) {
+        if self.inline_len < ACTIVE_STACK_INLINE {
+            self.inline[self.inline_len] = Some(id);
+            self.inline_len += 1;
+        } else {
+            self.overflow.push(id);
+        }
+    }
+
+    fn pop(&mut self) {
+        if !self.overflow.is_empty() {
+            self.overflow.pop();
+        } else if self.inline_len > 0 {
+            self.inline_len -= 1;
+            self.inline[self.inline_len] = None;
+        }
+    }
+}
+
+fn view_carrier_shape<'a>(
     declaration: &StructuralTypeDeclaration,
-    types: &[StructuralTypeDeclaration],
-    active: &mut Vec<StructuralTypeId>,
+    lookup: impl Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> + Copy,
+    active: &mut ActiveTypeStack,
 ) -> bool {
-    fn member_valid(
+    fn member_valid<'a>(
         field_type: &terminal_psi::StructuralFieldType,
-        types: &[StructuralTypeDeclaration],
-        active: &mut Vec<StructuralTypeId>,
+        lookup: impl Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> + Copy,
+        active: &mut ActiveTypeStack,
     ) -> bool {
         match field_type {
             terminal_psi::StructuralFieldType::Structural(child) => {
-                let mut declarations = types.iter().filter(|candidate| candidate.id == *child);
-                let Some(child_declaration) = declarations.next() else {
+                let Some(child_declaration) = lookup(*child) else {
                     return false;
                 };
-                if declarations.next().is_some() || active.contains(&child_declaration.id) {
+                if active.contains(child_declaration.id) {
                     return false;
                 }
                 match &child_declaration.shape {
@@ -119,7 +157,7 @@ fn view_carrier_shape(
                     }) => true,
                     _ => {
                         active.push(child_declaration.id);
-                        let valid = view_carrier_shape(child_declaration, types, active);
+                        let valid = view_carrier_shape(child_declaration, lookup, active);
                         active.pop();
                         valid
                     }
@@ -151,7 +189,7 @@ fn view_carrier_shape(
                     terminal_psi::StructuralFieldType::Erased { .. }
                 )
                 || (field.relevance == terminal_psi::BindingRelevance::Relevant
-                    && member_valid(&field.field_type, types, active))
+                    && member_valid(&field.field_type, lookup, active))
         }),
         _ => false,
     }

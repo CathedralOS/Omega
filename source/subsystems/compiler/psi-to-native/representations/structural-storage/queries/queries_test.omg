@@ -1,0 +1,617 @@
+// Psi + native tests for `structural_storage_queries`.
+// Mirrors all Rust tests in `address_joins.rs` and `storage_projection.rs`, plus
+// `owner_loans` (including cycle detection) and `access_reference_validation`.
+
+use {structural_storage}/structural_type_catalog.omg as stc;
+use {operation_operands}/access_references.omg as ar;
+use schema.omg as sch;
+use owner_loans.omg as ol;
+use address_joins.omg as aj;
+use storage_projection.omg as sp;
+use access_reference_validation.omg as arv;
+
+public data Trap [copy] {}
+
+public trait QueriesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    ensures ok
+    crashes? Trap
+    terminates?
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+machine empty_decl(
+    id: u64,
+    shape: u8
+) -> |sch|::StructuralTypeDesc {
+    |sch|::StructuralTypeDesc {
+        id: id,
+        identity: 40u32,
+        shape_kind: shape,
+        members_range: |sch|::PoolRange { start: 0u64, end: 0u64 },
+        target_type: 0u64,
+        extent: 0u64,
+        access_or_scalar: |sch|::VIEW_ACCESS_NONE
+    }
+}
+
+public machine test_owner_loans_and_shared_view_carriers()
+    satisfies QueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Fields:
+    // 0: scalar u64
+    // 1: structural -> child view (id=3)
+    // 2: erased
+    // 3: structural -> cycle back to record (id=4)
+    let fields: [|sch|::StructuralFieldDesc; 4] = [
+        |sch|::StructuralFieldDesc {
+            id: 1u64,
+            identity: 1u32,
+            erased: false,
+            kind: |sch|::FIELD_SCALAR,
+            target_or_capacity: 0u64,
+            access_or_scalar: |sch|::SCALAR_U64,
+            predicates: 0u32
+        },
+        |sch|::StructuralFieldDesc {
+            id: 2u64,
+            identity: 2u32,
+            erased: false,
+            kind: |sch|::FIELD_STRUCTURAL,
+            target_or_capacity: 3u64,
+            access_or_scalar: 0u8,
+            predicates: 0u32
+        },
+        |sch|::StructuralFieldDesc {
+            id: 3u64,
+            identity: 3u32,
+            erased: true,
+            kind: |sch|::FIELD_ERASED,
+            target_or_capacity: 0u64,
+            access_or_scalar: 0u8,
+            predicates: 0u32
+        },
+        |sch|::StructuralFieldDesc {
+            id: 4u64,
+            identity: 4u32,
+            erased: false,
+            kind: |sch|::FIELD_STRUCTURAL,
+            target_or_capacity: 4u64,
+            access_or_scalar: 0u8,
+            predicates: 0u32
+        }
+    ];
+    let decls: [|sch|::StructuralTypeDesc; 4] = [
+        |sch|::StructuralTypeDesc {
+            id: 1u64,
+            identity: 11u32,
+            shape_kind: |sch|::SHAPE_BYTE_BOUNDED_OWNED,
+            members_range: |sch|::PoolRange { start: 0u64, end: 0u64 },
+            target_type: 0u64,
+            extent: 32u64,
+            access_or_scalar: 0u8
+        },
+        |sch|::StructuralTypeDesc {
+            id: 2u64,
+            identity: 12u32,
+            shape_kind: |sch|::SHAPE_RECORD,
+            members_range: |sch|::PoolRange { start: 0u64, end: 3u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        |sch|::StructuralTypeDesc {
+            id: 3u64,
+            identity: 13u32,
+            shape_kind: |sch|::SHAPE_BYTE_BORROWED_VIEW,
+            members_range: |sch|::PoolRange { start: 0u64, end: 0u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: |stc|::ACCESS_SHARED_BORROW
+        },
+        |sch|::StructuralTypeDesc {
+            id: 4u64,
+            identity: 14u32,
+            shape_kind: |sch|::SHAPE_RECORD,
+            members_range: |sch|::PoolRange { start: 3u64, end: 4u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        }
+    ];
+    let p_owner_loan: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
+        structural_type: 1u64,
+        access: |stc|::ACCESS_SHARED_BORROW,
+        multiplicity: |sch|::MULT_UNRESTRICTED,
+        projected_qual_count: 0u32,
+        all_projected_are_element_membership: true
+    };
+    require_true(|ol|::is_bounded_owner_loan(p_owner_loan, @decls[0u64..4u64]));
+    require_true(!|ol|::is_owned_bounded_byte_parameter(p_owner_loan, @decls[0u64..4u64]));
+
+    let p_owned_bytes: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
+        structural_type: 1u64,
+        access: |stc|::ACCESS_OWNED,
+        multiplicity: |sch|::MULT_UNRESTRICTED,
+        projected_qual_count: 0u32,
+        all_projected_are_element_membership: true
+    };
+    require_true(|ol|::is_owned_bounded_byte_parameter(p_owned_bytes, @decls[0u64..4u64]));
+
+    let p_byte_view: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
+        structural_type: 3u64,
+        access: |stc|::ACCESS_SHARED_BORROW,
+        multiplicity: |sch|::MULT_UNRESTRICTED,
+        projected_qual_count: 0u32,
+        all_projected_are_element_membership: true
+    };
+    require_true(|ol|::is_shared_byte_view(p_byte_view, @decls[0u64..4u64]));
+
+    let p_carrier_ok: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
+        structural_type: 2u64,
+        access: |stc|::ACCESS_SHARED_BORROW,
+        multiplicity: |sch|::MULT_UNRESTRICTED,
+        projected_qual_count: 0u32,
+        all_projected_are_element_membership: true
+    };
+    require_true(|ol|::is_shared_view_carrier_loan(p_carrier_ok, @decls[0u64..4u64], @fields[0u64..4u64]));
+
+    // Self-recursive record (id=4) must be rejected by cycle detection.
+    let p_carrier_cycle: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
+        structural_type: 4u64,
+        access: |stc|::ACCESS_SHARED_BORROW,
+        multiplicity: |sch|::MULT_UNRESTRICTED,
+        projected_qual_count: 0u32,
+        all_projected_are_element_membership: true
+    };
+    require_true(!|ol|::is_shared_view_carrier_loan(p_carrier_cycle, @decls[0u64..4u64], @fields[0u64..4u64]));
+}
+
+public machine test_address_joins_and_referent_access()
+    satisfies QueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors address_joins.rs catalog:
+    // Record 1: field 1 ("line") = BoundedOwned(32), field 2 ("name") = BorrowedView(Shared)
+    // Decl 2: ByteSequence(BoundedOwned(32))
+    // Decl 3: ByteSequence(BorrowedView(None))
+    // Decl 5: Reference(Shared, referent=1)
+    // Decl 7: PrimitiveScalar(u8)
+    let fields: [|sch|::StructuralFieldDesc; 2] = [
+        |sch|::StructuralFieldDesc {
+            id: 1u64,
+            identity: 1u32,
+            erased: false,
+            kind: |sch|::FIELD_BYTE_BOUNDED_OWNED,
+            target_or_capacity: 32u64,
+            access_or_scalar: 0u8,
+            predicates: 1u32
+        },
+        |sch|::StructuralFieldDesc {
+            id: 2u64,
+            identity: 2u32,
+            erased: false,
+            kind: |sch|::FIELD_BYTE_BORROWED_VIEW,
+            target_or_capacity: 0u64,
+            access_or_scalar: |stc|::ACCESS_SHARED_BORROW,
+            predicates: 0u32
+        }
+    ];
+    let cases: [|sch|::StructuralCaseDesc; 1] = [|sch|::StructuralCaseDesc { id: 0u64, identity: 0u32, fields_range: |sch|::PoolRange { start: 0u64, end: 0u64 } }];
+    let decls: [|sch|::StructuralTypeDesc; 5] = [
+        |sch|::StructuralTypeDesc {
+            id: 1u64,
+            identity: 11u32,
+            shape_kind: |sch|::SHAPE_RECORD,
+            members_range: |sch|::PoolRange { start: 0u64, end: 2u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        |sch|::StructuralTypeDesc {
+            id: 2u64,
+            identity: 12u32,
+            shape_kind: |sch|::SHAPE_BYTE_BOUNDED_OWNED,
+            members_range: |sch|::PoolRange { start: 0u64, end: 0u64 },
+            target_type: 0u64,
+            extent: 32u64,
+            access_or_scalar: 0u8
+        },
+        |sch|::StructuralTypeDesc {
+            id: 3u64,
+            identity: 13u32,
+            shape_kind: |sch|::SHAPE_BYTE_BORROWED_VIEW,
+            members_range: |sch|::PoolRange { start: 0u64, end: 0u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: |sch|::VIEW_ACCESS_NONE
+        },
+        |sch|::StructuralTypeDesc {
+            id: 5u64,
+            identity: 15u32,
+            shape_kind: |sch|::SHAPE_REFERENCE,
+            members_range: |sch|::PoolRange { start: 0u64, end: 0u64 },
+            target_type: 1u64,
+            extent: 0u64,
+            access_or_scalar: |stc|::ACCESS_SHARED_BORROW
+        },
+        |sch|::StructuralTypeDesc {
+            id: 7u64,
+            identity: 17u32,
+            shape_kind: |sch|::SHAPE_PRIMITIVE_SCALAR,
+            members_range: |sch|::PoolRange { start: 0u64, end: 0u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: |sch|::SCALAR_U8
+        }
+    ];
+    let p_line: [|sch|::PathSegment; 1] = [|sch|::PathSegment { kind: |sch|::SEG_FIELD, tag_or_identity: 1u32, arg0: 0u64, arg1: 0u64 }];
+    let p_name: [|sch|::PathSegment; 1] = [|sch|::PathSegment { kind: |sch|::SEG_FIELD, tag_or_identity: 2u32, arg0: 0u64, arg1: 0u64 }];
+    let p_ref_line: [|sch|::PathSegment; 2] = [
+        |sch|::PathSegment {
+            kind: |sch|::SEG_REFERENT,
+            tag_or_identity: 0u32,
+            arg0: 0u64,
+            arg1: 0u64
+        },
+        |sch|::PathSegment {
+            kind: |sch|::SEG_FIELD,
+            tag_or_identity: 1u32,
+            arg0: 0u64,
+            arg1: 0u64
+        }
+    ];
+    let p_rt_elem: [|sch|::PathSegment; 1] = [|sch|::PathSegment { kind: |sch|::SEG_RUNTIME_INDEX, tag_or_identity: 0u32, arg0: 0u64, arg1: 0u64 }];
+    let p_fix_31: [|sch|::PathSegment; 1] = [|sch|::PathSegment { kind: |sch|::SEG_FIXED_INDEX, tag_or_identity: 0u32, arg0: 31u64, arg1: 0u64 }];
+    let p_fix_32: [|sch|::PathSegment; 1] = [|sch|::PathSegment { kind: |sch|::SEG_FIXED_INDEX, tag_or_identity: 0u32, arg0: 32u64, arg1: 0u64 }];
+
+    // Owner field resolves to decl 2 for shared/mutable borrows, refused for Owned.
+    let r_line: |sch|::OptTypeId = |aj|::borrowed_referent_type(
+        @decls[0u64..5u64],
+        @fields[0u64..2u64],
+        @cases[0u64..0u64],
+        1u64,
+        @p_line[0u64..1u64],
+        |stc|::ACCESS_SHARED_BORROW
+    );
+    require_true(r_line.found && r_line.type_id == 2u64);
+    let r_line_owned: |sch|::OptTypeId = |aj|::borrowed_referent_type(
+        @decls[0u64..5u64],
+        @fields[0u64..2u64],
+        @cases[0u64..0u64],
+        1u64,
+        @p_line[0u64..1u64],
+        |stc|::ACCESS_OWNED
+    );
+    require_true(!r_line_owned.found);
+
+    // Stored view field is a descriptor, not a referent.
+    let r_name: |sch|::OptTypeId = |aj|::borrowed_referent_type(
+        @decls[0u64..5u64],
+        @fields[0u64..2u64],
+        @cases[0u64..0u64],
+        1u64,
+        @p_name[0u64..1u64],
+        |stc|::ACCESS_SHARED_BORROW
+    );
+    require_true(!r_name.found);
+
+    // Shared reference keeps referent and attenuates mutable/write-only requests.
+    let r_ref: |sch|::OptTypeId = |aj|::borrowed_referent_type(
+        @decls[0u64..5u64],
+        @fields[0u64..2u64],
+        @cases[0u64..0u64],
+        5u64,
+        @p_ref_line[0u64..2u64],
+        |stc|::ACCESS_SHARED_BORROW
+    );
+    require_true(r_ref.found && r_ref.type_id == 2u64);
+    let r_ref_mut: |sch|::OptTypeId = |aj|::borrowed_referent_type(
+        @decls[0u64..5u64],
+        @fields[0u64..2u64],
+        @cases[0u64..0u64],
+        5u64,
+        @p_ref_line[0u64..2u64],
+        |stc|::ACCESS_MUTABLE_BORROW
+    );
+    require_true(!r_ref_mut.found);
+
+    // Byte element addresses resolve to unique u8 decl (id=7) and check bounds (31 ok, 32 out of bounds).
+    let r_elem: |sch|::OptTypeId = |aj|::borrowed_referent_type(
+        @decls[0u64..5u64],
+        @fields[0u64..2u64],
+        @cases[0u64..0u64],
+        3u64,
+        @p_rt_elem[0u64..1u64],
+        |stc|::ACCESS_SHARED_BORROW
+    );
+    require_true(r_elem.found && r_elem.type_id == 7u64);
+    require_true(|aj|::loan_access_permitted(
+        @decls[0u64..5u64],
+        @fields[0u64..2u64],
+        @cases[0u64..0u64],
+        3u64,
+        @p_rt_elem[0u64..1u64],
+        |stc|::ACCESS_SHARED_BORROW,
+        |stc|::ACCESS_SHARED_BORROW
+    ));
+    require_true(!|aj|::loan_access_permitted(
+        @decls[0u64..5u64],
+        @fields[0u64..2u64],
+        @cases[0u64..0u64],
+        3u64,
+        @p_rt_elem[0u64..1u64],
+        |stc|::ACCESS_SHARED_BORROW,
+        |stc|::ACCESS_MUTABLE_BORROW
+    ));
+    require_true(|aj|::borrowed_referent_type(
+        @decls[0u64..5u64],
+        @fields[0u64..2u64],
+        @cases[0u64..0u64],
+        2u64,
+        @p_fix_31[0u64..1u64],
+        |stc|::ACCESS_SHARED_BORROW
+    ).found);
+    require_true(!|aj|::borrowed_referent_type(
+        @decls[0u64..5u64],
+        @fields[0u64..2u64],
+        @cases[0u64..0u64],
+        2u64,
+        @p_fix_32[0u64..1u64],
+        |stc|::ACCESS_SHARED_BORROW
+    ).found);
+
+    // Descriptor join vs address join classification.
+    let p_view: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
+        structural_type: 3u64,
+        access: |stc|::ACCESS_SHARED_BORROW,
+        multiplicity: |sch|::MULT_UNRESTRICTED,
+        projected_qual_count: 0u32,
+        all_projected_are_element_membership: true
+    };
+    require_true(|aj|::is_descriptor_join(p_view, @decls[0u64..5u64]));
+    require_true(!|aj|::is_address_join(p_view, @decls[0u64..5u64]));
+
+    let p_addr: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
+        structural_type: 5u64,
+        access: |stc|::ACCESS_SHARED_BORROW,
+        multiplicity: |sch|::MULT_UNRESTRICTED,
+        projected_qual_count: 0u32,
+        all_projected_are_element_membership: true
+    };
+    require_true(|aj|::is_address_join(p_addr, @decls[0u64..5u64]));
+    require_true(!|aj|::is_descriptor_join(p_addr, @decls[0u64..5u64]));
+}
+
+public machine test_storage_projection_and_access_validation()
+    satisfies QueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors storage_projection.rs tests:
+    // Record 1: field 1 ("text") = BoundedOwned(16) utf8, field 2 ("name") = BorrowedView(Shared) utf8, field 3 ("proof") = erased
+    // Sum 2: Case 1 (Empty), Case 2 (Full: field 4 ("bytes") = BoundedOwned(16))
+    // Record 10 (owner for resident/borrowed backing): field 100 (base u64), field 101 (length u64)
+    // Record 20 (boundary result holding view carrier 30): field 200 -> 30
+    let fields: [|sch|::StructuralFieldDesc; 7] = [
+        |sch|::StructuralFieldDesc {
+            id: 1u64,
+            identity: 1u32,
+            erased: false,
+            kind: |sch|::FIELD_BYTE_BOUNDED_OWNED,
+            target_or_capacity: 16u64,
+            access_or_scalar: 0u8,
+            predicates: 1u32
+        },
+        |sch|::StructuralFieldDesc {
+            id: 2u64,
+            identity: 2u32,
+            erased: false,
+            kind: |sch|::FIELD_BYTE_BORROWED_VIEW,
+            target_or_capacity: 0u64,
+            access_or_scalar: |stc|::ACCESS_SHARED_BORROW,
+            predicates: 1u32
+        },
+        |sch|::StructuralFieldDesc {
+            id: 3u64,
+            identity: 4u32,
+            erased: true,
+            kind: |sch|::FIELD_BYTE_BOUNDED_OWNED,
+            target_or_capacity: 16u64,
+            access_or_scalar: 0u8,
+            predicates: 0u32
+        },
+        |sch|::StructuralFieldDesc {
+            id: 4u64,
+            identity: 3u32,
+            erased: false,
+            kind: |sch|::FIELD_BYTE_BOUNDED_OWNED,
+            target_or_capacity: 16u64,
+            access_or_scalar: 0u8,
+            predicates: 0u32
+        },
+        |sch|::StructuralFieldDesc {
+            id: 100u64,
+            identity: 100u32,
+            erased: false,
+            kind: |sch|::FIELD_SCALAR,
+            target_or_capacity: 0u64,
+            access_or_scalar: |sch|::SCALAR_U64,
+            predicates: 0u32
+        },
+        |sch|::StructuralFieldDesc {
+            id: 101u64,
+            identity: 101u32,
+            erased: false,
+            kind: |sch|::FIELD_SCALAR,
+            target_or_capacity: 0u64,
+            access_or_scalar: |sch|::SCALAR_U64,
+            predicates: 0u32
+        },
+        |sch|::StructuralFieldDesc {
+            id: 200u64,
+            identity: 200u32,
+            erased: false,
+            kind: |sch|::FIELD_STRUCTURAL,
+            target_or_capacity: 30u64,
+            access_or_scalar: 0u8,
+            predicates: 0u32
+        }
+    ];
+    let cases: [|sch|::StructuralCaseDesc; 2] = [
+        |sch|::StructuralCaseDesc {
+            id: 1u64,
+            identity: 5u32,
+            fields_range: |sch|::PoolRange { start: 0u64, end: 0u64 }
+        },
+        |sch|::StructuralCaseDesc {
+            id: 2u64,
+            identity: 6u32,
+            fields_range: |sch|::PoolRange { start: 3u64, end: 4u64 }
+        }
+    ];
+    let decls: [|sch|::StructuralTypeDesc; 5] = [
+        |sch|::StructuralTypeDesc {
+            id: 1u64,
+            identity: 11u32,
+            shape_kind: |sch|::SHAPE_RECORD,
+            members_range: |sch|::PoolRange { start: 0u64, end: 3u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        |sch|::StructuralTypeDesc {
+            id: 2u64,
+            identity: 12u32,
+            shape_kind: |sch|::SHAPE_SUM,
+            members_range: |sch|::PoolRange { start: 0u64, end: 2u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        |sch|::StructuralTypeDesc {
+            id: 10u64,
+            identity: 20u32,
+            shape_kind: |sch|::SHAPE_RECORD,
+            members_range: |sch|::PoolRange { start: 4u64, end: 6u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        |sch|::StructuralTypeDesc {
+            id: 20u64,
+            identity: 30u32,
+            shape_kind: |sch|::SHAPE_RECORD,
+            members_range: |sch|::PoolRange { start: 6u64, end: 7u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        empty_decl(30u64, |sch|::SHAPE_BYTE_BORROWED_VIEW)
+    ];
+
+    let p_text: [|sch|::PathSegment; 1] = [|sch|::PathSegment { kind: |sch|::SEG_FIELD, tag_or_identity: 1u32, arg0: 0u64, arg1: 0u64 }];
+    let p_proof: [|sch|::PathSegment; 1] = [|sch|::PathSegment { kind: |sch|::SEG_FIELD, tag_or_identity: 4u32, arg0: 0u64, arg1: 0u64 }];
+    let p_full_bytes: [|sch|::PathSegment; 2] = [
+        |sch|::PathSegment {
+            kind: |sch|::SEG_CASE,
+            tag_or_identity: 0u32,
+            arg0: 2u64,
+            arg1: 0u64
+        },
+        |sch|::PathSegment {
+            kind: |sch|::SEG_FIELD,
+            tag_or_identity: 3u32,
+            arg0: 0u64,
+            arg1: 0u64
+        }
+    ];
+    let p_base_scalar: [|sch|::PathSegment; 1] = [|sch|::PathSegment { kind: |sch|::SEG_FIELD, tag_or_identity: 100u32, arg0: 0u64, arg1: 0u64 }];
+
+    let pr_text: |sp|::StructuralStorageProjection = |sp|::structural_storage_projection(
+        @decls[0u64..5u64],
+        @fields[0u64..7u64],
+        @cases[0u64..2u64],
+        1u64,
+        @p_text[0u64..1u64]
+    );
+    require_true(pr_text.kind == |sp|::PROJ_BYTE_FIELD && pr_text.byte_carrier_kind == |sch|::FIELD_BYTE_BOUNDED_OWNED && pr_text.offset_or_capacity == 16u64
+        && pr_text.predicates == 1u32);
+    require_true(|sp|::projection_matches(pr_text, pr_text));
+
+    // Erased field is hidden.
+    let pr_proof: |sp|::StructuralStorageProjection = |sp|::structural_storage_projection(
+        @decls[0u64..5u64],
+        @fields[0u64..7u64],
+        @cases[0u64..2u64],
+        1u64,
+        @p_proof[0u64..1u64]
+    );
+    require_true(pr_proof.kind == |sp|::PROJ_NONE);
+
+    // Sum case payload byte field.
+    let pr_case: |sp|::StructuralStorageProjection = |sp|::structural_storage_projection(
+        @decls[0u64..5u64],
+        @fields[0u64..7u64],
+        @cases[0u64..2u64],
+        2u64,
+        @p_full_bytes[0u64..2u64]
+    );
+    require_true(pr_case.kind == |sp|::PROJ_BYTE_FIELD && pr_case.offset_or_capacity == 16u64 && pr_case.predicates == 0u32);
+
+    // Inline scalar field projection.
+    let pr_scalar: |sp|::StructuralStorageProjection = |sp|::structural_storage_projection(
+        @decls[0u64..5u64],
+        @fields[0u64..7u64],
+        @cases[0u64..2u64],
+        10u64,
+        @p_base_scalar[0u64..1u64]
+    );
+    require_true(pr_scalar.kind == |sp|::PROJ_SCALAR_FIELD && pr_scalar.access_or_scalar == |sch|::SCALAR_U64);
+
+    // Access reference backing validation & borrowed view formation.
+    let commit: [u8; 32] = "cccccccccccccccccccccccccccccccc";
+    let plan: |arv|::AccessViewPlanDesc = |arv|::AccessViewPlanDesc { schema: 50u64, carrier: 30u64, placement_commitment: commit };
+    let res_backing: |ar|::AccessReferenceBacking = |ar|::backing_resident(10u64, 50u64, 30u64, 100u64, 101u64, commit);
+    let ok_roles: |arv|::ResidentBackingExtra = |arv|::ResidentBackingExtra { granted_role: 1u64, resident_role: 2u64 };
+    let bad_roles: |arv|::ResidentBackingExtra = |arv|::ResidentBackingExtra { granted_role: 1u64, resident_role: 1u64 };
+    require_true(|arv|::validate_backing(@decls[0u64..5u64], @fields[0u64..7u64], @plan, 10u64, res_backing, ok_roles) == |arv|::BACKING_OK);
+    require_true(|arv|::validate_backing(@decls[0u64..5u64], @fields[0u64..7u64], @plan, 10u64, res_backing, bad_roles) == |arv|::BACKING_ERR_ALIASED_ROLES);
+
+    let views: [|arv|::AccessViewPlanDesc; 1] = [plan];
+    let lifecycles: [|arv|::AccessLifecyclePlanDesc; 1] = [|arv|::AccessLifecyclePlanDesc { boundary_id: 99u64, operation: |arv|::LIFECYCLE_VIEW, schema: 50u64, storage_carrier: 10u64, base_field: 100u64, length_field: 101u64, granted_domain: 77u64, has_vacant: false, has_resident: false, placement_commitment: commit }];
+    let boundary: |arv|::BoundaryViewDecl = |arv|::BoundaryViewDecl {
+        id: 99u64,
+        placement_operation: |arv|::LIFECYCLE_VIEW,
+        has_structural_result: true,
+        result_structural_type: 20u64
+    };
+    let form: |arv|::BorrowedViewFormationResult = |arv|::borrowed_view_formation(
+        @decls[0u64..5u64],
+        @fields[0u64..7u64],
+        @views[0u64..1u64],
+        @lifecycles[0u64..1u64],
+        boundary,
+        20u64
+    );
+    require_true(form.found && form.field_identity == 200u32 && form.backing.kind == |ar|::BACKING_BORROWED_EXTENT && form.backing.owner == 10u64
+        && form.backing.granted_domain == 77u64);
+    require_true(|arv|::validate_backing(@decls[0u64..5u64], @fields[0u64..7u64], @plan, 10u64, form.backing, ok_roles) == |arv|::BACKING_OK);
+}
