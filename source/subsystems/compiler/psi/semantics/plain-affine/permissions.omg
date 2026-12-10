@@ -1,0 +1,434 @@
+// 1:1 Omega port of structural multiplicity, carried permission checks,
+// parent-child permission validation, and recursive disposition eligibility
+// from `psi/semantics/src/storage/plain_affine/permissions.rs`.
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+
+public const MULT_UNRESTRICTED: u32 = 0u32;
+public const MULT_AFFINE: u32 = 1u32;
+public const MULT_LINEAR: u32 = 2u32;
+
+public const SHAPE_OTHER: u32 = 0u32;
+public const SHAPE_RECORD_SUM_MIXED: u32 = 1u32;
+public const SHAPE_FIXED_ARRAY: u32 = 2u32;
+public const SHAPE_TYPE_PARAM: u32 = 3u32;
+public const SHAPE_SHARED_REF: u32 = 4u32;
+
+public const PERM_OK: u32 = 0u32;
+public const PERM_ERR_ID_ORDER: u32 = 1u32;
+public const PERM_ERR_OUT_OF_CATALOG: u32 = 2u32;
+public const PERM_ERR_ERASES_OBLIGATION: u32 = 3u32;
+
+public const DISP_UNSET: u32 = 0u32;
+public const DISP_FALSE: u32 = 1u32;
+public const DISP_TRUE: u32 = 2u32;
+
+public const MAX_TYPES: u64 = 64u64;
+
+public data TypePermDesc [copy] {
+    id: u64;
+    shape: u32;
+    multiplicity: u32;
+    is_copyable: bool;
+    has_nominal_cleanup: bool;
+    nominal_cleanup_valid: bool;
+    owns_linear_claim: bool;
+    no_code_affine_cleanup: bool;
+    descriptor_cleanup: bool;
+    has_literal_array_len: bool;
+    array_element: u64;
+    has_erased_field: bool;
+    child_start: u64;
+    child_len: u64;
+}
+
+/// 1:1 port of `permissions::declared_multiplicity`.
+public machine declared_multiplicity(
+    decl_mult: u32,
+    access: u32
+) -> u32 {
+    match access != ACCESS_OWNED {
+        true -> MULT_UNRESTRICTED,
+        _ -> decl_mult
+    }
+}
+
+/// 1:1 port of `permissions::required_parameter_multiplicity`.
+/// Returns `true` when the block parameter requires carried `Affine` custody.
+public machine requires_carried_affine_multiplicity(
+    is_block_param: bool,
+    access: u32,
+    multiplicity: u32,
+    is_copyable: bool,
+    shape: u32
+) -> bool {
+    is_block_param && access == ACCESS_OWNED && multiplicity == MULT_AFFINE && is_copyable && shape == SHAPE_SHARED_REF
+}
+
+/// 1:1 port of `permissions::validate_type_permissions`.
+public machine validate_type_permissions(
+    types: @[TypePermDesc],
+    num_types: u64,
+    children: @[u64]
+) -> u32
+    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64
+{
+    check_types(types, num_types, children, 0u64)
+
+    machine check_pair(
+        parent: TypePermDesc,
+        child: TypePermDesc
+    ) -> bool {
+        let bad_copy: bool = parent.is_copyable && !child.is_copyable;
+        let bad_nocode: bool = parent.no_code_affine_cleanup && (!child.no_code_affine_cleanup || child.multiplicity == MULT_LINEAR);
+        let bad_desc: bool = parent.descriptor_cleanup && !child.descriptor_cleanup;
+        !(bad_copy || bad_nocode || bad_desc)
+    }
+
+    machine check_child_id(
+        types: @[TypePermDesc],
+        num_types: u64,
+        parent: TypePermDesc,
+        child_id: u64
+    ) -> u32
+        requires num_types <= MAX_TYPES && num_types <= types.length
+    {
+        match child_id >= 1u64 && child_id - 1u64 < num_types {
+            false -> PERM_ERR_OUT_OF_CATALOG,
+            _ ->
+                match check_pair(parent, types[child_id - 1u64]) {
+                    true -> PERM_OK,
+                    _ -> PERM_ERR_ERASES_OBLIGATION
+                }
+        }
+    }
+
+    machine check_children(
+        types: @[TypePermDesc],
+        num_types: u64,
+        children: @[u64],
+        parent: TypePermDesc,
+        i: u64
+    ) -> u32
+        requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 && i <= parent.child_len
+        terminates by parent.child_len - i
+    {
+        transition i < parent.child_len {
+            true ->
+                match parent.child_start <= 256u64 && i <= 256u64 && parent.child_start + i < children.length {
+                    false -> PERM_ERR_OUT_OF_CATALOG,
+                    _ -> {
+                        let res: u32 = check_child_id(types, num_types, parent, children[parent.child_start + i]);
+                        match res != PERM_OK {
+                            true -> res,
+                            _ -> check_children(types, num_types, children, parent, i + 1u64)
+                        }
+                    }
+                },
+            _ -> PERM_OK
+        }
+    }
+
+    machine check_types(
+        types: @[TypePermDesc],
+        num_types: u64,
+        children: @[u64],
+        slot: u64
+    ) -> u32
+        requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 && slot <= num_types
+        terminates by num_types - slot
+    {
+        transition slot < num_types {
+            true -> {
+                let d: TypePermDesc = types[slot];
+                match d.id >= 1u64 && d.id - 1u64 == slot {
+                    false -> PERM_ERR_ID_ORDER,
+                    _ -> {
+                        let c_res: u32 = check_children(types, num_types, children, d, 0u64);
+                        match c_res != PERM_OK {
+                            true -> c_res,
+                            _ ->
+                                match d.shape == SHAPE_FIXED_ARRAY {
+                                    true -> {
+                                        let a_res: u32 = check_child_id(types, num_types, d, d.array_element);
+                                        match a_res != PERM_OK {
+                                            true -> a_res,
+                                            _ -> check_types(types, num_types, children, slot + 1u64)
+                                        }
+                                    },
+                                    _ -> check_types(types, num_types, children, slot + 1u64)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> PERM_OK
+        }
+    }
+}
+
+/// 1:1 port of `permissions::prepare_disposition` for a single type `ty_id`
+/// given a structural type catalog. Uses bottom-up iterative resolution
+/// (up to `num_types` rounds) so mutual recursion is avoided; any node still
+/// pending after `num_types` rounds lies on or depends on a cycle and maps to
+/// `DISP_FALSE`, matching Rust's `visiting` cycle guard.
+public machine prepare_disposition(
+    types: @[TypePermDesc],
+    num_types: u64,
+    children: @[u64],
+    ty_id: u64
+) -> u32
+    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64
+{
+    match ty_id >= 1u64 && ty_id - 1u64 < num_types {
+        false -> DISP_UNSET,
+        _ -> {
+            // Internal row states: 0 = pending, 1 = DISP_FALSE, 2 = DISP_TRUE, 3 = error (DISP_UNSET).
+            mutable rows: [u32; 64] = [
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32
+            ];
+            let _done: u64 = rounds(types, num_types, children, @mutable rows[..], 0u64);
+            let final_st: u32 = rows[ty_id - 1u64];
+            match final_st == 3u32 {
+                true -> DISP_UNSET,
+                _ ->
+                    match final_st == DISP_TRUE {
+                        true -> DISP_TRUE,
+                        _ -> DISP_FALSE
+                    }
+            }
+        }
+    }
+
+    machine scan_children(
+        types: @[TypePermDesc],
+        num_types: u64,
+        children: @[u64],
+        d: TypePermDesc,
+        rows: @[u32],
+        i: u64,
+        all_ok: bool,
+        any_nontrivial: bool,
+        any_pending: bool
+    ) -> u32
+        requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 && rows.length == MAX_TYPES && i <= d.child_len
+        terminates by d.child_len - i
+    {
+        transition i < d.child_len {
+            true ->
+                match d.child_start <= 256u64 && i <= 256u64 && d.child_start + i < children.length {
+                    false -> 3u32,
+                    _ -> {
+                        let cid: u64 = children[d.child_start + i];
+                        match cid >= 1u64 {
+                            false -> 3u32,
+                            _ -> {
+                                let cidx: u64 = cid - 1u64;
+                                match cidx < num_types && cidx < types.length && cidx < rows.length {
+                                    false -> 3u32,
+                                    _ -> {
+                                        let cdecl: TypePermDesc = types[cidx];
+                                        let nt: bool = cdecl.has_nominal_cleanup || !cdecl.no_code_affine_cleanup || !cdecl.descriptor_cleanup;
+                                        let cst: u32 = rows[cidx];
+                                        match cst == 3u32 {
+                                            true -> 3u32,
+                                            _ ->
+                                                scan_children(
+                                                    types,
+                                                    num_types,
+                                                    children,
+                                                    d,
+                                                    rows,
+                                                    i + 1u64,
+                                                    all_ok && (cst == DISP_TRUE),
+                                                    any_nontrivial || nt,
+                                                    any_pending || (cst == 0u32)
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            _ ->
+                match any_pending {
+                    true -> 0u32,
+                    _ ->
+                        match all_ok && any_nontrivial {
+                            true -> DISP_TRUE,
+                            _ -> DISP_FALSE
+                        }
+                }
+        }
+    }
+
+    machine eval_node(
+        types: @[TypePermDesc],
+        num_types: u64,
+        children: @[u64],
+        rows: @[u32],
+        raw: u64
+    ) -> u32
+        requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 && rows.length == MAX_TYPES && raw < num_types
+    {
+        let d: TypePermDesc = types[raw];
+        match d.is_copyable && d.has_nominal_cleanup {
+            true -> DISP_FALSE,
+            _ ->
+                match d.has_nominal_cleanup {
+                    true ->
+                        match d.nominal_cleanup_valid {
+                            true -> DISP_TRUE,
+                            _ -> 3u32
+                        },
+                    _ ->
+                        match !d.owns_linear_claim && d.shape == SHAPE_FIXED_ARRAY && d.has_literal_array_len {
+                            true ->
+                                match d.array_element >= 1u64 && d.array_element - 1u64 < num_types {
+                                    false -> 3u32,
+                                    _ -> rows[d.array_element - 1u64]
+                                },
+                            _ ->
+                                match d.multiplicity == MULT_LINEAR || d.owns_linear_claim {
+                                    true -> DISP_FALSE,
+                                    _ ->
+                                        match d.shape == SHAPE_TYPE_PARAM {
+                                            true -> DISP_TRUE,
+                                            _ ->
+                                                match d.no_code_affine_cleanup && d.descriptor_cleanup {
+                                                    true -> DISP_TRUE,
+                                                    _ ->
+                                                        match d.shape == SHAPE_RECORD_SUM_MIXED {
+                                                            true ->
+                                                                match d.has_erased_field {
+                                                                    true -> DISP_FALSE,
+                                                                    _ -> scan_children(types, num_types, children, d, rows, 0u64, true, false, false)
+                                                                },
+                                                            _ -> DISP_FALSE
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine sweep(
+        types: @[TypePermDesc],
+        num_types: u64,
+        children: @[u64],
+        rows: @mutable [u32],
+        raw: u64
+    ) -> u64
+        requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 && rows.length == MAX_TYPES && raw <= num_types
+        terminates by num_types - raw
+    {
+        transition raw < num_types {
+            true -> {
+                let cur: u32 = rows[raw];
+                match cur == 0u32 {
+                    true -> {
+                        let next_st: u32 = eval_node(types, num_types, children, @rows[..], raw);
+                        match next_st != 0u32 {
+                            true -> {
+                                rows[raw] = next_st;
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                sweep(types, num_types, children, rows, raw + 1u64)
+            },
+            _ -> raw
+        }
+    }
+
+    machine rounds(
+        types: @[TypePermDesc],
+        num_types: u64,
+        children: @[u64],
+        rows: @mutable [u32],
+        r: u64
+    ) -> u64
+        requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 && rows.length == MAX_TYPES && r <= num_types
+        terminates by num_types - r
+    {
+        transition r < num_types {
+            true -> {
+                let _s: u64 = sweep(types, num_types, children, rows, 0u64);
+                rounds(types, num_types, children, rows, r + 1u64)
+            },
+            _ -> r
+        }
+    }
+}

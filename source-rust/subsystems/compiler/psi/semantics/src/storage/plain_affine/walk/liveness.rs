@@ -49,7 +49,7 @@ pub(super) fn reference_backing_uses(
     };
     // A placed view has a distinct access origin even when interpreting local
     // RAM. A use of that descriptor also observes its original lender.
-    let mut local_formations = std::collections::BTreeMap::new();
+    let mut local_formations: Vec<(semantic_vocabulary::OperationId, PlaceId)> = Vec::new();
     for block in &machine.blocks {
         for (ordinal, operation) in block.operations.iter().enumerate() {
             if let terminal_psi::OperationKind::EstablishAccessReference {
@@ -80,10 +80,11 @@ pub(super) fn reference_backing_uses(
                         references.location(machine.id, position, &location)
                     })
                     .map_or(source.place, |resolved| resolved.root);
-                local_formations.insert(operation.id, lender);
+                local_formations.push((operation.id, lender));
             }
         }
     }
+    local_formations.sort_unstable_by_key(|(op_id, _)| *op_id);
     let mut uses = std::collections::BTreeMap::new();
     let mut templates_by_root: Vec<
         Option<Option<&crate::descriptor_lifetimes::locations::SlotInventoryTemplate>>,
@@ -198,8 +199,10 @@ pub(super) fn reference_backing_uses(
                                 },
                             ) if machine == graph.id => {
                                 roots.push(place);
-                                if let Some(lender) = local_formations.get(&operation) {
-                                    roots.push(*lender);
+                                if let Ok(pos) = local_formations
+                                    .binary_search_by_key(&operation, |(op_id, _)| *op_id)
+                                {
+                                    roots.push(local_formations[pos].1);
                                 }
                             }
                             DescriptorSourceOrigin::Backing(_) => {}
@@ -304,7 +307,8 @@ pub(super) fn live_entries(
             Err(Error::malformed("live place is outside the machine"))
         }
     };
-    let mut header_backing = std::collections::BTreeMap::new();
+    let mut header_backing: Vec<Option<(BlockId, Option<Vec<PlaceId>>)>> =
+        vec![None; machine.structural_places.len()];
     for block in &machine.blocks {
         for parameter in &block.structural_parameters {
             if parameter.access == StructuralAccess::Owned
@@ -312,7 +316,11 @@ pub(super) fn live_entries(
             {
                 continue;
             }
-            header_backing.insert(parameter.place, (block.id, None));
+            if let Ok(slot) = index(parameter.place.get())
+                && slot < header_backing.len()
+            {
+                header_backing[slot] = Some((block.id, None));
+            }
         }
     }
     // A borrowed header observes its captured backing in any block that
@@ -320,8 +328,10 @@ pub(super) fn live_entries(
     // still stop the backward walk at their establishment points.
     let mut predecessors = None;
     let mut observe = |before: &mut IdSet<PlaceId>, place| -> Result<(), Error> {
-        before.insert(valid(place)?);
-        if let Some((block, backing)) = header_backing.get_mut(&place) {
+        let place = valid(place)?;
+        before.insert(place);
+        let slot = index(place.get())?;
+        if let Some((block, backing)) = header_backing[slot].as_mut() {
             let roots = backing.get_or_insert_with(|| {
                 let incoming = predecessors.get_or_insert_with(|| {
                     crate::storage::arrival_storage::StoragePredecessors::new(machine)
