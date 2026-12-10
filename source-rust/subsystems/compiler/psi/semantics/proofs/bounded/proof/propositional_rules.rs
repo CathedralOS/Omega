@@ -1,18 +1,19 @@
 use super::dispatched_rule;
 use super::integer_math_normalization::propositions_match_under_integer_math_normalization;
 use super::{AcceptanceBuilder, AcceptedProofRule, ProofError, RuleScope};
-use crate::decide_primitive;
 use semantic_vocabulary::Proposition;
 use terminal_psi::{ProofNode, ProofRule};
 
 pub(super) fn check_primitive(
-    scope: &RuleScope<'_>,
+    _scope: &RuleScope<'_>,
     proof: &ProofNode,
     acceptance: &mut AcceptanceBuilder,
 ) -> Result<(), ProofError> {
     dispatched_rule!(proof, acceptance, ProofRule::Primitive(judgment) => Primitive);
-    let RuleScope { context, .. } = *scope;
-    decide_primitive(context, &proof.conclusion, *judgment).map_err(ProofError::PrimitiveJudgment)
+    // `traversal::check_node` already validated `proof.conclusion` on entry
+    // (`cites_validated_premise` is always false for `ProofRule::Primitive`).
+    crate::kernel::decide_validated_primitive(&proof.conclusion, *judgment)
+        .map_err(ProofError::PrimitiveJudgment)
 }
 
 pub(super) fn check_semantic_axiom(

@@ -40,21 +40,23 @@ pub(crate) fn affine_bound_relation(
     } else {
         AcceptedProofRule::IntegerAffineBound
     };
-    let normalized_conclusion =
-        lower_integer_math_relation(conclusion).unwrap_or_else(|| conclusion.clone());
+    let lowered_conclusion = lower_integer_math_relation(conclusion);
+    let normalized_conclusion = lowered_conclusion.as_ref().unwrap_or(conclusion);
     if *root_bound == Proposition::Truth {
         let bounds =
             integer_affine_truth_bounds(&form).map_err(ProofError::IntegerAffineBoundConversion)?;
-        if !bounds.contains(&normalized_conclusion) {
+        if !bounds.contains(normalized_conclusion) {
             return Err(ProofError::IntegerAffineBoundConversion(
                 IntegerAffineBoundConversionError::ConclusionMismatch,
             ));
         }
     } else {
-        check_integer_affine_bound_conversion(&form, root_bound, &normalized_conclusion)
+        check_integer_affine_bound_conversion(&form, root_bound, normalized_conclusion)
             .map_err(ProofError::IntegerAffineBoundConversion)?;
     }
-    let mut cited = Vec::new();
+    let cited_capacity =
+        witness.definition_axioms.len() + witness.literal_axioms.iter().flatten().count();
+    let mut cited = Vec::with_capacity(cited_capacity);
     for (&definition_index, &literal_index) in witness
         .definition_axioms
         .iter()
@@ -200,12 +202,12 @@ pub(crate) fn exact_definition_bound_relation(
     };
     let literal = lower_integer_math_literal(literal, scalar_type)
         .ok_or(ProofError::RulePremiseMismatch(operation.literal_label()))?;
-    let expected = if lower {
-        Proposition::LessOrEqual(literal, output.clone())
-    } else {
-        Proposition::LessOrEqual(output.clone(), literal)
+    let matches_conclusion = match conclusion {
+        Proposition::LessOrEqual(left, right) if lower => *left == literal && right == output,
+        Proposition::LessOrEqual(left, right) => left == output && *right == literal,
+        _ => false,
     };
-    if *conclusion != expected {
+    if !matches_conclusion {
         return Err(ProofError::IntegerAffineBoundConversion(
             IntegerAffineBoundConversionError::ConclusionMismatch,
         ));
@@ -271,18 +273,18 @@ pub(crate) fn cast_bound_relation(
 ) -> Result<(Vec<usize>, CheckedIntegerCastChain), ProofError> {
     let chain = check_integer_cast_chain_witness(context, semantic_axioms, witness)
         .map_err(ProofError::IntegerCastChainWitness)?;
-    let normalized_conclusion =
-        lower_integer_math_relation(conclusion).unwrap_or_else(|| conclusion.clone());
+    let lowered_conclusion = lower_integer_math_relation(conclusion);
+    let normalized_conclusion = lowered_conclusion.as_ref().unwrap_or(conclusion);
     if *root_bound == Proposition::Truth {
         let bounds =
             integer_cast_truth_bounds(&chain).map_err(ProofError::IntegerCastBoundConversion)?;
-        if !bounds.contains(&normalized_conclusion) {
+        if !bounds.contains(normalized_conclusion) {
             return Err(ProofError::IntegerCastBoundConversion(
                 IntegerCastBoundConversionError::ConclusionLiteralMismatch,
             ));
         }
     } else {
-        check_integer_cast_bound_conversion(&chain, root_bound, &normalized_conclusion)
+        check_integer_cast_bound_conversion(&chain, root_bound, normalized_conclusion)
             .map_err(ProofError::IntegerCastBoundConversion)?;
     }
     let mut cited = Vec::with_capacity(witness.definition_axioms.len());
