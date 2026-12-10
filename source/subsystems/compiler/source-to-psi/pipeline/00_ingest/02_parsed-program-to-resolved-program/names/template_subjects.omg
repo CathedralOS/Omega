@@ -1,0 +1,242 @@
+/*
+Stage 00_ingest/02_parsed-program-to-resolved-program/names/template_subjects.omg:
+1:1 Omega port of the flat sorted `(name, subject_symbol)` lookup table replacing
+`HashMap<String, SymbolHandle>` in
+`source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/names/declarations/top_level/data.rs`.
+*/
+
+use domain_projections.omg as dp;
+
+public const TS_MAX_ROWS: u64 = 128u64;
+
+public data TemplateSubjectRow [copy] {
+    name_start: u32;
+    name_len: u32;
+    subject: |dp|::SymKey;
+}
+
+public data TemplateSubjectTable [copy] {
+    rows: [TemplateSubjectRow; 128];
+    len: u64;
+}
+
+public data TemplateSubjectLookup [copy] {
+    found: bool;
+    subject: |dp|::SymKey;
+}
+
+machine ts_bytes_cmp(
+    a_buf: @[u8],
+    sa: u64,
+    ea: u64,
+    b_buf: @[u8],
+    sb: u64,
+    eb: u64
+) -> i8
+    requires sa <= ea && ea <= a_buf.length && sb <= eb && eb <= b_buf.length
+    reaches none
+    terminates?
+{
+    transition sa < ea && sb < eb {
+        true -> {
+            let ba: u8 = a_buf[sa];
+            let bb: u8 = b_buf[sb];
+            transition ba < bb {
+                true -> -1i8,
+                _ -> {
+                    transition ba > bb {
+                        true -> 1i8,
+                        _ -> ts_bytes_cmp(a_buf, sa + 1u64, ea, b_buf, sb + 1u64, eb)
+                    }
+                }
+            }
+        },
+        _ -> {
+            transition sa < ea {
+                true -> 1i8,
+                _ -> {
+                    transition sb < eb {
+                        true -> -1i8,
+                        _ -> 0i8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ts_cmp_row_to_slice(
+    row: TemplateSubjectRow,
+    pool: @[u8],
+    query: @[u8],
+    q_start: u64,
+    q_len: u64
+) -> i8
+    reaches none
+    terminates?
+{
+    let rs: u64 = row.name_start as u64;
+    let rl: u64 = row.name_len as u64;
+    let r_ok: bool = rs <= pool.length && rl <= pool.length - rs;
+    let q_ok: bool = q_start <= query.length && q_len <= query.length - q_start;
+    transition r_ok && q_ok {
+        true -> ts_bytes_cmp(pool, rs, rs + rl, query, q_start, q_start + q_len),
+        _ -> 0i8
+    }
+}
+
+public machine ts_reset(
+    tbl: @mutable TemplateSubjectTable
+)
+    reaches none
+    terminates?
+{
+    tbl.len = 0u64;
+}
+
+machine ts_lower_bound(
+    tbl: @TemplateSubjectTable,
+    pool: @[u8],
+    lo: u64,
+    hi: u64,
+    query: @[u8],
+    q_start: u64,
+    q_len: u64
+) -> u64
+    requires lo <= hi && hi <= TS_MAX_ROWS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cmp: i8 = ts_cmp_row_to_slice(tbl.rows[mid], pool, query, q_start, q_len);
+            transition cmp < 0i8 {
+                true -> ts_lower_bound(tbl, pool, mid + 1u64, hi, query, q_start, q_len),
+                _ -> ts_lower_bound(tbl, pool, lo, mid, query, q_start, q_len)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine ts_shift_right(
+    tbl: @mutable TemplateSubjectTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < TS_MAX_ROWS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            tbl.rows[cur] = tbl.rows[cur - 1u64];
+            ts_shift_right(tbl, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Insert or replace `(name, subject)` in sorted order with O(1) ascending tail
+// fast path. Preserves exact last-wins semantics (including invalid symbols).
+public machine ts_insert(
+    tbl: @mutable TemplateSubjectTable,
+    pool: @[u8],
+    name_start: u32,
+    name_len: u32,
+    subject: |dp|::SymKey
+) -> bool
+    reaches none
+    terminates?
+{
+    let len: u64 = tbl.len;
+    transition len == 0u64 {
+        true -> {
+            tbl.rows[0u64] = TemplateSubjectRow { name_start: name_start, name_len: name_len, subject: subject };
+            tbl.len = 1u64;
+            true
+        },
+        _ -> {
+            transition len <= TS_MAX_ROWS {
+                true -> {
+                    let last_cmp: i8 = ts_cmp_row_to_slice(tbl.rows[len - 1u64], pool, pool, name_start as u64, name_len as u64);
+                    transition last_cmp < 0i8 {
+                        true -> {
+                            transition len < TS_MAX_ROWS {
+                                true -> {
+                                    tbl.rows[len] = TemplateSubjectRow { name_start: name_start, name_len: name_len, subject: subject };
+                                    tbl.len = len + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> {
+                            transition last_cmp == 0i8 {
+                                true -> {
+                                    tbl.rows[len - 1u64].subject = subject;
+                                    true
+                                },
+                                _ -> {
+                                    let pos: u64 = ts_lower_bound(tbl, pool, 0u64, len, pool, name_start as u64, name_len as u64);
+                                    let hit: bool = match pos < len {
+                                        true -> ts_cmp_row_to_slice(tbl.rows[pos], pool, pool, name_start as u64, name_len as u64) == 0i8,
+                                        _ -> false
+                                    };
+                                    transition hit {
+                                        true -> {
+                                            tbl.rows[pos].subject = subject;
+                                            true
+                                        },
+                                        _ -> {
+                                            transition len < TS_MAX_ROWS && pos <= len {
+                                                true -> {
+                                                    ts_shift_right(tbl, pos, len);
+                                                    tbl.rows[pos] = TemplateSubjectRow { name_start: name_start, name_len: name_len, subject: subject };
+                                                    tbl.len = len + 1u64;
+                                                    true
+                                                },
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine ts_get(
+    tbl: @TemplateSubjectTable,
+    pool: @[u8],
+    query: @[u8]
+) -> TemplateSubjectLookup
+    reaches none
+    terminates?
+{
+    let len: u64 = tbl.len;
+    transition len > 0u64 && len <= TS_MAX_ROWS {
+        true -> {
+            let pos: u64 = ts_lower_bound(tbl, pool, 0u64, len, query, 0u64, query.length);
+            transition pos < len {
+                true -> {
+                    let cmp: i8 = ts_cmp_row_to_slice(tbl.rows[pos], pool, query, 0u64, query.length);
+                    transition cmp == 0i8 {
+                        true -> TemplateSubjectLookup { found: true, subject: tbl.rows[pos].subject },
+                        _ -> TemplateSubjectLookup { found: false, subject: |dp|::sym_key_invalid() }
+                    }
+                },
+                _ -> TemplateSubjectLookup { found: false, subject: |dp|::sym_key_invalid() }
+            }
+        },
+        _ -> TemplateSubjectLookup { found: false, subject: |dp|::sym_key_invalid() }
+    }
+}

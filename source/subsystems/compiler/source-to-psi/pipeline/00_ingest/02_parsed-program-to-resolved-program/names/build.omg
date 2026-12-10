@@ -1,0 +1,8 @@
+use names_test.omg as ntest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_names" };
+    _ = builder.tests.group::<|ntest|::Stage02NamesTests::run, |ntest|::with_stage02_names_bufs>();
+}

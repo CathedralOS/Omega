@@ -1,0 +1,306 @@
+/*
+Stage 00_ingest/02_parsed-program-to-resolved-program/names/domain_projections.omg:
+1:1 Omega port of the flat sorted `(domain, projection)` multi-index and exact-
+qualification single-publisher check from
+`source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/names/declarations/domain_attachments.rs`.
+*/
+
+public const DP_MAX_ROWS: u64 = 128u64;
+
+public data SymKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data DomainProjectionEdge [copy] {
+    domain: SymKey;
+    projection: SymKey;
+}
+
+public data DomainProjectionIndex [copy] {
+    edges: [DomainProjectionEdge; 128];
+    len: u64;
+}
+
+public data DomainRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data SinglePublisherVerdict [copy] {
+    ok: bool;
+    first_publisher: SymKey;
+    conflict_count: u64;
+}
+
+public machine sym_key_invalid(
+) -> SymKey
+    reaches none
+    terminates?
+{
+    SymKey { arena_index: 0u32, generation: 0u32 }
+}
+
+public machine sym_key_is_valid(
+    key: SymKey
+) -> bool
+    reaches none
+    terminates?
+{
+    key.generation != 0u32
+}
+
+public machine sym_key_lt(
+    a: SymKey,
+    b: SymKey
+) -> bool
+    reaches none
+    terminates?
+{
+    a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
+}
+
+public machine sym_key_eq(
+    a: SymKey,
+    b: SymKey
+) -> bool
+    reaches none
+    terminates?
+{
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+public machine dp_reset(
+    idx: @mutable DomainProjectionIndex
+)
+    reaches none
+    terminates?
+{
+    idx.len = 0u64;
+}
+
+public machine dp_push(
+    idx: @mutable DomainProjectionIndex,
+    domain: SymKey,
+    projection: SymKey
+) -> bool
+    reaches none
+    terminates?
+{
+    let len: u64 = idx.len;
+    transition len < DP_MAX_ROWS {
+        true -> {
+            idx.edges[len] = DomainProjectionEdge { domain: domain, projection: projection };
+            idx.len = len + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine dp_is_domain_sorted(
+    idx: @DomainProjectionIndex,
+    i: u64,
+    len: u64
+) -> bool
+    requires len <= DP_MAX_ROWS && i <= len
+    reaches none
+    terminates?
+{
+    transition i + 1u64 < len {
+        true -> {
+            let a: SymKey = idx.edges[i].domain;
+            let b: SymKey = idx.edges[i + 1u64].domain;
+            transition sym_key_lt(b, a) {
+                true -> false,
+                _ -> dp_is_domain_sorted(idx, i + 1u64, len)
+            }
+        },
+        _ -> true
+    }
+}
+
+// Stable insertion sort by `domain` key, preserving relative publication order
+// of projections within each domain (matching Rust `slice::sort_by_key`).
+machine dp_insert_prefix(
+    idx: @mutable DomainProjectionIndex,
+    j: u64,
+    edge: DomainProjectionEdge
+)
+    requires j < DP_MAX_ROWS
+    reaches none
+    terminates?
+{
+    transition j > 0u64 {
+        true -> {
+            let prev: DomainProjectionEdge = idx.edges[j - 1u64];
+            transition sym_key_lt(edge.domain, prev.domain) {
+                true -> {
+                    idx.edges[j] = prev;
+                    dp_insert_prefix(idx, j - 1u64, edge)
+                },
+                _ -> {
+                    idx.edges[j] = edge;
+                }
+            }
+        },
+        _ -> {
+            idx.edges[0u64] = edge;
+        }
+    }
+}
+
+machine dp_stable_sort(
+    idx: @mutable DomainProjectionIndex,
+    i: u64,
+    len: u64
+)
+    requires len <= DP_MAX_ROWS && i <= len
+    reaches none
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let edge: DomainProjectionEdge = idx.edges[i];
+            dp_insert_prefix(idx, i, edge);
+            dp_stable_sort(idx, i + 1u64, len)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine dp_finalize(
+    idx: @mutable DomainProjectionIndex
+)
+    reaches none
+    terminates?
+{
+    let len: u64 = idx.len;
+    transition len > 1u64 && len <= DP_MAX_ROWS {
+        true -> {
+            transition dp_is_domain_sorted(idx, 0u64, len) {
+                true -> {
+                },
+                _ -> {
+                    dp_stable_sort(idx, 1u64, len);
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dp_lower_bound(
+    idx: @DomainProjectionIndex,
+    lo: u64,
+    hi: u64,
+    domain: SymKey
+) -> u64
+    requires lo <= hi && hi <= DP_MAX_ROWS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition sym_key_lt(idx.edges[mid].domain, domain) {
+                true -> dp_lower_bound(idx, mid + 1u64, hi, domain),
+                _ -> dp_lower_bound(idx, lo, mid, domain)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine dp_upper_bound(
+    idx: @DomainProjectionIndex,
+    lo: u64,
+    hi: u64,
+    domain: SymKey
+) -> u64
+    requires lo <= hi && hi <= DP_MAX_ROWS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition sym_key_lt(domain, idx.edges[mid].domain) {
+                true -> dp_upper_bound(idx, lo, mid, domain),
+                _ -> dp_upper_bound(idx, mid + 1u64, hi, domain)
+            }
+        },
+        _ -> lo
+    }
+}
+
+public machine dp_range_for_domain(
+    idx: @DomainProjectionIndex,
+    domain: SymKey
+) -> DomainRange
+    reaches none
+    terminates?
+{
+    let len: u64 = idx.len;
+    transition len > 0u64 && len <= DP_MAX_ROWS {
+        true -> {
+            let start: u64 = dp_lower_bound(idx, 0u64, len, domain);
+            let end: u64 = dp_upper_bound(idx, start, len, domain);
+            DomainRange { start: start, end: end }
+        },
+        _ -> DomainRange { start: 0u64, end: 0u64 }
+    }
+}
+
+machine dp_check_publishers_loop(
+    idx: @DomainProjectionIndex,
+    pos: u64,
+    end: u64,
+    first: SymKey,
+    conflicts: u64
+) -> SinglePublisherVerdict
+    requires pos <= end && end <= DP_MAX_ROWS && conflicts <= pos
+    reaches none
+    terminates?
+{
+    transition pos < end {
+        true -> {
+            let candidate: SymKey = idx.edges[pos].projection;
+            transition sym_key_is_valid(first) {
+                true -> {
+                    transition sym_key_eq(first, candidate) {
+                        true -> dp_check_publishers_loop(idx, pos + 1u64, end, first, conflicts),
+                        _ -> dp_check_publishers_loop(idx, pos + 1u64, end, first, conflicts + 1u64)
+                    }
+                },
+                _ -> dp_check_publishers_loop(idx, pos + 1u64, end, candidate, conflicts)
+            }
+        },
+        _ -> SinglePublisherVerdict {
+                ok: conflicts == 0u64,
+                first_publisher: first,
+                conflict_count: conflicts
+            }
+    }
+}
+
+// Verify an exact (unparameterized) domain publishes at most one distinct
+// core Content projection, honoring any prior cohort publisher `prior_first`.
+public machine dp_check_exact_single_publisher(
+    idx: @DomainProjectionIndex,
+    domain: SymKey,
+    prior_first: SymKey
+) -> SinglePublisherVerdict
+    reaches none
+    terminates?
+{
+    let range: DomainRange = dp_range_for_domain(idx, domain);
+    transition range.start <= range.end && range.end <= DP_MAX_ROWS {
+        true -> dp_check_publishers_loop(idx, range.start, range.end, prior_first, 0u64),
+        _ -> SinglePublisherVerdict { ok: true, first_publisher: prior_first, conflict_count: 0u64 }
+    }
+}

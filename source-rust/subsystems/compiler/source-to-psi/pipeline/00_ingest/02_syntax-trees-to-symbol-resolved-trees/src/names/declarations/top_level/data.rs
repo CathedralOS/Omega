@@ -9,7 +9,46 @@ use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::types::GenericTypeReference;
 use crate::source_resolved::types::GenericTypeReferenceStorage;
 use crate::source_resolved::types::TypeReference;
-use std::collections::HashMap;
+
+#[derive(Default)]
+struct TemplateSubjects {
+    rows: Vec<(Box<str>, SymbolHandle)>,
+}
+
+impl TemplateSubjects {
+    fn get(&self, name: &str) -> Option<SymbolHandle> {
+        self.rows
+            .binary_search_by(|(key, _)| key.as_ref().cmp(name))
+            .ok()
+            .map(|index| self.rows[index].1)
+    }
+
+    fn insert(&mut self, name: &str, subject: SymbolHandle) {
+        if let Some((last_name, last_subject)) = self.rows.last_mut() {
+            match last_name.as_ref().cmp(name) {
+                std::cmp::Ordering::Less => {
+                    self.rows.push((name.into(), subject));
+                    return;
+                }
+                std::cmp::Ordering::Equal => {
+                    *last_subject = subject;
+                    return;
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        } else {
+            self.rows.push((name.into(), subject));
+            return;
+        }
+        match self
+            .rows
+            .binary_search_by(|(key, _)| key.as_ref().cmp(name))
+        {
+            Ok(index) => self.rows[index].1 = subject,
+            Err(index) => self.rows.insert(index, (name.into(), subject)),
+        }
+    }
+}
 
 pub(in crate::names) fn assign_data_symbols(
     program: &mut SymbolResolvedTrees,
@@ -23,7 +62,8 @@ pub(in crate::names) fn assign_data_symbols(
     let mathematical_types = &mut program.tables.declarations.mathematical_types;
     let state_parameters = &mut program.tables.declarations.state_parameters;
     let child_type_references = &mut program.tables.declarations.child_type_references;
-    let mut template_subjects: HashMap<String, SymbolHandle> = HashMap::new();
+    let mut template_subjects = TemplateSubjects::default();
+    let mut local_type_parameters = Vec::new();
     program
         .roots
         .data_definitions
@@ -41,9 +81,10 @@ pub(in crate::names) fn assign_data_symbols(
                 };
                 type_parameter.symbol = next_child_of_kind(&mut data_children, symbols, kind);
             }
-            let mut local_type_parameters = data_type_parameters
-                .span_or_empty(data_definition.type_parameters)
-                .to_vec();
+            local_type_parameters.clear();
+            local_type_parameters.extend_from_slice(
+                data_type_parameters.span_or_empty(data_definition.type_parameters),
+            );
 
             for bound in &mut data_definition.conformance_bounds {
                 bound.binder = local_type_parameters
@@ -103,7 +144,6 @@ pub(in crate::names) fn assign_data_symbols(
             } else if let Some(TypeReference::Generic(origin)) = &data_definition.generic_instance {
                 template_subjects
                     .get(origin.base_name.as_str())
-                    .copied()
                     .unwrap_or_else(|| {
                         next_child_of_kind(&mut data_children, symbols, SymbolKind::Parameter)
                     })
@@ -132,7 +172,7 @@ pub(in crate::names) fn assign_data_symbols(
             }
             if data_definition.generic_instance.is_none() {
                 template_subjects.insert(
-                    data_definition.name.as_str().to_owned(),
+                    data_definition.name.as_str(),
                     data_definition.predicate_subject_symbol,
                 );
             }
