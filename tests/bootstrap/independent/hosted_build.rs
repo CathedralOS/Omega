@@ -76,7 +76,13 @@ fn main() -> Result<(), String> {
         .parsed
         .files
         .selected_files()
-        .map(|file| relative(&file.path))
+        .map(|file| {
+            if file.origin.is_toolchain() && file.path.is_relative() {
+                Ok(format!("compiler/{}", file.path.display()))
+            } else {
+                relative(&file.path)
+            }
+        })
         .collect::<Result<BTreeSet<_>, _>>()?;
     rows.extend(sources.into_iter().map(|path| format!("source\t{path}")));
     rows.sort();

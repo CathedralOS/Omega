@@ -65,7 +65,7 @@ def check_deployment(plan, packet, manifest):
     paths = {row['path'] for row in manifest['units']}
     paths.update(packages[row['supplier']]['root'] + '/' + row['path'] for row in manifest['build_units'])
     selected_paths = {row[1] for row in plan if row[0] == 'source'}
-    missing = sorted(path for path in selected_paths if not path.startswith('installed/') and path not in paths)
+    missing = sorted(path for path in selected_paths if not path.startswith(('installed/', 'compiler/')) and path not in paths)
     if missing:
         raise ValueError(f'Product source selected by the Build is absent from the deployment: {missing}')
 
