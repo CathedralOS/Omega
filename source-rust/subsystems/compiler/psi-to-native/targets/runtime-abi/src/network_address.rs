@@ -47,7 +47,7 @@ impl HostInternetAddress {
 }
 
 #[cfg(any(not(unix), test))]
-pub(super) fn classful_internet_address(network: u32, host: u32) -> u32 {
+pub(super) const fn classful_internet_address(network: u32, host: u32) -> u32 {
     let host_order = if network < 128 {
         (network << 24) | (host & 0x00ff_ffff)
     } else if network < 65_536 {
@@ -61,7 +61,7 @@ pub(super) fn classful_internet_address(network: u32, host: u32) -> u32 {
 }
 
 #[cfg(any(not(unix), test))]
-pub(super) fn classful_local_address(stored: u32) -> u32 {
+pub(super) const fn classful_local_address(stored: u32) -> u32 {
     let value = stored.swap_bytes();
     if value & 0x8000_0000 == 0 {
         value & 0x00ff_ffff

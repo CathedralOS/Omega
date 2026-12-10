@@ -105,18 +105,29 @@ impl InstalledInterruptEntryPlan {
         })
     }
 
-    pub fn has_canonical_geometry(self) -> bool {
+    pub const fn has_canonical_geometry(self) -> bool {
+        if self.root_slot_from_top != 56
+            || self.return_frame_bytes != 40
+            || self.saved_register_bytes != 120
+        {
+            return false;
+        }
         match self.protocol {
             InstalledInterruptProtocol::Acknowledgement => {
-                self.frame != InstalledInterruptFrame::OpaqueFatal && self == Self::new(self.frame)
+                !matches!(self.frame, InstalledInterruptFrame::OpaqueFatal)
             }
             InstalledInterruptProtocol::FatalContext {
                 anchor_gate_byte_offset,
                 entry_gate_byte_offset,
                 table_bytes,
             } => {
-                Self::fatal_context(anchor_gate_byte_offset, entry_gate_byte_offset, table_bytes)
-                    == Some(self)
+                matches!(self.frame, InstalledInterruptFrame::OpaqueFatal)
+                    && Self::fatal_context(
+                        anchor_gate_byte_offset,
+                        entry_gate_byte_offset,
+                        table_bytes,
+                    )
+                    .is_some()
             }
         }
     }

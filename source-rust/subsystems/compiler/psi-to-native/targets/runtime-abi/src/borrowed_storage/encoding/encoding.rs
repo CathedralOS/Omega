@@ -5,7 +5,7 @@ use semantic_vocabulary::{
     identity_encoding::{encode_integer_type, encode_scalar_type},
     structural_path_encoding::encode_canonical_structural_path_segment,
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 mod decoding;
 
@@ -52,24 +52,27 @@ impl NativeBorrowedStorageLayouts {
             .iter()
             .flat_map(|layout| layout.discriminators())
             .any(|row| row.tag_byte_size != 4);
-        let mut canonical = if explicit_widths {
+        let mut canonical =
+            Vec::with_capacity(ORDINARY.len() + 8 + layouts.len().saturating_mul(38));
+        canonical.extend_from_slice(if explicit_widths {
             EXPLICIT_TAG_WIDTHS
         } else {
             ORDINARY
-        }
-        .to_vec();
+        });
         count(&mut canonical, layouts.len());
-        let mut identities: Vec<_> = layouts
-            .iter()
-            .enumerate()
-            .map(|(index, layout)| (layout.structural_type, index))
-            .collect();
-        identities.sort_unstable();
-        if let Some(duplicate) = identities.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-            return Err(BorrowedStorageEncodingError {
-                layout: duplicate[1].1,
-                reason: "duplicate structural type",
-            });
+        if layouts.len() > 1 {
+            let mut identities: Vec<_> = layouts
+                .iter()
+                .enumerate()
+                .map(|(index, layout)| (layout.structural_type, index))
+                .collect();
+            identities.sort_unstable();
+            if let Some(duplicate) = identities.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+                return Err(BorrowedStorageEncodingError {
+                    layout: duplicate[1].1,
+                    reason: "duplicate structural type",
+                });
+            }
         }
         for (index, layout) in layouts.iter().enumerate() {
             encode_layout(&mut canonical, layout, explicit_widths).map_err(|reason| {
@@ -108,13 +111,21 @@ impl NativeBorrowedStorageLayouts {
 
 impl Default for NativeBorrowedStorageLayouts {
     fn default() -> Self {
-        Self::seal(Vec::new()).expect("the empty layout roster is readable")
+        static EMPTY: OnceLock<Arc<SealedLayouts>> = OnceLock::new();
+        let sealed = EMPTY.get_or_init(|| {
+            Self::seal(Vec::new())
+                .expect("the empty layout roster is readable")
+                .0
+        });
+        Self(Arc::clone(sealed))
     }
 }
 
 impl PartialEq for NativeBorrowedStorageLayouts {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) || self.canonical_bytes() == other.canonical_bytes()
+        Arc::ptr_eq(&self.0, &other.0)
+            || (self.0.identity == other.0.identity
+                && self.canonical_bytes() == other.canonical_bytes())
     }
 }
 
@@ -208,11 +219,22 @@ fn stored_scalar_size(scalar: ScalarType) -> Result<u64, &'static str> {
 
 fn unique_paths(
     layout: &NativeBorrowedStorageLayout,
-    spans: impl Iterator<Item = HandleSpan<NativeStoragePathStep>>,
+    mut spans: impl Iterator<Item = HandleSpan<NativeStoragePathStep>>,
 ) -> Result<(), &'static str> {
-    let mut paths = spans
-        .map(|span| rows(&layout.paths, span))
-        .collect::<Result<Vec<_>, _>>()?;
+    let Some(first) = spans.next() else {
+        return Ok(());
+    };
+    let first_path = rows(&layout.paths, first)?;
+    let Some(second) = spans.next() else {
+        return Ok(());
+    };
+    let second_path = rows(&layout.paths, second)?;
+    let mut paths = Vec::with_capacity(2 + spans.size_hint().0);
+    paths.push(first_path);
+    paths.push(second_path);
+    for span in spans {
+        paths.push(rows(&layout.paths, span)?);
+    }
     paths.sort_unstable();
     if paths.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err("duplicate storage path");
@@ -248,11 +270,18 @@ fn encode_layout(
         scalar(bytes, field.stored_scalar)?;
     }
     let discriminators = rows(&layout.discriminator_storage, layout.discriminators)?;
-    let mut discriminator_paths = Vec::with_capacity(discriminators.len());
+    let check_disc_paths = discriminators.len() > 1;
+    let mut discriminator_paths = if check_disc_paths {
+        Vec::with_capacity(discriminators.len())
+    } else {
+        Vec::new()
+    };
     count(bytes, discriminators.len());
     for slot in discriminators {
         let discriminator = slot.0.as_ref().ok_or("missing discriminator row")?;
-        discriminator_paths.push(discriminator.path);
+        if check_disc_paths {
+            discriminator_paths.push(discriminator.path);
+        }
         let width = usize::from(discriminator.tag_byte_size);
         if !(1..=8).contains(&width) {
             return Err("invalid discriminator width");
@@ -271,20 +300,22 @@ fn encode_layout(
             bytes.push(discriminator.tag_byte_size);
         }
         let cases = rows(&layout.cases, discriminator.cases)?;
-        let mut mappings = cases
-            .iter()
-            .map(|slot| slot.0.ok_or("missing discriminator case row"))
-            .collect::<Result<Vec<_>, _>>()?;
-        mappings.sort_unstable_by_key(|mapping| mapping.case);
-        if mappings.windows(2).any(|pair| pair[0].case == pair[1].case) {
-            return Err("duplicate discriminator case");
-        }
-        mappings.sort_unstable_by_key(|mapping| mapping.native_tag);
-        if mappings
-            .windows(2)
-            .any(|pair| pair[0].native_tag == pair[1].native_tag)
-        {
-            return Err("duplicate native discriminator tag");
+        if cases.len() > 1 {
+            let mut mappings = cases
+                .iter()
+                .map(|slot| slot.0.ok_or("missing discriminator case row"))
+                .collect::<Result<Vec<_>, _>>()?;
+            mappings.sort_unstable_by_key(|mapping| mapping.case);
+            if mappings.windows(2).any(|pair| pair[0].case == pair[1].case) {
+                return Err("duplicate discriminator case");
+            }
+            mappings.sort_unstable_by_key(|mapping| mapping.native_tag);
+            if mappings
+                .windows(2)
+                .any(|pair| pair[0].native_tag == pair[1].native_tag)
+            {
+                return Err("duplicate native discriminator tag");
+            }
         }
         count(bytes, cases.len());
         for slot in cases {
@@ -296,7 +327,9 @@ fn encode_layout(
             bytes.extend_from_slice(&case.native_tag.to_le_bytes()[..width]);
         }
     }
-    unique_paths(layout, discriminator_paths.into_iter())?;
+    if check_disc_paths {
+        unique_paths(layout, discriminator_paths.into_iter())?;
+    }
     let regions = rows(&layout.opaque_storage, layout.opaque_regions)?;
     unique_paths(layout, regions.iter().map(|region| region.path))?;
     count(bytes, regions.len());

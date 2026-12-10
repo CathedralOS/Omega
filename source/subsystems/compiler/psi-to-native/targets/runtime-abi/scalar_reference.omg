@@ -1,0 +1,298 @@
+// Two-word native scalar-reference descriptor layout (`ScalarReferenceLayout`)
+// and second-word storage codec (`ScalarStorageCodec`) used by internal scalar loans.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/runtime-abi/src/scalar_reference.rs` 1:1.
+
+use {compiler_foundation}/numerics/integer_carrier.omg as ic;
+use {compiler_foundation}/semantic-records/scalars.omg as sc;
+
+public const CODEC_INTEGER: u8 = 1u8;
+public const CODEC_BOOLEAN: u8 = 2u8;
+public const CODEC_ADDRESS: u8 = 3u8;
+public const CODEC_IEEE_FLOAT: u8 = 4u8;
+public const CODEC_CALLABLE: u8 = 5u8;
+
+// Maximum CallableContractId that fits in `(contract * 4096) | 3080` without u64 overflow:
+// floor(u64::MAX / 4096) = 4503599627370495.
+const MAX_CALLABLE_CONTRACT_ID: u64 = 4503599627370495u64;
+
+public data ScalarReferenceLayout [copy] {
+    address_byte_offset: u32;
+    address_byte_size: u32;
+    codec_byte_offset: u32;
+    codec_byte_size: u32;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data ScalarStorageCodec [copy] {
+    kind: u8;
+    byte_size: u8;
+    sign: u8;
+    float_format: u8;
+    callable_contract: u64;
+}
+
+public data OptScalarStorageCodec [copy] {
+    some: bool;
+    value: ScalarStorageCodec;
+}
+
+public data OptU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+public machine scalar_reference_layout_for_pointer_width(
+    pointer_size: u32
+) -> ScalarReferenceLayout {
+    ScalarReferenceLayout {
+        address_byte_offset: 0u32,
+        address_byte_size: pointer_size,
+        codec_byte_offset: 8u32,
+        codec_byte_size: 8u32,
+        byte_size: 16u32,
+        alignment: 8u16
+    }
+}
+
+public machine scalar_reference_layout_native(
+) -> ScalarReferenceLayout {
+    scalar_reference_layout_for_pointer_width(8u32)
+}
+
+machine empty_codec(
+) -> ScalarStorageCodec {
+    ScalarStorageCodec {
+        kind: 0u8,
+        byte_size: 0u8,
+        sign: 0u8,
+        float_format: 0u8,
+        callable_contract: 0u64
+    }
+}
+
+public machine codec_integer(
+    byte_size: u8,
+    sign: u8
+) -> ScalarStorageCodec {
+    ScalarStorageCodec {
+        kind: CODEC_INTEGER,
+        byte_size: byte_size,
+        sign: sign,
+        float_format: 0u8,
+        callable_contract: 0u64
+    }
+}
+
+public machine codec_boolean(
+) -> ScalarStorageCodec {
+    ScalarStorageCodec {
+        kind: CODEC_BOOLEAN,
+        byte_size: 1u8,
+        sign: 0u8,
+        float_format: 0u8,
+        callable_contract: 0u64
+    }
+}
+
+public machine codec_address(
+    byte_size: u8
+) -> ScalarStorageCodec {
+    ScalarStorageCodec {
+        kind: CODEC_ADDRESS,
+        byte_size: byte_size,
+        sign: 0u8,
+        float_format: 0u8,
+        callable_contract: 0u64
+    }
+}
+
+public machine codec_ieee_float(
+    format: u8
+) -> ScalarStorageCodec {
+    let sz: u8 = match format == |sc|::IEEE_FMT_BINARY32 {
+        true -> 4u8,
+        _ -> 8u8
+    };
+    ScalarStorageCodec {
+        kind: CODEC_IEEE_FLOAT,
+        byte_size: sz,
+        sign: 0u8,
+        float_format: format,
+        callable_contract: 0u64
+    }
+}
+
+public machine codec_callable(
+    contract: u64
+) -> ScalarStorageCodec {
+    ScalarStorageCodec {
+        kind: CODEC_CALLABLE,
+        byte_size: 8u8,
+        sign: 0u8,
+        float_format: 0u8,
+        callable_contract: contract
+    }
+}
+
+public machine scalar_storage_codec_eq(
+    a: ScalarStorageCodec,
+    b: ScalarStorageCodec
+) -> bool {
+    a.kind == b.kind && a.byte_size == b.byte_size && a.sign == b.sign && a.float_format == b.float_format && a.callable_contract == b.callable_contract
+}
+
+// Mirrors `ScalarStorageCodec::from_closed_scalar` (and `from_scalar` when
+// parameterized/unclosed widths are represented with `int_bits == 0` or
+// `int_carrier == INT_CARRIER_UNBOUNDED`).
+public machine scalar_storage_codec_from_scalar(
+    scalar: |sc|::ScalarTypeDesc
+) -> OptScalarStorageCodec {
+    let none: OptScalarStorageCodec = OptScalarStorageCodec { some: false, value: empty_codec() };
+    match scalar.kind {
+        1u8 -> OptScalarStorageCodec { some: true, value: codec_boolean() },
+        2u8 -> {
+            let carrier: u8 = scalar.int_carrier;
+            let bits: u16 = scalar.int_bits;
+            let sign: u8 = scalar.int_sign;
+            match carrier == |sc|::INT_CARRIER_ADDRESS && sign == |ic|::SIGN_UNSIGNED {
+                true ->
+                    match bits == 32u16 {
+                        true -> OptScalarStorageCodec { some: true, value: codec_address(4u8) },
+                        _ ->
+                            match bits == 64u16 {
+                                true -> OptScalarStorageCodec { some: true, value: codec_address(8u8) },
+                                _ -> none
+                            }
+                    },
+                _ ->
+                    match carrier == |sc|::INT_CARRIER_FIXED && (sign == |ic|::SIGN_SIGNED || sign == |ic|::SIGN_UNSIGNED) && bits >= 1u16 && bits <= 64u16 {
+                        true -> {
+                            let bytes: u16 = (bits + 7u16) / 8u16;
+                            OptScalarStorageCodec { some: true, value: codec_integer(bytes as u8, sign) }
+                        },
+                        _ -> none
+                    }
+            }
+        },
+        3u8 ->
+            match scalar.float_format == |sc|::IEEE_FMT_BINARY32 || scalar.float_format == |sc|::IEEE_FMT_BINARY64 {
+                true -> OptScalarStorageCodec { some: true, value: codec_ieee_float(scalar.float_format) },
+                _ -> none
+            },
+        4u8 ->
+            match scalar.callable_contract_id != 0u64 {
+                true -> OptScalarStorageCodec {
+                        some: true,
+                        value: codec_callable(scalar.callable_contract_id)
+                    },
+                _ -> none
+            },
+        _ -> none
+    }
+}
+
+public machine scalar_storage_codec_byte_size(
+    codec: ScalarStorageCodec
+) -> u8 {
+    match codec.kind {
+        1u8 -> codec.byte_size,
+        2u8 -> 1u8,
+        3u8 -> codec.byte_size,
+        4u8 ->
+            match codec.float_format == |sc|::IEEE_FMT_BINARY32 {
+                true -> 4u8,
+                _ -> 8u8
+            },
+        5u8 -> 8u8,
+        _ -> 0u8
+    }
+}
+
+public machine scalar_storage_codec_encode(
+    codec: ScalarStorageCodec
+) -> OptU64 {
+    let none: OptU64 = OptU64 { some: false, value: 0u64 };
+    match codec.kind {
+        1u8 -> {
+            let sz: u8 = codec.byte_size;
+            match sz >= 1u8 && sz <= 8u8 {
+                false -> none,
+                true ->
+                    match codec.sign == |ic|::SIGN_UNSIGNED {
+                        true -> OptU64 { some: true, value: sz as u64 },
+                        _ ->
+                            match codec.sign == |ic|::SIGN_SIGNED {
+                                true -> OptU64 { some: true, value: (sz as u64) | 256u64 },
+                                _ -> none
+                            }
+                    }
+            }
+        },
+        2u8 -> OptU64 { some: true, value: 1025u64 },
+        3u8 ->
+            match codec.byte_size == 8u8 {
+                true -> OptU64 { some: true, value: 2056u64 },
+                _ ->
+                    match codec.byte_size == 4u8 {
+                        true -> OptU64 { some: true, value: 2052u64 },
+                        _ -> none
+                    }
+            },
+        4u8 ->
+            match codec.float_format == |sc|::IEEE_FMT_BINARY32 {
+                true -> OptU64 { some: true, value: 516u64 },
+                _ ->
+                    match codec.float_format == |sc|::IEEE_FMT_BINARY64 {
+                        true -> OptU64 { some: true, value: 520u64 },
+                        _ -> none
+                    }
+            },
+        5u8 -> {
+            let cid: u64 = codec.callable_contract;
+            match cid >= 1u64 && cid <= MAX_CALLABLE_CONTRACT_ID {
+                true -> OptU64 { some: true, value: (cid * 4096u64) | 3080u64 },
+                _ -> none
+            }
+        },
+        _ -> none
+    }
+}
+
+public machine scalar_storage_codec_decode(
+    word: u64
+) -> OptScalarStorageCodec {
+    let none: OptScalarStorageCodec = OptScalarStorageCodec { some: false, value: empty_codec() };
+    match word >= 1u64 && word <= 8u64 {
+        true -> OptScalarStorageCodec {
+                some: true,
+                value: codec_integer(word as u8, |ic|::SIGN_UNSIGNED)
+            },
+        _ ->
+            match word >= 257u64 && word <= 264u64 {
+                true -> OptScalarStorageCodec {
+                        some: true,
+                        value: codec_integer((word - 256u64) as u8, |ic|::SIGN_SIGNED)
+                    },
+                _ ->
+                    match word {
+                        1025u64 -> OptScalarStorageCodec { some: true, value: codec_boolean() },
+                        2056u64 -> OptScalarStorageCodec { some: true, value: codec_address(8u8) },
+                        2052u64 -> OptScalarStorageCodec { some: true, value: codec_address(4u8) },
+                        516u64 -> OptScalarStorageCodec { some: true, value: codec_ieee_float(|sc|::IEEE_FMT_BINARY32) },
+                        520u64 -> OptScalarStorageCodec { some: true, value: codec_ieee_float(|sc|::IEEE_FMT_BINARY64) },
+                        _ ->
+                            match (word & 4095u64) == 3080u64 {
+                                true -> {
+                                    let cid: u64 = word >> 12u64;
+                                    match cid != 0u64 {
+                                        true -> OptScalarStorageCodec { some: true, value: codec_callable(cid) },
+                                        _ -> none
+                                    }
+                                },
+                                _ -> none
+                            }
+                    }
+            }
+    }
+}

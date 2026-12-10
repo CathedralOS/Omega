@@ -13,15 +13,21 @@ pub struct ExecutionOwnerHome {
 }
 
 impl ExecutionOwnerHome {
-    pub fn for_target(ty: StructuralTypeId, target: NativeTarget) -> Option<Self> {
-        let bytes = u32::try_from(target.pointer_size).ok()?;
-        let alignment = u16::try_from(target.pointer_alignment).ok()?;
-        (bytes != 0 && alignment.is_power_of_two() && bytes.is_multiple_of(u32::from(alignment)))
-            .then_some(Self {
+    pub const fn for_target(ty: StructuralTypeId, target: NativeTarget) -> Option<Self> {
+        if target.pointer_size > u32::MAX as usize || target.pointer_alignment > u16::MAX as usize {
+            return None;
+        }
+        let bytes = target.pointer_size as u32;
+        let alignment = target.pointer_alignment as u16;
+        if bytes != 0 && alignment.is_power_of_two() && bytes.is_multiple_of(alignment as u32) {
+            Some(Self {
                 ty,
                 bytes,
                 alignment,
             })
+        } else {
+            None
+        }
     }
 
     pub const fn ty(self) -> StructuralTypeId {

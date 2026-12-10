@@ -9,6 +9,7 @@ finite input or buffered output. Recognizing an entry supplies no environment
 or permission to execute it through an unmodeled worker.
 */
 
+use std::sync::OnceLock;
 use target::{
     ForeignLocatorCandidate, ForeignLocatorIdentityDigest, NormalizedForeignLocator, TargetProfile,
 };
@@ -42,51 +43,128 @@ pub fn descriptor_import_identity(
     descriptor_import_by_digest(locator.target(), locator.identity_digest())
 }
 
+struct CachedDescriptorDigests {
+    macos_arm64: [ForeignLocatorIdentityDigest; 2],
+    macos_x64: [ForeignLocatorIdentityDigest; 2],
+    windows_x64: [ForeignLocatorIdentityDigest; 2],
+    windows_arm64: [ForeignLocatorIdentityDigest; 2],
+    linux_x64: [ForeignLocatorIdentityDigest; 2],
+    linux_arm64: [ForeignLocatorIdentityDigest; 2],
+    windows_x64_setmode: ForeignLocatorIdentityDigest,
+    windows_arm64_setmode: ForeignLocatorIdentityDigest,
+}
+
+fn normalized_digest(
+    candidate: ForeignLocatorCandidate,
+    target: TargetProfile,
+) -> ForeignLocatorIdentityDigest {
+    target::normalize_foreign_locator(candidate, target)
+        .expect("canonical runtime descriptor locator must normalize")
+        .identity_digest()
+}
+
+fn cached_descriptor_digests() -> &'static CachedDescriptorDigests {
+    static DIGESTS: OnceLock<CachedDescriptorDigests> = OnceLock::new();
+    DIGESTS.get_or_init(|| {
+        let darwin_pair = |target| {
+            [
+                normalized_digest(
+                    ForeignLocatorCandidate::MachODylibSymbol {
+                        install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                        symbol: b"_read".to_vec(),
+                    },
+                    target,
+                ),
+                normalized_digest(
+                    ForeignLocatorCandidate::MachODylibSymbol {
+                        install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                        symbol: b"_write".to_vec(),
+                    },
+                    target,
+                ),
+            ]
+        };
+        let windows_pair = |target| {
+            [
+                normalized_digest(
+                    ForeignLocatorCandidate::PeByName {
+                        library: b"msvcrt.dll".to_vec(),
+                        export: b"_read".to_vec(),
+                    },
+                    target,
+                ),
+                normalized_digest(
+                    ForeignLocatorCandidate::PeByName {
+                        library: b"msvcrt.dll".to_vec(),
+                        export: b"_write".to_vec(),
+                    },
+                    target,
+                ),
+            ]
+        };
+        let linux_pair = |target, version: &[u8]| {
+            [
+                normalized_digest(
+                    ForeignLocatorCandidate::ElfVersioned {
+                        object: b"libc.so.6".to_vec(),
+                        symbol: b"read".to_vec(),
+                        version: version.to_vec(),
+                    },
+                    target,
+                ),
+                normalized_digest(
+                    ForeignLocatorCandidate::ElfVersioned {
+                        object: b"libc.so.6".to_vec(),
+                        symbol: b"write".to_vec(),
+                        version: version.to_vec(),
+                    },
+                    target,
+                ),
+            ]
+        };
+        let windows_setmode = |target| {
+            normalized_digest(
+                ForeignLocatorCandidate::PeByName {
+                    library: b"msvcrt.dll".to_vec(),
+                    export: b"_setmode".to_vec(),
+                },
+                target,
+            )
+        };
+        CachedDescriptorDigests {
+            macos_arm64: darwin_pair(TargetProfile::MacosArm64),
+            macos_x64: darwin_pair(TargetProfile::MacosX64),
+            windows_x64: windows_pair(TargetProfile::WindowsX64),
+            windows_arm64: windows_pair(TargetProfile::WindowsArm64),
+            linux_x64: linux_pair(TargetProfile::LinuxX64, b"GLIBC_2.2.5"),
+            linux_arm64: linux_pair(TargetProfile::LinuxArm64, b"GLIBC_2.17"),
+            windows_x64_setmode: windows_setmode(TargetProfile::WindowsX64),
+            windows_arm64_setmode: windows_setmode(TargetProfile::WindowsArm64),
+        }
+    })
+}
+
 pub fn descriptor_import_by_digest(
     target: TargetProfile,
     locator: ForeignLocatorIdentityDigest,
 ) -> Option<(DescriptorAbi, DescriptorOperation)> {
-    let abi = match target {
-        TargetProfile::MacosArm64 | TargetProfile::MacosX64 => DescriptorAbi::DarwinLibSystem,
-        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => DescriptorAbi::WindowsCrt,
-        TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => DescriptorAbi::LinuxLibc,
+    let digests = cached_descriptor_digests();
+    let (abi, [read, write]) = match target {
+        TargetProfile::MacosArm64 => (DescriptorAbi::DarwinLibSystem, digests.macos_arm64),
+        TargetProfile::MacosX64 => (DescriptorAbi::DarwinLibSystem, digests.macos_x64),
+        TargetProfile::WindowsX64 => (DescriptorAbi::WindowsCrt, digests.windows_x64),
+        TargetProfile::WindowsArm64 => (DescriptorAbi::WindowsCrt, digests.windows_arm64),
+        TargetProfile::LinuxX64 => (DescriptorAbi::LinuxLibc, digests.linux_x64),
+        TargetProfile::LinuxArm64 => (DescriptorAbi::LinuxLibc, digests.linux_arm64),
         _ => return None,
     };
-    for (symbol, operation) in [
-        (b"_read".as_slice(), DescriptorOperation::Read),
-        (b"_write".as_slice(), DescriptorOperation::Write),
-    ] {
-        let candidate = match abi {
-            DescriptorAbi::DarwinLibSystem => ForeignLocatorCandidate::MachODylibSymbol {
-                install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
-                symbol: symbol.to_vec(),
-            },
-            DescriptorAbi::WindowsCrt => ForeignLocatorCandidate::PeByName {
-                library: b"msvcrt.dll".to_vec(),
-                export: symbol.to_vec(),
-            },
-            DescriptorAbi::LinuxLibc => ForeignLocatorCandidate::ElfVersioned {
-                object: b"libc.so.6".to_vec(),
-                symbol: match operation {
-                    DescriptorOperation::Read => b"read".to_vec(),
-                    DescriptorOperation::Write => b"write".to_vec(),
-                },
-                version: match target {
-                    TargetProfile::LinuxX64 => b"GLIBC_2.2.5".to_vec(),
-                    TargetProfile::LinuxArm64 => b"GLIBC_2.17".to_vec(),
-                    _ => return None,
-                },
-            },
-            DescriptorAbi::LinuxKernel => continue,
-        };
-        if target::normalize_foreign_locator(candidate, target)
-            .ok()
-            .is_some_and(|offered| offered.identity_digest() == locator)
-        {
-            return Some((abi, operation));
-        }
+    if locator == read {
+        Some((abi, DescriptorOperation::Read))
+    } else if locator == write {
+        Some((abi, DescriptorOperation::Write))
+    } else {
+        None
     }
-    None
 }
 
 pub fn descriptor_mode_import(locator: &NormalizedForeignLocator) -> bool {
@@ -97,24 +175,15 @@ pub fn descriptor_mode_import_by_digest(
     target: TargetProfile,
     locator: ForeignLocatorIdentityDigest,
 ) -> bool {
-    if !matches!(
-        target,
-        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
-    ) {
-        return false;
+    let digests = cached_descriptor_digests();
+    match target {
+        TargetProfile::WindowsX64 => locator == digests.windows_x64_setmode,
+        TargetProfile::WindowsArm64 => locator == digests.windows_arm64_setmode,
+        _ => false,
     }
-    target::normalize_foreign_locator(
-        ForeignLocatorCandidate::PeByName {
-            library: b"msvcrt.dll".to_vec(),
-            export: b"_setmode".to_vec(),
-        },
-        target,
-    )
-    .ok()
-    .is_some_and(|offered| offered.identity_digest() == locator)
 }
 
-pub fn descriptor_system_call(
+pub const fn descriptor_system_call(
     target: TargetProfile,
     number: i64,
 ) -> Option<(DescriptorAbi, DescriptorOperation)> {
@@ -210,6 +279,60 @@ mod tests {
                 descriptor_import_identity(&libc(TargetProfile::LinuxX64, object, symbol, version)),
                 None
             );
+        }
+    }
+
+    #[test]
+    fn darwin_and_windows_descriptor_imports_and_setmode_match_cached_digests() {
+        for target in [TargetProfile::MacosArm64, TargetProfile::MacosX64] {
+            for (symbol, op) in [
+                (b"_read".as_slice(), DescriptorOperation::Read),
+                (b"_write".as_slice(), DescriptorOperation::Write),
+            ] {
+                let loc = target::normalize_foreign_locator(
+                    ForeignLocatorCandidate::MachODylibSymbol {
+                        install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                        symbol: symbol.to_vec(),
+                    },
+                    target,
+                )
+                .unwrap();
+                assert_eq!(
+                    descriptor_import(&loc),
+                    Some((DescriptorAbi::DarwinLibSystem, op))
+                );
+                assert!(!descriptor_mode_import(&loc));
+            }
+        }
+        for target in [TargetProfile::WindowsX64, TargetProfile::WindowsArm64] {
+            for (export, op) in [
+                (b"_read".as_slice(), DescriptorOperation::Read),
+                (b"_write".as_slice(), DescriptorOperation::Write),
+            ] {
+                let loc = target::normalize_foreign_locator(
+                    ForeignLocatorCandidate::PeByName {
+                        library: b"msvcrt.dll".to_vec(),
+                        export: export.to_vec(),
+                    },
+                    target,
+                )
+                .unwrap();
+                assert_eq!(
+                    descriptor_import(&loc),
+                    Some((DescriptorAbi::WindowsCrt, op))
+                );
+                assert!(!descriptor_mode_import(&loc));
+            }
+            let setmode = target::normalize_foreign_locator(
+                ForeignLocatorCandidate::PeByName {
+                    library: b"msvcrt.dll".to_vec(),
+                    export: b"_setmode".to_vec(),
+                },
+                target,
+            )
+            .unwrap();
+            assert!(descriptor_mode_import(&setmode));
+            assert_eq!(descriptor_import(&setmode), None);
         }
     }
 }

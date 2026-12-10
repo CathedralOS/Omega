@@ -1,0 +1,149 @@
+// Compiler-private x86-64 static-interrupt token offsets and hardware arrival
+// entry plan geometry.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/runtime-abi/src/static_interrupts.rs` 1:1.
+
+public const WORD_BYTES: u32 = 8u32;
+public const ALIGNMENT: u32 = 8u32;
+
+// Root token offsets.
+public const ROOT_STATE: u32 = 0u32;
+public const ROOT_CONTEXT: u32 = 8u32;
+public const ROOT_INVOCATION: u32 = 16u32;
+public const ROOT_DEBT: u32 = 24u32;
+public const ROOT_COMPLETION: u32 = 32u32;
+public const ROOT_PROVIDER: u32 = 40u32;
+public const ROOT_ARRIVAL_FRAME: u32 = 48u32;
+public const ROOT_BYTES: u32 = 56u32;
+public const ROOT_ACTIVE: u64 = 2u64;
+
+// Acknowledgement token offsets.
+public const ACK_ROOT: u32 = 0u32;
+public const ACK_PROVIDER: u32 = 8u32;
+public const ACK_INVOCATION: u32 = 16u32;
+public const ACK_COMPLETION: u32 = 24u32;
+public const ACK_DEBT: u32 = 32u32;
+public const ACK_BYTES: u32 = 40u32;
+
+// Permit token offsets.
+public const PERMIT_ROOT: u32 = 0u32;
+public const PERMIT_INVOCATION: u32 = 8u32;
+public const PERMIT_DEBT: u32 = 16u32;
+public const PERMIT_BYTES: u32 = 24u32;
+
+// InstalledInterruptFrame tags.
+public const FRAME_NO_ERROR_CODE: u8 = 0u8;
+public const FRAME_ERROR_CODE: u8 = 1u8;
+public const FRAME_OPAQUE_FATAL: u8 = 2u8;
+
+// InstalledInterruptProtocol tags.
+public const PROTO_ACKNOWLEDGEMENT: u8 = 0u8;
+public const PROTO_FATAL_CONTEXT: u8 = 1u8;
+
+public data InstalledInterruptEntryPlan [copy] {
+    frame: u8;
+    protocol: u8;
+    anchor_gate_byte_offset: u32;
+    entry_gate_byte_offset: u32;
+    table_bytes: u32;
+    root_slot_from_top: u32;
+    return_frame_bytes: u32;
+    saved_register_bytes: u32;
+}
+
+public data OptInstalledInterruptEntryPlan [copy] {
+    some: bool;
+    value: InstalledInterruptEntryPlan;
+}
+
+public machine interrupt_entry_plan_new(
+    frame: u8
+) -> InstalledInterruptEntryPlan {
+    InstalledInterruptEntryPlan {
+        frame: frame,
+        protocol: PROTO_ACKNOWLEDGEMENT,
+        anchor_gate_byte_offset: 0u32,
+        entry_gate_byte_offset: 0u32,
+        table_bytes: 0u32,
+        root_slot_from_top: 56u32,
+        return_frame_bytes: 40u32,
+        saved_register_bytes: 120u32
+    }
+}
+
+public machine interrupt_entry_plan_fatal_context(
+    anchor_gate_byte_offset: u32,
+    entry_gate_byte_offset: u32,
+    table_bytes: u32
+) -> OptInstalledInterruptEntryPlan {
+    let invalid: OptInstalledInterruptEntryPlan = OptInstalledInterruptEntryPlan {
+        some: false,
+        value: interrupt_entry_plan_new(FRAME_NO_ERROR_CODE)
+    };
+    match (anchor_gate_byte_offset % 16u32) != 0u32 || (entry_gate_byte_offset % 16u32) != 0u32 || anchor_gate_byte_offset == entry_gate_byte_offset
+            || table_bytes < 16u32 || table_bytes > 4096u32 {
+        true -> invalid,
+        _ -> {
+            let max_offset: u32 = table_bytes - 16u32;
+            match anchor_gate_byte_offset > max_offset || entry_gate_byte_offset > max_offset {
+                true -> invalid,
+                _ ->
+                    OptInstalledInterruptEntryPlan {
+                        some: true,
+                        value: InstalledInterruptEntryPlan {
+                            frame: FRAME_OPAQUE_FATAL,
+                            protocol: PROTO_FATAL_CONTEXT,
+                            anchor_gate_byte_offset: anchor_gate_byte_offset,
+                            entry_gate_byte_offset: entry_gate_byte_offset,
+                            table_bytes: table_bytes,
+                            root_slot_from_top: 56u32,
+                            return_frame_bytes: 40u32,
+                            saved_register_bytes: 120u32
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine interrupt_entry_plan_eq(
+    a: InstalledInterruptEntryPlan,
+    b: InstalledInterruptEntryPlan
+) -> bool {
+    a.frame == b.frame && a.protocol == b.protocol && a.anchor_gate_byte_offset == b.anchor_gate_byte_offset && a.entry_gate_byte_offset == b.entry_gate_byte_offset
+        && a.table_bytes == b.table_bytes && a.root_slot_from_top == b.root_slot_from_top && a.return_frame_bytes == b.return_frame_bytes && a.saved_register_bytes == b.saved_register_bytes
+}
+
+public machine interrupt_entry_plan_has_canonical_geometry(
+    plan: InstalledInterruptEntryPlan
+) -> bool {
+    match plan.protocol {
+        0u8 ->
+            plan.frame != FRAME_OPAQUE_FATAL && (plan.frame == FRAME_NO_ERROR_CODE || plan.frame == FRAME_ERROR_CODE) && interrupt_entry_plan_eq(
+                plan,
+                interrupt_entry_plan_new(plan.frame)
+            ),
+        1u8 -> {
+            let expected: OptInstalledInterruptEntryPlan = interrupt_entry_plan_fatal_context(
+                plan.anchor_gate_byte_offset,
+                plan.entry_gate_byte_offset,
+                plan.table_bytes
+            );
+            expected.some && interrupt_entry_plan_eq(plan, expected.value)
+        },
+        _ -> false
+    }
+}
+
+public machine interrupt_entry_plan_hardware_frame_bytes(
+    plan: InstalledInterruptEntryPlan
+) -> u32 {
+    let extra: u32 = match plan.frame == FRAME_NO_ERROR_CODE {
+        true -> 0u32,
+        _ -> WORD_BYTES
+    };
+    let base: u32 = plan.return_frame_bytes;
+    match base <= 4294967287u32 {
+        true -> base + extra,
+        _ -> 4294967295u32
+    }
+}
