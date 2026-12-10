@@ -2029,8 +2029,10 @@ public machine lower_borrow_expr(
             tk == |lex|::TOK_DOLLAR && |lcor|::tok_kind(ts, tgt_i + 1) == |lex|::TOK_IDENT ->
                 do_reborrow_deref(src, prog, ts, tgt_i + 1, access, bty, pos, base, ir),
             tk == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, tgt_i + 1) == |lex|::TOK_LBRACKET -> {
-                match bracket_has_dot2(ts, tgt_i + 2, 1) {
-                    true -> |lidx|::lower_slice_arg(src, prog, ts, at_i, |fir|::TY_NONE, access == |fir|::ACCESS_MUT, base, ir),
+                let range: bool = bracket_has_dot2(ts, tgt_i + 2, 1);
+                transition {
+                    range && access == |fir|::ACCESS_WRITE -> |lcor|::err_expr_d(ir, 125, pos),
+                    range -> |lidx|::lower_slice_arg(src, prog, ts, at_i, |fir|::TY_NONE, access == |fir|::ACCESS_MUT, base, ir),
                     _ ->
                         match tgt_i < 4091 {
                             true -> do_elem_borrow(src, prog, ts, tgt_i, access, bty, pos, base, ir),
@@ -2410,6 +2412,7 @@ public machine lower_borrow_expr(
             var_i + 1
         ) == |lex|::TOK_RPAREN);
         transition {
+            access == |fir|::ACCESS_WRITE -> |lcor|::err_expr_d(ir, 125, pos),
             is_field -> build_ps(src, prog, ts, var_i + 1, pid, access, pos, base, ir),
             is_direct -> build_direct_ps(src, prog, ts, var_i, pid, access, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 125, pos)
@@ -2517,10 +2520,19 @@ public machine lower_borrow_expr(
                 true -> |fir|::OP_REBORROW,
                 _ -> |fir|::OP_BORROW_FIELD
             };
+            let case_ok: bool = fp.ok && byte_array && prove_projected_case(prog, rec_ty, fp, pid, is_rb, pos, ir);
+            let borrow_ty: u16 = match access == |fir|::ACCESS_MUT {
+                true -> |fir|::TY_BORROW_MUT,
+                _ -> |fir|::TY_BORROW
+            };
+            let copy_kind: u8 = match access == |fir|::ACCESS_MUT {
+                true -> |arena|::COPY_AFFINE,
+                _ -> |arena|::COPY_COPY
+            };
             let cur_ic: u64 = ir.inst_count;
-            let bvid: u64 = match fp.ok && byte_array && rp_i > 0 && rp_i < 4090 && |lcor|::tok_kind(ts, rp_i + 1) == |lex|::TOK_LBRACKET && fp.byte_off <= 4194304
+            let bvid: u64 = match case_ok && rp_i > 0 && rp_i < 4090 && |lcor|::tok_kind(ts, rp_i + 1) == |lex|::TOK_LBRACKET && fp.byte_off <= 4194304
                     && access <= 3 && cur_ic < 1023 {
-                true -> |lcor|::emit_val_inst_local(op, |fir|::TY_BORROW, pid, fp.leaf_slot, (access << 32) | fp.byte_off, pos, ir),
+                true -> |lcor|::emit_val_inst_local(op, borrow_ty, pid, fp.leaf_slot, (access << 32) | fp.byte_off, pos, ir),
                 _ -> 0
             };
             match bvid > 0 && bvid < 1024 {
@@ -2540,9 +2552,9 @@ public machine lower_borrow_expr(
                                 true -> 1,
                                 _ -> 0
                             },
-                            copy_kind: |arena|::COPY_COPY,
+                            copy_kind: copy_kind,
                             lifetime_origin: 0,
-                            type_id: |fir|::TY_BORROW,
+                            type_id: borrow_ty,
                             elem_type: |fir|::TY_U8,
                             name_start: 0,
                             name_len: 0,
@@ -2558,7 +2570,7 @@ public machine lower_borrow_expr(
                 ir,
                 |fir|::Inst {
                     op: |fir|::OP_STORE,
-                    type_id: |fir|::TY_BORROW,
+                    type_id: borrow_ty,
                     dst: tmp_p,
                     arg0: bvid,
                     arg1: 0,
@@ -2577,7 +2589,7 @@ public machine lower_borrow_expr(
                                 true -> 1,
                                 _ -> 0
                             },
-                            copy_kind: |arena|::COPY_COPY,
+                            copy_kind: copy_kind,
                             lifetime_origin: 0,
                             type_id: |fir|::TY_SLICE,
                             elem_type: |fir|::TY_U8,
@@ -3285,7 +3297,7 @@ public machine lower_borrow_expr(
         };
         transition {
             hdr_p > 0 && lo_r.val_id > 0 && lo_r.val_id < 65536 && lo_r.next_tok < 4092 && |lcor|::tok_kind(ts, lo_r.next_tok) == |lex|::TOK_DOT2 ->
-                finish_fb_sub(src, prog, ts, lo_r.next_tok + 1, tmp_p, hdr_p, lo_r.val_id, pos, base, ir),
+                finish_fb_sub(src, prog, ts, lo_r.next_tok + 1, tmp_p, hdr_p, lo_r.val_id, arr_len, pos, base, ir),
             !is_to && hdr_p > 0 && lo_r.val_id > 0 && lo_r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, lo_r.next_tok) == |lex|::TOK_RBRACKET -> {
                 let index: |lcor|::ExprResult = |llfp|::widen_index_to_u64(lo_r, pos, ir);
                 lower_subslice_element_loan(prog, tmp_p, index.val_id, lo_r.next_tok + 1, access, bty, elem, hdr_p, pos, ir)
@@ -3300,6 +3312,7 @@ public machine lower_borrow_expr(
             tmp_p: u64,
             hdr_p: u64,
             lo_v: u64,
+            extent: u64,
             pos: u64,
             base: u64,
             ir: @mutable |fir|::FlatIR
@@ -3307,7 +3320,15 @@ public machine lower_borrow_expr(
             requires lo_v < 65536
             terminates?
         {
-            let hi_r: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, hi_i, base, ir);
+            let hi_r: |lcor|::ExprResult = match |lcor|::tok_kind(ts, hi_i) == |lex|::TOK_RBRACKET {
+                true ->
+                    |lcor|::ExprResult {
+                        val_id: |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, extent, pos, ir),
+                        type_id: |fir|::TY_U64,
+                        next_tok: hi_i
+                    },
+                _ -> |lidx|::lower_idx_expr(src, prog, ts, hi_i, base, ir)
+            };
             let packed: u64 = match hi_r.val_id < 65536 {
                 true -> (lo_v << 16) | hi_r.val_id,
                 _ -> 0
