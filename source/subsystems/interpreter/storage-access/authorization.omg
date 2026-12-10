@@ -1,0 +1,324 @@
+// Field access operation authorization against admitted geometry, observation
+// model, atomic ordering plans, and live current/source borrow polarities.
+// Mirrors `source-rust/subsystems/interpreter/memory/storage_access/authorization.rs`.
+
+public const BORROW_SHARED: u8 = 0u8;
+public const BORROW_EXCLUSIVE: u8 = 1u8;
+
+public const OBS_STABLE: u8 = 0u8;
+public const OBS_DESTRUCTIVE: u8 = 1u8;
+public const OBS_EXTERNAL: u8 = 2u8;
+
+public const ORD_NO_ORDERING: u8 = 0u8;
+public const ORD_RECEIVE: u8 = 1u8;
+public const ORD_PUBLISH: u8 = 2u8;
+public const ORD_RECEIVE_PUBLISH: u8 = 3u8;
+public const ORD_GLOBAL_ORDER: u8 = 4u8;
+
+public const OP_READ: u8 = 0u8;
+public const OP_TAKE: u8 = 1u8;
+public const OP_WRITE: u8 = 2u8;
+public const OP_SWAP: u8 = 3u8;
+public const OP_COMPOUND_MUTATION: u8 = 4u8;
+public const OP_ATOMIC_LOAD: u8 = 5u8;
+public const OP_ATOMIC_STORE: u8 = 6u8;
+public const OP_ATOMIC_FETCH_ADD: u8 = 7u8;
+public const OP_ATOMIC_FETCH_SUB: u8 = 8u8;
+public const OP_ATOMIC_FETCH_XOR: u8 = 9u8;
+public const OP_ATOMIC_FETCH_OR: u8 = 10u8;
+public const OP_ATOMIC_FETCH_AND: u8 = 11u8;
+public const OP_ATOMIC_SWAP: u8 = 12u8;
+public const OP_ATOMIC_CAS: u8 = 13u8;
+public const OP_ATOMIC_CAS_ONCE: u8 = 14u8;
+public const OP_ATOMIC_TRY_EXCHANGE_ONCE: u8 = 15u8;
+
+// Permission bitmasks.
+public const PERM_READ: u64 = 1u64;
+public const PERM_TAKE: u64 = 2u64;
+public const PERM_WRITE: u64 = 4u64;
+public const PERM_SWAP: u64 = 8u64;
+public const PERM_ATOMIC_LOAD: u64 = 16u64;
+public const PERM_ATOMIC_STORE: u64 = 32u64;
+public const PERM_ATOMIC_FETCH_ADD: u64 = 64u64;
+public const PERM_ATOMIC_FETCH_SUB: u64 = 128u64;
+public const PERM_ATOMIC_FETCH_XOR: u64 = 256u64;
+public const PERM_ATOMIC_FETCH_OR: u64 = 512u64;
+public const PERM_ATOMIC_FETCH_AND: u64 = 1024u64;
+public const PERM_ATOMIC_SWAP: u64 = 2048u64;
+public const PERM_ATOMIC_CAS: u64 = 4096u64;
+public const PERM_ATOMIC_CAS_ONCE: u64 = 8192u64;
+public const PERM_ATOMIC_TRY_EXCHANGE_ONCE: u64 = 16384u64;
+
+public const AUTH_OK: u8 = 0u8;
+public const AUTH_ERR_INVALID_ORDERING: u8 = 1u8;
+public const AUTH_ERR_BORROW_POLARITY: u8 = 2u8;
+public const AUTH_ERR_PERMISSION_DENIED: u8 = 3u8;
+public const AUTH_ERR_PROJECTION_BOUNDS: u8 = 4u8;
+
+public data FieldAccessDescriptor [copy] {
+    field_key: u64;
+    observation: u8;
+    permissions_mask: u64;
+    byte_offset: u64;
+    byte_width: u64;
+}
+
+public data FieldRegionDescriptor [copy] {
+    field_key: u64;
+    observation: u8;
+    permissions_mask: u64;
+    region_length: u64;
+}
+
+public machine ordering_valid_for_load(
+    ordering: u8
+) -> bool {
+    ordering == ORD_NO_ORDERING || ordering == ORD_RECEIVE || ordering == ORD_GLOBAL_ORDER
+}
+
+public machine ordering_valid_for_store(
+    ordering: u8
+) -> bool {
+    ordering == ORD_NO_ORDERING || ordering == ORD_PUBLISH || ordering == ORD_GLOBAL_ORDER
+}
+
+public machine ordering_valid_cas_failure(
+    failure: u8,
+    success: u8
+) -> bool {
+    transition (success == ORD_NO_ORDERING || success == ORD_PUBLISH) {
+        true -> {
+            failure == ORD_NO_ORDERING
+        },
+        false -> {
+            transition (success == ORD_RECEIVE || success == ORD_RECEIVE_PUBLISH) {
+                true -> {
+                    failure == ORD_NO_ORDERING || failure == ORD_RECEIVE
+                },
+                false -> {
+                    transition (success == ORD_GLOBAL_ORDER) {
+                        true -> {
+                            failure == ORD_NO_ORDERING || failure == ORD_RECEIVE || failure == ORD_GLOBAL_ORDER
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `authorization::validate_operation_ordering`.
+public machine validate_operation_ordering(
+    op_kind: u8,
+    ordering_primary: u8,
+    ordering_failure: u8
+) -> bool {
+    transition (op_kind == OP_ATOMIC_LOAD) {
+        true -> ordering_valid_for_load(ordering_primary),
+        false -> {
+            transition (op_kind == OP_ATOMIC_STORE) {
+                true -> ordering_valid_for_store(ordering_primary),
+                false -> {
+                    transition (op_kind == OP_ATOMIC_CAS || op_kind == OP_ATOMIC_CAS_ONCE || op_kind == OP_ATOMIC_TRY_EXCHANGE_ONCE) {
+                        true -> ordering_valid_cas_failure(ordering_failure, ordering_primary),
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `AccessOperation::receiver_polarity`.
+public machine receiver_polarity(
+    op_kind: u8
+) -> u8 {
+    transition (op_kind == OP_TAKE || op_kind == OP_WRITE || op_kind == OP_SWAP || op_kind == OP_COMPOUND_MUTATION) {
+        true -> BORROW_EXCLUSIVE,
+        false -> BORROW_SHARED
+    }
+}
+
+machine permission_admits(
+    observation: u8,
+    perms: u64,
+    op_kind: u8
+) -> bool {
+    transition (op_kind == OP_READ) {
+        true -> {
+            (perms & PERM_READ) != 0u64
+        },
+        false -> {
+            transition (op_kind == OP_TAKE) {
+                true -> {
+                    (perms & PERM_TAKE) != 0u64
+                },
+                false -> {
+                    transition (op_kind == OP_WRITE) {
+                        true -> {
+                            (perms & PERM_WRITE) != 0u64
+                        },
+                        false -> {
+                            transition (op_kind == OP_SWAP) {
+                                true -> {
+                                    observation == OBS_STABLE && (perms & PERM_SWAP) != 0u64
+                                },
+                                false -> {
+                                    transition (op_kind == OP_COMPOUND_MUTATION) {
+                                        true -> {
+                                            observation == OBS_STABLE && (perms & PERM_READ) != 0u64 && (perms & PERM_WRITE) != 0u64
+                                        },
+                                        false -> permission_admits_atomic(perms, op_kind)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine permission_admits_atomic(
+    perms: u64,
+    op_kind: u8
+) -> bool {
+    transition (op_kind == OP_ATOMIC_LOAD) {
+        true -> {
+            (perms & PERM_ATOMIC_LOAD) != 0u64
+        },
+        false -> {
+            transition (op_kind == OP_ATOMIC_STORE) {
+                true -> {
+                    (perms & PERM_ATOMIC_STORE) != 0u64
+                },
+                false -> {
+                    transition (op_kind == OP_ATOMIC_FETCH_ADD) {
+                        true -> {
+                            (perms & PERM_ATOMIC_FETCH_ADD) != 0u64
+                        },
+                        false -> {
+                            transition (op_kind == OP_ATOMIC_FETCH_SUB) {
+                                true -> {
+                                    (perms & PERM_ATOMIC_FETCH_SUB) != 0u64
+                                },
+                                false -> {
+                                    transition (op_kind == OP_ATOMIC_FETCH_XOR) {
+                                        true -> {
+                                            (perms & PERM_ATOMIC_FETCH_XOR) != 0u64
+                                        },
+                                        false -> {
+                                            transition (op_kind == OP_ATOMIC_FETCH_OR) {
+                                                true -> {
+                                                    (perms & PERM_ATOMIC_FETCH_OR) != 0u64
+                                                },
+                                                false -> {
+                                                    transition (op_kind == OP_ATOMIC_FETCH_AND) {
+                                                        true -> {
+                                                            (perms & PERM_ATOMIC_FETCH_AND) != 0u64
+                                                        },
+                                                        false -> {
+                                                            transition (op_kind == OP_ATOMIC_SWAP) {
+                                                                true -> {
+                                                                    (perms & PERM_ATOMIC_SWAP) != 0u64
+                                                                },
+                                                                false -> {
+                                                                    transition (op_kind == OP_ATOMIC_CAS) {
+                                                                        true -> {
+                                                                            (perms & PERM_ATOMIC_CAS) != 0u64
+                                                                        },
+                                                                        false -> {
+                                                                            transition (op_kind == OP_ATOMIC_CAS_ONCE) {
+                                                                                true -> {
+                                                                                    (perms & PERM_ATOMIC_CAS_ONCE) != 0u64
+                                                                                },
+                                                                                false -> {
+                                                                                    transition (op_kind == OP_ATOMIC_TRY_EXCHANGE_ONCE) {
+                                                                                        true -> {
+                                                                                            (perms & PERM_ATOMIC_TRY_EXCHANGE_ONCE) != 0u64
+                                                                                        },
+                                                                                        false -> false
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `authorization::authorize_descriptor`.
+public machine authorize_descriptor(
+    descriptor: FieldAccessDescriptor,
+    current_borrow: u8,
+    source_loan: u8,
+    op_kind: u8,
+    ordering_primary: u8,
+    ordering_failure: u8
+) -> u8 {
+    transition (!validate_operation_ordering(op_kind, ordering_primary, ordering_failure)) {
+        true -> AUTH_ERR_INVALID_ORDERING,
+        false -> {
+            let need_excl: bool = receiver_polarity(op_kind) == BORROW_EXCLUSIVE;
+            let borrow_ok: bool = !need_excl || (current_borrow == BORROW_EXCLUSIVE && source_loan == BORROW_EXCLUSIVE);
+            transition (!borrow_ok) {
+                true -> AUTH_ERR_BORROW_POLARITY,
+                false -> {
+                    transition (permission_admits(descriptor.observation, descriptor.permissions_mask, op_kind)) {
+                        true -> AUTH_OK,
+                        false -> AUTH_ERR_PERMISSION_DENIED
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `authorize_region_projection`: validates byte window inside region
+// before authorizing the projected primitive access.
+public machine authorize_region_projection(
+    region: FieldRegionDescriptor,
+    byte_offset: u64,
+    transfer_width_bits: u64,
+    current_borrow: u8,
+    source_loan: u8,
+    op_kind: u8,
+    ordering_primary: u8,
+    ordering_failure: u8
+) -> u8 {
+    transition (transfer_width_bits == 0u64 || transfer_width_bits > 64u64 || transfer_width_bits % 8u64 != 0u64) {
+        true -> AUTH_ERR_PROJECTION_BOUNDS,
+        false -> {
+            let width_bytes: u64 = transfer_width_bits / 8u64;
+            transition (byte_offset > 18446744073709551615u64 - width_bytes || byte_offset + width_bytes > region.region_length) {
+                true -> AUTH_ERR_PROJECTION_BOUNDS,
+                false -> {
+                    let projected: FieldAccessDescriptor = FieldAccessDescriptor {
+                        field_key: region.field_key,
+                        observation: region.observation,
+                        permissions_mask: region.permissions_mask,
+                        byte_offset: byte_offset,
+                        byte_width: width_bytes
+                    };
+                    authorize_descriptor(projected, current_borrow, source_loan, op_kind, ordering_primary, ordering_failure)
+                }
+            }
+        }
+    }
+}

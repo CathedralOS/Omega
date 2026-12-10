@@ -1,0 +1,186 @@
+// Unit tests for interpreter storage access: field authorization, atomic
+// ordering validation, resource profile admission, loan restriction, and
+// initialization congruence.
+
+use authorization.omg as auth;
+use storage_access.omg as sa;
+
+public trait InterpreterStorageAccessTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_authorization_polarity_permissions_and_ordering()
+    satisfies InterpreterStorageAccessTests::run
+    crashes? Trap
+    terminates?
+{
+    let stable_rw: |auth|::FieldAccessDescriptor = |auth|::FieldAccessDescriptor {
+        field_key: 1u64,
+        observation: |auth|::OBS_STABLE,
+        permissions_mask: |auth|::PERM_READ | |auth|::PERM_WRITE | |auth|::PERM_SWAP | |auth|::PERM_ATOMIC_LOAD | |auth|::PERM_ATOMIC_STORE | |auth|::PERM_ATOMIC_CAS,
+        byte_offset: 0u64,
+        byte_width: 4u64
+    };
+
+    // Shared read allowed on shared borrows; write/swap/compound require exclusive current AND source loan.
+    assert_true(|auth|::authorize_descriptor(stable_rw, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_OK);
+    assert_true(|auth|::authorize_descriptor(stable_rw, |auth|::BORROW_EXCLUSIVE, |auth|::BORROW_SHARED, |auth|::OP_WRITE, 0u8, 0u8) == |auth|::AUTH_ERR_BORROW_POLARITY);
+    assert_true(|auth|::authorize_descriptor(stable_rw, |auth|::BORROW_EXCLUSIVE, |auth|::BORROW_EXCLUSIVE, |auth|::OP_WRITE, 0u8, 0u8) == |auth|::AUTH_OK);
+    assert_true(|auth|::authorize_descriptor(stable_rw, |auth|::BORROW_EXCLUSIVE, |auth|::BORROW_EXCLUSIVE, |auth|::OP_SWAP, 0u8, 0u8) == |auth|::AUTH_OK);
+    assert_true(|auth|::authorize_descriptor(stable_rw, |auth|::BORROW_EXCLUSIVE, |auth|::BORROW_EXCLUSIVE, |auth|::OP_COMPOUND_MUTATION, 0u8, 0u8) == |auth|::AUTH_OK);
+
+    // Non-stable observation model refuses Swap and CompoundMutation even with read+write+swap bits.
+    let ext_rw: |auth|::FieldAccessDescriptor = |auth|::FieldAccessDescriptor {
+        field_key: 2u64,
+        observation: |auth|::OBS_EXTERNAL,
+        permissions_mask: |auth|::PERM_READ | |auth|::PERM_WRITE | |auth|::PERM_SWAP,
+        byte_offset: 0u64,
+        byte_width: 4u64
+    };
+    assert_true(|auth|::authorize_descriptor(ext_rw, |auth|::BORROW_EXCLUSIVE, |auth|::BORROW_EXCLUSIVE, |auth|::OP_SWAP, 0u8, 0u8) == |auth|::AUTH_ERR_PERMISSION_DENIED);
+    assert_true(|auth|::authorize_descriptor(ext_rw, |auth|::BORROW_EXCLUSIVE, |auth|::BORROW_EXCLUSIVE, |auth|::OP_COMPOUND_MUTATION, 0u8, 0u8) == |auth|::AUTH_ERR_PERMISSION_DENIED);
+
+    // Atomic operations use Shared receiver polarity and validate ordering plans.
+    assert_true(|auth|::authorize_descriptor(stable_rw, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_ATOMIC_LOAD, |auth|::ORD_RECEIVE, 0u8) == |auth|::AUTH_OK);
+    assert_true(|auth|::authorize_descriptor(stable_rw, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_ATOMIC_LOAD, |auth|::ORD_PUBLISH, 0u8) == |auth|::AUTH_ERR_INVALID_ORDERING);
+    assert_true(|auth|::authorize_descriptor(stable_rw, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_ATOMIC_STORE, |auth|::ORD_PUBLISH, 0u8) == |auth|::AUTH_OK);
+    assert_true(|auth|::authorize_descriptor(stable_rw, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_ATOMIC_STORE, |auth|::ORD_RECEIVE, 0u8) == |auth|::AUTH_ERR_INVALID_ORDERING);
+    assert_true(|auth|::authorize_descriptor(
+        stable_rw,
+        |auth|::BORROW_SHARED,
+        |auth|::BORROW_SHARED,
+        |auth|::OP_ATOMIC_CAS,
+        |auth|::ORD_RECEIVE_PUBLISH,
+        |auth|::ORD_RECEIVE
+    ) == |auth|::AUTH_OK);
+    assert_true(|auth|::authorize_descriptor(
+        stable_rw,
+        |auth|::BORROW_SHARED,
+        |auth|::BORROW_SHARED,
+        |auth|::OP_ATOMIC_CAS,
+        |auth|::ORD_RECEIVE,
+        |auth|::ORD_GLOBAL_ORDER
+    ) == |auth|::AUTH_ERR_INVALID_ORDERING);
+
+    // Region projection bounds check.
+    let reg: |auth|::FieldRegionDescriptor = |auth|::FieldRegionDescriptor {
+        field_key: 3u64,
+        observation: |auth|::OBS_STABLE,
+        permissions_mask: |auth|::PERM_READ,
+        region_length: 8u64
+    };
+    assert_true(|auth|::authorize_region_projection(reg, 4u64, 32u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_OK);
+    assert_true(|auth|::authorize_region_projection(reg, 6u64, 32u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+}
+
+machine test_resource_profile_grant_and_admission()
+    satisfies InterpreterStorageAccessTests::run
+    crashes? Trap
+    terminates?
+{
+    let grant: |sa|::BoundProfileAuthority = |sa|::BoundProfileAuthority {
+        receipt: 1u64,
+        base: 4096u64,
+        length: 64u64,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        origin_id: 40u64,
+        lineage_root: 50u64,
+        required_rights: 3u64,
+        permitted_reach: 5u64
+    };
+    let ok_regions: [|sa|::ResourceRegion; 2] = [
+        |sa|::ResourceRegion { offset: 0u64, length: 32u64, reach_mask: 1u64 },
+        |sa|::ResourceRegion { offset: 32u64, length: 32u64, reach_mask: 5u64 }
+    ];
+    assert_true(|sa|::admit_resource_profile(grant, @ok_regions[..], 2u64) == |sa|::SA_OK);
+
+    // Region exceeding permitted reach rejected.
+    let bad_reach: [|sa|::ResourceRegion; 1] = [|sa|::ResourceRegion { offset: 0u64, length: 32u64, reach_mask: 7u64 }];
+    assert_true(|sa|::admit_resource_profile(grant, @bad_reach[..], 1u64) == |sa|::SA_ERR_REACH_EXCEEDS_GRANT);
+
+    // Region past grant length rejected.
+    let bad_bounds: [|sa|::ResourceRegion; 1] = [|sa|::ResourceRegion { offset: 48u64, length: 32u64, reach_mask: 1u64 }];
+    assert_true(|sa|::admit_resource_profile(grant, @bad_bounds[..], 1u64) == |sa|::SA_ERR_REGION_OUT_OF_BOUNDS);
+}
+
+machine test_restrict_to_loan_and_initialization_congruence()
+    satisfies InterpreterStorageAccessTests::run
+    crashes? Trap
+    terminates?
+{
+    let authority: |sa|::BoundProfileAuthority = |sa|::BoundProfileAuthority {
+        receipt: 1u64,
+        base: 4096u64,
+        length: 64u64,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        origin_id: 40u64,
+        lineage_root: 50u64,
+        required_rights: 3u64,
+        permitted_reach: 5u64
+    };
+    let good_loan: |sa|::LoanAuthorityView = |sa|::LoanAuthorityView {
+        base: 4112u64,
+        length: 32u64,
+        polarity: |auth|::BORROW_EXCLUSIVE,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        origin_id: 40u64,
+        lineage_root: 50u64,
+        rights_mask: 7u64
+    };
+    let res: |sa|::RestrictResult = |sa|::restrict_to_loan(authority, good_loan);
+    assert_true(res.status == |sa|::SA_OK && res.relative_offset == 16u64 && res.length == 32u64);
+
+    // Mismatched provenance short-circuits before rights check.
+    let bad_prov: |sa|::LoanAuthorityView = |sa|::LoanAuthorityView {
+        base: 4112u64,
+        length: 32u64,
+        polarity: |auth|::BORROW_EXCLUSIVE,
+        address_space: 10u64,
+        provenance: 99u64,
+        era: 30u64,
+        origin_id: 40u64,
+        lineage_root: 50u64,
+        rights_mask: 0u64
+    };
+    assert_true(|sa|::restrict_to_loan(authority, bad_prov).status == |sa|::SA_ERR_PROVENANCE_MISMATCH);
+
+    // Initialization requires exclusive polarity and matching base congruence.
+    assert_true(|sa|::check_initialization_compatibility(authority, good_loan, 16u64, 0u64) == |sa|::SA_OK);
+    assert_true(|sa|::check_initialization_compatibility(authority, good_loan, 32u64, 0u64) == |sa|::SA_ERR_INIT_MISALIGNED);
+
+    let shared_loan: |sa|::LoanAuthorityView = |sa|::LoanAuthorityView {
+        base: 4112u64,
+        length: 32u64,
+        polarity: |auth|::BORROW_SHARED,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        origin_id: 40u64,
+        lineage_root: 50u64,
+        rights_mask: 7u64
+    };
+    assert_true(|sa|::check_initialization_compatibility(authority, shared_loan, 16u64, 0u64) == |sa|::SA_ERR_INIT_REQUIRES_EXCLUSIVE);
+}

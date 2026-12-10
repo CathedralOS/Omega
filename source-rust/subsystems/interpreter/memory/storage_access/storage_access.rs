@@ -228,35 +228,23 @@ impl AdmittedResourceProfile {
         loan: &ExtentLoan<'_>,
     ) -> Result<ValidatedResourceProfile, AccessPlanDiagnostic> {
         let auth = &self.authority;
-        for (mismatched, message) in [
-            (
-                loan.address_space() != auth.address_space,
-                "extent address space does not match admitted resource profile",
-            ),
-            (
-                loan.provenance() != auth.provenance,
-                "extent provenance does not match admitted resource profile",
-            ),
-            (
-                loan.era() != auth.era,
-                "extent mapping era does not match admitted resource profile",
-            ),
-            (
-                loan.origin() != auth.origin,
-                "extent sealed root origin does not match admitted resource profile",
-            ),
-            (
-                loan.lineage_root() != auth.lineage_root,
-                "extent root lineage does not match admitted resource profile",
-            ),
-            (
-                !loan.rights().contains(&auth.required_rights),
-                "extent lacks rights bound into the admitted resource profile",
-            ),
-        ] {
-            if mismatched {
-                return Err(AccessPlanDiagnostic(message.into()));
-            }
+        let mismatch = if loan.address_space() != auth.address_space {
+            Some("extent address space does not match admitted resource profile")
+        } else if loan.provenance() != auth.provenance {
+            Some("extent provenance does not match admitted resource profile")
+        } else if loan.era() != auth.era {
+            Some("extent mapping era does not match admitted resource profile")
+        } else if loan.origin() != auth.origin {
+            Some("extent sealed root origin does not match admitted resource profile")
+        } else if loan.lineage_root() != auth.lineage_root {
+            Some("extent root lineage does not match admitted resource profile")
+        } else if !loan.rights().contains(&auth.required_rights) {
+            Some("extent lacks rights bound into the admitted resource profile")
+        } else {
+            None
+        };
+        if let Some(message) = mismatch {
+            return Err(AccessPlanDiagnostic(message.into()));
         }
         let offset = loan.base().checked_sub(auth.base).ok_or_else(|| {
             AccessPlanDiagnostic(
