@@ -1,0 +1,152 @@
+// Tests for System V AMD64 static ELF initial-stack argument building, parsing,
+// O(1) argument span lookup, and malformed-stack refusals.
+
+use linux_arguments.omg as la;
+
+public trait LinuxArgumentsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine slice_eq(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition a.length != b.length {
+        true -> false,
+        false -> {
+            transition idx < a.length {
+                false -> true,
+                true -> {
+                    transition a[idx] == b[idx] {
+                        false -> false,
+                        true -> slice_eq(a, b, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_roundtrip_empty_and_multi_args()
+    satisfies LinuxArgumentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let rsp: u64 = 140737488355328u64; // 0x8000_0000_0000 (16-byte aligned)
+    // Pool: "omega" (0..5), "--flag" (5..11)
+    let pool: [u8; 11] = [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        45u8,
+        45u8,
+        102u8,
+        108u8,
+        97u8,
+        103u8
+    ];
+    let spans: [|la|::ArgSpan; 3] = [
+        |la|::ArgSpan { start: 0u64, len: 5u64 },
+        |la|::ArgSpan { start: 5u64, len: 0u64 },
+        |la|::ArgSpan { start: 5u64, len: 6u64 }
+    ];
+    mutable stack: [u8; 128];
+    mutable parsed_ranges: [|la|::ArgSpan; 8];
+
+    // 1. Multi-arg roundtrip including an empty argument.
+    let built: |la|::BuildStackResult = |la|::build_initial_stack(rsp, @spans[..], @pool[..], @mutable stack[..]);
+    // Header = (3 + 2) * 8 = 40; strings = (5+1) + (0+1) + (6+1) = 14; total = 54.
+    require_true(built.err == |la|::ELF_ARGS_OK && built.total_bytes == 54u64);
+
+    let parsed: |la|::ParseStackResult = |la|::parse_initial_stack(rsp, @stack[0..54], @mutable parsed_ranges[..]);
+    require_true(parsed.err == |la|::ELF_ARGS_OK && parsed.argc == 3u64);
+
+    let a0: |la|::ArgLookupResult = |la|::argument_span(parsed.argc, @parsed_ranges[..], 0u64);
+    let a1: |la|::ArgLookupResult = |la|::argument_span(parsed.argc, @parsed_ranges[..], 1u64);
+    let a2: |la|::ArgLookupResult = |la|::argument_span(parsed.argc, @parsed_ranges[..], 2u64);
+    let a3: |la|::ArgLookupResult = |la|::argument_span(parsed.argc, @parsed_ranges[..], 3u64);
+    require_true(a0.err == |la|::ELF_ARGS_OK && a0.span.start == 40u64 && a0.span.len == 5u64);
+    require_true(slice_eq(@stack[40..45], @pool[0..5], 0u64));
+    require_true(a1.err == |la|::ELF_ARGS_OK && a1.span.start == 46u64 && a1.span.len == 0u64);
+    require_true(a2.err == |la|::ELF_ARGS_OK && a2.span.start == 47u64 && a2.span.len == 6u64);
+    require_true(slice_eq(@stack[47..53], @pool[5..11], 0u64));
+    require_true(a3.err == |la|::ELF_ARGS_ERR_INDEX_OUT_OF_RANGE);
+
+    // 2. Zero-argument stack roundtrip.
+    let built0: |la|::BuildStackResult = |la|::build_initial_stack(rsp, @spans[0..0], @pool[..], @mutable stack[..]);
+    require_true(built0.err == |la|::ELF_ARGS_OK && built0.total_bytes == 16u64);
+    let parsed0: |la|::ParseStackResult = |la|::parse_initial_stack(rsp, @stack[0..16], @mutable parsed_ranges[..]);
+    require_true(parsed0.err == |la|::ELF_ARGS_OK && parsed0.argc == 0u64);
+}
+
+public machine test_refusals_on_malformed_stacks()
+    satisfies LinuxArgumentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let rsp: u64 = 4096u64;
+    let unaligned_rsp: u64 = 4104u64;
+    let pool_ok: [u8; 3] = [97u8, 98u8, 99u8];
+    let pool_nul: [u8; 3] = [97u8, 0u8, 99u8];
+    let spans1: [|la|::ArgSpan; 1] = [|la|::ArgSpan { start: 0u64, len: 3u64 }];
+    mutable stack: [u8; 64];
+    mutable ranges: [|la|::ArgSpan; 4];
+
+    // 1. Unaligned RSP refused in both build and parse.
+    require_true(|la|::build_initial_stack(unaligned_rsp, @spans1[..], @pool_ok[..], @mutable stack[..]).err == |la|::ELF_ARGS_ERR_UNALIGNED_RSP);
+
+    // 2. Embedded NUL in argument refused.
+    require_true(|la|::build_initial_stack(rsp, @spans1[..], @pool_nul[..], @mutable stack[..]).err == |la|::ELF_ARGS_ERR_EMBEDDED_NUL);
+
+    // Build a valid 1-arg stack (header = 24, string "abc\0" at 24..28 -> total 28) then corrupt it.
+    let built: |la|::BuildStackResult = |la|::build_initial_stack(rsp, @spans1[..], @pool_ok[..], @mutable stack[..]);
+    require_true(built.err == |la|::ELF_ARGS_OK && built.total_bytes == 28u64);
+
+    // 3. Unaligned RSP on parse refused.
+    require_true(|la|::parse_initial_stack(unaligned_rsp, @stack[0..28], @mutable ranges[..]).err == |la|::ELF_ARGS_ERR_UNALIGNED_RSP);
+
+    // 4. Truncated header refused.
+    require_true(|la|::parse_initial_stack(rsp, @stack[0..16], @mutable ranges[..]).err == |la|::ELF_ARGS_ERR_TRUNCATED);
+
+    // 5. Missing trailing NULL slot refused.
+    stack[16u64] = 1u8;
+    require_true(|la|::parse_initial_stack(rsp, @stack[0..28], @mutable ranges[..]).err == |la|::ELF_ARGS_ERR_MISSING_NULL);
+    stack[16u64] = 0u8;
+
+    // 6. Unterminated string refused (overwrite NUL at offset 27).
+    stack[27u64] = 120u8;
+    require_true(|la|::parse_initial_stack(rsp, @stack[0..28], @mutable ranges[..]).err == |la|::ELF_ARGS_ERR_UNTERMINATED);
+    stack[27u64] = 0u8;
+
+    // 7. Pointer preceding initial_rsp refused (zero out argv[0] pointer at 8..16).
+    stack[8u64] = 0u8;
+    stack[9u64] = 0u8;
+    require_true(|la|::parse_initial_stack(rsp, @stack[0..28], @mutable ranges[..]).err == |la|::ELF_ARGS_ERR_PTR_PRECEDES_RSP);
+}

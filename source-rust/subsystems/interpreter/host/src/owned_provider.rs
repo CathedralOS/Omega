@@ -246,15 +246,12 @@ impl OwnedPsiProvider {
         let left = receiver.artifact().semantic_module();
         let expected = left.service_schema(declaration, application)?;
         let right = checked.module();
-        let identities_match = |a, b| {
-            left.identities
-                .text(a)
-                .zip(right.identities.text(b))
-                .is_some_and(|(x, y)| !x.is_empty() && x == y)
-        };
+        let declaration_text = left.identities.text(declaration).filter(|s| !s.is_empty());
+        let application_text = left.identities.text(application).filter(|s| !s.is_empty());
         let mut exports = right.interfaces.provider_exports.iter().filter(|e| {
-            identities_match(declaration, e.schema_declaration)
-                && identities_match(application, e.schema_application)
+            declaration_text.is_some_and(|d| right.identities.text(e.schema_declaration) == Some(d))
+                && application_text
+                    .is_some_and(|a| right.identities.text(e.schema_application) == Some(a))
         });
         let (Some(export), None) = (exports.next(), exports.next()) else {
             return Err("image does not export the requested closed provider record".into());
@@ -287,14 +284,26 @@ impl OwnedPsiProvider {
                     })?,
             )
         };
+        let provider_identity_text = right
+            .identities
+            .text(export.provider_identity)
+            .ok_or("missing provider identity")?;
+        let provider_declaration_text = right
+            .identities
+            .text(export.provider_declaration)
+            .ok_or("missing provider declaration")?;
         let program = TerminalProgram::retain_authorized(&image);
         let mut members = Vec::with_capacity(export.members.len());
         for member in &export.members {
             let boundary = right
                 .boundary_machine(member.boundary)
                 .ok_or("exported member has no boundary")?;
+            let boundary_identity_text = right
+                .identities
+                .text(boundary.identity)
+                .filter(|s| !s.is_empty());
             let mut receiving = left.interfaces.boundary_machines.iter().filter(|b| {
-                identities_match(b.identity, boundary.identity)
+                boundary_identity_text.is_some_and(|t| left.identities.text(b.identity) == Some(t))
                     && b.owner.same_identity_as(
                         &left.identities,
                         &boundary.owner,
@@ -312,16 +321,8 @@ impl OwnedPsiProvider {
                 image.artifact().view(),
                 &psi_provider_selections::ProviderInstallationSelection {
                     boundary: member.boundary,
-                    provider_identity: right
-                        .identities
-                        .text(export.provider_identity)
-                        .ok_or("missing provider identity")?
-                        .into(),
-                    provider_declaration: right
-                        .identities
-                        .text(export.provider_declaration)
-                        .ok_or("missing provider declaration")?
-                        .into(),
+                    provider_identity: provider_identity_text.into(),
+                    provider_declaration: provider_declaration_text.into(),
                     candidate: member.machine,
                 },
             )?;
