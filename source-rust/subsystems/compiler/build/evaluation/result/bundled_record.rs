@@ -331,10 +331,9 @@ fn write_test_group_config(
         config.inputs.files.write(output)?;
         config.expected.stdout.write(output)?;
         config.expected.stderr.write(output)?;
-        write_slice_with(
-            &config.expected.files.iter().collect::<Vec<_>>(),
-            output,
-            |(path, exp), output| {
+        output.record(|output| {
+            config.expected.files.len().write(output)?;
+            for (path, exp) in &config.expected.files {
                 output.record(|output| {
                     path.write(output)?;
                     match exp {
@@ -345,9 +344,10 @@ fn write_test_group_config(
                             bytes.write(output)
                         }
                     }
-                })
-            },
-        )?;
+                })?;
+            }
+            Ok(())
+        })?;
         write_slice_with(&config.engines, output, |engine, output| {
             output.record(|output| {
                 engine.target.write(output)?;
@@ -369,22 +369,24 @@ fn read_test_group_config<Context>(
         let input_files = BTreeMap::<Vec<u8>, Arc<[u8]>>::read(input)?;
         let stdout = Option::<Arc<[u8]>>::read(input)?;
         let stderr = Option::<Arc<[u8]>>::read(input)?;
-        let exp_entries = read_vec_with(input, |input| {
-            input.record(|input| {
-                let path = Vec::<u8>::read(input)?;
-                let exp = match u8::read(input)? {
-                    0 => TestFileExpectation::Observe,
-                    1 => TestFileExpectation::Missing,
-                    2 => TestFileExpectation::Bytes(Arc::<[u8]>::read(input)?),
-                    _ => return Err(input.error("unknown TestFileExpectation variant")),
-                };
-                Ok((path, exp))
-            })
+        let expected_files = input.record(|input| {
+            let len = usize::read(input)?;
+            let mut expected_files = BTreeMap::new();
+            for _ in 0..len {
+                let (path, exp) = input.record(|input| {
+                    let path = Vec::<u8>::read(input)?;
+                    let exp = match u8::read(input)? {
+                        0 => TestFileExpectation::Observe,
+                        1 => TestFileExpectation::Missing,
+                        2 => TestFileExpectation::Bytes(Arc::<[u8]>::read(input)?),
+                        _ => return Err(input.error("unknown TestFileExpectation variant")),
+                    };
+                    Ok((path, exp))
+                })?;
+                expected_files.insert(path, exp);
+            }
+            Ok(expected_files)
         })?;
-        let mut expected_files = BTreeMap::new();
-        for (path, exp) in exp_entries {
-            expected_files.insert(path, exp);
-        }
         let engines = read_vec_with(input, |input| {
             input.record(|input| {
                 Ok(TestTargetEngines {
@@ -892,4 +894,51 @@ pub fn read_evaluated_build<Context>(
             source_completion_accounting: Default::default(),
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_group_config_streams_file_expectations_and_engines_round_trip() {
+        let mut expected_files = BTreeMap::new();
+        expected_files.insert(b"obs.txt".to_vec(), TestFileExpectation::Observe);
+        expected_files.insert(b"gone.txt".to_vec(), TestFileExpectation::Missing);
+        expected_files.insert(
+            b"exact.bin".to_vec(),
+            TestFileExpectation::Bytes(Arc::from(b"payload".as_slice())),
+        );
+        let original = TestGroupConfiguration {
+            disabled: false,
+            providers: Vec::new(),
+            inputs: TestInvocationInputs {
+                private_filesystem: true,
+                stdin: Some(Arc::from(b"input".as_slice())),
+                files: BTreeMap::from([(b"seed.txt".to_vec(), Arc::from(b"data".as_slice()))]),
+            },
+            expected: TestExpectations {
+                stdout: Some(Arc::from(b"ok\n".as_slice())),
+                stderr: None,
+                files: expected_files,
+            },
+            engines: vec![TestTargetEngines {
+                target: ProductTarget::LinuxX86_64,
+                selection: TestEngineSelection {
+                    psi: TestEnginePolicy::Required,
+                    native: TestEnginePolicy::Disabled,
+                },
+            }],
+        };
+
+        let limits = record_storage::RecordLimits::default();
+        let mut writer = RecordWriter::new(limits);
+        write_test_group_config(&original, &mut writer).unwrap();
+        let bytes = writer.finish();
+
+        let mut reader = RecordReader::<()>::new(&bytes, limits).unwrap();
+        let decoded = read_test_group_config(&mut reader).unwrap();
+        reader.finish().unwrap();
+        assert_eq!(decoded, original);
+    }
 }

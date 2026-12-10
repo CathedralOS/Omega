@@ -1,0 +1,181 @@
+// Failure classification, source-completion accounting merge, and build-context
+// attachment for checked Build evaluation.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/result/failure.rs` 1:1.
+
+public const FAILURE_DIAGNOSTICS: u8 = 0u8;
+public const FAILURE_SOURCE_COMPLETION: u8 = 1u8;
+public const FAILURE_CONSENT_REQUIRED: u8 = 2u8;
+
+public const MAX_RECEIPTS: u64 = 1048576u64;
+
+public data DiagnosticRow [copy] {
+    code: u64;
+    has_build_context: bool;
+    build_context_id: u64;
+}
+
+public data CompileFailureSummary [copy] {
+    kind: u8;
+    diagnostic_count: u64;
+    receipt_count: u64;
+    consent_request_count: u64;
+    site_program_tag: u64;
+}
+
+public machine failure_from_diagnostics(
+    diagnostic_count: u64
+) -> CompileFailureSummary {
+    CompileFailureSummary {
+        kind: FAILURE_DIAGNOSTICS,
+        diagnostic_count: diagnostic_count,
+        receipt_count: 0u64,
+        consent_request_count: 0u64,
+        site_program_tag: 0u64
+    }
+}
+
+public machine failure_from_source_completion(
+    diagnostic_count: u64,
+    receipt_count: u64
+) -> CompileFailureSummary {
+    match receipt_count == 0u64 {
+        true -> failure_from_diagnostics(diagnostic_count),
+        false ->
+            CompileFailureSummary {
+                kind: FAILURE_SOURCE_COMPLETION,
+                diagnostic_count: diagnostic_count,
+                receipt_count: receipt_count,
+                consent_request_count: 0u64,
+                site_program_tag: 0u64
+            }
+    }
+}
+
+public machine failure_from_consent_required(
+    site_program_tag: u64,
+    consent_request_count: u64,
+    receipt_count: u64
+) -> CompileFailureSummary {
+    CompileFailureSummary {
+        kind: FAILURE_CONSENT_REQUIRED,
+        diagnostic_count: 0u64,
+        receipt_count: receipt_count,
+        consent_request_count: consent_request_count,
+        site_program_tag: site_program_tag
+    }
+}
+
+public machine has_source_completion_accounting(
+    failure: CompileFailureSummary
+) -> bool {
+    match failure.kind == FAILURE_SOURCE_COMPLETION {
+        true -> true,
+        false -> {
+            failure.kind == FAILURE_CONSENT_REQUIRED
+        }
+    }
+}
+
+machine saturating_add_receipts(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= MAX_RECEIPTS {
+        true -> MAX_RECEIPTS,
+        false -> {
+            let rem: u64 = MAX_RECEIPTS - a;
+            match b > rem {
+                true -> MAX_RECEIPTS,
+                false -> a + b
+            }
+        }
+    }
+}
+
+// Retain work already spent without changing a pending consent request into a
+// diagnostic refusal or an execution grant.
+public machine with_source_completion_accounting(
+    failure: CompileFailureSummary,
+    prior_receipts: u64
+) -> CompileFailureSummary {
+    match failure.kind == FAILURE_DIAGNOSTICS {
+        true -> failure_from_source_completion(failure.diagnostic_count, prior_receipts),
+        false ->
+            match failure.kind == FAILURE_SOURCE_COMPLETION {
+                true -> {
+                    let merged: u64 = saturating_add_receipts(prior_receipts, failure.receipt_count);
+                    failure_from_source_completion(failure.diagnostic_count, merged)
+                },
+                false -> {
+                    let merged: u64 = saturating_add_receipts(prior_receipts, failure.receipt_count);
+                    CompileFailureSummary {
+                        kind: FAILURE_CONSENT_REQUIRED,
+                        diagnostic_count: failure.diagnostic_count,
+                        receipt_count: merged,
+                        consent_request_count: failure.consent_request_count,
+                        site_program_tag: failure.site_program_tag
+                    }
+                }
+            }
+    }
+}
+
+machine attach_context_loop(
+    rows: @mutable [DiagnosticRow],
+    count: u64,
+    context_id: u64,
+    idx: u64
+)
+    requires count <= rows.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let row: DiagnosticRow = rows[idx];
+            match row.has_build_context {
+                true -> {
+                },
+                false -> {
+                    rows[idx] = DiagnosticRow {
+                        code: row.code,
+                        has_build_context: true,
+                        build_context_id: context_id
+                    };
+                }
+            };
+            attach_context_loop(rows, count, context_id, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine in_build_context(
+    failure: CompileFailureSummary,
+    rows: @mutable [DiagnosticRow],
+    row_count: u64,
+    context_id: u64
+) -> CompileFailureSummary
+    terminates?
+{
+    match failure.kind == FAILURE_CONSENT_REQUIRED {
+        true -> failure,
+        false ->
+            match row_count <= rows.length {
+                true -> {
+                    attach_context_loop(rows, row_count, context_id, 0u64);
+                    failure
+                },
+                false -> failure
+            }
+    }
+}
+
+public machine into_diagnostics_count(
+    failure: CompileFailureSummary
+) -> u64 {
+    match failure.kind == FAILURE_CONSENT_REQUIRED {
+        true -> failure.consent_request_count,
+        false -> failure.diagnostic_count
+    }
+}
