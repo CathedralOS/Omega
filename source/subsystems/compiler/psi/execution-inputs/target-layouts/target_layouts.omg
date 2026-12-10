@@ -1,0 +1,469 @@
+// Port of `source-rust/subsystems/compiler/psi/execution-inputs/target-layouts/target_layouts.rs`.
+//
+// Binds the receiving target to an exact Psi program, validates target layout
+// facts and lifecycle target geometry, and performs O(log n) lookups over
+// sorted realizations and resolved structural records.
+
+use target_context.omg as tc;
+
+public const LIFECYCLE_NO_MATCH: u8 = 0u8;
+public const LIFECYCLE_MATCH: u8 = 1u8;
+public const LIFECYCLE_ERR_POINTER_GEOMETRY: u8 = 2u8;
+public const LIFECYCLE_ERR_CASE_TAG_GEOMETRY: u8 = 3u8;
+public const LIFECYCLE_ERR_BYTE_ORDER: u8 = 4u8;
+
+public const LAYOUT_ADMIT_OK: u8 = 0u8;
+public const LAYOUT_ERR_ARTIFACT_IDENTITY_MISMATCH: u8 = 1u8;
+public const LAYOUT_ERR_MISSING_MEMBER: u8 = 2u8;
+public const LAYOUT_ERR_STALE_APPLICATION: u8 = 3u8;
+public const LAYOUT_ERR_INVALID_TARGET_INPUT: u8 = 4u8;
+public const LAYOUT_ERR_INVALID_LIFECYCLE: u8 = 5u8;
+
+public const CMP_LESS: u8 = 0u8;
+public const CMP_EQUAL: u8 = 1u8;
+public const CMP_GREATER: u8 = 2u8;
+
+public data OptU64 {
+    found: bool;
+    value: u64;
+}
+
+public data LayoutTargetFacts {
+    profile_start: u64;
+    profile_len: u64;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool;
+}
+
+public data TargetLayoutInput {
+    target_start: u64;
+    target_len: u64;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool;
+}
+
+public data TargetLayoutClosure {
+    application: u32;
+    record: u32;
+    policy: u32;
+}
+
+public data RealizationFacts {
+    target_start: u64;
+    target_len: u64;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool;
+    is_tagged: bool;
+}
+
+public data LifecyclePlanView {
+    boundary: u32;
+    has_target: bool;
+    target: TargetLayoutInput;
+}
+
+public data LifecycleAdmissionResult {
+    status: u8;
+    admitted_count: u64;
+    failed_boundary: u32;
+    lifecycle_reason: u8;
+    duplicate_boundary: bool;
+}
+
+machine is_power_of_two_u64(
+    n: u64
+) -> bool
+    terminates?
+{
+    match n == 0u64 {
+        true -> false,
+        _ -> {
+            (n & (n - 1u64)) == 0u64
+        }
+    }
+}
+
+machine is_multiple_of_u64(
+    value: u64,
+    divisor: u64
+) -> bool
+    requires divisor != 0u64
+    terminates?
+{
+    (value % divisor) == 0u64
+}
+
+public machine layout_target_facts_validate(
+    facts: @LayoutTargetFacts
+) -> bool
+    terminates?
+{
+    match facts.profile_len == 0u64 || facts.pointer_size == 0u64 || facts.case_tag_size == 0u64 {
+        true -> false,
+        _ ->
+            match is_power_of_two_u64(facts.pointer_alignment) && is_power_of_two_u64(facts.case_tag_alignment) {
+                false -> false,
+                true ->
+                    match facts.pointer_alignment != 0u64 && facts.case_tag_alignment != 0u64 {
+                        true ->
+                            is_multiple_of_u64(facts.pointer_size, facts.pointer_alignment) && is_multiple_of_u64(facts.case_tag_size, facts.case_tag_alignment),
+                        _ -> false
+                    }
+            }
+    }
+}
+
+public machine bytes_span_eq(
+    pool: @[u8],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> bool
+    requires a_start <= pool.length
+    requires a_len <= pool.length - a_start
+    requires b_start <= pool.length
+    requires b_len <= pool.length - b_start
+    terminates?
+{
+    match a_len == b_len {
+        false -> false,
+        true -> loop_eq(pool, a_start, b_start, a_len, 0u64)
+    }
+
+    machine loop_eq(
+        pool: @[u8],
+        a_start: u64,
+        b_start: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires a_start <= pool.length
+        requires len <= pool.length - a_start
+        requires b_start <= pool.length
+        requires len <= pool.length - b_start
+        requires i <= len
+        terminates?
+    {
+        transition i < len {
+            true ->
+                match pool[a_start + i] == pool[b_start + i] {
+                    true -> loop_eq(pool, a_start, b_start, len, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine bytes_span_cmp(
+    pool: @[u8],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> u8
+    requires a_start <= pool.length
+    requires a_len <= pool.length - a_start
+    requires b_start <= pool.length
+    requires b_len <= pool.length - b_start
+    terminates?
+{
+    loop_cmp(pool, a_start, a_len, b_start, b_len, 0u64)
+
+    machine loop_cmp(
+        pool: @[u8],
+        a_start: u64,
+        a_len: u64,
+        b_start: u64,
+        b_len: u64,
+        i: u64
+    ) -> u8
+        requires a_start <= pool.length
+        requires a_len <= pool.length - a_start
+        requires b_start <= pool.length
+        requires b_len <= pool.length - b_start
+        requires i <= a_len
+        requires i <= b_len
+        terminates?
+    {
+        transition i < a_len && i < b_len {
+            true -> {
+                let ca: u8 = pool[a_start + i];
+                let cb: u8 = pool[b_start + i];
+                match ca < cb {
+                    true -> CMP_LESS,
+                    _ ->
+                        match ca > cb {
+                            true -> CMP_GREATER,
+                            _ -> loop_cmp(pool, a_start, a_len, b_start, b_len, i + 1u64)
+                        }
+                }
+            },
+            _ ->
+                match a_len < b_len {
+                    true -> CMP_LESS,
+                    _ ->
+                        match a_len > b_len {
+                            true -> CMP_GREATER,
+                            _ -> CMP_EQUAL
+                        }
+                }
+        }
+    }
+}
+
+public machine lifecycle_target_matches(
+    input: @TargetLayoutInput,
+    target: @LayoutTargetFacts,
+    pool: @[u8]
+) -> u8
+    requires input.target_start <= pool.length
+    requires input.target_len <= pool.length - input.target_start
+    requires target.profile_start <= pool.length
+    requires target.profile_len <= pool.length - target.profile_start
+    terminates?
+{
+    match bytes_span_eq(pool, input.target_start, input.target_len, target.profile_start, target.profile_len) {
+        false -> LIFECYCLE_NO_MATCH,
+        true ->
+            match input.pointer_size != target.pointer_size || input.pointer_alignment != target.pointer_alignment {
+                true -> LIFECYCLE_ERR_POINTER_GEOMETRY,
+                _ ->
+                    match input.case_tag_size != target.case_tag_size || input.case_tag_alignment != target.case_tag_alignment {
+                        true -> LIFECYCLE_ERR_CASE_TAG_GEOMETRY,
+                        _ ->
+                            match input.little_endian != target.little_endian {
+                                true -> LIFECYCLE_ERR_BYTE_ORDER,
+                                _ -> LIFECYCLE_MATCH
+                            }
+                    }
+            }
+    }
+}
+
+public machine realization_matches_target(
+    realization: @RealizationFacts,
+    target: @LayoutTargetFacts
+) -> bool
+    terminates?
+{
+    realization.pointer_size == target.pointer_size && realization.pointer_alignment == target.pointer_alignment && realization.case_tag_size == target.case_tag_size
+        && realization.case_tag_alignment == target.case_tag_alignment && realization.little_endian == target.little_endian
+}
+
+public machine admit_target_layouts_header(
+    artifact_identity: [u8; 32],
+    selections: @|tc|::TerminalTargetContext,
+    target: @LayoutTargetFacts,
+    pool: @[u8]
+) -> u8
+    requires target.profile_start <= pool.length
+    requires target.profile_len <= pool.length - target.profile_start
+    terminates?
+{
+    match !|tc|::identity_eq(artifact_identity, selections.terminal_psi) {
+        true -> LAYOUT_ERR_ARTIFACT_IDENTITY_MISMATCH,
+        _ ->
+            match !layout_target_facts_validate(target) {
+                true -> LAYOUT_ERR_INVALID_TARGET_INPUT,
+                _ ->
+                    match selections.target_start <= pool.length && selections.target_len <= pool.length - selections.target_start {
+                        false -> LAYOUT_ERR_INVALID_TARGET_INPUT,
+                        true ->
+                            match bytes_span_eq(pool, target.profile_start, target.profile_len, selections.target_start, selections.target_len) {
+                                true -> LAYOUT_ADMIT_OK,
+                                _ -> LAYOUT_ERR_INVALID_TARGET_INPUT
+                            }
+                    }
+            }
+    }
+}
+
+public machine find_realization_for_target(
+    realizations: @[RealizationFacts],
+    target_start: u64,
+    target_len: u64,
+    pool: @[u8]
+) -> OptU64
+    requires target_start <= pool.length
+    requires target_len <= pool.length - target_start
+    terminates?
+{
+    bsearch(realizations, target_start, target_len, pool, 0u64, realizations.length)
+
+    machine bsearch(
+        realizations: @[RealizationFacts],
+        target_start: u64,
+        target_len: u64,
+        pool: @[u8],
+        lo: u64,
+        hi: u64
+    ) -> OptU64
+        requires target_start <= pool.length
+        requires target_len <= pool.length - target_start
+        requires lo <= hi
+        requires hi <= realizations.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let row_start: u64 = realizations[mid].target_start;
+                let row_len: u64 = realizations[mid].target_len;
+                match row_start <= pool.length && row_len <= pool.length - row_start {
+                    false -> OptU64 { found: false, value: 0u64 },
+                    true -> {
+                        let ord: u8 = bytes_span_cmp(pool, row_start, row_len, target_start, target_len);
+                        match ord == CMP_EQUAL {
+                            true -> OptU64 { found: true, value: mid },
+                            _ ->
+                                match ord == CMP_LESS {
+                                    true -> bsearch(realizations, target_start, target_len, pool, mid + 1u64, hi),
+                                    _ -> bsearch(realizations, target_start, target_len, pool, lo, mid)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> OptU64 { found: false, value: 0u64 }
+        }
+    }
+}
+
+public machine find_resolved_record(
+    record_ids: @[u32],
+    id: u32
+) -> OptU64
+    terminates?
+{
+    match record_ids.length == 0u64 {
+        true -> OptU64 { found: false, value: 0u64 },
+        _ -> bsearch(record_ids, id, 0u64, record_ids.length)
+    }
+
+    machine bsearch(
+        record_ids: @[u32],
+        id: u32,
+        lo: u64,
+        hi: u64
+    ) -> OptU64
+        requires lo <= hi
+        requires hi <= record_ids.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let cur: u32 = record_ids[mid];
+                match cur == id {
+                    true -> OptU64 { found: true, value: mid },
+                    _ ->
+                        match cur < id {
+                            true -> bsearch(record_ids, id, mid + 1u64, hi),
+                            _ -> bsearch(record_ids, id, lo, mid)
+                        }
+                }
+            },
+            _ -> OptU64 { found: false, value: 0u64 }
+        }
+    }
+}
+
+public machine admit_lifecycle_plans(
+    plans: @[LifecyclePlanView],
+    target: @LayoutTargetFacts,
+    pool: @[u8],
+    out_boundaries: @mutable [u32]
+) -> LifecycleAdmissionResult
+    requires target.profile_start <= pool.length
+    requires target.profile_len <= pool.length - target.profile_start
+    requires plans.length <= out_boundaries.length
+    terminates?
+{
+    loop_plans(plans, target, pool, out_boundaries, 0u64, 0u64)
+
+    machine loop_plans(
+        plans: @[LifecyclePlanView],
+        target: @LayoutTargetFacts,
+        pool: @[u8],
+        out_boundaries: @mutable [u32],
+        i: u64,
+        written: u64
+    ) -> LifecycleAdmissionResult
+        requires target.profile_start <= pool.length
+        requires target.profile_len <= pool.length - target.profile_start
+        requires plans.length <= out_boundaries.length
+        requires i <= plans.length
+        requires written <= i
+        terminates?
+    {
+        transition i < plans.length {
+            true -> {
+                let boundary: u32 = plans[i].boundary;
+                let has_target: bool = plans[i].has_target;
+                let status: u8 = match has_target {
+                    false -> LIFECYCLE_MATCH,
+                    true ->
+                        match plans[i].target.target_start <= pool.length && plans[i].target.target_len <= pool.length - plans[i].target.target_start {
+                            true -> lifecycle_target_matches(@plans[i].target, target, pool),
+                            false -> LIFECYCLE_ERR_POINTER_GEOMETRY
+                        }
+                };
+                match status == LIFECYCLE_NO_MATCH {
+                    true -> loop_plans(plans, target, pool, out_boundaries, i + 1u64, written),
+                    _ ->
+                        match status != LIFECYCLE_MATCH {
+                            true ->
+                                LifecycleAdmissionResult {
+                                    status: LAYOUT_ERR_INVALID_LIFECYCLE,
+                                    admitted_count: written,
+                                    failed_boundary: boundary,
+                                    lifecycle_reason: status,
+                                    duplicate_boundary: false
+                                },
+                            _ -> {
+                                let dup: bool = match written > 0u64 {
+                                    true -> {
+                                        out_boundaries[written - 1u64] == boundary
+                                    },
+                                    _ -> false
+                                };
+                                match dup {
+                                    true ->
+                                        LifecycleAdmissionResult {
+                                            status: LAYOUT_ERR_INVALID_LIFECYCLE,
+                                            admitted_count: written,
+                                            failed_boundary: boundary,
+                                            lifecycle_reason: LIFECYCLE_MATCH,
+                                            duplicate_boundary: true
+                                        },
+                                    _ -> {
+                                        out_boundaries[written] = boundary;
+                                        loop_plans(plans, target, pool, out_boundaries, i + 1u64, written + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ ->
+                LifecycleAdmissionResult {
+                    status: LAYOUT_ADMIT_OK,
+                    admitted_count: written,
+                    failed_boundary: 0u32,
+                    lifecycle_reason: LIFECYCLE_MATCH,
+                    duplicate_boundary: false
+                }
+        }
+    }
+}
