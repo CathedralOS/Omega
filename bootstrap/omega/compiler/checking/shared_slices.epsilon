@@ -739,6 +739,27 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         transition self.value_kinds[right] {
             OmegaCheckedValueKind::WideLiteral -> literal_ceiling(self.value_payloads[right], self.wide_literal_highs[right])
             OmegaCheckedValueKind::Literal -> literal_ceiling(self.value_payloads[right], 0)
+            _ -> full_width_left(self.immutable_value_source(left))
+        }
+    }
+    machine full_width_left(src: i32) {
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::WideLiteral -> literal_floor(self.value_payloads[src], self.wide_literal_highs[src])
+            OmegaCheckedValueKind::Literal -> literal_floor(self.value_payloads[src], 0)
+            _ -> direct_left(self.ordered_scalar_cell(source, state_index, before, left, 1, 1),
+                self.ordered_scalar_cell(source, state_index, before, right, 1, 1))
+        }
+    }
+    machine literal_floor(low: i32, high: i32) {
+        transition strict {
+            0 -> literal_floor_result(self.prove_word_floor(source, state_index, before, right, low, high, guard, truth))
+            _ -> literal_floor_result(((low != -1) || (high != -1)) && (self.prove_word_floor(source, state_index, before, right,
+                omega_next_limb(low), omega_next_high(low, high), guard, truth) == 1))
+        }
+    }
+    machine literal_floor_result(ok: i32) {
+        transition ok {
+            1 -> return 1
             _ -> direct_left(self.ordered_scalar_cell(source, state_index, before, left, 1, 1),
                 self.ordered_scalar_cell(source, state_index, before, right, 1, 1))
         }

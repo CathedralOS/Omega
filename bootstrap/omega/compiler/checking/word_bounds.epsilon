@@ -53,6 +53,27 @@ machine OmegaScalarCompiler::literal_below_ceiling(
     }
 }
 
+// A guard "n <= x" supplies the floor n; "n < x" supplies n + 1 when n < u64::MAX.
+machine OmegaScalarCompiler::literal_above_word_floor(
+    @mutable self, expression: i32, minimum: i32, floor_high: i32, strict: i32
+) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Literal -> compare(self.value_payloads[expression], 0)
+        OmegaCheckedValueKind::WideLiteral -> compare(self.value_payloads[expression], self.wide_literal_highs[expression])
+        _ -> return 0
+    }
+    machine compare(low: i32, high: i32) {
+        transition strict {
+            0 -> return omega_word_at_most(minimum, floor_high, low, high)
+            _ -> successor(low, high)
+        }
+    }
+    machine successor(low: i32, high: i32) {
+        return ((low != -1) || (high != -1)) &&
+            (omega_word_at_most(minimum, floor_high, omega_next_limb(low), omega_next_high(low, high)) == 1);
+    }
+}
+
 machine OmegaScalarCompiler::prove_word_ceiling(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
     maximum: i32, cap_high: i32, guard: i32, truth: i32
@@ -67,14 +88,22 @@ machine OmegaScalarCompiler::prove_word_ceiling(
             OmegaCheckedValueKind::MatchExpr -> return self.match_meets_bound(source, state_index, before,
                 self.parser.expressions[expression], OmegaMatchBound::Word(maximum, cap_high))
             OmegaCheckedValueKind::Place -> place()
-            OmegaCheckedValueKind::RepresentationCast -> return self.prove_word_ceiling(source, state_index, before,
-                self.value_payloads[expression], maximum, cap_high, guard, truth)
+            OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[expression])
             OmegaCheckedValueKind::Literal -> return self.literal_below_ceiling(expression, maximum, cap_high, 0)
             OmegaCheckedValueKind::WideLiteral -> return self.literal_below_ceiling(expression, maximum, cap_high, 0)
             OmegaCheckedValueKind::ExactAddition -> arithmetic()
             OmegaCheckedValueKind::ExactWordArithmetic -> arithmetic()
             OmegaCheckedValueKind::WidthBoundArithmetic -> arithmetic()
             _ -> small()
+        }
+    }
+    machine cast(inner: i32) {
+        let inner_kind: i32 = self.cell_types[49152 + inner];
+        transition ((inner_kind == 65) && (omega_word_at_most(-1, 2147483647, maximum, cap_high) == 1)) ||
+            ((inner_kind == 33) && (omega_word_at_most(2147483647, 0, maximum, cap_high) == 1)) {
+            true -> return 1
+            _ -> return self.prove_word_ceiling(source, state_index, before,
+                inner, maximum, cap_high, guard, truth)
         }
     }
     machine arithmetic() {
@@ -186,6 +215,57 @@ machine OmegaScalarCompiler::prove_word_place(
             (omega_word_at_most(row.maximum, row.ceiling_high, maximum, cap_high) == 1) {
             true -> return 1
             _ -> next(index + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_word_floor(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
+    minimum: i32, floor_high: i32, guard: i32, truth: i32
+) -> i32 {
+    let width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+    transition (width > 0) && (minimum == 0) && (floor_high == 0) {
+        true -> return 1
+        _ -> checked_value()
+    }
+    machine checked_value() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Literal -> return self.literal_above_word_floor(expression, minimum, floor_high, 0)
+            OmegaCheckedValueKind::WideLiteral -> return self.literal_above_word_floor(expression, minimum, floor_high, 0)
+            OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[expression])
+            OmegaCheckedValueKind::Place -> place()
+            _ -> return 0
+        }
+    }
+    machine cast(inner: i32) {
+        transition omega_unsigned_width(self.cell_types[49152 + inner]) > 0 {
+            true -> return self.prove_word_floor(source, state_index, before, inner, minimum, floor_high, guard, truth)
+            _ -> return 0
+        }
+    }
+    machine place() {
+        let root: i32 = self.place_roots[expression];
+        let offset: i32 = self.place_offsets[expression];
+        transition (self.guard_implies(OmegaGuardGoal::WordFloor(root, offset, minimum, floor_high), guard, truth) == 1) ||
+            (self.statement_arm_goal(state_index, before, root, offset, self.place_fields[expression],
+                self.place_types[expression], OmegaGuardGoal::WordFloor(root, offset, minimum, floor_high)) == 1) {
+            true -> return 1
+            _ -> local(root)
+        }
+    }
+    machine local(root: i32) {
+        transition (root >= 16384) && (root < 32768) && (self.place_fields[expression] < 0) &&
+            (self.place_offsets[expression] == 0) {
+            true -> initializer(root - 16384, self.parser.local_data_statements[root - 16384])
+            _ -> return 0
+        }
+    }
+    machine initializer(index: i32, row: OmegaLocalDataStatementSyntax) {
+        transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
+            true -> return self.prove_word_floor(source, state_index, self.local_befores[index],
+                row.initial_value, minimum, floor_high,
+                self.local_guard_conditions[index] - 1, self.local_guard_truths[index])
+            _ -> return 0
         }
     }
 }
@@ -422,6 +502,14 @@ machine OmegaScalarCompiler::prove_signed_range(
     machine add_left(row: OmegaBinaryExpressionSyntax) {
         transition self.signed_i32_literal_ok(row.left) {
             1 -> add_shift(row.right, self.signed_i32_literal_value(row.left))
+            _ -> add_i64_max_floor(row)
+        }
+    }
+    // Any checked i64 sum `v + i64::MAX` satisfies `v + i64::MAX >= i64::MIN + i64::MAX = -1`.
+    machine add_i64_max_floor(row: OmegaBinaryExpressionSyntax) {
+        transition (has_min == 1) && (minimum <= -1) && (self.cell_types[49152 + expression] == 65) &&
+            ((self.is_i64_max_literal(row.right) == 1) || (self.is_i64_max_literal(row.left) == 1)) {
+            true -> return 1
             _ -> add_split(row)
         }
     }
@@ -461,6 +549,14 @@ machine OmegaScalarCompiler::prove_signed_range(
         transition (k >= -1073741823) && (k <= 1073741823) &&
             ((has_min == 0) || ((minimum >= -1073741823) && (minimum <= 1073741823))) &&
             ((has_max == 0) || ((maximum >= -1073741823) && (maximum <= 1073741823))) {
+            true -> return self.prove_signed_range(source, state_index, before, base,
+                has_min, minimum + k, has_max, maximum + k, guard, truth)
+            _ -> sub_wide_right_k(base, k)
+        }
+    }
+    // When k >= 0 and the single requested bound is <= 0, bound + k cannot overflow i32.
+    machine sub_wide_right_k(base: i32, k: i32) {
+        transition (k >= 0) && (((has_min == 1) && (minimum <= 0)) || ((has_max == 1) && (maximum <= 0))) {
             true -> return self.prove_signed_range(source, state_index, before, base,
                 has_min, minimum + k, has_max, maximum + k, guard, truth)
             _ -> return 0
@@ -577,12 +673,12 @@ machine OmegaScalarCompiler::prove_signed_place_range(
     }
 }
 
-// An i64 addition, subtraction, or multiplication cannot overflow when both
-// operands lie within the corresponding half-width symmetric range, when an
-// additive literal shift leaves headroom, when negating a value proved
-// greater than i64::MIN, or when multiplying by 0, 1, or -1 (guarded).
+// An i32 (carrier 33) or i64 (carrier 65) addition, subtraction, or
+// multiplication cannot overflow when both operands lie within the carrier's
+// safe range, when a literal shift leaves headroom, or when negating a value
+// proved strictly greater than the carrier minimum.
 machine OmegaScalarCompiler::prove_signed_binary_fits(
-    @mutable self, source: @[u8], state_index: i32, before: i32, row: OmegaBinaryExpressionSyntax
+    @mutable self, source: @[u8], state_index: i32, before: i32, row: OmegaBinaryExpressionSyntax, carrier: i32
 ) -> i32 {
     let guard: i32 = self.value_guard.condition;
     let truth: i32 = self.value_guard.truth;
@@ -596,12 +692,38 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
         transition (self.signed_i32_literal_ok(row.right) == 1) && (self.signed_i32_literal_value(row.right) >= 0) &&
             (self.prove_signed_range(source, state_index, before, row.left, 0, 0, 1, 2147483647 - self.signed_i32_literal_value(row.right), guard, truth) == 1) {
             true -> return 1
+            _ -> add_wide_i64(guard, truth)
+        }
+    }
+    machine add_wide_i64(guard: i32, truth: i32) {
+        transition (carrier == 65) &&
+            (((self.is_nonneg_i64_literal(row.right) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.left, 0, 0, 1, -1, guard, truth) == 1)) ||
+             ((self.signed_i32_literal_ok(row.right) == 1) && (self.signed_i32_literal_value(row.right) == 1) &&
+                (self.signed_below_i64_max(source, state_index, before, row.left, guard, truth) == 1))) {
+            true -> return 1
             _ -> both_small(guard, truth)
         }
     }
     machine sub(guard: i32, truth: i32) {
-        transition (self.signed_i32_literal_ok(row.right) == 1) && (self.signed_i32_literal_value(row.right) >= 0) &&
-            (self.prove_signed_range(source, state_index, before, row.left, 1, -2147483647 + self.signed_i32_literal_value(row.right), 0, 0, guard, truth) == 1) {
+        transition (self.signed_i32_literal_ok(row.right) == 1) && (self.signed_i32_literal_value(row.right) >= 0) {
+            true -> sub_small_k(guard, truth, self.signed_i32_literal_value(row.right))
+            _ -> sub_wide_i64(guard, truth)
+        }
+    }
+    machine sub_small_k(guard: i32, truth: i32, k: i32) {
+        transition (k == 0) ||
+            (self.prove_signed_range(source, state_index, before, row.left, 1, -2147483647 + (k - 1), 0, 0, guard, truth) == 1) {
+            true -> return 1
+            _ -> sub_wide_i64(guard, truth)
+        }
+    }
+    machine sub_wide_i64(guard: i32, truth: i32) {
+        transition (carrier == 65) &&
+            (((self.is_nonneg_i64_literal(row.right) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.left, 1, 0, 0, 0, guard, truth) == 1)) ||
+             ((self.signed_i32_literal_ok(row.right) == 1) && (self.signed_i32_literal_value(row.right) == 1) &&
+                (self.signed_not_i64_min(source, state_index, before, row.left, guard, truth) == 1))) {
             true -> return 1
             _ -> sub_neg(guard, truth)
         }
@@ -609,7 +731,7 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
     machine sub_neg(guard: i32, truth: i32) {
         transition (self.signed_i32_literal_ok(row.left) == 1) && (self.signed_i32_literal_value(row.left) == 0) &&
             ((self.prove_signed_range(source, state_index, before, row.right, 1, -2147483647, 0, 0, guard, truth) == 1) ||
-             (self.signed_not_i64_min(row.right, guard, truth) == 1)) {
+             ((carrier == 65) && (self.signed_not_i64_min(source, state_index, before, row.right, guard, truth) == 1))) {
             true -> return 1
             _ -> both_small(guard, truth)
         }
@@ -631,7 +753,7 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
     machine mul_neg_one_right(guard: i32, truth: i32) {
         transition (self.signed_i32_literal_ok(row.right) == 1) && (self.signed_i32_literal_value(row.right) == -1) &&
             ((self.prove_signed_range(source, state_index, before, row.left, 1, -2147483647, 0, 0, guard, truth) == 1) ||
-             (self.signed_not_i64_min(row.left, guard, truth) == 1)) {
+             ((carrier == 65) && (self.signed_not_i64_min(source, state_index, before, row.left, guard, truth) == 1))) {
             true -> return 1
             _ -> mul_neg_one_left(guard, truth)
         }
@@ -639,15 +761,21 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
     machine mul_neg_one_left(guard: i32, truth: i32) {
         transition (self.signed_i32_literal_ok(row.left) == 1) && (self.signed_i32_literal_value(row.left) == -1) &&
             ((self.prove_signed_range(source, state_index, before, row.right, 1, -2147483647, 0, 0, guard, truth) == 1) ||
-             (self.signed_not_i64_min(row.right, guard, truth) == 1)) {
+             ((carrier == 65) && (self.signed_not_i64_min(source, state_index, before, row.right, guard, truth) == 1))) {
             true -> return 1
-            _ -> mul_both_i32(guard, truth)
+            _ -> mul_both_bounded(guard, truth)
         }
     }
-    // |a| <= 2^31 - 1 and |b| <= 2^31 - 1 => |a * b| <= (2^31 - 1)^2 < 2^62 < i64::MAX.
-    machine mul_both_i32(guard: i32, truth: i32) {
-        return (self.prove_signed_range(source, state_index, before, row.left, 1, -2147483647, 1, 2147483647, guard, truth) == 1) &&
-            (self.prove_signed_range(source, state_index, before, row.right, 1, -2147483647, 1, 2147483647, guard, truth) == 1);
+    // For i64: |a|, |b| <= 2^31 - 1 => |a * b| < 2^62 < i64::MAX.
+    // For i32: |a|, |b| <= 46340 => |a * b| <= 2147395600 < i32::MAX.
+    machine mul_both_bounded(guard: i32, truth: i32) {
+        transition carrier {
+            65 -> return (self.prove_signed_range(source, state_index, before, row.left, 1, -2147483647, 1, 2147483647, guard, truth) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 1, -2147483647, 1, 2147483647, guard, truth) == 1)
+            33 -> return (self.prove_signed_range(source, state_index, before, row.left, 1, -46340, 1, 46340, guard, truth) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 1, -46340, 1, 46340, guard, truth) == 1)
+            _ -> return 0
+        }
     }
     machine both_small(guard: i32, truth: i32) {
         return (self.prove_signed_range(source, state_index, before, row.left, 1, -1073741823, 1, 1073741823, guard, truth) == 1) &&
@@ -664,15 +792,76 @@ machine OmegaScalarCompiler::is_i64_min_literal(@mutable self, expression: i32) 
     }
 }
 
-// Prove an i64 place is strictly greater than i64::MIN from active guards
-// (such as `v != -9223372036854775808i64` or `!(v == -9223372036854775808i64)`).
+machine OmegaScalarCompiler::is_i64_max_literal(@mutable self, expression: i32) -> i32 {
+    let origin: i32 = self.immutable_value_source(expression);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[49152 + origin] == 65) &&
+            (self.value_payloads[origin] == -1) && (self.wide_literal_highs[origin] == 2147483647)
+        _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::is_nonneg_i64_literal(@mutable self, expression: i32) -> i32 {
+    let origin: i32 = self.immutable_value_source(expression);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Literal -> return (self.cell_types[49152 + origin] == 65) &&
+            (self.value_payloads[origin] >= 0)
+        OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[49152 + origin] == 65) &&
+            (self.wide_literal_highs[origin] >= 0)
+        _ -> return 0
+    }
+}
+
+// Prove an i64 expression is strictly less than i64::MAX (<= i64::MAX - 1).
+machine OmegaScalarCompiler::signed_below_i64_max(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, guard: i32, truth: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(expression);
+    transition (self.cell_types[49152 + origin] == 65) {
+        true -> kind(origin)
+        _ -> return 0
+    }
+    machine kind(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactSignedArithmetic -> arith(self.parser.binary_expressions[self.value_payloads[origin]])
+            _ -> return 0
+        }
+    }
+    machine arith(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> return ((self.is_nonneg_i64_literal(row.right) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.left, 0, 0, 1, -1, guard, truth) == 1)) ||
+                ((self.is_nonneg_i64_literal(row.left) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 0, 0, 1, -1, guard, truth) == 1))
+            _ -> return 0
+        }
+    }
+}
+
+// Prove an i64 expression is strictly greater than i64::MIN, either from active
+// guards (such as `v != -9223372036854775808i64`) or from subtracting a
+// non-negative i64 literal from a non-negative i64 value (`a - c >= -i64::MAX`).
 machine OmegaScalarCompiler::signed_not_i64_min(
-    @mutable self, expression: i32, guard: i32, truth: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, guard: i32, truth: i32
 ) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[origin] {
         OmegaCheckedValueKind::Place -> place(self.place_roots[origin], self.place_offsets[origin])
+        OmegaCheckedValueKind::ExactSignedArithmetic -> arith(origin, self.parser.binary_expressions[self.value_payloads[origin]])
         _ -> return 0
+    }
+    machine arith(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (self.cell_types[49152 + origin] == 65) {
+            true -> arith_op(row)
+            _ -> return 0
+        }
+    }
+    machine arith_op(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> return (self.is_nonneg_i64_literal(row.right) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.left, 1, 0, 0, 0, guard, truth) == 1)
+            _ -> return 0
+        }
     }
     machine place(root: i32, offset: i32) {
         transition self.predicate_not_i64_min(root, offset, guard, truth,

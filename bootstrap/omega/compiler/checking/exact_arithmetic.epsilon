@@ -1013,9 +1013,17 @@ machine OmegaScalarCompiler::expr_u64_upper(
         }
     }
     machine cast(carrier: OmegaWordUpper, inner: i32) {
-        transition omega_unsigned_width(self.cell_types[49152 + inner]) > 0 {
+        let inner_kind: i32 = self.cell_types[49152 + inner];
+        transition omega_unsigned_width(inner_kind) > 0 {
             true -> return omega_word_upper_min(carrier,
                 self.expr_u64_upper(source, state_index, before, inner, guard, truth, depth - 1))
+            _ -> cast_signed(carrier, inner_kind)
+        }
+    }
+    machine cast_signed(carrier: OmegaWordUpper, inner_kind: i32) {
+        transition inner_kind {
+            65 -> return omega_word_upper_min(carrier, OmegaWordUpper::AtMost(-1, 2147483647))
+            33 -> return omega_word_upper_min(carrier, OmegaWordUpper::AtMost(2147483647, 0))
             _ -> return carrier
         }
     }
@@ -1108,6 +1116,8 @@ machine OmegaScalarCompiler::expr_u64_upper(
         transition self.value_kinds[rhs] {
             OmegaCheckedValueKind::WideLiteral -> return omega_word_upper_min(carrier,
                 omega_u64_sub_wide(left, self.value_payloads[rhs], self.wide_literal_highs[rhs]))
+            OmegaCheckedValueKind::Literal -> return omega_word_upper_min(carrier,
+                omega_u64_sub_wide(left, self.value_payloads[rhs], 0))
             _ -> return omega_word_upper_min(carrier, left)
         }
     }

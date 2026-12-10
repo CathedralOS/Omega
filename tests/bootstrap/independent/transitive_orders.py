@@ -4385,6 +4385,151 @@ machine main() -> u8 { mutable buf: [u8; 4]; bad(@mutable buf[..], 4, 4); 0 }
     )
 
 
+def word_floor_and_wide_signed_i32_i64_cases():
+    pos_src = rb"""
+machine decode_i32(raw: u32) -> i32 {
+    match raw < 2147483648u32 {
+        true -> raw as i32,
+        _ -> ((raw - 2147483648u32) as i32) - 2147483647i32 - 1i32
+    }
+}
+
+machine decode_i64(raw: u64) -> i64 {
+    match raw < 9223372036854775808u64 {
+        true -> raw as i64,
+        _ -> ((raw - 9223372036854775808u64) as i64) - 9223372036854775807i64 - 1i64
+    }
+}
+
+machine encode_i64(value: i64) -> u64 {
+    match value >= 0i64 {
+        true -> value as u64,
+        _ -> ((value + 9223372036854775807i64 + 1i64) as u64) + 9223372036854775808u64
+    }
+}
+
+machine mul_i32_safe(a: i32, b: i32) -> i32
+    requires a >= -46340 && a <= 46340 && b >= -46340 && b <= 46340
+{
+    a * b
+}
+
+machine main() -> u8 {
+    let ok32: bool = decode_i32(0u32) == 0i32 &&
+        decode_i32(2147483647u32) == 2147483647i32 &&
+        decode_i32(2147483648u32) == -2147483648i32 &&
+        decode_i32(4294967295u32) == -1i32;
+
+    let ok64: bool = decode_i64(0u64) == 0i64 &&
+        decode_i64(9223372036854775807u64) == 9223372036854775807i64 &&
+        decode_i64(9223372036854775808u64) == -9223372036854775808i64 &&
+        decode_i64(18446744073709551615u64) == -1i64;
+
+    let ok_enc: bool = encode_i64(0i64) == 0u64 &&
+        encode_i64(9223372036854775807i64) == 9223372036854775807u64 &&
+        encode_i64(-9223372036854775808i64) == 9223372036854775808u64 &&
+        encode_i64(-1i64) == 18446744073709551615u64;
+
+    let ok_mul: bool = mul_i32_safe(46340i32, 46340i32) == 2147395600i32 &&
+        mul_i32_safe(-46340i32, 46340i32) == -2147395600i32;
+
+    match ok32 && ok64 && ok_enc && ok_mul {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+
+    neg_u64_floor_oob = rb"""
+machine bad(raw: u64) -> u64 {
+    match raw < 9223372036854775807u64 {
+        true -> 0u64,
+        _ -> raw - 9223372036854775808u64
+    }
+}
+machine main() -> u8 { let _: u64 = bad(9223372036854775807u64); 0 }
+"""
+
+    neg_u32_floor_oob = rb"""
+machine bad(raw: u32) -> u32 {
+    match raw < 2147483647u32 {
+        true -> 0u32,
+        _ -> raw - 2147483648u32
+    }
+}
+machine main() -> u8 { let _: u32 = bad(2147483647u32); 0 }
+"""
+
+    neg_i64_add_max_nonneg = rb"""
+machine bad(value: i64) -> i64 {
+    match value <= 0i64 {
+        true -> value + 9223372036854775807i64 + 1i64,
+        _ -> 0i64
+    }
+}
+machine main() -> u8 { let _: i64 = bad(0i64); 0 }
+"""
+
+    neg_i64_add_max_m1_cast = rb"""
+machine bad(value: i64) -> u64 {
+    match value >= 0i64 {
+        true -> 0u64,
+        _ -> (value + 9223372036854775806i64 + 1i64) as u64
+    }
+}
+machine main() -> u8 { let _: u64 = bad(-9223372036854775808i64); 0 }
+"""
+
+    neg_i64_sub_max_sub_2 = rb"""
+machine bad(raw: u64) -> i64 {
+    match raw < 9223372036854775808u64 {
+        true -> 0i64,
+        _ -> ((raw - 9223372036854775808u64) as i64) - 9223372036854775807i64 - 2i64
+    }
+}
+machine main() -> u8 { let _: i64 = bad(9223372036854775808u64); 0 }
+"""
+
+    neg_i32_mul_46341 = rb"""
+machine bad(a: i32, b: i32) -> i32
+    requires a >= -46341 && a <= 46341 && b >= -46341 && b <= 46341
+{
+    a * b
+}
+machine main() -> u8 { let _: i32 = bad(46341i32, 46341i32); 0 }
+"""
+
+    neg_i32_neg_min = rb"""
+machine bad(x: i32) -> i32 {
+    0i32 - x
+}
+machine main() -> u8 { let _: i32 = bad(-2147483648i32); 0 }
+"""
+
+    return (
+        [
+            ("word-floor-and-wide-signed-i32-i64",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("word-floor-u64-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_u64_floor_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("word-floor-u32-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_u32_floor_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("i64-add-max-nonneg-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_i64_add_max_nonneg)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("i64-add-max-minus-one-cast-u64-refused",
+             encode([("app", 0)], [], [(0, neg_i64_add_max_m1_cast)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("i64-sub-max-sub-two-underflow-refused",
+             encode([("app", 0)], [], [(0, neg_i64_sub_max_sub_2)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("i32-mul-exceeds-46340-refused",
+             encode([("app", 0)], [], [(0, neg_i32_mul_46341)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("i32-negate-unguarded-min-refused",
+             encode([("app", 0)], [], [(0, neg_i32_neg_min)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -4511,4 +4656,7 @@ if __name__ == "__main__":
     bm_pos, bm_neg = block_armed_integer_match_and_mut_slice_chain_cases()
     programs.extend(bm_pos)
     refusals.extend(bm_neg)
+    wf_pos, wf_neg = word_floor_and_wide_signed_i32_i64_cases()
+    programs.extend(wf_pos)
+    refusals.extend(wf_neg)
     run_cases(__doc__, programs, refusals)
