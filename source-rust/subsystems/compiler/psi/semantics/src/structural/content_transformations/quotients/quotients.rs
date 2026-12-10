@@ -86,12 +86,11 @@ pub fn quotient_copy_adaptation<'a>(
                     .is_some_and(|argument| {
                         argument.place == result.place && argument.path.is_empty()
                     })
-                && owner.input_relations.get(position as usize)
-                    == Some(
-                        &terminal_psi::quotients::QuotientPositionalRelation::Quotient(
-                            representation.formation.clone(),
-                        ),
-                    ))
+                && matches!(
+                    owner.input_relations.get(position as usize),
+                    Some(terminal_psi::quotients::QuotientPositionalRelation::Quotient(formation))
+                        if *formation == representation.formation
+                ))
             .then_some(row)
         }
         TerminalQuotientAdaptationLicense::Result { operation }
@@ -106,10 +105,11 @@ pub fn quotient_copy_adaptation<'a>(
                     .result
                     .structural()
                     .is_some_and(|result| result.place == *source)
-                && owner.result_relation
-                    == terminal_psi::quotients::QuotientPositionalRelation::Quotient(
-                        representation.formation.clone(),
-                    ))
+                && matches!(
+                    &owner.result_relation,
+                    terminal_psi::quotients::QuotientPositionalRelation::Quotient(formation)
+                        if *formation == representation.formation
+                ))
             .then_some(row)
         }
         _ => None,
@@ -137,9 +137,7 @@ pub fn validate_quotient_catalog(module: &TerminalModule) -> Result<(), &'static
     validate_quotient_opacity(module)?;
     for row in &module.types.quotients.adaptations {
         let machine = module
-            .machines
-            .iter()
-            .find(|machine| machine.id == row.machine)
+            .machine(row.machine)
             .ok_or("quotient adaptation owner is absent")?;
         let operation = machine
             .operation(row.copy)

@@ -1,0 +1,740 @@
+// 1:1 port of `structural/content_transformations/quotients/origins.rs`
+// and `quotient_place_type` from `quotients/quotients.rs`.
+//
+// OpKindTag:
+//   0 = OtherOp
+//   1 = StructuralLeafCopy
+//   2 = MoveStructuralValue
+//   3 = PrimitiveScalarRead
+//   4 = EstablishPrimitiveLocal
+//   5 = DirectCall
+
+public data StructuralParam [copy] {
+    place: u64;
+    structural_type: u64;
+    unrestricted: bool;
+    clean: bool;
+    access_owned: bool;
+}
+
+public data ProducingOp [copy] {
+    op_id: u64;
+    kind: u64;
+    has_structural_result: bool;
+    result_place: u64;
+    result_structural_type: u64;
+    result_unrestricted: bool;
+    result_clean: bool;
+    has_scalar_result: bool;
+    result_value: u64;
+    result_scalar_type: u64;
+    source_place: u64;
+    source_value: u64;
+    source_path_empty: bool;
+    callee_machine: u64;
+    uses_place_a: u64;
+    uses_place_b: u64;
+}
+
+public data BlockStructuralParam [copy] {
+    block_id: u64;
+    position: u64;
+    place: u64;
+    structural_type: u64;
+}
+
+public data BlockScalarParam [copy] {
+    block_id: u64;
+    position: u64;
+    value_id: u64;
+}
+
+public data ForwardedEdgeArg [copy] {
+    target_block: u64;
+    position: u64;
+    is_scalar: bool;
+    actual_id: u64;
+    path_empty: bool;
+}
+
+public data MaybeU64 [copy] {
+    present: bool;
+    value: u64;
+}
+
+public machine none_u64(
+) -> MaybeU64 {
+    MaybeU64 { present: false, value: 0u64 }
+}
+
+public machine some_u64(
+    v: u64
+) -> MaybeU64 {
+    MaybeU64 { present: true, value: v }
+}
+
+public data ActiveSet [copy] {
+    len: u64;
+    items: [u64; 16];
+}
+
+public machine empty_active_set(
+) -> ActiveSet
+    ensures result.len <= 16u64
+{
+    mutable arr: [u64; 16];
+    arr[0u64] = 0u64;
+    arr[1u64] = 0u64;
+    arr[2u64] = 0u64;
+    arr[3u64] = 0u64;
+    arr[4u64] = 0u64;
+    arr[5u64] = 0u64;
+    arr[6u64] = 0u64;
+    arr[7u64] = 0u64;
+    arr[8u64] = 0u64;
+    arr[9u64] = 0u64;
+    arr[10u64] = 0u64;
+    arr[11u64] = 0u64;
+    arr[12u64] = 0u64;
+    arr[13u64] = 0u64;
+    arr[14u64] = 0u64;
+    arr[15u64] = 0u64;
+    ActiveSet { len: 0u64, items: arr }
+}
+
+machine active_contains_loop(
+    active: ActiveSet,
+    target: u64,
+    idx: u64
+) -> bool
+    requires active.len <= 16u64
+    requires idx <= active.len
+    terminates by active.len - idx
+{
+    transition (idx >= active.len) {
+        true -> false,
+        false -> {
+            transition (active.items[idx] == target) {
+                true -> true,
+                false -> active_contains_loop(active, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine active_contains(
+    active: ActiveSet,
+    target: u64
+) -> bool
+    requires active.len <= 16u64
+{
+    active_contains_loop(active, target, 0u64)
+}
+
+public machine active_push(
+    active: ActiveSet,
+    item: u64
+) -> ActiveSet
+    requires active.len <= 16u64
+    ensures result.len <= 16u64
+{
+    transition (active.len >= 16u64) {
+        true -> active,
+        false -> {
+            mutable arr: [u64; 16] = active.items;
+            arr[active.len] = item;
+            ActiveSet { len: active.len + 1u64, items: arr }
+        }
+    }
+}
+
+machine active_pop(
+    active: ActiveSet
+) -> ActiveSet
+    requires active.len <= 16u64
+    ensures result.len <= 16u64
+{
+    transition (active.len == 0u64) {
+        true -> active,
+        false -> ActiveSet { len: active.len - 1u64, items: active.items }
+    }
+}
+
+data WorkItem [copy] {
+    is_pop: bool;
+    id: u64;
+}
+
+data WorkStack [copy] {
+    len: u64;
+    items: [WorkItem; 32];
+}
+
+machine empty_work_stack(
+) -> WorkStack
+    ensures result.len <= 32u64
+{
+    let zero: WorkItem = WorkItem { is_pop: false, id: 0u64 };
+    mutable arr: [WorkItem; 32];
+    arr[0u64] = zero;
+    arr[1u64] = zero;
+    arr[2u64] = zero;
+    arr[3u64] = zero;
+    arr[4u64] = zero;
+    arr[5u64] = zero;
+    arr[6u64] = zero;
+    arr[7u64] = zero;
+    arr[8u64] = zero;
+    arr[9u64] = zero;
+    arr[10u64] = zero;
+    arr[11u64] = zero;
+    arr[12u64] = zero;
+    arr[13u64] = zero;
+    arr[14u64] = zero;
+    arr[15u64] = zero;
+    arr[16u64] = zero;
+    arr[17u64] = zero;
+    arr[18u64] = zero;
+    arr[19u64] = zero;
+    arr[20u64] = zero;
+    arr[21u64] = zero;
+    arr[22u64] = zero;
+    arr[23u64] = zero;
+    arr[24u64] = zero;
+    arr[25u64] = zero;
+    arr[26u64] = zero;
+    arr[27u64] = zero;
+    arr[28u64] = zero;
+    arr[29u64] = zero;
+    arr[30u64] = zero;
+    arr[31u64] = zero;
+    WorkStack { len: 0u64, items: arr }
+}
+
+machine stack_push(
+    st: WorkStack,
+    item: WorkItem
+) -> WorkStack
+    requires st.len <= 32u64
+    ensures result.len <= 32u64
+{
+    transition (st.len >= 32u64) {
+        true -> st,
+        false -> {
+            mutable arr: [WorkItem; 32] = st.items;
+            arr[st.len] = item;
+            WorkStack { len: st.len + 1u64, items: arr }
+        }
+    }
+}
+
+machine find_param_type_loop(
+    params: @[StructuralParam],
+    place: u64,
+    idx: u64
+) -> MaybeU64
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    transition (idx >= params.length) {
+        true -> none_u64(),
+        false -> {
+            transition (params[idx].place == place) {
+                true -> some_u64(params[idx].structural_type),
+                false -> find_param_type_loop(params, place, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_producer_loop(
+    ops: @[ProducingOp],
+    place: u64,
+    idx: u64
+) -> MaybeU64
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    transition (idx >= ops.length) {
+        true -> none_u64(),
+        false -> {
+            transition (ops[idx].has_structural_result && ops[idx].result_place == place) {
+                true -> some_u64(idx),
+                false -> find_producer_loop(ops, place, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_scalar_producer_loop(
+    ops: @[ProducingOp],
+    value_id: u64,
+    idx: u64
+) -> MaybeU64
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    transition (idx >= ops.length) {
+        true -> none_u64(),
+        false -> {
+            transition (ops[idx].has_scalar_result && ops[idx].result_value == value_id) {
+                true -> some_u64(idx),
+                false -> find_scalar_producer_loop(ops, value_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine quotient_place_type(
+    params: @[StructuralParam],
+    ops: @[ProducingOp],
+    place: u64
+) -> MaybeU64 {
+    let from_param: MaybeU64 = find_param_type_loop(params, place, 0u64);
+    transition (from_param.present) {
+        true -> from_param,
+        false -> {
+            let prod: MaybeU64 = find_producer_loop(ops, place, 0u64);
+            transition (prod.present) {
+                false -> none_u64(),
+                true -> {
+                    transition (prod.value < ops.length) {
+                        true -> some_u64(ops[prod.value].result_structural_type),
+                        false -> none_u64()
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_block_structural_param_loop(
+    bparams: @[BlockStructuralParam],
+    place: u64,
+    idx: u64
+) -> MaybeU64
+    requires idx <= bparams.length
+    terminates by bparams.length - idx
+{
+    transition (idx >= bparams.length) {
+        true -> none_u64(),
+        false -> {
+            transition (bparams[idx].place == place) {
+                true -> some_u64(idx),
+                false -> find_block_structural_param_loop(bparams, place, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_block_scalar_param_loop(
+    bparams: @[BlockScalarParam],
+    value_id: u64,
+    idx: u64
+) -> MaybeU64
+    requires idx <= bparams.length
+    terminates by bparams.length - idx
+{
+    transition (idx >= bparams.length) {
+        true -> none_u64(),
+        false -> {
+            transition (bparams[idx].value_id == value_id) {
+                true -> some_u64(idx),
+                false -> find_block_scalar_param_loop(bparams, value_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+data PushEdgesResult [copy] {
+    ok: bool;
+    count: u64;
+    stack: WorkStack;
+}
+
+machine push_whole_incoming_loop(
+    params: @[StructuralParam],
+    ops: @[ProducingOp],
+    edges: @[ForwardedEdgeArg],
+    target_block: u64,
+    position: u64,
+    expected_ty: u64,
+    idx: u64,
+    count: u64,
+    st: WorkStack
+) -> PushEdgesResult
+    requires idx <= edges.length
+    requires st.len <= 32u64
+    ensures result.stack.len <= 32u64
+    terminates by edges.length - idx
+{
+    transition (idx >= edges.length) {
+        true -> PushEdgesResult { ok: count > 0u64, count: count, stack: st },
+        false -> {
+            let e: ForwardedEdgeArg = edges[idx];
+            transition ((!e.is_scalar) && e.target_block == target_block && e.position == position) {
+                false -> push_whole_incoming_loop(params, ops, edges, target_block, position, expected_ty, idx + 1u64, count, st),
+                true -> {
+                    let ty: MaybeU64 = quotient_place_type(params, ops, e.actual_id);
+                    transition (e.path_empty && ty.present && ty.value == expected_ty && st.len < 32u64) {
+                        false -> PushEdgesResult { ok: false, count: count, stack: st },
+                        true -> {
+                            let next_st: WorkStack = stack_push(st, WorkItem { is_pop: false, id: e.actual_id });
+                            transition (count < 1000u64) {
+                                true -> push_whole_incoming_loop(params, ops, edges, target_block, position, expected_ty, idx + 1u64, count + 1u64, next_st),
+                                false -> push_whole_incoming_loop(params, ops, edges, target_block, position, expected_ty, idx + 1u64, count, next_st)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine whole_dfs_loop(
+    params: @[StructuralParam],
+    ops: @[ProducingOp],
+    bparams: @[BlockStructuralParam],
+    edges: @[ForwardedEdgeArg],
+    st: WorkStack,
+    active: ActiveSet,
+    resolved: MaybeU64,
+    fuel: u64
+) -> MaybeU64
+    requires st.len <= 32u64
+    requires active.len <= 16u64
+    terminates by fuel
+{
+    transition (st.len == 0u64) {
+        true -> resolved,
+        false -> {
+            transition (fuel == 0u64) {
+                true -> none_u64(),
+                false -> {
+                    let top_idx: u64 = st.len - 1u64;
+                    let item: WorkItem = st.items[top_idx];
+                    let popped_st: WorkStack = WorkStack { len: top_idx, items: st.items };
+                    let next_fuel: u64 = fuel - 1u64;
+                    transition (item.is_pop) {
+                        true -> whole_dfs_loop(params, ops, bparams, edges, popped_st, active_pop(active), resolved, next_fuel),
+                        false -> {
+                            transition (active_contains(active, item.id) || active.len >= 16u64 || popped_st.len >= 32u64) {
+                                true -> none_u64(),
+                                false -> {
+                                    let bp: MaybeU64 = find_block_structural_param_loop(bparams, item.id, 0u64);
+                                    transition (bp.present) {
+                                        true -> {
+                                            transition (bp.value < bparams.length) {
+                                                false -> none_u64(),
+                                                true -> {
+                                                    let st_with_pop: WorkStack = stack_push(popped_st, WorkItem { is_pop: true, id: item.id });
+                                                    let pushed: PushEdgesResult = push_whole_incoming_loop(
+                                                        params,
+                                                        ops,
+                                                        edges,
+                                                        bparams[bp.value].block_id,
+                                                        bparams[bp.value].position,
+                                                        bparams[bp.value].structural_type,
+                                                        0u64,
+                                                        0u64,
+                                                        st_with_pop
+                                                    );
+                                                    transition (pushed.ok) {
+                                                        false -> none_u64(),
+                                                        true ->
+                                                            whole_dfs_loop(
+                                                                params,
+                                                                ops,
+                                                                bparams,
+                                                                edges,
+                                                                pushed.stack,
+                                                                active_push(active, item.id),
+                                                                resolved,
+                                                                next_fuel
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let prod: MaybeU64 = find_producer_loop(ops, item.id, 0u64);
+                                            transition (prod.present) {
+                                                true -> {
+                                                    transition (prod.value < ops.length) {
+                                                        false -> none_u64(),
+                                                        true -> {
+                                                            let op: ProducingOp = ops[prod.value];
+                                                            let is_copy_or_move: bool = op.kind == 1u64 || op.kind == 2u64;
+                                                            let src_ty: MaybeU64 = quotient_place_type(params, ops, op.source_place);
+                                                            transition (is_copy_or_move && op.source_path_empty && src_ty.present && src_ty.value == op.result_structural_type) {
+                                                                true -> {
+                                                                    let st1: WorkStack = stack_push(popped_st, WorkItem { is_pop: true, id: item.id });
+                                                                    let st2: WorkStack = stack_push(st1, WorkItem { is_pop: false, id: op.source_place });
+                                                                    whole_dfs_loop(
+                                                                        params,
+                                                                        ops,
+                                                                        bparams,
+                                                                        edges,
+                                                                        st2,
+                                                                        active_push(active, item.id),
+                                                                        resolved,
+                                                                        next_fuel
+                                                                    )
+                                                                },
+                                                                false -> {
+                                                                    transition (resolved.present && resolved.value != item.id) {
+                                                                        true -> none_u64(),
+                                                                        false ->
+                                                                            whole_dfs_loop(
+                                                                                params,
+                                                                                ops,
+                                                                                bparams,
+                                                                                edges,
+                                                                                popped_st,
+                                                                                active,
+                                                                                some_u64(item.id),
+                                                                                next_fuel
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition (resolved.present && resolved.value != item.id) {
+                                                        true -> none_u64(),
+                                                        false -> whole_dfs_loop(params, ops, bparams, edges, popped_st, active, some_u64(item.id), next_fuel)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine whole_origin(
+    params: @[StructuralParam],
+    ops: @[ProducingOp],
+    bparams: @[BlockStructuralParam],
+    edges: @[ForwardedEdgeArg],
+    place: u64
+) -> MaybeU64 {
+    let st0: WorkStack = stack_push(empty_work_stack(), WorkItem { is_pop: false, id: place });
+    whole_dfs_loop(params, ops, bparams, edges, st0, empty_active_set(), none_u64(), 64u64)
+}
+
+machine push_scalar_incoming_loop(
+    edges: @[ForwardedEdgeArg],
+    target_block: u64,
+    position: u64,
+    idx: u64,
+    count: u64,
+    st: WorkStack
+) -> PushEdgesResult
+    requires idx <= edges.length
+    requires st.len <= 32u64
+    ensures result.stack.len <= 32u64
+    terminates by edges.length - idx
+{
+    transition (idx >= edges.length) {
+        true -> PushEdgesResult { ok: count > 0u64, count: count, stack: st },
+        false -> {
+            let e: ForwardedEdgeArg = edges[idx];
+            transition (e.is_scalar && e.target_block == target_block && e.position == position) {
+                false -> push_scalar_incoming_loop(edges, target_block, position, idx + 1u64, count, st),
+                true -> {
+                    transition (st.len < 32u64) {
+                        false -> PushEdgesResult { ok: false, count: count, stack: st },
+                        true -> {
+                            let next_st: WorkStack = stack_push(st, WorkItem { is_pop: false, id: e.actual_id });
+                            transition (count < 1000u64) {
+                                true -> push_scalar_incoming_loop(edges, target_block, position, idx + 1u64, count + 1u64, next_st),
+                                false -> push_scalar_incoming_loop(edges, target_block, position, idx + 1u64, count, next_st)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scalar_dfs_loop(
+    params: @[StructuralParam],
+    ops: @[ProducingOp],
+    sbparams: @[BlockStructuralParam],
+    vbparams: @[BlockScalarParam],
+    edges: @[ForwardedEdgeArg],
+    st: WorkStack,
+    active: ActiveSet,
+    resolved: MaybeU64,
+    fuel: u64
+) -> MaybeU64
+    requires st.len <= 32u64
+    requires active.len <= 16u64
+    terminates by fuel
+{
+    transition (st.len == 0u64) {
+        true -> resolved,
+        false -> {
+            transition (fuel == 0u64) {
+                true -> none_u64(),
+                false -> {
+                    let top_idx: u64 = st.len - 1u64;
+                    let item: WorkItem = st.items[top_idx];
+                    let popped_st: WorkStack = WorkStack { len: top_idx, items: st.items };
+                    let next_fuel: u64 = fuel - 1u64;
+                    transition (item.is_pop) {
+                        true -> scalar_dfs_loop(params, ops, sbparams, vbparams, edges, popped_st, active_pop(active), resolved, next_fuel),
+                        false -> {
+                            transition (active_contains(active, item.id) || active.len >= 16u64 || popped_st.len >= 32u64) {
+                                true -> none_u64(),
+                                false -> {
+                                    let bp: MaybeU64 = find_block_scalar_param_loop(vbparams, item.id, 0u64);
+                                    transition (bp.present) {
+                                        true -> {
+                                            transition (bp.value < vbparams.length) {
+                                                false -> none_u64(),
+                                                true -> {
+                                                    let st_with_pop: WorkStack = stack_push(popped_st, WorkItem { is_pop: true, id: item.id });
+                                                    let pushed: PushEdgesResult = push_scalar_incoming_loop(
+                                                        edges,
+                                                        vbparams[bp.value].block_id,
+                                                        vbparams[bp.value].position,
+                                                        0u64,
+                                                        0u64,
+                                                        st_with_pop
+                                                    );
+                                                    transition (pushed.ok) {
+                                                        false -> none_u64(),
+                                                        true ->
+                                                            scalar_dfs_loop(
+                                                                params,
+                                                                ops,
+                                                                sbparams,
+                                                                vbparams,
+                                                                edges,
+                                                                pushed.stack,
+                                                                active_push(active, item.id),
+                                                                resolved,
+                                                                next_fuel
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let prod: MaybeU64 = find_scalar_producer_loop(ops, item.id, 0u64);
+                                            transition (prod.present) {
+                                                false -> none_u64(),
+                                                true -> {
+                                                    transition (prod.value < ops.length) {
+                                                        false -> none_u64(),
+                                                        true -> {
+                                                            let op: ProducingOp = ops[prod.value];
+                                                            transition (op.kind == 3u64) {
+                                                                false -> {
+                                                                    transition (resolved.present && resolved.value != item.id) {
+                                                                        true -> none_u64(),
+                                                                        false ->
+                                                                            scalar_dfs_loop(
+                                                                                params,
+                                                                                ops,
+                                                                                sbparams,
+                                                                                vbparams,
+                                                                                edges,
+                                                                                popped_st,
+                                                                                active,
+                                                                                some_u64(item.id),
+                                                                                next_fuel
+                                                                            )
+                                                                    }
+                                                                },
+                                                                true -> {
+                                                                    transition (op.source_path_empty) {
+                                                                        false -> none_u64(),
+                                                                        true -> {
+                                                                            let src_orig: MaybeU64 = whole_origin(params, ops, sbparams, edges, op.source_place);
+                                                                            transition (src_orig.present) {
+                                                                                false -> none_u64(),
+                                                                                true -> {
+                                                                                    let p_idx: MaybeU64 = find_producer_loop(ops, src_orig.value, 0u64);
+                                                                                    transition (p_idx.present) {
+                                                                                        false -> none_u64(),
+                                                                                        true -> {
+                                                                                            transition (p_idx.value < ops.length) {
+                                                                                                false -> none_u64(),
+                                                                                                true -> {
+                                                                                                    transition (ops[p_idx.value].kind == 4u64) {
+                                                                                                        false -> none_u64(),
+                                                                                                        true -> {
+                                                                                                            let st1: WorkStack = stack_push(
+                                                                                                                popped_st,
+                                                                                                                WorkItem { is_pop: true, id: item.id }
+                                                                                                            );
+                                                                                                            let st2: WorkStack = stack_push(
+                                                                                                                st1,
+                                                                                                                WorkItem {
+                                                                                                                    is_pop: false,
+                                                                                                                    id: ops[p_idx.value].source_value
+                                                                                                                }
+                                                                                                            );
+                                                                                                            scalar_dfs_loop(
+                                                                                                                params,
+                                                                                                                ops,
+                                                                                                                sbparams,
+                                                                                                                vbparams,
+                                                                                                                edges,
+                                                                                                                st2,
+                                                                                                                active_push(active, item.id),
+                                                                                                                resolved,
+                                                                                                                next_fuel
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scalar_origin(
+    params: @[StructuralParam],
+    ops: @[ProducingOp],
+    sbparams: @[BlockStructuralParam],
+    vbparams: @[BlockScalarParam],
+    edges: @[ForwardedEdgeArg],
+    value_id: u64
+) -> MaybeU64 {
+    let st0: WorkStack = stack_push(empty_work_stack(), WorkItem { is_pop: false, id: value_id });
+    scalar_dfs_loop(params, ops, sbparams, vbparams, edges, st0, empty_active_set(), none_u64(), 64u64)
+}

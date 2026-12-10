@@ -2,19 +2,15 @@ use super::*;
 use semantic_vocabulary::{BlockId, ValueId};
 use terminal_psi::StructuralArgument;
 
-fn incoming(
+fn incoming_edges(
     machine: &TerminalMachine,
     target: BlockId,
-) -> Option<Vec<(Option<&[ValueId]>, &[StructuralArgument])>> {
-    let mut rows = Vec::new();
-    for block in &machine.blocks {
-        for binding in crate::control_graph::forwarded_bindings(block) {
-            if binding.target == target {
-                rows.push((binding.arguments, binding.structural_arguments));
-            }
-        }
-    }
-    (!rows.is_empty()).then_some(rows)
+) -> impl Iterator<Item = (Option<&[ValueId]>, &[StructuralArgument])> {
+    machine.blocks.iter().flat_map(move |block| {
+        crate::control_graph::forwarded_bindings(block)
+            .filter(move |binding| binding.target == target)
+            .map(|binding| (binding.arguments, binding.structural_arguments))
+    })
 }
 
 pub(crate) fn whole_origin(machine: &TerminalMachine, place: PlaceId) -> Option<PlaceId> {
@@ -34,7 +30,7 @@ fn whole(machine: &TerminalMachine, place: PlaceId, active: &mut Vec<PlaceId>) -
                 .map(|position| (block, position))
         }) {
             let mut origin = None;
-            for (_, arguments) in incoming(machine, block.id)? {
+            for (_, arguments) in incoming_edges(machine, block.id) {
                 let actual = arguments.get(position)?;
                 if !actual.path.is_empty()
                     || quotient_place_type(machine, actual.place)
@@ -86,7 +82,7 @@ fn scalar(machine: &TerminalMachine, value: ValueId, active: &mut Vec<ValueId>) 
                 .map(|position| (block, position))
         }) {
             let mut origin = None;
-            for (arguments, _) in incoming(machine, block.id)? {
+            for (arguments, _) in incoming_edges(machine, block.id) {
                 let candidate = scalar(machine, *arguments?.get(position)?, active)?;
                 if origin.is_some_and(|prior| prior != candidate) {
                     return None;

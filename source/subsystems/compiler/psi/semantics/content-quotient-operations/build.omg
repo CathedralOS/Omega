@@ -1,0 +1,8 @@
+use content_quotient_operations_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_content_quotient_operations" };
+    _ = builder.tests.group::<|tests|::ContentQuotientOperationsTests::run>();
+}

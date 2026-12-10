@@ -75,14 +75,7 @@ pub(crate) fn validate_operation(
                 {
                     return Err("quotient input adaptation types differ from the selected formals");
                 }
-                if module
-                    .types
-                    .quotients
-                    .representations
-                    .get(adaptation.representation as usize)
-                    .map(|row| &row.formation)
-                    != Some(relation)
-                {
+                if &representation.formation != relation {
                     return Err(
                         "quotient input adaptation formation differs from the correspondence",
                     );
@@ -101,12 +94,7 @@ pub(crate) fn validate_operation(
                     }
                 }
                 for block in &public.blocks {
-                    let mut escapes = false;
-                    block.terminator.clone().map_structural_uses(&mut |place| {
-                        escapes |= place == adaptation.result;
-                        place
-                    });
-                    if escapes {
+                    if terminator_uses_place(&block.terminator, adaptation.result) {
                         return Err("quotient representative input escapes through control flow");
                     }
                 }
@@ -229,4 +217,53 @@ pub(crate) fn validate_operation(
         return Err("quotient operation has no normal result");
     }
     Ok(())
+}
+
+fn terminator_uses_place(terminator: &terminal_psi::Terminator, target: PlaceId) -> bool {
+    match terminator {
+        terminal_psi::Terminator::Jump {
+            structural_arguments,
+            ..
+        }
+        | terminal_psi::Terminator::InvokeNoNormal {
+            structural_arguments,
+            ..
+        }
+        | terminal_psi::Terminator::ExternalCompletion {
+            structural_arguments,
+            ..
+        } => structural_arguments
+            .iter()
+            .any(|argument| argument.place == target),
+        terminal_psi::Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => [when_true, when_false].into_iter().any(|edge| {
+            edge.structural_arguments
+                .iter()
+                .any(|argument| argument.place == target)
+        }),
+        terminal_psi::Terminator::StructuralCase { source, cases, .. } => {
+            *source == target
+                || cases.iter().any(|case| {
+                    case.structural_arguments
+                        .iter()
+                        .any(|argument| argument.place == target)
+                })
+        }
+        terminal_psi::Terminator::ReturnStructural { source, .. }
+        | terminal_psi::Terminator::EliminateEmpty { source, .. } => *source == target,
+        terminal_psi::Terminator::PrivilegeExit {
+            restored_registers: Some(argument),
+            ..
+        } => argument.place == target,
+        terminal_psi::Terminator::Return { .. }
+        | terminal_psi::Terminator::ReturnUnit { .. }
+        | terminal_psi::Terminator::Crash { .. }
+        | terminal_psi::Terminator::PrivilegeExit {
+            restored_registers: None,
+            ..
+        } => false,
+    }
 }
