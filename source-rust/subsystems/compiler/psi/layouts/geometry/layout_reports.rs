@@ -90,8 +90,6 @@ pub struct NativeLayoutPlanReport<SlotApplication> {
 }
 
 pub fn normalized_layout_plan_report_fingerprint(layout: &LayoutPlanReport) -> u64 {
-    let entries = sorted_entries(layout);
-
     let mut hash = wire::fnv1a::Fnv1a::new();
     hash.bytes(b"omega.layout-plan.v3");
     hash.u64(layout.schema_report_fingerprint);
@@ -100,35 +98,45 @@ pub fn normalized_layout_plan_report_fingerprint(layout: &LayoutPlanReport) -> u
         hash.u64(size);
     }
     hash.u64(layout.align);
-    hash.u64(entries.len() as u64);
-    for entry in entries {
-        hash_optional_member_identity(&mut hash, entry.member_identity, &entry.field);
-        match entry.placement {
-            LayoutPlacementReport::At { offset } => {
-                hash.byte(0);
-                hash.u64(offset);
-            }
-            LayoutPlacementReport::Bits {
+    hash.u64(layout.entries.len() as u64);
+    if entries_are_sorted(&layout.entries) {
+        for entry in &layout.entries {
+            hash_layout_entry(&mut hash, entry);
+        }
+    } else {
+        for entry in sorted_entries(layout) {
+            hash_layout_entry(&mut hash, entry);
+        }
+    }
+    hash.finish().max(1)
+}
+
+fn hash_layout_entry(hash: &mut wire::fnv1a::Fnv1a, entry: &LayoutFieldEntryReport) {
+    hash_optional_member_identity(hash, entry.member_identity, &entry.field);
+    match entry.placement {
+        LayoutPlacementReport::At { offset } => {
+            hash.byte(0);
+            hash.u64(offset);
+        }
+        LayoutPlacementReport::Bits {
+            container,
+            container_width,
+            destination_lsb,
+            source_lsb,
+            width,
+        } => {
+            hash.byte(1);
+            for value in [
                 container,
                 container_width,
                 destination_lsb,
                 source_lsb,
                 width,
-            } => {
-                hash.byte(1);
-                for value in [
-                    container,
-                    container_width,
-                    destination_lsb,
-                    source_lsb,
-                    width,
-                ] {
-                    hash.u64(value);
-                }
+            ] {
+                hash.u64(value);
             }
         }
     }
-    hash.finish().max(1)
 }
 
 pub fn normalized_conventional_sum_layout_report_fingerprint(
@@ -270,33 +278,50 @@ fn hash_optional_member_identity(hash: &mut wire::fnv1a::Fnv1a, identity: Option
     }
 }
 
+fn compare_entries(
+    left: &LayoutFieldEntryReport,
+    right: &LayoutFieldEntryReport,
+) -> std::cmp::Ordering {
+    member_sort_key(left)
+        .cmp(&member_sort_key(right))
+        .then_with(|| {
+            layout_placement_sort_key(&left.placement)
+                .cmp(&layout_placement_sort_key(&right.placement))
+        })
+}
+
+fn entries_are_sorted(entries: &[LayoutFieldEntryReport]) -> bool {
+    entries.len() <= 1
+        || entries
+            .windows(2)
+            .all(|pair| compare_entries(&pair[0], &pair[1]) != std::cmp::Ordering::Greater)
+}
+
 fn sorted_entries(layout: &LayoutPlanReport) -> Vec<&LayoutFieldEntryReport> {
     let mut entries = layout.entries.iter().collect::<Vec<_>>();
-    entries.sort_unstable_by(|left, right| {
-        member_sort_key(left)
-            .cmp(&member_sort_key(right))
-            .then_with(|| {
-                layout_placement_sort_key(&left.placement)
-                    .cmp(&layout_placement_sort_key(&right.placement))
-            })
-    });
+    entries.sort_unstable_by(|left, right| compare_entries(left, right));
     entries
 }
 
 pub fn normalized_native_layout_plan_report_fingerprint<SlotApplication>(
     layout: &NativeLayoutPlanReport<SlotApplication>,
 ) -> u64 {
-    let mut demands = layout.private_callback_demands.iter().collect::<Vec<_>>();
-    demands.sort_unstable_by(|left, right| {
-        left.slot_identity.cmp(&right.slot_identity).then_with(|| {
-            left.callback_requirement_identity
-                .cmp(&right.callback_requirement_identity)
-        })
-    });
     let mut hash = wire::fnv1a::Fnv1a::new();
     hash.bytes(b"omega.native-layout-plan.v2");
     hash.u64(normalized_layout_plan_report_fingerprint(&layout.layout));
-    hash.u64(demands.len() as u64);
+    hash.u64(layout.private_callback_demands.len() as u64);
+    if layout.private_callback_demands.is_empty() {
+        return hash.finish().max(1);
+    }
+    let mut demands = layout.private_callback_demands.iter().collect::<Vec<_>>();
+    if demands.len() > 1 {
+        demands.sort_unstable_by(|left, right| {
+            left.slot_identity.cmp(&right.slot_identity).then_with(|| {
+                left.callback_requirement_identity
+                    .cmp(&right.callback_requirement_identity)
+            })
+        });
+    }
     let mut placements = Vec::new();
     for demand in demands {
         for identity in [
@@ -309,7 +334,9 @@ pub fn normalized_native_layout_plan_report_fingerprint<SlotApplication>(
         }
         placements.clear();
         placements.extend(demand.placements.iter().copied());
-        placements.sort_unstable_by_key(layout_placement_sort_key);
+        if placements.len() > 1 {
+            placements.sort_unstable_by_key(layout_placement_sort_key);
+        }
         hash.u64(placements.len() as u64);
         for placement in &placements {
             let (tag, first, second, third, fourth, fifth) = layout_placement_sort_key(placement);
@@ -337,14 +364,23 @@ pub fn layout_plan_reports_match_for_replay(
         return false;
     }
 
+    let entries_match = |current: &LayoutFieldEntryReport, retained: &LayoutFieldEntryReport| {
+        current.member_identity == retained.member_identity
+            && (current.member_identity.is_some() || current.field == retained.field)
+            && current.placement == retained.placement
+    };
+    if entries_are_sorted(&current.entries) && entries_are_sorted(&retained.entries) {
+        return current
+            .entries
+            .iter()
+            .zip(&retained.entries)
+            .all(|(current, retained)| entries_match(current, retained));
+    }
+
     sorted_entries(current)
         .into_iter()
         .zip(sorted_entries(retained))
-        .all(|(current, retained)| {
-            current.member_identity == retained.member_identity
-                && (current.member_identity.is_some() || current.field == retained.field)
-                && current.placement == retained.placement
-        })
+        .all(|(current, retained)| entries_match(current, retained))
 }
 
 fn member_sort_key(entry: &LayoutFieldEntryReport) -> (u8, u64, &str) {

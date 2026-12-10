@@ -8,27 +8,33 @@ pub fn conventional_sum_geometry(
     common_fields: impl IntoIterator<Item = StorageGeometry>,
     cases: impl IntoIterator<Item = impl IntoIterator<Item = StorageGeometry>>,
 ) -> Result<ConventionalSumGeometry, AggregateGeometryError> {
-    let cases: Vec<Vec<StorageGeometry>> = cases
-        .into_iter()
-        .map(|fields| fields.into_iter().collect())
-        .collect();
-    if cases.is_empty() {
+    let cases_iter = cases.into_iter();
+    let mut all_fields = Vec::new();
+    let mut case_ends = Vec::with_capacity(cases_iter.size_hint().0);
+    let mut payload_alignment = 1;
+    for case_fields in cases_iter {
+        for field in case_fields {
+            valid_alignment(field.byte_alignment)?;
+            payload_alignment = payload_alignment.max(field.byte_alignment);
+            all_fields.push(field);
+        }
+        case_ends.push(all_fields.len());
+    }
+    if case_ends.is_empty() {
         return Err(AggregateGeometryError::EmptyCaseSet);
     }
     valid_alignment(tag.byte_alignment)?;
     let (common_field_offsets, common) = pack_fields_at(common_fields, tag.byte_size)?;
-    let mut payload_alignment = 1;
-    for field in cases.iter().flatten() {
-        valid_alignment(field.byte_alignment)?;
-        payload_alignment = payload_alignment.max(field.byte_alignment);
-    }
     let payload_byte_offset = align_up(common.byte_size, payload_alignment)?;
     let mut end = common.byte_size;
-    let mut case_field_offsets = Vec::with_capacity(cases.len());
-    for fields in cases {
-        let (offsets, geometry) = pack_fields_at(fields, payload_byte_offset)?;
+    let mut case_field_offsets = Vec::with_capacity(case_ends.len());
+    let mut start = 0;
+    for stop in case_ends {
+        let (offsets, geometry) =
+            pack_fields_at(all_fields[start..stop].iter().copied(), payload_byte_offset)?;
         end = end.max(geometry.byte_size);
         case_field_offsets.push(offsets);
+        start = stop;
     }
     let byte_alignment = tag
         .byte_alignment
