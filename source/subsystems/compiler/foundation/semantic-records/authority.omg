@@ -1,0 +1,263 @@
+// Physical terminal-authority classes, crash causes, filesystem facets, and bitset dispositions.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/authority/` 1:1.
+
+public const CRASH_TRAP: u8 = 0u8;
+public const CRASH_ABORT: u8 = 1u8;
+
+// D45 closed physical terminal-authority vocabulary (canonical wire tags 0..=15).
+public const AUTH_FS_CONTENT_READ: u8 = 0u8;
+public const AUTH_FS_CONTENT_WRITE: u8 = 1u8;
+public const AUTH_FS_METADATA_QUERY: u8 = 2u8;
+public const AUTH_DIR_ENUMERATION: u8 = 3u8;
+public const AUTH_FS_NAMESPACE_MUTATION: u8 = 4u8;
+public const AUTH_FS_METADATA_MUTATION: u8 = 5u8;
+public const AUTH_PROCESS_OUTPUT: u8 = 6u8;
+public const AUTH_PROCESS_TERMINATION: u8 = 7u8;
+public const AUTH_MACHINE_CONTROL: u8 = 8u8;
+public const AUTH_PORT_IO: u8 = 9u8;
+public const AUTH_INTERRUPT_CONTROL: u8 = 10u8;
+public const AUTH_INTERRUPT_ENTRY: u8 = 11u8;
+public const AUTH_ROOT_MEMORY_ACCESS: u8 = 12u8;
+public const AUTH_PROCESS_INPUT: u8 = 13u8;
+public const AUTH_HOST_NETWORK_STACK: u8 = 14u8;
+public const AUTH_OFF_MACHINE_NETWORK_TRANSMIT: u8 = 15u8;
+public const AUTH_CLASS_COUNT: u8 = 16u8;
+public const AUTH_CLASS_NONE: u8 = 255u8;
+
+// Portable filesystem authority facets (0..=5).
+public const FS_FACET_CONTENT_READ: u8 = 0u8;
+public const FS_FACET_CONTENT_WRITE: u8 = 1u8;
+public const FS_FACET_METADATA_QUERY: u8 = 2u8;
+public const FS_FACET_DIRECTORY_ENUMERATION: u8 = 3u8;
+public const FS_FACET_NAMESPACE_MUTATION: u8 = 4u8;
+public const FS_FACET_METADATA_MUTATION: u8 = 5u8;
+
+// Compact canonical set of `TerminalAuthorityClass` tags backed by a 16-bit bitmask.
+public data TerminalAuthorityDisposition [copy] {
+    mask: u16;
+}
+
+public data OptDisposition [copy] {
+    some: bool;
+    disposition: TerminalAuthorityDisposition;
+}
+
+public machine authority_class_is_valid(
+    tag: u8
+) -> bool {
+    tag < AUTH_CLASS_COUNT
+}
+
+public machine authority_class_bit(
+    tag: u8
+) -> u16 {
+    match tag {
+        0u8 -> 1u16,
+        1u8 -> 2u16,
+        2u8 -> 4u16,
+        3u8 -> 8u16,
+        4u8 -> 16u16,
+        5u8 -> 32u16,
+        6u8 -> 64u16,
+        7u8 -> 128u16,
+        8u8 -> 256u16,
+        9u8 -> 512u16,
+        10u8 -> 1024u16,
+        11u8 -> 2048u16,
+        12u8 -> 4096u16,
+        13u8 -> 8192u16,
+        14u8 -> 16384u16,
+        15u8 -> 32768u16,
+        _ -> 0u16
+    }
+}
+
+public machine fs_facet_to_authority_class(
+    facet: u8
+) -> u8 {
+    match facet {
+        0u8 -> AUTH_FS_CONTENT_READ,
+        1u8 -> AUTH_FS_CONTENT_WRITE,
+        2u8 -> AUTH_FS_METADATA_QUERY,
+        3u8 -> AUTH_DIR_ENUMERATION,
+        4u8 -> AUTH_FS_NAMESPACE_MUTATION,
+        5u8 -> AUTH_FS_METADATA_MUTATION,
+        _ -> AUTH_CLASS_NONE
+    }
+}
+
+public machine disposition_empty(
+) -> TerminalAuthorityDisposition {
+    TerminalAuthorityDisposition { mask: 0u16 }
+}
+
+// Validates that `tags` are all valid (< 16) and strictly increasing (canonical wire order).
+public machine disposition_try_from_canonical_tags(
+    tags: @[u8]
+) -> OptDisposition
+    terminates?
+{
+    scan(tags, 0u64, false, 0u8, 0u16)
+
+    machine scan(
+        tags: @[u8],
+        i: u64,
+        has_prev: bool,
+        prev: u8,
+        mask: u16
+    ) -> OptDisposition
+        requires i <= tags.length
+        terminates?
+    {
+        transition i < tags.length {
+            true -> step(tags, i, has_prev, prev, mask),
+            _ -> OptDisposition {
+                    some: true,
+                    disposition: TerminalAuthorityDisposition { mask: mask }
+                }
+        }
+    }
+
+    machine step(
+        tags: @[u8],
+        i: u64,
+        has_prev: bool,
+        prev: u8,
+        mask: u16
+    ) -> OptDisposition
+        requires i < tags.length
+        terminates?
+    {
+        let tag: u8 = tags[i];
+        match tag < AUTH_CLASS_COUNT && (!has_prev || tag > prev) {
+            true -> scan(tags, i + 1u64, true, tag, mask | authority_class_bit(tag)),
+            _ -> OptDisposition { some: false, disposition: disposition_empty() }
+        }
+    }
+}
+
+// Deduplicates and canonicalizes an arbitrary slice of authority class tags.
+public machine disposition_from_tags(
+    tags: @[u8]
+) -> TerminalAuthorityDisposition
+    terminates?
+{
+    loop_tags(tags, 0u64, 0u16)
+
+    machine loop_tags(
+        tags: @[u8],
+        i: u64,
+        mask: u16
+    ) -> TerminalAuthorityDisposition
+        requires i <= tags.length
+        terminates?
+    {
+        transition i < tags.length {
+            true -> loop_tags(tags, i + 1u64, mask | authority_class_bit(tags[i])),
+            _ -> TerminalAuthorityDisposition { mask: mask }
+        }
+    }
+}
+
+public machine disposition_from_fs_facets(
+    facets: @[u8]
+) -> TerminalAuthorityDisposition
+    terminates?
+{
+    loop_facets(facets, 0u64, 0u16)
+
+    machine loop_facets(
+        facets: @[u8],
+        i: u64,
+        mask: u16
+    ) -> TerminalAuthorityDisposition
+        requires i <= facets.length
+        terminates?
+    {
+        transition i < facets.length {
+            true -> loop_facets(facets, i + 1u64, mask | authority_class_bit(fs_facet_to_authority_class(facets[i]))),
+            _ -> TerminalAuthorityDisposition { mask: mask }
+        }
+    }
+}
+
+public machine disposition_contains_all(
+    self_disp: TerminalAuthorityDisposition,
+    other: TerminalAuthorityDisposition
+) -> bool {
+    (other.mask & (~self_disp.mask)) == 0u16
+}
+
+// Returns the lowest canonical tag present in `other` and absent from `self_disp`, or `AUTH_CLASS_NONE`.
+public machine disposition_first_missing(
+    self_disp: TerminalAuthorityDisposition,
+    other: TerminalAuthorityDisposition
+) -> u8
+    terminates?
+{
+    let missing: u16 = other.mask & (~self_disp.mask);
+    match missing == 0u16 {
+        true -> AUTH_CLASS_NONE,
+        _ -> find_first(missing, 0u8)
+    }
+
+    machine find_first(
+        missing: u16,
+        tag: u8
+    ) -> u8
+        requires tag <= AUTH_CLASS_COUNT
+        terminates?
+    {
+        transition tag < AUTH_CLASS_COUNT {
+            true ->
+                match (missing & authority_class_bit(tag)) != 0u16 {
+                    true -> tag,
+                    _ -> find_first(missing, tag + 1u8)
+                },
+            _ -> AUTH_CLASS_NONE
+        }
+    }
+}
+
+// Writes the canonical sorted tag list into `out` and returns the count written.
+public machine disposition_write_canonical_tags(
+    disp: TerminalAuthorityDisposition,
+    out: @mutable [u8]
+) -> u64
+    requires out.length >= 16u64
+    terminates?
+{
+    emit(disp.mask, 0u8, out, 0u64)
+
+    machine emit(
+        mask: u16,
+        tag: u8,
+        out: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires tag <= 16u8 && written <= (tag as u64) && out.length >= 16u64
+        terminates?
+    {
+        transition tag < 16u8 {
+            true ->
+                match (mask & authority_class_bit(tag)) != 0u16 {
+                    true -> write_one(mask, tag, out, written),
+                    _ -> emit(mask, tag + 1u8, out, written)
+                },
+            _ -> written
+        }
+    }
+
+    machine write_one(
+        mask: u16,
+        tag: u8,
+        out: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires tag < 16u8 && written <= (tag as u64) && out.length >= 16u64
+        terminates?
+    {
+        out[written] = tag;
+        emit(mask, tag + 1u8, out, written + 1u64)
+    }
+}

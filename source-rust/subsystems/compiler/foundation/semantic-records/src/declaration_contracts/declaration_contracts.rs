@@ -211,15 +211,16 @@ impl RankingViewId {
     }
 
     pub fn from_catalog_declaration(namespace: &str, name: &str) -> Option<RankingViewDeclaration> {
-        [
-            Self::NAT_DESCENDING,
-            Self::NAT_BOUNDED_DISTANCE,
-            Self::SLICE_LENGTH,
-            Self::NAT_INCREASING_TO,
-        ]
-        .into_iter()
-        .filter_map(Self::catalog_declaration)
-        .find(|declaration| declaration.namespace == namespace && declaration.name == name)
+        if namespace != "Nat" {
+            return None;
+        }
+        let id = match name {
+            "Descending" => Self::NAT_DESCENDING,
+            "BoundedDistance" => Self::NAT_BOUNDED_DISTANCE,
+            "IncreasingTo" => Self::NAT_INCREASING_TO,
+            _ => return None,
+        };
+        id.catalog_declaration()
     }
 }
 

@@ -1,0 +1,420 @@
+// External binding mechanisms, ranking view catalog, invocation path formatting, and deferred service tags.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/declaration_contracts/` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+// ExternalBindingMechanism tags.
+public const EXT_BIND_SYSCALL: u8 = 0u8;
+public const EXT_BIND_COMPILER_INTRINSIC: u8 = 1u8;
+public const EXT_BIND_VTABLE_SLOT: u8 = 2u8;
+public const EXT_BIND_VTABLE_FIELD: u8 = 3u8;
+public const EXT_BIND_TABLE_FUNCTION: u8 = 4u8;
+
+// RankingViewId canonical values.
+public const RANKING_VIEW_NULL: u32 = 0u32;
+public const RANKING_VIEW_NAT_DESCENDING: u32 = 1u32;
+public const RANKING_VIEW_NAT_BOUNDED_DISTANCE: u32 = 2u32;
+public const RANKING_VIEW_SLICE_LENGTH: u32 = 3u32;
+public const RANKING_VIEW_NAT_INCREASING_TO: u32 = 4u32;
+
+// InvocationStep kinds.
+public const INVOC_STEP_FIELD: u8 = 0u8;
+public const INVOC_STEP_FIXED_INDEX: u8 = 1u8;
+public const INVOC_STEP_CASE: u8 = 2u8;
+public const INVOC_STEP_REFERENT: u8 = 3u8;
+public const INVOC_STEP_ELEMENT: u8 = 4u8;
+
+const PATH_NAT_DESCENDING: [u8; 15] = "Nat::Descending";
+const PATH_NAT_BOUNDED_DISTANCE: [u8; 20] = "Nat::BoundedDistance";
+const PATH_SLICE_LENGTH: [u8; 13] = "Slice::Length";
+const PATH_NAT_INCREASING_TO: [u8; 17] = "Nat::IncreasingTo";
+
+const NS_NAT: [u8; 3] = "Nat";
+const NAME_DESCENDING: [u8; 10] = "Descending";
+const NAME_BOUNDED_DISTANCE: [u8; 15] = "BoundedDistance";
+const NAME_INCREASING_TO: [u8; 12] = "IncreasingTo";
+
+const DEFERRED_PREFIX: [u8; 25] = "deferred-product-service(";
+
+public data RankingViewCatalogRow [copy] {
+    valid: bool;
+    view_id: u32;
+    subject_count: u64;
+}
+
+public data InvocationStepView [copy] {
+    kind: u8;
+    name_start: u64;
+    name_len: u64;
+    fixed_index: u64;
+}
+
+public data DeferredSliceRange [copy] {
+    some: bool;
+    start: u64;
+    end: u64;
+}
+
+public machine ext_binding_identity_tag(
+    mechanism: u8
+) -> u8 {
+    match mechanism {
+        0u8 -> 2u8,
+        1u8 -> 3u8,
+        2u8 -> 4u8,
+        3u8 -> 5u8,
+        4u8 -> 6u8,
+        _ -> 0u8
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> cmp_loop(a, b, 0u64),
+        _ -> false
+    }
+
+    machine cmp_loop(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> cmp_loop(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine ranking_view_from_canonical_path(
+    path: @[u8]
+) -> u32
+    terminates?
+{
+    match bytes_eq(path, @PATH_NAT_DESCENDING[..]) {
+        true -> RANKING_VIEW_NAT_DESCENDING,
+        _ ->
+            match bytes_eq(path, @PATH_NAT_BOUNDED_DISTANCE[..]) {
+                true -> RANKING_VIEW_NAT_BOUNDED_DISTANCE,
+                _ ->
+                    match bytes_eq(path, @PATH_SLICE_LENGTH[..]) {
+                        true -> RANKING_VIEW_SLICE_LENGTH,
+                        _ ->
+                            match bytes_eq(path, @PATH_NAT_INCREASING_TO[..]) {
+                                true -> RANKING_VIEW_NAT_INCREASING_TO,
+                                _ -> RANKING_VIEW_NULL
+                            }
+                    }
+            }
+    }
+}
+
+public machine ranking_view_write_canonical_path(
+    view_id: u32,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    match view_id {
+        1u32 -> |cb|::write_bytes(out, pos, @PATH_NAT_DESCENDING[..]),
+        2u32 -> |cb|::write_bytes(out, pos, @PATH_NAT_BOUNDED_DISTANCE[..]),
+        3u32 -> |cb|::write_bytes(out, pos, @PATH_SLICE_LENGTH[..]),
+        4u32 -> |cb|::write_bytes(out, pos, @PATH_NAT_INCREASING_TO[..]),
+        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+    }
+}
+
+public machine ranking_view_catalog_row(
+    view_id: u32
+) -> RankingViewCatalogRow {
+    match view_id {
+        1u32 -> RankingViewCatalogRow { valid: true, view_id: 1u32, subject_count: 1u64 },
+        2u32 -> RankingViewCatalogRow { valid: true, view_id: 2u32, subject_count: 2u64 },
+        4u32 -> RankingViewCatalogRow { valid: true, view_id: 4u32, subject_count: 2u64 },
+        _ -> RankingViewCatalogRow { valid: false, view_id: 0u32, subject_count: 0u64 }
+    }
+}
+
+public machine ranking_view_from_catalog_declaration(
+    namespace: @[u8],
+    name: @[u8]
+) -> RankingViewCatalogRow
+    terminates?
+{
+    match bytes_eq(namespace, @NS_NAT[..]) {
+        false -> RankingViewCatalogRow { valid: false, view_id: 0u32, subject_count: 0u64 },
+        true ->
+            match bytes_eq(name, @NAME_DESCENDING[..]) {
+                true -> ranking_view_catalog_row(RANKING_VIEW_NAT_DESCENDING),
+                _ ->
+                    match bytes_eq(name, @NAME_BOUNDED_DISTANCE[..]) {
+                        true -> ranking_view_catalog_row(RANKING_VIEW_NAT_BOUNDED_DISTANCE),
+                        _ ->
+                            match bytes_eq(name, @NAME_INCREASING_TO[..]) {
+                                true -> ranking_view_catalog_row(RANKING_VIEW_NAT_INCREASING_TO),
+                                _ -> RankingViewCatalogRow { valid: false, view_id: 0u32, subject_count: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+// Formats a `u64` in canonical base-10 into `out` starting at `pos`.
+machine write_u64_decimal(
+    value: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    mutable rev: [u8; 20];
+    let count: u64 = extract_digits(value, @mutable rev, 0u64);
+    write_reversed(@rev[..], count, out, pos)
+
+    machine extract_digits(
+        rem: u64,
+        buf: @mutable [u8; 20],
+        idx: u64
+    ) -> u64
+        requires idx <= 20u64
+        ensures result <= 20u64
+        terminates?
+    {
+        transition idx < 20u64 {
+            true -> write_digit(rem, buf, idx),
+            _ -> idx
+        }
+    }
+
+    machine write_digit(
+        rem: u64,
+        buf: @mutable [u8; 20],
+        idx: u64
+    ) -> u64
+        requires idx < 20u64
+        ensures result <= 20u64
+        terminates?
+    {
+        buf[idx] = ((rem % 10u64) as u8) + 48u8;
+        let next: u64 = rem / 10u64;
+        match next == 0u64 {
+            true -> idx + 1u64,
+            _ -> extract_digits(next, buf, idx + 1u64)
+        }
+    }
+
+    machine write_reversed(
+        rev: @[u8],
+        count: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires count <= rev.length && pos <= out.length
+        terminates?
+    {
+        transition count > 0u64 {
+            true -> emit_one(rev, count - 1u64, out, pos),
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+
+    machine emit_one(
+        rev: @[u8],
+        idx: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires idx < rev.length && pos <= out.length
+        terminates?
+    {
+        let wr: |cb|::WriteResult = |cb|::write_byte(out, pos, rev[idx]);
+        match wr.ok && wr.next_pos <= out.length {
+            true -> write_reversed(rev, idx, out, wr.next_pos),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        }
+    }
+}
+
+// Formats an invocation path (`.field`, `::Case`, `[idx]`, `.*`, `[*]`) into `out`.
+public machine format_invocation_path(
+    steps: @[InvocationStepView],
+    names: @[u8],
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    loop_steps(steps, 0u64, names, out, pos)
+
+    machine loop_steps(
+        steps: @[InvocationStepView],
+        i: u64,
+        names: @[u8],
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires i <= steps.length && pos <= out.length
+        terminates?
+    {
+        transition i < steps.length {
+            true -> emit_step(steps, i, names, out, pos),
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+
+    machine emit_step(
+        steps: @[InvocationStepView],
+        i: u64,
+        names: @[u8],
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires i < steps.length && pos <= out.length
+        terminates?
+    {
+        let step: InvocationStepView = steps[i];
+        let wr: |cb|::WriteResult = match step.kind {
+            0u8 -> emit_named(step, names, out, pos, false),
+            1u8 -> emit_fixed_index(step.fixed_index, out, pos),
+            2u8 -> emit_named(step, names, out, pos, true),
+            3u8 -> emit_referent(out, pos),
+            4u8 -> emit_element(out, pos),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        };
+        match wr.ok && wr.next_pos <= out.length {
+            true -> loop_steps(steps, i + 1u64, names, out, wr.next_pos),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        }
+    }
+
+    machine emit_named(
+        step: InvocationStepView,
+        names: @[u8],
+        out: @mutable [u8],
+        pos: u64,
+        is_case: bool
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        match step.name_start <= names.length && step.name_len <= names.length - step.name_start {
+            false -> |cb|::WriteResult { ok: false, next_pos: pos },
+            true -> write_prefix_and_name(step, names, out, pos, is_case)
+        }
+    }
+
+    machine write_prefix_and_name(
+        step: InvocationStepView,
+        names: @[u8],
+        out: @mutable [u8],
+        pos: u64,
+        is_case: bool
+    ) -> |cb|::WriteResult
+        requires pos <= out.length && step.name_start <= names.length && step.name_len <= names.length - step.name_start
+        terminates?
+    {
+        let p_res: |cb|::WriteResult = match is_case {
+            true -> write_double_colon(out, pos),
+            _ -> |cb|::write_byte(out, pos, 46u8) // '.'
+        };
+        match p_res.ok && p_res.next_pos <= out.length {
+            true -> |cb|::write_bytes(out, p_res.next_pos, @names[step.name_start..(step.name_start + step.name_len)]),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        }
+    }
+
+    machine write_double_colon(
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        let colons: [u8; 2] = "::";
+        |cb|::write_bytes(out, pos, @colons[..])
+    }
+
+    machine emit_fixed_index(
+        index: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 91u8); // '['
+        match w1.ok && w1.next_pos <= out.length {
+            false -> |cb|::WriteResult { ok: false, next_pos: pos },
+            true -> finish_index(index, out, w1.next_pos)
+        }
+    }
+
+    machine finish_index(
+        index: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        let w2: |cb|::WriteResult = write_u64_decimal(index, out, pos);
+        match w2.ok && w2.next_pos <= out.length {
+            true -> |cb|::write_byte(out, w2.next_pos, 93u8), // ']'
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        }
+    }
+
+    machine emit_referent(
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        let s: [u8; 2] = ".*";
+        |cb|::write_bytes(out, pos, @s[..])
+    }
+
+    machine emit_element(
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        let s: [u8; 3] = "[*]";
+        |cb|::write_bytes(out, pos, @s[..])
+    }
+}
+
+// Strips `deferred-product-service(<path>)` returning `[start, end)` for `<path>`.
+public machine strip_deferred_service_path(
+    service: @[u8]
+) -> DeferredSliceRange
+    terminates?
+{
+    match service.length >= 26u64 {
+        false -> DeferredSliceRange { some: false, start: 0u64, end: 0u64 },
+        true ->
+            match service[service.length - 1u64] == 41u8 && bytes_eq(@service[..25u64], @DEFERRED_PREFIX[..]) {
+                true -> DeferredSliceRange { some: true, start: 25u64, end: service.length - 1u64 },
+                _ -> DeferredSliceRange { some: false, start: 0u64, end: 0u64 }
+            }
+    }
+}

@@ -15,14 +15,26 @@ pub type InvocationPathSegment = InvocationStep;
 /// Format an already-resolved field path for diagnostics, not for identity.
 pub fn display_invocation_path(path: &[InvocationPathSegment]) -> String {
     use std::fmt::Write;
-    let mut out = String::new();
+    let capacity: usize = path
+        .iter()
+        .map(|step| match step {
+            InvocationPathSegment::Field(name) => 1 + name.len(),
+            InvocationPathSegment::Case(name) => 2 + name.len(),
+            InvocationPathSegment::FixedIndex(_) => 4,
+            InvocationPathSegment::Referent => 2,
+            InvocationPathSegment::Element => 3,
+        })
+        .sum();
+    let mut out = String::with_capacity(capacity);
     for step in path {
         match step {
             InvocationPathSegment::Field(name) => {
-                let _ = write!(out, ".{name}");
+                out.push('.');
+                out.push_str(name);
             }
             InvocationPathSegment::Case(name) => {
-                let _ = write!(out, "::{name}");
+                out.push_str("::");
+                out.push_str(name);
             }
             InvocationPathSegment::FixedIndex(index) => {
                 let _ = write!(out, "[{index}]");

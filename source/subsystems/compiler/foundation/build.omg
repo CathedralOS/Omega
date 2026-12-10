@@ -7,6 +7,7 @@ use numerics/numerics_test.omg as numtest;
 use declaration-identity/declaration_identity_test.omg as ditest;
 use numeric-literals/numeric_literals_test.omg as nltest;
 use language-core/language_core_test.omg as lctest;
+use semantic-records/semantic_records_test.omg as srtest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -21,4 +22,5 @@ machine build(
     _ = builder.tests.group::<|ditest|::DeclIdTests::run>();
     _ = builder.tests.group::<|nltest|::NumericLiteralsTests::run, |nltest|::with_numlit_bufs>();
     _ = builder.tests.group::<|lctest|::LanguageCoreTests::run>();
+    _ = builder.tests.group::<|srtest|::SemanticRecordsTests::run, |srtest|::with_semantic_records_bufs>();
 }
