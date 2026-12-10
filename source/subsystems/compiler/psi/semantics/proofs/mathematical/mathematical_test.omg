@@ -1,0 +1,158 @@
+use levels.omg as lv;
+
+public trait PsiMathematicalKernelTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine zero_nodes(
+    buf: @mutable [|lv|::LevelNode],
+    i: u64
+)
+    requires i <= buf.length
+    terminates?
+{
+    transition i < buf.length {
+        true -> {
+            buf[i] = |lv|::level_node_empty();
+            zero_nodes(buf, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine test_level_folding_arity_and_instantiation()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable arena: [|lv|::LevelNode; 64];
+    zero_nodes(@mutable arena[..], 0u64);
+    mutable len: u32 = 0u32;
+
+    let c2: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, 2u32);
+    require_true(c2.status == |lv|::LEVEL_OK);
+    len = c2.next_len;
+
+    let c5: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, 5u32);
+    require_true(c5.status == |lv|::LEVEL_OK);
+    len = c5.next_len;
+
+    let c_max: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, |lv|::U32_MAX);
+    require_true(c_max.status == |lv|::LEVEL_OK);
+    len = c_max.next_len;
+
+    // Constant successor folds and refuses u32::MAX overflow.
+    let c3: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], len, c2.handle);
+    require_true(c3.status == |lv|::LEVEL_OK);
+    len = c3.next_len;
+    require_true(|lv|::level_successor(@mutable arena[..], len, c_max.handle).status == |lv|::LEVEL_ERR_OVERFLOW);
+
+    // Constant maximum folds.
+    let m25: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, c3.handle, c5.handle);
+    require_true(m25.status == |lv|::LEVEL_OK);
+    len = m25.next_len;
+    require_true(|lv|::levels_equal(@arena[..], len, m25.handle, c5.handle));
+
+    // Parameter arity & instantiation: max(succ(u0), u2) with [c2, c3, c5] -> max(3, 5) == 5.
+    let p0: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], len, 0u32);
+    require_true(p0.status == |lv|::LEVEL_OK);
+    len = p0.next_len;
+    let p2: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], len, 2u32);
+    require_true(p2.status == |lv|::LEVEL_OK);
+    len = p2.next_len;
+    let sp0: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], len, p0.handle);
+    require_true(sp0.status == |lv|::LEVEL_OK);
+    len = sp0.next_len;
+    let expr: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, sp0.handle, p2.handle);
+    require_true(expr.status == |lv|::LEVEL_OK);
+    len = expr.next_len;
+
+    require_true(|lv|::level_parameter_arity(@arena[..], len, expr.handle) == 3u32);
+
+    let args: [u32; 3] = [c2.handle, c3.handle, c5.handle];
+    let inst: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @args[..]);
+    require_true(inst.status == |lv|::LEVEL_OK);
+    len = inst.next_len;
+    require_true(|lv|::levels_equal(@arena[..], len, inst.handle, c5.handle));
+
+    // Missing parameter 2 fails closed with unbound_param == 2.
+    let short_args: [u32; 2] = [c2.handle, c3.handle];
+    let bad: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @short_args[..]);
+    require_true(bad.status == |lv|::LEVEL_ERR_UNBOUND_PARAMETER && bad.unbound_param == 2u32);
+}
+
+public machine test_normal_form_equality_inequality_and_sorts()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable arena: [|lv|::LevelNode; 64];
+    zero_nodes(@mutable arena[..], 0u64);
+    mutable len: u32 = 0u32;
+
+    let c0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, 0u32);
+    len = c0.next_len;
+    let c1: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, 1u32);
+    len = c1.next_len;
+    let u0: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], len, 0u32);
+    len = u0.next_len;
+    let u1: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], len, 1u32);
+    len = u1.next_len;
+    let su0: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], len, u0.handle);
+    len = su0.next_len;
+    let su1: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], len, u1.handle);
+    len = su1.next_len;
+
+    // max(u0, 0) == u0 and max(u0, succ(u0)) == succ(u0).
+    let m_u0_0: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, u0.handle, c0.handle);
+    len = m_u0_0.next_len;
+    require_true(|lv|::levels_equal(@arena[..], len, m_u0_0.handle, u0.handle));
+
+    let m_u0_su0: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, u0.handle, su0.handle);
+    len = m_u0_su0.next_len;
+    require_true(|lv|::levels_equal(@arena[..], len, m_u0_su0.handle, su0.handle));
+
+    // succ(max(u0, u1)) == max(succ(u1), succ(u0)).
+    let m_01: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, u0.handle, u1.handle);
+    len = m_01.next_len;
+    let s_m01: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], len, m_01.handle);
+    len = s_m01.next_len;
+    let m_s1_s0: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, su1.handle, su0.handle);
+    len = m_s1_s0.next_len;
+    require_true(|lv|::levels_equal(@arena[..], len, s_m01.handle, m_s1_s0.handle));
+
+    // Inequality checks: 0 <= u0, u0 <= succ(u0), !(succ(u0) <= u0), !(u0 <= u1), max(u0, 1) <= succ(max(u0, u1)).
+    require_true(|lv|::level_leq(@arena[..], len, c0.handle, u0.handle));
+    require_true(|lv|::level_leq(@arena[..], len, u0.handle, su0.handle));
+    require_true(!|lv|::level_leq(@arena[..], len, su0.handle, u0.handle));
+    require_true(!|lv|::level_leq(@arena[..], len, u0.handle, u1.handle));
+    let m_u0_1: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, u0.handle, c1.handle);
+    len = m_u0_1.next_len;
+    require_true(|lv|::level_leq(@arena[..], len, m_u0_1.handle, s_m01.handle));
+    require_true(!|lv|::level_leq(@arena[..], len, s_m01.handle, m_u0_1.handle));
+
+    // Sorts distinguish Type vs Strict even on equal levels.
+    let t_a: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_TYPE, level: s_m01.handle };
+    let t_b: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_TYPE, level: m_s1_s0.handle };
+    let s_b: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_STRICT, level: m_s1_s0.handle };
+    require_true(|lv|::sorts_equal(@arena[..], len, t_a, t_b));
+    require_true(!|lv|::sorts_equal(@arena[..], len, t_a, s_b));
+}

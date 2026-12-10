@@ -1,0 +1,8 @@
+use mathematical_test.omg as mtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_mathematical_kernel" };
+    _ = builder.tests.group::<|mtest|::PsiMathematicalKernelTests::run>();
+}

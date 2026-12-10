@@ -131,7 +131,7 @@ pub fn universe_parameter_arity(arena: &TermArena, roots: &[TermHandle]) -> u32 
         }
         seen[word] |= bit;
         match &node {
-            Term::Sort(sort) => arity = arity.max(sort.level().parameter_arity()),
+            Term::Sort(sort) => arity = arity.max(sort.level_ref().parameter_arity()),
             Term::Constant { levels, .. } => {
                 for level in levels {
                     arity = arity.max(level.parameter_arity());
@@ -228,11 +228,11 @@ impl Remapping<'_> {
                 }
             }
             (Self::Levels { arguments }, Term::Sort(sort)) => {
-                let old_level = sort.level();
+                let old_level = sort.level_ref();
                 if old_level.parameter_arity() == 0 {
                     return Ok(term);
                 }
-                let level = instantiate_level(&old_level, arguments)?;
+                let level = instantiate_level(old_level, arguments)?;
                 let sort = match sort {
                     Sort::Type(_) => Sort::Type(level),
                     Sort::Strict(_) => Sort::Strict(level),

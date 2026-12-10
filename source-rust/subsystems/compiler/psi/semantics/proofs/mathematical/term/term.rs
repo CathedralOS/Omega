@@ -32,10 +32,15 @@ pub enum Sort {
 }
 
 impl Sort {
-    pub fn level(&self) -> Level {
+    #[inline]
+    pub fn level_ref(&self) -> &Level {
         match self {
-            Sort::Type(level) | Sort::Strict(level) => level.clone(),
+            Sort::Type(level) | Sort::Strict(level) => level,
         }
+    }
+
+    pub fn level(&self) -> Level {
+        self.level_ref().clone()
     }
 
     pub fn is_strict(&self) -> bool {
