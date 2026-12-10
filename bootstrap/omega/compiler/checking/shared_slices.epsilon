@@ -512,8 +512,10 @@ machine OmegaScalarCompiler::parameter_order(
         }
     }
     machine guarded() {
-        transition (guard >= 0) &&
-            (self.guard_implies(OmegaGuardGoal::OrderedCells(left, left_offset, right, offset, strict), guard, truth) == 1) {
+        transition ((guard >= 0) &&
+            (self.guard_implies(OmegaGuardGoal::OrderedCells(left, left_offset, right, offset, strict), guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::OrderedCells(left, left_offset, right, offset, strict)) == 1) {
             true -> return 1
             _ -> entry_operands()
         }
@@ -529,8 +531,10 @@ machine OmegaScalarCompiler::parameter_order(
         }
     }
     machine required_strength() {
-        transition (strict == 1) && (guard >= 0) &&
-            (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, left_offset, right, offset), guard, truth) == 1) {
+        transition (strict == 1) && (((guard >= 0) &&
+            (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, left_offset, right, offset), guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::CellsNotEqual(left, left_offset, right, offset)) == 1)) {
             true -> bound(0, 0)
             _ -> bound(0, strict)
         }
@@ -1140,8 +1144,10 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine guarded() {
-        transition (guard >= 0) &&
-            (self.guard_implies(OmegaGuardGoal::IndexAtLength(index, slot, strict), guard, truth) == 1) {
+        transition ((guard >= 0) &&
+            (self.guard_implies(OmegaGuardGoal::IndexAtLength(index, slot, strict), guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::IndexAtLength(index, slot, strict)) == 1) {
             true -> return 1
             _ -> subtraction(self.immutable_value_source(index))
         }
