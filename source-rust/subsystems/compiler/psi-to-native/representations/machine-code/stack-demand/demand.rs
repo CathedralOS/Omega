@@ -3,7 +3,7 @@
 
 use function_identity::MachineFunctionIdentity;
 use semantic_vocabulary::MachineId;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use target::NativeTarget;
 use target_vocabulary::CallSiteOwner;
 use terminal_psi::TerminalPsiIdentity;
@@ -89,7 +89,9 @@ fn derive_physical_stack_demand_unchecked_entry(
     private_demands: Vec<(MachineFunctionIdentity, StackDemand)>,
 ) -> Result<StackDemand, Error> {
     let mut functions: Vec<_> = program.functions.iter().collect();
-    functions.sort_unstable_by_key(|function| function.machine);
+    if !functions.is_sorted_by_key(|function| function.machine) {
+        functions.sort_unstable_by_key(|function| function.machine);
+    }
     if let Some(pair) = functions
         .windows(2)
         .find(|pair| pair[0].machine == pair[1].machine)
@@ -107,13 +109,16 @@ fn derive_physical_stack_demand_unchecked_entry(
         hosted: BTreeSet::new(),
         compiler_imports: BTreeSet::new(),
     };
-    let private_index: Option<HashMap<MachineFunctionIdentity, usize>> =
+    let private_index: Option<Vec<([u8; function_identity::ENCODED_LEN], usize)>> =
         if private_demands.len() > 8 {
-            let mut map = HashMap::with_capacity(private_demands.len());
-            for (idx, (identity, _)) in private_demands.iter().enumerate() {
-                map.entry(*identity).or_insert(idx);
-            }
-            Some(map)
+            let mut index: Vec<([u8; function_identity::ENCODED_LEN], usize)> = private_demands
+                .iter()
+                .enumerate()
+                .map(|(idx, (identity, _))| (identity.to_bytes(), idx))
+                .collect();
+            index.sort_unstable();
+            index.dedup_by_key(|(key, _)| *key);
+            Some(index)
         } else {
             None
         };
@@ -121,7 +126,7 @@ fn derive_physical_stack_demand_unchecked_entry(
         root,
         &functions,
         &private_demands,
-        private_index.as_ref(),
+        private_index.as_deref(),
         &mut composition,
     )?;
     let mut peak_path = vec![functions[root].machine];
@@ -168,11 +173,15 @@ fn derive_physical_stack_demand_unchecked_entry(
 
 fn lookup_private_demand<'a>(
     private_demands: &'a [(MachineFunctionIdentity, StackDemand)],
-    private_index: Option<&HashMap<MachineFunctionIdentity, usize>>,
+    private_index: Option<&[([u8; function_identity::ENCODED_LEN], usize)]>,
     callback: &MachineFunctionIdentity,
 ) -> Option<&'a StackDemand> {
-    if let Some(map) = private_index {
-        map.get(callback).map(|&idx| &private_demands[idx].1)
+    if let Some(index) = private_index {
+        let key = callback.to_bytes();
+        index
+            .binary_search_by_key(&key, |(entry_key, _)| *entry_key)
+            .ok()
+            .map(|pos| &private_demands[index[pos].1].1)
     } else {
         private_demands
             .iter()
@@ -211,7 +220,7 @@ fn visit_iterative(
     root: usize,
     functions: &[&PhysicalStackFunction],
     private_demands: &[(MachineFunctionIdentity, StackDemand)],
-    private_index: Option<&HashMap<MachineFunctionIdentity, usize>>,
+    private_index: Option<&[([u8; function_identity::ENCODED_LEN], usize)]>,
     composition: &mut Composition,
 ) -> Result<u64, Error> {
     let mut stack = Vec::with_capacity(functions.len().min(64));

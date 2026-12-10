@@ -1,8 +1,8 @@
-use stack_demand_test.omg as sdtest;
+use stack_demand_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_stack_demand" };
-    _ = builder.tests.group::<|sdtest|::NativeStackDemandTests::run>();
+    _ = builder.tests.group::<|test|::NativeStackDemandTests::run>();
 }
