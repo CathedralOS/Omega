@@ -89,6 +89,9 @@ impl PackagePolicyBoundaryApplications {
                 .ok()
                 .and_then(|index| providers.plans().get(index))
                 .ok_or("closed application is outside the selected plans")?;
+            if plan.schema_declaration() != realization.operator_coordinate.identity() {
+                return Err("closed application selects a different operator declaration");
+            }
             let index = plan
                 .rows()
                 .binary_search_by(|row| {
@@ -103,9 +106,6 @@ impl PackagePolicyBoundaryApplications {
                 })
                 .map_err(|_| "closed application has no unique exact selected requirement")?;
             let row = &plan.rows()[index];
-            if plan.schema_declaration() != realization.operator_coordinate.identity() {
-                return Err("closed application selects a different operator declaration");
-            }
             match &realization.realization {
                 PackagePolicyBoundaryRealization::NongenericCheckedBody {
                     declaration,

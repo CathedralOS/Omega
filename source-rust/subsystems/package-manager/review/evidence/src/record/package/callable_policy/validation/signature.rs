@@ -11,7 +11,6 @@ use crate::record::{
     PackageReviewPropositionBinder, PackageReviewPropositionBinderKind,
     PackageReviewPropositionParameterSignature, PackageReviewTypeIdentity,
 };
-use application_identity::type_identity::normalize_requirement_lifetime_partition;
 
 pub(in crate::record) type Result = std::result::Result<(), &'static str>;
 
@@ -154,9 +153,10 @@ pub(super) fn validate(callable: &PackagePolicyCallable) -> Result {
             value_type(argument)?;
         }
         lifetimes(&conformance.trait_lifetime_arguments, &scope)?;
-        if conformance.requirement_lifetime_partition
-            != normalize_requirement_lifetime_partition(&conformance.trait_lifetime_arguments)
-        {
+        if !matches_normalized_lifetime_partition(
+            &conformance.trait_lifetime_arguments,
+            &conformance.requirement_lifetime_partition,
+        ) {
             return Err(
                 "requirement lifetime partition differs from its actual selected lifetimes",
             );
@@ -228,4 +228,48 @@ pub(in crate::record) fn lifetimes(ordinals: &[u32], scope: &Scope<'_>) -> Resul
     } else {
         Ok(())
     }
+}
+
+fn matches_normalized_lifetime_partition(arguments: &[u32], partition: &[u32]) -> bool {
+    if arguments.len() != partition.len() {
+        return false;
+    }
+    let mut first_seen = [0u32; 32];
+    let mut next_fresh = 0usize;
+    for (index, (&arg, &part)) in arguments.iter().zip(partition.iter()).enumerate() {
+        let class = part as usize;
+        if class == next_fresh {
+            let duplicate = if next_fresh <= first_seen.len() {
+                first_seen[..next_fresh].contains(&arg)
+            } else {
+                arguments[..index].contains(&arg)
+            };
+            if duplicate {
+                return false;
+            }
+            if next_fresh < first_seen.len() {
+                first_seen[next_fresh] = arg;
+            }
+            next_fresh += 1;
+        } else if class < next_fresh {
+            if class < first_seen.len() {
+                if first_seen[class] != arg {
+                    return false;
+                }
+            } else {
+                let Some(first_index) = partition[..index]
+                    .iter()
+                    .position(|&prior| prior as usize == class)
+                else {
+                    return false;
+                };
+                if arguments[first_index] != arg {
+                    return false;
+                }
+            }
+        } else {
+            return false;
+        }
+    }
+    true
 }

@@ -1,0 +1,8 @@
+use signature_and_declaration_validation_test.omg as sdvtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "signature_and_declaration_validation" };
+    _ = builder.tests.group::<|sdvtest|::SignatureAndDeclarationValidationTests::run>();
+}

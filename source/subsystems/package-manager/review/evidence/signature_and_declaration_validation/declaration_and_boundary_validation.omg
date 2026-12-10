@@ -1,0 +1,524 @@
+// Pure Omega port of review-evidence boundary realization lookup,
+// projected returned-borrow validation, and public data member/retired-identity checks.
+
+public data ProviderRowKey [copy] {
+    owner_id: u32;
+    path_id: u32;
+    // binding_kind: 1=CheckedAdapter, 2=CompilerIntrinsic, 3=Other
+    binding_kind: u8;
+    realization_decl_id: u32;
+    intrinsic_exec_id: u32;
+}
+
+public data ProviderPlanHeader [copy] {
+    schema_decl_id: u32;
+    first_row: u64;
+    row_count: u64;
+}
+
+public data BoundaryRealizationEntry [copy] {
+    operator_decl_id: u32;
+    operator_owner_id: u32;
+    requirement_path_id: u32;
+    selected_plan_index: u32;
+    // app_kind: 0=Empty, 1=Exact
+    app_kind: u8;
+    // real_kind: 0=NongenericCheckedBody, 1=SpecializedCheckedBody, 2=ExactCompilerIntrinsic
+    real_kind: u8;
+    decl_id: u32;
+    intrinsic_exec_id: u32;
+}
+
+// Validate a boundary realization against selected provider plans.
+// Checks plan.schema_declaration BEFORE binary searching plan.rows (fail-fast).
+// Status: 0=ok, 1=plan out of range, 2=schema decl mismatch, 3=row not found,
+// 4=application/realization kind mismatch, 5=binding/declaration mismatch.
+public machine validate_boundary_realization(
+    plans: @[ProviderPlanHeader],
+    rows: @[ProviderRowKey],
+    entry: BoundaryRealizationEntry
+) -> u8 {
+    let plan_idx: u64 = entry.selected_plan_index as u64;
+    match plan_idx >= plans.length {
+        true -> 1u8,
+        false -> {
+            let plan: ProviderPlanHeader = plans[plan_idx];
+            match plan.schema_decl_id != entry.operator_decl_id {
+                true -> 2u8,
+                false ->
+                    match plan.first_row > rows.length || rows.length - plan.first_row < plan.row_count {
+                        true -> 3u8,
+                        false -> {
+                            let found: u64 = binary_search_row(rows, plan.first_row, plan.row_count, entry.operator_owner_id, entry.requirement_path_id);
+                            match found >= rows.length {
+                                true -> 3u8,
+                                false -> {
+                                    let row: ProviderRowKey = rows[found];
+                                    match entry.real_kind == 0u8 {
+                                        true ->
+                                            match entry.app_kind != 0u8 {
+                                                true -> 4u8,
+                                                false ->
+                                                    match row.binding_kind != 1u8 || row.realization_decl_id != entry.decl_id || row.intrinsic_exec_id != 0u32 {
+                                                        true -> 5u8,
+                                                        false -> 0u8
+                                                    }
+                                            },
+                                        false ->
+                                            match entry.real_kind == 1u8 {
+                                                true ->
+                                                    match entry.app_kind != 1u8 {
+                                                        true -> 4u8,
+                                                        false ->
+                                                            match row.binding_kind != 1u8 || row.realization_decl_id != entry.decl_id || row.intrinsic_exec_id != 0u32 {
+                                                                true -> 5u8,
+                                                                false -> 0u8
+                                                            }
+                                                    },
+                                                false ->
+                                                    match entry.app_kind != 0u8 || row.binding_kind != 2u8 || row.intrinsic_exec_id != entry.intrinsic_exec_id {
+                                                        true -> 5u8,
+                                                        false -> 0u8
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine binary_search_row(
+        rows: @[ProviderRowKey],
+        base: u64,
+        count: u64,
+        target_owner: u32,
+        target_path: u32
+    ) -> u64
+        requires base <= rows.length
+        requires count <= rows.length - base
+    {
+        search(rows, base, base + count, target_owner, target_path, count)
+
+        machine search(
+            rows: @[ProviderRowKey],
+            lo: u64,
+            hi: u64,
+            target_owner: u32,
+            target_path: u32,
+            budget: u64
+        ) -> u64
+            requires lo <= hi
+            requires hi <= rows.length
+            terminates by budget
+        {
+            transition lo < hi && budget > 0u64 {
+                false -> rows.length,
+                true -> {
+                    let mid: u64 = lo + (hi - lo) / 2u64;
+                    let row: ProviderRowKey = rows[mid];
+                    let less: bool = row.owner_id < target_owner || (row.owner_id == target_owner && row.path_id < target_path);
+                    let eq: bool = row.owner_id == target_owner && row.path_id == target_path;
+                    match eq {
+                        true -> mid,
+                        false ->
+                            match less {
+                                true -> search(rows, mid + 1u64, hi, target_owner, target_path, budget - 1u64),
+                                false -> search(rows, lo, mid, target_owner, target_path, budget - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data BorrowOriginEntry [copy] {
+    // kind: 0=RootParameter, 1=Projected
+    kind: u8;
+    param_index: u32;
+    first_result: u64;
+    result_count: u64;
+}
+
+// Validate returned-borrow origins using caller-supplied reusable `scratch` buffer.
+// Fast-paths single-projected-origin requirements without sorting, and checks
+// root-borrow vs. empty-projected-path conflicts in a single pass.
+// Status: 0=ok, 1=param out of range, 2=invalid/empty projected result,
+// 3=root borrow conflicts with empty projected path, 4=duplicate projected path, 5=scratch overflow.
+public machine validate_projected_returned_borrows(
+    origins: @[BorrowOriginEntry],
+    // Encoded result path IDs: 0u32 means empty root path; nonzero means a valid member path ID.
+    result_path_ids: @[u32],
+    structural_param_count: u64,
+    has_return_type: bool,
+    scratch: @mutable [u32]
+) -> u8 {
+    walk(origins, result_path_ids, structural_param_count, has_return_type, scratch, 0u64, false, false, false, false, origins.length)
+
+    machine walk(
+        origins: @[BorrowOriginEntry],
+        result_path_ids: @[u32],
+        structural_param_count: u64,
+        has_return_type: bool,
+        scratch: @mutable [u32],
+        scratch_len: u64,
+        has_root: bool,
+        has_empty_proj: bool,
+        seen_proj: bool,
+        multi_proj: bool,
+        remaining: u64
+    ) -> u8
+        requires remaining <= origins.length
+        requires scratch_len <= scratch.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false ->
+                match scratch_len == 0u64 {
+                    true -> 0u8,
+                    false ->
+                        match has_root && has_empty_proj {
+                            true -> 3u8,
+                            false ->
+                                match multi_proj && scratch_len > 1u64 {
+                                    false -> 0u8,
+                                    true ->
+                                        match sort_and_check_unique(scratch, scratch_len) {
+                                            true -> 0u8,
+                                            false -> 4u8
+                                        }
+                                }
+                        }
+                },
+            true -> {
+                let idx: u64 = origins.length - remaining;
+                let o: BorrowOriginEntry = origins[idx];
+                match o.kind == 0u8 {
+                    true ->
+                        match (o.param_index as u64) >= structural_param_count {
+                            true -> 1u8,
+                            false ->
+                                walk(
+                                    origins,
+                                    result_path_ids,
+                                    structural_param_count,
+                                    has_return_type,
+                                    scratch,
+                                    scratch_len,
+                                    true,
+                                    has_empty_proj,
+                                    seen_proj,
+                                    multi_proj,
+                                    remaining - 1u64
+                                )
+                        },
+                    false ->
+                        match !has_return_type || o.result_count == 0u64 || o.first_result > result_path_ids.length || result_path_ids.length - o.first_result < o.result_count {
+                            true -> 2u8,
+                            false ->
+                                match scratch.length - scratch_len < o.result_count {
+                                    true -> 5u8,
+                                    false -> {
+                                        let res_flag: u8 = copy_and_check_strictly_ordered(
+                                            result_path_ids,
+                                            o.first_result,
+                                            o.result_count,
+                                            scratch,
+                                            scratch_len
+                                        );
+                                        // res_flag: 0=ok no empty, 1=ok has empty, 2=not strictly ordered
+                                        match res_flag == 2u8 {
+                                            true -> 2u8,
+                                            false -> {
+                                                let next_empty: bool = has_empty_proj || (res_flag == 1u8);
+                                                match has_root && next_empty {
+                                                    true -> 3u8,
+                                                    false ->
+                                                        walk(
+                                                            origins,
+                                                            result_path_ids,
+                                                            structural_param_count,
+                                                            has_return_type,
+                                                            scratch,
+                                                            scratch_len + o.result_count,
+                                                            has_root,
+                                                            next_empty,
+                                                            true,
+                                                            multi_proj || seen_proj,
+                                                            remaining - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine copy_and_check_strictly_ordered(
+        src: @[u32],
+        start: u64,
+        count: u64,
+        dst: @mutable [u32],
+        dst_start: u64
+    ) -> u8 {
+        step(src, start, dst, dst_start, false, 0u32, false, count)
+
+        machine step(
+            src: @[u32],
+            src_idx: u64,
+            dst: @mutable [u32],
+            dst_idx: u64,
+            has_prev: bool,
+            prev: u32,
+            saw_empty: bool,
+            remaining: u64
+        ) -> u8
+            terminates by remaining
+        {
+            transition remaining > 0u64 {
+                false ->
+                    match saw_empty {
+                        true -> 1u8,
+                        false -> 0u8
+                    },
+                true ->
+                    match src_idx < src.length && dst_idx < dst.length {
+                        false -> 2u8,
+                        true -> {
+                            let val: u32 = src[src_idx];
+                            match has_prev && val <= prev {
+                                true -> 2u8,
+                                false -> {
+                                    dst[dst_idx] = val;
+                                    step(src, src_idx + 1u64, dst, dst_idx + 1u64, true, val, saw_empty || (val == 0u32), remaining - 1u64)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine sort_and_check_unique(
+        buf: @mutable [u32],
+        len: u64
+    ) -> bool
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> true,
+            false -> {
+                sort_pass(buf, len, len - 1u64);
+                check_unique(buf, len - 1u64)
+            }
+        }
+
+        machine sort_pass(
+            buf: @mutable [u32],
+            len: u64,
+            remaining: u64
+        )
+            requires len <= buf.length
+            requires remaining <= len
+            terminates by remaining
+        {
+            transition remaining > 0u64 {
+                false -> {
+                },
+                true -> {
+                    let i: u64 = len - remaining;
+                    let key: u32 = buf[i];
+                    insert_down(buf, i, key);
+                    sort_pass(buf, len, remaining - 1u64)
+                }
+            }
+        }
+
+        machine insert_down(
+            buf: @mutable [u32],
+            pos: u64,
+            key: u32
+        )
+            requires pos < buf.length
+            terminates by pos
+        {
+            transition pos > 0u64 {
+                false -> {
+                    buf[0u64] = key;
+                },
+                true -> {
+                    let prev_i: u64 = pos - 1u64;
+                    let prev: u32 = buf[prev_i];
+                    match prev > key {
+                        true -> {
+                            buf[pos] = prev;
+                            insert_down(buf, prev_i, key)
+                        },
+                        false -> {
+                            buf[pos] = key;
+                        }
+                    }
+                }
+            }
+        }
+
+        machine check_unique(
+            buf: @[u32],
+            idx: u64
+        ) -> bool
+            requires idx < buf.length
+            terminates by idx
+        {
+            transition idx > 0u64 {
+                false -> true,
+                true -> {
+                    let prev: u64 = idx - 1u64;
+                    match buf[idx] == buf[prev] {
+                        true -> false,
+                        false -> check_unique(buf, prev)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data DataMemberCoordinate [copy] {
+    name_id: u32;
+    has_identity: bool;
+    identity: u64;
+}
+
+// Validate public data live members against duplicate names/identities and sorted retired identities.
+// Status: 0=ok, 1=retired not strictly sorted, 2=empty name, 3=duplicate live name/id, 4=reuses retired id.
+public machine validate_data_members(
+    members: @[DataMemberCoordinate],
+    retired_identities: @[u64]
+) -> u8 {
+    match !is_strictly_ordered_u64(retired_identities) {
+        true -> 1u8,
+        false -> walk(members, retired_identities, members.length)
+    }
+
+    machine is_strictly_ordered_u64(
+        values: @[u64]
+    ) -> bool {
+        match values.length <= 1u64 {
+            true -> true,
+            false -> step(values, values.length - 1u64)
+        }
+
+        machine step(
+            values: @[u64],
+            idx: u64
+        ) -> bool
+            requires idx < values.length
+            terminates by idx
+        {
+            transition idx > 0u64 {
+                false -> true,
+                true -> {
+                    let prev: u64 = idx - 1u64;
+                    match values[prev] >= values[idx] {
+                        true -> false,
+                        false -> step(values, prev)
+                    }
+                }
+            }
+        }
+    }
+
+    machine binary_contains_u64(
+        values: @[u64],
+        needle: u64
+    ) -> bool {
+        search(values, 0u64, values.length, needle, values.length)
+
+        machine search(
+            values: @[u64],
+            lo: u64,
+            hi: u64,
+            needle: u64,
+            budget: u64
+        ) -> bool
+            requires lo <= hi
+            requires hi <= values.length
+            terminates by budget
+        {
+            transition lo < hi && budget > 0u64 {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + (hi - lo) / 2u64;
+                    let cur: u64 = values[mid];
+                    match cur == needle {
+                        true -> true,
+                        false ->
+                            match cur < needle {
+                                true -> search(values, mid + 1u64, hi, needle, budget - 1u64),
+                                false -> search(values, lo, mid, needle, budget - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        members: @[DataMemberCoordinate],
+        retired: @[u64],
+        remaining: u64
+    ) -> u8
+        requires remaining <= members.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> 0u8,
+            true -> {
+                let idx: u64 = members.length - remaining;
+                let m: DataMemberCoordinate = members[idx];
+                match m.name_id == 0u32 {
+                    true -> 2u8,
+                    false ->
+                        match has_prior_duplicate(members, m, idx) {
+                            true -> 3u8,
+                            false ->
+                                match m.has_identity && binary_contains_u64(retired, m.identity) {
+                                    true -> 4u8,
+                                    false -> walk(members, retired, remaining - 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine has_prior_duplicate(
+        members: @[DataMemberCoordinate],
+        cur: DataMemberCoordinate,
+        len: u64
+    ) -> bool
+        requires len <= members.length
+        terminates by len
+    {
+        transition len > 0u64 {
+            false -> false,
+            true -> {
+                let pos: u64 = len - 1u64;
+                let p: DataMemberCoordinate = members[pos];
+                let dup_name: bool = p.name_id == cur.name_id;
+                let dup_id: bool = cur.has_identity && p.has_identity && p.identity == cur.identity;
+                match dup_name || dup_id {
+                    true -> true,
+                    false -> has_prior_duplicate(members, cur, pos)
+                }
+            }
+        }
+    }
+}
