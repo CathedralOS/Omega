@@ -135,26 +135,52 @@ pub const ASM_ARM_CLOBBERS: [&str; 29] = [
 pub fn scratch_register(
     name: &str,
 ) -> Option<(usize, super::AsmTargetApplicability, &'static str)> {
-    ASM_SCRATCH_NAMES
-        .iter()
-        .position(|candidate| *candidate == name)
-        .and_then(|index| {
-            if index < ASM_ZERO_FLAG_SLOT {
-                Some((
-                    index,
-                    super::AsmTargetApplicability::X86_64,
-                    ASM_SCRATCH_CLOBBERS[index],
-                ))
-            } else if index >= ASM_ARM_REGISTER_START {
-                Some((
-                    index,
-                    super::AsmTargetApplicability::Aarch64,
-                    ASM_ARM_CLOBBERS[index - ASM_ARM_REGISTER_START],
-                ))
-            } else {
-                None
+    let x86 = |index: usize| {
+        Some((
+            index,
+            super::AsmTargetApplicability::X86_64,
+            ASM_SCRATCH_CLOBBERS[index],
+        ))
+    };
+    match name {
+        "eax" => x86(0),
+        "ebx" => x86(1),
+        "ecx" => x86(2),
+        "edx" => x86(3),
+        "esi" => x86(4),
+        "edi" => x86(5),
+        "r8d" => x86(6),
+        "r9d" => x86(7),
+        "r10d" => x86(8),
+        "r11d" => x86(9),
+        "r12d" => x86(10),
+        "r13d" => x86(11),
+        "r14d" => x86(12),
+        "r15d" => x86(13),
+        _ => {
+            let bytes = name.as_bytes();
+            if bytes.first() != Some(&b'w') {
+                return None;
             }
-        })
+            let reg = match bytes {
+                [b'w', d0 @ b'0'..=b'9'] => (d0 - b'0') as usize,
+                [b'w', d0 @ b'1'..=b'2', d1 @ b'0'..=b'9'] => {
+                    let value = ((d0 - b'0') * 10 + (d1 - b'0')) as usize;
+                    if value <= 28 {
+                        value
+                    } else {
+                        return None;
+                    }
+                }
+                _ => return None,
+            };
+            Some((
+                ASM_ARM_REGISTER_START + reg,
+                super::AsmTargetApplicability::Aarch64,
+                ASM_ARM_CLOBBERS[reg],
+            ))
+        }
+    }
 }
 
 pub fn is_unmodeled_aarch64_scratch_view(name: &str) -> bool {
@@ -162,4 +188,40 @@ pub fn is_unmodeled_aarch64_scratch_view(name: &str) -> bool {
         || name
             .strip_prefix('x')
             .is_some_and(|number| number.parse::<u8>().is_ok_and(|register| register <= 30))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_scratch_register_lookup_matches_all_51_slots() {
+        for (slot, name) in ASM_SCRATCH_NAMES.iter().enumerate() {
+            let got = scratch_register(name);
+            if slot < ASM_ZERO_FLAG_SLOT {
+                assert_eq!(
+                    got,
+                    Some((
+                        slot,
+                        super::super::AsmTargetApplicability::X86_64,
+                        ASM_SCRATCH_CLOBBERS[slot]
+                    ))
+                );
+            } else if slot >= ASM_ARM_REGISTER_START {
+                assert_eq!(
+                    got,
+                    Some((
+                        slot,
+                        super::super::AsmTargetApplicability::Aarch64,
+                        ASM_ARM_CLOBBERS[slot - ASM_ARM_REGISTER_START]
+                    ))
+                );
+            } else {
+                assert_eq!(got, None);
+            }
+        }
+        assert_eq!(scratch_register("w00"), None);
+        assert_eq!(scratch_register("w29"), None);
+        assert_eq!(scratch_register("rax"), None);
+    }
 }

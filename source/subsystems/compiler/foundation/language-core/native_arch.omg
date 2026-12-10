@@ -1,0 +1,342 @@
+// 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/native/{native_call.rs,descriptor_tables.rs,static_interrupts.rs}`
+// and `source-rust/subsystems/compiler/foundation/language-core/src/layout/data_layout_queries.rs`.
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+// --- Architecture & ObjectFormat & NativeCallingConvention ------------------
+
+public const ARCH_AARCH64: u8 = 0u8;
+public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_WASM32: u8 = 2u8;
+public const ARCH_WASM64: u8 = 3u8;
+
+public const OBJ_ELF: u8 = 0u8;
+public const OBJ_MACHO: u8 = 1u8;
+public const OBJ_COFF: u8 = 2u8;
+public const OBJ_WASM_MODULE: u8 = 3u8;
+public const OBJ_WASM_COMPONENT: u8 = 4u8;
+
+public const ABI_MICROSOFT_X64: u8 = 0u8;
+public const ABI_SYSTEMV_AMD64: u8 = 1u8;
+public const ABI_AAPCS64: u8 = 2u8;
+public const ABI_DARWIN_AAPCS64: u8 = 3u8;
+public const ABI_WASM_CORE: u8 = 4u8;
+public const ABI_WASM_CANONICAL: u8 = 5u8;
+
+public data TargetPlatformResult [copy] {
+    found: bool;
+    architecture: u8;
+    object_format: u8;
+}
+
+public machine target_platform(
+    name: @[u8]
+) -> TargetPlatformResult
+    reaches none
+{
+    transition {
+        bytes_eq(name, "linux_x86_64") -> TargetPlatformResult {
+                found: true,
+                architecture: ARCH_X86_64,
+                object_format: OBJ_ELF
+            },
+        bytes_eq(name, "linux_arm64") -> TargetPlatformResult {
+                found: true,
+                architecture: ARCH_AARCH64,
+                object_format: OBJ_ELF
+            },
+        bytes_eq(name, "macos_x86_64") -> TargetPlatformResult {
+                found: true,
+                architecture: ARCH_X86_64,
+                object_format: OBJ_MACHO
+            },
+        bytes_eq(name, "macos_arm64") -> TargetPlatformResult {
+                found: true,
+                architecture: ARCH_AARCH64,
+                object_format: OBJ_MACHO
+            },
+        bytes_eq(name, "windows_x86_64") || bytes_eq(name, "uefi_x86_64") ->
+            TargetPlatformResult {
+                found: true,
+                architecture: ARCH_X86_64,
+                object_format: OBJ_COFF
+            },
+        bytes_eq(name, "windows_arm64") -> TargetPlatformResult {
+                found: true,
+                architecture: ARCH_AARCH64,
+                object_format: OBJ_COFF
+            },
+        bytes_eq(name, "wasm32_wasi") || bytes_eq(name, "wasm32_freestanding") ->
+            TargetPlatformResult {
+                found: true,
+                architecture: ARCH_WASM32,
+                object_format: OBJ_WASM_MODULE
+            },
+        bytes_eq(name, "wasm32_wasi_p2") -> TargetPlatformResult {
+                found: true,
+                architecture: ARCH_WASM32,
+                object_format: OBJ_WASM_COMPONENT
+            },
+        bytes_eq(name, "wasm64_wasi") || bytes_eq(name, "wasm64_freestanding") ->
+            TargetPlatformResult {
+                found: true,
+                architecture: ARCH_WASM64,
+                object_format: OBJ_WASM_MODULE
+            },
+        _ -> TargetPlatformResult {
+                found: false,
+                architecture: ARCH_AARCH64,
+                object_format: OBJ_ELF
+            }
+    }
+}
+
+public machine calling_convention_for_target(
+    architecture: u8,
+    format: u8
+) -> u8
+    reaches none
+{
+    transition {
+        architecture == ARCH_X86_64 && format == OBJ_COFF -> ABI_MICROSOFT_X64,
+        architecture == ARCH_X86_64 && (format == OBJ_ELF || format == OBJ_MACHO) -> ABI_SYSTEMV_AMD64,
+        architecture == ARCH_AARCH64 && (format == OBJ_ELF || format == OBJ_COFF) -> ABI_AAPCS64,
+        architecture == ARCH_AARCH64 && format == OBJ_MACHO -> ABI_DARWIN_AAPCS64,
+        (architecture == ARCH_WASM32 || architecture == ARCH_WASM64) && format == OBJ_WASM_COMPONENT -> ABI_WASM_CANONICAL,
+        _ -> ABI_WASM_CORE
+    }
+}
+
+// --- MachineRegister --------------------------------------------------------
+
+public const REG_CLASS_X86_GPR: u8 = 1u8;
+public const REG_CLASS_X86_XMM: u8 = 2u8;
+public const REG_CLASS_AARCH64_X: u8 = 3u8;
+public const REG_CLASS_AARCH64_V: u8 = 4u8;
+
+public data MachineRegister [copy] {
+    wire_class: u8;
+    index: u8;
+}
+
+public machine reg_x86_gpr(
+    index: u8
+) -> MachineRegister
+    reaches none
+{
+    MachineRegister { wire_class: REG_CLASS_X86_GPR, index: index }
+}
+
+public machine reg_x86_xmm(
+    index: u8
+) -> MachineRegister
+    reaches none
+{
+    MachineRegister { wire_class: REG_CLASS_X86_XMM, index: index }
+}
+
+public machine reg_aarch64_x(
+    index: u8
+) -> MachineRegister
+    reaches none
+{
+    MachineRegister { wire_class: REG_CLASS_AARCH64_X, index: index }
+}
+
+public machine reg_aarch64_v(
+    index: u8
+) -> MachineRegister
+    reaches none
+{
+    MachineRegister { wire_class: REG_CLASS_AARCH64_V, index: index }
+}
+
+public machine reg_codec_index(
+    reg: MachineRegister
+) -> u8
+    reaches none
+{
+    transition {
+        reg.wire_class == REG_CLASS_X86_GPR -> (reg.index & 15u8),
+        reg.wire_class == REG_CLASS_X86_XMM -> (32u8 + (reg.index & 15u8)),
+        reg.wire_class == REG_CLASS_AARCH64_X -> (64u8 + (reg.index & 31u8)),
+        reg.wire_class == REG_CLASS_AARCH64_V -> (128u8 + (reg.index & 31u8)),
+        _ -> 0u8
+    }
+}
+
+public machine reg_architecture(
+    reg: MachineRegister
+) -> u8
+    reaches none
+{
+    transition reg.wire_class == REG_CLASS_X86_GPR || reg.wire_class == REG_CLASS_X86_XMM {
+        true -> ARCH_X86_64,
+        _ -> ARCH_AARCH64
+    }
+}
+
+public machine abi_integer_result_register_count(
+    abi: u8
+) -> u64
+    reaches none
+{
+    transition {
+        abi == ABI_MICROSOFT_X64 -> 1u64,
+        abi == ABI_SYSTEMV_AMD64 || abi == ABI_AAPCS64 || abi == ABI_DARWIN_AAPCS64 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+public machine abi_integer_result_register_at(
+    abi: u8,
+    slot: u64
+) -> MachineRegister
+    requires slot < 2u64
+    reaches none
+{
+    transition {
+        abi == ABI_MICROSOFT_X64 -> reg_x86_gpr(0u8), // RAX
+        abi == ABI_SYSTEMV_AMD64 && slot == 0u64 -> reg_x86_gpr(0u8), // RAX
+        abi == ABI_SYSTEMV_AMD64 -> reg_x86_gpr(2u8), // RDX
+        slot == 0u64 -> reg_aarch64_x(0u8),
+        _ -> reg_aarch64_x(1u8)
+    }
+}
+
+// --- SegmentReload & SegmentRegister ----------------------------------------
+
+public const SEG_RELOAD_CODE: u8 = 0u8;
+public const SEG_RELOAD_DATA: u8 = 1u8;
+
+public const SEG_REG_CODE: u8 = 0u8;
+public const SEG_REG_DATA: u8 = 1u8;
+public const SEG_REG_EXTRA: u8 = 2u8;
+public const SEG_REG_STACK: u8 = 3u8;
+public const SEG_REG_FS: u8 = 4u8;
+public const SEG_REG_GS: u8 = 5u8;
+
+public data CodeResult [copy] {
+    found: bool;
+    code: u8;
+}
+
+public machine segment_reload_from_code(
+    code: u8
+) -> CodeResult
+    reaches none
+{
+    transition code <= SEG_RELOAD_DATA {
+        true -> CodeResult { found: true, code: code },
+        _ -> CodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine segment_register_from_code(
+    code: u8
+) -> CodeResult
+    reaches none
+{
+    transition code <= SEG_REG_GS {
+        true -> CodeResult { found: true, code: code },
+        _ -> CodeResult { found: false, code: 0u8 }
+    }
+}
+
+// --- StaticInterruptOperation -----------------------------------------------
+
+public const STATIC_INT_INSTALL: u8 = 0u8;
+public const STATIC_INT_CONTEXT: u8 = 1u8;
+public const STATIC_INT_BEGIN_COMPLETION: u8 = 2u8;
+public const STATIC_INT_FINISH_COMPLETION: u8 = 3u8;
+public const STATIC_INT_ARRIVAL_FRAME: u8 = 4u8;
+public const STATIC_INT_COUNT: u64 = 5u64;
+
+public machine static_interrupt_requires_service(
+    op: u8
+) -> bool
+    reaches none
+{
+    op == STATIC_INT_INSTALL
+}
+
+public machine static_interrupt_required_service_identity(
+    op: u8
+) -> @[u8]
+    reaches none
+{
+    transition op == STATIC_INT_INSTALL {
+        true -> "toolchain::MachineControl",
+        _ -> ""
+    }
+}
+
+// --- DataLayoutQueryKind ----------------------------------------------------
+
+public const LAYOUT_QUERY_SIZE: u8 = 0u8;
+public const LAYOUT_QUERY_ALIGNMENT: u8 = 1u8;
+
+public data DataLayoutQueryResult [copy] {
+    found: bool;
+    kind: u8;
+}
+
+public machine data_layout_query_from_name(
+    name: @[u8]
+) -> DataLayoutQueryResult
+    reaches none
+{
+    transition {
+        bytes_eq(name, "size_of") -> DataLayoutQueryResult { found: true, kind: LAYOUT_QUERY_SIZE },
+        bytes_eq(name, "align_of") -> DataLayoutQueryResult { found: true, kind: LAYOUT_QUERY_ALIGNMENT },
+        _ -> DataLayoutQueryResult { found: false, kind: LAYOUT_QUERY_SIZE }
+    }
+}
+
+public machine data_layout_query_target_name(
+    kind: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        kind == LAYOUT_QUERY_SIZE -> "size_of",
+        kind == LAYOUT_QUERY_ALIGNMENT -> "align_of",
+        _ -> ""
+    }
+}
+
+public machine is_data_layout_query_spelling(
+    target: @[u8],
+    target_symbol_valid: bool,
+    receiver_valid: bool
+) -> bool
+    reaches none
+{
+    !target_symbol_valid && !receiver_valid && data_layout_query_from_name(target).found
+}

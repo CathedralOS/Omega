@@ -99,9 +99,25 @@ impl BuildOperation {
     }
 
     pub fn from_call_target(target: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|operation| operation.authored_spelling() == target)
+        Some(match target {
+            "await_provider" => Self::ProviderReadiness,
+            "service" => Self::ServiceDescription,
+            "enable_unsafe" => Self::EnableUnsafe,
+            "select_provider" => Self::ProviderSelection,
+            "export_provider" => Self::ProviderExport,
+            "select_representation" => Self::RepresentationSelection,
+            "exclude_service" => Self::ServiceExclusion,
+            "audit_service" => Self::ServiceAudit,
+            "enable" => Self::OptimizationSelection,
+            "emit_report" => Self::OptimizationReportRequest,
+            "accept_boundary" => Self::BoundaryAcceptance,
+            "require_wire_compatibility" => Self::WireCompatibilityRequest,
+            "write_line" => Self::LogWriteLine,
+            "bind_native" => Self::NativeBinding,
+            "export_native" => Self::NativeExport,
+            "group" => Self::TestGroupRegistration,
+            _ => return None,
+        })
     }
 }
 

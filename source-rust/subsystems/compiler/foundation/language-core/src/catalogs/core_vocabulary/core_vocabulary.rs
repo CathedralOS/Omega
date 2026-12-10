@@ -963,7 +963,12 @@ const ROWS: &[CoreVocabularyRow] = &[
         BundledFile::CoreExtent,
         CoreVocabulary::ProgramStorageEntry,
     ),
-    row("memory/run.omg", "Run", BundledFile::CoreRun, CoreVocabulary::Run),
+    row(
+        "memory/run.omg",
+        "Run",
+        BundledFile::CoreRun,
+        CoreVocabulary::Run,
+    ),
     row(
         "collections/fixed_vec.omg",
         "FixedVec",
@@ -1036,6 +1041,7 @@ pub enum CoreSource {
     Foundation,
 }
 
+#[cfg(test)]
 const CORE_SOURCES: &[(CoreSource, &str, BundledFile)] = &[
     (
         CoreSource::Activation,
@@ -1047,7 +1053,11 @@ const CORE_SOURCES: &[(CoreSource, &str, BundledFile)] = &[
         "concurrency/atomic.omg",
         BundledFile::CoreAtomic,
     ),
-    (CoreSource::Content, "memory/content.omg", BundledFile::CoreContent),
+    (
+        CoreSource::Content,
+        "memory/content.omg",
+        BundledFile::CoreContent,
+    ),
     (
         CoreSource::Relation,
         "proof/relation.omg",
@@ -1073,7 +1083,11 @@ const CORE_SOURCES: &[(CoreSource, &str, BundledFile)] = &[
         "proof/foundation.omg",
         BundledFile::CoreFoundation,
     ),
-    (CoreSource::Layout, "memory/layout.omg", BundledFile::CoreLayout),
+    (
+        CoreSource::Layout,
+        "memory/layout.omg",
+        BundledFile::CoreLayout,
+    ),
     (CoreSource::Run, "memory/run.omg", BundledFile::CoreRun),
     (
         CoreSource::CodeLayout,
@@ -1084,20 +1098,38 @@ const CORE_SOURCES: &[(CoreSource, &str, BundledFile)] = &[
 
 impl CoreSource {
     /// The bundled file's path relative to the core package root.
-    pub fn file(self) -> &'static str {
-        CORE_SOURCES
-            .iter()
-            .find(|(source, _, _)| *source == self)
-            .map(|(_, file, _)| *file)
-            .expect("every core source has a row")
+    pub const fn file(self) -> &'static str {
+        match self {
+            Self::Activation => "concurrency/activation.omg",
+            Self::Atomic => "concurrency/atomic.omg",
+            Self::Content => "memory/content.omg",
+            Self::Relation => "proof/relation.omg",
+            Self::FloatOperations => "float/float_operations.omg",
+            Self::FloatFormat => "float/float_format.omg",
+            Self::FloatMeaning => "float/float_meaning.omg",
+            Self::Foundation => "proof/foundation.omg",
+            Self::Layout => "memory/layout.omg",
+            Self::Run => "memory/run.omg",
+            Self::CodeLayout => "hardware/code_layout.omg",
+        }
     }
 
     /// The core source bundled at `file`, if any.
     pub fn from_file(file: &str) -> Option<Self> {
-        CORE_SOURCES
-            .iter()
-            .find(|(_, candidate, _)| *candidate == file)
-            .map(|(source, _, _)| *source)
+        Some(match file {
+            "concurrency/activation.omg" => Self::Activation,
+            "concurrency/atomic.omg" => Self::Atomic,
+            "memory/content.omg" => Self::Content,
+            "proof/relation.omg" => Self::Relation,
+            "float/float_operations.omg" => Self::FloatOperations,
+            "float/float_format.omg" => Self::FloatFormat,
+            "float/float_meaning.omg" => Self::FloatMeaning,
+            "proof/foundation.omg" => Self::Foundation,
+            "memory/layout.omg" => Self::Layout,
+            "memory/run.omg" => Self::Run,
+            "hardware/code_layout.omg" => Self::CodeLayout,
+            _ => return None,
+        })
     }
 }
 
@@ -1120,13 +1152,11 @@ impl CoreVocabularyCatalog {
         declaration: &str,
         matches_source: impl Fn(BundledFile) -> bool,
     ) -> Option<CoreVocabulary> {
-        ROWS.iter()
-            .find(|row| {
-                file == Path::new(row.file)
-                    && SealedDeclaration::Exact(row.declaration).matches(declaration)
-                    && matches_source(row.source)
-            })
-            .map(|row| row.vocabulary)
+        let bundled = BundledFile::from_core_relative_path(file)?;
+        if !matches_source(bundled) {
+            return None;
+        }
+        Self::classify_bundled(bundled, declaration)
     }
 
     /// Classifies a declaration in a bundled core file already verified by source checks.
@@ -1143,20 +1173,27 @@ impl CoreVocabularyCatalog {
         file: &Path,
         matches_source: impl Fn(BundledFile) -> bool,
     ) -> Option<CoreSource> {
-        CORE_SOURCES
-            .iter()
-            .find(|(_, candidate, bundled_file)| {
-                file == Path::new(candidate) && matches_source(*bundled_file)
-            })
-            .map(|(core, _, _)| *core)
+        let bundled = BundledFile::from_core_relative_path(file)?;
+        let core = Self::source_bundled(bundled)?;
+        matches_source(bundled).then_some(core)
     }
 
     /// Returns the `CoreSource` for a bundled file already verified by source checks.
-    pub fn source_bundled(file: BundledFile) -> Option<CoreSource> {
-        CORE_SOURCES
-            .iter()
-            .find(|(_, _, bundled_file)| *bundled_file == file)
-            .map(|(core, _, _)| *core)
+    pub const fn source_bundled(file: BundledFile) -> Option<CoreSource> {
+        Some(match file {
+            BundledFile::CoreActivation => CoreSource::Activation,
+            BundledFile::CoreAtomic => CoreSource::Atomic,
+            BundledFile::CoreContent => CoreSource::Content,
+            BundledFile::CoreRelation => CoreSource::Relation,
+            BundledFile::CoreFloatOperations => CoreSource::FloatOperations,
+            BundledFile::CoreFloatFormat => CoreSource::FloatFormat,
+            BundledFile::CoreFloatMeaning => CoreSource::FloatMeaning,
+            BundledFile::CoreFoundation => CoreSource::Foundation,
+            BundledFile::CoreLayout => CoreSource::Layout,
+            BundledFile::CoreRun => CoreSource::Run,
+            BundledFile::CoreCodeLayout => CoreSource::CodeLayout,
+            _ => return None,
+        })
     }
 }
 

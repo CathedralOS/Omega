@@ -87,6 +87,25 @@ macro_rules! define_files {
 
             /// Match a package-relative path under the bundled `core` root.
             pub fn from_core_relative_path(path: &std::path::Path) -> Option<Self> {
+                if let Some(text) = path.to_str() {
+                    #[allow(non_upper_case_globals)]
+                    {
+                        $(const $variant: &str = strip_core_prefix($path);)+
+                        match text {
+                            $($variant => return Some(Self::$variant),)+
+                            _ => {
+                                if !text.contains('\\')
+                                    && !text.contains("//")
+                                    && !text.starts_with("./")
+                                    && !text.contains("/.")
+                                    && !text.ends_with('/')
+                                {
+                                    return None;
+                                }
+                            }
+                        }
+                    }
+                }
                 Self::ALL
                     .iter()
                     .copied()

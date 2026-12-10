@@ -8,6 +8,10 @@ use language-core/byte_predicates.omg as bp;
 use language-core/float_operations.omg as fo;
 use language-core/builtin_function.omg as bf;
 use language-core/source_semantics.omg as ss;
+use language-core/build_ops.omg as bo;
+use language-core/bundled_files.omg as bfiles;
+use language-core/native_arch.omg as na;
+use language-core/scratch_registers.omg as sr;
 
 public trait LanguageCoreTests {
     machine run()
@@ -349,6 +353,183 @@ machine test_source_semantics_contracts_and_places()
                 let back: |ss|::OperatorSpellingResult = |ss|::operator_from_symbol(sym);
                 require_true(sym.length > 0u64 && back.found && back.op == op8);
                 walk_ops(op + 1u64)
+            }
+        }
+    }
+}
+
+// Tests for `build_ops.omg` and `bundled_files.omg`
+machine test_build_ops_and_bundled_files()
+    satisfies LanguageCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    walk_build_ops(0u64);
+    walk_bundled_files(0u64, 0u64);
+    walk_companions(0u64);
+
+    let proto_ok: bool = bytes_eq(|bo|::selection_protocol_name(), "BuildBindingOperations") && |bo|::selection_protocol_prepares(|bo|::SEL_PROTO_PREPARE)
+        && |bo|::selection_protocol_prepares(|bo|::SEL_PROTO_PREPARE_TESTS) && !|bo|::selection_protocol_prepares(|bo|::SEL_PROTO_SELECT) && bytes_eq(
+        |bo|::selection_protocol_requirement_name(|bo|::SEL_PROTO_REGISTER_TEST_GROUP),
+        "register_test_group"
+    );
+
+    let r_prov: |bo|::ProductOperandRoleResult = |bo|::build_op_product_operand_role(|bo|::BUILD_OP_PROVIDER_SELECTION, 1u64);
+    let r_wire4: |bo|::ProductOperandRoleResult = |bo|::build_op_product_operand_role(|bo|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST, 4u64);
+    let r_bad: |bo|::ProductOperandRoleResult = |bo|::build_op_product_operand_role(|bo|::BUILD_OP_LOG_WRITE_LINE, 0u64);
+    let rec_prov: |bo|::ProductRecordingOperation = |bo|::build_op_product_recording_operation(|bo|::BUILD_OP_PROVIDER_SELECTION);
+    let rec_audit: |bo|::ProductRecordingOperation = |bo|::build_op_product_recording_operation(|bo|::BUILD_OP_SERVICE_AUDIT);
+    let rec_log: |bo|::ProductRecordingOperation = |bo|::build_op_product_recording_operation(|bo|::BUILD_OP_LOG_WRITE_LINE);
+    let ops_ok: bool = r_prov.found && r_prov.role == |bo|::ROLE_PROVIDER && r_wire4.found && r_wire4.role == |bo|::ROLE_WIRE_COMPATIBILITY_FACT
+        && !r_bad.found && |bo|::build_op_product_operand_count_valid(|bo|::BUILD_OP_TEST_GROUP_REGISTRATION, 1u64) && |bo|::build_op_product_operand_count_valid(
+        |bo|::BUILD_OP_TEST_GROUP_REGISTRATION,
+        2u64
+    ) && !|bo|::build_op_product_operand_count_valid(|bo|::BUILD_OP_TEST_GROUP_REGISTRATION, 3u64) && |bo|::build_op_product_operand_count_valid(
+        |bo|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST,
+        5u64
+    ) && !|bo|::build_op_product_operand_count_valid(|bo|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST, 4u64) && rec_prov.found && rec_prov.protocol_op == |bo|::SEL_PROTO_SELECT_PROVIDER
+        && rec_prov.ordinary_operand_count == 3u64 && rec_audit.found && rec_audit.protocol_op == |bo|::SEL_PROTO_SELECT && rec_audit.ordinary_operand_count == 1u64
+        && !rec_log.found && !|bo|::build_op_from_call_target("unknown_op").found && !|bfiles|::bundled_file_from_core_relative_path("user/custom.omg").found
+        && !|bfiles|::companion_from_package_path("core", "program.omg").found;
+
+    require_true(proto_ok && ops_ok);
+
+    machine walk_build_ops(
+        idx: u64
+    )
+        requires idx <= |bo|::BUILD_OP_CALL_TARGET_COUNT
+        crashes? Trap
+        terminates?
+    {
+        transition idx >= |bo|::BUILD_OP_CALL_TARGET_COUNT {
+            true -> {
+            },
+            _ -> {
+                let row: |bo|::BuildOperationResult = |bo|::build_op_all_at(idx);
+                let sp: @[u8] = |bo|::build_op_authored_spelling(row.op);
+                let back: |bo|::BuildOperationResult = |bo|::build_op_from_call_target(sp);
+                require_true(row.found && sp.length > 0u64 && back.found && back.op == row.op);
+                walk_build_ops(idx + 1u64)
+            }
+        }
+    }
+
+    machine walk_bundled_files(
+        idx: u64,
+        pinned_cnt: u64
+    )
+        requires idx <= |bfiles|::BUNDLED_FILE_COUNT, pinned_cnt <= idx
+        crashes? Trap
+        terminates?
+    {
+        transition idx >= |bfiles|::BUNDLED_FILE_COUNT {
+            true -> require_true(pinned_cnt == 17u64),
+            _ -> {
+                let f8: u8 = idx as u8;
+                let rel: @[u8] = |bfiles|::bundled_file_core_relative_path(f8);
+                let back: |bfiles|::BundledFileResult = |bfiles|::bundled_file_from_core_relative_path(rel);
+                require_true(rel.length > 0u64 && back.found && back.file == f8);
+                let next_p: u64 = match |bfiles|::bundled_file_has_pinned_revision(f8) {
+                    true -> pinned_cnt + 1u64,
+                    _ -> pinned_cnt
+                };
+                walk_bundled_files(idx + 1u64, next_p)
+            }
+        }
+    }
+
+    machine walk_companions(
+        idx: u64
+    )
+        requires idx <= |bfiles|::COMPANION_COUNT
+        crashes? Trap
+        terminates?
+    {
+        transition idx >= |bfiles|::COMPANION_COUNT {
+            true -> {
+            },
+            _ -> {
+                let c8: u8 = idx as u8;
+                let dir: @[u8] = |bfiles|::companion_package_directory(c8);
+                let rel: @[u8] = |bfiles|::companion_package_relative_path(c8);
+                let back: |bfiles|::BuildCompanionResult = |bfiles|::companion_from_package_path(dir, rel);
+                require_true(dir.length > 0u64 && rel.length > 0u64 && back.found && back.companion == c8);
+                walk_companions(idx + 1u64)
+            }
+        }
+    }
+}
+
+// Tests for `native_arch.omg` and `scratch_registers.omg`
+machine test_native_arch_and_scratch_registers()
+    satisfies LanguageCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    let t_mac_arm: |na|::TargetPlatformResult = |na|::target_platform("macos_arm64");
+    let t_win_x64: |na|::TargetPlatformResult = |na|::target_platform("windows_x86_64");
+    let t_lin_x64: |na|::TargetPlatformResult = |na|::target_platform("linux_x86_64");
+    let t_wasm_p2: |na|::TargetPlatformResult = |na|::target_platform("wasm32_wasi_p2");
+    let t_bad: |na|::TargetPlatformResult = |na|::target_platform("plan9_mips");
+
+    let abi_mac: u8 = |na|::calling_convention_for_target(t_mac_arm.architecture, t_mac_arm.object_format);
+    let abi_win: u8 = |na|::calling_convention_for_target(t_win_x64.architecture, t_win_x64.object_format);
+    let abi_lin: u8 = |na|::calling_convention_for_target(t_lin_x64.architecture, t_lin_x64.object_format);
+    let abi_p2: u8 = |na|::calling_convention_for_target(t_wasm_p2.architecture, t_wasm_p2.object_format);
+
+    let r_rax: |na|::MachineRegister = |na|::reg_x86_gpr(0u8);
+    let r_xmm3: |na|::MachineRegister = |na|::reg_x86_xmm(3u8);
+    let r_x1: |na|::MachineRegister = |na|::reg_aarch64_x(1u8);
+    let r_v7: |na|::MachineRegister = |na|::reg_aarch64_v(7u8);
+
+    let arch_ok: bool = t_mac_arm.found && abi_mac == |na|::ABI_DARWIN_AAPCS64 && t_win_x64.found && abi_win == |na|::ABI_MICROSOFT_X64 && t_lin_x64.found
+        && abi_lin == |na|::ABI_SYSTEMV_AMD64 && t_wasm_p2.found && abi_p2 == |na|::ABI_WASM_CANONICAL && !t_bad.found && |na|::reg_codec_index(r_rax) == 0u8
+        && |na|::reg_architecture(r_rax) == |na|::ARCH_X86_64 && |na|::reg_codec_index(r_xmm3) == 35u8 && |na|::reg_architecture(r_xmm3) == |na|::ARCH_X86_64
+        && |na|::reg_codec_index(r_x1) == 65u8 && |na|::reg_architecture(r_x1) == |na|::ARCH_AARCH64 && |na|::reg_codec_index(r_v7) == 135u8 && |na|::reg_architecture(r_v7) == |na|::ARCH_AARCH64
+        && |na|::abi_integer_result_register_count(abi_win) == 1u64 && |na|::abi_integer_result_register_count(abi_lin) == 2u64 && |na|::abi_integer_result_register_count(abi_p2) == 0u64
+        && |na|::abi_integer_result_register_at(abi_lin, 1u64).index == 2u8 && |na|::segment_reload_from_code(1u8).found && !|na|::segment_reload_from_code(2u8).found
+        && |na|::segment_register_from_code(5u8).found && !|na|::segment_register_from_code(6u8).found && |na|::static_interrupt_requires_service(|na|::STATIC_INT_INSTALL)
+        && bytes_eq(|na|::static_interrupt_required_service_identity(|na|::STATIC_INT_INSTALL), "toolchain::MachineControl") && !|na|::static_interrupt_requires_service(|na|::STATIC_INT_CONTEXT)
+        && |na|::is_data_layout_query_spelling("size_of", false, false) && |na|::is_data_layout_query_spelling("align_of", false, false) && !|na|::is_data_layout_query_spelling(
+        "size_of",
+        true,
+        false
+    ) && !|na|::is_data_layout_query_spelling("size_of", false, true) && !|na|::is_data_layout_query_spelling("offset_of", false, false);
+
+    // Exhaustive 51-slot scratch register contract check.
+    walk_scratch(0u64);
+
+    let sr_ok: bool = !|sr|::scratch_register("zf").found && !|sr|::scratch_register("w00").found && !|sr|::scratch_register("w29").found && |sr|::is_unmodeled_x86_scratch_view("rax")
+        && |sr|::is_unmodeled_x86_scratch_view("rflags") && !|sr|::is_unmodeled_x86_scratch_view("eax") && |sr|::is_unmodeled_aarch64_scratch_view("x0")
+        && |sr|::is_unmodeled_aarch64_scratch_view("x30") && |sr|::is_unmodeled_aarch64_scratch_view("wsp") && |sr|::is_unmodeled_aarch64_scratch_view("w29")
+        && !|sr|::is_unmodeled_aarch64_scratch_view("x32") && !|sr|::is_unmodeled_aarch64_scratch_view("w0");
+
+    require_true(arch_ok && sr_ok);
+
+    machine walk_scratch(
+        slot: u64
+    )
+        requires slot <= |sr|::ASM_SCRATCH_SLOT_COUNT
+        crashes? Trap
+        terminates?
+    {
+        transition slot >= |sr|::ASM_SCRATCH_SLOT_COUNT {
+            true -> {
+            },
+            _ -> {
+                let nm: @[u8] = |sr|::asm_scratch_name(slot);
+                let res: |sr|::ScratchRegisterResult = |sr|::scratch_register(nm);
+                let clob: @[u8] = |sr|::asm_scratch_clobber_name(slot);
+                let ok: bool = match slot < |sr|::ASM_ZERO_FLAG_SLOT {
+                    true -> res.found && res.slot == slot && res.target == |sr|::ASM_TARGET_X86_64 && clob.length > 0u64,
+                    _ ->
+                        match slot >= |sr|::ASM_ARM_REGISTER_START {
+                            true -> res.found && res.slot == slot && res.target == |sr|::ASM_TARGET_AARCH64 && clob.length > 0u64,
+                            _ -> !res.found && clob.length == 0u64
+                        }
+                };
+                require_true(nm.length > 0u64 && ok);
+                walk_scratch(slot + 1u64)
             }
         }
     }

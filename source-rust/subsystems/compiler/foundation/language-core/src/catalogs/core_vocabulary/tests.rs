@@ -21,5 +21,45 @@ fn bundled_classification_matches_row_paths() {
             "core source `{core:?}` path must match its BundledFile path"
         );
         assert_eq!(CoreVocabularyCatalog::source_bundled(bundled), Some(core));
+        assert_eq!(core.file(), file);
+        assert_eq!(CoreSource::from_file(file), Some(core));
+        assert_eq!(
+            CoreVocabularyCatalog::match_source(Path::new(file), |f| f == bundled),
+            Some(core)
+        );
     }
+    for &bundled in BundledFile::ALL {
+        let rel = bundled.core_relative_path();
+        assert_eq!(
+            BundledFile::from_core_relative_path(Path::new(rel)),
+            Some(bundled)
+        );
+        let trailing_slash = format!("{rel}/");
+        assert_eq!(
+            BundledFile::from_core_relative_path(Path::new(&trailing_slash)),
+            Some(bundled)
+        );
+    }
+    assert_eq!(
+        BundledFile::from_core_relative_path(Path::new("memory/./access.omg")),
+        Some(BundledFile::CoreAccess)
+    );
+    assert_eq!(
+        BundledFile::from_core_relative_path(Path::new("./memory/access.omg")),
+        None
+    );
+    assert_eq!(
+        BundledFile::from_core_relative_path(Path::new("user/custom.omg")),
+        None
+    );
+    for op in crate::build_operations::BuildOperation::ALL {
+        assert_eq!(
+            crate::build_operations::BuildOperation::from_call_target(op.authored_spelling()),
+            Some(op)
+        );
+    }
+    assert_eq!(
+        crate::build_operations::BuildOperation::from_call_target("not_a_build_op"),
+        None
+    );
 }

@@ -1,0 +1,349 @@
+// 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/build/{protocol.rs,operations.rs}`.
+// Build selection protocol operations and authored Build operations.
+
+public machine selection_protocol_name(
+) -> @[u8]
+    reaches none
+{
+    "BuildBindingOperations"
+}
+
+// --- SelectionProtocolOperation ---------------------------------------------
+
+public const SEL_PROTO_PREPARE: u8 = 0u8;
+public const SEL_PROTO_PREPARE_TESTS: u8 = 1u8;
+public const SEL_PROTO_AWAIT_PROVIDER: u8 = 2u8;
+public const SEL_PROTO_BIND: u8 = 3u8;
+public const SEL_PROTO_BIND_DESCRIPTION: u8 = 4u8;
+public const SEL_PROTO_BIND_NATIVE: u8 = 5u8;
+public const SEL_PROTO_EXPORT_NATIVE: u8 = 6u8;
+public const SEL_PROTO_SELECT: u8 = 7u8;
+public const SEL_PROTO_SELECT_PROVIDER: u8 = 8u8;
+public const SEL_PROTO_SELECT_PROVIDER_OPTION: u8 = 9u8;
+public const SEL_PROTO_REGISTER_TEST_GROUP: u8 = 10u8;
+public const SEL_PROTO_EXCLUDE: u8 = 11u8;
+public const SEL_PROTO_DESCRIBE_PARAMETER: u8 = 12u8;
+public const SEL_PROTO_DESCRIBE_FIELD: u8 = 13u8;
+public const SEL_PROTO_DESCRIBE_CASE: u8 = 14u8;
+public const SEL_PROTO_DESCRIBE_SERVICE: u8 = 15u8;
+public const SEL_PROTO_ENABLE_UNSAFE: u8 = 16u8;
+public const SEL_PROTO_COUNT: u64 = 17u64;
+
+public machine selection_protocol_requirement_name(
+    op: u8
+) -> @[u8]
+    reaches none
+{
+    match op {
+        0u8 -> "prepare",
+        1u8 -> "prepare_tests",
+        2u8 -> "await_provider",
+        3u8 -> "bind",
+        4u8 -> "bind_description",
+        5u8 -> "bind_native",
+        6u8 -> "export_native",
+        7u8 -> "select",
+        8u8 -> "select_provider",
+        9u8 -> "select_provider_option",
+        10u8 -> "register_test_group",
+        11u8 -> "exclude",
+        12u8 -> "describe_parameter",
+        13u8 -> "describe_field",
+        14u8 -> "describe_case",
+        15u8 -> "describe_service",
+        16u8 -> "enable_unsafe",
+        _ -> ""
+    }
+}
+
+public machine selection_protocol_prepares(
+    op: u8
+) -> bool
+    reaches none
+{
+    op == SEL_PROTO_PREPARE || op == SEL_PROTO_PREPARE_TESTS
+}
+
+// --- BuildOperation ---------------------------------------------------------
+
+public const BUILD_OP_PROVIDER_READINESS: u8 = 0u8;
+public const BUILD_OP_PROVIDER_SELECTION: u8 = 1u8;
+public const BUILD_OP_REPRESENTATION_SELECTION: u8 = 2u8;
+public const BUILD_OP_SERVICE_EXCLUSION: u8 = 3u8;
+public const BUILD_OP_SERVICE_AUDIT: u8 = 4u8;
+public const BUILD_OP_OPTIMIZATION_SELECTION: u8 = 5u8;
+public const BUILD_OP_OPTIMIZATION_REPORT_REQUEST: u8 = 6u8;
+public const BUILD_OP_BOUNDARY_ACCEPTANCE: u8 = 7u8;
+public const BUILD_OP_WIRE_COMPATIBILITY_REQUEST: u8 = 8u8;
+public const BUILD_OP_LOG_WRITE_LINE: u8 = 9u8;
+public const BUILD_OP_NATIVE_BINDING: u8 = 10u8;
+public const BUILD_OP_NATIVE_EXPORT: u8 = 11u8;
+public const BUILD_OP_TEST_GROUP_REGISTRATION: u8 = 12u8;
+public const BUILD_OP_PARAMETER_DESCRIPTION: u8 = 13u8;
+public const BUILD_OP_FIELD_DESCRIPTION: u8 = 14u8;
+public const BUILD_OP_CASE_DESCRIPTION: u8 = 15u8;
+public const BUILD_OP_SERVICE_DESCRIPTION: u8 = 16u8;
+public const BUILD_OP_ENABLE_UNSAFE: u8 = 17u8;
+public const BUILD_OP_PROVIDER_EXPORT: u8 = 18u8;
+public const BUILD_OP_CALL_TARGET_COUNT: u64 = 16u64;
+
+public data BuildOperationResult [copy] {
+    found: bool;
+    op: u8;
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+public machine build_op_all_at(
+    index: u64
+) -> BuildOperationResult
+    reaches none
+{
+    match index {
+        0u64 -> BuildOperationResult { found: true, op: BUILD_OP_PROVIDER_READINESS },
+        1u64 -> BuildOperationResult { found: true, op: BUILD_OP_SERVICE_DESCRIPTION },
+        2u64 -> BuildOperationResult { found: true, op: BUILD_OP_ENABLE_UNSAFE },
+        3u64 -> BuildOperationResult { found: true, op: BUILD_OP_PROVIDER_SELECTION },
+        4u64 -> BuildOperationResult { found: true, op: BUILD_OP_PROVIDER_EXPORT },
+        5u64 -> BuildOperationResult { found: true, op: BUILD_OP_REPRESENTATION_SELECTION },
+        6u64 -> BuildOperationResult { found: true, op: BUILD_OP_SERVICE_EXCLUSION },
+        7u64 -> BuildOperationResult { found: true, op: BUILD_OP_SERVICE_AUDIT },
+        8u64 -> BuildOperationResult { found: true, op: BUILD_OP_OPTIMIZATION_SELECTION },
+        9u64 -> BuildOperationResult { found: true, op: BUILD_OP_OPTIMIZATION_REPORT_REQUEST },
+        10u64 -> BuildOperationResult { found: true, op: BUILD_OP_BOUNDARY_ACCEPTANCE },
+        11u64 -> BuildOperationResult { found: true, op: BUILD_OP_WIRE_COMPATIBILITY_REQUEST },
+        12u64 -> BuildOperationResult { found: true, op: BUILD_OP_LOG_WRITE_LINE },
+        13u64 -> BuildOperationResult { found: true, op: BUILD_OP_NATIVE_BINDING },
+        14u64 -> BuildOperationResult { found: true, op: BUILD_OP_NATIVE_EXPORT },
+        15u64 -> BuildOperationResult { found: true, op: BUILD_OP_TEST_GROUP_REGISTRATION },
+        _ -> BuildOperationResult { found: false, op: 0u8 }
+    }
+}
+
+public machine build_op_uses_tests_facet(
+    op: u8
+) -> bool
+    reaches none
+{
+    op == BUILD_OP_TEST_GROUP_REGISTRATION
+}
+
+public machine build_op_selects_product_declarations(
+    op: u8
+) -> bool
+    reaches none
+{
+    op == BUILD_OP_PROVIDER_SELECTION || op == BUILD_OP_PROVIDER_EXPORT || op == BUILD_OP_NATIVE_BINDING || op == BUILD_OP_NATIVE_EXPORT || op == BUILD_OP_SERVICE_EXCLUSION
+        || op == BUILD_OP_SERVICE_AUDIT || op == BUILD_OP_BOUNDARY_ACCEPTANCE || op == BUILD_OP_WIRE_COMPATIBILITY_REQUEST || op == BUILD_OP_REPRESENTATION_SELECTION
+        || op == BUILD_OP_TEST_GROUP_REGISTRATION
+}
+
+public machine build_op_has_designated_operands(
+    op: u8
+) -> bool
+    reaches none
+{
+    build_op_selects_product_declarations(op) || op == BUILD_OP_PROVIDER_READINESS || op == BUILD_OP_SERVICE_DESCRIPTION || op == BUILD_OP_ENABLE_UNSAFE
+}
+
+public machine build_op_authored_spelling(
+    op: u8
+) -> @[u8]
+    reaches none
+{
+    match op {
+        0u8 -> "await_provider",
+        1u8 -> "select_provider",
+        2u8 -> "select_representation",
+        3u8 -> "exclude_service",
+        4u8 -> "audit_service",
+        5u8 -> "enable",
+        6u8 -> "emit_report",
+        7u8 -> "accept_boundary",
+        8u8 -> "require_wire_compatibility",
+        9u8 -> "write_line",
+        10u8 -> "bind_native",
+        11u8 -> "export_native",
+        12u8 -> "group",
+        13u8 -> "reflect::parameter",
+        14u8 -> "reflect::field",
+        15u8 -> "reflect::case_of",
+        16u8 -> "service",
+        17u8 -> "enable_unsafe",
+        18u8 -> "export_provider",
+        _ -> ""
+    }
+}
+
+public machine build_op_from_call_target(
+    target: @[u8]
+) -> BuildOperationResult
+    reaches none
+{
+    transition {
+        bytes_eq(target, "await_provider") -> BuildOperationResult { found: true, op: BUILD_OP_PROVIDER_READINESS },
+        bytes_eq(target, "service") -> BuildOperationResult { found: true, op: BUILD_OP_SERVICE_DESCRIPTION },
+        bytes_eq(target, "enable_unsafe") -> BuildOperationResult { found: true, op: BUILD_OP_ENABLE_UNSAFE },
+        bytes_eq(target, "select_provider") -> BuildOperationResult { found: true, op: BUILD_OP_PROVIDER_SELECTION },
+        bytes_eq(target, "export_provider") -> BuildOperationResult { found: true, op: BUILD_OP_PROVIDER_EXPORT },
+        bytes_eq(target, "select_representation") -> BuildOperationResult { found: true, op: BUILD_OP_REPRESENTATION_SELECTION },
+        bytes_eq(target, "exclude_service") -> BuildOperationResult { found: true, op: BUILD_OP_SERVICE_EXCLUSION },
+        bytes_eq(target, "audit_service") -> BuildOperationResult { found: true, op: BUILD_OP_SERVICE_AUDIT },
+        bytes_eq(target, "enable") -> BuildOperationResult { found: true, op: BUILD_OP_OPTIMIZATION_SELECTION },
+        bytes_eq(target, "emit_report") -> BuildOperationResult { found: true, op: BUILD_OP_OPTIMIZATION_REPORT_REQUEST },
+        bytes_eq(target, "accept_boundary") -> BuildOperationResult { found: true, op: BUILD_OP_BOUNDARY_ACCEPTANCE },
+        bytes_eq(target, "require_wire_compatibility") -> BuildOperationResult { found: true, op: BUILD_OP_WIRE_COMPATIBILITY_REQUEST },
+        bytes_eq(target, "write_line") -> BuildOperationResult { found: true, op: BUILD_OP_LOG_WRITE_LINE },
+        bytes_eq(target, "bind_native") -> BuildOperationResult { found: true, op: BUILD_OP_NATIVE_BINDING },
+        bytes_eq(target, "export_native") -> BuildOperationResult { found: true, op: BUILD_OP_NATIVE_EXPORT },
+        bytes_eq(target, "group") -> BuildOperationResult { found: true, op: BUILD_OP_TEST_GROUP_REGISTRATION },
+        _ -> BuildOperationResult { found: false, op: 0u8 }
+    }
+}
+
+// --- ProductOperandRole & Recording Protocol --------------------------------
+
+public const ROLE_BOUNDARY_SUBJECT: u8 = 0u8;
+public const ROLE_ROOT_GRANT_SUBJECT: u8 = 1u8;
+public const ROLE_PROVIDER: u8 = 2u8;
+public const ROLE_REQUIREMENT: u8 = 3u8;
+public const ROLE_TEST_REQUIREMENT: u8 = 4u8;
+public const ROLE_DATA: u8 = 5u8;
+public const ROLE_REPRESENTATION: u8 = 6u8;
+public const ROLE_WIRE_COMPATIBILITY_FACT: u8 = 7u8;
+public const ROLE_FORMAL: u8 = 8u8;
+public const ROLE_FIELD: u8 = 9u8;
+public const ROLE_CASE: u8 = 10u8;
+public const ROLE_DOMAIN: u8 = 11u8;
+public const ROLE_CHECKED_MACHINE: u8 = 12u8;
+
+public data ProductOperandRoleResult [copy] {
+    found: bool;
+    role: u8;
+}
+
+public machine build_op_product_operand_role(
+    op: u8,
+    position: u64
+) -> ProductOperandRoleResult
+    reaches none
+{
+    transition {
+        position == 0u64 && (op == BUILD_OP_PROVIDER_SELECTION || op == BUILD_OP_PROVIDER_EXPORT || op == BUILD_OP_SERVICE_EXCLUSION || op == BUILD_OP_SERVICE_AUDIT || op == BUILD_OP_SERVICE_DESCRIPTION) ->
+            ProductOperandRoleResult { found: true, role: ROLE_BOUNDARY_SUBJECT },
+        position == 1u64 && (op == BUILD_OP_PROVIDER_SELECTION || op == BUILD_OP_PROVIDER_EXPORT) ->
+            ProductOperandRoleResult { found: true, role: ROLE_PROVIDER },
+        position == 0u64 && op == BUILD_OP_BOUNDARY_ACCEPTANCE -> ProductOperandRoleResult { found: true, role: ROLE_ROOT_GRANT_SUBJECT },
+        position == 0u64 && op == BUILD_OP_PARAMETER_DESCRIPTION -> ProductOperandRoleResult { found: true, role: ROLE_FORMAL },
+        position == 0u64 && op == BUILD_OP_FIELD_DESCRIPTION -> ProductOperandRoleResult { found: true, role: ROLE_FIELD },
+        position == 0u64 && op == BUILD_OP_CASE_DESCRIPTION -> ProductOperandRoleResult { found: true, role: ROLE_CASE },
+        position == 0u64 && (op == BUILD_OP_NATIVE_BINDING || op == BUILD_OP_NATIVE_EXPORT) -> ProductOperandRoleResult { found: true, role: ROLE_REQUIREMENT },
+        position == 0u64 && op == BUILD_OP_TEST_GROUP_REGISTRATION -> ProductOperandRoleResult { found: true, role: ROLE_TEST_REQUIREMENT },
+        position == 1u64 && op == BUILD_OP_TEST_GROUP_REGISTRATION -> ProductOperandRoleResult { found: true, role: ROLE_CHECKED_MACHINE },
+        (op == BUILD_OP_REPRESENTATION_SELECTION && position == 0u64) || (op == BUILD_OP_WIRE_COMPATIBILITY_REQUEST && position <= 3u64) ->
+            ProductOperandRoleResult { found: true, role: ROLE_DATA },
+        position == 1u64 && op == BUILD_OP_REPRESENTATION_SELECTION -> ProductOperandRoleResult { found: true, role: ROLE_REPRESENTATION },
+        op == BUILD_OP_WIRE_COMPATIBILITY_REQUEST && position >= 4u64 -> ProductOperandRoleResult { found: true, role: ROLE_WIRE_COMPATIBILITY_FACT },
+        _ -> ProductOperandRoleResult { found: false, role: 0u8 }
+    }
+}
+
+public machine build_op_product_operand_count_valid(
+    op: u8,
+    count: u64
+) -> bool
+    reaches none
+{
+    transition {
+        op == BUILD_OP_SERVICE_DESCRIPTION || op == BUILD_OP_ENABLE_UNSAFE || op == BUILD_OP_NATIVE_BINDING || op == BUILD_OP_NATIVE_EXPORT || op == BUILD_OP_PARAMETER_DESCRIPTION || op == BUILD_OP_FIELD_DESCRIPTION || op == BUILD_OP_CASE_DESCRIPTION || op == BUILD_OP_SERVICE_EXCLUSION || op == BUILD_OP_SERVICE_AUDIT || op == BUILD_OP_BOUNDARY_ACCEPTANCE ->
+            (count == 1u64),
+        op == BUILD_OP_PROVIDER_SELECTION || op == BUILD_OP_PROVIDER_EXPORT || op == BUILD_OP_REPRESENTATION_SELECTION -> (count == 2u64),
+        op == BUILD_OP_TEST_GROUP_REGISTRATION -> (count == 1u64 || count == 2u64),
+        op == BUILD_OP_WIRE_COMPATIBILITY_REQUEST -> (count >= 5u64),
+        _ -> false
+    }
+}
+
+public data ProductRecordingOperation [copy] {
+    found: bool;
+    protocol_op: u8;
+    ordinary_operand_count: u64;
+}
+
+public machine build_op_product_recording_operation(
+    op: u8
+) -> ProductRecordingOperation
+    reaches none
+{
+    transition {
+        op == BUILD_OP_TEST_GROUP_REGISTRATION ->
+            ProductRecordingOperation {
+                found: true,
+                protocol_op: SEL_PROTO_REGISTER_TEST_GROUP,
+                ordinary_operand_count: 1u64
+            },
+        op == BUILD_OP_NATIVE_BINDING -> ProductRecordingOperation {
+                found: true,
+                protocol_op: SEL_PROTO_BIND_NATIVE,
+                ordinary_operand_count: 3u64
+            },
+        op == BUILD_OP_NATIVE_EXPORT -> ProductRecordingOperation {
+                found: true,
+                protocol_op: SEL_PROTO_EXPORT_NATIVE,
+                ordinary_operand_count: 3u64
+            },
+        op == BUILD_OP_PARAMETER_DESCRIPTION ->
+            ProductRecordingOperation {
+                found: true,
+                protocol_op: SEL_PROTO_DESCRIBE_PARAMETER,
+                ordinary_operand_count: 0u64
+            },
+        op == BUILD_OP_FIELD_DESCRIPTION -> ProductRecordingOperation {
+                found: true,
+                protocol_op: SEL_PROTO_DESCRIBE_FIELD,
+                ordinary_operand_count: 0u64
+            },
+        op == BUILD_OP_CASE_DESCRIPTION -> ProductRecordingOperation {
+                found: true,
+                protocol_op: SEL_PROTO_DESCRIBE_CASE,
+                ordinary_operand_count: 0u64
+            },
+        op == BUILD_OP_PROVIDER_SELECTION -> ProductRecordingOperation {
+                found: true,
+                protocol_op: SEL_PROTO_SELECT_PROVIDER,
+                ordinary_operand_count: 3u64
+            },
+        build_op_selects_product_declarations(op) -> ProductRecordingOperation {
+                found: true,
+                protocol_op: SEL_PROTO_SELECT,
+                ordinary_operand_count: 1u64
+            },
+        _ -> ProductRecordingOperation { found: false, protocol_op: 0u8, ordinary_operand_count: 0u64 }
+    }
+}
