@@ -15,9 +15,9 @@ use source_syntax::tokens::{KeywordKind, PunctuationKind, Token, TokenKind, Toke
 pub(crate) fn verify_preserved(
     original_source: &str,
     original_tokens: &TokenStream<'_>,
-    formatted: &str,
+    formatted_source: &str,
 ) -> Result<(), String> {
-    let reparsed = source_syntax::parse_text(formatted).map_err(|error| {
+    let reparsed_source = source_syntax::parse_text(formatted_source).map_err(|error| {
         format!("internal formatter error: formatted output failed to re-parse: {error:?}")
     })?;
 
@@ -31,14 +31,14 @@ pub(crate) fn verify_preserved(
                 &original_source[comment_token.span.start..comment_token.span.end],
             )
         });
-    let mut formatted_comments = reparsed
+    let mut formatted_comments = reparsed_source
         .tokens
         .iter()
         .filter(|comment_token| matches!(comment_token.kind, TokenKind::Comment(_)))
         .map(|comment_token| {
             (
                 comment_token.kind,
-                &formatted[comment_token.span.start..comment_token.span.end],
+                &formatted_source[comment_token.span.start..comment_token.span.end],
             )
         });
     let mut original_comment_count = 0usize;
@@ -75,28 +75,33 @@ pub(crate) fn verify_preserved(
     //    - stripped trailing commas immediately before `)`, `]`, or `}`, and
     //    - stripped redundant default `as <stem>` import aliases inside `use ...;`.
     let original_stream: &[Token] = original_tokens;
-    let formatted_stream: &[Token] = &reparsed.tokens;
-    let mut original_cursor = next_code_token_index(original_stream, 0);
-    let mut formatted_cursor = next_code_token_index(formatted_stream, 0);
-    let mut original_code_index = 0usize;
-    let mut formatted_code_index = 0usize;
+    let formatted_stream: &[Token] = &reparsed_source.tokens;
+    let mut next_original_code_token_index = next_code_token_index(original_stream, 0);
+    let mut next_formatted_code_token_index = next_code_token_index(formatted_stream, 0);
+    let mut original_code_token_ordinal = 0usize;
+    let mut formatted_code_token_ordinal = 0usize;
 
-    while let (Some(original_token_index), Some(formatted_token_index)) =
-        (original_cursor, formatted_cursor)
-    {
+    while let (Some(original_token_index), Some(formatted_token_index)) = (
+        next_original_code_token_index,
+        next_formatted_code_token_index,
+    ) {
         let original_token = &original_stream[original_token_index];
         let formatted_token = &formatted_stream[formatted_token_index];
         let original_text = &original_source[original_token.span.start..original_token.span.end];
-        let formatted_text = &formatted[formatted_token.span.start..formatted_token.span.end];
+        let formatted_text =
+            &formatted_source[formatted_token.span.start..formatted_token.span.end];
         if original_token.kind == formatted_token.kind && original_text == formatted_text {
-            original_cursor = next_code_token_index(original_stream, original_token_index + 1);
-            formatted_cursor = next_code_token_index(formatted_stream, formatted_token_index + 1);
-            original_code_index += 1;
-            formatted_code_index += 1;
+            next_original_code_token_index =
+                next_code_token_index(original_stream, original_token_index + 1);
+            next_formatted_code_token_index =
+                next_code_token_index(formatted_stream, formatted_token_index + 1);
+            original_code_token_ordinal += 1;
+            formatted_code_token_ordinal += 1;
         } else if is_trailing_comma(original_stream, original_token_index) {
             // Permitted removal of a trailing comma under TrailingComma::Never.
-            original_cursor = next_code_token_index(original_stream, original_token_index + 1);
-            original_code_index += 1;
+            next_original_code_token_index =
+                next_code_token_index(original_stream, original_token_index + 1);
+            original_code_token_ordinal += 1;
         } else if let Some(after_alias_index) = index_after_redundant_import_alias(
             original_source,
             original_stream,
@@ -104,27 +109,28 @@ pub(crate) fn verify_preserved(
         ) {
             // Permitted removal of a redundant default `as <stem>` import alias
             // under RedundantImportAlias::Strip.
-            original_cursor = after_alias_index;
-            original_code_index += 2;
+            next_original_code_token_index = after_alias_index;
+            original_code_token_ordinal += 2;
         } else {
             return Err(format!(
-                "internal formatter error: token stream diverged at original token {original_code_index} (`{original_text}`) vs formatted token {formatted_code_index} (`{formatted_text}`)"
+                "internal formatter error: token stream diverged at original token {original_code_token_ordinal} (`{original_text}`) vs formatted token {formatted_code_token_ordinal} (`{formatted_text}`)"
             ));
         }
     }
-    while let Some(original_token_index) = original_cursor
+    while let Some(original_token_index) = next_original_code_token_index
         && is_trailing_comma(original_stream, original_token_index)
     {
-        original_cursor = next_code_token_index(original_stream, original_token_index + 1);
-        original_code_index += 1;
+        next_original_code_token_index =
+            next_code_token_index(original_stream, original_token_index + 1);
+        original_code_token_ordinal += 1;
     }
-    if original_cursor.is_some() || formatted_cursor.is_some() {
-        let original_code_total =
-            original_code_index + count_remaining_code_tokens(original_stream, original_cursor);
-        let formatted_code_total =
-            formatted_code_index + count_remaining_code_tokens(formatted_stream, formatted_cursor);
+    if next_original_code_token_index.is_some() || next_formatted_code_token_index.is_some() {
+        let original_code_total = original_code_token_ordinal
+            + count_remaining_code_tokens(original_stream, next_original_code_token_index);
+        let formatted_code_total = formatted_code_token_ordinal
+            + count_remaining_code_tokens(formatted_stream, next_formatted_code_token_index);
         return Err(format!(
-            "internal formatter error: token count mismatch (consumed {original_code_index}/{original_code_total} original, {formatted_code_index}/{formatted_code_total} formatted)"
+            "internal formatter error: token count mismatch (consumed {original_code_token_ordinal}/{original_code_total} original, {formatted_code_token_ordinal}/{formatted_code_total} formatted)"
         ));
     }
     Ok(())
