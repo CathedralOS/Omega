@@ -1,0 +1,154 @@
+use universe_levels_and_arity.omg as ula;
+use quotient_family_laws.omg as qfl;
+
+public trait QuotientAndLevelsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_universe_levels_and_parameter_arity()
+    satisfies QuotientAndLevelsTests::run
+    crashes? Trap
+{
+    // Level DAG:
+    // 0: Constant(0)
+    // 1: Constant(2)
+    // 2: Parameter(0)
+    // 3: Parameter(1)
+    // 4: Successor(2)      = u + 1
+    // 5: Successor(4)      = u + 2
+    // 6: Maximum(2, 3)     = max(u, v)
+    // 7: Maximum(3, 2)     = max(v, u)
+    // 8: Successor(6)      = max(u, v) + 1
+    // 9: Successor(7)      = max(v, u) + 1
+    // 10: Maximum(1, 5)    = max(2, u + 2) == u + 2 (constant absorbed!)
+    let nodes: [|ula|::LevelNode; 11] = [
+        |ula|::LevelNode { tag: 0u8, value: 0u32, left: 0u32, right: 0u32 },
+        |ula|::LevelNode { tag: 0u8, value: 2u32, left: 0u32, right: 0u32 },
+        |ula|::LevelNode { tag: 1u8, value: 0u32, left: 0u32, right: 0u32 },
+        |ula|::LevelNode { tag: 1u8, value: 1u32, left: 0u32, right: 0u32 },
+        |ula|::LevelNode { tag: 2u8, value: 0u32, left: 2u32, right: 0u32 },
+        |ula|::LevelNode { tag: 2u8, value: 0u32, left: 4u32, right: 0u32 },
+        |ula|::LevelNode { tag: 3u8, value: 0u32, left: 2u32, right: 3u32 },
+        |ula|::LevelNode { tag: 3u8, value: 0u32, left: 3u32, right: 2u32 },
+        |ula|::LevelNode { tag: 2u8, value: 0u32, left: 6u32, right: 0u32 },
+        |ula|::LevelNode { tag: 2u8, value: 0u32, left: 7u32, right: 0u32 },
+        |ula|::LevelNode { tag: 3u8, value: 0u32, left: 1u32, right: 5u32 }
+    ];
+    let z: |ula|::NormalLevelEntry = |ula|::NormalLevelEntry { param: 0u32, offset: 0u64 };
+    mutable lbuf: [|ula|::NormalLevelEntry; 8] = [z, z, z, z, z, z, z, z];
+    mutable rbuf: [|ula|::NormalLevelEntry; 8] = [z, z, z, z, z, z, z, z];
+
+    require_true(|ula|::level_parameter_arity(@nodes[..], 1u32) == 0u32);
+    require_true(|ula|::level_parameter_arity(@nodes[..], 5u32) == 1u32);
+    require_true(|ula|::level_parameter_arity(@nodes[..], 9u32) == 2u32);
+
+    // Commutative max under peeled Successor
+    require_true(|ula|::levels_equal(@nodes[..], 8u32, 9u32, @mutable lbuf[..], @mutable rbuf[..]));
+    // Constant absorption: max(2, u + 2) == u + 2
+    require_true(|ula|::levels_equal(@nodes[..], 10u32, 5u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(!|ula|::levels_equal(@nodes[..], 4u32, 5u32, @mutable lbuf[..], @mutable rbuf[..]));
+
+    // Ordering: 0 <= u <= u+1 <= u+2, and u <= max(u, v) <= max(u, v)+1
+    require_true(|ula|::level_leq(@nodes[..], 0u32, 2u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(|ula|::level_leq(@nodes[..], 4u32, 5u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(!|ula|::level_leq(@nodes[..], 5u32, 4u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(|ula|::level_leq(@nodes[..], 2u32, 6u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(|ula|::level_leq(@nodes[..], 6u32, 9u32, @mutable lbuf[..], @mutable rbuf[..]));
+
+    // Pruned universe_parameter_arity: closed root 0 returns 0 immediately,
+    // polymorphic root 2 visits live polymorphic child 3 (arity 3) and skips closed child 1.
+    let terms: [|ula|::TermArityNode; 4] = [
+        |ula|::TermArityNode {
+            has_level_params: false,
+            own_arity: 0u32,
+            first_child: 0u64,
+            child_count: 0u64
+        },
+        |ula|::TermArityNode {
+            has_level_params: false,
+            own_arity: 99u32,
+            first_child: 0u64,
+            child_count: 0u64
+        },
+        |ula|::TermArityNode {
+            has_level_params: true,
+            own_arity: 1u32,
+            first_child: 0u64,
+            child_count: 2u64
+        },
+        |ula|::TermArityNode {
+            has_level_params: true,
+            own_arity: 3u32,
+            first_child: 0u64,
+            child_count: 0u64
+        }
+    ];
+    let children: [u32; 2] = [1u32, 3u32];
+    let closed_roots: [u32; 1] = [0u32];
+    let poly_roots: [u32; 1] = [2u32];
+    mutable seen: [u64; 2] = [0u64, 0u64];
+    mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    require_true(|ula|::universe_parameter_arity(@terms[..], @children[..], @closed_roots[..], @mutable seen[..], @mutable stack[..]) == 0u32);
+    require_true(|ula|::universe_parameter_arity(@terms[..], @children[..], @poly_roots[..], @mutable seen[..], @mutable stack[..]) == 3u32);
+}
+
+public machine test_quotient_family_laws_and_effective()
+    satisfies QuotientAndLevelsTests::run
+    crashes? Trap
+{
+    let family: |qfl|::QuotientFamily = |qfl|::QuotientFamily {
+        level_u: 10u32,
+        level_v: 11u32,
+        carrier: 100u32,
+        relation: 101u32
+    };
+
+    // QUOTIENT (1): 2 levels, 0 extra args -> [carrier, relation]
+    let empty: [u32; 0] = [];
+    let q_app: |qfl|::LawApplication = |qfl|::build_quotient_law_application(family, 1u32, false, 0u32, @empty[..]);
+    require_true(q_app.ok && q_app.level_count == 2u8 && q_app.arg_count == 2u8);
+    require_true(q_app.levels[0u64] == 10u32 && q_app.levels[1u64] == 11u32);
+    require_true(q_app.args[0u64] == 100u32 && q_app.args[1u64] == 101u32);
+
+    // QUOTIENT_ELIM (7): 3 levels (requires motive level), 5 extra args -> 7 total args
+    let elim_args: [u32; 5] = [201u32, 202u32, 203u32, 204u32, 205u32];
+    let elim_ok: |qfl|::LawApplication = |qfl|::build_quotient_law_application(family, 7u32, true, 12u32, @elim_args[..]);
+    require_true(elim_ok.ok && elim_ok.level_count == 3u8 && elim_ok.levels[2u64] == 12u32 && elim_ok.arg_count == 7u8);
+    require_true(elim_ok.args[6u64] == 205u32);
+    // Missing motive level must be rejected
+    require_true(!|qfl|::build_quotient_law_application(family, 7u32, false, 0u32, @elim_args[..]).ok);
+
+    // QUOTIENT_EFFECTIVE (5): packs EquivalenceProofs + left, right, proof after [carrier, relation]
+    let proofs: |qfl|::EquivalenceProofs = |qfl|::EquivalenceProofs {
+        propositional: 301u32,
+        reflexive: 302u32,
+        symmetric: 303u32,
+        transitive: 304u32
+    };
+    let eff: |qfl|::LawApplication = |qfl|::build_effective_application(family, proofs, 305u32, 306u32, 307u32);
+    require_true(eff.ok && eff.declaration == 5u32 && eff.level_count == 2u8 && eff.arg_count == 9u8);
+    require_true(eff.args[0u64] == 100u32 && eff.args[2u64] == 301u32 && eff.args[8u64] == 307u32);
+
+    // Identity law QUOTIENT_ID_SYM (12): 1 level, 4 args, no carrier/relation
+    let sym_args: [u32; 4] = [401u32, 402u32, 403u32, 404u32];
+    let sym: |qfl|::LawApplication = |qfl|::build_identity_law_application(12u32, 7u32, @sym_args[..]);
+    require_true(sym.ok && sym.level_count == 1u8 && sym.levels[0u64] == 7u32 && sym.arg_count == 4u8);
+    // Out-of-range declaration ID 20 must fail closed
+    require_true(!|qfl|::quotient_law_spec(20u32).valid);
+}

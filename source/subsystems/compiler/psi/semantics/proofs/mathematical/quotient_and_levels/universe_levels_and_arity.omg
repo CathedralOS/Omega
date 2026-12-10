@@ -1,0 +1,687 @@
+public data LevelNode [copy] {
+    tag: u8;
+    value: u32;
+    left: u32;
+    right: u32;
+}
+
+public data NormalLevelEntry [copy] {
+    param: u32;
+    offset: u64;
+}
+
+public data NormalLevel [copy] {
+    ok: bool;
+    constant: u64;
+    max_param_offset: u64;
+    param_count: u64;
+}
+
+public data TermArityNode [copy] {
+    has_level_params: bool;
+    own_arity: u32;
+    first_child: u64;
+    child_count: u64;
+}
+
+data LevelWorkItem [copy] {
+    node_idx: u32;
+    offset: u64;
+}
+
+data PeelResult [copy] {
+    left: u32;
+    right: u32;
+}
+
+machine sat_add_one_u32(
+    x: u32
+) -> u32 {
+    match x == 4294967295u32 {
+        true -> 4294967295u32,
+        false -> x + 1u32
+    }
+}
+
+machine max_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine add_u64_clamped(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a > 4294967295u64 || b > 4294967295u64 {
+        true -> 4294967295u64,
+        false -> a + b
+    }
+}
+
+machine shift_and_insert_param(
+    entries: @mutable [NormalLevelEntry],
+    idx: u64,
+    insert_pos: u64,
+    param: u32,
+    offset: u64
+)
+    requires insert_pos <= idx
+    requires idx < entries.length
+    terminates by idx
+{
+    match idx == insert_pos {
+        true -> {
+            entries[insert_pos] = NormalLevelEntry { param: param, offset: offset };
+        },
+        false -> {
+            let prev: u64 = idx - 1u64;
+            entries[idx] = entries[prev];
+            shift_and_insert_param(entries, prev, insert_pos, param, offset)
+        }
+    }
+}
+
+machine record_param_sorted_at(
+    entries: @mutable [NormalLevelEntry],
+    count: u64,
+    idx: u64,
+    param: u32,
+    offset: u64
+) -> u64
+    requires count <= entries.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true ->
+            match count < entries.length {
+                true -> {
+                    entries[count] = NormalLevelEntry { param: param, offset: offset };
+                    count + 1u64
+                },
+                false -> 18446744073709551615u64
+            },
+        false -> {
+            let cur: NormalLevelEntry = entries[idx];
+            match cur.param == param {
+                true -> {
+                    match offset > cur.offset {
+                        true -> {
+                            entries[idx] = NormalLevelEntry { param: param, offset: offset };
+                        },
+                        false -> {
+                        }
+                    };
+                    count
+                },
+                false ->
+                    match cur.param > param {
+                        true ->
+                            match count < entries.length {
+                                true -> {
+                                    shift_and_insert_param(entries, count, idx, param, offset);
+                                    count + 1u64
+                                },
+                                false -> 18446744073709551615u64
+                            },
+                        false -> record_param_sorted_at(entries, count, idx + 1u64, param, offset)
+                    }
+            }
+        }
+    }
+}
+
+machine walk_level_arity_step(
+    nodes: @[LevelNode],
+    stack: @mutable [u32],
+    sp: u64,
+    arity: u32,
+    fuel: u64
+) -> u32
+    requires sp <= stack.length
+    terminates by fuel
+{
+    match sp == 0u64 || fuel == 0u64 {
+        true -> arity,
+        false -> {
+            let top: u64 = sp - 1u64;
+            let idx64: u64 = stack[top] as u64;
+            match idx64 >= nodes.length {
+                true -> walk_level_arity_step(nodes, stack, top, arity, fuel - 1u64),
+                false -> {
+                    let node: LevelNode = nodes[idx64];
+                    match node.tag {
+                        0u8 -> walk_level_arity_step(nodes, stack, top, arity, fuel - 1u64),
+                        1u8 -> walk_level_arity_step(nodes, stack, top, max_u32(arity, sat_add_one_u32(node.value)), fuel - 1u64),
+                        2u8 -> {
+                            stack[top] = node.left;
+                            walk_level_arity_step(nodes, stack, sp, arity, fuel - 1u64)
+                        },
+                        3u8 ->
+                            match sp >= stack.length {
+                                true -> arity,
+                                false -> {
+                                    stack[top] = node.right;
+                                    stack[sp] = node.left;
+                                    walk_level_arity_step(nodes, stack, sp + 1u64, arity, fuel - 1u64)
+                                }
+                            },
+                        _ -> walk_level_arity_step(nodes, stack, top, arity, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine level_parameter_arity(
+    nodes: @[LevelNode],
+    root: u32
+) -> u32 {
+    mutable stack: [u32; 32] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    stack[0u64] = root;
+    walk_level_arity_step(nodes, @mutable stack[..], 1u64, 0u32, 256u64)
+}
+
+machine normal_form_step(
+    nodes: @[LevelNode],
+    entries: @mutable [NormalLevelEntry],
+    stack: @mutable [LevelWorkItem],
+    sp: u64,
+    constant: u64,
+    max_param_offset: u64,
+    param_count: u64,
+    fuel: u64
+) -> NormalLevel
+    requires sp <= stack.length
+    requires param_count <= entries.length
+    terminates by fuel
+{
+    match sp == 0u64 {
+        true -> {
+            let final_const: u64 = match param_count > 0u64 && max_param_offset >= constant {
+                true -> 0u64,
+                false -> constant
+            };
+            NormalLevel {
+                ok: true,
+                constant: final_const,
+                max_param_offset: max_param_offset,
+                param_count: param_count
+            }
+        },
+        false ->
+            match fuel == 0u64 {
+                true -> NormalLevel {
+                        ok: false,
+                        constant: 0u64,
+                        max_param_offset: 0u64,
+                        param_count: 0u64
+                    },
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let item: LevelWorkItem = stack[top_idx];
+                    let node_idx64: u64 = item.node_idx as u64;
+                    match node_idx64 >= nodes.length {
+                        true -> NormalLevel {
+                                ok: false,
+                                constant: 0u64,
+                                max_param_offset: 0u64,
+                                param_count: 0u64
+                            },
+                        false -> {
+                            let node: LevelNode = nodes[node_idx64];
+                            match node.tag {
+                                0u8 -> {
+                                    let val: u64 = add_u64_clamped(node.value as u64, item.offset);
+                                    normal_form_step(nodes, entries, stack, top_idx, max_u64(constant, val), max_param_offset, param_count, fuel - 1u64)
+                                },
+                                1u8 -> {
+                                    let next_count: u64 = record_param_sorted_at(entries, param_count, 0u64, node.value, item.offset);
+                                    match next_count > entries.length {
+                                        true -> NormalLevel {
+                                                ok: false,
+                                                constant: 0u64,
+                                                max_param_offset: 0u64,
+                                                param_count: 0u64
+                                            },
+                                        false ->
+                                            normal_form_step(
+                                                nodes,
+                                                entries,
+                                                stack,
+                                                top_idx,
+                                                max_u64(constant, item.offset),
+                                                max_u64(max_param_offset, item.offset),
+                                                next_count,
+                                                fuel - 1u64
+                                            )
+                                    }
+                                },
+                                2u8 -> {
+                                    let next_off: u64 = add_u64_clamped(item.offset, 1u64);
+                                    stack[top_idx] = LevelWorkItem { node_idx: node.left, offset: next_off };
+                                    normal_form_step(nodes, entries, stack, sp, constant, max_param_offset, param_count, fuel - 1u64)
+                                },
+                                3u8 ->
+                                    match sp >= stack.length {
+                                        true -> NormalLevel {
+                                                ok: false,
+                                                constant: 0u64,
+                                                max_param_offset: 0u64,
+                                                param_count: 0u64
+                                            },
+                                        false -> {
+                                            stack[top_idx] = LevelWorkItem { node_idx: node.right, offset: item.offset };
+                                            stack[sp] = LevelWorkItem { node_idx: node.left, offset: item.offset };
+                                            normal_form_step(nodes, entries, stack, sp + 1u64, constant, max_param_offset, param_count, fuel - 1u64)
+                                        }
+                                    },
+                                _ -> NormalLevel {
+                                        ok: false,
+                                        constant: 0u64,
+                                        max_param_offset: 0u64,
+                                        param_count: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine normal_form_level(
+    nodes: @[LevelNode],
+    root: u32,
+    entries: @mutable [NormalLevelEntry]
+) -> NormalLevel {
+    let z: LevelWorkItem = LevelWorkItem { node_idx: 0u32, offset: 0u64 };
+    mutable stack: [LevelWorkItem; 32] = [
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z
+    ];
+    stack[0u64] = LevelWorkItem { node_idx: root, offset: 0u64 };
+    normal_form_step(nodes, entries, @mutable stack[..], 1u64, 0u64, 0u64, 0u64, 256u64)
+}
+
+machine peel_successors(
+    nodes: @[LevelNode],
+    left: u32,
+    right: u32,
+    fuel: u64
+) -> PeelResult
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> PeelResult { left: left, right: right },
+        false -> {
+            let l64: u64 = left as u64;
+            let r64: u64 = right as u64;
+            match l64 >= nodes.length || r64 >= nodes.length {
+                true -> PeelResult { left: left, right: right },
+                false -> {
+                    let ln: LevelNode = nodes[l64];
+                    let rn: LevelNode = nodes[r64];
+                    match ln.tag == 2u8 && rn.tag == 2u8 {
+                        true -> peel_successors(nodes, ln.left, rn.left, fuel - 1u64),
+                        false -> PeelResult { left: left, right: right }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine entries_equal(
+    a: @mutable [NormalLevelEntry],
+    b: @mutable [NormalLevelEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= a.length
+    requires count <= b.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false -> {
+            let ea: NormalLevelEntry = a[idx];
+            let eb: NormalLevelEntry = b[idx];
+            match ea.param == eb.param && ea.offset == eb.offset {
+                true -> entries_equal(a, b, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine levels_equal(
+    nodes: @[LevelNode],
+    left_root: u32,
+    right_root: u32,
+    left_buf: @mutable [NormalLevelEntry],
+    right_buf: @mutable [NormalLevelEntry]
+) -> bool {
+    match left_root == right_root {
+        true -> (left_root as u64) < nodes.length,
+        false -> {
+            let peeled: PeelResult = peel_successors(nodes, left_root, right_root, 64u64);
+            let l64: u64 = peeled.left as u64;
+            let r64: u64 = peeled.right as u64;
+            match l64 >= nodes.length || r64 >= nodes.length {
+                true -> false,
+                false ->
+                    match peeled.left == peeled.right {
+                        true -> true,
+                        false -> {
+                            let ln: LevelNode = nodes[l64];
+                            let rn: LevelNode = nodes[r64];
+                            match ln.tag <= 1u8 && rn.tag <= 1u8 {
+                                true -> ln.tag == rn.tag && ln.value == rn.value,
+                                false -> {
+                                    let nl: NormalLevel = normal_form_level(nodes, peeled.left, left_buf);
+                                    let nr: NormalLevel = normal_form_level(nodes, peeled.right, right_buf);
+                                    match nl.ok && nr.ok && nl.constant == nr.constant && nl.param_count == nr.param_count {
+                                        true ->
+                                            match nl.param_count <= left_buf.length && nr.param_count <= right_buf.length {
+                                                true -> entries_equal(left_buf, right_buf, nl.param_count, 0u64),
+                                                false -> false
+                                            },
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine check_param_leq(
+    lbuf: @mutable [NormalLevelEntry],
+    lcount: u64,
+    li: u64,
+    rbuf: @mutable [NormalLevelEntry],
+    rcount: u64,
+    ri: u64
+) -> bool
+    requires lcount <= lbuf.length
+    requires rcount <= rbuf.length
+    requires li <= lcount
+    requires ri <= rcount
+    terminates by rcount - ri
+{
+    match li == lcount {
+        true -> true,
+        false ->
+            match ri == rcount {
+                true -> false,
+                false -> {
+                    let le: NormalLevelEntry = lbuf[li];
+                    let re: NormalLevelEntry = rbuf[ri];
+                    match re.param < le.param {
+                        true -> check_param_leq(lbuf, lcount, li, rbuf, rcount, ri + 1u64),
+                        false ->
+                            match re.param == le.param && le.offset <= re.offset {
+                                true -> check_param_leq(lbuf, lcount, li + 1u64, rbuf, rcount, ri + 1u64),
+                                false -> false
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine level_leq(
+    nodes: @[LevelNode],
+    left_root: u32,
+    right_root: u32,
+    left_buf: @mutable [NormalLevelEntry],
+    right_buf: @mutable [NormalLevelEntry]
+) -> bool {
+    match left_root == right_root {
+        true -> (left_root as u64) < nodes.length,
+        false -> {
+            let peeled: PeelResult = peel_successors(nodes, left_root, right_root, 64u64);
+            let l64: u64 = peeled.left as u64;
+            let r64: u64 = peeled.right as u64;
+            match l64 >= nodes.length || r64 >= nodes.length {
+                true -> false,
+                false ->
+                    match peeled.left == peeled.right {
+                        true -> true,
+                        false -> {
+                            let ln: LevelNode = nodes[l64];
+                            let rn: LevelNode = nodes[r64];
+                            match ln.tag == 0u8 && ln.value == 0u32 {
+                                true -> true,
+                                false ->
+                                    match ln.tag == 0u8 && rn.tag == 0u8 {
+                                        true -> ln.value <= rn.value,
+                                        false ->
+                                            match ln.tag == 1u8 && rn.tag == 1u8 {
+                                                true -> ln.value == rn.value,
+                                                false -> {
+                                                    let nl: NormalLevel = normal_form_level(nodes, peeled.left, left_buf);
+                                                    let nr: NormalLevel = normal_form_level(nodes, peeled.right, right_buf);
+                                                    match nl.ok && nr.ok {
+                                                        true -> {
+                                                            let lfloor: u64 = max_u64(nl.constant, nl.max_param_offset);
+                                                            let rfloor: u64 = max_u64(nr.constant, nr.max_param_offset);
+                                                            match lfloor > rfloor {
+                                                                true -> false,
+                                                                false ->
+                                                                    match nl.param_count <= left_buf.length && nr.param_count <= right_buf.length {
+                                                                        true -> check_param_leq(left_buf, nl.param_count, 0u64, right_buf, nr.param_count, 0u64),
+                                                                        false -> false
+                                                                    }
+                                                            }
+                                                        },
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine clear_seen_words(
+    seen: @mutable [u64],
+    idx: u64
+)
+    requires idx <= seen.length
+    terminates by seen.length - idx
+{
+    match idx == seen.length {
+        true -> {
+        },
+        false -> {
+            seen[idx] = 0u64;
+            clear_seen_words(seen, idx + 1u64)
+        }
+    }
+}
+
+machine push_filtered_terms(
+    terms: @[TermArityNode],
+    ids: @[u32],
+    start: u64,
+    count: u64,
+    off: u64,
+    stack: @mutable [u32],
+    sp: u64
+) -> u64
+    requires start <= ids.length
+    requires count <= ids.length - start
+    requires off <= count
+    requires sp <= stack.length
+    terminates by count - off
+{
+    match off == count {
+        true -> sp,
+        false -> {
+            let id: u32 = ids[start + off];
+            let id64: u64 = id as u64;
+            match id64 < terms.length && terms[id64].has_level_params && sp < stack.length {
+                true -> {
+                    stack[sp] = id;
+                    push_filtered_terms(terms, ids, start, count, off + 1u64, stack, sp + 1u64)
+                },
+                false -> push_filtered_terms(terms, ids, start, count, off + 1u64, stack, sp)
+            }
+        }
+    }
+}
+
+machine arity_walk_step(
+    terms: @[TermArityNode],
+    children: @[u32],
+    seen: @mutable [u64],
+    stack: @mutable [u32],
+    sp: u64,
+    arity: u32,
+    fuel: u64
+) -> u32
+    requires sp <= stack.length
+    terminates by fuel
+{
+    match sp == 0u64 || fuel == 0u64 {
+        true -> arity,
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let id: u32 = stack[next_sp];
+            let id64: u64 = id as u64;
+            match id64 >= terms.length {
+                true -> arity_walk_step(terms, children, seen, stack, next_sp, arity, fuel - 1u64),
+                false -> {
+                    let word: u64 = id64 / 64u64;
+                    let bit: u64 = 1u64 << (id64 % 64u64);
+                    match word >= seen.length {
+                        true -> arity_walk_step(terms, children, seen, stack, next_sp, arity, fuel - 1u64),
+                        false ->
+                            match (seen[word] & bit) != 0u64 {
+                                true -> arity_walk_step(terms, children, seen, stack, next_sp, arity, fuel - 1u64),
+                                false -> {
+                                    seen[word] = seen[word] | bit;
+                                    let node: TermArityNode = terms[id64];
+                                    let next_arity: u32 = max_u32(arity, node.own_arity);
+                                    let pushed_sp: u64 = match node.first_child <= children.length && node.child_count <= children.length - node.first_child {
+                                        true -> push_filtered_terms(terms, children, node.first_child, node.child_count, 0u64, stack, next_sp),
+                                        false -> next_sp
+                                    };
+                                    let clamped_sp: u64 = match pushed_sp <= stack.length {
+                                        true -> pushed_sp,
+                                        false -> stack.length
+                                    };
+                                    arity_walk_step(terms, children, seen, stack, clamped_sp, next_arity, fuel - 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine universe_parameter_arity(
+    terms: @[TermArityNode],
+    children: @[u32],
+    roots: @[u32],
+    seen: @mutable [u64],
+    stack: @mutable [u32]
+) -> u32 {
+    let init_sp: u64 = push_filtered_terms(terms, roots, 0u64, roots.length, 0u64, stack, 0u64);
+    match init_sp == 0u64 || init_sp > stack.length {
+        true -> 0u32,
+        false -> {
+            clear_seen_words(seen, 0u64);
+            arity_walk_step(terms, children, seen, stack, init_sp, 0u32, 256u64)
+        }
+    }
+}

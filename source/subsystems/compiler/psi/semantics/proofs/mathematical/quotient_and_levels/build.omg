@@ -1,0 +1,8 @@
+use quotient_and_levels_test.omg as qaltest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_mathematical_quotient_and_levels" };
+    _ = builder.tests.group::<|qaltest|::QuotientAndLevelsTests::run>();
+}
