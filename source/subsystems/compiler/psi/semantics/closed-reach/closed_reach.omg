@@ -1,0 +1,772 @@
+// 1:1 Omega port of `invocations/calls/closed_reach.rs` and
+// `invocations/external_completions.rs`:
+// - `validate_telescope`: parameter kind roster & canonical static const check
+// - `validate_service_row`: strict ascending order + parent-closure verification
+// - `validate_callback_binding`: operational bounds (suspend/block/crashes/terminates)
+//   and selected-reach <= upper-bound check
+// - `evaluate_reach_union`: structural dependency occurrence check + finite union
+// - `trace_received_value` & `validate_external_completion_machine`: process-exit
+//   passthrough validation across CFG block parameters
+
+public const PARAM_TYPE: u8 = 0u8;
+public const PARAM_CONST: u8 = 1u8;
+public const PARAM_PROPOSITION: u8 = 2u8;
+public const PARAM_MACHINE: u8 = 3u8;
+
+public const CR_OK: u8 = 0u8;
+public const CR_TELESCOPE_MISMATCH: u8 = 1u8;
+public const CR_NON_CANONICAL_CONST: u8 = 2u8;
+public const CR_ROW_UNORDERED: u8 = 3u8;
+public const CR_UNKNOWN_SERVICE: u8 = 4u8;
+public const CR_MISSING_PARENT: u8 = 5u8;
+public const CR_OP_EXCEEDS_BOUND: u8 = 6u8;
+public const CR_CRASH_EXCEEDS_BOUND: u8 = 7u8;
+public const CR_OMITS_TERMINATES: u8 = 8u8;
+public const CR_REACH_EXCEEDS_BOUND: u8 = 9u8;
+public const CR_MISSING_OCCURRENCE: u8 = 10u8;
+public const CR_UNION_MISMATCH: u8 = 11u8;
+
+public const TERM_INTERNAL: u8 = 0u8;
+public const TERM_EXTERNAL: u8 = 1u8;
+public const TERM_RETURN: u8 = 2u8;
+public const TERM_UNFOLLOWED: u8 = 3u8;
+
+public const EDGE_FORWARD: u8 = 0u8;
+public const EDGE_STRUCTURAL_CASE: u8 = 1u8;
+
+public const EXT_OK: u8 = 0u8;
+public const EXT_OTHER_KIND: u8 = 1u8;
+public const EXT_CHANGED_ARGS: u8 = 2u8;
+public const EXT_RETURNS: u8 = 3u8;
+public const EXT_UNFOLLOWED: u8 = 4u8;
+
+public data TelescopeParam [copy] {
+    kind: u8;
+    const_is_canonical: bool;
+}
+
+public data ServiceDecl [copy] {
+    id: u64;
+    parents_start: u64;
+    parents_len: u64;
+}
+
+public data CallbackBinding [copy] {
+    has_nominal_requirement: bool;
+    selected_may_suspend: bool;
+    upper_bound_may_suspend: bool;
+    selected_may_block: bool;
+    upper_bound_may_block: bool;
+    selected_trap: bool;
+    upper_bound_trap: bool;
+    selected_abort: bool;
+    upper_bound_abort: bool;
+    selected_terminates: bool;
+    upper_bound_terminates: bool;
+    selected_reach_mask: u64;
+    has_upper_bound: bool;
+    upper_bound_mask: u64;
+}
+
+public data ReachUnionResult [copy] {
+    status: u8;
+    union_mask: u64;
+}
+
+public data BlockRow [copy] {
+    id: u64;
+    params_start: u64;
+    params_len: u64;
+    term_kind: u8;
+    ext_kind: u64;
+    ext_has_struct_args: bool;
+    ext_args_start: u64;
+    ext_args_len: u64;
+}
+
+public data IncomingEdgeRow [copy] {
+    target_block: u64;
+    edge_kind: u8;
+    args_start: u64;
+    args_len: u64;
+}
+
+public data LookupU64 [copy] {
+    found: bool;
+    value: u64;
+}
+
+machine bit_for(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        false -> 0u64
+    }
+}
+
+machine validate_telescope_loop(
+    kinds: @[u8],
+    params: @[TelescopeParam],
+    idx: u64
+) -> u8
+    requires idx <= kinds.length
+    terminates by kinds.length - idx
+{
+    match idx < kinds.length && idx < params.length {
+        false -> CR_OK,
+        true -> {
+            let p: TelescopeParam = params[idx];
+            match kinds[idx] == p.kind {
+                false -> CR_TELESCOPE_MISMATCH,
+                true ->
+                    match p.kind == PARAM_CONST && !p.const_is_canonical {
+                        true -> CR_NON_CANONICAL_CONST,
+                        false -> validate_telescope_loop(kinds, params, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_telescope(
+    kinds: @[u8],
+    params: @[TelescopeParam]
+) -> u8 {
+    match kinds.length == params.length {
+        false -> CR_TELESCOPE_MISMATCH,
+        true -> validate_telescope_loop(kinds, params, 0u64)
+    }
+}
+
+machine bsearch_u64_slice(
+    sorted: @[u64],
+    base: u64,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            let pos: u64 = base +% mid;
+            match pos < sorted.length {
+                false -> false,
+                true -> {
+                    let cur: u64 = sorted[pos];
+                    match cur == target {
+                        true -> true,
+                        false ->
+                            match cur < target {
+                                true -> bsearch_u64_slice(sorted, base, target, mid +% 1u64, hi, fuel - 1u64),
+                                false -> bsearch_u64_slice(sorted, base, target, lo, mid, fuel - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_service_decl(
+    services: @[ServiceDecl],
+    target: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= services.length
+    terminates by services.length - idx
+{
+    match idx < services.length {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            match services[idx].id == target {
+                true -> LookupU64 { found: true, value: idx },
+                false -> find_service_decl(services, target, idx + 1u64)
+            }
+    }
+}
+
+machine check_parents_in_row_loop(
+    row: @[u64],
+    row_start: u64,
+    row_len: u64,
+    parent_ids: @[u64],
+    p_start: u64,
+    p_len: u64,
+    off: u64
+) -> bool
+    requires off <= p_len
+    terminates by p_len - off
+{
+    match off < p_len {
+        false -> true,
+        true -> {
+            let pi: u64 = p_start +% off;
+            match pi < parent_ids.length {
+                false -> false,
+                true ->
+                    match bsearch_u64_slice(row, row_start, parent_ids[pi], 0u64, row_len, 64u64) {
+                        false -> false,
+                        true -> check_parents_in_row_loop(row, row_start, row_len, parent_ids, p_start, p_len, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine validate_service_row_loop(
+    services: @[ServiceDecl],
+    parent_ids: @[u64],
+    row: @[u64],
+    row_start: u64,
+    row_len: u64,
+    off: u64,
+    has_prev: bool,
+    prev_id: u64
+) -> u8
+    requires off <= row_len
+    terminates by row_len - off
+{
+    match off < row_len {
+        false -> CR_OK,
+        true -> {
+            let ri: u64 = row_start +% off;
+            match ri < row.length {
+                false -> CR_UNKNOWN_SERVICE,
+                true -> {
+                    let cur: u64 = row[ri];
+                    match has_prev && prev_id >= cur {
+                        true -> CR_ROW_UNORDERED,
+                        false -> {
+                            let s_hit: LookupU64 = find_service_decl(services, cur, 0u64);
+                            match s_hit.found && s_hit.value < services.length {
+                                false -> CR_UNKNOWN_SERVICE,
+                                true -> {
+                                    let decl: ServiceDecl = services[s_hit.value];
+                                    match check_parents_in_row_loop(row, row_start, row_len, parent_ids, decl.parents_start, decl.parents_len, 0u64) {
+                                        false -> CR_MISSING_PARENT,
+                                        true -> validate_service_row_loop(services, parent_ids, row, row_start, row_len, off + 1u64, true, cur)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_service_row(
+    services: @[ServiceDecl],
+    parent_ids: @[u64],
+    row: @[u64],
+    row_start: u64,
+    row_len: u64
+) -> u8 {
+    validate_service_row_loop(services, parent_ids, row, row_start, row_len, 0u64, false, 0u64)
+}
+
+public machine validate_callback_binding(
+    b: CallbackBinding
+) -> u8 {
+    match (b.selected_may_suspend && !b.upper_bound_may_suspend) || (b.selected_may_block && !b.upper_bound_may_block) {
+        true -> CR_OP_EXCEEDS_BOUND,
+        false ->
+            match (b.selected_trap && !b.upper_bound_trap) || (b.selected_abort && !b.upper_bound_abort) {
+                true -> CR_CRASH_EXCEEDS_BOUND,
+                false ->
+                    match !b.selected_terminates && b.upper_bound_terminates {
+                        true -> CR_OMITS_TERMINATES,
+                        false ->
+                            match b.has_upper_bound && (b.selected_reach_mask & b.upper_bound_mask) != b.selected_reach_mask {
+                                true -> CR_REACH_EXCEEDS_BOUND,
+                                false -> CR_OK
+                            }
+                    }
+            }
+    }
+}
+
+machine evaluate_reach_union_loop(
+    dep_binders: @[u64],
+    bindings: @[CallbackBinding],
+    called_mask: u64,
+    forwarded_mask: u64,
+    idx: u64,
+    acc_mask: u64
+) -> ReachUnionResult
+    requires idx <= dep_binders.length
+    terminates by dep_binders.length - idx
+{
+    match idx < dep_binders.length {
+        false -> ReachUnionResult { status: CR_OK, union_mask: acc_mask },
+        true -> {
+            let dep: u64 = dep_binders[idx];
+            match dep < bindings.length {
+                false -> ReachUnionResult { status: CR_TELESCOPE_MISMATCH, union_mask: acc_mask },
+                true -> {
+                    let b: CallbackBinding = bindings[dep];
+                    let bit: u64 = bit_for(dep);
+                    let missing_occ: bool = !b.has_nominal_requirement && (called_mask & bit) == 0u64 && (forwarded_mask & bit) == 0u64;
+                    match missing_occ {
+                        true -> ReachUnionResult { status: CR_MISSING_OCCURRENCE, union_mask: acc_mask },
+                        false -> evaluate_reach_union_loop(dep_binders, bindings, called_mask, forwarded_mask, idx + 1u64, acc_mask | b.selected_reach_mask)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine evaluate_reach_union(
+    concrete_mask: u64,
+    dep_binders: @[u64],
+    bindings: @[CallbackBinding],
+    called_mask: u64,
+    forwarded_mask: u64,
+    published_ceiling_mask: u64
+) -> ReachUnionResult {
+    let res: ReachUnionResult = evaluate_reach_union_loop(dep_binders, bindings, called_mask, forwarded_mask, 0u64, concrete_mask);
+    match res.status == CR_OK {
+        false -> res,
+        true ->
+            match res.union_mask == published_ceiling_mask {
+                true -> res,
+                false -> ReachUnionResult { status: CR_UNION_MISMATCH, union_mask: res.union_mask }
+            }
+    }
+}
+
+machine is_formal_value_loop(
+    formals: @[u64],
+    value_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= formals.length
+    terminates by formals.length - idx
+{
+    match idx < formals.length {
+        false -> false,
+        true ->
+            match formals[idx] == value_id {
+                true -> true,
+                false -> is_formal_value_loop(formals, value_id, idx + 1u64)
+            }
+    }
+}
+
+data BlockParamHit [copy] {
+    found: bool;
+    block_id: u64;
+    position: u64;
+}
+
+machine find_in_block_params_loop(
+    block_params: @[u64],
+    start: u64,
+    len: u64,
+    value_id: u64,
+    off: u64
+) -> LookupU64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true -> {
+            let pi: u64 = start +% off;
+            match pi < block_params.length {
+                false -> LookupU64 { found: false, value: 0u64 },
+                true ->
+                    match block_params[pi] == value_id {
+                        true -> LookupU64 { found: true, value: off },
+                        false -> find_in_block_params_loop(block_params, start, len, value_id, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_block_param_loop(
+    blocks: @[BlockRow],
+    block_params: @[u64],
+    value_id: u64,
+    idx: u64
+) -> BlockParamHit
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> BlockParamHit { found: false, block_id: 0u64, position: 0u64 },
+        true -> {
+            let b: BlockRow = blocks[idx];
+            let hit: LookupU64 = find_in_block_params_loop(block_params, b.params_start, b.params_len, value_id, 0u64);
+            match hit.found {
+                true -> BlockParamHit { found: true, block_id: b.id, position: hit.value },
+                false -> find_block_param_loop(blocks, block_params, value_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+data PushEdgesOutcome [copy] {
+    ok: bool;
+    matched_any: bool;
+    stack_len: u64;
+}
+
+machine push_incoming_edges_loop(
+    edges: @[IncomingEdgeRow],
+    edge_args: @[u64],
+    target_block: u64,
+    position: u64,
+    next_budget: u64,
+    stack_val: @mutable [u64],
+    stack_bud: @mutable [u64],
+    stack_len: u64,
+    matched_any: bool,
+    idx: u64
+) -> PushEdgesOutcome
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    match idx < edges.length {
+        false -> PushEdgesOutcome {
+                ok: matched_any,
+                matched_any: matched_any,
+                stack_len: stack_len
+            },
+        true -> {
+            let e: IncomingEdgeRow = edges[idx];
+            match e.target_block == target_block {
+                false ->
+                    push_incoming_edges_loop(edges, edge_args, target_block, position, next_budget, stack_val, stack_bud, stack_len, matched_any, idx + 1u64),
+                true ->
+                    match e.edge_kind == EDGE_STRUCTURAL_CASE {
+                        true -> PushEdgesOutcome { ok: false, matched_any: false, stack_len: stack_len },
+                        false ->
+                            match position < e.args_len {
+                                false -> PushEdgesOutcome { ok: false, matched_any: false, stack_len: stack_len },
+                                true -> {
+                                    let ai: u64 = e.args_start +% position;
+                                    match ai < edge_args.length && stack_len < stack_val.length && stack_len < stack_bud.length {
+                                        false -> PushEdgesOutcome { ok: false, matched_any: false, stack_len: stack_len },
+                                        true -> {
+                                            stack_val[stack_len] = edge_args[ai];
+                                            stack_bud[stack_len] = next_budget;
+                                            push_incoming_edges_loop(
+                                                edges,
+                                                edge_args,
+                                                target_block,
+                                                position,
+                                                next_budget,
+                                                stack_val,
+                                                stack_bud,
+                                                stack_len + 1u64,
+                                                true,
+                                                idx + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine trace_received_dfs(
+    formals: @[u64],
+    blocks: @[BlockRow],
+    block_params: @[u64],
+    edges: @[IncomingEdgeRow],
+    edge_args: @[u64],
+    stack_val: @mutable [u64],
+    stack_bud: @mutable [u64],
+    stack_len: u64,
+    has_origin: bool,
+    origin_val: u64,
+    fuel: u64
+) -> LookupU64
+    terminates by fuel
+{
+    match stack_len == 0u64 {
+        true -> LookupU64 { found: has_origin, value: origin_val },
+        false ->
+            match fuel == 0u64 {
+                true -> LookupU64 { found: false, value: 0u64 },
+                false -> {
+                    let top: u64 = stack_len - 1u64;
+                    match top < stack_val.length && top < stack_bud.length {
+                        false -> LookupU64 { found: false, value: 0u64 },
+                        true -> {
+                            let val: u64 = stack_val[top];
+                            let bud: u64 = stack_bud[top];
+                            match is_formal_value_loop(formals, val, 0u64) {
+                                true ->
+                                    match has_origin && origin_val != val {
+                                        true -> LookupU64 { found: false, value: 0u64 },
+                                        false ->
+                                            trace_received_dfs(
+                                                formals,
+                                                blocks,
+                                                block_params,
+                                                edges,
+                                                edge_args,
+                                                stack_val,
+                                                stack_bud,
+                                                top,
+                                                true,
+                                                val,
+                                                fuel - 1u64
+                                            )
+                                    },
+                                false ->
+                                    match bud == 0u64 {
+                                        true -> LookupU64 { found: false, value: 0u64 },
+                                        false -> {
+                                            let hit: BlockParamHit = find_block_param_loop(blocks, block_params, val, 0u64);
+                                            match hit.found {
+                                                false -> LookupU64 { found: false, value: 0u64 },
+                                                true -> {
+                                                    let pushed: PushEdgesOutcome = push_incoming_edges_loop(
+                                                        edges,
+                                                        edge_args,
+                                                        hit.block_id,
+                                                        hit.position,
+                                                        bud - 1u64,
+                                                        stack_val,
+                                                        stack_bud,
+                                                        top,
+                                                        false,
+                                                        0u64
+                                                    );
+                                                    match pushed.ok {
+                                                        false -> LookupU64 { found: false, value: 0u64 },
+                                                        true ->
+                                                            trace_received_dfs(
+                                                                formals,
+                                                                blocks,
+                                                                block_params,
+                                                                edges,
+                                                                edge_args,
+                                                                stack_val,
+                                                                stack_bud,
+                                                                pushed.stack_len,
+                                                                has_origin,
+                                                                origin_val,
+                                                                fuel - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine trace_received_value(
+    formals: @[u64],
+    blocks: @[BlockRow],
+    block_params: @[u64],
+    edges: @[IncomingEdgeRow],
+    edge_args: @[u64],
+    value_id: u64,
+    budget: u64
+) -> LookupU64 {
+    mutable stack_val: [u64; 32] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable stack_bud: [u64; 32] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    stack_val[0u64] = value_id;
+    stack_bud[0u64] = budget;
+    trace_received_dfs(formals, blocks, block_params, edges, edge_args, @mutable stack_val[..], @mutable stack_bud[..], 1u64, false, 0u64, 256u64)
+}
+
+machine check_ext_args_loop(
+    formals: @[u64],
+    blocks: @[BlockRow],
+    block_params: @[u64],
+    edges: @[IncomingEdgeRow],
+    edge_args: @[u64],
+    ext_args: @[u64],
+    start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> true,
+        true -> {
+            let ai: u64 = start +% off;
+            match ai < ext_args.length && off < formals.length {
+                false -> false,
+                true -> {
+                    let traced: LookupU64 = trace_received_value(formals, blocks, block_params, edges, edge_args, ext_args[ai], blocks.length);
+                    match traced.found && traced.value == formals[off] {
+                        false -> false,
+                        true -> check_ext_args_loop(formals, blocks, block_params, edges, edge_args, ext_args, start, len, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_ext_blocks_loop(
+    required_kind: u64,
+    formals: @[u64],
+    blocks: @[BlockRow],
+    block_params: @[u64],
+    edges: @[IncomingEdgeRow],
+    edge_args: @[u64],
+    ext_args: @[u64],
+    idx: u64
+) -> u8
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> EXT_OK,
+        true -> {
+            let b: BlockRow = blocks[idx];
+            match b.term_kind == TERM_INTERNAL {
+                true -> validate_ext_blocks_loop(required_kind, formals, blocks, block_params, edges, edge_args, ext_args, idx + 1u64),
+                false ->
+                    match b.term_kind == TERM_RETURN {
+                        true -> EXT_RETURNS,
+                        false ->
+                            match b.term_kind == TERM_UNFOLLOWED {
+                                true -> EXT_UNFOLLOWED,
+                                false ->
+                                    match b.ext_kind == required_kind {
+                                        false -> EXT_OTHER_KIND,
+                                        true ->
+                                            match !b.ext_has_struct_args && b.ext_args_len == formals.length && check_ext_args_loop(
+                                                    formals,
+                                                    blocks,
+                                                    block_params,
+                                                    edges,
+                                                    edge_args,
+                                                    ext_args,
+                                                    b.ext_args_start,
+                                                    b.ext_args_len,
+                                                    0u64
+                                                ) {
+                                                false -> EXT_CHANGED_ARGS,
+                                                true ->
+                                                    validate_ext_blocks_loop(
+                                                        required_kind,
+                                                        formals,
+                                                        blocks,
+                                                        block_params,
+                                                        edges,
+                                                        edge_args,
+                                                        ext_args,
+                                                        idx + 1u64
+                                                    )
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_external_completion_machine(
+    required_kind: u64,
+    has_struct_params: bool,
+    formals: @[u64],
+    blocks: @[BlockRow],
+    block_params: @[u64],
+    edges: @[IncomingEdgeRow],
+    edge_args: @[u64],
+    ext_args: @[u64]
+) -> u8 {
+    match has_struct_params {
+        true -> EXT_UNFOLLOWED,
+        false -> validate_ext_blocks_loop(required_kind, formals, blocks, block_params, edges, edge_args, ext_args, 0u64)
+    }
+}

@@ -1,0 +1,216 @@
+use closed_reach.omg as cr;
+
+public trait ClosedReachTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_telescope_rows_and_bindings()
+    satisfies ClosedReachTests::run
+    crashes? Trap
+{
+    let kinds: [u8; 2] = [|cr|::PARAM_TYPE, |cr|::PARAM_CONST];
+    let ok_params: [|cr|::TelescopeParam; 2] = [
+        |cr|::TelescopeParam { kind: |cr|::PARAM_TYPE, const_is_canonical: true },
+        |cr|::TelescopeParam { kind: |cr|::PARAM_CONST, const_is_canonical: true }
+    ];
+    let bad_const: [|cr|::TelescopeParam; 2] = [
+        |cr|::TelescopeParam { kind: |cr|::PARAM_TYPE, const_is_canonical: true },
+        |cr|::TelescopeParam { kind: |cr|::PARAM_CONST, const_is_canonical: false }
+    ];
+    require_true(|cr|::validate_telescope(@kinds[..], @ok_params[..]) == |cr|::CR_OK);
+    require_true(|cr|::validate_telescope(@kinds[..], @bad_const[..]) == |cr|::CR_NON_CANONICAL_CONST);
+
+    // Service 1 (no parents), Service 2 (parent 1)
+    let parent_ids: [u64; 1] = [1u64];
+    let services: [|cr|::ServiceDecl; 2] = [
+        |cr|::ServiceDecl { id: 1u64, parents_start: 0u64, parents_len: 0u64 },
+        |cr|::ServiceDecl { id: 2u64, parents_start: 0u64, parents_len: 1u64 }
+    ];
+    let rows: [u64; 5] = [1u64, 2u64, 2u64, 2u64, 1u64];
+    // [1, 2] valid & parent-closed
+    require_true(|cr|::validate_service_row(@services[..], @parent_ids[..], @rows[..], 0u64, 2u64) == |cr|::CR_OK);
+    // [2] alone misses parent 1
+    require_true(|cr|::validate_service_row(@services[..], @parent_ids[..], @rows[..], 2u64, 1u64) == |cr|::CR_MISSING_PARENT);
+    // [2, 1] unordered
+    require_true(|cr|::validate_service_row(@services[..], @parent_ids[..], @rows[..], 3u64, 2u64) == |cr|::CR_ROW_UNORDERED);
+
+    let ok_binding: |cr|::CallbackBinding = |cr|::CallbackBinding {
+        has_nominal_requirement: false,
+        selected_may_suspend: false,
+        upper_bound_may_suspend: true,
+        selected_may_block: false,
+        upper_bound_may_block: false,
+        selected_trap: true,
+        upper_bound_trap: true,
+        selected_abort: false,
+        upper_bound_abort: false,
+        selected_terminates: true,
+        upper_bound_terminates: true,
+        selected_reach_mask: 6u64,
+        has_upper_bound: true,
+        upper_bound_mask: 14u64
+    };
+    let bad_term: |cr|::CallbackBinding = |cr|::CallbackBinding {
+        has_nominal_requirement: false,
+        selected_may_suspend: false,
+        upper_bound_may_suspend: false,
+        selected_may_block: false,
+        upper_bound_may_block: false,
+        selected_trap: false,
+        upper_bound_trap: false,
+        selected_abort: false,
+        upper_bound_abort: false,
+        selected_terminates: false,
+        upper_bound_terminates: true,
+        selected_reach_mask: 0u64,
+        has_upper_bound: false,
+        upper_bound_mask: 0u64
+    };
+    require_true(|cr|::validate_callback_binding(ok_binding) == |cr|::CR_OK);
+    require_true(|cr|::validate_callback_binding(bad_term) == |cr|::CR_OMITS_TERMINATES);
+
+    let bindings: [|cr|::CallbackBinding; 1] = [ok_binding];
+    let deps: [u64; 1] = [0u64];
+    // Concrete=8, dep 0 adds 6 (total 14) with called_mask bit 0 set -> OK
+    let u_ok: |cr|::ReachUnionResult = |cr|::evaluate_reach_union(8u64, @deps[..], @bindings[..], 1u64, 0u64, 14u64);
+    require_true(u_ok.status == |cr|::CR_OK);
+    require_true(u_ok.union_mask == 14u64);
+    // Missing call/forwarded occurrence for structural dependency -> refused
+    let u_miss: |cr|::ReachUnionResult = |cr|::evaluate_reach_union(8u64, @deps[..], @bindings[..], 0u64, 0u64, 14u64);
+    require_true(u_miss.status == |cr|::CR_MISSING_OCCURRENCE);
+}
+
+public machine test_external_completion_passthrough()
+    satisfies ClosedReachTests::run
+    crashes? Trap
+{
+    // Machine formal value 10 forwarded from Block 0 to Block 1 param 20 (via two branches),
+    // then passed to ExternalCompletion(kind=1, args=[20]).
+    let formals: [u64; 1] = [10u64];
+    let block_params: [u64; 1] = [20u64];
+    let edge_args_ok: [u64; 2] = [10u64, 10u64];
+    let edge_args_mutated: [u64; 2] = [10u64, 99u64];
+    let ext_args: [u64; 1] = [20u64];
+    let edges: [|cr|::IncomingEdgeRow; 2] = [
+        |cr|::IncomingEdgeRow {
+            target_block: 1u64,
+            edge_kind: |cr|::EDGE_FORWARD,
+            args_start: 0u64,
+            args_len: 1u64
+        },
+        |cr|::IncomingEdgeRow {
+            target_block: 1u64,
+            edge_kind: |cr|::EDGE_FORWARD,
+            args_start: 1u64,
+            args_len: 1u64
+        }
+    ];
+    let blocks_ok: [|cr|::BlockRow; 2] = [
+        |cr|::BlockRow {
+            id: 0u64,
+            params_start: 0u64,
+            params_len: 0u64,
+            term_kind: |cr|::TERM_INTERNAL,
+            ext_kind: 0u64,
+            ext_has_struct_args: false,
+            ext_args_start: 0u64,
+            ext_args_len: 0u64
+        },
+        |cr|::BlockRow {
+            id: 1u64,
+            params_start: 0u64,
+            params_len: 1u64,
+            term_kind: |cr|::TERM_EXTERNAL,
+            ext_kind: 1u64,
+            ext_has_struct_args: false,
+            ext_args_start: 0u64,
+            ext_args_len: 1u64
+        }
+    ];
+    let blocks_wrong_kind: [|cr|::BlockRow; 2] = [
+        |cr|::BlockRow {
+            id: 0u64,
+            params_start: 0u64,
+            params_len: 0u64,
+            term_kind: |cr|::TERM_INTERNAL,
+            ext_kind: 0u64,
+            ext_has_struct_args: false,
+            ext_args_start: 0u64,
+            ext_args_len: 0u64
+        },
+        |cr|::BlockRow {
+            id: 1u64,
+            params_start: 0u64,
+            params_len: 1u64,
+            term_kind: |cr|::TERM_EXTERNAL,
+            ext_kind: 2u64,
+            ext_has_struct_args: false,
+            ext_args_start: 0u64,
+            ext_args_len: 1u64
+        }
+    ];
+
+    require_true(|cr|::validate_external_completion_machine(
+        1u64,
+        false,
+        @formals[..],
+        @blocks_ok[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args_ok[..],
+        @ext_args[..]
+    ) == |cr|::EXT_OK);
+    // One branch substitutes computed value 99 -> ChangedArguments
+    require_true(|cr|::validate_external_completion_machine(
+        1u64,
+        false,
+        @formals[..],
+        @blocks_ok[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args_mutated[..],
+        @ext_args[..]
+    ) == |cr|::EXT_CHANGED_ARGS);
+    // Wrong completion kind -> OtherKind
+    require_true(|cr|::validate_external_completion_machine(
+        1u64,
+        false,
+        @formals[..],
+        @blocks_wrong_kind[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args_ok[..],
+        @ext_args[..]
+    ) == |cr|::EXT_OTHER_KIND);
+    // Structural parameters -> Unfollowed
+    require_true(|cr|::validate_external_completion_machine(
+        1u64,
+        true,
+        @formals[..],
+        @blocks_ok[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args_ok[..],
+        @ext_args[..]
+    ) == |cr|::EXT_UNFOLLOWED);
+}

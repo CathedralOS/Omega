@@ -191,8 +191,23 @@ pub fn validate(module: &TerminalModule) -> Result<(), ExternalRealizationError>
     if module.interfaces.provider_candidates.is_empty() {
         return Ok(());
     }
-    module
-        .machines
-        .iter()
-        .try_for_each(|machine| validate_machine(module, machine))
+    let mut external_candidates = arena::IdSet::<MachineId>::new();
+    let mut any_external = false;
+    for candidate in &module.interfaces.provider_candidates {
+        if let Some(boundary) = module.boundary_machine(candidate.boundary)
+            && matches!(boundary.completion, BoundaryCompletion::External(_))
+        {
+            external_candidates.insert(candidate.candidate);
+            any_external = true;
+        }
+    }
+    if !any_external {
+        return Ok(());
+    }
+    for machine in &module.machines {
+        if external_candidates.contains(machine.id) {
+            validate_machine(module, machine)?;
+        }
+    }
+    Ok(())
 }
