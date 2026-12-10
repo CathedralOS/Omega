@@ -140,13 +140,13 @@ fn compare_observations(psi: &TestObservation, native: &TestObservation) -> Resu
             offset
         ));
     }
-    if psi.files.keys().ne(native.files.keys()) {
+    if psi.files.len() != native.files.len() || psi.files.keys().ne(native.files.keys()) {
         return Err(
             "native/Psi comparison unavailable because the observed file names differ".into(),
         );
     }
-    for (path, psi_file) in &psi.files {
-        if let Some(difference) = compare_files(psi_file, &native.files[path]) {
+    for ((path, psi_file), (_, native_file)) in psi.files.iter().zip(&native.files) {
+        if let Some(difference) = compare_files(psi_file, native_file) {
             return Err(format!(
                 "native/Psi comparison for file `{}`: {difference}",
                 String::from_utf8_lossy(path)

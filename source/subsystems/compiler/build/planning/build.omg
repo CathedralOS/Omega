@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use planning_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_planning" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-native/targets/target" }));
+    _ = builder.tests.group::<|test|::BuildPlanningTests::run>();
+}

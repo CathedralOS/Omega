@@ -22,10 +22,13 @@ impl ProgramStream {
 
 /// Offset of the first unequal byte, including a shorter stream's end.
 pub(super) fn first_byte_difference(left: &[u8], right: &[u8]) -> Option<usize> {
+    if left == right {
+        return None;
+    }
     left.iter()
         .zip(right)
         .position(|(left, right)| left != right)
-        .or_else(|| (left.len() != right.len()).then_some(left.len().min(right.len())))
+        .or_else(|| Some(left.len().min(right.len())))
 }
 
 impl ProgramStreams<'_> {
