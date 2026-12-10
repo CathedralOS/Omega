@@ -75,18 +75,6 @@ impl TerminalExecution<'_> {
             });
         }
         let mut scalar_arrays = ScalarArrayBindings::new(self.account.as_ref());
-        if arguments.is_empty() {
-            return Ok(StructuralCallArguments {
-                local_identity_cursor: None,
-                descriptor_parameters: Vec::new(),
-                values: RuntimeRows::new(self.account.as_ref()),
-                aggregate_backings: RuntimeRows::new(self.account.as_ref()),
-                byte_sequences: RuntimeRows::new(self.account.as_ref()),
-                primitive_loans: RuntimeRows::new(self.account.as_ref()),
-                scalar_arrays,
-                element_views: RuntimeRows::new(self.account.as_ref()),
-            });
-        }
         let mut opaque_parameters = Vec::new();
         let mut opaque_arguments = Vec::new();
         let mut opened_owners = Vec::new();
@@ -134,7 +122,7 @@ impl TerminalExecution<'_> {
         }
         if opaque_parameters.is_empty() {
             return Ok(StructuralCallArguments {
-                local_identity_cursor: None,
+                local_identity_cursor: self.local_structural_identities.cursor(),
                 descriptor_parameters: Vec::new(),
                 values: RuntimeRows::new(self.account.as_ref()),
                 aggregate_backings: RuntimeRows::new(self.account.as_ref()),

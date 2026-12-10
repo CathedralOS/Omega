@@ -677,6 +677,8 @@ impl DescriptorMutability {
         for &idx in indices {
             let access = &all_accesses[idx];
             match access.role {
+                SelectedMemoryAccessRole::WriteByteSpan { .. }
+                    if matches!(inst.kind, SelectedInstructionKind::Store { .. }) => {}
                 SelectedMemoryAccessRole::WriteByteSequence { .. }
                 | SelectedMemoryAccessRole::WriteElementView { .. }
                 | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
@@ -1831,6 +1833,8 @@ fn invalidate_available_for_instruction(
     for &idx in indices {
         let access = &all_accesses[idx];
         match access.role {
+            SelectedMemoryAccessRole::WriteByteSpan { .. }
+                if matches!(inst.kind, SelectedInstructionKind::Store { .. }) => {}
             SelectedMemoryAccessRole::WriteByteSequence { .. }
             | SelectedMemoryAccessRole::WriteElementView { .. }
             | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
