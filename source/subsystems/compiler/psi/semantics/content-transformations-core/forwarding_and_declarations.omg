@@ -1,0 +1,171 @@
+// 1:1 port of forwarding.rs and declarations.rs from
+// structural/content_transformations/
+// Version: 0 = Entry, 1 = Current
+public data ProjectionEnd [copy] {
+    is_projection: bool;
+    projection_id: u64;
+    place_id: u64;
+    version: u64;
+}
+
+// Status: 0 = Ok, 1 = NotProjection, 2 = VersionMismatch, 3 = ProjectionChanged
+public data ProjectionSubjectPair [copy] {
+    status: u64;
+    projection_id: u64;
+    entry_place: u64;
+    output_place: u64;
+}
+
+// Mirrors forwarding::projection_subjects.
+public machine projection_subjects(
+    left: ProjectionEnd,
+    right: ProjectionEnd
+) -> ProjectionSubjectPair {
+    transition (!left.is_projection || !right.is_projection) {
+        true -> ProjectionSubjectPair {
+                status: 1u64,
+                projection_id: 0u64,
+                entry_place: 0u64,
+                output_place: 0u64
+            },
+        false -> {
+            transition (left.version == 0u64 && right.version == 1u64) {
+                true -> {
+                    transition (left.projection_id != right.projection_id) {
+                        true -> ProjectionSubjectPair {
+                                status: 3u64,
+                                projection_id: 0u64,
+                                entry_place: 0u64,
+                                output_place: 0u64
+                            },
+                        false ->
+                            ProjectionSubjectPair {
+                                status: 0u64,
+                                projection_id: left.projection_id,
+                                entry_place: left.place_id,
+                                output_place: right.place_id
+                            }
+                    }
+                },
+                false -> {
+                    transition (left.version == 1u64 && right.version == 0u64) {
+                        true -> {
+                            transition (left.projection_id != right.projection_id) {
+                                true -> ProjectionSubjectPair {
+                                        status: 3u64,
+                                        projection_id: 0u64,
+                                        entry_place: 0u64,
+                                        output_place: 0u64
+                                    },
+                                false ->
+                                    ProjectionSubjectPair {
+                                        status: 0u64,
+                                        projection_id: left.projection_id,
+                                        entry_place: right.place_id,
+                                        output_place: left.place_id
+                                    }
+                            }
+                        },
+                        false -> ProjectionSubjectPair {
+                                status: 2u64,
+                                projection_id: 0u64,
+                                entry_place: 0u64,
+                                output_place: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// OpKind:
+//   0 = DirectOrBoundaryCall, 1 = MoveStructuralValue, 2 = MoveStructuralField,
+//   3 = DecomposeStructuralValue, 4 = EstablishRecord, 5 = EstablishStructuralCase,
+//   6 = EstablishStructuralArray, 7 = StructuralLeafCopy, 8 = PrimitiveScalarRead,
+//   9 = OtherMutatingOrUnsupported
+public machine forwarding_operation_admitted(
+    op_kind: u64,
+    has_structural_result: bool,
+    all_args_owned: bool
+) -> bool {
+    let owned_call: bool = op_kind == 0u64 && has_structural_result && all_args_owned;
+    owned_call || (op_kind >= 1u64 && op_kind <= 8u64)
+}
+
+// TerminatorKind:
+//   0 = ReturnStructural, 1 = Jump, 2 = Conditional, 3 = StructuralCase,
+//   4 = Crash, 5 = EliminateEmpty, 6 = Other
+public machine forwarding_terminator_admitted(
+    term_kind: u64,
+    has_invoked_cleanup: bool
+) -> bool {
+    !has_invoked_cleanup && term_kind <= 5u64
+}
+
+// --- declarations.rs ---
+
+public data MembershipFact [copy] {
+    root: u64;
+    version: u64;
+    domain: u64;
+    path_hash: u64;
+}
+
+machine membership_ensures_contains_loop(
+    facts: @[MembershipFact],
+    len: u64,
+    idx: u64,
+    result_place: u64,
+    domain: u64,
+    canonical_hash: u64
+) -> bool
+    requires len <= facts.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> false,
+        false -> {
+            let f: MembershipFact = facts[idx];
+            let hit: bool = f.root == result_place && f.version == 1u64 && f.domain == domain && f.path_hash == canonical_hash;
+            transition (hit) {
+                true -> true,
+                false -> membership_ensures_contains_loop(facts, len, idx + 1u64, result_place, domain, canonical_hash)
+            }
+        }
+    }
+}
+
+// Mirrors declarations::boundary_has_result_domain (short-circuits on declared).
+public machine boundary_has_result_domain(
+    has_structural_result: bool,
+    result_place: u64,
+    declared_whole_or_projected: bool,
+    facts: @[MembershipFact],
+    facts_len: u64,
+    domain: u64,
+    canonical_hash: u64
+) -> bool
+    requires facts_len <= facts.length
+{
+    transition (!has_structural_result) {
+        true -> false,
+        false -> {
+            transition (declared_whole_or_projected) {
+                true -> true,
+                false -> membership_ensures_contains_loop(facts, facts_len, 0u64, result_place, domain, canonical_hash)
+            }
+        }
+    }
+}
+
+// Mirrors declarations::Header::form qualification check (Entry cannot rely on promised).
+public machine header_form_qualification_satisfied(
+    version: u64,
+    declared: bool,
+    normal_promised: bool,
+    boundary_promised: bool
+) -> bool {
+    declared || (version == 1u64 && (normal_promised || boundary_promised))
+}

@@ -46,15 +46,20 @@ fn boundary_has_result_domain(
                 && StructuralPathQualification::selected_suffix(&qualification.path, path)
                     == Some(&[])
         });
-    let promised = boundary
-        .membership_ensures
-        .contains(&RuntimeDomainMembership::Structural {
-            root: result_place,
-            version: ContentPlaceVersion::Current,
-            domain,
-            path: canonical.to_vec(),
-        });
-    declared || promised
+    if declared {
+        return true;
+    }
+    boundary.membership_ensures.iter().any(|fact| {
+        matches!(
+            fact,
+            RuntimeDomainMembership::Structural {
+                root,
+                version: ContentPlaceVersion::Current,
+                domain: id,
+                path: fact_path,
+            } if *root == result_place && *id == domain && fact_path.as_slice() == canonical
+        )
+    })
 }
 
 fn boundary_route_authorizes_result(
@@ -195,6 +200,13 @@ pub(crate) fn boundary_promised_result_paths(
 }
 
 pub fn contract(module: &TerminalModule, contract: &MachineContract) -> Result<(), &'static str> {
+    if !contract
+        .ensures
+        .iter()
+        .any(|clause| matches!(clause.proposition, Proposition::ContentConservation(_)))
+    {
+        return Ok(());
+    }
     let candidate = module
         .machines
         .iter()
@@ -316,19 +328,26 @@ impl<'a> Header<'a> {
                                 &path,
                             ) == Some(&[])
                     });
+            if declared {
+                return Ok(());
+            }
             let promised = subject.version == ContentPlaceVersion::Current
-                && (self
-                    .normal_memberships
-                    .contains(&RuntimeDomainMembership::Structural {
-                        root: root.place,
-                        version: ContentPlaceVersion::Current,
-                        domain: owner.id,
-                        path: canonical.clone(),
-                    })
-                    || self.candidate.is_some_and(|machine| {
-                        boundary_promises_result(module, machine, &path, &canonical, owner.id)
-                    }));
-            if !(declared || promised) {
+                && (self.normal_memberships.iter().any(|fact| {
+                    matches!(
+                        fact,
+                        RuntimeDomainMembership::Structural {
+                            root: fact_root,
+                            version: ContentPlaceVersion::Current,
+                            domain: id,
+                            path: fact_path,
+                        } if *fact_root == root.place
+                            && *id == owner.id
+                            && fact_path.as_slice() == canonical.as_slice()
+                    )
+                }) || self.candidate.is_some_and(|machine| {
+                    boundary_promises_result(module, machine, &path, &canonical, owner.id)
+                }));
+            if !promised {
                 return Err(
                     "content projection requires this exact qualification on its observed place",
                 );

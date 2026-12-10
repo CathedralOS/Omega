@@ -1,0 +1,175 @@
+// 1:1 port of entry_claims.rs and boundary_calls.rs from
+// structural/content_transformations/
+// AlgebraKind / ExprKind: 1 = CountedQuantity, 2 = IntervalSet
+public data OwnerProjectionSpec [copy] {
+    owner_domain: u64;
+    semantic_domain: u64;
+    algebra_param_non_empty: bool;
+    expr_fingerprint: u64;
+    identity_fingerprint: u64;
+    expr_kind: u64;
+    algebra_kind: u64;
+}
+
+// Mirrors entry_claims::declared_entry_contents owner validation.
+public machine content_projection_owner_valid(
+    spec: OwnerProjectionSpec
+) -> bool {
+    let kind_matches: bool = (spec.expr_kind == 1u64 && spec.algebra_kind == 1u64) || (spec.expr_kind == 2u64 && spec.algebra_kind == 2u64);
+    spec.owner_domain == spec.semantic_domain && spec.algebra_param_non_empty && spec.expr_fingerprint == spec.identity_fingerprint && kind_matches
+}
+
+public data EntryClaimKey [copy] {
+    claim_id: u64;
+    input_place: u64;
+    path_hash: u64;
+}
+
+machine place_lt(
+    a: EntryClaimKey,
+    b: EntryClaimKey
+) -> bool {
+    a.input_place < b.input_place || (a.input_place == b.input_place && a.path_hash < b.path_hash)
+}
+
+machine claims_strictly_sorted_by_place_loop(
+    rows: @[EntryClaimKey],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (len <= 1u64 || idx >= len - 1u64) {
+        true -> true,
+        false -> {
+            transition (place_lt(rows[idx], rows[idx + 1u64])) {
+                true -> claims_strictly_sorted_by_place_loop(rows, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine claims_strictly_sorted_by_place(
+    rows: @[EntryClaimKey],
+    len: u64
+) -> bool
+    requires len <= rows.length
+{
+    claims_strictly_sorted_by_place_loop(rows, len, 0u64)
+}
+
+machine bsearch_claim_id_loop(
+    rows: @[EntryClaimKey],
+    lo: u64,
+    hi: u64,
+    target_claim: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates by fuel
+{
+    transition (lo >= hi || fuel == 0u64) {
+        true -> 999u64,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: u64 = rows[mid].claim_id;
+            transition (cur == target_claim) {
+                true -> mid,
+                false -> {
+                    transition (cur < target_claim) {
+                        true -> bsearch_claim_id_loop(rows, mid + 1u64, hi, target_claim, fuel - 1u64),
+                        false -> bsearch_claim_id_loop(rows, lo, mid, target_claim, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Binary search over claims sorted by claim_id (mirrors publish_declared_entry_contents).
+public machine find_entry_claim_by_id(
+    rows: @[EntryClaimKey],
+    len: u64,
+    target_claim: u64
+) -> u64
+    requires len <= rows.length
+{
+    bsearch_claim_id_loop(rows, 0u64, len, target_claim, 16u64)
+}
+
+// --- boundary_calls.rs ---
+// BoundaryRole: 0 = Callable, 1 = Other
+// Completion: 0 = NormalReturn, 1 = Other
+// PlaceKind: 0 = Ordinary, 1 = TrivialAffineLocal, 2 = BlockParameter
+public data BoundaryCompositionCheck [copy] {
+    role: u64;
+    completion: u64;
+    has_structural_result: bool;
+    formal_is_owned: bool;
+    actual_is_owned: bool;
+    carrier_matches: bool;
+    actual_place_kind: u64;
+    has_case_segment: bool;
+    input_count: u64;
+    has_output: bool;
+}
+
+// Status:
+//   0 = Ok, 1 = NotCallableNormal, 2 = MissingOwnedResultOrTransfer,
+//   3 = UnstableOrCasePath, 4 = MissingInputOrOutput
+public machine validate_boundary_composition(
+    c: BoundaryCompositionCheck
+) -> u64 {
+    transition (c.role != 0u64 || c.completion != 0u64) {
+        true -> 1u64,
+        false -> {
+            transition (!c.has_structural_result || !c.formal_is_owned || !c.actual_is_owned || !c.carrier_matches) {
+                true -> 2u64,
+                false -> {
+                    transition (c.actual_place_kind != 0u64 || c.has_case_segment) {
+                        true -> 3u64,
+                        false -> {
+                            transition (c.input_count == 0u64 || !c.has_output) {
+                                true -> 4u64,
+                                false -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_dup_u64_loop(
+    sorted: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= sorted.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (len <= 1u64 || idx >= len - 1u64) {
+        true -> false,
+        false -> {
+            transition (sorted[idx] == sorted[idx + 1u64]) {
+                true -> true,
+                false -> has_dup_u64_loop(sorted, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine has_duplicate_composition_row(
+    sorted_fingerprints: @[u64],
+    len: u64
+) -> bool
+    requires len <= sorted_fingerprints.length
+{
+    has_dup_u64_loop(sorted_fingerprints, len, 0u64)
+}
