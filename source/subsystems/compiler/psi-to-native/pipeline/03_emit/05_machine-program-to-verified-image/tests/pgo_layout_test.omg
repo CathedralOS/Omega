@@ -226,15 +226,14 @@ public machine test_static_priors_sink_cold_trap_and_pack_hot_loop()
     require_true(reordered.blocks[4u64].block_id == 2u32);
 }
 
-// 4. Positive + negative twin: cold conditional call detour sinks to tail when flippable; stays put if not flippable.
+// 4. Positive + negative twin: conditional call detour stays warm statically, sinks with empirical profile when flippable, and stays put if not flippable.
 public machine test_cold_conditional_call_detour_sinks_to_tail()
     satisfies PgoLayoutTests::run
     crashes? Trap
     terminates?
 {
-    // Positive twin (`can_flip = 1`):
-    //   0 (entry) -> cond: taken = 2 (fast non-call return), fall = 1 (conditional-only call detour)
-    //   1 (refill call) -> jmp 2
+    //   0 (entry) -> cond: taken = 2 (fast non-call return), fall = 1 (conditional call detour)
+    //   1 (call) -> jmp 2
     //   2 (fast return) -> ret
     mutable cfg: |pgo|::CfgFunction;
     |pgo|::cfg_init(@mutable cfg, 20u64);
@@ -242,8 +241,21 @@ public machine test_cold_conditional_call_detour_sinks_to_tail()
     require_true(|pgo|::cfg_push_block(@mutable cfg, mk_jump(1u32, 2u32, 1u8, 0u8)));
     require_true(|pgo|::cfg_push_block(@mutable cfg, mk_ret(2u32)));
 
+    // Static priors (empty profile): ordinary conditional call block stays warm and inline.
+    mutable empty_prof: |pgo|::PgoEdgeTable;
+    |pgo|::pgo_table_init(@mutable empty_prof);
+    mutable static_weights: |pgo|::FunctionBranchWeights;
+    mutable static_plan: |pgo|::BlockLayoutPlan;
+    require_true(|pgo|::plan_function_layout(@cfg, @empty_prof, @mutable static_weights, @mutable static_plan));
+    require_true(static_weights.is_cold[1u64] == 0u8 && static_weights.is_cold[2u64] == 0u8);
+    require_true(static_plan.flipped_conditionals[0u64] == 0u8);
+    require_true(static_plan.order[0u64] == 0u64 && static_plan.order[1u64] == 1u64 && static_plan.order[2u64] == 2u64);
+
+    // Positive twin (`can_flip = 1` with empirical profile marking 0->1 cold and 0->2 hot):
     mutable prof: |pgo|::PgoEdgeTable;
     |pgo|::pgo_table_init(@mutable prof);
+    require_true(|pgo|::pgo_record_edge(@mutable prof, 20u64, 0u32, 2u32, 1000u64));
+    require_true(|pgo|::pgo_record_edge(@mutable prof, 20u64, 0u32, 1u32, 0u64));
     mutable weights: |pgo|::FunctionBranchWeights;
     mutable plan: |pgo|::BlockLayoutPlan;
     require_true(|pgo|::plan_function_layout(@cfg, @prof, @mutable weights, @mutable plan));

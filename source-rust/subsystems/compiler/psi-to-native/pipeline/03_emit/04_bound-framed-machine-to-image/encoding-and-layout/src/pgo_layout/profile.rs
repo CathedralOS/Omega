@@ -4,7 +4,9 @@
 //! - Static branch-weight priors (`FunctionBranchWeights::analyze`) when no
 //!   empirical count covers an edge: loop back-edges and intra-loop edges are
 //!   hot (`100`), normal fallthrough edges are warm (`10`), and edges into
-//!   trap/abort/crash/unreachable/cold-conditional-call blocks are cold (`1`).
+//!   trap/abort/crash/cleanup/no-normal-invoke blocks are cold (`1`). Ordinary
+//!   returning conditional call blocks remain warm unless an empirical
+//!   `OMEGA_PGO_PROFILE` marks them cold.
 
 use machine_code::{
     FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentControlProvenance,
@@ -18,7 +20,7 @@ use target_vocabulary::CallSiteOwner;
 pub(crate) const WEIGHT_HOT: u64 = 100;
 /// Static weight for ordinary warm edges.
 pub(crate) const WEIGHT_WARM: u64 = 10;
-/// Static weight for edges targeting cold blocks (traps, crashes, cold calls).
+/// Static weight for edges targeting cold blocks (traps, crashes, aborts, cleanups).
 pub(crate) const WEIGHT_COLD: u64 = 1;
 
 /// Environment variable pointing to an optional empirical PGO edge-count file.
@@ -439,25 +441,12 @@ impl FunctionBranchWeights {
 
         let mut succs: Vec<Vec<usize>> = vec![Vec::new(); count];
         let mut preds: Vec<Vec<usize>> = vec![Vec::new(); count];
-        let mut cond_arms: Vec<Option<(usize, usize)>> = vec![None; count];
-        let mut has_call = vec![false; count];
-        let mut has_return = vec![false; count];
         let mut directly_cold = vec![false; count];
 
         for (src, block) in fragment.blocks.iter().enumerate() {
             for row in &block.instructions {
                 if is_cold_control(&row.control) {
                     directly_cold[src] = true;
-                }
-                if is_call_control(&row.control) {
-                    has_call[src] = true;
-                }
-                if matches!(
-                    row.control,
-                    FunctionFragmentControlProvenance::Return { .. }
-                        | FunctionFragmentControlProvenance::TailCall { .. }
-                ) {
-                    has_return[src] = true;
                 }
                 if let Some(branch) = row.branch.as_deref() {
                     match branch {
@@ -478,9 +467,6 @@ impl FunctionBranchWeights {
                                 succs[src].push(f);
                                 preds[f].push(src);
                             }
-                            if let (Some(t), Some(f)) = (taken, fall) {
-                                cond_arms[src] = Some((t, f));
-                            }
                         }
                     }
                 }
@@ -491,26 +477,11 @@ impl FunctionBranchWeights {
             directly_cold[0] = false;
         }
 
-        // Static cold classification:
-        // 1. Direct trap/crash/abort/cleanup/no-normal-invoke blocks.
-        // 2. Conditional-only call blocks whose sibling arm is non-call and non-cold
-        //    (e.g., `if nb < 16 { refill(); }` in bitstreams / codecs).
-        let mut is_cold = directly_cold.clone();
-        for blk in 1..count {
-            if is_cold[blk] || !has_call[blk] || has_return[blk] || preds[blk].is_empty() {
-                continue;
-            }
-            let only_cold_call_pred = preds[blk].iter().all(|&p| {
-                let Some((t, f)) = cond_arms[p] else {
-                    return false;
-                };
-                let sibling = if t == blk { f } else { t };
-                sibling != blk && !has_call[sibling] && !directly_cold[sibling]
-            });
-            if only_cold_call_pred {
-                is_cold[blk] = true;
-            }
-        }
+        // Static cold classification: restrict to direct trap/crash/abort/cleanup/no-normal-invoke
+        // blocks. Ordinary returning conditional call blocks (e.g., hot codec sub-block decoders
+        // such as AV1 AC-coefficient parsing) stay warm unless an empirical `OMEGA_PGO_PROFILE`
+        // reports zero or low execution counts for them.
+        let mut is_cold = directly_cold;
 
         // Backward fixed-point: a non-entry block whose every successor is cold is also cold.
         loop {
@@ -627,13 +598,5 @@ fn is_cold_control(control: &FunctionFragmentControlProvenance) -> bool {
                 owner: CallSiteOwner::InvokeNoNormal(_) | CallSiteOwner::CleanupAction { .. },
                 ..
             }
-    )
-}
-
-fn is_call_control(control: &FunctionFragmentControlProvenance) -> bool {
-    matches!(
-        control,
-        FunctionFragmentControlProvenance::InternalCall { .. }
-            | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
     )
 }

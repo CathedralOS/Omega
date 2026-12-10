@@ -74,7 +74,10 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
             can_flip: false
         }
     ];
-    let profile: [|pgo|::EmpiricalEdge; 1] = [|pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
+    let profile: [|pgo|::EmpiricalEdge; 2] = [
+        |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 30u32, count: 0u64 },
+        |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 40u32, count: 1000u64 }
+    ];
     mutable is_cold: [bool; 4] = [false, false, false, false];
     mutable in_loop: [bool; 4] = [false, false, false, false];
     mutable dfs_state: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
@@ -154,13 +157,14 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
     require_ok(ok_order && res.flipped_count == 1u64 && flipped[0] && res.cold_count == 1u64 && is_cold[1]);
 }
 
-// 4-block natural loop with conditional-only cold refill call:
+// 4-block natural loop with conditional call:
 //   B0 (entry) -> jump B1
-//   B1 (loop header): cond (taken=B2 [refill call], fall=B3 [loop latch]), can_flip=true
-//   B2 (cold refill call): has_call=true, jump -> B3
-//   B3 (loop latch): cond (taken=B1 [back-edge], fall=B4) -- use 4 blocks with B3 jumping to B1
-// Expected: B1, B2, B3 form a natural loop; B2 is classified cold (conditional-only call sibling B3 has no call),
-//           so order puts [0, 1, 3, 2] with cold refill B2 at the tail!
+//   B1 (loop header): cond (taken=B2 [call], fall=B3 [loop latch]), can_flip=true
+//   B2 (conditional call): has_call=true, jump -> B3
+//   B3 (loop latch): jump -> B1
+// Expected:
+// - Without empirical profile: B1, B2, B3 form a natural loop and B2 stays warm (!is_cold[2]).
+// - With empirical profile marking B1->B2 count=0 and B1->B3 count=1000: B2 sinks to tail [0, 1, 3, 2].
 public machine test_loop_detection_and_cold_conditional_call_sinking()
     satisfies PgoLayoutTests::run
     crashes? Trap
@@ -208,7 +212,10 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
             can_flip: false
         }
     ];
-    let profile: [|pgo|::EmpiricalEdge; 1] = [|pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
+    let profile: [|pgo|::EmpiricalEdge; 2] = [
+        |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 30u32, count: 0u64 },
+        |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 40u32, count: 1000u64 }
+    ];
     mutable is_cold: [bool; 4] = [false, false, false, false];
     mutable in_loop: [bool; 4] = [false, false, false, false];
     mutable dfs_state: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
@@ -263,11 +270,36 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
     mutable placed: [bool; 4] = [false, false, false, false];
     mutable order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    let res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    // Static priors (profile_count = 0): conditional call B2 stays warm inside the natural loop.
+    let res_static: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
         @blocks[..],
         4u64,
         @profile[..],
         0u64,
+        @mutable is_cold[..],
+        @mutable in_loop[..],
+        @mutable dfs_state[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable back_tails[..],
+        @mutable back_headers[..],
+        @mutable loop_queue[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable flip_cands[..],
+        @mutable jump_cands[..],
+        @mutable flipped[..],
+        @mutable placed[..],
+        @mutable order[..]
+    );
+    require_ok(res_static.order_len == 4u64 && !is_cold[2] && !is_cold[1] && !is_cold[3] && in_loop[1] && in_loop[3]);
+
+    // Empirical profile (profile_count = 2): B1->B2 count=0 marks B2 cold and sinks it to tail.
+    let res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+        @blocks[..],
+        4u64,
+        @profile[..],
+        2u64,
         @mutable is_cold[..],
         @mutable in_loop[..],
         @mutable dfs_state[..],

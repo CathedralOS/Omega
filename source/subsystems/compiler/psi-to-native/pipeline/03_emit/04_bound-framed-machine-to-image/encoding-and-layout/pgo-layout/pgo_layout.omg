@@ -74,52 +74,6 @@ machine lookup_empirical_loop(
     }
 }
 
-// Check if every predecessor of `blk` is a conditional branch whose sibling arm is non-call and non-cold.
-machine check_only_cold_call_pred_loop(
-    blocks: @[BlockSummary],
-    block_count: u64,
-    blk: u64,
-    p: u64,
-    saw_pred: bool
-) -> bool
-    requires block_count <=
-    blocks.length && p <= block_count
-    terminates by block_count - p
-{
-    transition (p < block_count) {
-        false -> saw_pred,
-        true -> {
-            let pb: BlockSummary = blocks[p];
-            let edges_to_blk: bool = match pb.term_kind == TERM_JUMP {
-                true -> pb.taken_or_jump == blk,
-                false ->
-                    match pb.term_kind == TERM_COND {
-                        true -> pb.taken_or_jump == blk || pb.fallthrough == blk,
-                        false -> false
-                    }
-            };
-            match !edges_to_blk {
-                true -> check_only_cold_call_pred_loop(blocks, block_count, blk, p + 1u64, saw_pred),
-                false -> {
-                    match pb.term_kind != TERM_COND {
-                        true -> false,
-                        false -> {
-                            let sibling: u64 = match pb.taken_or_jump == blk {
-                                true -> pb.fallthrough,
-                                false -> pb.taken_or_jump
-                            };
-                            match sibling != blk && sibling < block_count && !blocks[sibling].has_call && !blocks[sibling].directly_cold {
-                                false -> false,
-                                true -> check_only_cold_call_pred_loop(blocks, block_count, blk, p + 1u64, true)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine seed_cold_loop(
     blocks: @[BlockSummary],
     block_count: u64,
@@ -139,15 +93,10 @@ machine seed_cold_loop(
                     is_cold[0] = false;
                 },
                 false -> {
-                    let b: BlockSummary = blocks[idx];
-                    let cond_call_cold: bool = !b.directly_cold && b.has_call && !b.has_return && check_only_cold_call_pred_loop(
-                        blocks,
-                        block_count,
-                        idx,
-                        0u64,
-                        false
-                    );
-                    is_cold[idx] = b.directly_cold || cond_call_cold;
+                    // Restrict static coldness to direct trap/crash/abort/cleanup blocks.
+                    // Ordinary returning conditional call blocks stay warm unless an empirical
+                    // profile reports zero or low execution counts for them.
+                    is_cold[idx] = blocks[idx].directly_cold;
                 }
             };
             seed_cold_loop(blocks, block_count, idx + 1u64, is_cold)
