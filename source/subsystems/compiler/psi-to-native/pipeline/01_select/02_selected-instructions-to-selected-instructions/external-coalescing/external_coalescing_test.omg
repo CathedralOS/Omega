@@ -1,0 +1,248 @@
+use external_coalescing.omg as ec;
+
+public trait ExternalCoalescingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    require_true(actual == expected);
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    require_true(actual == expected);
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    require_true(actual == expected);
+}
+
+public machine test_8byte_and_4x4_external_store_coalescing()
+    satisfies ExternalCoalescingTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. 2x8-byte descending VecSlice pair on ARM64 at 16-byte aligned base.
+    let a: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 2u64,
+        base_vreg: 10u32,
+        offset: 24u32,
+        width: 8u32,
+        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_vreg: 7u32,
+        vec_off_or_lane_bytes: 8u32,
+        has_obligations: false
+    };
+    let b: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 3u64,
+        base_vreg: 10u32,
+        offset: 16u32,
+        width: 8u32,
+        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_vreg: 7u32,
+        vec_off_or_lane_bytes: 0u32,
+        has_obligations: false
+    };
+    let m1: |ec|::PairCoalesceMatch = |ec|::match_8byte_store_pair(a, b, true, false, true);
+    assert_eq_bool(m1.matched, true);
+    assert_eq_u32(m1.low_offset, 16u32);
+    assert_eq_u32(m1.vec_src.kind, |ec|::COALESCED_EXISTING);
+    assert_eq_u32(m1.vec_src.vreg, 7u32);
+
+    // Unaligned offset (8) rejected on ARM64 for 16-byte store, accepted on x86-64.
+    let u1: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 2u64,
+        base_vreg: 10u32,
+        offset: 8u32,
+        width: 8u32,
+        source_kind: |ec|::EXT_SRC_ZERO,
+        source_vreg: 0u32,
+        vec_off_or_lane_bytes: 0u32,
+        has_obligations: false
+    };
+    let u2: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 3u64,
+        base_vreg: 10u32,
+        offset: 16u32,
+        width: 8u32,
+        source_kind: |ec|::EXT_SRC_ZERO,
+        source_vreg: 0u32,
+        vec_off_or_lane_bytes: 0u32,
+        has_obligations: false
+    };
+    assert_eq_bool(|ec|::match_8byte_store_pair(u1, u2, true, false, true).matched, false);
+    let m2: |ec|::PairCoalesceMatch = |ec|::match_8byte_store_pair(u1, u2, true, false, false);
+    assert_eq_bool(m2.matched, true);
+    assert_eq_u32(m2.low_offset, 8u32);
+    assert_eq_u32(m2.vec_src.kind, |ec|::COALESCED_ZERO);
+
+    // 2. 4x4-byte out-of-order stores with an intervening pure instruction, then blocked by barrier.
+    let s0: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 10u64,
+        base_vreg: 5u32,
+        offset: 40u32,
+        width: 4u32,
+        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_vreg: 9u32,
+        vec_off_or_lane_bytes: 8u32,
+        has_obligations: false
+    };
+    let s1: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 11u64,
+        base_vreg: 5u32,
+        offset: 32u32,
+        width: 4u32,
+        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_vreg: 9u32,
+        vec_off_or_lane_bytes: 0u32,
+        has_obligations: false
+    };
+    let mid_pure: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 12u64,
+        base_vreg: 99u32,
+        offset: 0u32,
+        width: 0u32,
+        source_kind: |ec|::EXT_SRC_ZERO,
+        source_vreg: 0u32,
+        vec_off_or_lane_bytes: 0u32,
+        has_obligations: false
+    };
+    let s2: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 13u64,
+        base_vreg: 5u32,
+        offset: 44u32,
+        width: 4u32,
+        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_vreg: 9u32,
+        vec_off_or_lane_bytes: 12u32,
+        has_obligations: false
+    };
+    let s3: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 14u64,
+        base_vreg: 5u32,
+        offset: 36u32,
+        width: 4u32,
+        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_vreg: 9u32,
+        vec_off_or_lane_bytes: 4u32,
+        has_obligations: false
+    };
+    let stores: [|ec|::ExtStoreInfo; 5] = [s0, s1, mid_pure, s2, s3];
+    let vec_src: |ec|::CoalescedVecSource = |ec|::CoalescedVecSource { kind: |ec|::COALESCED_EXISTING, vreg: 9u32, lane_bytes: 0u32 };
+    let q_ok: |ec|::QuadCoalesceMatch = |ec|::match_4x4_store_group(@stores[..], 5u64, 0u64, 32u32, vec_src, 0u64, true);
+    assert_eq_bool(q_ok.matched, true);
+    assert_eq_u64(q_ok.slot0_idx, 11u64);
+    assert_eq_u64(q_ok.slot1_idx, 14u64);
+    assert_eq_u64(q_ok.slot2_idx, 10u64);
+    assert_eq_u64(q_ok.slot3_idx, 13u64);
+
+    // Same sequence with barrier bit set at pos 2 must refuse.
+    let q_blocked: |ec|::QuadCoalesceMatch = |ec|::match_4x4_store_group(@stores[..], 5u64, 0u64, 32u32, vec_src, 4u64, true);
+    assert_eq_bool(q_blocked.matched, false);
+
+    // 3. Packed dest copy op classification.
+    let sp1: |ec|::PackedDestCopySpec = |ec|::packed_dest_copy_spec(|ec|::PACKED_OP_DEINTERLEAVE3_U8X16);
+    assert_eq_bool(sp1.recognized, true);
+    assert_eq_u32(sp1.dest_op, 1u32);
+    assert_eq_u32(sp1.n_bytes, 48u32);
+
+    let sp2: |ec|::PackedDestCopySpec = |ec|::packed_dest_copy_spec(|ec|::PACKED_OP_INTERLEAVE4_U8X8_REGS_TO_MEM);
+    assert_eq_bool(sp2.recognized, true);
+    assert_eq_u32(sp2.dest_op, 0u32);
+    assert_eq_u32(sp2.n_bytes, 32u32);
+}
+
+public machine test_16byte_copy_quad_matching_and_slot_propagation()
+    satisfies ExternalCoalescingTests::run
+    crashes? Trap
+    terminates?
+{
+    // 16-byte copy from local slot 1 to external ptr 20 (interleaved load0, store0, load1, store1).
+    let ha: |ec|::CopyHalf = |ec|::CopyHalf {
+        load_idx: 1u64,
+        store_idx: 2u64,
+        src: |ec|::CopyAddr {
+            is_frame: true,
+            is_local_frame: true,
+            slot_or_base: 1u32,
+            offset: 0u32
+        },
+        dst: |ec|::CopyAddr {
+            is_frame: false,
+            is_local_frame: false,
+            slot_or_base: 20u32,
+            offset: 16u32
+        },
+        load_off: 0u32,
+        store_off: 16u32
+    };
+    let hb: |ec|::CopyHalf = |ec|::CopyHalf {
+        load_idx: 3u64,
+        store_idx: 4u64,
+        src: |ec|::CopyAddr {
+            is_frame: true,
+            is_local_frame: true,
+            slot_or_base: 1u32,
+            offset: 8u32
+        },
+        dst: |ec|::CopyAddr {
+            is_frame: false,
+            is_local_frame: false,
+            slot_or_base: 20u32,
+            offset: 24u32
+        },
+        load_off: 8u32,
+        store_off: 24u32
+    };
+    // Escaping 64-byte slot with interleaved load/store must refuse.
+    let rej: |ec|::CopyQuadCheck = |ec|::match_16byte_copy_quad(ha, hb, true, false, 64u32);
+    assert_eq_bool(rej.matched, false);
+    // Exact 16-byte local slot at offset 0 (or non-escaping) is safe!
+    let ok16: |ec|::CopyQuadCheck = |ec|::match_16byte_copy_quad(ha, hb, true, false, 16u32);
+    assert_eq_bool(ok16.matched, true);
+    assert_eq_bool(ok16.lo_is_a, true);
+
+    // Transitive vector-slot propagation: slot 0 -> slot 2 -> slot 5 (and reverse 7 -> 5).
+    let src_slots: [u64; 3] = [0u64, 2u64, 7u64];
+    let dst_slots: [u64; 3] = [2u64, 5u64, 5u64];
+    // Start with only slot 0 vector-typed (mask = 1 << 0 = 1).
+    let final_mask: u64 = |ec|::propagate_vector_slot_mask(@src_slots[..], @dst_slots[..], 3u64, 1u64);
+    // Slots {0, 2, 5, 7} => 1 + 4 + 32 + 128 = 165.
+    assert_eq_u64(final_mask, 165u64);
+}

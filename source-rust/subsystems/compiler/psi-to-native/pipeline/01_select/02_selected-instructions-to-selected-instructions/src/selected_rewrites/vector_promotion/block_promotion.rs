@@ -1,4 +1,5 @@
 use super::*;
+use selected_instructions::scratch::StampMap;
 
 /// Instructions that cannot write external memory or trap, so `ext_load8_origin`
 /// and `ext_load4_origin` remain valid across them. Delegates to the exhaustive
@@ -15,7 +16,7 @@ impl<'a> BlockCtx<'a> {
     fn slot_read_raw_later(
         &self,
         later: &[SelectedInstruction],
-        block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
+        block_local_ptrs: &StampMap<PtrOrigin>,
         slot: LocalStorageSlotId,
     ) -> bool {
         if self
@@ -50,7 +51,7 @@ impl<'a> BlockCtx<'a> {
                         return false;
                     }
                     matches!(
-                        block_local_ptrs.get(&op.virtual_register),
+                        block_local_ptrs.get(op.virtual_register.0),
                         Some(PtrOrigin::Local { slot: s, .. }) if *s == slot
                     )
                 });
@@ -60,7 +61,7 @@ impl<'a> BlockCtx<'a> {
                     return false;
                 }
                 let Some(&PtrOrigin::Local { slot: s, .. }) =
-                    block_local_ptrs.get(&op.virtual_register)
+                    block_local_ptrs.get(op.virtual_register.0)
                 else {
                     return false;
                 };
@@ -85,10 +86,13 @@ impl<'a> BlockCtx<'a> {
         block: &SelectedBlock,
     ) -> Result<Vec<SelectedInstruction>, StructuralRewriteError> {
         let orig_insts = &block.instructions;
-        let mut block_local_ptrs =
-            collect_block_local_ptrs(orig_insts, self.local_slots, self.multi_def_vregs);
+        let mut block_local_ptrs = collect_block_local_ptrs(
+            orig_insts,
+            |s| self.local_slots.contains(&s),
+            |v| self.multi_def_vregs.contains(&v),
+        );
         for (&vreg, &orig) in &self.ptr_origin {
-            block_local_ptrs.entry(vreg).or_insert(orig);
+            block_local_ptrs.get_or_insert_with(vreg.0, || orig);
         }
         let mut out: Vec<SelectedInstruction> = Vec::with_capacity(orig_insts.len());
 
@@ -1685,7 +1689,7 @@ impl<'a> BlockCtx<'a> {
         &self,
         rest: &[SelectedInstruction],
         block: &SelectedBlock,
-        block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
+        block_local_ptrs: &StampMap<PtrOrigin>,
         loaded_vreg: VirtualRegisterId,
         loaded_slice: &[SymByte],
     ) -> bool {
@@ -1697,8 +1701,7 @@ impl<'a> BlockCtx<'a> {
 
         // Only permit CopyI64, dead Store64(Local)/Store(Local), or Store(External) matching a
         // promotable pattern; no chained external reads or arithmetic.
-        let mut tracked: HashSet<VirtualRegisterId> = HashSet::new();
-        tracked.insert(loaded_vreg);
+        let mut tracked: Vec<VirtualRegisterId> = vec![loaded_vreg];
         let is_low_vec = (loaded_slice.len() == 4 || loaded_slice.len() == 8)
             && match_vec_lanes(loaded_slice, 0).is_some();
 
@@ -1726,7 +1729,9 @@ impl<'a> BlockCtx<'a> {
                     {
                         return false;
                     }
-                    tracked.insert(dst);
+                    if !tracked.contains(&dst) {
+                        tracked.push(dst);
+                    }
                 }
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Local(s),
@@ -1748,7 +1753,7 @@ impl<'a> BlockCtx<'a> {
                     if tracked.contains(&inst.operands[1].virtual_register) {
                         let ptr = inst.operands[0].virtual_register;
                         match block_local_ptrs
-                            .get(&ptr)
+                            .get(ptr.0)
                             .copied()
                             .or_else(|| self.resolve_ptr(ptr))
                         {

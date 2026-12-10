@@ -2771,12 +2771,24 @@ pub(super) fn reconcile_memory_accesses(
     mem_remap: &HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
     mem_delete: &HashSet<SelectedInstructionId>,
 ) {
+    reconcile_memory_accesses_with(
+        function,
+        |id| mem_remap.get(&id).map(Vec::as_slice),
+        |id| mem_delete.contains(&id),
+    );
+}
+
+pub(super) fn reconcile_memory_accesses_with<'a>(
+    function: &mut SelectedFunction,
+    get_remap: impl Fn(SelectedInstructionId) -> Option<&'a [(bool, SelectedInstructionId)]>,
+    is_deleted: impl Fn(SelectedInstructionId) -> bool,
+) {
     let mut expanded = Vec::with_capacity(function.memory_accesses.len());
     for access in function.memory_accesses.drain(..) {
-        if mem_delete.contains(&access.instruction) {
+        if is_deleted(access.instruction) {
             continue;
         }
-        if let Some(targets) = mem_remap.get(&access.instruction) {
+        if let Some(targets) = get_remap(access.instruction) {
             let is_write = matches!(
                 access.role,
                 SelectedMemoryAccessRole::WritePlace
@@ -2806,14 +2818,14 @@ pub(super) fn reconcile_memory_accesses(
         }
     }
 
-    let mut surviving_insts = HashSet::new();
+    let mut surviving_insts = StampSet::new();
     for block in &function.blocks {
         for inst in &block.instructions {
-            surviving_insts.insert(inst.id);
+            surviving_insts.insert(inst.id.0);
         }
-        surviving_insts.insert(terminator_instruction(&block.terminator).id);
+        surviving_insts.insert(terminator_instruction(&block.terminator).id.0);
     }
-    expanded.retain(|access| surviving_insts.contains(&access.instruction));
+    expanded.retain(|access| surviving_insts.contains(access.instruction.0));
     function.memory_accesses = expanded;
 }
 

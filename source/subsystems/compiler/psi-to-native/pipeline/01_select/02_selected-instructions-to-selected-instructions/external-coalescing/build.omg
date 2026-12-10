@@ -1,0 +1,8 @@
+use external_coalescing_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "external_coalescing" };
+    _ = builder.tests.group::<|test|::ExternalCoalescingTests::run>();
+}

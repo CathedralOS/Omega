@@ -1,5 +1,6 @@
-use super::cleanup::merge_provenance_into;
+use super::cleanup::{merge_provenance_into, reconcile_memory_accesses_with};
 use super::*;
+use selected_instructions::scratch::{StampMap, StampSet};
 
 #[derive(Clone, Copy)]
 enum CoalescedVecSource {
@@ -194,53 +195,35 @@ fn inst_redefines(inst: &SelectedInstruction, vreg: VirtualRegisterId) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn coalesce_external_stores(
     insts: &mut Vec<SelectedInstruction>,
-    ext_store_info: &mut HashMap<SelectedInstructionId, ExtStoreInfo>,
+    get_ext_store_info: impl Fn(SelectedInstructionId) -> Option<ExtStoreInfo>,
     environment: &ValidatedTargetRegisterEnvironment,
     packed_keys: &PackedRegKeys,
     vec128_class: RegisterClassId,
-    local_slots: &HashSet<LocalStorageSlotId>,
-    dominating_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    is_local_slot: impl Fn(LocalStorageSlotId) -> bool,
+    dominating_ptrs: impl IntoIterator<Item = (VirtualRegisterId, PtrOrigin)>,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     next_inst_id: &mut u32,
     next_vreg_id: &mut u32,
     added_vregs: &mut Vec<VirtualRegister>,
-    mem_remap: &mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
-    mem_delete: &mut HashSet<SelectedInstructionId>,
+    mut record_coalesced_mem: impl FnMut(
+        &[SelectedInstructionId],
+        SelectedInstructionId,
+        SelectedInstructionId,
+    ),
 ) -> Result<(), StructuralRewriteError> {
-    let mut block_local_ptrs = collect_block_local_ptrs(insts, local_slots, multi_def_vregs);
-    for (&vreg, &orig) in dominating_ptrs {
+    let mut block_local_ptrs = collect_block_local_ptrs(insts, &is_local_slot, &is_multi_def);
+    for (vreg, orig) in dominating_ptrs {
         if let PtrOrigin::Local { slot, .. } = orig
-            && local_slots.contains(&slot)
-            && !multi_def_vregs.contains(&vreg)
+            && is_local_slot(slot)
+            && !is_multi_def(vreg)
         {
-            block_local_ptrs.entry(vreg).or_insert(orig);
+            block_local_ptrs.get_or_insert_with(vreg.0, || orig);
         }
     }
 
     let is_barrier_free = |instruction: &SelectedInstruction| {
-        is_memory_barrier_free_for_coalesce(instruction, local_slots, &block_local_ptrs)
+        is_memory_barrier_free_for_coalesce(instruction, &is_local_slot, &block_local_ptrs)
     };
-    let mut record_coalesced_mem =
-        |deleted: &[SelectedInstructionId],
-         old_last: SelectedInstructionId,
-         coalesced_id: SelectedInstructionId| {
-            mem_delete.extend(deleted.iter().copied());
-            let mut updated_existing = false;
-            for targets in mem_remap.values_mut() {
-                for (target_is_read, id) in targets.iter_mut() {
-                    if !*target_is_read && *id == old_last {
-                        *id = coalesced_id;
-                        updated_existing = true;
-                    }
-                }
-            }
-            if !updated_existing {
-                mem_remap
-                    .entry(old_last)
-                    .or_default()
-                    .push((false, coalesced_id));
-            }
-        };
 
     let mut last_zero_store: Option<(usize, VirtualRegisterId)> = None;
     let mut last_broadcast: Option<(usize, VirtualRegisterId, u8, VirtualRegisterId)> = None;
@@ -252,7 +235,7 @@ pub(super) fn coalesce_external_stores(
             i += 1;
             continue;
         }
-        let Some(info1) = ext_store_info.get(&insts[i].id).copied() else {
+        let Some(info1) = get_ext_store_info(insts[i].id) else {
             i += 1;
             continue;
         };
@@ -268,7 +251,7 @@ pub(super) fn coalesce_external_stores(
             if removed[j] {
                 continue;
             }
-            if let Some(info2) = ext_store_info.get(&mid.id).copied()
+            if let Some(info2) = get_ext_store_info(mid.id)
                 && info2.width == 8
                 && info2.base == info1.base
                 && (info1.offset.saturating_add(8) == info2.offset
@@ -290,7 +273,7 @@ pub(super) fn coalesce_external_stores(
                         if g1 == g2
                             && lb1 == lb2
                             && packed_keys.broadcast_gpr.is_some()
-                            && !multi_def_vregs.contains(&g1) =>
+                            && !is_multi_def(g1) =>
                     {
                         Some(CoalescedVecSource::GprSplat(g1, lb1))
                     }
@@ -309,9 +292,7 @@ pub(super) fn coalesce_external_stores(
                     break;
                 }
             }
-            if !is_barrier_free(mid)
-                || inst_redefines(mid, info1.base)
-                || multi_def_vregs.contains(&info1.base)
+            if !is_barrier_free(mid) || inst_redefines(mid, info1.base) || is_multi_def(info1.base)
             {
                 break;
             }
@@ -396,7 +377,7 @@ pub(super) fn coalesce_external_stores(
             if removed[j] {
                 continue;
             }
-            if let Some(mid_info) = ext_store_info.get(&mid.id).copied()
+            if let Some(mid_info) = get_ext_store_info(mid.id)
                 && mid_info.width == 4
                 && mid_info.base == info0.base
                 && mid.provenance.obligations.is_empty()
@@ -444,20 +425,20 @@ pub(super) fn coalesce_external_stores(
             i += 1;
             continue;
         }
-        let Some(info0) = ext_store_info.get(&insts[i].id).copied() else {
+        let Some(info0) = get_ext_store_info(insts[i].id) else {
             i += 1;
             continue;
         };
         if info0.width != 4
             || !insts[i].provenance.obligations.is_empty()
-            || multi_def_vregs.contains(&info0.base)
+            || is_multi_def(info0.base)
         {
             i += 1;
             continue;
         }
         let found = match info0.source {
             ExtStoreSource::VecSlice(v, vec_off)
-                if vec_off.is_multiple_of(4) && vec_off <= 12 && !multi_def_vregs.contains(&v) =>
+                if vec_off.is_multiple_of(4) && vec_off <= 12 && !is_multi_def(v) =>
             {
                 info0
                     .offset
@@ -478,7 +459,7 @@ pub(super) fn coalesce_external_stores(
                     })
             }
             ExtStoreSource::GprSplat(g, lb)
-                if packed_keys.broadcast_gpr.is_some() && !multi_def_vregs.contains(&g) =>
+                if packed_keys.broadcast_gpr.is_some() && !is_multi_def(g) =>
             {
                 let vec_src = CoalescedVecSource::GprSplat(g, lb);
                 [info0.offset, info0.offset.saturating_sub(12)]
@@ -575,14 +556,15 @@ pub(super) fn coalesce_packed_dest_copies(
     insts: &mut Vec<SelectedInstruction>,
     block_idx: usize,
     all_blocks: &SelectedBlocks,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
-    mem_remap: &mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
-    mem_delete: &mut HashSet<SelectedInstructionId>,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    mut on_remap_write: impl FnMut(SelectedInstructionId, SelectedInstructionId, bool),
+    mut on_delete_mem: impl FnMut(SelectedInstructionId),
 ) {
     // Map vreg -> LocalStorageSlotId for `FrameAddress { slot: Local(s), byte_offset: 0 }` in this block,
     // and vreg -> u64 for `MaterializeI64` constants used as `CopyBytes` lengths.
-    let mut local_addr0: HashMap<VirtualRegisterId, LocalStorageSlotId> = HashMap::new();
-    let mut const_u64: HashMap<VirtualRegisterId, u64> = HashMap::new();
+    let mut local_addr0: StampMap<LocalStorageSlotId> = StampMap::new();
+    let mut has_local_addr0 = false;
+    let mut const_u64: StampMap<u64> = StampMap::new();
     for inst in insts.iter() {
         #[allow(clippy::wildcard_enum_match_arm)]
         // Seed frame-address and constant-u64 maps from FrameAddress/MaterializeI64 only.
@@ -590,27 +572,25 @@ pub(super) fn coalesce_packed_dest_copies(
             SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(s),
                 byte_offset: 0,
-            } if inst.operands.len() == 1
-                && !multi_def_vregs.contains(&inst.operands[0].virtual_register) =>
-            {
-                local_addr0.insert(inst.operands[0].virtual_register, s);
+            } if inst.operands.len() == 1 && !is_multi_def(inst.operands[0].virtual_register) => {
+                local_addr0.insert(inst.operands[0].virtual_register.0, s);
+                has_local_addr0 = true;
             }
             SelectedInstructionKind::MaterializeI64 { value }
-                if inst.operands.len() == 1
-                    && !multi_def_vregs.contains(&inst.operands[0].virtual_register) =>
+                if inst.operands.len() == 1 && !is_multi_def(inst.operands[0].virtual_register) =>
             {
                 let v = match value {
                     IntegerValue::Unsigned(u) => u64::try_from(u).ok(),
                     IntegerValue::Signed(s) => u64::try_from(s).ok(),
                 };
                 if let Some(v) = v {
-                    const_u64.insert(inst.operands[0].virtual_register, v);
+                    const_u64.insert(inst.operands[0].virtual_register.0, v);
                 }
             }
             _ => {}
         }
     }
-    if local_addr0.is_empty() {
+    if !has_local_addr0 {
         return;
     }
 
@@ -643,7 +623,7 @@ pub(super) fn coalesce_packed_dest_copies(
             continue;
         }
         let tmp_reg = insts[i].operands[dest_op].virtual_register;
-        let Some(&slot) = local_addr0.get(&tmp_reg) else {
+        let Some(&slot) = local_addr0.get(tmp_reg.0) else {
             i += 1;
             continue;
         };
@@ -671,11 +651,11 @@ pub(super) fn coalesce_packed_dest_copies(
             let dst_reg = insts[copy_idx].operands[1].virtual_register;
             let len_reg = insts[copy_idx].operands[2].virtual_register;
             let src_same_slot =
-                src_reg == tmp_reg || local_addr0.get(&src_reg).copied() == Some(slot);
+                src_reg == tmp_reg || local_addr0.get(src_reg.0).copied() == Some(slot);
             if src_same_slot
                 && dst_reg != tmp_reg
-                && !multi_def_vregs.contains(&dst_reg)
-                && const_u64.get(&len_reg).copied() == Some(n_bytes as u64)
+                && !is_multi_def(dst_reg)
+                && const_u64.get(len_reg.0).copied() == Some(n_bytes as u64)
             {
                 let scratch_regs: Vec<VirtualRegisterId> = insts[copy_idx].operands[3..]
                     .iter()
@@ -714,10 +694,7 @@ pub(super) fn coalesce_packed_dest_copies(
                     merge_provenance_into(&mut insts[i].provenance, copy_prov);
                     insts[i].operands[dest_op].virtual_register = dst_reg;
                     removed[copy_idx] = true;
-                    mem_remap
-                        .entry(copy_id)
-                        .or_default()
-                        .push((false, packed_id));
+                    on_remap_write(copy_id, packed_id, false);
                     i = copy_idx + 1;
                     continue;
                 }
@@ -794,7 +771,7 @@ pub(super) fn coalesce_packed_dest_copies(
             }
             let load_base = load_inst.operands[0].virtual_register;
             let load_same_slot =
-                load_base == tmp_reg || local_addr0.get(&load_base).copied() == Some(slot);
+                load_base == tmp_reg || local_addr0.get(load_base.0).copied() == Some(slot);
             if !load_same_slot {
                 matched = false;
                 break;
@@ -821,7 +798,7 @@ pub(super) fn coalesce_packed_dest_copies(
             i += 1;
             continue;
         };
-        if !matched || multi_def_vregs.contains(&dst_reg) {
+        if !matched || is_multi_def(dst_reg) {
             i += 1;
             continue;
         }
@@ -876,19 +853,9 @@ pub(super) fn coalesce_packed_dest_copies(
             let old_prov = insts[idx].provenance.clone();
             merge_provenance_into(&mut insts[i].provenance, old_prov);
             if k % 2 == 1 {
-                for targets in mem_remap.values_mut() {
-                    for (is_read, target_id) in targets.iter_mut() {
-                        if !*is_read && *target_id == old_id {
-                            *target_id = packed_id;
-                        }
-                    }
-                }
-                mem_remap
-                    .entry(old_id)
-                    .or_default()
-                    .push((false, packed_id));
+                on_remap_write(old_id, packed_id, true);
             } else {
-                mem_delete.insert(old_id);
+                on_delete_mem(old_id);
             }
         }
         i += 1 + 2 * n_pairs;
@@ -906,10 +873,10 @@ pub(super) fn coalesce_packed_dest_copies(
 
 pub(super) fn collect_block_local_ptrs(
     insts: &[SelectedInstruction],
-    local_slots: &HashSet<LocalStorageSlotId>,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
-) -> HashMap<VirtualRegisterId, PtrOrigin> {
-    let mut ptrs = HashMap::new();
+    is_local_slot: impl Fn(LocalStorageSlotId) -> bool,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+) -> StampMap<PtrOrigin> {
+    let mut ptrs = StampMap::new();
     for inst in insts {
         #[allow(clippy::wildcard_enum_match_arm)]
         // Local-pointer tracking recognizes only FrameAddress/CopyI64/AddressOffset.
@@ -917,12 +884,12 @@ pub(super) fn collect_block_local_ptrs(
             SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(slot),
                 byte_offset,
-            } if local_slots.contains(slot) => {
+            } if is_local_slot(*slot) => {
                 if let Some(dst) = inst.operands.first().map(|o| o.virtual_register)
-                    && !multi_def_vregs.contains(&dst)
+                    && !is_multi_def(dst)
                 {
                     ptrs.insert(
-                        dst,
+                        dst.0,
                         PtrOrigin::Local {
                             slot: *slot,
                             offset: *byte_offset,
@@ -932,20 +899,20 @@ pub(super) fn collect_block_local_ptrs(
             }
             SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                 let dst = inst.operands[1].virtual_register;
-                if !multi_def_vregs.contains(&dst)
-                    && let Some(&orig) = ptrs.get(&inst.operands[0].virtual_register)
+                if !is_multi_def(dst)
+                    && let Some(&orig) = ptrs.get(inst.operands[0].virtual_register.0)
                 {
-                    ptrs.insert(dst, orig);
+                    ptrs.insert(dst.0, orig);
                 }
             }
             SelectedInstructionKind::AddressOffset { byte_offset } if inst.operands.len() == 2 => {
                 let dst = inst.operands[1].virtual_register;
-                if !multi_def_vregs.contains(&dst)
+                if !is_multi_def(dst)
                     && let Some(PtrOrigin::Local { slot, offset }) =
-                        ptrs.get(&inst.operands[0].virtual_register).copied()
+                        ptrs.get(inst.operands[0].virtual_register.0).copied()
                     && let Some(sum) = offset.checked_add(*byte_offset)
                 {
-                    ptrs.insert(dst, PtrOrigin::Local { slot, offset: sum });
+                    ptrs.insert(dst.0, PtrOrigin::Local { slot, offset: sum });
                 }
             }
             _ => {}
@@ -956,16 +923,16 @@ pub(super) fn collect_block_local_ptrs(
 
 pub(super) fn is_memory_barrier_free_for_coalesce(
     inst: &SelectedInstruction,
-    local_slots: &HashSet<LocalStorageSlotId>,
-    block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
+    is_local_slot: impl Fn(LocalStorageSlotId) -> bool,
+    block_local_ptrs: &StampMap<PtrOrigin>,
 ) -> bool {
     if register_op_purity(&inst.kind).is_some() {
         true
     } else if let Some((slot, ..)) = direct_frame_access(&inst.kind) {
-        matches!(slot, FrameStorageSlotId::Local(s) if local_slots.contains(&s))
+        matches!(slot, FrameStorageSlotId::Local(s) if is_local_slot(s))
     } else if pointer_access(&inst.kind).is_some() {
         !inst.operands.is_empty()
-            && block_local_ptrs.contains_key(&inst.operands[0].virtual_register)
+            && block_local_ptrs.contains_key(inst.operands[0].virtual_register.0)
     } else {
         false
     }
@@ -1012,9 +979,9 @@ pub(super) fn coalesce_16byte_vector_copies(
     packed_keys: &PackedRegKeys,
     vec256_keys: Option<(RegisterConstraintKey, RegisterConstraintKey)>,
     vec128_class: RegisterClassId,
-    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
-    non_escaping_slots: &HashSet<LocalStorageSlotId>,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    slot_size_of: impl Fn(LocalStorageSlotId) -> Option<usize>,
+    is_non_escaping_slot: impl Fn(LocalStorageSlotId) -> bool,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> Result<bool, StructuralRewriteError> {
     let arch = environment.physical().model().architecture;
     let load128_row = constraint_row(environment, packed_keys.load_128)?;
@@ -1034,21 +1001,27 @@ pub(super) fn coalesce_16byte_vector_copies(
 
     // 1. Track all single-def frame pointers (including escaping Local and
     //    Outgoing/Incoming slots) and general pointer offsets.
-    let mut all_frame_ptrs: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> = HashMap::new();
-    let mut base_ptr_map: HashMap<VirtualRegisterId, (VirtualRegisterId, u32)> = HashMap::new();
+    let mut all_frame_ptrs: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
+    let mut frame_ptr_count = 0usize;
+    let mut base_ptr_map: StampMap<(VirtualRegisterId, u32)> = StampMap::new();
+    let mut base_ptr_count = 0usize;
     for block in &function.blocks {
         for inst in &block.instructions {
             if let SelectedInstructionKind::FrameAddress { slot, byte_offset } = inst.kind
                 && inst.operands.len() == 1
-                && !multi_def_vregs.contains(&inst.operands[0].virtual_register)
+                && !is_multi_def(inst.operands[0].virtual_register)
             {
-                all_frame_ptrs.insert(inst.operands[0].virtual_register, (slot, byte_offset));
+                let key = inst.operands[0].virtual_register.0;
+                if !all_frame_ptrs.contains_key(key) {
+                    frame_ptr_count += 1;
+                }
+                all_frame_ptrs.insert(key, (slot, byte_offset));
             }
         }
     }
     for _ in 0..8 {
-        let prev_frame = all_frame_ptrs.len();
-        let prev_base = base_ptr_map.len();
+        let prev_frame = frame_ptr_count;
+        let prev_base = base_ptr_count;
         for block in &function.blocks {
             for inst in &block.instructions {
                 #[allow(clippy::wildcard_enum_match_arm)]
@@ -1057,14 +1030,18 @@ pub(super) fn coalesce_16byte_vector_copies(
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if !multi_def_vregs.contains(&dst) {
-                            if let Some(&orig) = all_frame_ptrs.get(&src) {
-                                all_frame_ptrs.entry(dst).or_insert(orig);
+                        if !is_multi_def(dst) {
+                            if let Some(&orig) = all_frame_ptrs.get(src.0)
+                                && !all_frame_ptrs.contains_key(dst.0)
+                            {
+                                all_frame_ptrs.insert(dst.0, orig);
+                                frame_ptr_count += 1;
                             }
-                            if !multi_def_vregs.contains(&src) {
+                            if !is_multi_def(src) && !base_ptr_map.contains_key(dst.0) {
                                 let (root, off) =
-                                    base_ptr_map.get(&src).copied().unwrap_or((src, 0));
-                                base_ptr_map.entry(dst).or_insert((root, off));
+                                    base_ptr_map.get(src.0).copied().unwrap_or((src, 0));
+                                base_ptr_map.insert(dst.0, (root, off));
+                                base_ptr_count += 1;
                             }
                         }
                     }
@@ -1073,17 +1050,20 @@ pub(super) fn coalesce_16byte_vector_copies(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if !multi_def_vregs.contains(&dst) {
-                            if let Some(&(slot, off)) = all_frame_ptrs.get(&src)
+                        if !is_multi_def(dst) {
+                            if let Some(&(slot, off)) = all_frame_ptrs.get(src.0)
                                 && let Some(sum) = off.checked_add(byte_offset)
+                                && !all_frame_ptrs.contains_key(dst.0)
                             {
-                                all_frame_ptrs.entry(dst).or_insert((slot, sum));
+                                all_frame_ptrs.insert(dst.0, (slot, sum));
+                                frame_ptr_count += 1;
                             }
-                            if !multi_def_vregs.contains(&src) {
+                            if !is_multi_def(src) && !base_ptr_map.contains_key(dst.0) {
                                 let (root, off) =
-                                    base_ptr_map.get(&src).copied().unwrap_or((src, 0));
+                                    base_ptr_map.get(src.0).copied().unwrap_or((src, 0));
                                 if let Some(sum) = off.checked_add(byte_offset) {
-                                    base_ptr_map.entry(dst).or_insert((root, sum));
+                                    base_ptr_map.insert(dst.0, (root, sum));
+                                    base_ptr_count += 1;
                                 }
                             }
                         }
@@ -1092,7 +1072,7 @@ pub(super) fn coalesce_16byte_vector_copies(
                 }
             }
         }
-        if all_frame_ptrs.len() == prev_frame && base_ptr_map.len() == prev_base {
+        if frame_ptr_count == prev_frame && base_ptr_count == prev_base {
             break;
         }
     }
@@ -1100,15 +1080,34 @@ pub(super) fn coalesce_16byte_vector_copies(
     // 2. Seed vector-typed byte ranges on frame slots from 128-bit packed ops
     //    and packed loads/stores. Exclude slots touched by 256-bit vector ops
     //    so `vec256_promotion` retains full ownership of 32-byte VECTOR256 slots.
-    let mut vec256_slots: HashSet<FrameStorageSlotId> = HashSet::new();
-    let mut vector_ranges: HashMap<FrameStorageSlotId, Vec<(u32, u32)>> = HashMap::new();
-    let mut add_vec_range = |slot: FrameStorageSlotId, start: u32, width: u32| {
-        let end = start.saturating_add(width);
-        let list = vector_ranges.entry(slot).or_default();
-        if !list.contains(&(start, end)) {
-            list.push((start, end));
+    let mut vec256_slots: Vec<FrameStorageSlotId> = Vec::new();
+    fn insert_vec256_slot(slots: &mut Vec<FrameStorageSlotId>, slot: FrameStorageSlotId) -> bool {
+        if !slots.contains(&slot) {
+            slots.push(slot);
+            true
+        } else {
+            false
         }
-    };
+    }
+    let mut vector_ranges: Vec<(FrameStorageSlotId, Vec<(u32, u32)>)> = Vec::new();
+    fn add_vec_range(
+        ranges: &mut Vec<(FrameStorageSlotId, Vec<(u32, u32)>)>,
+        slot: FrameStorageSlotId,
+        start: u32,
+        width: u32,
+    ) -> bool {
+        let end = start.saturating_add(width);
+        if let Some((_, list)) = ranges.iter_mut().find(|(s, _)| *s == slot) {
+            if !list.contains(&(start, end)) {
+                list.push((start, end));
+                return true;
+            }
+            false
+        } else {
+            ranges.push((slot, vec![(start, end)]));
+            true
+        }
+    }
     for block in &function.blocks {
         for inst in &block.instructions {
             #[allow(clippy::wildcard_enum_match_arm)]
@@ -1117,57 +1116,73 @@ pub(super) fn coalesce_16byte_vector_copies(
                 SelectedInstructionKind::PackedLoad128 { byte_offset }
                 | SelectedInstructionKind::PackedStore128 { byte_offset } => {
                     if let Some(op0) = inst.operands.first()
-                        && let Some(&(slot, base_off)) = all_frame_ptrs.get(&op0.virtual_register)
+                        && let Some(&(slot, base_off)) = all_frame_ptrs.get(op0.virtual_register.0)
                     {
-                        add_vec_range(slot, base_off.saturating_add(byte_offset), 16);
+                        add_vec_range(
+                            &mut vector_ranges,
+                            slot,
+                            base_off.saturating_add(byte_offset),
+                            16,
+                        );
                     }
                 }
                 SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset }
                 | SelectedInstructionKind::PackedStore64 { byte_offset } => {
                     if let Some(op0) = inst.operands.first()
-                        && let Some(&(slot, base_off)) = all_frame_ptrs.get(&op0.virtual_register)
+                        && let Some(&(slot, base_off)) = all_frame_ptrs.get(op0.virtual_register.0)
                     {
-                        add_vec_range(slot, base_off.saturating_add(byte_offset), 8);
+                        add_vec_range(
+                            &mut vector_ranges,
+                            slot,
+                            base_off.saturating_add(byte_offset),
+                            8,
+                        );
                     }
                 }
                 SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset }
                 | SelectedInstructionKind::PackedStore32 { byte_offset } => {
                     if let Some(op0) = inst.operands.first()
-                        && let Some(&(slot, base_off)) = all_frame_ptrs.get(&op0.virtual_register)
+                        && let Some(&(slot, base_off)) = all_frame_ptrs.get(op0.virtual_register.0)
                     {
-                        add_vec_range(slot, base_off.saturating_add(byte_offset), 4);
+                        add_vec_range(
+                            &mut vector_ranges,
+                            slot,
+                            base_off.saturating_add(byte_offset),
+                            4,
+                        );
                     }
                 }
                 SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset }
                 | SelectedInstructionKind::PackedStore128Frame { slot, byte_offset } => {
-                    add_vec_range(slot, byte_offset, 16);
+                    add_vec_range(&mut vector_ranges, slot, byte_offset, 16);
                 }
                 SelectedInstructionKind::PackedLoad256 { .. }
                 | SelectedInstructionKind::PackedStore256 { .. } => {
                     if let Some(op0) = inst.operands.first()
-                        && let Some(&(slot, _)) = all_frame_ptrs.get(&op0.virtual_register)
+                        && let Some(&(slot, _)) = all_frame_ptrs.get(op0.virtual_register.0)
                     {
-                        vec256_slots.insert(slot);
+                        insert_vec256_slot(&mut vec256_slots, slot);
                     }
                 }
                 _ => {
                     if let Some(spec) = packed_op_spec(&inst.kind) {
                         for op_pos in 0..=spec.in_count {
                             if let Some(op) = inst.operands.get(op_pos)
-                                && let Some(&(slot, off)) = all_frame_ptrs.get(&op.virtual_register)
+                                && let Some(&(slot, off)) =
+                                    all_frame_ptrs.get(op.virtual_register.0)
                             {
                                 let w = if op_pos < spec.in_count {
                                     spec.in_widths[op_pos]
                                 } else {
                                     spec.out_bytes
                                 };
-                                add_vec_range(slot, off, w);
+                                add_vec_range(&mut vector_ranges, slot, off, w);
                             }
                         }
                     } else if vec256_promotion::is_vec256_instruction(&inst.kind) {
                         for op in &inst.operands {
-                            if let Some(&(slot, _)) = all_frame_ptrs.get(&op.virtual_register) {
-                                vec256_slots.insert(slot);
+                            if let Some(&(slot, _)) = all_frame_ptrs.get(op.virtual_register.0) {
+                                insert_vec256_slot(&mut vec256_slots, slot);
                             }
                         }
                     }
@@ -1175,13 +1190,13 @@ pub(super) fn coalesce_16byte_vector_copies(
             }
         }
     }
-    vector_ranges.retain(|slot, _| !vec256_slots.contains(slot));
+    vector_ranges.retain(|(slot, _)| !vec256_slots.contains(slot));
     if vector_ranges.is_empty() && (vec256_slots.is_empty() || vec256_rows.is_none()) {
         return Ok(false);
     }
 
     // 3. Count uses of every vreg across the entire function.
-    let mut vreg_use_count: HashMap<VirtualRegisterId, usize> = HashMap::new();
+    let mut vreg_use_count: StampMap<usize> = StampMap::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -1189,7 +1204,7 @@ pub(super) fn coalesce_16byte_vector_copies(
                     op.access,
                     RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                 ) {
-                    *vreg_use_count.entry(op.virtual_register).or_default() += 1;
+                    *vreg_use_count.get_or_insert_with(op.virtual_register.0, || 0) += 1;
                 }
             }
         }
@@ -1198,13 +1213,13 @@ pub(super) fn coalesce_16byte_vector_copies(
                 op.access,
                 RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
             ) {
-                *vreg_use_count.entry(op.virtual_register).or_default() += 1;
+                *vreg_use_count.get_or_insert_with(op.virtual_register.0, || 0) += 1;
             }
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
                 if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural) {
-                    *vreg_use_count.entry(reg).or_default() += 1;
+                    *vreg_use_count.get_or_insert_with(reg.0, || 0) += 1;
                 }
             });
         }
@@ -1223,13 +1238,13 @@ pub(super) fn coalesce_16byte_vector_copies(
     }
 
     let resolve_addr = |ptr: VirtualRegisterId, byte_offset: u32| -> Option<CopyAddr> {
-        if let Some(&(slot, base_off)) = all_frame_ptrs.get(&ptr) {
+        if let Some(&(slot, base_off)) = all_frame_ptrs.get(ptr.0) {
             Some(CopyAddr::Frame {
                 slot,
                 offset: base_off.checked_add(byte_offset)?,
             })
-        } else if !multi_def_vregs.contains(&ptr) {
-            let (root, base_off) = base_ptr_map.get(&ptr).copied().unwrap_or((ptr, 0));
+        } else if !is_multi_def(ptr) {
+            let (root, base_off) = base_ptr_map.get(ptr.0).copied().unwrap_or((ptr, 0));
             Some(CopyAddr::External {
                 base: root,
                 offset: base_off.checked_add(byte_offset)?,
@@ -1296,10 +1311,7 @@ pub(super) fn coalesce_16byte_vector_copies(
             }
             let store_ptr = store.operands[0].virtual_register;
             let val = store.operands[1].virtual_register;
-            if val == store_ptr
-                || multi_def_vregs.contains(&val)
-                || vreg_use_count.get(&val) != Some(&1)
-            {
+            if val == store_ptr || is_multi_def(val) || vreg_use_count.get(val.0) != Some(&1) {
                 continue;
             }
             let Some(dst_addr) = resolve_addr(store_ptr, store_off) else {
@@ -1445,10 +1457,10 @@ pub(super) fn coalesce_16byte_vector_copies(
                         // partially overlap an external 16-byte access by 8 bytes
                         // (it is either disjoint or the exact same 16 bytes, both
                         // of which preserve exact semantics under Load128+Store128).
-                        non_escaping_slots.contains(&s)
+                        is_non_escaping_slot(s)
                             || loads_before_stores
-                            || (o1 == 0 && slot_sizes.get(&s) == Some(&16))
-                            || (o1.is_multiple_of(16) && slot_sizes.get(&s) == Some(&32))
+                            || (o1 == 0 && slot_size_of(s) == Some(16))
+                            || (o1.is_multiple_of(16) && slot_size_of(s) == Some(32))
                     }
                     (
                         CopyAddr::External {
@@ -1530,16 +1542,18 @@ pub(super) fn coalesce_16byte_vector_copies(
 
     // 5. Propagate vector-typed slot ranges transitively across 16-byte copy
     //    quads (e.g. local -> EdgeSnapshot -> StructuralBlockParameter).
-    let is_vec_addr =
-        |ranges: &HashMap<FrameStorageSlotId, Vec<(u32, u32)>>, addr: CopyAddr| -> bool {
-            match addr {
-                CopyAddr::Frame { slot, offset } => ranges.get(&slot).is_some_and(|list| {
+    let is_vec_addr = |ranges: &[(FrameStorageSlotId, Vec<(u32, u32)>)], addr: CopyAddr| -> bool {
+        match addr {
+            CopyAddr::Frame { slot, offset } => ranges
+                .iter()
+                .find(|(s, _)| *s == slot)
+                .is_some_and(|(_, list)| {
                     let end = offset.saturating_add(16);
                     list.iter().any(|&(s, e)| offset < e && s < end)
                 }),
-                CopyAddr::External { .. } => false,
-            }
-        };
+            CopyAddr::External { .. } => false,
+        }
+    };
     for _ in 0..8 {
         let mut changed = false;
         for q in &all_quads {
@@ -1549,23 +1563,13 @@ pub(super) fn coalesce_16byte_vector_copies(
                 && !dst_vec
                 && let CopyAddr::Frame { slot, offset } = q.lo.dst_addr
             {
-                let end = offset.saturating_add(16);
-                let list = vector_ranges.entry(slot).or_default();
-                if !list.contains(&(offset, end)) {
-                    list.push((offset, end));
-                    changed = true;
-                }
+                changed |= add_vec_range(&mut vector_ranges, slot, offset, 16);
             }
             if dst_vec
                 && !src_vec
                 && let CopyAddr::Frame { slot, offset } = q.lo.src_addr
             {
-                let end = offset.saturating_add(16);
-                let list = vector_ranges.entry(slot).or_default();
-                if !list.contains(&(offset, end)) {
-                    list.push((offset, end));
-                    changed = true;
-                }
+                changed |= add_vec_range(&mut vector_ranges, slot, offset, 16);
             }
         }
         if !changed {
@@ -1582,13 +1586,13 @@ pub(super) fn coalesce_16byte_vector_copies(
                     && !dst_256
                     && let CopyAddr::Frame { slot, .. } = q.lo.dst_addr
                 {
-                    changed |= vec256_slots.insert(slot);
+                    changed |= insert_vec256_slot(&mut vec256_slots, slot);
                 }
                 if dst_256
                     && !src_256
                     && let CopyAddr::Frame { slot, .. } = q.lo.src_addr
                 {
-                    changed |= vec256_slots.insert(slot);
+                    changed |= insert_vec256_slot(&mut vec256_slots, slot);
                 }
             }
             if !changed {
@@ -1600,7 +1604,7 @@ pub(super) fn coalesce_16byte_vector_copies(
     // 6. Rewrite every quad that touches a vector-typed slot into
     //    PackedLoad128 + PackedStore128, and every contiguous 32-byte pair of
     //    quads touching a vec256-owned slot into PackedLoad256 + PackedStore256.
-    //    Use BTreeMap so block iteration order and allocated IDs are deterministic.
+    //    Dense block-indexed vectors keep block iteration order and allocated IDs deterministic.
     let is_vec256_addr = |addr: CopyAddr| -> bool {
         matches!(addr, CopyAddr::Frame { slot, .. } if vec256_slots.contains(&slot))
     };
@@ -1630,28 +1634,29 @@ pub(super) fn coalesce_16byte_vector_copies(
             | (CopyAddr::External { .. }, CopyAddr::Frame { .. }) => false,
         }
     };
-    let mut vec256_quads_by_block: std::collections::BTreeMap<usize, Vec<CopyQuad>> =
-        std::collections::BTreeMap::new();
-    let mut quads_by_block: std::collections::BTreeMap<usize, Vec<CopyQuad>> =
-        std::collections::BTreeMap::new();
+    let num_blocks = function.blocks.len();
+    let mut vec256_quads_by_block: Vec<Vec<CopyQuad>> = vec![Vec::new(); num_blocks];
+    let mut quads_by_block: Vec<Vec<CopyQuad>> = vec![Vec::new(); num_blocks];
+    let mut any_quad = false;
     for q in all_quads {
         if is_vec256_addr(q.lo.src_addr) || is_vec256_addr(q.lo.dst_addr) {
             if vec256_rows.is_some() {
-                vec256_quads_by_block
-                    .entry(q.block_idx)
-                    .or_default()
-                    .push(q);
+                vec256_quads_by_block[q.block_idx].push(q);
             }
             continue;
         }
         if is_vec_addr(&vector_ranges, q.lo.src_addr) || is_vec_addr(&vector_ranges, q.lo.dst_addr)
         {
-            quads_by_block.entry(q.block_idx).or_default().push(q);
+            quads_by_block[q.block_idx].push(q);
+            any_quad = true;
         }
     }
-    let mut octs_by_block: std::collections::BTreeMap<usize, Vec<(CopyQuad, CopyQuad)>> =
-        std::collections::BTreeMap::new();
-    for (block_idx, qlist) in vec256_quads_by_block {
+    let mut octs_by_block: Vec<Vec<(CopyQuad, CopyQuad)>> = vec![Vec::new(); num_blocks];
+    let mut any_oct = false;
+    for (block_idx, qlist) in vec256_quads_by_block.into_iter().enumerate() {
+        if qlist.is_empty() {
+            continue;
+        }
         let insts = &function.blocks[block_idx].instructions;
         let mut used_q = vec![false; qlist.len()];
         for a in 0..qlist.len() {
@@ -1728,13 +1733,14 @@ pub(super) fn coalesce_16byte_vector_copies(
                 if span_ok {
                     used_q[a] = true;
                     used_q[b] = true;
-                    octs_by_block.entry(block_idx).or_default().push((q0, q1));
+                    octs_by_block[block_idx].push((q0, q1));
+                    any_oct = true;
                     break;
                 }
             }
         }
     }
-    if quads_by_block.is_empty() && octs_by_block.is_empty() {
+    if !any_quad && !any_oct {
         return Ok(false);
     }
 
@@ -1759,24 +1765,22 @@ pub(super) fn coalesce_16byte_vector_copies(
         .saturating_add(1);
 
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
-    let mut mem_remap: HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>> =
-        HashMap::new();
-    let mut mem_delete: HashSet<SelectedInstructionId> = HashSet::new();
-    let mut widened_128_ids: HashSet<SelectedInstructionId> = HashSet::new();
+    let mut mem_remap: StampMap<Vec<(bool, SelectedInstructionId)>> = StampMap::new();
+    let mut mem_delete: StampSet = StampSet::new();
+    let mut widened_128_ids: StampSet = StampSet::new();
     let mut widened_256_ids: Vec<SelectedInstructionId> = Vec::new();
 
-    let mut all_blocks: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-    all_blocks.extend(octs_by_block.keys().copied());
-    all_blocks.extend(quads_by_block.keys().copied());
-
-    for block_idx in all_blocks {
+    for block_idx in 0..num_blocks {
+        let octs = std::mem::take(&mut octs_by_block[block_idx]);
+        let quads = std::mem::take(&mut quads_by_block[block_idx]);
+        if octs.is_empty() && quads.is_empty() {
+            continue;
+        }
         let insts = &mut function.blocks[block_idx].instructions;
         let mut removed = vec![false; insts.len()];
 
-        if let (
-            Some((load256_key, load256_row, store256_key, store256_row, vec256_class)),
-            Some(octs),
-        ) = (vec256_rows, octs_by_block.remove(&block_idx))
+        if let Some((load256_key, load256_row, store256_key, store256_row, vec256_class)) =
+            vec256_rows
         {
             for (q0, q1) in octs {
                 let l_ids = [
@@ -1864,25 +1868,23 @@ pub(super) fn coalesce_16byte_vector_copies(
                 }
 
                 mem_remap
-                    .entry(l_ids[0])
-                    .or_default()
+                    .get_or_insert_with(l_ids[0].0, Vec::new)
                     .push((true, load256_id));
-                mem_delete.insert(l_ids[1]);
-                mem_delete.insert(l_ids[2]);
-                mem_delete.insert(l_ids[3]);
+                mem_delete.insert(l_ids[1].0);
+                mem_delete.insert(l_ids[2].0);
+                mem_delete.insert(l_ids[3].0);
                 mem_remap
-                    .entry(s_ids[0])
-                    .or_default()
+                    .get_or_insert_with(s_ids[0].0, Vec::new)
                     .push((false, store256_id));
-                mem_delete.insert(s_ids[1]);
-                mem_delete.insert(s_ids[2]);
-                mem_delete.insert(s_ids[3]);
+                mem_delete.insert(s_ids[1].0);
+                mem_delete.insert(s_ids[2].0);
+                mem_delete.insert(s_ids[3].0);
                 widened_256_ids.push(load256_id);
                 widened_256_ids.push(store256_id);
             }
         }
 
-        if let Some(quads) = quads_by_block.remove(&block_idx) {
+        if !quads.is_empty() {
             for q in quads {
                 let l_lo_id = insts[q.lo.load_idx].id;
                 let l_hi_id = insts[q.hi.load_idx].id;
@@ -1946,17 +1948,15 @@ pub(super) fn coalesce_16byte_vector_copies(
                 removed[store_drop_idx] = true;
 
                 mem_remap
-                    .entry(l_lo_id)
-                    .or_default()
+                    .get_or_insert_with(l_lo_id.0, Vec::new)
                     .push((true, load128_id));
-                mem_delete.insert(l_hi_id);
+                mem_delete.insert(l_hi_id.0);
                 mem_remap
-                    .entry(s_lo_id)
-                    .or_default()
+                    .get_or_insert_with(s_lo_id.0, Vec::new)
                     .push((false, store128_id));
-                mem_delete.insert(s_hi_id);
-                widened_128_ids.insert(load128_id);
-                widened_128_ids.insert(store128_id);
+                mem_delete.insert(s_hi_id.0);
+                widened_128_ids.insert(load128_id.0);
+                widened_128_ids.insert(store128_id.0);
             }
         }
 
@@ -1969,9 +1969,13 @@ pub(super) fn coalesce_16byte_vector_copies(
     }
 
     function.virtual_registers.extend(added_vregs);
-    reconcile_memory_accesses(function, &mem_remap, &mem_delete);
+    reconcile_memory_accesses_with(
+        function,
+        |id| mem_remap.get(id.0).map(Vec::as_slice),
+        |id| mem_delete.contains(id.0),
+    );
     for access in &mut function.memory_accesses {
-        if widened_128_ids.contains(&access.instruction) && access.byte_count == 8 {
+        if widened_128_ids.contains(access.instruction.0) && access.byte_count == 8 {
             access.byte_count = 16;
         } else if widened_256_ids.contains(&access.instruction) && access.byte_count == 8 {
             access.byte_count = 32;
