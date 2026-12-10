@@ -19,7 +19,9 @@ public trait PsiParityTests {
         cs: @mutable |cst|::CheckState,
         m: @mutable |pw_cod|::PsiModule,
         st: @mutable |pw_cod|::PsiExecState
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data PsiParityTestFn = machine(
@@ -31,8 +33,8 @@ public data PsiParityTestFn = machine(
 ) crashes? Trap terminates?;
 
 public machine with_psi_parity_arenas<const Test: PsiParityTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable prog: |pops|::ProgramArena;
     mutable ir: |fir|::FlatIR;
@@ -42,13 +44,22 @@ terminates?
     Test(@mutable prog, @mutable ir, @mutable cs, @mutable m, @mutable st);
 }
 
-machine require_true(ok: bool) crashes? Trap {
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
     }
-    machine pass() {}
-    machine fail() crashes? Trap { crash Trap; }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
 }
 
 machine reset_clean(
@@ -58,7 +69,9 @@ machine reset_clean(
     m: @mutable |pw_cod|::PsiModule,
     decl_id: u64,
     ret_ty: u16
-) terminates? {
+)
+    terminates?
+{
     |arena|::reset_program(prog);
     |fir|::reset_flat_ir(ir);
     |pw_cod|::reset_psi_module(m);
@@ -70,19 +83,44 @@ machine reset_clean(
     cs.err_pos = 0;
 }
 
-machine add_c(ir: @mutable |fir|::FlatIR, ty: u16, imm: u64) -> u64 terminates? {
-    let nxt: u64 = match ir.inst_count < |fir|::MAX_INSTS { true -> ir.inst_count + 1, _ -> 1 };
+machine add_c(
+    ir: @mutable |fir|::FlatIR,
+    ty: u16,
+    imm: u64
+) -> u64
+    terminates?
+{
+    let nxt: u64 = match ir.inst_count < |fir|::MAX_INSTS {
+        true -> ir.inst_count + 1,
+        _ -> 1
+    };
     let v: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: ty, def_inst: nxt, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: ty, dst: v, arg0: 0, arg1: 0, imm: imm, src_tok: 0 }, 0);
     v
 }
 
-machine add_v(ir: @mutable |fir|::FlatIR, kind: u8, ty: u16) -> u64 terminates? {
-    let nxt: u64 = match ir.inst_count < |fir|::MAX_INSTS { true -> ir.inst_count + 1, _ -> 1 };
+machine add_v(
+    ir: @mutable |fir|::FlatIR,
+    kind: u8,
+    ty: u16
+) -> u64
+    terminates?
+{
+    let nxt: u64 = match ir.inst_count < |fir|::MAX_INSTS {
+        true -> ir.inst_count + 1,
+        _ -> 1
+    };
     |fir|::push_val(ir, |fir|::Val { kind: kind, type_id: ty, def_inst: nxt, src_tok: 0 }, 0)
 }
 
-machine run_host_io_check(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, cap_mask: u64, expect_byte: u8) -> bool terminates? {
+machine run_host_io_check(
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState,
+    cap_mask: u64,
+    expect_byte: u8
+) -> bool
+    terminates?
+{
     mutable mem: |pmem|::PsiMemArena;
     mutable env: |phost|::PsiHostEnv;
     |pmem|::reset_psi_mem_arena(@mutable mem);
@@ -114,7 +152,19 @@ machine g1_io_call_and_checked_asm(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_NOP, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     let vb: u64 = add_c(ir, |fir|::TY_U8, 65);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IO_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: vb, arg1: 0, imm: |fir|::IO_CONSOLE_WRITE, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_IO_CALL,
+            type_id: |fir|::TY_UNIT,
+            dst: 0,
+            arg0: vb,
+            arg1: 0,
+            imm: |fir|::IO_CONSOLE_WRITE,
+            src_tok: 0
+        },
+        0
+    );
     let v0: u64 = add_c(ir, |fir|::TY_U64, 0);
     let ti: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: ti, term_inst: ti }, 0);
@@ -159,9 +209,11 @@ machine g2_simd_packed_vpaddw(
     m.entry_machine_id = 1;
     let ok_p: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, m);
     let r_pos: |pw_cod|::PsiExecResult = |psi|::run_psi_module(m, 1000, st);
-    let pos_ok: bool = ok_p && r_pos.outcome == |pw_cod|::PSI_OUTCOME_RETURNED
-        && r_pos.exit_code <= |pw_cod|::PSI_MAX_MEM - 16
-        && |pw_cod|::mem_read_le(st, r_pos.exit_code, 8) == (8u64 | (10u64 << 16));
+    let pos_ok: bool = ok_p && r_pos.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && r_pos.exit_code <= |pw_cod|::PSI_MAX_MEM - 16 && |pw_cod|::mem_read_le(
+        st,
+        r_pos.exit_code,
+        8
+    ) == (8u64 | (10u64 << 16));
 
     // Negative twin: unknown packed opcode (imm = 250) faults cleanly.
     reset_clean(prog, ir, cs, m, 1, |fir|::TY_U64);
@@ -198,16 +250,44 @@ machine g3_projected_move_and_snapshot(
     prog.decls[1].align = 8;
     let pair_ty: u16 = ((|fir|::TY_DATA_BASE as u64) + 1) as u16;
 
-    let p_pair: u64 = |fir|::push_place_sized(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 0, lifetime_origin: 0,
-        type_id: pair_ty, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 2
-    }, 16, 8, 0);
-    let p_snap: u64 = |fir|::push_place_sized(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 0, lifetime_origin: 0,
-        type_id: pair_ty, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 2, field_count: 2
-    }, 16, 8, 0);
+    let p_pair: u64 = |fir|::push_place_sized(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 0,
+            lifetime_origin: 0,
+            type_id: pair_ty,
+            elem_type: |fir|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 2
+        },
+        16,
+        8,
+        0
+    );
+    let p_snap: u64 = |fir|::push_place_sized(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 0,
+            lifetime_origin: 0,
+            type_id: pair_ty,
+            elem_type: |fir|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 2,
+            field_count: 2
+        },
+        16,
+        8,
+        0
+    );
 
     // Store pair = { 11, 42 }, snapshot whole pair, overwrite pair.field1 = 99,
     // store snapshot into p_snap, and projected-OP_MOVE field1 (offset 8) from p_snap.
@@ -247,11 +327,25 @@ machine g4_storage_addr_and_tail_call(
 {
     // Part 1: OP_STORAGE_ADDR produces distinct storage-namespace addresses for offsets 0 vs 8.
     reset_clean(prog, ir, cs, m, 1, |fir|::TY_U64);
-    let p_loc: u64 = |fir|::push_place_sized(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_U64, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 1
-    }, 16, 8, 0);
+    let p_loc: u64 = |fir|::push_place_sized(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_LOCAL,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |fir|::TY_U64,
+            elem_type: |fir|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        16,
+        8,
+        0
+    );
     let va0: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_ADDRESS);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORAGE_ADDR, type_id: |fir|::TY_ADDRESS, dst: va0, arg0: p_loc, arg1: 0, imm: 0, src_tok: 0 }, 0);
     let va8: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_ADDRESS);
@@ -282,11 +376,23 @@ machine g4_storage_addr_and_tail_call(
     ir.decl_id = 2;
     ir.ret_type = |fir|::TY_U64;
     ir.ok = true;
-    let p_n: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_U64, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 1
-    }, 0);
+    let p_n: u64 = |fir|::push_place(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |fir|::TY_U64,
+            elem_type: |fir|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
     // Block 1: if n == 0 -> Block 2 else Block 3 (insts 1..4)
     let vn: u64 = add_v(ir, |fir|::VAL_READ_PLACE, |fir|::TY_U64);
     let b1_i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: vn, arg0: p_n, arg1: 0, imm: 0, src_tok: 0 }, 0);
@@ -317,4 +423,138 @@ machine g4_storage_addr_and_tail_call(
     let pause_ok: bool = r_pause.outcome == |pw_cod|::PSI_OUTCOME_PAUSED;
 
     require_true(addr_ok && tail_ok && pause_ok);
+}
+
+// G5: Host-FFI bridge (`HOST_SVC_FOREIGN_*` 2021..2026: toupper, setmode, inet_makeaddr/inet_lnaof, strlen, write).
+machine g5_host_ffi_foreign_calls(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+    terminates?
+{
+    reset_clean(prog, ir, cs, m, 1, |fir|::TY_U64);
+    m.entry_machine_id = 1;
+    // Call toupper(97) -> 65; inet_makeaddr(10, 66051) -> addr; inet_lnaof(addr) -> 66051; setmode(1, 32768) -> != -1
+    let c97: u64 = add_c(ir, |fir|::TY_I32, 97);
+    let ca_up: u64 = |fir|::push_call_arg(ir, c97, 0);
+    let v_up: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_I32);
+    _ = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_CALL,
+            type_id: |fir|::TY_I32,
+            dst: v_up,
+            arg0: |pw_cod|::HOST_SVC_FOREIGN_TOUPPER,
+            arg1: ca_up,
+            imm: 1,
+            src_tok: 0
+        },
+        0
+    );
+
+    let c10: u64 = add_c(ir, |fir|::TY_U32, 10);
+    let c66051: u64 = add_c(ir, |fir|::TY_U32, 66051);
+    let ca_mk: u64 = |fir|::push_call_arg(ir, c10, 0);
+    _ = |fir|::push_call_arg(ir, c66051, 0);
+    let v_addr: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
+    _ = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_CALL,
+            type_id: |fir|::TY_U32,
+            dst: v_addr,
+            arg0: |pw_cod|::HOST_SVC_FOREIGN_INET_MAKEADDR,
+            arg1: ca_mk,
+            imm: 2,
+            src_tok: 0
+        },
+        0
+    );
+
+    let ca_ln: u64 = |fir|::push_call_arg(ir, v_addr, 0);
+    let v_host: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
+    _ = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_CALL,
+            type_id: |fir|::TY_U32,
+            dst: v_host,
+            arg0: |pw_cod|::HOST_SVC_FOREIGN_INET_LNAOF,
+            arg1: ca_ln,
+            imm: 1,
+            src_tok: 0
+        },
+        0
+    );
+
+    let c1: u64 = add_c(ir, |fir|::TY_I32, 1);
+    let c32768: u64 = add_c(ir, |fir|::TY_I32, 32768);
+    let ca_sm: u64 = |fir|::push_call_arg(ir, c1, 0);
+    _ = |fir|::push_call_arg(ir, c32768, 0);
+    let v_sm: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_I32);
+    _ = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_CALL,
+            type_id: |fir|::TY_I32,
+            dst: v_sm,
+            arg0: |pw_cod|::HOST_SVC_FOREIGN_SETMODE,
+            arg1: ca_sm,
+            imm: 2,
+            src_tok: 0
+        },
+        0
+    );
+
+    let v_sum: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U64);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v_sum, arg0: v_up, arg1: v_host, imm: 0, src_tok: 0 }, 0);
+    let i_ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v_sum, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: i_ret, term_inst: i_ret }, 0);
+
+    let ok_app: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, m);
+    mutable mem: |pmem|::PsiMemArena;
+    |pmem|::reset_psi_mem_arena(@mutable mem);
+    mutable env: |phost|::PsiHostEnv;
+    |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_STDOUT);
+    let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(10000);
+    let res: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+    let pos_ok: bool = ok_app && v_sm > 0 && res.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && res.exit_code == 66116u64 && res.host_calls == 4;
+
+    // Negative twin: foreign write to an invalid descriptor (fd=99) must be denied.
+    reset_clean(prog, ir, cs, m, 1, |fir|::TY_I32);
+    m.entry_machine_id = 1;
+    let c99: u64 = add_c(ir, |fir|::TY_I32, 99);
+    let c0: u64 = add_c(ir, |fir|::TY_U64, 0);
+    let c4: u64 = add_c(ir, |fir|::TY_U64, 4);
+    let ca_bad: u64 = |fir|::push_call_arg(ir, c99, 0);
+    _ = |fir|::push_call_arg(ir, c0, 0);
+    _ = |fir|::push_call_arg(ir, c4, 0);
+    let v_bw: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_I32);
+    _ = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_CALL,
+            type_id: |fir|::TY_I32,
+            dst: v_bw,
+            arg0: |pw_cod|::HOST_SVC_FOREIGN_WRITE,
+            arg1: ca_bad,
+            imm: 3,
+            src_tok: 0
+        },
+        0
+    );
+    let i_bret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_I32, dst: 0, arg0: v_bw, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: i_bret, term_inst: i_bret }, 0);
+    let ok_bad: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, m);
+    |pmem|::reset_psi_mem_arena(@mutable mem);
+    |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_STDOUT);
+    let res_bad: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+    let neg_ok: bool = ok_bad && res_bad.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && res_bad.host_err == |phost|::CHK_HOST_DENIED;
+
+    require_true(pos_ok && neg_ok);
 }

@@ -22,34 +22,34 @@ use psi_memory.omg as pmem;
 
 // --- Capability Token Bits ---
 
-public const HOST_CAP_STDIN: u64   = 1;
-public const HOST_CAP_STDOUT: u64  = 2;
-public const HOST_CAP_STDERR: u64  = 4;
-public const HOST_CAP_CLOCK: u64   = 8;
+public const HOST_CAP_STDIN: u64 = 1;
+public const HOST_CAP_STDOUT: u64 = 2;
+public const HOST_CAP_STDERR: u64 = 4;
+public const HOST_CAP_CLOCK: u64 = 8;
 public const HOST_CAP_FS_READ: u64 = 16;
 public const HOST_CAP_FS_WRITE: u64 = 32;
-public const HOST_CAP_ENV: u64     = 64;
-public const HOST_CAP_ALLOC: u64   = 128;
+public const HOST_CAP_ENV: u64 = 64;
+public const HOST_CAP_ALLOC: u64 = 128;
 public const HOST_CAP_NUMERIC: u64 = 256;
 public const HOST_CAP_PROCESS: u64 = 512;
-public const HOST_CAP_ALL: u64     = 1023;
+public const HOST_CAP_ALL: u64 = 1023;
 
 // --- Host Error Codes ---
 
-public const CHK_HOST_OK: u8           = 0;
-public const CHK_HOST_DENIED: u8       = 216;
-public const CHK_HOST_LIMIT: u8        = 217;
-public const CHK_HOST_FS_ESCAPE: u8    = 218;
+public const CHK_HOST_OK: u8 = 0;
+public const CHK_HOST_DENIED: u8 = 216;
+public const CHK_HOST_LIMIT: u8 = 217;
+public const CHK_HOST_FS_ESCAPE: u8 = 218;
 public const CHK_HOST_FS_NOT_FOUND: u8 = 219;
-public const CHK_HOST_ALLOC_FAIL: u8   = 220;
+public const CHK_HOST_ALLOC_FAIL: u8 = 220;
 
 // --- IEEE-754 5-Case Classification ---
 
-public const FP_CLASS_ZERO: u8      = 1;
+public const FP_CLASS_ZERO: u8 = 1;
 public const FP_CLASS_SUBNORMAL: u8 = 2;
-public const FP_CLASS_NORMAL: u8    = 3;
-public const FP_CLASS_INFINITE: u8  = 4;
-public const FP_CLASS_NAN: u8       = 5;
+public const FP_CLASS_NORMAL: u8 = 3;
+public const FP_CLASS_INFINITE: u8 = 4;
+public const FP_CLASS_NAN: u8 = 5;
 
 // --- `PsiHostEnv` (~11.5 KiB leaf-allocated) ---
 
@@ -110,7 +110,12 @@ public data PsiHostEnv {
 
 // --- Initialization & Capability Checking ---
 
-public machine reset_psi_host_env(env: @mutable PsiHostEnv, cap_mask: u64) terminates? {
+public machine reset_psi_host_env(
+    env: @mutable PsiHostEnv,
+    cap_mask: u64
+)
+    terminates?
+{
     env.dirty = 0;
     env.cap_mask = cap_mask;
     env.stdin_len = 0;
@@ -132,54 +137,119 @@ public machine reset_psi_host_env(env: @mutable PsiHostEnv, cap_mask: u64) termi
     env.process_exit_code = 0;
     env.process_exited = false;
     zero_vfs_active(env, 0);
-    machine zero_vfs_active(env: @mutable PsiHostEnv, i: u64) terminates? {
-        transition i < 16 { true -> step(env, i), _ -> {} }
+    machine zero_vfs_active(
+        env: @mutable PsiHostEnv,
+        i: u64
+    )
+        terminates?
+    {
+        transition i < 16 {
+            true -> step(env, i),
+            _ -> {
+            }
+        }
     }
-    machine step(env: @mutable PsiHostEnv, i: u64)
-    requires i < 16 terminates? {
+    machine step(
+        env: @mutable PsiHostEnv,
+        i: u64
+    )
+        requires i < 16
+        terminates?
+    {
         env.vfs_active[i] = 0;
-        transition { _ -> zero_vfs_active(env, i + 1) }
+        transition {
+            _ -> zero_vfs_active(env, i + 1)
+        }
     }
 }
 
-public machine host_has_cap(env: @PsiHostEnv, cap: u64) -> bool terminates? {
+public machine host_has_cap(
+    env: @PsiHostEnv,
+    cap: u64
+) -> bool
+    terminates?
+{
     (env.cap_mask & cap) == cap
 }
 
 // --- Console Services (stdin / stdout / stderr + ceilings) ---
 
-public machine host_console_seed_stdin(env: @mutable PsiHostEnv, bytes: @[u8]) -> u8 terminates? {
+public machine host_console_seed_stdin(
+    env: @mutable PsiHostEnv,
+    bytes: @[u8]
+) -> u8
+    terminates?
+{
     transition bytes.length <= 1024 {
         true -> copy_in(env, bytes, 0),
         _ -> CHK_HOST_LIMIT
     }
-    machine copy_in(env: @mutable PsiHostEnv, bytes: @[u8], i: u64) -> u8
-    requires bytes.length <= 1024 terminates? {
+    machine copy_in(
+        env: @mutable PsiHostEnv,
+        bytes: @[u8],
+        i: u64
+    ) -> u8
+        requires bytes.length <= 1024
+        terminates?
+    {
         transition i < bytes.length {
             true -> step(env, bytes, i),
-            _ -> { env.stdin_len = bytes.length; env.stdin_pos = 0; env.dirty = 1; CHK_HOST_OK }
+            _ -> {
+                env.stdin_len = bytes.length;
+                env.stdin_pos = 0;
+                env.dirty = 1;
+                CHK_HOST_OK
+            }
         }
     }
-    machine step(env: @mutable PsiHostEnv, bytes: @[u8], i: u64) -> u8
-    requires bytes.length <= 1024, i < bytes.length terminates? {
+    machine step(
+        env: @mutable PsiHostEnv,
+        bytes: @[u8],
+        i: u64
+    ) -> u8
+        requires bytes.length <= 1024, i < bytes.length
+        terminates?
+    {
         env.stdin_buf[i] = bytes[i];
-        transition { _ -> copy_in(env, bytes, i + 1) }
+        transition {
+            _ -> copy_in(env, bytes, i + 1)
+        }
     }
 }
 
-public machine host_console_read_stdin(env: @mutable PsiHostEnv, dst: @mutable [u8], max_n: u64, out_read: @mutable u64) -> u8 terminates? {
+public machine host_console_read_stdin(
+    env: @mutable PsiHostEnv,
+    dst: @mutable [u8],
+    max_n: u64,
+    out_read: @mutable u64
+) -> u8
+    terminates?
+{
     $out_read = 0;
     transition host_has_cap(env, HOST_CAP_STDIN) {
         true -> do_read(env, dst, max_n, out_read),
         _ -> CHK_HOST_DENIED
     }
-    machine do_read(env: @mutable PsiHostEnv, dst: @mutable [u8], max_n: u64, out_read: @mutable u64) -> u8 terminates? {
+    machine do_read(
+        env: @mutable PsiHostEnv,
+        dst: @mutable [u8],
+        max_n: u64,
+        out_read: @mutable u64
+    ) -> u8
+        terminates?
+    {
         let avail: u64 = match env.stdin_pos <= env.stdin_len && env.stdin_len <= 1024 {
             true -> env.stdin_len - env.stdin_pos,
             _ -> 0
         };
-        let cap1: u64 = match max_n < avail { true -> max_n, _ -> avail };
-        let n: u64 = match dst.length < cap1 { true -> dst.length, _ -> cap1 };
+        let cap1: u64 = match max_n < avail {
+            true -> max_n,
+            _ -> avail
+        };
+        let n: u64 = match dst.length < cap1 {
+            true -> dst.length,
+            _ -> cap1
+        };
         let base: u64 = env.stdin_pos;
         transition base <= 1024 && n <= 1024 - base && n <= dst.length {
             true -> copy_out(env, dst, base, n, 0, out_read),
@@ -187,25 +257,53 @@ public machine host_console_read_stdin(env: @mutable PsiHostEnv, dst: @mutable [
         }
     }
     machine copy_out(
-        env: @mutable PsiHostEnv, dst: @mutable [u8], base: u64, n: u64, i: u64, out_read: @mutable u64
+        env: @mutable PsiHostEnv,
+        dst: @mutable [u8],
+        base: u64,
+        n: u64,
+        i: u64,
+        out_read: @mutable u64
     ) -> u8
-    requires base <= 1024, n <= 1024 - base, n <= dst.length terminates? {
+        requires base <= 1024, n <= 1024 - base, n <= dst.length
+        terminates?
+    {
         transition i < n {
             true -> step(env, dst, base, n, i, out_read),
-            _ -> { env.stdin_pos = base + n; $out_read = n; CHK_HOST_OK }
+            _ -> {
+                env.stdin_pos = base + n;
+                $out_read = n;
+                CHK_HOST_OK
+            }
         }
     }
     machine step(
-        env: @mutable PsiHostEnv, dst: @mutable [u8], base: u64, n: u64, i: u64, out_read: @mutable u64
+        env: @mutable PsiHostEnv,
+        dst: @mutable [u8],
+        base: u64,
+        n: u64,
+        i: u64,
+        out_read: @mutable u64
     ) -> u8
-    requires base <= 1024, n <= 1024 - base, n <= dst.length, i < n terminates? {
+        requires base <= 1024, n <= 1024 - base, n <= dst.length, i < n
+        terminates?
+    {
         dst[i] = env.stdin_buf[base + i];
-        transition { _ -> copy_out(env, dst, base, n, i + 1, out_read) }
+        transition {
+            _ -> copy_out(env, dst, base, n, i + 1, out_read)
+        }
     }
 }
 
-public machine host_console_write_stdout(env: @mutable PsiHostEnv, bytes: @[u8]) -> u8 terminates? {
-    let lim: u64 = match env.stdout_limit <= 2048 { true -> env.stdout_limit, _ -> 2048 };
+public machine host_console_write_stdout(
+    env: @mutable PsiHostEnv,
+    bytes: @[u8]
+) -> u8
+    terminates?
+{
+    let lim: u64 = match env.stdout_limit <= 2048 {
+        true -> env.stdout_limit,
+        _ -> 2048
+    };
     let cur_len: u64 = env.stdout_len;
     transition {
         !host_has_cap(env, HOST_CAP_STDOUT) -> CHK_HOST_DENIED,
@@ -213,22 +311,50 @@ public machine host_console_write_stdout(env: @mutable PsiHostEnv, bytes: @[u8])
         cur_len > lim || bytes.length > lim - cur_len -> CHK_HOST_LIMIT,
         _ -> copy_out(env, bytes, cur_len, 0)
     }
-    machine copy_out(env: @mutable PsiHostEnv, bytes: @[u8], base: u64, i: u64) -> u8
-    requires base <= 2048, bytes.length <= 2048 - base terminates? {
+    machine copy_out(
+        env: @mutable PsiHostEnv,
+        bytes: @[u8],
+        base: u64,
+        i: u64
+    ) -> u8
+        requires base <= 2048, bytes.length <= 2048 - base
+        terminates?
+    {
         transition i < bytes.length {
             true -> step(env, bytes, base, i),
-            _ -> { env.stdout_len = base + bytes.length; env.dirty = 1; CHK_HOST_OK }
+            _ -> {
+                env.stdout_len = base + bytes.length;
+                env.dirty = 1;
+                CHK_HOST_OK
+            }
         }
     }
-    machine step(env: @mutable PsiHostEnv, bytes: @[u8], base: u64, i: u64) -> u8
-    requires base <= 2048, bytes.length <= 2048 - base, i < bytes.length terminates? {
+    machine step(
+        env: @mutable PsiHostEnv,
+        bytes: @[u8],
+        base: u64,
+        i: u64
+    ) -> u8
+        requires base <= 2048, bytes.length <= 2048 - base, i < bytes.length
+        terminates?
+    {
         env.stdout_buf[base + i] = bytes[i];
-        transition { _ -> copy_out(env, bytes, base, i + 1) }
+        transition {
+            _ -> copy_out(env, bytes, base, i + 1)
+        }
     }
 }
 
-public machine host_console_write_stderr(env: @mutable PsiHostEnv, bytes: @[u8]) -> u8 terminates? {
-    let lim: u64 = match env.stderr_limit <= 1024 { true -> env.stderr_limit, _ -> 1024 };
+public machine host_console_write_stderr(
+    env: @mutable PsiHostEnv,
+    bytes: @[u8]
+) -> u8
+    terminates?
+{
+    let lim: u64 = match env.stderr_limit <= 1024 {
+        true -> env.stderr_limit,
+        _ -> 1024
+    };
     let cur_len: u64 = env.stderr_len;
     transition {
         !host_has_cap(env, HOST_CAP_STDERR) -> CHK_HOST_DENIED,
@@ -236,31 +362,64 @@ public machine host_console_write_stderr(env: @mutable PsiHostEnv, bytes: @[u8])
         cur_len > lim || bytes.length > lim - cur_len -> CHK_HOST_LIMIT,
         _ -> copy_err(env, bytes, cur_len, 0)
     }
-    machine copy_err(env: @mutable PsiHostEnv, bytes: @[u8], base: u64, i: u64) -> u8
-    requires base <= 1024, bytes.length <= 1024 - base terminates? {
+    machine copy_err(
+        env: @mutable PsiHostEnv,
+        bytes: @[u8],
+        base: u64,
+        i: u64
+    ) -> u8
+        requires base <= 1024, bytes.length <= 1024 - base
+        terminates?
+    {
         transition i < bytes.length {
             true -> step(env, bytes, base, i),
-            _ -> { env.stderr_len = base + bytes.length; env.dirty = 1; CHK_HOST_OK }
+            _ -> {
+                env.stderr_len = base + bytes.length;
+                env.dirty = 1;
+                CHK_HOST_OK
+            }
         }
     }
-    machine step(env: @mutable PsiHostEnv, bytes: @[u8], base: u64, i: u64) -> u8
-    requires base <= 1024, bytes.length <= 1024 - base, i < bytes.length terminates? {
+    machine step(
+        env: @mutable PsiHostEnv,
+        bytes: @[u8],
+        base: u64,
+        i: u64
+    ) -> u8
+        requires base <= 1024, bytes.length <= 1024 - base, i < bytes.length
+        terminates?
+    {
         env.stderr_buf[base + i] = bytes[i];
-        transition { _ -> copy_err(env, bytes, base, i + 1) }
+        transition {
+            _ -> copy_err(env, bytes, base, i + 1)
+        }
     }
 }
 
 // --- Monotonic Clock & Wait Budget ---
 
-public machine host_clock_now(env: @PsiHostEnv, out_ns: @mutable u64) -> u8 terminates? {
+public machine host_clock_now(
+    env: @PsiHostEnv,
+    out_ns: @mutable u64
+) -> u8
+    terminates?
+{
     $out_ns = 0;
     transition host_has_cap(env, HOST_CAP_CLOCK) {
-        true -> { $out_ns = env.clock_ns; CHK_HOST_OK },
+        true -> {
+            $out_ns = env.clock_ns;
+            CHK_HOST_OK
+        },
         _ -> CHK_HOST_DENIED
     }
 }
 
-public machine host_clock_wait(env: @mutable PsiHostEnv, delta_ns: u64) -> u8 terminates? {
+public machine host_clock_wait(
+    env: @mutable PsiHostEnv,
+    delta_ns: u64
+) -> u8
+    terminates?
+{
     transition {
         !host_has_cap(env, HOST_CAP_CLOCK) -> CHK_HOST_DENIED,
         env.waited_ns > env.wait_budget_ns || delta_ns > env.wait_budget_ns - env.waited_ns -> CHK_HOST_LIMIT,
@@ -276,22 +435,57 @@ public machine host_clock_wait(env: @mutable PsiHostEnv, delta_ns: u64) -> u8 te
 
 // --- Environment Key/Value Service ---
 
-machine pool_eq(pool: @[u8], start: u64, len: u64, key: @[u8]) -> bool terminates? {
+machine pool_eq(
+    pool: @[u8],
+    start: u64,
+    len: u64,
+    key: @[u8]
+) -> bool
+    terminates?
+{
     transition len == key.length && start <= pool.length && len <= pool.length - start {
         true -> walk(pool, start, len, key, 0),
         _ -> false
     }
-    machine walk(pool: @[u8], start: u64, len: u64, key: @[u8], i: u64) -> bool
-    requires start <= pool.length, len <= pool.length - start, len == key.length terminates? {
-        transition i < len { true -> step(pool, start, len, key, i), _ -> true }
+    machine walk(
+        pool: @[u8],
+        start: u64,
+        len: u64,
+        key: @[u8],
+        i: u64
+    ) -> bool
+        requires start <= pool.length, len <= pool.length - start, len == key.length
+        terminates?
+    {
+        transition i < len {
+            true -> step(pool, start, len, key, i),
+            _ -> true
+        }
     }
-    machine step(pool: @[u8], start: u64, len: u64, key: @[u8], i: u64) -> bool
-    requires start <= pool.length, len <= pool.length - start, len == key.length, i < len terminates? {
-        transition pool[start + i] == key[i] { true -> walk(pool, start, len, key, i + 1), _ -> false }
+    machine step(
+        pool: @[u8],
+        start: u64,
+        len: u64,
+        key: @[u8],
+        i: u64
+    ) -> bool
+        requires start <= pool.length, len <= pool.length - start, len == key.length, i < len
+        terminates?
+    {
+        transition pool[start + i] == key[i] {
+            true -> walk(pool, start, len, key, i + 1),
+            _ -> false
+        }
     }
 }
 
-public machine host_env_set(env: @mutable PsiHostEnv, key: @[u8], val: @[u8]) -> u8 terminates? {
+public machine host_env_set(
+    env: @mutable PsiHostEnv,
+    key: @[u8],
+    val: @[u8]
+) -> u8
+    terminates?
+{
     let idx: u64 = env.env_count;
     let p: u64 = env.env_pool_len;
     transition {
@@ -299,15 +493,33 @@ public machine host_env_set(env: @mutable PsiHostEnv, key: @[u8], val: @[u8]) ->
         p > 512 || key.length > 512 || val.length > 512 || key.length > 512 - p -> CHK_HOST_LIMIT,
         _ -> check_val(env, idx, p, p + key.length, key, val)
     }
-    machine check_val(env: @mutable PsiHostEnv, idx: u64, p: u64, vp: u64, key: @[u8], val: @[u8]) -> u8
-    requires idx < 8, p <= 512, key.length <= 512, val.length <= 512, key.length <= 512 - p, vp <= 512 terminates? {
+    machine check_val(
+        env: @mutable PsiHostEnv,
+        idx: u64,
+        p: u64,
+        vp: u64,
+        key: @[u8],
+        val: @[u8]
+    ) -> u8
+        requires idx < 8, p <= 512, key.length <= 512, val.length <= 512, key.length <= 512 - p, vp <= 512
+        terminates?
+    {
         transition val.length > 512 - vp {
             true -> CHK_HOST_LIMIT,
             _ -> wr_env(env, idx, p, vp, key, val)
         }
     }
-    machine wr_env(env: @mutable PsiHostEnv, idx: u64, p: u64, vp: u64, key: @[u8], val: @[u8]) -> u8
-    requires idx < 8, p <= 512, key.length <= 512, val.length <= 512, key.length <= 512 - p, vp <= 512, val.length <= 512 - vp terminates? {
+    machine wr_env(
+        env: @mutable PsiHostEnv,
+        idx: u64,
+        p: u64,
+        vp: u64,
+        key: @[u8],
+        val: @[u8]
+    ) -> u8
+        requires idx < 8, p <= 512, key.length <= 512, val.length <= 512, key.length <= 512 - p, vp <= 512, val.length <= 512 - vp
+        terminates?
+    {
         copy_k(env, p, key, 0);
         copy_v(env, vp, val, 0);
         env.env_k_start[idx] = p as u16;
@@ -319,40 +531,103 @@ public machine host_env_set(env: @mutable PsiHostEnv, key: @[u8], val: @[u8]) ->
         env.dirty = 1;
         CHK_HOST_OK
     }
-    machine copy_k(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 512, s.length <= 512 - base terminates? {
-        transition i < s.length { true -> step_k(env, base, s, i), _ -> {} }
+    machine copy_k(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 512, s.length <= 512 - base
+        terminates?
+    {
+        transition i < s.length {
+            true -> step_k(env, base, s, i),
+            _ -> {
+            }
+        }
     }
-    machine step_k(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 512, s.length <= 512 - base, i < s.length terminates? {
+    machine step_k(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 512, s.length <= 512 - base, i < s.length
+        terminates?
+    {
         env.env_pool[base + i] = s[i];
-        transition { _ -> copy_k(env, base, s, i + 1) }
+        transition {
+            _ -> copy_k(env, base, s, i + 1)
+        }
     }
-    machine copy_v(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 512, s.length <= 512 - base terminates? {
-        transition i < s.length { true -> step_v(env, base, s, i), _ -> {} }
+    machine copy_v(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 512, s.length <= 512 - base
+        terminates?
+    {
+        transition i < s.length {
+            true -> step_v(env, base, s, i),
+            _ -> {
+            }
+        }
     }
-    machine step_v(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 512, s.length <= 512 - base, i < s.length terminates? {
+    machine step_v(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 512, s.length <= 512 - base, i < s.length
+        terminates?
+    {
         env.env_pool[base + i] = s[i];
-        transition { _ -> copy_v(env, base, s, i + 1) }
+        transition {
+            _ -> copy_v(env, base, s, i + 1)
+        }
     }
 }
 
-public machine host_env_get(env: @PsiHostEnv, key: @[u8], dst: @mutable [u8], out_len: @mutable u64) -> u8 terminates? {
+public machine host_env_get(
+    env: @PsiHostEnv,
+    key: @[u8],
+    dst: @mutable [u8],
+    out_len: @mutable u64
+) -> u8
+    terminates?
+{
     $out_len = 0;
     transition host_has_cap(env, HOST_CAP_ENV) {
         true -> scan(env, key, dst, 0, out_len),
         _ -> CHK_HOST_DENIED
     }
-    machine scan(env: @PsiHostEnv, key: @[u8], dst: @mutable [u8], i: u64, out_len: @mutable u64) -> u8 terminates? {
+    machine scan(
+        env: @PsiHostEnv,
+        key: @[u8],
+        dst: @mutable [u8],
+        i: u64,
+        out_len: @mutable u64
+    ) -> u8
+        terminates?
+    {
         transition i < env.env_count && i < 8 {
             true -> step(env, key, dst, i, out_len),
             _ -> CHK_HOST_FS_NOT_FOUND
         }
     }
-    machine step(env: @PsiHostEnv, key: @[u8], dst: @mutable [u8], i: u64, out_len: @mutable u64) -> u8
-    requires i < 8 terminates? {
+    machine step(
+        env: @PsiHostEnv,
+        key: @[u8],
+        dst: @mutable [u8],
+        i: u64,
+        out_len: @mutable u64
+    ) -> u8
+        requires i < 8
+        terminates?
+    {
         let ks: u64 = env.env_k_start[i] as u64;
         let kl: u64 = env.env_k_len[i] as u64;
         transition pool_eq(@env.env_pool[..], ks, kl, key) {
@@ -360,47 +635,99 @@ public machine host_env_get(env: @PsiHostEnv, key: @[u8], dst: @mutable [u8], ou
             _ -> scan(env, key, dst, i + 1, out_len)
         }
     }
-    machine copy_val(env: @PsiHostEnv, vs: u64, vl: u64, dst: @mutable [u8], out_len: @mutable u64) -> u8 terminates? {
+    machine copy_val(
+        env: @PsiHostEnv,
+        vs: u64,
+        vl: u64,
+        dst: @mutable [u8],
+        out_len: @mutable u64
+    ) -> u8
+        terminates?
+    {
         transition vs <= 512 && vl <= 512 - vs && vl <= dst.length {
             true -> copy_loop(env, vs, vl, dst, 0, out_len),
             _ -> CHK_HOST_LIMIT
         }
     }
-    machine copy_loop(env: @PsiHostEnv, vs: u64, vl: u64, dst: @mutable [u8], j: u64, out_len: @mutable u64) -> u8
-    requires vs <= 512, vl <= 512 - vs, vl <= dst.length terminates? {
+    machine copy_loop(
+        env: @PsiHostEnv,
+        vs: u64,
+        vl: u64,
+        dst: @mutable [u8],
+        j: u64,
+        out_len: @mutable u64
+    ) -> u8
+        requires vs <= 512, vl <= 512 - vs, vl <= dst.length
+        terminates?
+    {
         transition j < vl {
             true -> step_c(env, vs, vl, dst, j, out_len),
-            _ -> { $out_len = vl; CHK_HOST_OK }
+            _ -> {
+                $out_len = vl;
+                CHK_HOST_OK
+            }
         }
     }
-    machine step_c(env: @PsiHostEnv, vs: u64, vl: u64, dst: @mutable [u8], j: u64, out_len: @mutable u64) -> u8
-    requires vs <= 512, vl <= 512 - vs, vl <= dst.length, j < vl terminates? {
+    machine step_c(
+        env: @PsiHostEnv,
+        vs: u64,
+        vl: u64,
+        dst: @mutable [u8],
+        j: u64,
+        out_len: @mutable u64
+    ) -> u8
+        requires vs <= 512, vl <= 512 - vs, vl <= dst.length, j < vl
+        terminates?
+    {
         dst[j] = env.env_pool[vs + j];
-        transition { _ -> copy_loop(env, vs, vl, dst, j + 1, out_len) }
+        transition {
+            _ -> copy_loop(env, vs, vl, dst, j + 1, out_len)
+        }
     }
 }
 
 // --- Virtual Mapped Filesystem (`--run-directories-readonly`/`readwrite`) ---
 
 // Reject relative paths, NUL bytes, backslashes, and `..` traversal components.
-public machine host_vfs_path_is_confined(path: @[u8]) -> bool terminates? {
+public machine host_vfs_path_is_confined(
+    path: @[u8]
+) -> bool
+    terminates?
+{
     transition path.length > 0 && path.length <= 256 {
         true -> check_first(path),
         _ -> false
     }
-    machine check_first(p: @[u8]) -> bool
-    requires p.length > 0, p.length <= 256 terminates? {
+    machine check_first(
+        p: @[u8]
+    ) -> bool
+        requires p.length > 0, p.length <= 256
+        terminates?
+    {
         transition p[0] == 47 { // '/'
             true -> walk(p, 0),
             _ -> false
         }
     }
-    machine walk(p: @[u8], i: u64) -> bool
-    requires p.length <= 256 terminates? {
-        transition i < p.length { true -> step(p, i), _ -> true }
+    machine walk(
+        p: @[u8],
+        i: u64
+    ) -> bool
+        requires p.length <= 256
+        terminates?
+    {
+        transition i < p.length {
+            true -> step(p, i),
+            _ -> true
+        }
     }
-    machine step(p: @[u8], i: u64) -> bool
-    requires p.length <= 256, i < p.length terminates? {
+    machine step(
+        p: @[u8],
+        i: u64
+    ) -> bool
+        requires p.length <= 256, i < p.length
+        terminates?
+    {
         let c: u8 = p[i];
         let is_bad_char: bool = c == 0 || c == 92; // NUL or '\'
         let is_dotdot: bool = c == 46 && i + 1 < p.length && p[i + 1] == 46;
@@ -411,21 +738,55 @@ public machine host_vfs_path_is_confined(path: @[u8]) -> bool terminates? {
     }
 }
 
-machine path_matches_mount(pool: @[u8], ms: u64, ml: u64, path: @[u8]) -> bool terminates? {
+machine path_matches_mount(
+    pool: @[u8],
+    ms: u64,
+    ml: u64,
+    path: @[u8]
+) -> bool
+    terminates?
+{
     transition ml > 0 && ms <= pool.length && ml <= pool.length - ms && ml <= path.length {
         true -> walk(pool, ms, ml, path, 0),
         _ -> false
     }
-    machine walk(pool: @[u8], ms: u64, ml: u64, path: @[u8], i: u64) -> bool
-    requires ms <= pool.length, ml <= pool.length - ms, ml <= path.length terminates? {
-        transition i < ml { true -> step(pool, ms, ml, path, i), _ -> check_boundary(ml, path) }
+    machine walk(
+        pool: @[u8],
+        ms: u64,
+        ml: u64,
+        path: @[u8],
+        i: u64
+    ) -> bool
+        requires ms <= pool.length, ml <= pool.length - ms, ml <= path.length
+        terminates?
+    {
+        transition i < ml {
+            true -> step(pool, ms, ml, path, i),
+            _ -> check_boundary(ml, path)
+        }
     }
-    machine step(pool: @[u8], ms: u64, ml: u64, path: @[u8], i: u64) -> bool
-    requires ms <= pool.length, ml <= pool.length - ms, ml <= path.length, i < ml terminates? {
-        transition pool[ms + i] == path[i] { true -> walk(pool, ms, ml, path, i + 1), _ -> false }
+    machine step(
+        pool: @[u8],
+        ms: u64,
+        ml: u64,
+        path: @[u8],
+        i: u64
+    ) -> bool
+        requires ms <= pool.length, ml <= pool.length - ms, ml <= path.length, i < ml
+        terminates?
+    {
+        transition pool[ms + i] == path[i] {
+            true -> walk(pool, ms, ml, path, i + 1),
+            _ -> false
+        }
     }
-    machine check_boundary(ml: u64, path: @[u8]) -> bool
-    requires ml <= path.length terminates? {
+    machine check_boundary(
+        ml: u64,
+        path: @[u8]
+    ) -> bool
+        requires ml <= path.length
+        terminates?
+    {
         transition ml == path.length {
             true -> true,
             _ -> (path[ml] == 47) // '/'
@@ -433,7 +794,13 @@ machine path_matches_mount(pool: @[u8], ms: u64, ml: u64, path: @[u8]) -> bool t
     }
 }
 
-public machine host_vfs_add_mount(env: @mutable PsiHostEnv, guest_prefix: @[u8], writable: bool) -> u8 terminates? {
+public machine host_vfs_add_mount(
+    env: @mutable PsiHostEnv,
+    guest_prefix: @[u8],
+    writable: bool
+) -> u8
+    terminates?
+{
     let idx: u64 = env.mount_count;
     let p: u64 = env.mount_pool_len;
     transition {
@@ -441,53 +808,123 @@ public machine host_vfs_add_mount(env: @mutable PsiHostEnv, guest_prefix: @[u8],
         idx >= 8 || p > 512 || guest_prefix.length > 512 || guest_prefix.length > 512 - p -> CHK_HOST_LIMIT,
         _ -> wr_mnt(env, idx, p, guest_prefix, writable)
     }
-    machine wr_mnt(env: @mutable PsiHostEnv, idx: u64, p: u64, pref: @[u8], writable: bool) -> u8
-    requires idx < 8, p <= 512, pref.length <= 512, pref.length <= 512 - p terminates? {
+    machine wr_mnt(
+        env: @mutable PsiHostEnv,
+        idx: u64,
+        p: u64,
+        pref: @[u8],
+        writable: bool
+    ) -> u8
+        requires idx < 8, p <= 512, pref.length <= 512, pref.length <= 512 - p
+        terminates?
+    {
         copy_m(env, p, pref, 0);
         env.mount_start[idx] = p as u16;
         env.mount_len[idx] = pref.length as u16;
-        env.mount_writable[idx] = match writable { true -> 1, _ -> 0 };
+        env.mount_writable[idx] = match writable {
+            true -> 1,
+            _ -> 0
+        };
         env.mount_pool_len = p + pref.length;
         env.mount_count = idx + 1;
         env.dirty = 1;
         CHK_HOST_OK
     }
-    machine copy_m(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 512, s.length <= 512 - base terminates? {
-        transition i < s.length { true -> step_m(env, base, s, i), _ -> {} }
+    machine copy_m(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 512, s.length <= 512 - base
+        terminates?
+    {
+        transition i < s.length {
+            true -> step_m(env, base, s, i),
+            _ -> {
+            }
+        }
     }
-    machine step_m(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 512, s.length <= 512 - base, i < s.length terminates? {
+    machine step_m(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 512, s.length <= 512 - base, i < s.length
+        terminates?
+    {
         env.mount_pool[base + i] = s[i];
-        transition { _ -> copy_m(env, base, s, i + 1) }
+        transition {
+            _ -> copy_m(env, base, s, i + 1)
+        }
     }
 }
 
 // Returns 0 if unmapped, 1 if readonly mount, 2 if readwrite mount.
-machine find_mount_mode(env: @PsiHostEnv, path: @[u8]) -> u8 terminates? {
+machine find_mount_mode(
+    env: @PsiHostEnv,
+    path: @[u8]
+) -> u8
+    terminates?
+{
     walk(env, path, 0)
-    machine walk(env: @PsiHostEnv, path: @[u8], i: u64) -> u8 terminates? {
-        transition i < env.mount_count && i < 8 { true -> step(env, path, i), _ -> 0 }
+    machine walk(
+        env: @PsiHostEnv,
+        path: @[u8],
+        i: u64
+    ) -> u8
+        terminates?
+    {
+        transition i < env.mount_count && i < 8 {
+            true -> step(env, path, i),
+            _ -> 0
+        }
     }
-    machine step(env: @PsiHostEnv, path: @[u8], i: u64) -> u8
-    requires i < 8 terminates? {
+    machine step(
+        env: @PsiHostEnv,
+        path: @[u8],
+        i: u64
+    ) -> u8
+        requires i < 8
+        terminates?
+    {
         let ms: u64 = env.mount_start[i] as u64;
         let ml: u64 = env.mount_len[i] as u64;
         transition path_matches_mount(@env.mount_pool[..], ms, ml, path) {
-            true -> match env.mount_writable[i] != 0 { true -> 2, _ -> 1 },
+            true ->
+                match env.mount_writable[i] != 0 {
+                    true -> 2,
+                    _ -> 1
+                },
             _ -> walk(env, path, i + 1)
         }
     }
 }
 
-public machine host_vfs_write(env: @mutable PsiHostEnv, path: @[u8], bytes: @[u8]) -> u8 terminates? {
-    let mode: u8 = match host_vfs_path_is_confined(path) { true -> find_mount_mode(env, path), _ -> 0 };
+public machine host_vfs_write(
+    env: @mutable PsiHostEnv,
+    path: @[u8],
+    bytes: @[u8]
+) -> u8
+    terminates?
+{
+    let mode: u8 = match host_vfs_path_is_confined(path) {
+        true -> find_mount_mode(env, path),
+        _ -> 0
+    };
     transition {
         !host_has_cap(env, HOST_CAP_FS_WRITE) -> CHK_HOST_DENIED,
         mode != 2 -> CHK_HOST_FS_ESCAPE,
         _ -> store_file(env, path, bytes)
     }
-    machine store_file(env: @mutable PsiHostEnv, path: @[u8], bytes: @[u8]) -> u8 terminates? {
+    machine store_file(
+        env: @mutable PsiHostEnv,
+        path: @[u8],
+        bytes: @[u8]
+    ) -> u8
+        terminates?
+    {
         let fi: u64 = env.vfs_file_count;
         let pp: u64 = env.vfs_paths_len;
         let dp: u64 = env.vfs_data_len;
@@ -498,8 +935,17 @@ public machine host_vfs_write(env: @mutable PsiHostEnv, path: @[u8], bytes: @[u8
             _ -> wr_file(env, fi, pp, dp, path, bytes)
         }
     }
-    machine wr_file(env: @mutable PsiHostEnv, fi: u64, pp: u64, dp: u64, path: @[u8], bytes: @[u8]) -> u8
-    requires fi < 16, pp <= 1024, path.length <= 1024, path.length <= 1024 - pp, dp <= 4096, bytes.length <= 4096, bytes.length <= 4096 - dp terminates? {
+    machine wr_file(
+        env: @mutable PsiHostEnv,
+        fi: u64,
+        pp: u64,
+        dp: u64,
+        path: @[u8],
+        bytes: @[u8]
+    ) -> u8
+        requires fi < 16, pp <= 1024, path.length <= 1024, path.length <= 1024 - pp, dp <= 4096, bytes.length <= 4096, bytes.length <= 4096 - dp
+        terminates?
+    {
         copy_p(env, pp, path, 0);
         copy_d(env, dp, bytes, 0);
         env.vfs_p_start[fi] = pp as u16;
@@ -513,34 +959,89 @@ public machine host_vfs_write(env: @mutable PsiHostEnv, path: @[u8], bytes: @[u8
         env.dirty = 1;
         CHK_HOST_OK
     }
-    machine copy_p(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 1024, s.length <= 1024 - base terminates? {
-        transition i < s.length { true -> step_p(env, base, s, i), _ -> {} }
+    machine copy_p(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 1024, s.length <= 1024 - base
+        terminates?
+    {
+        transition i < s.length {
+            true -> step_p(env, base, s, i),
+            _ -> {
+            }
+        }
     }
-    machine step_p(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 1024, s.length <= 1024 - base, i < s.length terminates? {
+    machine step_p(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 1024, s.length <= 1024 - base, i < s.length
+        terminates?
+    {
         env.vfs_paths[base + i] = s[i];
-        transition { _ -> copy_p(env, base, s, i + 1) }
+        transition {
+            _ -> copy_p(env, base, s, i + 1)
+        }
     }
-    machine copy_d(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 4096, s.length <= 4096 - base terminates? {
-        transition i < s.length { true -> step_d(env, base, s, i), _ -> {} }
+    machine copy_d(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 4096, s.length <= 4096 - base
+        terminates?
+    {
+        transition i < s.length {
+            true -> step_d(env, base, s, i),
+            _ -> {
+            }
+        }
     }
-    machine step_d(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 4096, s.length <= 4096 - base, i < s.length terminates? {
+    machine step_d(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 4096, s.length <= 4096 - base, i < s.length
+        terminates?
+    {
         env.vfs_data[base + i] = s[i];
-        transition { _ -> copy_d(env, base, s, i + 1) }
+        transition {
+            _ -> copy_d(env, base, s, i + 1)
+        }
     }
 }
 
 // Seed a file directly into a mounted readonly/readwrite directory (host harness setup).
-public machine host_vfs_seed_file(env: @mutable PsiHostEnv, path: @[u8], bytes: @[u8]) -> u8 terminates? {
-    let mode: u8 = match host_vfs_path_is_confined(path) { true -> find_mount_mode(env, path), _ -> 0 };
+public machine host_vfs_seed_file(
+    env: @mutable PsiHostEnv,
+    path: @[u8],
+    bytes: @[u8]
+) -> u8
+    terminates?
+{
+    let mode: u8 = match host_vfs_path_is_confined(path) {
+        true -> find_mount_mode(env, path),
+        _ -> 0
+    };
     transition mode == 0 {
         true -> CHK_HOST_FS_ESCAPE,
         _ -> store_seed(env, path, bytes)
     }
-    machine store_seed(env: @mutable PsiHostEnv, path: @[u8], bytes: @[u8]) -> u8 terminates? {
+    machine store_seed(
+        env: @mutable PsiHostEnv,
+        path: @[u8],
+        bytes: @[u8]
+    ) -> u8
+        terminates?
+    {
         let fi: u64 = env.vfs_file_count;
         let pp: u64 = env.vfs_paths_len;
         let dp: u64 = env.vfs_data_len;
@@ -551,8 +1052,17 @@ public machine host_vfs_seed_file(env: @mutable PsiHostEnv, path: @[u8], bytes: 
             _ -> wr_seed(env, fi, pp, dp, path, bytes)
         }
     }
-    machine wr_seed(env: @mutable PsiHostEnv, fi: u64, pp: u64, dp: u64, path: @[u8], bytes: @[u8]) -> u8
-    requires fi < 16, pp <= 1024, path.length <= 1024, path.length <= 1024 - pp, dp <= 4096, bytes.length <= 4096, bytes.length <= 4096 - dp terminates? {
+    machine wr_seed(
+        env: @mutable PsiHostEnv,
+        fi: u64,
+        pp: u64,
+        dp: u64,
+        path: @[u8],
+        bytes: @[u8]
+    ) -> u8
+        requires fi < 16, pp <= 1024, path.length <= 1024, path.length <= 1024 - pp, dp <= 4096, bytes.length <= 4096, bytes.length <= 4096 - dp
+        terminates?
+    {
         copy_p(env, pp, path, 0);
         copy_d(env, dp, bytes, 0);
         env.vfs_p_start[fi] = pp as u16;
@@ -566,42 +1076,108 @@ public machine host_vfs_seed_file(env: @mutable PsiHostEnv, path: @[u8], bytes: 
         env.dirty = 1;
         CHK_HOST_OK
     }
-    machine copy_p(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 1024, s.length <= 1024 - base terminates? {
-        transition i < s.length { true -> step_p(env, base, s, i), _ -> {} }
+    machine copy_p(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 1024, s.length <= 1024 - base
+        terminates?
+    {
+        transition i < s.length {
+            true -> step_p(env, base, s, i),
+            _ -> {
+            }
+        }
     }
-    machine step_p(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 1024, s.length <= 1024 - base, i < s.length terminates? {
+    machine step_p(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 1024, s.length <= 1024 - base, i < s.length
+        terminates?
+    {
         env.vfs_paths[base + i] = s[i];
-        transition { _ -> copy_p(env, base, s, i + 1) }
+        transition {
+            _ -> copy_p(env, base, s, i + 1)
+        }
     }
-    machine copy_d(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 4096, s.length <= 4096 - base terminates? {
-        transition i < s.length { true -> step_d(env, base, s, i), _ -> {} }
+    machine copy_d(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 4096, s.length <= 4096 - base
+        terminates?
+    {
+        transition i < s.length {
+            true -> step_d(env, base, s, i),
+            _ -> {
+            }
+        }
     }
-    machine step_d(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
-    requires base <= 4096, s.length <= 4096 - base, i < s.length terminates? {
+    machine step_d(
+        env: @mutable PsiHostEnv,
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires base <= 4096, s.length <= 4096 - base, i < s.length
+        terminates?
+    {
         env.vfs_data[base + i] = s[i];
-        transition { _ -> copy_d(env, base, s, i + 1) }
+        transition {
+            _ -> copy_d(env, base, s, i + 1)
+        }
     }
 }
 
-public machine host_vfs_read(env: @PsiHostEnv, path: @[u8], dst: @mutable [u8], out_len: @mutable u64) -> u8 terminates? {
+public machine host_vfs_read(
+    env: @PsiHostEnv,
+    path: @[u8],
+    dst: @mutable [u8],
+    out_len: @mutable u64
+) -> u8
+    terminates?
+{
     $out_len = 0;
-    let mode: u8 = match host_vfs_path_is_confined(path) { true -> find_mount_mode(env, path), _ -> 0 };
+    let mode: u8 = match host_vfs_path_is_confined(path) {
+        true -> find_mount_mode(env, path),
+        _ -> 0
+    };
     transition {
         !host_has_cap(env, HOST_CAP_FS_READ) -> CHK_HOST_DENIED,
         mode == 0 -> CHK_HOST_FS_ESCAPE,
         _ -> scan(env, path, dst, 0, out_len)
     }
-    machine scan(env: @PsiHostEnv, path: @[u8], dst: @mutable [u8], i: u64, out_len: @mutable u64) -> u8 terminates? {
+    machine scan(
+        env: @PsiHostEnv,
+        path: @[u8],
+        dst: @mutable [u8],
+        i: u64,
+        out_len: @mutable u64
+    ) -> u8
+        terminates?
+    {
         transition i < env.vfs_file_count && i < 16 {
             true -> step(env, path, dst, i, out_len),
             _ -> CHK_HOST_FS_NOT_FOUND
         }
     }
-    machine step(env: @PsiHostEnv, path: @[u8], dst: @mutable [u8], i: u64, out_len: @mutable u64) -> u8
-    requires i < 16 terminates? {
+    machine step(
+        env: @PsiHostEnv,
+        path: @[u8],
+        dst: @mutable [u8],
+        i: u64,
+        out_len: @mutable u64
+    ) -> u8
+        requires i < 16
+        terminates?
+    {
         let ps: u64 = env.vfs_p_start[i] as u64;
         let pl: u64 = env.vfs_p_len[i] as u64;
         transition env.vfs_active[i] != 0 && pool_eq(@env.vfs_paths[..], ps, pl, path) {
@@ -609,46 +1185,99 @@ public machine host_vfs_read(env: @PsiHostEnv, path: @[u8], dst: @mutable [u8], 
             _ -> scan(env, path, dst, i + 1, out_len)
         }
     }
-    machine copy_data(env: @PsiHostEnv, ds: u64, dl: u64, dst: @mutable [u8], out_len: @mutable u64) -> u8 terminates? {
+    machine copy_data(
+        env: @PsiHostEnv,
+        ds: u64,
+        dl: u64,
+        dst: @mutable [u8],
+        out_len: @mutable u64
+    ) -> u8
+        terminates?
+    {
         transition ds <= 4096 && dl <= 4096 - ds && dl <= dst.length {
             true -> copy_loop(env, ds, dl, dst, 0, out_len),
             _ -> CHK_HOST_LIMIT
         }
     }
-    machine copy_loop(env: @PsiHostEnv, ds: u64, dl: u64, dst: @mutable [u8], j: u64, out_len: @mutable u64) -> u8
-    requires ds <= 4096, dl <= 4096 - ds, dl <= dst.length terminates? {
+    machine copy_loop(
+        env: @PsiHostEnv,
+        ds: u64,
+        dl: u64,
+        dst: @mutable [u8],
+        j: u64,
+        out_len: @mutable u64
+    ) -> u8
+        requires ds <= 4096, dl <= 4096 - ds, dl <= dst.length
+        terminates?
+    {
         transition j < dl {
             true -> step_d(env, ds, dl, dst, j, out_len),
-            _ -> { $out_len = dl; CHK_HOST_OK }
+            _ -> {
+                $out_len = dl;
+                CHK_HOST_OK
+            }
         }
     }
-    machine step_d(env: @PsiHostEnv, ds: u64, dl: u64, dst: @mutable [u8], j: u64, out_len: @mutable u64) -> u8
-    requires ds <= 4096, dl <= 4096 - ds, dl <= dst.length, j < dl terminates? {
+    machine step_d(
+        env: @PsiHostEnv,
+        ds: u64,
+        dl: u64,
+        dst: @mutable [u8],
+        j: u64,
+        out_len: @mutable u64
+    ) -> u8
+        requires ds <= 4096, dl <= 4096 - ds, dl <= dst.length, j < dl
+        terminates?
+    {
         dst[j] = env.vfs_data[ds + j];
-        transition { _ -> copy_loop(env, ds, dl, dst, j + 1, out_len) }
+        transition {
+            _ -> copy_loop(env, ds, dl, dst, j + 1, out_len)
+        }
     }
 }
 
 // --- Dynamic Extent Alloc/Free Host Imports ---
 
 public machine host_alloc_extent(
-    env: @PsiHostEnv, mem: @mutable |pmem|::PsiMemArena, size: u64, perm: u8, out_slot: @mutable u64
-) -> u8 terminates? {
+    env: @PsiHostEnv,
+    mem: @mutable |pmem|::PsiMemArena,
+    size: u64,
+    perm: u8,
+    out_slot: @mutable u64
+) -> u8
+    terminates?
+{
     $out_slot = 0;
     transition host_has_cap(env, HOST_CAP_ALLOC) {
         true -> do_alloc(mem, size, perm, out_slot),
         _ -> CHK_HOST_DENIED
     }
-    machine do_alloc(mem: @mutable |pmem|::PsiMemArena, size: u64, perm: u8, out_slot: @mutable u64) -> u8 terminates? {
+    machine do_alloc(
+        mem: @mutable |pmem|::PsiMemArena,
+        size: u64,
+        perm: u8,
+        out_slot: @mutable u64
+    ) -> u8
+        terminates?
+    {
         let s: u64 = |pmem|::psi_mem_issue_root(mem, size, perm);
         transition s > 0 {
-            true -> { $out_slot = s; CHK_HOST_OK },
+            true -> {
+                $out_slot = s;
+                CHK_HOST_OK
+            },
             _ -> CHK_HOST_ALLOC_FAIL
         }
     }
 }
 
-public machine host_free_extent(env: @PsiHostEnv, mem: @mutable |pmem|::PsiMemArena, slot: u64) -> u8 terminates? {
+public machine host_free_extent(
+    env: @PsiHostEnv,
+    mem: @mutable |pmem|::PsiMemArena,
+    slot: u64
+) -> u8
+    terminates?
+{
     transition host_has_cap(env, HOST_CAP_ALLOC) {
         true -> |pmem|::psi_mem_free_extent(mem, slot),
         _ -> CHK_HOST_DENIED
@@ -657,13 +1286,24 @@ public machine host_free_extent(env: @PsiHostEnv, mem: @mutable |pmem|::PsiMemAr
 
 // --- IEEE-754 Numeric Host Imports (`f32`/`f64` FMA + 5-case `Classify`) ---
 
-public machine host_f32_classify(env: @PsiHostEnv, bits: u32, out_class: @mutable u8) -> u8 terminates? {
+public machine host_f32_classify(
+    env: @PsiHostEnv,
+    bits: u32,
+    out_class: @mutable u8
+) -> u8
+    terminates?
+{
     $out_class = 0;
     transition host_has_cap(env, HOST_CAP_NUMERIC) {
         true -> do_cls(bits, out_class),
         _ -> CHK_HOST_DENIED
     }
-    machine do_cls(bits: u32, out_class: @mutable u8) -> u8 terminates? {
+    machine do_cls(
+        bits: u32,
+        out_class: @mutable u8
+    ) -> u8
+        terminates?
+    {
         let exp: u32 = (bits >> 23) & 255;
         let frac: u32 = bits & 8388607;
         let cls: u8 = match {
@@ -678,13 +1318,24 @@ public machine host_f32_classify(env: @PsiHostEnv, bits: u32, out_class: @mutabl
     }
 }
 
-public machine host_f64_classify(env: @PsiHostEnv, bits: u64, out_class: @mutable u8) -> u8 terminates? {
+public machine host_f64_classify(
+    env: @PsiHostEnv,
+    bits: u64,
+    out_class: @mutable u8
+) -> u8
+    terminates?
+{
     $out_class = 0;
     transition host_has_cap(env, HOST_CAP_NUMERIC) {
         true -> do_cls(bits, out_class),
         _ -> CHK_HOST_DENIED
     }
-    machine do_cls(bits: u64, out_class: @mutable u8) -> u8 terminates? {
+    machine do_cls(
+        bits: u64,
+        out_class: @mutable u8
+    ) -> u8
+        terminates?
+    {
         let exp: u64 = (bits >> 52) & 2047;
         let frac: u64 = bits & 4503599627370495u64;
         let cls: u8 = match {
@@ -699,15 +1350,34 @@ public machine host_f64_classify(env: @PsiHostEnv, bits: u64, out_class: @mutabl
     }
 }
 
-public machine host_f64_fma(env: @PsiHostEnv, a_bits: u64, b_bits: u64, c_bits: u64, out_bits: @mutable u64) -> u8 terminates? {
+public machine host_f64_fma(
+    env: @PsiHostEnv,
+    a_bits: u64,
+    b_bits: u64,
+    c_bits: u64,
+    out_bits: @mutable u64
+) -> u8
+    terminates?
+{
     $out_bits = 0;
     transition host_has_cap(env, HOST_CAP_NUMERIC) {
-        true -> { $out_bits = |psi|::ieee_f64_fma(a_bits, b_bits, c_bits); CHK_HOST_OK },
+        true -> {
+            $out_bits = |psi|::ieee_f64_fma(a_bits, b_bits, c_bits);
+            CHK_HOST_OK
+        },
         _ -> CHK_HOST_DENIED
     }
 }
 
-public machine host_f32_fma(env: @PsiHostEnv, a_bits: u32, b_bits: u32, c_bits: u32, out_bits: @mutable u32) -> u8 terminates? {
+public machine host_f32_fma(
+    env: @PsiHostEnv,
+    a_bits: u32,
+    b_bits: u32,
+    c_bits: u32,
+    out_bits: @mutable u32
+) -> u8
+    terminates?
+{
     $out_bits = 0;
     transition host_has_cap(env, HOST_CAP_NUMERIC) {
         true -> {
@@ -725,7 +1395,12 @@ public machine host_f32_fma(env: @PsiHostEnv, a_bits: u32, b_bits: u32, c_bits: 
 
 // --- Process Exit Host Callback ---
 
-public machine host_process_exit(env: @mutable PsiHostEnv, code: u64) -> u8 terminates? {
+public machine host_process_exit(
+    env: @mutable PsiHostEnv,
+    code: u64
+) -> u8
+    terminates?
+{
     transition host_has_cap(env, HOST_CAP_PROCESS) {
         true -> {
             env.process_exit_code = code;
@@ -748,11 +1423,11 @@ public data PsiHostRunConfig [copy] {
 }
 
 public data PsiHostRunResult [copy] {
-    outcome: u8;          // PSI_OUTCOME_RETURNED / PAUSED / FAULTED
+    outcome: u8; // PSI_OUTCOME_RETURNED / PAUSED / FAULTED
     exit_code: u64;
     steps_used: u64;
     host_calls: u64;
-    host_err: u8;         // CHK_HOST_OK (0) or CHK_HOST_* / CHK_MEM_*
+    host_err: u8; // CHK_HOST_OK (0) or CHK_HOST_* / CHK_MEM_*
     entry_ram_slot: u64;
     exited_via_host: bool;
 }
@@ -766,7 +1441,11 @@ public data PsiBatchTsv {
     cases_ok: u64;
 }
 
-public machine psi_host_default_run_config(budget: u64) -> PsiHostRunConfig terminates? {
+public machine psi_host_default_run_config(
+    budget: u64
+) -> PsiHostRunConfig
+    terminates?
+{
     PsiHostRunConfig {
         budget: budget,
         has_entry_ram: false,
@@ -787,7 +1466,9 @@ machine dispatch_host_svc_call(
     out_rval: @mutable u64,
     out_exited: @mutable bool,
     out_exit_code: @mutable u64
-) -> u8 terminates? {
+) -> u8
+    terminates?
+{
     $out_rval = 0;
     $out_exited = false;
     $out_exit_code = 0;
@@ -816,22 +1497,195 @@ machine dispatch_host_svc_call(
         2018 -> |pmem|::psi_mem_load_u64(mem, a0, a1, out_rval),
         2019 -> |pmem|::psi_mem_store_u64(mem, a0, a1, a2),
         2020 -> svc_io_call(m, st, env, f, oidx, out_rval),
+        2021 -> svc_foreign_strlen(st, a0, out_rval),
+        2022 -> svc_foreign_write(st, env, a0, a1, a2, out_rval),
+        2023 -> svc_foreign_setmode(a0, a1, out_rval),
+        2024 -> svc_foreign_toupper(a0, out_rval),
+        2025 -> svc_foreign_inet_makeaddr(a0, a1, out_rval),
+        2026 -> svc_foreign_inet_lnaof(m, st, f, oidx, a0, out_rval),
         _ -> CHK_HOST_DENIED
     }
 
+    machine svc_foreign_strlen(
+        st: @|pw_cod|::PsiExecState,
+        addr: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
+        walk_sl(st, addr, 0, out_rval)
+        machine walk_sl(
+            st: @|pw_cod|::PsiExecState,
+            addr: u64,
+            n: u64,
+            out_rval: @mutable u64
+        ) -> u8
+            terminates?
+        {
+            transition n < 65536 {
+                true -> {
+                    let b: u64 = |pw_cod|::mem_read_le(st, |pw_cod|::add_addr(addr, n), 1);
+                    match b == 0 {
+                        true -> {
+                            $out_rval = n;
+                            CHK_HOST_OK
+                        },
+                        _ -> walk_sl(st, addr, n + 1, out_rval)
+                    }
+                },
+                _ -> CHK_HOST_LIMIT
+            }
+        }
+    }
+
+    machine svc_foreign_write(
+        st: @|pw_cod|::PsiExecState,
+        env: @mutable PsiHostEnv,
+        fd: u64,
+        buf_addr: u64,
+        count: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
+        let fd32: u64 = fd & 4294967295u64;
+        transition {
+            fd32 != 1 && fd32 != 2 -> CHK_HOST_DENIED,
+            count == 0 -> {
+                $out_rval = 0;
+                CHK_HOST_OK
+            },
+            _ -> svc_write_console(st, env, buf_addr, count, fd32 == 2, out_rval)
+        }
+    }
+
+    machine svc_foreign_setmode(
+        fd: u64,
+        mode: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
+        let _fd: u64 = fd;
+        let _mode: u64 = mode;
+        $out_rval = 16384u64;
+        CHK_HOST_OK
+    }
+
+    machine svc_foreign_toupper(
+        ch: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
+        let c32: u64 = ch & 4294967295u64;
+        $out_rval = match c32 >= 97 && c32 <= 122 {
+            true -> c32 - 32,
+            _ -> c32
+        };
+        CHK_HOST_OK
+    }
+
+    machine bswap32(
+        v: u64
+    ) -> u64
+        terminates?
+    {
+        let b0: u64 = v & 255u64;
+        let b1: u64 = (v >> 8) & 255u64;
+        let b2: u64 = (v >> 16) & 255u64;
+        let b3: u64 = (v >> 24) & 255u64;
+        (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+    }
+
+    machine svc_foreign_inet_makeaddr(
+        net: u64,
+        host: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
+        let n32: u64 = net & 4294967295u64;
+        let h32: u64 = host & 4294967295u64;
+        let ho: u64 = match {
+            n32 < 128u64 -> ((n32 << 24) | (h32 & 16777215u64)) & 4294967295u64,
+            n32 < 65536u64 -> ((n32 << 16) | (h32 & 65535u64)) & 4294967295u64,
+            n32 < 16777216u64 -> ((n32 << 8) | (h32 & 255u64)) & 4294967295u64,
+            _ -> (n32 | h32) & 4294967295u64
+        };
+        $out_rval = bswap32(ho);
+        CHK_HOST_OK
+    }
+
+    machine svc_foreign_inet_lnaof(
+        m: @|pw_cod|::PsiModule,
+        st: @|pw_cod|::PsiExecState,
+        f: u64,
+        oidx: u64,
+        a0: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
+        let is_indirect: bool = f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS && chk_ptr(m, st, f, oidx);
+        let stored: u64 = match is_indirect {
+            true -> |pw_cod|::mem_read_le(st, a0, 4) & 4294967295u64,
+            _ -> a0 & 4294967295u64
+        };
+        let val: u64 = bswap32(stored);
+        $out_rval = match {
+            (val & 2147483648u64) == 0 -> val & 16777215u64,
+            (val & 3221225472u64) == 2147483648u64 -> val & 65535u64,
+            _ -> val & 255u64
+        };
+        CHK_HOST_OK
+
+        machine chk_ptr(
+            m: @|pw_cod|::PsiModule,
+            st: @|pw_cod|::PsiExecState,
+            f: u64,
+            oidx: u64
+        ) -> bool
+            requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+            terminates?
+        {
+            let first_ca: u64 = m.op_arg1[oidx];
+            let cnt: u64 = m.op_imm[oidx];
+            transition cnt > 0 && first_ca < |pw_cod|::PSI_MAX_CALL_ARGS {
+                true -> {
+                    let vid: u64 = m.call_args[first_ca];
+                    |pw_cod|::get_val_ptr(st, f, vid) != 0 || |pw_cod|::get_val_agg(st, f, vid) != 0
+                },
+                _ -> false
+            }
+        }
+    }
+
     machine svc_io_call(
-        m: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState, env: @mutable PsiHostEnv,
-        f: u64, oidx: u64, out_rval: @mutable u64
-    ) -> u8 terminates? {
+        m: @|pw_cod|::PsiModule,
+        st: @|pw_cod|::PsiExecState,
+        env: @mutable PsiHostEnv,
+        f: u64,
+        oidx: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
         transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
             true -> do_io(m, st, env, f, oidx, out_rval),
             _ -> CHK_HOST_DENIED
         }
         machine do_io(
-            m: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState, env: @mutable PsiHostEnv,
-            f: u64, oidx: u64, out_rval: @mutable u64
+            m: @|pw_cod|::PsiModule,
+            st: @|pw_cod|::PsiExecState,
+            env: @mutable PsiHostEnv,
+            f: u64,
+            oidx: u64,
+            out_rval: @mutable u64
         ) -> u8
-        requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? {
+            requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+            terminates?
+        {
             let raw_imm: u64 = m.op_imm[oidx];
             let io_op: u64 = raw_imm & 255;
             let is_byte: bool = (raw_imm & 65536) != 0;
@@ -864,46 +1718,88 @@ machine dispatch_host_svc_call(
     }
 
     machine svc_write_console(
-        st: @|pw_cod|::PsiExecState, env: @mutable PsiHostEnv, addr: u64, len: u64, is_err: bool, out_rval: @mutable u64
-    ) -> u8 terminates? {
+        st: @|pw_cod|::PsiExecState,
+        env: @mutable PsiHostEnv,
+        addr: u64,
+        len: u64,
+        is_err: bool,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
         mutable tmp: [u8; 256];
-        let eff_len: u64 = match len <= 256 { true -> len, _ -> 256 };
+        let eff_len: u64 = match len <= 256 {
+            true -> len,
+            _ -> 256
+        };
         let got: u64 = |psi|::psi_read_exec_mem(st, addr, eff_len, @mutable tmp[..]);
         transition got <= 256 && got == eff_len {
             true -> do_wr(@tmp[0..got], env, is_err, out_rval),
             _ -> CHK_HOST_LIMIT
         }
-        machine do_wr(slice: @[u8], env: @mutable PsiHostEnv, is_err: bool, out_rval: @mutable u64) -> u8 terminates? {
+        machine do_wr(
+            slice: @[u8],
+            env: @mutable PsiHostEnv,
+            is_err: bool,
+            out_rval: @mutable u64
+        ) -> u8
+            terminates?
+        {
             let rc: u8 = match is_err {
                 true -> host_console_write_stderr(env, slice),
                 _ -> host_console_write_stdout(env, slice)
             };
-            match rc == CHK_HOST_OK { true -> { $out_rval = slice.length; }, _ -> {} };
+            match rc == CHK_HOST_OK {
+                true -> {
+                    $out_rval = slice.length;
+                },
+                _ -> {
+                }
+            };
             rc
         }
     }
 
     machine svc_read_stdin(
-        st: @mutable |pw_cod|::PsiExecState, env: @mutable PsiHostEnv, addr: u64, max_n: u64, out_rval: @mutable u64
-    ) -> u8 terminates? {
+        st: @mutable |pw_cod|::PsiExecState,
+        env: @mutable PsiHostEnv,
+        addr: u64,
+        max_n: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
         mutable tmp: [u8; 256];
-        let cap: u64 = match max_n <= 256 { true -> max_n, _ -> 256 };
+        let cap: u64 = match max_n <= 256 {
+            true -> max_n,
+            _ -> 256
+        };
         mutable got: u64 = 0;
         let rc: u8 = host_console_read_stdin(env, @mutable tmp[..], cap, @mutable got);
         transition rc == CHK_HOST_OK && got <= 256 {
             true -> {
                 let wrote: u64 = |psi|::psi_write_exec_mem(st, addr, @tmp[0..got], got);
                 $out_rval = wrote;
-                match wrote == got { true -> CHK_HOST_OK, _ -> CHK_HOST_LIMIT }
+                match wrote == got {
+                    true -> CHK_HOST_OK,
+                    _ -> CHK_HOST_LIMIT
+                }
             },
             _ -> rc
         }
     }
 
     machine svc_env_get(
-        st: @mutable |pw_cod|::PsiExecState, env: @PsiHostEnv,
-        ka: u64, kl: u64, da: u64, dl: u64, out_rval: @mutable u64
-    ) -> u8 terminates? {
+        st: @mutable |pw_cod|::PsiExecState,
+        env: @PsiHostEnv,
+        ka: u64,
+        kl: u64,
+        da: u64,
+        dl: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
         mutable kbuf: [u8; 128];
         mutable vbuf: [u8; 256];
         transition kl <= 128 && dl <= 256 {
@@ -911,11 +1807,19 @@ machine dispatch_host_svc_call(
             _ -> CHK_HOST_LIMIT
         }
         machine do_get(
-            st: @mutable |pw_cod|::PsiExecState, env: @PsiHostEnv,
-            ka: u64, kl: u64, da: u64, dl: u64,
-            kbuf: @mutable [u8; 128], vbuf: @mutable [u8; 256], out_rval: @mutable u64
+            st: @mutable |pw_cod|::PsiExecState,
+            env: @PsiHostEnv,
+            ka: u64,
+            kl: u64,
+            da: u64,
+            dl: u64,
+            kbuf: @mutable [u8; 128],
+            vbuf: @mutable [u8; 256],
+            out_rval: @mutable u64
         ) -> u8
-        requires kl <= 128, dl <= 256 terminates? {
+            requires kl <= 128, dl <= 256
+            terminates?
+        {
             let kgot: u64 = |psi|::psi_read_exec_mem(st, ka, kl, @mutable kbuf[..]);
             mutable vlen: u64 = 0;
             transition kgot == kl {
@@ -923,19 +1827,34 @@ machine dispatch_host_svc_call(
                     let rc: u8 = host_env_get(env, @kbuf[0..kl], @mutable vbuf[..], @mutable vlen);
                     match rc {
                         0 -> finish_get(st, da, dl, @vbuf[..], vlen, out_rval),
-                        219 -> { $out_rval = 0; CHK_HOST_OK },
+                        219 -> {
+                            $out_rval = 0;
+                            CHK_HOST_OK
+                        },
                         _ -> rc
                     }
                 },
                 _ -> CHK_HOST_LIMIT
             }
-            machine finish_get(st: @mutable |pw_cod|::PsiExecState, da: u64, dl: u64, vbuf: @[u8], vlen: u64, out_rval: @mutable u64) -> u8
-            requires dl <= 256, vbuf.length == 256 terminates? {
+            machine finish_get(
+                st: @mutable |pw_cod|::PsiExecState,
+                da: u64,
+                dl: u64,
+                vbuf: @[u8],
+                vlen: u64,
+                out_rval: @mutable u64
+            ) -> u8
+                requires dl <= 256, vbuf.length == 256
+                terminates?
+            {
                 transition vlen <= dl && vlen <= 256 {
                     true -> {
                         let w: u64 = |psi|::psi_write_exec_mem(st, da, @vbuf[0..vlen], vlen);
                         $out_rval = w;
-                        match w == vlen { true -> CHK_HOST_OK, _ -> CHK_HOST_LIMIT }
+                        match w == vlen {
+                            true -> CHK_HOST_OK,
+                            _ -> CHK_HOST_LIMIT
+                        }
                     },
                     _ -> CHK_HOST_LIMIT
                 }
@@ -944,9 +1863,16 @@ machine dispatch_host_svc_call(
     }
 
     machine svc_vfs_read(
-        st: @mutable |pw_cod|::PsiExecState, env: @PsiHostEnv,
-        pa: u64, pl: u64, da: u64, dl: u64, out_rval: @mutable u64
-    ) -> u8 terminates? {
+        st: @mutable |pw_cod|::PsiExecState,
+        env: @PsiHostEnv,
+        pa: u64,
+        pl: u64,
+        da: u64,
+        dl: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
         mutable pbuf: [u8; 256];
         mutable dbuf: [u8; 256];
         transition pl <= 256 && dl <= 256 {
@@ -954,11 +1880,19 @@ machine dispatch_host_svc_call(
             _ -> CHK_HOST_LIMIT
         }
         machine do_rd(
-            st: @mutable |pw_cod|::PsiExecState, env: @PsiHostEnv,
-            pa: u64, pl: u64, da: u64, dl: u64,
-            pbuf: @mutable [u8; 256], dbuf: @mutable [u8; 256], out_rval: @mutable u64
+            st: @mutable |pw_cod|::PsiExecState,
+            env: @PsiHostEnv,
+            pa: u64,
+            pl: u64,
+            da: u64,
+            dl: u64,
+            pbuf: @mutable [u8; 256],
+            dbuf: @mutable [u8; 256],
+            out_rval: @mutable u64
         ) -> u8
-        requires pl <= 256, dl <= 256 terminates? {
+            requires pl <= 256, dl <= 256
+            terminates?
+        {
             let pgot: u64 = |psi|::psi_read_exec_mem(st, pa, pl, @mutable pbuf[..]);
             mutable dlen: u64 = 0;
             transition pgot == pl {
@@ -968,9 +1902,16 @@ machine dispatch_host_svc_call(
                         true -> {
                             let w: u64 = |psi|::psi_write_exec_mem(st, da, @dbuf[0..dlen], dlen);
                             $out_rval = w;
-                            match w == dlen { true -> CHK_HOST_OK, _ -> CHK_HOST_LIMIT }
+                            match w == dlen {
+                                true -> CHK_HOST_OK,
+                                _ -> CHK_HOST_LIMIT
+                            }
                         },
-                        _ -> match rc == CHK_HOST_OK { true -> CHK_HOST_LIMIT, _ -> rc }
+                        _ ->
+                            match rc == CHK_HOST_OK {
+                                true -> CHK_HOST_LIMIT,
+                                _ -> rc
+                            }
                     }
                 },
                 _ -> CHK_HOST_LIMIT
@@ -979,9 +1920,16 @@ machine dispatch_host_svc_call(
     }
 
     machine svc_vfs_write(
-        st: @|pw_cod|::PsiExecState, env: @mutable PsiHostEnv,
-        pa: u64, pl: u64, da: u64, dl: u64, out_rval: @mutable u64
-    ) -> u8 terminates? {
+        st: @|pw_cod|::PsiExecState,
+        env: @mutable PsiHostEnv,
+        pa: u64,
+        pl: u64,
+        da: u64,
+        dl: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
         mutable pbuf: [u8; 256];
         mutable dbuf: [u8; 256];
         transition pl <= 256 && dl <= 256 {
@@ -989,17 +1937,31 @@ machine dispatch_host_svc_call(
             _ -> CHK_HOST_LIMIT
         }
         machine do_wr(
-            st: @|pw_cod|::PsiExecState, env: @mutable PsiHostEnv,
-            pa: u64, pl: u64, da: u64, dl: u64,
-            pbuf: @mutable [u8; 256], dbuf: @mutable [u8; 256], out_rval: @mutable u64
+            st: @|pw_cod|::PsiExecState,
+            env: @mutable PsiHostEnv,
+            pa: u64,
+            pl: u64,
+            da: u64,
+            dl: u64,
+            pbuf: @mutable [u8; 256],
+            dbuf: @mutable [u8; 256],
+            out_rval: @mutable u64
         ) -> u8
-        requires pl <= 256, dl <= 256 terminates? {
+            requires pl <= 256, dl <= 256
+            terminates?
+        {
             let pgot: u64 = |psi|::psi_read_exec_mem(st, pa, pl, @mutable pbuf[..]);
             let dgot: u64 = |psi|::psi_read_exec_mem(st, da, dl, @mutable dbuf[..]);
             transition pgot == pl && dgot == dl {
                 true -> {
                     let rc: u8 = host_vfs_write(env, @pbuf[0..pl], @dbuf[0..dl]);
-                    match rc == CHK_HOST_OK { true -> { $out_rval = dl; }, _ -> {} };
+                    match rc == CHK_HOST_OK {
+                        true -> {
+                            $out_rval = dl;
+                        },
+                        _ -> {
+                        }
+                    };
                     rc
                 },
                 _ -> CHK_HOST_LIMIT
@@ -1007,21 +1969,41 @@ machine dispatch_host_svc_call(
         }
     }
 
-    machine svc_f32_classify(env: @PsiHostEnv, bits: u32, out_rval: @mutable u64) -> u8 terminates? {
+    machine svc_f32_classify(
+        env: @PsiHostEnv,
+        bits: u32,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
         mutable cls: u8 = 0;
         let rc: u8 = host_f32_classify(env, bits, @mutable cls);
         $out_rval = cls as u64;
         rc
     }
 
-    machine svc_f64_classify(env: @PsiHostEnv, bits: u64, out_rval: @mutable u64) -> u8 terminates? {
+    machine svc_f64_classify(
+        env: @PsiHostEnv,
+        bits: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
         mutable cls: u8 = 0;
         let rc: u8 = host_f64_classify(env, bits, @mutable cls);
         $out_rval = cls as u64;
         rc
     }
 
-    machine svc_f32_fma(env: @PsiHostEnv, a: u32, b: u32, c: u32, out_rval: @mutable u64) -> u8 terminates? {
+    machine svc_f32_fma(
+        env: @PsiHostEnv,
+        a: u32,
+        b: u32,
+        c: u32,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
         mutable r: u32 = 0;
         let rc: u8 = host_f32_fma(env, a, b, c, @mutable r);
         $out_rval = r as u64;
@@ -1029,12 +2011,21 @@ machine dispatch_host_svc_call(
     }
 
     machine svc_process_exit(
-        env: @mutable PsiHostEnv, code: u64, out_exited: @mutable bool, out_exit_code: @mutable u64
-    ) -> u8 terminates? {
+        env: @mutable PsiHostEnv,
+        code: u64,
+        out_exited: @mutable bool,
+        out_exit_code: @mutable u64
+    ) -> u8
+        terminates?
+    {
         let rc: u8 = host_process_exit(env, code);
         match rc == CHK_HOST_OK {
-            true -> { $out_exited = true; $out_exit_code = code; },
-            _ -> {}
+            true -> {
+                $out_exited = true;
+                $out_exit_code = code;
+            },
+            _ -> {
+            }
         };
         rc
     }
@@ -1049,22 +2040,25 @@ public machine psi_run_module_with_host(
     st: @mutable |pw_cod|::PsiExecState,
     mem: @mutable |pmem|::PsiMemArena,
     env: @mutable PsiHostEnv
-) -> PsiHostRunResult terminates? {
+) -> PsiHostRunResult
+    terminates?
+{
     mutable ram_slot: u64 = 0;
     let ram_rc: u8 = match cfg.has_entry_ram {
         true -> |pmem|::psi_mem_seed_entry_ram(mem, cfg.entry_ram_size, cfg.entry_ram_pos, cfg.entry_ram_val, @mutable ram_slot),
         _ -> CHK_HOST_OK
     };
     transition ram_rc != CHK_HOST_OK {
-        true -> PsiHostRunResult {
-            outcome: |psi|::PSI_OUTCOME_FAULTED,
-            exit_code: 0,
-            steps_used: 0,
-            host_calls: 0,
-            host_err: ram_rc,
-            entry_ram_slot: 0,
-            exited_via_host: false
-        },
+        true ->
+            PsiHostRunResult {
+                outcome: |psi|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0,
+                host_calls: 0,
+                host_err: ram_rc,
+                entry_ram_slot: 0,
+                exited_via_host: false
+            },
         _ -> boot_and_run(m, cfg, ram_slot, st, mem, env)
     }
 
@@ -1075,21 +2069,22 @@ public machine psi_run_module_with_host(
         st: @mutable |pw_cod|::PsiExecState,
         mem: @mutable |pmem|::PsiMemArena,
         env: @mutable PsiHostEnv
-    ) -> PsiHostRunResult terminates? {
-        let init_ok: bool = |psi|::psi_exec_init_host(
-            m, cfg.budget, cfg.has_entry_ram, ram_slot, cfg.entry_ram_pos, cfg.entry_ram_val, st
-        );
+    ) -> PsiHostRunResult
+        terminates?
+    {
+        let init_ok: bool = |psi|::psi_exec_init_host(m, cfg.budget, cfg.has_entry_ram, ram_slot, cfg.entry_ram_pos, cfg.entry_ram_val, st);
         transition init_ok {
             true -> step_loop(m, ram_slot, 0, st, mem, env),
-            _ -> PsiHostRunResult {
-                outcome: |psi|::PSI_OUTCOME_FAULTED,
-                exit_code: 0,
-                steps_used: 0,
-                host_calls: 0,
-                host_err: CHK_HOST_OK,
-                entry_ram_slot: ram_slot,
-                exited_via_host: false
-            }
+            _ ->
+                PsiHostRunResult {
+                    outcome: |psi|::PSI_OUTCOME_FAULTED,
+                    exit_code: 0,
+                    steps_used: 0,
+                    host_calls: 0,
+                    host_err: CHK_HOST_OK,
+                    entry_ram_slot: ram_slot,
+                    exited_via_host: false
+                }
         }
     }
 
@@ -1100,20 +2095,23 @@ public machine psi_run_module_with_host(
         st: @mutable |pw_cod|::PsiExecState,
         mem: @mutable |pmem|::PsiMemArena,
         env: @mutable PsiHostEnv
-    ) -> PsiHostRunResult terminates? {
+    ) -> PsiHostRunResult
+        terminates?
+    {
         let s: |pw_cod|::PsiHostStep = |psi|::psi_exec_step_or_host(m, st);
         transition s.status {
             0 -> step_loop(m, ram_slot, host_calls, st, mem, env),
             10 -> handle_host(m, ram_slot, host_calls, s.frame, s.oidx, s.cid, st, mem, env),
-            _ -> PsiHostRunResult {
-                outcome: s.status,
-                exit_code: s.exit_code,
-                steps_used: st.steps,
-                host_calls: host_calls,
-                host_err: CHK_HOST_OK,
-                entry_ram_slot: ram_slot,
-                exited_via_host: false
-            }
+            _ ->
+                PsiHostRunResult {
+                    outcome: s.status,
+                    exit_code: s.exit_code,
+                    steps_used: st.steps,
+                    host_calls: host_calls,
+                    host_err: CHK_HOST_OK,
+                    entry_ram_slot: ram_slot,
+                    exited_via_host: false
+                }
         }
     }
 
@@ -1127,31 +2125,38 @@ public machine psi_run_module_with_host(
         st: @mutable |pw_cod|::PsiExecState,
         mem: @mutable |pmem|::PsiMemArena,
         env: @mutable PsiHostEnv
-    ) -> PsiHostRunResult terminates? {
+    ) -> PsiHostRunResult
+        terminates?
+    {
         mutable rval: u64 = 0;
         mutable exited: bool = false;
         mutable exit_code: u64 = 0;
         let rc: u8 = dispatch_host_svc_call(m, st, mem, env, f, oidx, cid, @mutable rval, @mutable exited, @mutable exit_code);
-        let next_hc: u64 = match host_calls < 1000000000 { true -> host_calls + 1, _ -> host_calls };
+        let next_hc: u64 = match host_calls < 1000000000 {
+            true -> host_calls + 1,
+            _ -> host_calls
+        };
         transition {
-            rc != CHK_HOST_OK -> PsiHostRunResult {
-                outcome: |psi|::PSI_OUTCOME_FAULTED,
-                exit_code: 0,
-                steps_used: st.steps,
-                host_calls: next_hc,
-                host_err: rc,
-                entry_ram_slot: ram_slot,
-                exited_via_host: false
-            },
-            exited -> PsiHostRunResult {
-                outcome: |psi|::PSI_OUTCOME_RETURNED,
-                exit_code: exit_code,
-                steps_used: st.steps,
-                host_calls: next_hc,
-                host_err: CHK_HOST_OK,
-                entry_ram_slot: ram_slot,
-                exited_via_host: true
-            },
+            rc != CHK_HOST_OK ->
+                PsiHostRunResult {
+                    outcome: |psi|::PSI_OUTCOME_FAULTED,
+                    exit_code: 0,
+                    steps_used: st.steps,
+                    host_calls: next_hc,
+                    host_err: rc,
+                    entry_ram_slot: ram_slot,
+                    exited_via_host: false
+                },
+            exited ->
+                PsiHostRunResult {
+                    outcome: |psi|::PSI_OUTCOME_RETURNED,
+                    exit_code: exit_code,
+                    steps_used: st.steps,
+                    host_calls: next_hc,
+                    host_err: CHK_HOST_OK,
+                    entry_ram_slot: ram_slot,
+                    exited_via_host: true
+                },
             _ -> {
                 |psi|::psi_host_write_ret(m, st, f, oidx, rval);
                 step_loop(m, ram_slot, next_hc, st, mem, env)
@@ -1162,41 +2167,89 @@ public machine psi_run_module_with_host(
 
 // --- Batch `--inputs` / `--outputs` TSV Runner (`results.tsv` & `termination.tsv`) ---
 
-machine htsv_append(dst: @mutable [u8; 2048], len: @mutable u64, s: @[u8]) terminates? {
+machine htsv_append(
+    dst: @mutable [u8; 2048],
+    len: @mutable u64,
+    s: @[u8]
+)
+    terminates?
+{
     let base: u64 = $len;
     transition base <= 2048 && s.length <= 2048 - base {
         true -> walk(dst, base, s, 0, len),
-        _ -> {}
-    }
-    machine walk(dst: @mutable [u8; 2048], base: u64, s: @[u8], i: u64, len: @mutable u64)
-    requires base <= 2048, s.length <= 2048 - base terminates? {
-        transition i < s.length {
-            true -> step(dst, base, s, i, len),
-            _ -> { $len = base + s.length; }
+        _ -> {
         }
     }
-    machine step(dst: @mutable [u8; 2048], base: u64, s: @[u8], i: u64, len: @mutable u64)
-    requires base <= 2048, s.length <= 2048 - base, i < s.length terminates? {
+    machine walk(
+        dst: @mutable [u8; 2048],
+        base: u64,
+        s: @[u8],
+        i: u64,
+        len: @mutable u64
+    )
+        requires base <= 2048, s.length <= 2048 - base
+        terminates?
+    {
+        transition i < s.length {
+            true -> step(dst, base, s, i, len),
+            _ -> {
+                $len = base + s.length;
+            }
+        }
+    }
+    machine step(
+        dst: @mutable [u8; 2048],
+        base: u64,
+        s: @[u8],
+        i: u64,
+        len: @mutable u64
+    )
+        requires base <= 2048, s.length <= 2048 - base, i < s.length
+        terminates?
+    {
         dst[base + i] = s[i];
-        transition { _ -> walk(dst, base, s, i + 1, len) }
+        transition {
+            _ -> walk(dst, base, s, i + 1, len)
+        }
     }
 }
 
-machine htsv_append_u64(dst: @mutable [u8; 2048], len: @mutable u64, val: u64) terminates? {
+machine htsv_append_u64(
+    dst: @mutable [u8; 2048],
+    len: @mutable u64,
+    val: u64
+)
+    terminates?
+{
     mutable tmp: [u8; 20];
     let cnt: u64 = fill_rev(@mutable tmp, val, 0);
     emit_rev(dst, len, @tmp, cnt);
-    machine fill_rev(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20
-    ensures result <= 20 terminates? {
+    machine fill_rev(
+        tmp: @mutable [u8; 20],
+        v: u64,
+        k: u64
+    ) -> u64
+        requires k <= 20
+        ensures result <= 20
+        terminates?
+    {
         transition k == 0 && v == 0 {
-            true -> { tmp[0] = 48; 1 },
+            true -> {
+                tmp[0] = 48;
+                1
+            },
             _ -> loop_d(tmp, v, k)
         }
     }
-    machine loop_d(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20
-    ensures result <= 20 terminates? {
+    machine loop_d(
+        tmp: @mutable [u8; 20],
+        v: u64,
+        k: u64
+    ) -> u64
+        requires k <= 20
+        ensures result <= 20
+        terminates?
+    {
         transition v > 0 && k < 20 {
             true -> {
                 tmp[k] = (48 + (v % 10)) as u8;
@@ -1205,21 +2258,42 @@ machine htsv_append_u64(dst: @mutable [u8; 2048], len: @mutable u64, val: u64) t
             _ -> k
         }
     }
-    machine emit_rev(dst: @mutable [u8; 2048], len: @mutable u64, tmp: @[u8; 20], k: u64)
-    requires k <= 20 terminates? {
+    machine emit_rev(
+        dst: @mutable [u8; 2048],
+        len: @mutable u64,
+        tmp: @[u8; 20],
+        k: u64
+    )
+        requires k <= 20
+        terminates?
+    {
         transition k == 0 {
-            true -> {},
+            true -> {
+            },
             _ -> step_e(dst, len, tmp, k - 1)
         }
     }
-    machine step_e(dst: @mutable [u8; 2048], len: @mutable u64, tmp: @[u8; 20], idx: u64)
-    requires idx < 20 terminates? {
+    machine step_e(
+        dst: @mutable [u8; 2048],
+        len: @mutable u64,
+        tmp: @[u8; 20],
+        idx: u64
+    )
+        requires idx < 20
+        terminates?
+    {
         let p: u64 = $len;
         match p < 2048 {
-            true -> { dst[p] = tmp[idx]; $len = p + 1; },
-            _ -> {}
+            true -> {
+                dst[p] = tmp[idx];
+                $len = p + 1;
+            },
+            _ -> {
+            }
         };
-        transition { _ -> emit_rev(dst, len, tmp, idx) }
+        transition {
+            _ -> emit_rev(dst, len, tmp, idx)
+        }
     }
 }
 
@@ -1236,7 +2310,9 @@ public machine psi_host_run_batch_inputs(
     mem: @mutable |pmem|::PsiMemArena,
     env: @mutable PsiHostEnv,
     out_tsv: @mutable PsiBatchTsv
-) -> u8 terminates? {
+) -> u8
+    terminates?
+{
     out_tsv.results_len = 0;
     out_tsv.term_len = 0;
     out_tsv.cases_run = 0;
@@ -1246,18 +2322,31 @@ public machine psi_host_run_batch_inputs(
     transition inputs_raw.length == 0 {
         true -> {
             run_one_case(m, "", 0, cfg, cap_mask, st, mem, env, out_tsv);
-            match out_tsv.cases_ok == out_tsv.cases_run && out_tsv.cases_run > 0 { true -> 0, _ -> 1 }
+            match out_tsv.cases_ok == out_tsv.cases_run && out_tsv.cases_run > 0 {
+                true -> 0,
+                _ -> 1
+            }
         },
         _ -> walk_lines(m, inputs_raw, 0, 0, cfg, cap_mask, st, mem, env, out_tsv)
     }
 
-    machine find_nl(buf: @[u8], pos: u64) -> u64 terminates? {
+    machine find_nl(
+        buf: @[u8],
+        pos: u64
+    ) -> u64
+        terminates?
+    {
         transition pos < buf.length {
             true -> step(buf, pos),
             _ -> buf.length
         }
-        machine step(buf: @[u8], pos: u64) -> u64
-        requires pos < buf.length terminates? {
+        machine step(
+            buf: @[u8],
+            pos: u64
+        ) -> u64
+            requires pos < buf.length
+            terminates?
+        {
             transition buf[pos] == 10 {
                 true -> pos,
                 _ -> find_nl(buf, pos + 1)
@@ -1276,10 +2365,16 @@ public machine psi_host_run_batch_inputs(
         mem: @mutable |pmem|::PsiMemArena,
         env: @mutable PsiHostEnv,
         out_tsv: @mutable PsiBatchTsv
-    ) -> u8 terminates? {
+    ) -> u8
+        terminates?
+    {
         transition pos < inputs_raw.length && ci < 32 {
             true -> do_line(m, inputs_raw, pos, ci, cfg, cap_mask, st, mem, env, out_tsv),
-            _ -> match out_tsv.cases_ok == out_tsv.cases_run && out_tsv.cases_run > 0 { true -> 0, _ -> 1 }
+            _ ->
+                match out_tsv.cases_ok == out_tsv.cases_run && out_tsv.cases_run > 0 {
+                    true -> 0,
+                    _ -> 1
+                }
         }
     }
 
@@ -1295,16 +2390,30 @@ public machine psi_host_run_batch_inputs(
         env: @mutable PsiHostEnv,
         out_tsv: @mutable PsiBatchTsv
     ) -> u8
-    requires pos < inputs_raw.length, ci < 32 terminates? {
+        requires pos < inputs_raw.length, ci < 32
+        terminates?
+    {
         let nl: u64 = find_nl(inputs_raw, pos);
-        let eff_end: u64 = match nl <= inputs_raw.length && nl >= pos { true -> nl, _ -> inputs_raw.length };
-        let next_pos: u64 = match eff_end < inputs_raw.length { true -> eff_end + 1, _ -> inputs_raw.length };
-        let line_end: u64 = match eff_end > pos && inputs_raw[eff_end - 1] == 13 { true -> eff_end - 1, _ -> eff_end };
+        let eff_end: u64 = match nl <= inputs_raw.length && nl >= pos {
+            true -> nl,
+            _ -> inputs_raw.length
+        };
+        let next_pos: u64 = match eff_end < inputs_raw.length {
+            true -> eff_end + 1,
+            _ -> inputs_raw.length
+        };
+        let line_end: u64 = match eff_end > pos && inputs_raw[eff_end - 1] == 13 {
+            true -> eff_end - 1,
+            _ -> eff_end
+        };
         match line_end >= pos && line_end <= inputs_raw.length {
             true -> run_one_case(m, @inputs_raw[pos..line_end], ci, cfg, cap_mask, st, mem, env, out_tsv),
-            _ -> {}
+            _ -> {
+            }
         };
-        transition { _ -> walk_lines(m, inputs_raw, next_pos, ci + 1, cfg, cap_mask, st, mem, env, out_tsv) }
+        transition {
+            _ -> walk_lines(m, inputs_raw, next_pos, ci + 1, cfg, cap_mask, st, mem, env, out_tsv)
+        }
     }
 
     machine run_one_case(
@@ -1317,14 +2426,25 @@ public machine psi_host_run_batch_inputs(
         mem: @mutable |pmem|::PsiMemArena,
         env: @mutable PsiHostEnv,
         out_tsv: @mutable PsiBatchTsv
-    ) terminates? {
+    )
+        terminates?
+    {
         reset_psi_host_env(env, cap_mask);
         |pmem|::reset_psi_mem_arena(mem);
         let _seed_rc: u8 = host_console_seed_stdin(env, stdin_line);
         let res: PsiHostRunResult = psi_run_module_with_host(m, cfg, st, mem, env);
         let ok: bool = res.outcome == |psi|::PSI_OUTCOME_RETURNED;
-        out_tsv.cases_run = match out_tsv.cases_run < 64 { true -> out_tsv.cases_run + 1, _ -> out_tsv.cases_run };
-        match ok && out_tsv.cases_ok < 64 { true -> { out_tsv.cases_ok = out_tsv.cases_ok + 1; }, _ -> {} };
+        out_tsv.cases_run = match out_tsv.cases_run < 64 {
+            true -> out_tsv.cases_run + 1,
+            _ -> out_tsv.cases_run
+        };
+        match ok && out_tsv.cases_ok < 64 {
+            true -> {
+                out_tsv.cases_ok = out_tsv.cases_ok + 1;
+            },
+            _ -> {
+            }
+        };
 
         htsv_append_u64(@mutable out_tsv.results_buf, @mutable out_tsv.results_len, ci);
         htsv_append(@mutable out_tsv.results_buf, @mutable out_tsv.results_len, "\t");

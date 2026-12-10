@@ -2316,6 +2316,7 @@ public machine emit_slice_len(
 
 // Win32 I/O runtime call: legacy fixed PE32+ stubs (1..5) + Win64 multi-DLL FIXUP_DLL_IMPORT calls (6..13).
 public machine emit_io_call(
+    ir: @|fir|::FlatIR,
     out: @mutable |obuf|::OutputBuffer,
     plan: @|ra|::RegAllocPlan,
     vb: u64,
@@ -2328,6 +2329,11 @@ public machine emit_io_call(
     let is_con: bool = |fir|::is_stream_write(ins.imm);
     let is_line: bool = ins.imm == |fir|::IO_CONSOLE_WRITE_LINE || ins.imm == |fir|::IO_ERROR_WRITE_LINE;
     let is_error: bool = ins.imm == |fir|::IO_ERROR_WRITE || ins.imm == |fir|::IO_ERROR_WRITE_LINE;
+    let a0_ty: u16 = match ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS {
+        true -> ir.vals[ins.arg0].type_id,
+        _ -> |fir|::TY_NONE
+    };
+    let is_byte: bool = ins.imm == |fir|::IO_CONSOLE_WRITE && a0_ty != |fir|::TY_SLICE;
     let tgt_rva: u64 = match ins.imm == |fir|::IO_READ_IN {
         true -> 4128, // 0x1020
         _ ->
@@ -2352,10 +2358,10 @@ public machine emit_io_call(
     let arg2: u64 = ins.imm >> 8;
     transition {
         vb > 16777216 || ins.arg0 > |fir|::MAX_VALS || ins.arg1 > |fir|::MAX_VALS || ins.dst > |fir|::MAX_VALS -> false,
-        is_con && is_sysv_abi(abi) -> do_con_io_sysv(out, plan, vb, ins, is_line, is_error, abi == |obuf|::ABI_MACOS_X64),
+        is_con && is_sysv_abi(abi) -> do_con_io_sysv(out, plan, vb, ins, is_byte, is_line, is_error, abi == |obuf|::ABI_MACOS_X64),
         // The remaining operations call Windows imports or fixed PE runtime stubs.
         abi != |obuf|::ABI_WIN64 -> false,
-        is_con -> do_con_io_win64(out, plan, vb, ins, is_line, is_error),
+        is_con -> do_con_io_win64(out, plan, vb, ins, is_byte, is_line, is_error),
         io_kind == |fir|::IO_CMDLINE_READ -> do_cmdline_win64(out, plan, vb, ins),
         (io_kind == |fir|::IO_FS_OPEN || io_kind == |fir|::IO_FS_CREATE || io_kind == |fir|::IO_FS_CREATE_NEW) && call_sret_off > 8 ->
             do_fs_open_win64(out, plan, vb, ins, call_sret_off),
@@ -2387,6 +2393,7 @@ public machine emit_io_call(
         plan: @|ra|::RegAllocPlan,
         vb: u64,
         ins: |fir|::Inst,
+        is_byte: bool,
         is_line: bool,
         is_error: bool,
         is_darwin: bool
@@ -2402,10 +2409,19 @@ public machine emit_io_call(
             true -> 33554436,
             _ -> 1
         }; // Darwin 0x2000004 vs Linux 1
-        let ok0: bool = ins.arg0 > 0 && emit_rbp_rex_byte(out, 72, 139, 181, val_off(plan, vb, ins.arg0)) && push_u8(out, 72) && push_u8(out, 139)
-            && push_u8(out, 86) && push_u8(out, 8) && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 54) && push_u8(out, 191) && push_u8(out, fd)
-            && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 184) && push_u32_le(out, sys_wr) && push_u8(out, 15) && push_u8(out, 5);
-        ok0 && match is_line {
+        let ok0: bool = ins.arg0 > 0 && match is_byte {
+            true ->
+                // mov rax, [rbp - off]; push rax; mov rsi, rsp; mov edi, fd; mov edx, 1; mov eax, sys_wr; syscall; add rsp, 8
+                (emit_rbp_byte(out, 139, val_off(plan, vb, ins.arg0)) && push_u8(out, 80) && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 230)
+                    && push_u8(out, 191) && push_u8(out, fd) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 186) && push_u8(out, 1)
+                    && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 184) && push_u32_le(out, sys_wr) && push_u8(out, 15)
+                    && push_u8(out, 5) && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 196) && push_u8(out, 8)),
+            _ ->
+                (emit_rbp_rex_byte(out, 72, 139, 181, val_off(plan, vb, ins.arg0)) && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 86)
+                    && push_u8(out, 8) && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 54) && push_u8(out, 191) && push_u8(out, fd) && push_u8(out, 0)
+                    && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 184) && push_u32_le(out, sys_wr) && push_u8(out, 15) && push_u8(out, 5))
+        };
+        ok0 && match is_line && !is_byte {
             true ->
                 (push_u8(out, 106) && push_u8(out, 10) && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 230) && push_u8(out, 191) && push_u8(out, fd)
                     && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 186) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0)
@@ -2419,6 +2435,7 @@ public machine emit_io_call(
         plan: @|ra|::RegAllocPlan,
         vb: u64,
         ins: |fir|::Inst,
+        is_byte: bool,
         is_line: bool,
         is_error: bool
     ) -> bool
@@ -2431,20 +2448,40 @@ public machine emit_io_call(
         }; // STD_ERROR_HANDLE / STD_OUTPUT_HANDLE
         let ok0: bool = ins.arg0 > 0
             // sub rsp, 80
-            && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 236) && push_u8(out, 80)
-            // mov rcx, [rbp - off]; mov rax, [rcx]; mov [rsp+40], rax; mov rax, [rcx+8]; mov [rsp+48], rax
-            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(plan, vb, ins.arg0)) && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1) && push_u8(out, 72)
-            && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 40) && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 65)
-            && push_u8(out, 8) && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 48)
-            // mov ecx, standard_handle; call GetStdHandle
-            && push_u8(out, 185) && push_u32_le(out, standard_handle) && emit_dll_imp_call(out, |obuf|::WIN32_IMP_GET_STD_HANDLE as u64)
-            // mov [rsp+64], rax; mov rcx, rax; mov rdx, [rsp+40]; mov r8, [rsp+48]; lea r9, [rsp+56]; mov qword [rsp+32], 0; call WriteFile
-            && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 64) && push_u8(out, 72) && push_u8(out, 137)
-            && push_u8(out, 193) && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 84) && push_u8(out, 36) && push_u8(out, 40) && push_u8(out, 76)
-            && push_u8(out, 139) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 48) && push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 76)
-            && push_u8(out, 36) && push_u8(out, 56) && push_u8(out, 72) && push_u8(out, 199) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 32)
-            && push_u32_le(out, 0) && emit_dll_imp_call(out, |obuf|::WIN32_IMP_WRITE_FILE as u64);
-        let ok1: bool = ok0 && match is_line {
+            && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 236) && push_u8(out, 80) && match is_byte {
+            true ->
+                // mov rax, [rbp - off]; mov [rsp+72], al; mov ecx, standard_handle; call GetStdHandle
+                // mov rcx, rax; lea rdx, [rsp+72]; mov r8d, 1; lea r9, [rsp+56]; mov qword [rsp+32], 0; call WriteFile
+                (emit_rbp_byte(out, 139, val_off(plan, vb, ins.arg0)) && push_u8(out, 136) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 72)
+                    && push_u8(out, 185) && push_u32_le(out, standard_handle) && emit_dll_imp_call(out, |obuf|::WIN32_IMP_GET_STD_HANDLE as u64)
+                    && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 193) && push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 84)
+                    && push_u8(out, 36) && push_u8(out, 72) && push_u8(out, 65) && push_u8(out, 184) && push_u32_le(out, 1) && push_u8(out, 76)
+                    && push_u8(out, 141) && push_u8(out, 76) && push_u8(out, 36) && push_u8(out, 56) && push_u8(out, 72) && push_u8(out, 199)
+                    && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 32) && push_u32_le(out, 0) && emit_dll_imp_call(
+                    out,
+                    |obuf|::WIN32_IMP_WRITE_FILE as u64
+                )),
+            _ ->
+                // mov rcx, [rbp - off]; mov rax, [rcx]; mov [rsp+40], rax; mov rax, [rcx+8]; mov [rsp+48], rax
+                (
+                    emit_rbp_rex_byte(out, 72, 139, 141, val_off(plan, vb, ins.arg0)) && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1)
+                        && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 40) && push_u8(out, 72)
+                        && push_u8(out, 139) && push_u8(out, 65) && push_u8(out, 8) && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68)
+                        && push_u8(out, 36) && push_u8(out, 48)
+                        // mov ecx, standard_handle; call GetStdHandle
+                        && push_u8(out, 185) && push_u32_le(out, standard_handle) && emit_dll_imp_call(out, |obuf|::WIN32_IMP_GET_STD_HANDLE as u64)
+                        // mov [rsp+64], rax; mov rcx, rax; mov rdx, [rsp+40]; mov r8, [rsp+48]; lea r9, [rsp+56]; mov qword [rsp+32], 0; call WriteFile
+                        && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 64) && push_u8(out, 72)
+                        && push_u8(out, 137) && push_u8(out, 193) && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 84) && push_u8(out, 36)
+                        && push_u8(out, 40) && push_u8(out, 76) && push_u8(out, 139) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 48)
+                        && push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 76) && push_u8(out, 36) && push_u8(out, 56) && push_u8(out, 72)
+                        && push_u8(out, 199) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 32) && push_u32_le(out, 0) && emit_dll_imp_call(
+                        out,
+                        |obuf|::WIN32_IMP_WRITE_FILE as u64
+                    )
+                )
+        };
+        let ok1: bool = ok0 && match is_line && !is_byte {
             true ->
                 (
                     // mov byte [rsp+72], 10; mov rcx, [rsp+64]; lea rdx, [rsp+72]; mov r8d, 1; lea r9, [rsp+56]; mov qword [rsp+32], 0; call WriteFile

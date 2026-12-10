@@ -4691,7 +4691,7 @@ public machine emit_x64_with_ready_plan(
                 35 -> |xops|::emit_slice_len(ir, out, plan, vb, ins.dst, ins.arg0), // OP_SLICE_LEN
                 36 -> |xpln|::emit_slice_read(prog, ir, out, plan, vb, ins), // OP_SLICE_READ
                 37 -> |xops|::emit_make_slice(prog, ir, out, plan, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_SLICE
-                38 -> |xops|::emit_io_call(out, plan, vb, ins, abi, call_sret_off), // OP_IO_CALL
+                38 -> |xops|::emit_io_call(ir, out, plan, vb, ins, abi, call_sret_off), // OP_IO_CALL
                 39 ->
                     match ins.imm == 0 {
                         true -> emit_neg_plan(ir, plan, out, vb, ins.dst, ins.arg0),
