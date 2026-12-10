@@ -38,6 +38,8 @@ reaches |process|::StandardInput + |process|::StandardOutput + |process|::Standa
         blocks? |stream|::finish();
         |builds_check|::mark_local(@mutable entries, builds, 0u32);
         |builds_check|::check(@entries, packages, 0u32);
+        // Versioned result header: consumers can reject a reader predating Build selection checks.
+        |stream|::emit(0x32575244u32); // DRW2 in little-endian order
         |stream|::emit(packages);
         |stream|::emit(size);
         publish(@tables, rows);

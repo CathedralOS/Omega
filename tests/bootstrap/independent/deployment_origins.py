@@ -19,9 +19,11 @@ def read_source_rows(wire, reader):
     if result.returncode:
         raise ValueError(result.stderr.decode('utf-8', 'replace').strip() or
                          f'deployment reader exited {result.returncode}')
-    packages, arena_size = struct.unpack_from('<II', result.stdout)
+    if not result.stdout.startswith(b'DRW2') or len(result.stdout) < 12:
+        raise ValueError('deployment reader lacks the selected Build entry check; rebuild it')
+    packages, arena_size = struct.unpack_from('<II', result.stdout, 4)
     arena = memoryview(wire)[len(wire) - arena_size:]
-    return packages, arena, struct.iter_unpack('<5I', memoryview(result.stdout)[8:])
+    return packages, arena, struct.iter_unpack('<5I', memoryview(result.stdout)[12:])
 
 
 def build_reader(omega, directory):

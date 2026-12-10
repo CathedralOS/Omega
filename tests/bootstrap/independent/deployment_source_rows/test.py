@@ -128,10 +128,11 @@ def main(reader):
     full = encode([('app', 0)], [], [(0, b'')] * 512, 0, b'main', paths=names,
                   build_sources=builds, build_entries=[(0, 0)])[0]
     observation = subprocess.run([reader], input=full, capture_output=True, check=True)
-    owners, size = struct.unpack_from('<II', observation.stdout)
+    assert observation.stdout[:4] == b'DRW2'
+    owners, size = struct.unpack_from('<II', observation.stdout, 4)
     assert owners == 1 and observation.stderr == b''
     arena = full[len(full) - size:]
-    sources = list(struct.iter_unpack('<5I', observation.stdout[8:]))
+    sources = list(struct.iter_unpack('<5I', observation.stdout[12:]))
     assert [arena[lo:hi].decode() for _, _, _, lo, hi in sources] == names + [name for _, name, _ in builds]
 
     # A host must never see plausible source spans from a refused frame.
