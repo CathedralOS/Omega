@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use numeric_imports_test.omg as ntest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_numeric_imports" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../compiler/foundation" }));
+    _ = builder.tests.group::<|ntest|::NumericImportsTests::run, |ntest|::with_numeric_imports_bufs>();
+}

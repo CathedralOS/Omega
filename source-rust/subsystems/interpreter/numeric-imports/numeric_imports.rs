@@ -221,43 +221,47 @@ fn evaluate(
             &FloatSemantics::from_integer(format, &integer),
         )));
     }
-    let meanings = arguments
-        .iter()
-        .map(|value| {
-            operand_meaning(value.clone())
-                .map_err(|_| rejected("float import requires floating operands"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let first = &meanings[0];
+    if realization.operation == Operation::Negate && evaluation != FloatEvaluation::CompileTime {
+        let [arg] = arguments else {
+            return Err(rejected("negation requires one floating operand"));
+        };
+        let result = match *arg {
+            TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(bits)) => {
+                TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(bits ^ (1 << 31)))
+            }
+            TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(bits)) => {
+                TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(bits ^ (1 << 63)))
+            }
+            TerminalScalarValue::UndeterminedNaN(format) => {
+                TerminalScalarValue::UndeterminedNaN(format)
+            }
+            _ => return Err(rejected("negation requires a floating operand")),
+        };
+        return Ok(scalar(result));
+    }
+    let decode = |index: usize| -> Result<FloatMeaning, TerminalEffectRejection> {
+        let value = arguments
+            .get(index)
+            .ok_or_else(|| rejected("float import missing required floating operand"))?;
+        operand_meaning(value.clone())
+            .map_err(|_| rejected("float import requires floating operands"))
+    };
+    let first = decode(0)?;
     let meaning = match realization.operation {
         Operation::FromInteger(_) => {
             return Err(rejected("integer conversion received floating operands"));
         }
-        Operation::Negate if evaluation == FloatEvaluation::CompileTime => {
-            // The boundary guarantees the negated meaning. A native sign-bit
-            // operation does not add a portable payload guarantee.
-            FloatSemantics::negate(format, first)
-        }
         Operation::Negate => {
-            let result = match arguments[0] {
-                TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(bits)) => {
-                    TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(bits ^ (1 << 31)))
-                }
-                TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(bits)) => {
-                    TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(bits ^ (1 << 63)))
-                }
-                TerminalScalarValue::UndeterminedNaN(format) => {
-                    TerminalScalarValue::UndeterminedNaN(format)
-                }
-                _ => return Err(rejected("negation requires a floating operand")),
-            };
-            return Ok(scalar(result));
+            // Compile-time negation guarantees the negated meaning. A native sign-bit
+            // operation does not add a portable payload guarantee.
+            FloatSemantics::negate(format, &first)
         }
         Operation::Minimum | Operation::Maximum => {
+            let second = decode(1)?;
             let take_first = if realization.operation == Operation::Minimum {
-                FloatSemantics::less(first, &meanings[1])
+                FloatSemantics::less(&first, &second)
             } else {
-                FloatSemantics::greater(first, &meanings[1])
+                FloatSemantics::greater(&first, &second)
             };
             return Ok(scalar(arguments[if take_first { 0 } else { 1 }].clone()));
         }
@@ -270,12 +274,12 @@ fn evaluate(
         Operation::IsFinite => return Ok(scalar(TerminalScalarValue::Boolean(first.is_finite()))),
         Operation::IsNormal => {
             return Ok(scalar(TerminalScalarValue::Boolean(
-                FloatSemantics::is_normal(format, first),
+                FloatSemantics::is_normal(format, &first),
             )));
         }
         Operation::IsSubnormal => {
             return Ok(scalar(TerminalScalarValue::Boolean(
-                FloatSemantics::is_subnormal(format, first),
+                FloatSemantics::is_subnormal(format, &first),
             )));
         }
         Operation::IsInfinite => {
@@ -294,7 +298,7 @@ fn evaluate(
             .ok_or_else(|| rejected("numeric conversion target has zero width"))?;
             let integer = match domain {
                 IeeeFloatToIntegerDomain::Saturating => {
-                    FloatSemantics::to_integer_saturating(first, integer_format, 64).map_err(
+                    FloatSemantics::to_integer_saturating(&first, integer_format, 64).map_err(
                         |error| {
                             TerminalEffectRejection::new(format!(
                                 "native conversion endpoint refused: {error:?}"
@@ -303,12 +307,12 @@ fn evaluate(
                     )?
                 }
                 IeeeFloatToIntegerDomain::Exact => {
-                    FloatSemantics::to_integer_exact(first, integer_format).map_err(|_| {
+                    FloatSemantics::to_integer_exact(&first, integer_format).map_err(|_| {
                         rejected("exact float conversion violated its admitted precondition")
                     })?
                 }
                 IeeeFloatToIntegerDomain::Trapping => {
-                    match FloatSemantics::to_integer_trapping(first, integer_format) {
+                    match FloatSemantics::to_integer_trapping(&first, integer_format) {
                         Ok(integer) => integer,
                         Err(_) => return Ok(TerminalEffectResult::Crash(CrashCause::Trap)),
                     }
@@ -339,14 +343,20 @@ fn evaluate(
                 value,
             }));
         }
-        Operation::ConvertFormat => FloatSemantics::convert(format, first),
-        Operation::SquareRoot => FloatSemantics::square_root(format, first),
-        Operation::DirectedSquareRoot { rounding } => directed_square_root(rounding)(format, first),
+        Operation::ConvertFormat => FloatSemantics::convert(format, &first),
+        Operation::SquareRoot => FloatSemantics::square_root(format, &first),
+        Operation::DirectedSquareRoot { rounding } => {
+            directed_square_root(rounding)(format, &first)
+        }
         Operation::MultiplyThenAdd => {
-            FloatSemantics::multiply_then_add(format, first, &meanings[1], &meanings[2])
+            let second = decode(1)?;
+            let third = decode(2)?;
+            FloatSemantics::multiply_then_add(format, &first, &second, &third)
         }
         Operation::FusedMultiplyAdd | Operation::DirectedFusedMultiplyAdd { .. } => {
             use IeeeFloatRoundingDirection as Direction;
+            let second = decode(1)?;
+            let third = decode(2)?;
             let fuse = match realization.operation.rounding_direction() {
                 None => FloatSemantics::fused_multiply_add,
                 Some(Direction::TowardZero) => FloatSemantics::fused_multiply_add_toward_zero,
@@ -357,28 +367,44 @@ fn evaluate(
                     FloatSemantics::fused_multiply_add_toward_negative
                 }
             };
-            fuse(format, first, &meanings[1], &meanings[2])
+            fuse(format, &first, &second, &third)
         }
-        Operation::Add => FloatSemantics::add(format, first, &meanings[1]),
-        Operation::Subtract => FloatSemantics::subtract(format, first, &meanings[1]),
-        Operation::Multiply => FloatSemantics::multiply(format, first, &meanings[1]),
-        Operation::Divide => FloatSemantics::divide(format, first, &meanings[1]),
+        Operation::Add => {
+            let second = decode(1)?;
+            FloatSemantics::add(format, &first, &second)
+        }
+        Operation::Subtract => {
+            let second = decode(1)?;
+            FloatSemantics::subtract(format, &first, &second)
+        }
+        Operation::Multiply => {
+            let second = decode(1)?;
+            FloatSemantics::multiply(format, &first, &second)
+        }
+        Operation::Divide => {
+            let second = decode(1)?;
+            FloatSemantics::divide(format, &first, &second)
+        }
         Operation::Compare(comparison) => {
             use semantic_vocabulary::IeeeFloatComparisonOperation as Relation;
+            let second = decode(1)?;
             let holds = match comparison {
-                Relation::Equal => FloatSemantics::equal(first, &meanings[1]),
-                Relation::NotEqual => FloatSemantics::not_equal(first, &meanings[1]),
-                Relation::Less => FloatSemantics::less(first, &meanings[1]),
-                Relation::LessOrEqual => FloatSemantics::less_or_equal(first, &meanings[1]),
-                Relation::Greater => FloatSemantics::greater(first, &meanings[1]),
-                Relation::GreaterOrEqual => FloatSemantics::greater_or_equal(first, &meanings[1]),
+                Relation::Equal => FloatSemantics::equal(&first, &second),
+                Relation::NotEqual => FloatSemantics::not_equal(&first, &second),
+                Relation::Less => FloatSemantics::less(&first, &second),
+                Relation::LessOrEqual => FloatSemantics::less_or_equal(&first, &second),
+                Relation::Greater => FloatSemantics::greater(&first, &second),
+                Relation::GreaterOrEqual => FloatSemantics::greater_or_equal(&first, &second),
             };
             return Ok(scalar(TerminalScalarValue::Boolean(holds)));
         }
         Operation::DirectedBinary {
             operation,
             rounding,
-        } => directed(operation, rounding)(format, first, &meanings[1]),
+        } => {
+            let second = decode(1)?;
+            directed(operation, rounding)(format, &first, &second)
+        }
     };
     Ok(scalar(
         evaluation.arithmetic_result(realization.format, &meaning),
@@ -539,5 +565,51 @@ mod tests {
             };
             assert_eq!(actual, expected);
         }
+    }
+
+    #[test]
+    fn runtime_negate_flips_sign_bit_and_rejects_missing_operands() {
+        let format = IeeeFloatFormat::Binary32;
+        let bits = TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(0xff80_0123));
+        let negated = evaluate(
+            FloatEvaluation::Runtime,
+            NearestIeeeFloatArithmeticRealization {
+                operation: IeeeFloatArithmeticOperation::Negate,
+                format,
+                x86_scalar_fma: None,
+            },
+            &[bits],
+        )
+        .unwrap();
+        assert_eq!(
+            negated,
+            TerminalEffectResult::Scalar(TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(
+                0x7f80_0123
+            )))
+        );
+        assert!(
+            evaluate(
+                FloatEvaluation::Runtime,
+                NearestIeeeFloatArithmeticRealization {
+                    operation: IeeeFloatArithmeticOperation::Negate,
+                    format,
+                    x86_scalar_fma: None,
+                },
+                &[],
+            )
+            .is_err()
+        );
+        assert!(
+            evaluate(
+                FloatEvaluation::CompileTime,
+                NearestIeeeFloatArithmeticRealization {
+                    operation: IeeeFloatArithmeticOperation::Add,
+                    format,
+                    x86_scalar_fma: None,
+                },
+                &[TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(0))],
+            )
+            .is_err()
+        );
     }
 }
