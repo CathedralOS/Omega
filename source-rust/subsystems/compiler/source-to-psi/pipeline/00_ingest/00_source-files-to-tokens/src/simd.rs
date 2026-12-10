@@ -31,6 +31,63 @@ pub(crate) struct ChunkMasks {
     pub amp: u64,
 }
 
+/// Lean Stage-1-only 64-byte classification for [`crate::BitmaskTokenIndex`] and
+/// [`crate::SimdCompactOffsets`], using strictly 1-uop `vqtbl1q_u8` (4/cycle on Apple M4)
+/// and two paired movemasks.
+///
+/// Bit `i` (`0..64`) corresponds to byte `chunk[i]`:
+/// - `ws`: ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`).
+/// - `ident_cont`: ASCII identifier/number continuation (`'a'..='z'`, `'A'..='Z'`, `'0'..='9'`, `'_'`).
+/// - `maybe_multi`: multi-byte or float-boundary punctuation excluding `:` (`&!%*+-.<=>|`), so
+///   `|:` (190k occurrences) and `u32:` never trigger `mm_pair` or float checks.
+/// - `colon`: ASCII `:` only (`::` is resolved branchlessly in 2 integer ops).
+/// - `has_complex`: `true` iff any byte in the 64-byte chunk is `"`, `/`, `#`, or invalid.
+/// - `has_digit`: `true` iff any byte in the 64-byte chunk is an ASCII decimal digit `'0'..='9'`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SolChunkMasks {
+    pub ws: u64,
+    pub ident_cont: u64,
+    pub maybe_multi: u64,
+    pub colon: u64,
+    pub has_complex: bool,
+    pub has_digit: bool,
+}
+
+/// 256-entry SIMD compaction shuffle LUT: for each 8-bit bitmask `m`,
+/// `COMPACT_SHUFFLE_LUT.0[m][0..POPCNT_LUT[m]]` contains the ascending bit indices (`0..8`)
+/// of all set bits in `m`, zero-padded to 8 bytes.
+#[repr(align(64))]
+pub(crate) struct CompactShuffleLut(pub [[u8; 8]; 256]);
+
+pub(crate) static COMPACT_SHUFFLE_LUT: CompactShuffleLut = {
+    let mut table = [[0u8; 8]; 256];
+    let mut mask = 0usize;
+    while mask < 256 {
+        let mut out = 0usize;
+        let mut bit = 0usize;
+        while bit < 8 {
+            if (mask & (1 << bit)) != 0 {
+                table[mask][out] = bit as u8;
+                out += 1;
+            }
+            bit += 1;
+        }
+        mask += 1;
+    }
+    CompactShuffleLut(table)
+};
+
+/// 256-entry popcount lookup table paired with [`COMPACT_SHUFFLE_LUT`].
+pub(crate) static POPCNT_LUT: [u8; 256] = {
+    let mut table = [0u8; 256];
+    let mut mask = 0usize;
+    while mask < 256 {
+        table[mask] = (mask as u8).count_ones() as u8;
+        mask += 1;
+    }
+    table
+};
+
 // Primary nibble classification tables (`ws`, `digit`, `ident_cont`).
 //
 // Each byte `b` is classified by `LO_TABLE[b & 0x0F] & HI_TABLE[b >> 4]`:
@@ -90,13 +147,24 @@ const HI_TABLE: [u8; 16] = [
 
 // Secondary nibble classification tables (`simple_punct` in bits 0..5, `maybe_multi` in bits 5..8).
 //   simple_punct (0x1F): $ ' ( ) , ; ? @ [ \ ] ^ { } ~
-//   maybe_multi  (0xE0): ! % & * + - . : < = > |
+//   maybe_multi  (0xE0): ! % * + - . < = > |
 #[cfg(any(
     all(target_arch = "aarch64", target_endian = "little"),
     target_arch = "x86_64"
 ))]
 const LO2_TABLE: [u8; 16] = [
     0x04, 0x20, 0x00, 0x00, 0x01, 0x20, 0x00, 0x01, 0x01, 0x01, 0x20, 0x3a, 0xc9, 0x78, 0x78, 0x02,
+];
+
+// Stage-1-only secondary nibble table folding `&` (0x26 -> bit 5) into `maybe_multi` (0xE0)
+// while keeping `:` (0x3A) separate in `LO_TABLE` (`COLON_BITS = 0x40`) so `::` is resolved
+// branchlessly and `|:` / `u32:` never trigger `maybe_multi` pair or float fixups.
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
+const SOL_LO2_TABLE: [u8; 16] = [
+    0x04, 0x20, 0x00, 0x00, 0x01, 0x20, 0x20, 0x01, 0x01, 0x01, 0x20, 0x3a, 0xc9, 0x78, 0x78, 0x02,
 ];
 
 #[cfg(any(
@@ -331,6 +399,116 @@ pub(crate) fn classify_chunk64(chunk: &[u8; 64]) -> ChunkMasks {
     }
 }
 
+/// Lean Stage-1-only 64-byte classification for `BitmaskTokenIndex` and `SimdCompactOffsets`.
+#[inline(always)]
+pub(crate) fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        // SAFETY: NEON is mandatory on AArch64; `chunk` is guaranteed 64 bytes.
+        unsafe { aarch64_impl::classify_chunk64_sol(chunk) }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        x86_64_impl::classify_chunk64_sol(chunk)
+    }
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_endian = "little"),
+        target_arch = "x86_64"
+    )))]
+    {
+        scalar_impl::classify_chunk64_sol(chunk)
+    }
+}
+
+/// Writes `mask` to `out[idx]` without zero-initializing `out` beforehand; caller must have
+/// reserved at least `idx + 1` capacity and will call `set_len(total_chunks)` after all chunks
+/// are written.
+#[inline(always)]
+pub(crate) fn write_uninit_u64(out: &mut Vec<u64>, idx: usize, val: u64) {
+    debug_assert!(idx < out.capacity());
+    // SAFETY: Caller reserved `num_chunks` capacity before the loop and writes every `0..num_chunks`
+    // before calling `set_len_u64`.
+    unsafe {
+        *out.as_mut_ptr().add(idx) = val;
+    }
+}
+
+/// Finalizes the length of a `Vec<u64>` populated via [`write_uninit_u64`].
+#[inline(always)]
+pub(crate) fn set_len_u64(out: &mut Vec<u64>, len: usize) {
+    debug_assert!(len <= out.capacity());
+    // SAFETY: Caller wrote all `0..len` slots via `write_uninit_u64`.
+    unsafe {
+        out.set_len(len);
+    }
+}
+
+/// Computes the 64-bit bitmask of complex bytes (`"`, `/`, `#`, or invalid bytes) in `chunk`.
+/// Only called on chunks where `SolChunkMasks::has_complex` is `true`.
+#[inline(always)]
+pub(crate) fn complex_mask64(chunk: &[u8; 64]) -> u64 {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        // SAFETY: NEON is mandatory on AArch64; `chunk` is guaranteed 64 bytes.
+        unsafe { aarch64_impl::complex_mask64(chunk) }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        x86_64_impl::complex_mask64(chunk)
+    }
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_endian = "little"),
+        target_arch = "x86_64"
+    )))]
+    {
+        scalar_impl::complex_mask64(chunk)
+    }
+}
+
+/// Branchlessly compact all set bits of a 64-bit `starts_mask` into `out` as `u32` byte offsets
+/// (`chunk_base + bit_index`), packing up to 8 token offsets per SIMD step via `COMPACT_SHUFFLE_LUT`.
+#[inline(always)]
+pub(crate) fn compact_mask64_into(mask: u64, chunk_base: u32, out: &mut Vec<u32>) {
+    if mask == 0 {
+        return;
+    }
+    let count = mask.count_ones() as usize;
+    // Reserve `count + 8` so each 8-bit group can unconditionally store 8 `u32`s
+    // without a tail loop or per-token branch.
+    out.reserve(count + 8);
+    let base_len = out.len();
+    // SAFETY: `out` has at least `count + 8` spare slots; each byte writes 8 `u32`s and
+    // advances by `popcnt(byte)`, so the maximum written slot is `base_len + count + 7 < cap`.
+    unsafe {
+        let ptr = out.as_mut_ptr().add(base_len);
+        let written = compact_mask64_raw(mask, chunk_base, ptr);
+        debug_assert_eq!(written, count);
+        out.set_len(base_len + written);
+    }
+}
+
+#[inline(always)]
+unsafe fn compact_mask64_raw(mask: u64, chunk_base: u32, out: *mut u32) -> usize {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        // SAFETY: NEON is mandatory on AArch64 and caller reserved `popcnt(mask) + 8` slots.
+        unsafe { aarch64_impl::compact_mask64_raw(mask, chunk_base, out) }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: Caller reserved `popcnt(mask) + 8` slots.
+        unsafe { x86_64_impl::compact_mask64_raw(mask, chunk_base, out) }
+    }
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_endian = "little"),
+        target_arch = "x86_64"
+    )))]
+    {
+        // SAFETY: Caller reserved `popcnt(mask) + 8` slots.
+        unsafe { scalar_impl::compact_mask64_raw(mask, chunk_base, out) }
+    }
+}
+
 /// Find the first occurrence of `needle` in `bytes`.
 #[inline]
 pub(crate) fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
@@ -397,12 +575,15 @@ pub(crate) fn find_byte4(a: u8, b: u8, c: u8, d: u8, bytes: &[u8]) -> Option<usi
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod aarch64_impl {
     use super::{
-        AMP_BITS, COLON_BITS, ChunkMasks, DIGIT_BITS, HI_TABLE, HI2_TABLE, IDENT_CONT_BITS,
-        LO_TABLE, LO2_TABLE, MAYBE_MULTI_BITS, SIMPLE_PUNCT_BITS, WS_BITS,
+        AMP_BITS, COLON_BITS, COMPACT_SHUFFLE_LUT, ChunkMasks, DIGIT_BITS, HI_TABLE, HI2_TABLE,
+        IDENT_CONT_BITS, LO_TABLE, LO2_TABLE, MAYBE_MULTI_BITS, POPCNT_LUT, SIMPLE_PUNCT_BITS,
+        SOL_LO2_TABLE, SolChunkMasks, WS_BITS,
     };
     use std::arch::aarch64::{
-        uint8x16_t, vandq_u8, vceqq_u8, vdupq_n_u8, vgetq_lane_u64, vld1q_u8, vmaxvq_u8, vorrq_u8,
-        vpaddq_u8, vqtbl1q_u8, vreinterpretq_u64_u8, vshrq_n_u8, vtstq_u8,
+        uint8x16_t, vaddq_u32, vandq_u8, vceqq_u8, vdupq_n_u8, vdupq_n_u32, vget_high_u16,
+        vget_low_u16, vgetq_lane_u64, vld1_u8, vld1q_u8, vmaxvq_u8, vminq_u8, vminvq_u8, vmovl_u8,
+        vmovl_u16, vorrq_u8, vpaddq_u8, vqtbl1q_u8, vreinterpretq_u64_u8, vshrq_n_u8, vst1q_u32,
+        vtstq_u8,
     };
 
     const BIT_MASK: [u8; 16] = [
@@ -550,6 +731,192 @@ mod aarch64_impl {
         }
     }
 
+    /// Pack two 64-byte comparison masks (`a0..a3` and `b0..b3`) into `(u64, u64)`, sharing the
+    /// final `vpaddq_u8` across both halves of a 128-bit NEON register.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn movemask_pair(
+        a0: uint8x16_t,
+        a1: uint8x16_t,
+        a2: uint8x16_t,
+        a3: uint8x16_t,
+        b0: uint8x16_t,
+        b1: uint8x16_t,
+        b2: uint8x16_t,
+        b3: uint8x16_t,
+        bit_mask: uint8x16_t,
+    ) -> (u64, u64) {
+        unsafe {
+            let ta0 = vandq_u8(a0, bit_mask);
+            let ta1 = vandq_u8(a1, bit_mask);
+            let ta2 = vandq_u8(a2, bit_mask);
+            let ta3 = vandq_u8(a3, bit_mask);
+            let tb0 = vandq_u8(b0, bit_mask);
+            let tb1 = vandq_u8(b1, bit_mask);
+            let tb2 = vandq_u8(b2, bit_mask);
+            let tb3 = vandq_u8(b3, bit_mask);
+            let sa = vpaddq_u8(vpaddq_u8(ta0, ta1), vpaddq_u8(ta2, ta3));
+            let sb = vpaddq_u8(vpaddq_u8(tb0, tb1), vpaddq_u8(tb2, tb3));
+            let ab = vreinterpretq_u64_u8(vpaddq_u8(sa, sb));
+            (vgetq_lane_u64::<0>(ab), vgetq_lane_u64::<1>(ab))
+        }
+    }
+
+    #[inline(always)]
+    pub(super) unsafe fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
+        unsafe {
+            let ptr = chunk.as_ptr();
+            let v0 = vld1q_u8(ptr);
+            let v1 = vld1q_u8(ptr.add(16));
+            let v2 = vld1q_u8(ptr.add(32));
+            let v3 = vld1q_u8(ptr.add(48));
+
+            let nibble_mask = vdupq_n_u8(0x0F);
+            let lo0 = vandq_u8(v0, nibble_mask);
+            let lo1 = vandq_u8(v1, nibble_mask);
+            let lo2 = vandq_u8(v2, nibble_mask);
+            let lo3 = vandq_u8(v3, nibble_mask);
+            let hi0 = vshrq_n_u8::<4>(v0);
+            let hi1 = vshrq_n_u8::<4>(v1);
+            let hi2 = vshrq_n_u8::<4>(v2);
+            let hi3 = vshrq_n_u8::<4>(v3);
+
+            let lo_tbl = vld1q_u8(LO_TABLE.as_ptr());
+            let hi_tbl = vld1q_u8(HI_TABLE.as_ptr());
+            let c0 = vandq_u8(vqtbl1q_u8(lo_tbl, lo0), vqtbl1q_u8(hi_tbl, hi0));
+            let c1 = vandq_u8(vqtbl1q_u8(lo_tbl, lo1), vqtbl1q_u8(hi_tbl, hi1));
+            let c2 = vandq_u8(vqtbl1q_u8(lo_tbl, lo2), vqtbl1q_u8(hi_tbl, hi2));
+            let c3 = vandq_u8(vqtbl1q_u8(lo_tbl, lo3), vqtbl1q_u8(hi_tbl, hi3));
+
+            let lo2_tbl = vld1q_u8(SOL_LO2_TABLE.as_ptr());
+            let hi2_tbl = vld1q_u8(HI2_TABLE.as_ptr());
+            let p0 = vandq_u8(vqtbl1q_u8(lo2_tbl, lo0), vqtbl1q_u8(hi2_tbl, hi0));
+            let p1 = vandq_u8(vqtbl1q_u8(lo2_tbl, lo1), vqtbl1q_u8(hi2_tbl, hi1));
+            let p2 = vandq_u8(vqtbl1q_u8(lo2_tbl, lo2), vqtbl1q_u8(hi2_tbl, hi2));
+            let p3 = vandq_u8(vqtbl1q_u8(lo2_tbl, lo3), vqtbl1q_u8(hi2_tbl, hi3));
+
+            // Every valid non-complex byte sets at least one bit in `c | p`.
+            // Only `"`, `/`, `#`, `` ` ``, control chars, and non-ASCII yield 0.
+            let k0 = vorrq_u8(c0, p0);
+            let k1 = vorrq_u8(c1, p1);
+            let k2 = vorrq_u8(c2, p2);
+            let k3 = vorrq_u8(c3, p3);
+            let has_complex = vminvq_u8(vminq_u8(vminq_u8(k0, k1), vminq_u8(k2, k3))) == 0;
+
+            let dig_bits = vdupq_n_u8(DIGIT_BITS);
+            let c_any = vorrq_u8(vorrq_u8(c0, c1), vorrq_u8(c2, c3));
+            let has_digit = vmaxvq_u8(vandq_u8(c_any, dig_bits)) != 0;
+
+            let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
+            let ws_bits = vdupq_n_u8(WS_BITS);
+            let id_bits = vdupq_n_u8(IDENT_CONT_BITS);
+            let mm_bits = vdupq_n_u8(MAYBE_MULTI_BITS);
+            let col_bits = vdupq_n_u8(COLON_BITS);
+
+            let (ws, ident_cont) = movemask_pair(
+                vtstq_u8(c0, ws_bits),
+                vtstq_u8(c1, ws_bits),
+                vtstq_u8(c2, ws_bits),
+                vtstq_u8(c3, ws_bits),
+                vtstq_u8(c0, id_bits),
+                vtstq_u8(c1, id_bits),
+                vtstq_u8(c2, id_bits),
+                vtstq_u8(c3, id_bits),
+                bit_mask,
+            );
+            let (maybe_multi, colon) = movemask_pair(
+                vtstq_u8(p0, mm_bits),
+                vtstq_u8(p1, mm_bits),
+                vtstq_u8(p2, mm_bits),
+                vtstq_u8(p3, mm_bits),
+                vtstq_u8(c0, col_bits),
+                vtstq_u8(c1, col_bits),
+                vtstq_u8(c2, col_bits),
+                vtstq_u8(c3, col_bits),
+                bit_mask,
+            );
+
+            SolChunkMasks {
+                ws,
+                ident_cont,
+                maybe_multi,
+                colon,
+                has_complex,
+                has_digit,
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(super) unsafe fn complex_mask64(chunk: &[u8; 64]) -> u64 {
+        unsafe {
+            let ptr = chunk.as_ptr();
+            let v0 = vld1q_u8(ptr);
+            let v1 = vld1q_u8(ptr.add(16));
+            let v2 = vld1q_u8(ptr.add(32));
+            let v3 = vld1q_u8(ptr.add(48));
+
+            let nibble_mask = vdupq_n_u8(0x0F);
+            let lo0 = vandq_u8(v0, nibble_mask);
+            let lo1 = vandq_u8(v1, nibble_mask);
+            let lo2 = vandq_u8(v2, nibble_mask);
+            let lo3 = vandq_u8(v3, nibble_mask);
+            let hi0 = vshrq_n_u8::<4>(v0);
+            let hi1 = vshrq_n_u8::<4>(v1);
+            let hi2 = vshrq_n_u8::<4>(v2);
+            let hi3 = vshrq_n_u8::<4>(v3);
+
+            let lo_tbl = vld1q_u8(LO_TABLE.as_ptr());
+            let hi_tbl = vld1q_u8(HI_TABLE.as_ptr());
+            let c0 = vandq_u8(vqtbl1q_u8(lo_tbl, lo0), vqtbl1q_u8(hi_tbl, hi0));
+            let c1 = vandq_u8(vqtbl1q_u8(lo_tbl, lo1), vqtbl1q_u8(hi_tbl, hi1));
+            let c2 = vandq_u8(vqtbl1q_u8(lo_tbl, lo2), vqtbl1q_u8(hi_tbl, hi2));
+            let c3 = vandq_u8(vqtbl1q_u8(lo_tbl, lo3), vqtbl1q_u8(hi_tbl, hi3));
+
+            let lo2_tbl = vld1q_u8(SOL_LO2_TABLE.as_ptr());
+            let hi2_tbl = vld1q_u8(HI2_TABLE.as_ptr());
+            let p0 = vandq_u8(vqtbl1q_u8(lo2_tbl, lo0), vqtbl1q_u8(hi2_tbl, hi0));
+            let p1 = vandq_u8(vqtbl1q_u8(lo2_tbl, lo1), vqtbl1q_u8(hi2_tbl, hi1));
+            let p2 = vandq_u8(vqtbl1q_u8(lo2_tbl, lo2), vqtbl1q_u8(hi2_tbl, hi2));
+            let p3 = vandq_u8(vqtbl1q_u8(lo2_tbl, lo3), vqtbl1q_u8(hi2_tbl, hi3));
+
+            let zero = vdupq_n_u8(0);
+            let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
+            movemask_bulk(
+                vceqq_u8(vorrq_u8(c0, p0), zero),
+                vceqq_u8(vorrq_u8(c1, p1), zero),
+                vceqq_u8(vorrq_u8(c2, p2), zero),
+                vceqq_u8(vorrq_u8(c3, p3), zero),
+                bit_mask,
+            )
+        }
+    }
+
+    #[inline(always)]
+    pub(super) unsafe fn compact_mask64_raw(
+        mask: u64,
+        chunk_base: u32,
+        mut out: *mut u32,
+    ) -> usize {
+        unsafe {
+            let start = out;
+            let mut base = vdupq_n_u32(chunk_base);
+            let step = vdupq_n_u32(8);
+            let bytes = mask.to_le_bytes();
+            for &b in &bytes {
+                let lut_u8 = vld1_u8(COMPACT_SHUFFLE_LUT.0.get_unchecked(b as usize).as_ptr());
+                let lut_u16 = vmovl_u8(lut_u8);
+                let lo = vaddq_u32(vmovl_u16(vget_low_u16(lut_u16)), base);
+                let hi = vaddq_u32(vmovl_u16(vget_high_u16(lut_u16)), base);
+                vst1q_u32(out, lo);
+                vst1q_u32(out.add(4), hi);
+                out = out.add(*POPCNT_LUT.get_unchecked(b as usize) as usize);
+                base = vaddq_u32(base, step);
+            }
+            out.offset_from(start) as usize
+        }
+    }
+
     #[inline]
     pub(super) unsafe fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
         unsafe {
@@ -681,16 +1048,213 @@ mod aarch64_impl {
 #[cfg(target_arch = "x86_64")]
 mod x86_64_impl {
     use super::{
-        AMP_BITS, COLON_BITS, ChunkMasks, DIGIT_BITS, HI_TABLE, HI2_TABLE, IDENT_CONT_BITS,
-        LO_TABLE, LO2_TABLE, MAYBE_MULTI_BITS, SIMPLE_PUNCT_BITS, WS_BITS,
+        AMP_BITS, COLON_BITS, COMPACT_SHUFFLE_LUT, ChunkMasks, DIGIT_BITS, HI_TABLE, HI2_TABLE,
+        IDENT_CONT_BITS, LO_TABLE, LO2_TABLE, MAYBE_MULTI_BITS, POPCNT_LUT, SIMPLE_PUNCT_BITS,
+        SOL_LO2_TABLE, SolChunkMasks, WS_BITS,
     };
     use std::arch::x86_64::{
-        __m128i, __m256i, _mm_and_si128, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8,
-        _mm_or_si128, _mm_set1_epi8, _mm_setzero_si128, _mm_shuffle_epi8, _mm_srli_epi16,
+        __m128i, __m256i, _mm_add_epi32, _mm_and_si128, _mm_cmpeq_epi8, _mm_loadl_epi64,
+        _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128, _mm_set_epi8, _mm_set1_epi8,
+        _mm_set1_epi32, _mm_setzero_si128, _mm_shuffle_epi8, _mm_srli_epi16, _mm_storeu_si128,
         _mm256_and_si256, _mm256_broadcastsi128_si256, _mm256_cmpeq_epi8, _mm256_loadu_si256,
-        _mm256_movemask_epi8, _mm256_set1_epi8, _mm256_setzero_si256, _mm256_shuffle_epi8,
-        _mm256_srli_epi16,
+        _mm256_movemask_epi8, _mm256_or_si256, _mm256_set1_epi8, _mm256_setzero_si256,
+        _mm256_shuffle_epi8, _mm256_srli_epi16,
     };
+
+    #[inline(always)]
+    pub(super) fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
+        if std::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 checked at runtime; `chunk` is 64 bytes.
+            unsafe { classify_chunk64_sol_avx2(chunk) }
+        } else if std::is_x86_feature_detected!("ssse3") {
+            // SAFETY: SSSE3 checked at runtime; `chunk` is 64 bytes.
+            unsafe { classify_chunk64_sol_ssse3(chunk) }
+        } else {
+            super::scalar_impl::classify_chunk64_sol(chunk)
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn classify_chunk64_sol_avx2(chunk: &[u8; 64]) -> SolChunkMasks {
+        unsafe {
+            let ptr = chunk.as_ptr();
+            let lo_tbl =
+                _mm256_broadcastsi128_si256(_mm_loadu_si128(LO_TABLE.as_ptr().cast::<__m128i>()));
+            let hi_tbl =
+                _mm256_broadcastsi128_si256(_mm_loadu_si128(HI_TABLE.as_ptr().cast::<__m128i>()));
+            let lo2_tbl = _mm256_broadcastsi128_si256(_mm_loadu_si128(
+                SOL_LO2_TABLE.as_ptr().cast::<__m128i>(),
+            ));
+            let hi2_tbl =
+                _mm256_broadcastsi128_si256(_mm_loadu_si128(HI2_TABLE.as_ptr().cast::<__m128i>()));
+            let nibble_mask = _mm256_set1_epi8(0x0F);
+            let ws_bits = _mm256_set1_epi8(WS_BITS as i8);
+            let id_bits = _mm256_set1_epi8(IDENT_CONT_BITS as i8);
+            let dig_bits = _mm256_set1_epi8(DIGIT_BITS as i8);
+            let mm_bits = _mm256_set1_epi8(MAYBE_MULTI_BITS as i8);
+            let col_bits = _mm256_set1_epi8(COLON_BITS as i8);
+            let zero = _mm256_setzero_si256();
+
+            let v0 = _mm256_loadu_si256(ptr.cast::<__m256i>());
+            let v1 = _mm256_loadu_si256(ptr.add(32).cast::<__m256i>());
+
+            let lo0 = _mm256_and_si256(v0, nibble_mask);
+            let lo1 = _mm256_and_si256(v1, nibble_mask);
+            let hi0 = _mm256_and_si256(_mm256_srli_epi16::<4>(v0), nibble_mask);
+            let hi1 = _mm256_and_si256(_mm256_srli_epi16::<4>(v1), nibble_mask);
+
+            let c0 = _mm256_and_si256(
+                _mm256_shuffle_epi8(lo_tbl, lo0),
+                _mm256_shuffle_epi8(hi_tbl, hi0),
+            );
+            let c1 = _mm256_and_si256(
+                _mm256_shuffle_epi8(lo_tbl, lo1),
+                _mm256_shuffle_epi8(hi_tbl, hi1),
+            );
+            let p0 = _mm256_and_si256(
+                _mm256_shuffle_epi8(lo2_tbl, lo0),
+                _mm256_shuffle_epi8(hi2_tbl, hi0),
+            );
+            let p1 = _mm256_and_si256(
+                _mm256_shuffle_epi8(lo2_tbl, lo1),
+                _mm256_shuffle_epi8(hi2_tbl, hi1),
+            );
+
+            let k0 = _mm256_cmpeq_epi8(_mm256_or_si256(c0, p0), zero);
+            let k1 = _mm256_cmpeq_epi8(_mm256_or_si256(c1, p1), zero);
+            let has_complex = _mm256_movemask_epi8(_mm256_or_si256(k0, k1)) != 0;
+
+            let d_any = _mm256_and_si256(_mm256_or_si256(c0, c1), dig_bits);
+            let has_digit = _mm256_movemask_epi8(_mm256_cmpeq_epi8(d_any, zero)) as u32 != u32::MAX;
+
+            let m2 = |a, b, bits| -> u64 {
+                let m0 = !(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_and_si256(a, bits), zero))
+                    as u32);
+                let m1 = !(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_and_si256(b, bits), zero))
+                    as u32);
+                (m0 as u64) | ((m1 as u64) << 32)
+            };
+
+            SolChunkMasks {
+                ws: m2(c0, c1, ws_bits),
+                ident_cont: m2(c0, c1, id_bits),
+                maybe_multi: m2(p0, p1, mm_bits),
+                colon: m2(c0, c1, col_bits),
+                has_complex,
+                has_digit,
+            }
+        }
+    }
+
+    #[target_feature(enable = "ssse3")]
+    unsafe fn classify_chunk64_sol_ssse3(chunk: &[u8; 64]) -> SolChunkMasks {
+        unsafe {
+            let ptr = chunk.as_ptr();
+            let lo_tbl = _mm_loadu_si128(LO_TABLE.as_ptr().cast::<__m128i>());
+            let hi_tbl = _mm_loadu_si128(HI_TABLE.as_ptr().cast::<__m128i>());
+            let lo2_tbl = _mm_loadu_si128(SOL_LO2_TABLE.as_ptr().cast::<__m128i>());
+            let hi2_tbl = _mm_loadu_si128(HI2_TABLE.as_ptr().cast::<__m128i>());
+            let nibble_mask = _mm_set1_epi8(0x0F);
+            let ws_bits = _mm_set1_epi8(WS_BITS as i8);
+            let id_bits = _mm_set1_epi8(IDENT_CONT_BITS as i8);
+            let dig_bits = _mm_set1_epi8(DIGIT_BITS as i8);
+            let mm_bits = _mm_set1_epi8(MAYBE_MULTI_BITS as i8);
+            let col_bits = _mm_set1_epi8(COLON_BITS as i8);
+            let zero = _mm_setzero_si128();
+
+            let mut ws = 0u64;
+            let mut ident_cont = 0u64;
+            let mut maybe_multi = 0u64;
+            let mut colon = 0u64;
+            let mut any_complex = zero;
+            let mut any_c = zero;
+
+            for lane in 0..4usize {
+                let v = _mm_loadu_si128(ptr.add(lane * 16).cast::<__m128i>());
+                let lo = _mm_and_si128(v, nibble_mask);
+                let hi = _mm_and_si128(_mm_srli_epi16::<4>(v), nibble_mask);
+                let c = _mm_and_si128(_mm_shuffle_epi8(lo_tbl, lo), _mm_shuffle_epi8(hi_tbl, hi));
+                let p = _mm_and_si128(_mm_shuffle_epi8(lo2_tbl, lo), _mm_shuffle_epi8(hi2_tbl, hi));
+                any_complex = _mm_or_si128(any_complex, _mm_cmpeq_epi8(_mm_or_si128(c, p), zero));
+                any_c = _mm_or_si128(any_c, c);
+
+                let sh = lane * 16;
+                ws |= (!(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(c, ws_bits), zero)) as u16)
+                    as u64)
+                    << sh;
+                ident_cont |= (!(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(c, id_bits), zero))
+                    as u16) as u64)
+                    << sh;
+                maybe_multi |= (!(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(p, mm_bits), zero))
+                    as u16) as u64)
+                    << sh;
+                colon |= (!(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(c, col_bits), zero))
+                    as u16) as u64)
+                    << sh;
+            }
+
+            let has_digit =
+                _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(any_c, dig_bits), zero)) as u16
+                    != u16::MAX;
+
+            SolChunkMasks {
+                ws,
+                ident_cont,
+                maybe_multi,
+                colon,
+                has_complex: _mm_movemask_epi8(any_complex) != 0,
+                has_digit,
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn complex_mask64(chunk: &[u8; 64]) -> u64 {
+        super::scalar_impl::complex_mask64(chunk)
+    }
+
+    #[inline(always)]
+    pub(super) unsafe fn compact_mask64_raw(mask: u64, chunk_base: u32, out: *mut u32) -> usize {
+        if std::is_x86_feature_detected!("ssse3") {
+            // SAFETY: SSSE3 checked at runtime; caller reserved `popcnt(mask) + 8` slots.
+            unsafe { compact_mask64_raw_ssse3(mask, chunk_base, out) }
+        } else {
+            // SAFETY: Caller reserved `popcnt(mask) + 8` slots.
+            unsafe { super::scalar_impl::compact_mask64_raw(mask, chunk_base, out) }
+        }
+    }
+
+    #[target_feature(enable = "ssse3")]
+    unsafe fn compact_mask64_raw_ssse3(
+        mask: u64,
+        chunk_base: u32,
+        mut out: *mut u32,
+    ) -> usize {
+        unsafe {
+            let start = out;
+            let expand_lo = _mm_set_epi8(-1, -1, -1, 3, -1, -1, -1, 2, -1, -1, -1, 1, -1, -1, -1, 0);
+            let expand_hi = _mm_set_epi8(-1, -1, -1, 7, -1, -1, -1, 6, -1, -1, -1, 5, -1, -1, -1, 4);
+            let mut base = _mm_set1_epi32(chunk_base as i32);
+            let step = _mm_set1_epi32(8);
+            let bytes = mask.to_le_bytes();
+            for &b in &bytes {
+                let lut = _mm_loadl_epi64(
+                    COMPACT_SHUFFLE_LUT
+                        .0
+                        .get_unchecked(b as usize)
+                        .as_ptr()
+                        .cast::<__m128i>(),
+                );
+                let lo = _mm_add_epi32(_mm_shuffle_epi8(lut, expand_lo), base);
+                let hi = _mm_add_epi32(_mm_shuffle_epi8(lut, expand_hi), base);
+                _mm_storeu_si128(out.cast::<__m128i>(), lo);
+                _mm_storeu_si128(out.add(4).cast::<__m128i>(), hi);
+                out = out.add(*POPCNT_LUT.get_unchecked(b as usize) as usize);
+                base = _mm_add_epi32(base, step);
+            }
+            out.offset_from(start) as usize
+        }
+    }
 
     #[inline(always)]
     pub(super) fn classify_chunk64(chunk: &[u8; 64]) -> ChunkMasks {
@@ -940,7 +1504,81 @@ mod x86_64_impl {
     ))
 ))]
 pub(crate) mod scalar_impl {
-    use super::ChunkMasks;
+    use super::{COMPACT_SHUFFLE_LUT, ChunkMasks, POPCNT_LUT, SolChunkMasks};
+
+    #[inline]
+    pub(crate) fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
+        let mut ws = 0u64;
+        let mut ident_cont = 0u64;
+        let mut maybe_multi = 0u64;
+        let mut colon = 0u64;
+        let mut has_complex = false;
+        let mut has_digit = false;
+        for (i, &b) in chunk.iter().enumerate() {
+            let bit = 1u64 << i;
+            match b {
+                b' ' | b'\t' | b'\r' | b'\n' => ws |= bit,
+                b'0'..=b'9' => {
+                    ident_cont |= bit;
+                    has_digit = true;
+                }
+                b'a'..=b'z' | b'A'..=b'Z' | b'_' => ident_cont |= bit,
+                b'(' | b')' | b',' | b';' | b'{' | b'}' | b'[' | b']' | b'@' | b'$' | b'^'
+                | b'~' | b'?' | b'\\' | b'\'' => {}
+                b':' => colon |= bit,
+                b'&' | b'=' | b'!' | b'>' | b'|' | b'+' | b'-' | b'*' | b'%' | b'<'
+                | b'.' => maybe_multi |= bit,
+                _ => has_complex = true,
+            }
+        }
+        SolChunkMasks {
+            ws,
+            ident_cont,
+            maybe_multi,
+            colon,
+            has_complex,
+            has_digit,
+        }
+    }
+
+    #[allow(dead_code)]
+    #[inline]
+    pub(crate) fn complex_mask64(chunk: &[u8; 64]) -> u64 {
+        let mut mask = 0u64;
+        for (i, &b) in chunk.iter().enumerate() {
+            match b {
+                b' ' | b'\t' | b'\r' | b'\n' | b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'_'
+                | b'(' | b')' | b',' | b';' | b'{' | b'}' | b'[' | b']' | b'@' | b'$' | b'^'
+                | b'~' | b'?' | b'\\' | b'\'' | b':' | b'&' | b'=' | b'!' | b'>' | b'|' | b'+'
+                | b'-' | b'*' | b'%' | b'<' | b'.' => {}
+                _ => mask |= 1u64 << i,
+            }
+        }
+        mask
+    }
+
+    #[allow(dead_code)]
+    #[inline(always)]
+    pub(crate) unsafe fn compact_mask64_raw(
+        mask: u64,
+        chunk_base: u32,
+        mut out: *mut u32,
+    ) -> usize {
+        unsafe {
+            let start = out;
+            let bytes = mask.to_le_bytes();
+            for (group, &b) in bytes.iter().enumerate() {
+                let cnt = *POPCNT_LUT.get_unchecked(b as usize) as usize;
+                let offsets = COMPACT_SHUFFLE_LUT.0.get_unchecked(b as usize);
+                let base = chunk_base.wrapping_add((group as u32) * 8);
+                for &off in offsets.iter().take(cnt) {
+                    *out = base.wrapping_add(off as u32);
+                    out = out.add(1);
+                }
+            }
+            out.offset_from(start) as usize
+        }
+    }
 
     #[inline]
     pub(crate) fn classify_chunk64(chunk: &[u8; 64]) -> ChunkMasks {
