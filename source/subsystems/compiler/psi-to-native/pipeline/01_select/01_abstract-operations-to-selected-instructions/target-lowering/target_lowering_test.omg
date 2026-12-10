@@ -1,6 +1,7 @@
 use boundaries_and_callbacks.omg as bc;
 use descriptor_coverage.omg as dc;
 use dominance_and_transfers.omg as dt;
+use reference_storage_table.omg as rst;
 
 public data TlTestBufs {
     rep_rows: [|dc|::PrefixRepetitionRow; 4];
@@ -8,6 +9,7 @@ public data TlTestBufs {
     out: [|dc|::ByteInterval; 8];
     doms: [u64; 8];
     idoms: [u64; 8];
+    ref_out: [|rst|::RefStorageRow; 8];
 }
 
 public data TlTestFn = machine(bufs: @mutable TlTestBufs) crashes? Trap terminates?;
@@ -284,4 +286,104 @@ public machine test_settlement_roster_validation_cases(
     // Unused: extra settlement for boundary 30.
     let settlements_extra: [u32; 2] = [20u32, 30u32];
     require_ok(|dt|::validate_settlement_roster(@settlements_extra[..], @calls_ok[..]) == |dt|::ROSTER_UNUSED);
+}
+
+public machine test_reference_storage_arrival_merge(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let left: [|rst|::RefStorageRow; 2] = [
+        |rst|::RefStorageRow {
+            place: 1u32,
+            path_hash: 10u64,
+            carrier_type: 100u32,
+            referent: 200u32,
+            root_mask: 1u64
+        },
+        |rst|::RefStorageRow {
+            place: 3u32,
+            path_hash: 5u64,
+            carrier_type: 101u32,
+            referent: 201u32,
+            root_mask: 4u64
+        }
+    ];
+    let right: [|rst|::RefStorageRow; 2] = [
+        |rst|::RefStorageRow {
+            place: 1u32,
+            path_hash: 10u64,
+            carrier_type: 100u32,
+            referent: 200u32,
+            root_mask: 2u64
+        },
+        |rst|::RefStorageRow {
+            place: 2u32,
+            path_hash: 1u64,
+            carrier_type: 102u32,
+            referent: 202u32,
+            root_mask: 8u64
+        }
+    ];
+    let merged: |rst|::TableOpResult = |rst|::merge_reference_arrivals(@left[..], 2u64, @right[..], 2u64, @mutable bufs.ref_out[..]);
+    require_ok(merged.ok);
+    require_ok(merged.count == 3u64);
+    require_ok(bufs.ref_out[0u64].place == 1u32 && bufs.ref_out[0u64].root_mask == 3u64);
+    require_ok(bufs.ref_out[1u64].place == 2u32 && bufs.ref_out[1u64].root_mask == 8u64);
+    require_ok(bufs.ref_out[2u64].place == 3u32 && bufs.ref_out[2u64].root_mask == 4u64);
+
+    // Carrier or referent mismatch on an overlapping key fails closed.
+    let bad_right: [|rst|::RefStorageRow; 1] = [|rst|::RefStorageRow { place: 1u32, path_hash: 10u64, carrier_type: 999u32, referent: 200u32, root_mask: 2u64 }];
+    let bad_merge: |rst|::TableOpResult = |rst|::merge_reference_arrivals(@left[..], 2u64, @bad_right[..], 1u64, @mutable bufs.ref_out[..]);
+    require_ok(!bad_merge.ok);
+}
+
+public machine test_reference_storage_relocation_and_disjoint_destinations(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|rst|::RefStorageRow; 3] = [
+        |rst|::RefStorageRow {
+            place: 1u32,
+            path_hash: 10u64,
+            carrier_type: 10u32,
+            referent: 20u32,
+            root_mask: 1u64
+        },
+        |rst|::RefStorageRow {
+            place: 2u32,
+            path_hash: 20u64,
+            carrier_type: 11u32,
+            referent: 21u32,
+            root_mask: 2u64
+        },
+        |rst|::RefStorageRow {
+            place: 3u32,
+            path_hash: 30u64,
+            carrier_type: 12u32,
+            referent: 22u32,
+            root_mask: 4u64
+        }
+    ];
+    let moved_p: [u32; 1] = [2u32];
+    let moved_h: [u64; 1] = [20u64];
+    let rem: |rst|::TableOpResult = |rst|::remove_moved_leaves(@rows[..], 3u64, @moved_p[..], @moved_h[..], @mutable bufs.ref_out[..]);
+    require_ok(rem.ok);
+    require_ok(rem.count == 2u64);
+    require_ok(|rst|::find_ref_row(@bufs.ref_out[..], 2u64, 1u32, 10u64) == 0u64);
+    require_ok(|rst|::find_ref_row(@bufs.ref_out[..], 2u64, 2u32, 20u64) == 2u64);
+    require_ok(|rst|::find_ref_row(@bufs.ref_out[..], 2u64, 3u32, 30u64) == 1u64);
+
+    let disj_p: [u32; 3] = [1u32, 1u32, 2u32];
+    let disj_h: [u64; 3] = [10u64, 20u64, 10u64];
+    require_ok(|rst|::destinations_are_disjoint(@disj_p[..], @disj_h[..]));
+
+    let dup_p: [u32; 3] = [1u32, 2u32, 1u32];
+    let dup_h: [u64; 3] = [10u64, 20u64, 10u64];
+    require_ok(!|rst|::destinations_are_disjoint(@dup_p[..], @dup_h[..]));
 }

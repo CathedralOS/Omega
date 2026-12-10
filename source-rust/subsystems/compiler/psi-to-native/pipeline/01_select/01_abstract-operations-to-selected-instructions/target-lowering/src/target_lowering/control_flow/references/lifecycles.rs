@@ -173,7 +173,7 @@ pub(crate) fn subtree_leaves(
     argument: &StructuralArgument,
     transfers_storage: bool,
     relocations: &mut Vec<(ReferenceStorage, Vec<StructuralPathSegment>)>,
-    moved: &mut BTreeSet<(PlaceId, Vec<StructuralPathSegment>)>,
+    moved: &mut Vec<(PlaceId, Vec<StructuralPathSegment>)>,
 ) -> Result<(), LoweringError> {
     if !contains_reference(types, nested) {
         return Ok(());
@@ -194,7 +194,7 @@ pub(crate) fn subtree_leaves(
             continue;
         }
         if transfers_storage {
-            moved.insert((*carrier, source_path.clone()));
+            moved.push((*carrier, source_path.clone()));
         }
         let mut destination = destination.to_vec();
         destination.extend(path.iter().cloned());
@@ -207,7 +207,7 @@ pub(crate) fn relocate_leaves(
     live: &mut LiveDefinitions,
     result_place: Option<PlaceId>,
     relocations: Vec<(ReferenceStorage, Vec<StructuralPathSegment>)>,
-    moved: BTreeSet<(PlaceId, Vec<StructuralPathSegment>)>,
+    moved: Vec<(PlaceId, Vec<StructuralPathSegment>)>,
 ) {
     for source in moved {
         live.references.remove(&source);
@@ -224,8 +224,8 @@ pub(crate) fn relocate_leaves(
 pub(crate) fn entry(
     function: &AbstractFunction,
     types: &StructuralTypeLookup<'_>,
-) -> Result<BTreeMap<(PlaceId, Vec<StructuralPathSegment>), ReferenceStorage>, LoweringError> {
-    let mut references = BTreeMap::new();
+) -> Result<ReferenceStorageMap, LoweringError> {
+    let mut references = ReferenceStorageMap::new();
     for parameter in &function.structural_parameters {
         if !contains_reference(types, parameter.structural_type) {
             continue;

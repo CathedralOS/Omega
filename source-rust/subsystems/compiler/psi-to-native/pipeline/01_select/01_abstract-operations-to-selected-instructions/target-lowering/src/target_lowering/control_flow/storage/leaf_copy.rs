@@ -7,7 +7,6 @@ use abstract_operations::AbstractOperation;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, StructuralTypeId,
 };
-use std::collections::{BTreeMap, BTreeSet};
 use target_operations::TargetUnitOperation;
 use terminal_psi::{StructuralOperationResult, StructuralPathSegment, StructuralTypeShape};
 
@@ -106,7 +105,7 @@ pub(crate) fn transport(
         }
     }
     let mut relocations = Vec::new();
-    let mut moved_leaves = BTreeSet::new();
+    let mut moved_leaves = Vec::new();
     let (package_field, copied) = if let Some(argument) = transfer {
         let storage_type = package_storage_type.unwrap_or(result.structural_type);
         super::references::subtree_leaves(
@@ -120,7 +119,10 @@ pub(crate) fn transport(
             &mut relocations,
             &mut moved_leaves,
         )?;
-        (package_storage_type, BTreeMap::new())
+        (
+            package_storage_type,
+            super::references::ReferenceStorageMap::new(),
+        )
     } else {
         let package = package_storage_type
             .map(|storage| {

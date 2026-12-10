@@ -26,12 +26,12 @@ enum Source {
 }
 
 pub(crate) struct StoredEffects {
-    pub(super) native_roots: BTreeMap<
+    pub(super) native_roots: SortedMap<
         (MachineId, semantic_vocabulary::OperationId),
         Vec<target_operations::TargetReferenceOrigin>,
     >,
     machines: DenseIdMap<MachineId, Result<Vec<Effect>, &'static str>>,
-    provider_outputs: BTreeMap<(BoundaryMachineId, u32), (StructuralTypeId, StructuralAccess)>,
+    provider_outputs: SortedMap<(BoundaryMachineId, u32), (StructuralTypeId, StructuralAccess)>,
     pub(crate) observations:
         DenseIdMap<MachineId, terminal_semantics::descriptor_results::DescriptorSourceObservations>,
     pub(crate) access_results: DenseIdMap<
@@ -256,8 +256,8 @@ pub(crate) fn catalog(
         .filter(|function| writable_slots(function, types))
         .collect::<Vec<_>>();
     let mut effects = StoredEffects {
-        native_roots: BTreeMap::new(),
-        provider_outputs: BTreeMap::new(),
+        native_roots: SortedMap::new(),
+        provider_outputs: SortedMap::new(),
         observations: DenseIdMap::new(),
         access_results: DenseIdMap::new(),
         machines: candidates
@@ -301,7 +301,7 @@ pub(crate) fn catalog(
             }
         }
     }
-    let mut preserved_boundaries = BTreeSet::new();
+    let mut preserved_boundaries = crate::target_lowering::dense_id_map::DenseIdSet::new();
     for boundary in boundaries {
         if boundaries
             .iter()
@@ -606,7 +606,7 @@ pub(crate) fn stage(
             .ok_or_else(|| invalid("effect formal has no corresponding actual argument"))?;
         window_storage(function, types, live, argument.place, &argument.path)
     };
-    let mut destinations = BTreeSet::new();
+    let mut destinations = Vec::new();
     for (effect, formal) in effects.iter().flat_map(|effect| {
         effect
             .destinations
@@ -614,11 +614,12 @@ pub(crate) fn stage(
             .map(move |formal| (effect, formal))
     }) {
         let destination = actual(formal)?;
-        if !destinations.insert(destination.clone()) {
+        if destinations.contains(&destination) {
             return Err(invalid(
                 "stored-reference effects overlap at one destination",
             ));
         }
+        destinations.push(destination.clone());
         let carrier_type = source_contract(function, live, destination.0)
             .and_then(|ty| leaf_type(types, ty, &destination.1))
             .ok_or_else(|| invalid("destination has no structural carrier type"))?;

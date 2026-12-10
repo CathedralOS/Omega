@@ -4,7 +4,6 @@ use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use semantic_vocabulary::StructuralFieldId;
-use std::collections::BTreeSet;
 use target_operations::TargetUnitOperation;
 use terminal_psi::{
     StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralPathSegment,
@@ -74,7 +73,7 @@ pub(crate) fn move_field(
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let mut relocations = Vec::new();
-    let mut moved_leaves = BTreeSet::new();
+    let mut moved_leaves = Vec::new();
     let (storage, storage_path) =
         if super::references::contains_reference(types, result.structural_type) {
             super::references::window_storage(function, types, site.live, source.place(), &path)?
@@ -235,7 +234,7 @@ pub(crate) fn store_field(
         }
     }
     let mut relocations = Vec::new();
-    let mut moved_leaves = BTreeSet::new();
+    let mut moved_leaves = Vec::new();
     super::references::subtree_leaves(
         function,
         types,

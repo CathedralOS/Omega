@@ -9,6 +9,7 @@
 */
 use super::{LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::SortedMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use optimization_unit_semantics::access_references::validate_backing;
@@ -16,7 +17,6 @@ use optimization_unit_semantics::descriptor_results::access_results::agree;
 use optimization_unit_semantics::descriptor_results::access_results::reconcile;
 use optimization_unit_semantics::structural_borrowed_storage_projection;
 use semantic_vocabulary::{PlaceId, StructuralTypeId};
-use std::collections::{BTreeMap, BTreeSet};
 use target_operations::{ReferenceRoot, TargetAccessInterpretation};
 use target_operations::{TargetStructuralArgument, TargetStructuralParameter, TargetUnitOperation};
 use terminal_psi::structural_access_covers as access_covers;
@@ -40,6 +40,9 @@ pub(crate) struct ReferenceStorage {
     pub(crate) referent: StructuralTypeId,
     pub(crate) placed: Option<target_operations::TargetAccessInterpretation>,
 }
+
+pub(crate) type ReferenceStorageMap =
+    SortedMap<(PlaceId, Vec<StructuralPathSegment>), ReferenceStorage>;
 
 mod package_fields;
 pub(crate) use package_fields::OpenedReferenceField;

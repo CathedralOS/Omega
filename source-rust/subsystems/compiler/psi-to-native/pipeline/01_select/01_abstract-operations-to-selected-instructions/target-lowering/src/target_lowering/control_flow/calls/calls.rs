@@ -17,7 +17,6 @@ use calling_conventions::ValueLocation;
 use semantic_vocabulary::{
     MachineId, ObligationId, OperationId, PlaceId, StructuralTypeId, ValueId,
 };
-use std::collections::BTreeMap;
 use target::NativeTarget;
 use target_operations::TargetStructuralResultContract;
 use target_operations::{
@@ -403,7 +402,7 @@ fn land_result(
     call: &Invocation<'_>,
     declaration: AbstractCallSignature<'_>,
     structural_home: Option<TargetStructuralHomeRequirement>,
-    moved: &BTreeMap<(PlaceId, Vec<StructuralPathSegment>), super::references::ReferenceStorage>,
+    moved: &super::references::ReferenceStorageMap,
     function: &AbstractFunction,
     types: &StructuralTypeLookup<'_>,
     live: &mut LiveDefinitions,

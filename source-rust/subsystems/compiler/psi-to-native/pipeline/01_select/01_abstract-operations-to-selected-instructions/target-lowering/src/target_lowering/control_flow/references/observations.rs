@@ -202,7 +202,7 @@ pub(crate) fn observe(
 }
 
 fn sources_at_storage<'snapshot>(
-    snapshot: &'snapshot BTreeMap<
+    snapshot: &'snapshot std::collections::BTreeMap<
         terminal_semantics::descriptor_lifetimes::DescriptorLocation,
         terminal_semantics::descriptor_results::DescriptorSourceObservation,
     >,

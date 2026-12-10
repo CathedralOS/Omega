@@ -196,8 +196,8 @@ use terminal_psi::structural_access_covers as access_covers;
 pub(crate) fn moved_argument_leaves(
     live: &LiveDefinitions,
     arguments: &[StructuralArgument],
-) -> BTreeMap<(PlaceId, Vec<StructuralPathSegment>), ReferenceStorage> {
-    let mut moved = BTreeMap::new();
+) -> ReferenceStorageMap {
+    let mut moved = ReferenceStorageMap::new();
     for argument in arguments {
         if argument.access != StructuralAccess::Owned
             || argument.path.contains(&StructuralPathSegment::Referent)
@@ -217,10 +217,7 @@ pub(crate) fn moved_argument_leaves(
     moved
 }
 
-pub(crate) fn commit_argument_moves(
-    live: &mut LiveDefinitions,
-    moved: &BTreeMap<(PlaceId, Vec<StructuralPathSegment>), ReferenceStorage>,
-) {
+pub(crate) fn commit_argument_moves(live: &mut LiveDefinitions, moved: &ReferenceStorageMap) {
     for key in moved.keys() {
         live.references.remove(key);
     }
@@ -269,7 +266,7 @@ pub(crate) fn call_results(
     result: &StructuralOperationResult,
     structural_arguments: &[StructuralArgument],
     live: &mut LiveDefinitions,
-    moved: &BTreeMap<(PlaceId, Vec<StructuralPathSegment>), ReferenceStorage>,
+    moved: &ReferenceStorageMap,
 ) -> Result<Vec<target_operations::TargetReferenceResult>, LoweringError> {
     if !contains_reference(types, result.structural_type) {
         return Ok(Vec::new());
