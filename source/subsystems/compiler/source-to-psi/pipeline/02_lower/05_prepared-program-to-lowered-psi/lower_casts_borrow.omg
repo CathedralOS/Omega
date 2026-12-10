@@ -497,6 +497,90 @@ public machine emit_decl_contracts(
     |lcon|::emit_decl_contracts_imm(src, prog, did, want_kind, emit_op, 0, subst_did, subst_ca, res_vid, err_pos, ir)
 }
 
+// Retire the named locals introduced by a normally completing expression scope.
+// The caller hides bindings after emitting these calls.
+public machine retire_expression_locals(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    scope_start: u64,
+    pos: u64,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
+    walk(src, prog, scope_start, ir.place_count, pos, ir)
+
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        scope_start: u64,
+        pid: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        terminates?
+    {
+        transition {
+            pid <= scope_start -> true,
+            pid < |fir|::MAX_PLACES -> retire(src, prog, scope_start, pid, pos, ir),
+            _ -> |fir|::fail_ir(ir, pos)
+        }
+    }
+
+    machine retire(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        scope_start: u64,
+        pid: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        requires pid > scope_start, pid < |fir|::MAX_PLACES
+        terminates?
+    {
+        let place: |fir|::Place = ir.places[pid];
+        let cleanup: u64 = |fir|::type_cleanup_decl(prog, place.type_id);
+        let need_cleanup: bool = place.kind == |fir|::PLACE_LOCAL && place.name_len > 0 && ir.place_consumed[pid] == 0 && cleanup > 0 && cleanup != ir.decl_id;
+        let ok: bool = match need_cleanup {
+            true -> emit_cleanup(src, prog, pid, place.type_id, cleanup, pos, ir),
+            _ -> true
+        };
+        transition ok {
+            true -> walk(src, prog, scope_start, pid - 1, pos, ir),
+            _ -> |fir|::fail_ir(ir, pos)
+        }
+    }
+
+    machine emit_cleanup(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        pid: u64,
+        ty: u16,
+        cleanup: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        requires pid < |fir|::MAX_PLACES
+        terminates?
+    {
+        let value: u64 = |lcor|::emit_val_inst_local(|fir|::OP_MOVE, ty, pid, |fir|::FIELD_WHOLE, 0, pos, ir);
+        let arg: u64 = match value > 0 {
+            true -> |fir|::push_call_arg(ir, value, pos),
+            _ -> 0
+        };
+        let ok: bool = arg > 0 && emit_decl_contracts(src, prog, cleanup, |arena|::CONTRACT_REQUIRES, |fir|::OP_ASSERT_REQ, cleanup, arg, 0, pos, ir)
+            && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALL, type_id: |fir|::TY_UNIT, arg0: cleanup, arg1: arg, imm: 1, src_tok: pos,.. }, pos) > 0;
+        match ok {
+            true -> {
+                ir.place_consumed[pid] = 1;
+            },
+            _ -> {
+            }
+        };
+        ok
+    }
+}
+
 machine emit_probe_clauses_rec(
     src: @[u8],
     prog: @|pops|::ProgramArena,
