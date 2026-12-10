@@ -12,6 +12,8 @@ use hierarchy.omg as hi;
 use ordered_roots.omg as ord;
 use retained.omg as ret;
 use retained_rows.omg as rrows;
+use paged.omg as pg;
+use interners.omg as itxt;
 
 public data ArenaTestBufs {
     hset_a: |hs|::HandleSet;
@@ -523,4 +525,152 @@ public machine test_retained_arena_and_rows(
 
     |rrows|::roster_truncate(@mutable records[..], @order_a[..], @mutable len_a, 1u64);
     require_true(len_a == 1u64 && records[0u64].live && !records[2u64].live && !records[3u64].live);
+}
+
+public machine test_paged_arena_and_text_interner(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+    terminates?
+{
+    // Frontier containment and span_since across same-page and new-page transitions.
+    let f0: |pg|::PagedArenaFrontier = |pg|::frontier_default();
+    require_true(|pg|::frontier_is_valid(f0));
+    let f_same: |pg|::PagedArenaFrontier = |pg|::PagedArenaFrontier { generation: 1u32, next_arena_index: 2u32 };
+    let f_end1: |pg|::PagedArenaFrontier = |pg|::PagedArenaFrontier { generation: 1u32, next_arena_index: 4u32 };
+    require_true(!|pg|::frontier_contains(f_same, |h|::handle_from_parts(1u32, 1u32)));
+    require_true(|pg|::frontier_contains(f_same, |h|::handle_from_parts(2u32, 1u32)));
+    require_true(|pg|::frontier_contains(f_same, |h|::handle_from_parts(1u32, 2u32)));
+    let sp_same: |h|::HandleSpan = |pg|::span_since_frontier(f_same, f_end1);
+    require_true(sp_same.start.arena_index == 2u32 && sp_same.start.generation == 1u32 && sp_same.count == 2u32);
+    let f_next: |pg|::PagedArenaFrontier = |pg|::PagedArenaFrontier { generation: 2u32, next_arena_index: 2u32 };
+    let sp_next: |h|::HandleSpan = |pg|::span_since_frontier(f_end1, f_next);
+    require_true(sp_next.start.arena_index == 1u32 && sp_next.start.generation == 2u32 && sp_next.count == 1u32);
+
+    // Sparse out-of-order page insertion, dense O(1) directory lookup, and take_pages_from split.
+    mutable pages: [|pg|::PageEntry; 8];
+    mutable page_count: u64 = 0u64;
+    mutable positions: [u32; 32];
+    mutable pos_len: u64 = 0u64;
+    mutable page_base: u32 = 0u32;
+    require_true(|pg|::insert_page_sorted(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        1u32,
+        |pg|::PageEntry { generation: 20u32, live_count: 3u64, storage_len: 3u64 }
+    ));
+    require_true(|pg|::insert_page_sorted(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        1u32,
+        |pg|::PageEntry { generation: 10u32, live_count: 2u64, storage_len: 2u64 }
+    ));
+    require_true(|pg|::insert_page_sorted(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        1u32,
+        |pg|::PageEntry { generation: 15u32, live_count: 4u64, storage_len: 4u64 }
+    ));
+    // Reject duplicate and <= first_generation.
+    require_true(!|pg|::insert_page_sorted(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        1u32,
+        |pg|::PageEntry { generation: 15u32, live_count: 1u64, storage_len: 1u64 }
+    ));
+    require_true(page_count == 3u64 && page_base == 10u32 && pos_len == 11u64);
+    require_true(|pg|::lookup_page_position(@positions[..], pos_len, page_base, 10u32) == 0u64);
+    require_true(|pg|::lookup_page_position(@positions[..], pos_len, page_base, 15u32) == 1u64);
+    require_true(|pg|::lookup_page_position(@positions[..], pos_len, page_base, 20u32) == 2u64);
+    require_true(|pg|::lookup_page_position(@positions[..], pos_len, page_base, 14u32) == |pg|::NO_PAGE_POSITION);
+    require_true(|pg|::latest_generation(@pages[..], page_count, 12u32) == 20u32);
+    require_true(|pg|::paged_page_count(1u32, 20u32) == 20u64);
+    require_true(|pg|::validate_decoded_pages(1u32, 20u32, 1u64, @pages[..], page_count, 10u64));
+    require_true(!|pg|::validate_decoded_pages(1u32, 20u32, 1u64, @pages[..], page_count, 11u64));
+
+    mutable taken_pages: [|pg|::PageEntry; 8];
+    mutable taken_positions: [u32; 32];
+    mutable taken_pos_len: u64 = 0u64;
+    mutable taken_base: u32 = 0u32;
+    let split_res: |pg|::SplitPagesResult = |pg|::take_pages_from(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        1u32,
+        15u32,
+        @mutable taken_pages[..],
+        @mutable taken_positions[..],
+        @mutable taken_pos_len,
+        @mutable taken_base
+    );
+    require_true(split_res.ok && split_res.kept_count == 1u64 && split_res.taken_count == 2u64 && split_res.taken_active == 7u64);
+    require_true(|pg|::lookup_page_position(@positions[..], pos_len, page_base, 10u32) == 0u64);
+    require_true(|pg|::lookup_page_position(@positions[..], pos_len, page_base, 15u32) == |pg|::NO_PAGE_POSITION);
+    require_true(|pg|::lookup_page_position(@taken_positions[..], taken_pos_len, taken_base, 15u32) == 0u64);
+    require_true(|pg|::lookup_page_position(@taken_positions[..], taken_pos_len, taken_base, 20u32) == 1u64);
+
+    // Geometric text_position across page boundaries (256, 512, 1024).
+    let tp0: |itxt|::TextPosition = |itxt|::text_position(0u64);
+    let tp255: |itxt|::TextPosition = |itxt|::text_position(255u64);
+    let tp256: |itxt|::TextPosition = |itxt|::text_position(256u64);
+    let tp767: |itxt|::TextPosition = |itxt|::text_position(767u64);
+    let tp768: |itxt|::TextPosition = |itxt|::text_position(768u64);
+    require_true(tp0.page == 0u64 && tp0.offset == 0u64);
+    require_true(tp255.page == 0u64 && tp255.offset == 255u64);
+    require_true(tp256.page == 1u64 && tp256.offset == 0u64);
+    require_true(tp767.page == 1u64 && tp767.offset == 511u64);
+    require_true(tp768.page == 2u64 && tp768.offset == 0u64);
+
+    // Text hashing, open-addressing probe/insert, fork prefix routing, and shared-prefix skip.
+    let alpha_bytes: [u8; 5] = [97u8, 108u8, 112u8, 104u8, 97u8];
+    let beta_bytes: [u8; 4] = [98u8, 101u8, 116u8, 97u8];
+    let tag_a: u32 = |itxt|::text_tag(@alpha_bytes[..]);
+    let tag_b: u32 = |itxt|::text_tag(@beta_bytes[..]);
+    require_true(tag_a != tag_b);
+    mutable words: [u64; 16];
+    require_true(|itxt|::text_index_insert(@mutable words[..], |itxt|::index_word(tag_a, 0u64)));
+    require_true(|itxt|::text_index_insert(@mutable words[..], |itxt|::index_word(tag_b, 1u64)));
+    let p_a: |itxt|::IndexProbeResult = |itxt|::text_index_probe(@words[..], tag_a, 0u64);
+    let p_b: |itxt|::IndexProbeResult = |itxt|::text_index_probe(@words[..], tag_b, 1u64);
+    let p_miss: |itxt|::IndexProbeResult = |itxt|::text_index_probe(@words[..], tag_a, 9u64);
+    require_true(p_a.found && p_a.slot == 0u64);
+    require_true(p_b.found && p_b.slot == 1u64);
+    require_true(!p_miss.found);
+
+    let pfx_parent: [|itxt|::TextPrefixMeta; 1] = [|itxt|::TextPrefixMeta { start: 0u64, end: 10u64, storage_id: 1u64 }];
+    let pfx_child: [|itxt|::TextPrefixMeta; 2] = [
+        |itxt|::TextPrefixMeta { start: 0u64, end: 10u64, storage_id: 1u64 },
+        |itxt|::TextPrefixMeta { start: 10u64, end: 15u64, storage_id: 2u64 }
+    ];
+    let routed_p: |itxt|::PrefixSlotResult = |itxt|::route_text_slot(@pfx_child[..], 2u64, 15u64, 3u64, 12u64);
+    let routed_l: |itxt|::PrefixSlotResult = |itxt|::route_text_slot(@pfx_child[..], 2u64, 15u64, 3u64, 17u64);
+    require_true(routed_p.found && routed_p.storage_id == 2u64 && routed_p.local_slot == 2u64);
+    require_true(routed_l.found && routed_l.storage_id == 3u64 && routed_l.local_slot == 2u64);
+    // Parent's local (storage_id=2) matches child's second prefix -> skip all 15 shared slots!
+    let skip: u64 = |itxt|::shared_prefix_skip(@pfx_parent[..], 1u64, 10u64, 2u64, @pfx_child[..], 2u64, 15u64, 3u64, 16u64);
+    require_true(skip == 15u64);
+
+    // Renumbering bijection check: accepts permutations, rejects duplicates and out-of-range.
+    let good_perm: [u32; 3] = [2u32, 0u32, 1u32];
+    let dup_perm: [u32; 3] = [0u32, 1u32, 1u32];
+    let oob_perm: [u32; 3] = [0u32, 1u32, 4u32];
+    mutable seen: [bool; 4];
+    require_true(|itxt|::validate_renumbering(@good_perm[..], 3u64, @mutable seen[..]));
+    require_true(!|itxt|::validate_renumbering(@dup_perm[..], 3u64, @mutable seen[..]));
+    require_true(!|itxt|::validate_renumbering(@oob_perm[..], 3u64, @mutable seen[..]));
 }

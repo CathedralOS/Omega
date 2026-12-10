@@ -1,0 +1,498 @@
+// Paged arena generation directory, frontier tracking, and generation-threshold split.
+// 1:1 port of the pure paging and directory mechanics in
+// `source-rust/foundation/arena/src/paged/paged.rs`.
+
+use handles.omg as h;
+
+public const NO_PAGE_POSITION: u64 = 0xFFFF_FFFF_FFFF_FFFFu64;
+
+public data PagedArenaFrontier [copy] {
+    generation: u32;
+    next_arena_index: u32;
+}
+
+public data PageEntry [copy] {
+    generation: u32;
+    live_count: u64;
+    storage_len: u64;
+}
+
+public data SplitPagesResult [copy] {
+    ok: bool;
+    kept_count: u64;
+    taken_count: u64;
+    taken_active: u64;
+}
+
+public machine frontier_default(
+) -> PagedArenaFrontier {
+    PagedArenaFrontier { generation: 1u32, next_arena_index: 1u32 }
+}
+
+public machine frontier_is_valid(
+    frontier: PagedArenaFrontier
+) -> bool {
+    frontier.generation > 0u32 && frontier.next_arena_index > 0u32
+}
+
+// Mirrors `PagedArenaFrontier::contains`.
+public machine frontier_contains(
+    frontier: PagedArenaFrontier,
+    handle: |h|::Handle
+) -> bool {
+    match handle.generation > frontier.generation {
+        true -> true,
+        false -> handle.generation == frontier.generation && handle.arena_index >= frontier.next_arena_index
+    }
+}
+
+// Mirrors `PagedArenaSet::span_since`.
+public machine span_since_frontier(
+    frontier: PagedArenaFrontier,
+    end: PagedArenaFrontier
+) -> |h|::HandleSpan {
+    let start: u32 = match frontier.generation == end.generation {
+        true -> frontier.next_arena_index,
+        false -> 1u32
+    };
+    match end.next_arena_index > start {
+        true -> {
+            let count: u32 = end.next_arena_index - start;
+            |h|::span_from_parts(|h|::handle_from_parts(start, end.generation), count)
+        },
+        false -> |h|::span_empty()
+    }
+}
+
+// Mirrors `PagedArenaSet::page_count`.
+public machine paged_page_count(
+    first_generation: u32,
+    current_generation: u32
+) -> u64 {
+    match current_generation >= first_generation {
+        true -> 1u64 + ((current_generation - first_generation) as u64),
+        false -> 0u64
+    }
+}
+
+// Mirrors `PagedArenaSet::latest_generation`.
+public machine latest_generation(
+    additional_pages: @[PageEntry],
+    additional_count: u64,
+    current_generation: u32
+) -> u32 {
+    match additional_count > 0u64 {
+        false -> current_generation,
+        true -> {
+            let last_idx: u64 = additional_count - 1u64;
+            match last_idx < additional_pages.length {
+                false -> current_generation,
+                true -> {
+                    let last_gen: u32 = additional_pages[last_idx].generation;
+                    match last_gen > current_generation {
+                        true -> last_gen,
+                        false -> current_generation
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(1) lookup in the dense `page_positions` directory spanning `page_base..=last_gen`.
+// Mirrors `PagedArenaSet::page_position`.
+public machine lookup_page_position(
+    page_positions: @[u32],
+    positions_len: u64,
+    page_base: u32,
+    generation: u32
+) -> u64 {
+    match page_base == 0u32 {
+        true -> NO_PAGE_POSITION,
+        false ->
+            match generation >= page_base {
+                false -> NO_PAGE_POSITION,
+                true -> {
+                    let offset: u64 = (generation - page_base) as u64;
+                    match offset < positions_len {
+                        false -> NO_PAGE_POSITION,
+                        true ->
+                            match offset < page_positions.length {
+                                false -> NO_PAGE_POSITION,
+                                true -> {
+                                    let encoded: u32 = page_positions[offset];
+                                    match encoded > 0u32 {
+                                        true -> (encoded - 1u32) as u64,
+                                        false -> NO_PAGE_POSITION
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine zero_u32_loop(
+    buf: @mutable [u32],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            buf[idx] = 0u32;
+            zero_u32_loop(buf, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine fill_positions_loop(
+    additional_pages: @[PageEntry],
+    additional_count: u64,
+    first_gen: u32,
+    page_positions: @mutable [u32],
+    span: u64,
+    pos: u64
+) -> bool
+    requires additional_count <= additional_pages.length
+    requires span <= page_positions.length
+    terminates?
+{
+    match pos < additional_count {
+        false -> true,
+        true -> {
+            let gen: u32 = additional_pages[pos].generation;
+            match gen >= first_gen {
+                false -> false,
+                true -> {
+                    let offset: u64 = (gen - first_gen) as u64;
+                    match offset < span {
+                        false -> false,
+                        true ->
+                            match offset < page_positions.length {
+                                false -> false,
+                                true ->
+                                    match pos < 0xFFFF_FFFEu64 {
+                                        false -> false,
+                                        true -> {
+                                            page_positions[offset] = (pos + 1u64) as u32;
+                                            fill_positions_loop(additional_pages, additional_count, first_gen, page_positions, span, pos + 1u64)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass exact-span rebuild of `page_positions` from sorted `additional_pages`.
+// Mirrors the optimized `PagedArenaSet::index_page_positions`.
+public machine index_page_positions(
+    additional_pages: @[PageEntry],
+    additional_count: u64,
+    page_positions: @mutable [u32],
+    positions_len_out: @mutable u64,
+    page_base_out: @mutable u32
+) -> bool
+    terminates?
+{
+    match additional_count == 0u64 {
+        true -> {
+            $positions_len_out = 0u64;
+            $page_base_out = 0u32;
+            true
+        },
+        false ->
+            match additional_count <= additional_pages.length {
+                false -> false,
+                true -> {
+                    let first_gen: u32 = additional_pages[0u64].generation;
+                    let last_idx: u64 = additional_count - 1u64;
+                    let last_gen: u32 = additional_pages[last_idx].generation;
+                    match last_gen >= first_gen {
+                        false -> false,
+                        true -> {
+                            let span: u64 = ((last_gen - first_gen) as u64) + 1u64;
+                            match span <= page_positions.length {
+                                false -> false,
+                                true -> {
+                                    zero_u32_loop(page_positions, span, 0u64);
+                                    $page_base_out = first_gen;
+                                    $positions_len_out = span;
+                                    fill_positions_loop(additional_pages, additional_count, first_gen, page_positions, span, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine partition_generation_loop(
+    additional_pages: @[PageEntry],
+    lo: u64,
+    hi: u64,
+    target_generation: u32
+) -> u64
+    requires hi <= additional_pages.length
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match additional_pages[mid].generation < target_generation {
+                true -> partition_generation_loop(additional_pages, mid + 1u64, hi, target_generation),
+                false -> partition_generation_loop(additional_pages, lo, mid, target_generation)
+            }
+        }
+    }
+}
+
+// O(log P) partition point for the first additional page with `generation >= target_generation`.
+public machine first_page_at_or_after(
+    additional_pages: @[PageEntry],
+    additional_count: u64,
+    target_generation: u32
+) -> u64
+    terminates?
+{
+    match additional_count <= additional_pages.length {
+        true -> partition_generation_loop(additional_pages, 0u64, additional_count, target_generation),
+        false -> 0u64
+    }
+}
+
+machine shift_pages_right(
+    pages: @mutable [PageEntry],
+    insert_at: u64,
+    cur: u64
+)
+    requires cur < pages.length
+    terminates?
+{
+    match cur > insert_at {
+        true -> {
+            let prev: u64 = cur - 1u64;
+            pages[cur] = pages[prev];
+            shift_pages_right(pages, insert_at, prev)
+        },
+        false -> {
+        }
+    }
+}
+
+// Inserts a page in ascending generation order (rejecting duplicates or `<= first_generation`)
+// and rebuilds `page_positions` in a single pass. Mirrors `PagedArenaSet::insert_page`.
+public machine insert_page_sorted(
+    additional_pages: @mutable [PageEntry],
+    additional_count: @mutable u64,
+    page_positions: @mutable [u32],
+    positions_len: @mutable u64,
+    page_base: @mutable u32,
+    first_generation: u32,
+    entry: PageEntry
+) -> bool
+    terminates?
+{
+    let count: u64 = $additional_count;
+    match entry.generation > first_generation {
+        false -> false,
+        true ->
+            match count < additional_pages.length {
+                false -> false,
+                true -> {
+                    let pos: u64 = first_page_at_or_after(additional_pages, count, entry.generation);
+                    match pos <= count {
+                        false -> false,
+                        true -> {
+                            let dup: bool = match pos < count {
+                                true -> additional_pages[pos].generation == entry.generation,
+                                false -> false
+                            };
+                            match dup {
+                                true -> false,
+                                false -> {
+                                    shift_pages_right(additional_pages, pos, count);
+                                    additional_pages[pos] = entry;
+                                    let next_count: u64 = count + 1u64;
+                                    $additional_count = next_count;
+                                    index_page_positions(additional_pages, next_count, page_positions, positions_len, page_base)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine copy_taken_pages_loop(
+    src: @[PageEntry],
+    dst: @mutable [PageEntry],
+    split: u64,
+    total: u64,
+    idx: u64,
+    active_acc: u64
+) -> u64
+    requires total <= src.length
+    requires split <= total
+    requires (total - split) <= dst.length
+    terminates?
+{
+    match idx < total - split {
+        false -> active_acc,
+        true ->
+            match idx < dst.length {
+                false -> active_acc,
+                true -> {
+                    let entry: PageEntry = src[split + idx];
+                    dst[idx] = entry;
+                    let room: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 - active_acc;
+                    let next_active: u64 = match entry.live_count <= room {
+                        true -> active_acc + entry.live_count,
+                        false -> 0xFFFF_FFFF_FFFF_FFFFu64
+                    };
+                    copy_taken_pages_loop(src, dst, split, total, idx + 1u64, next_active)
+                }
+            }
+    }
+}
+
+// Mirrors `PagedArenaSet::take_pages_from`: splits all pages with `generation >= split_generation`
+// into `taken_pages` and rebuilds both directories once.
+public machine take_pages_from(
+    additional_pages: @mutable [PageEntry],
+    additional_count: @mutable u64,
+    page_positions: @mutable [u32],
+    positions_len: @mutable u64,
+    page_base: @mutable u32,
+    first_generation: u32,
+    split_generation: u32,
+    taken_pages: @mutable [PageEntry],
+    taken_positions: @mutable [u32],
+    taken_positions_len: @mutable u64,
+    taken_page_base: @mutable u32
+) -> SplitPagesResult
+    terminates?
+{
+    let count: u64 = $additional_count;
+    match split_generation > first_generation {
+        false -> SplitPagesResult {
+                ok: false,
+                kept_count: count,
+                taken_count: 0u64,
+                taken_active: 0u64
+            },
+        true ->
+            match count <= additional_pages.length {
+                false -> SplitPagesResult {
+                        ok: false,
+                        kept_count: count,
+                        taken_count: 0u64,
+                        taken_active: 0u64
+                    },
+                true -> {
+                    let split: u64 = first_page_at_or_after(additional_pages, count, split_generation);
+                    match split <= count {
+                        false -> SplitPagesResult {
+                                ok: false,
+                                kept_count: count,
+                                taken_count: 0u64,
+                                taken_active: 0u64
+                            },
+                        true -> {
+                            let taken_count: u64 = count - split;
+                            match taken_count <= taken_pages.length {
+                                false -> SplitPagesResult {
+                                        ok: false,
+                                        kept_count: count,
+                                        taken_count: 0u64,
+                                        taken_active: 0u64
+                                    },
+                                true -> {
+                                    let taken_active: u64 = copy_taken_pages_loop(additional_pages, taken_pages, split, count, 0u64, 0u64);
+                                    $additional_count = split;
+                                    let kept_ok: bool = index_page_positions(additional_pages, split, page_positions, positions_len, page_base);
+                                    let taken_ok: bool = index_page_positions(taken_pages, taken_count, taken_positions, taken_positions_len, taken_page_base);
+                                    SplitPagesResult {
+                                        ok: kept_ok && taken_ok,
+                                        kept_count: split,
+                                        taken_count: taken_count,
+                                        taken_active: taken_active
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine validate_pages_loop(
+    pages: @[PageEntry],
+    count: u64,
+    idx: u64,
+    prev_gen: u32,
+    live_acc: u64,
+    expected_live: u64
+) -> bool
+    requires count <= pages.length
+    requires live_acc <= expected_live
+    terminates?
+{
+    match idx < count {
+        false -> live_acc == expected_live,
+        true -> {
+            let entry: PageEntry = pages[idx];
+            match entry.generation > prev_gen {
+                false -> false,
+                true ->
+                    match entry.live_count <= expected_live - live_acc {
+                        false -> false,
+                        true -> validate_pages_loop(pages, count, idx + 1u64, entry.generation, live_acc + entry.live_count, expected_live)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors the decode invariant checks in `PagedArenaSet::read`:
+// nonzero `first_generation`, `current_generation >= first_generation`, strictly ascending
+// page generations, and exact live-row sum agreement.
+public machine validate_decoded_pages(
+    first_generation: u32,
+    current_generation: u32,
+    first_live: u64,
+    additional_pages: @[PageEntry],
+    additional_count: u64,
+    expected_active_count: u64
+) -> bool
+    terminates?
+{
+    match first_generation == 0u32 {
+        true -> false,
+        false ->
+            match current_generation < first_generation {
+                true -> false,
+                false ->
+                    match first_live > expected_active_count {
+                        true -> false,
+                        false ->
+                            match additional_count <= additional_pages.length {
+                                false -> false,
+                                true -> validate_pages_loop(additional_pages, additional_count, 0u64, first_generation, first_live, expected_active_count)
+                            }
+                    }
+            }
+    }
+}

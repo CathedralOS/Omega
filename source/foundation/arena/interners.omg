@@ -1,0 +1,490 @@
+// Geometric paged text interner indexing, fork prefix lookup, and renumbering checks.
+// 1:1 port of the pure hashing, paging, probing, prefix-sharing, and bijection
+// validation mechanics in `source-rust/foundation/arena/src/paged/interners.rs`.
+
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {wire}/codec_bytes.omg as cb;
+
+public const FIRST_TEXT_PAGE: u64 = 256u64;
+public const TEXT_PAGES: u64 = 25u64;
+public const FIRST_INDEX_WORDS: u64 = 1024u64;
+public const INDEX_GENERATIONS: u64 = 24u64;
+public const TEXT_HASH_SEED: u64 = 0x517C_C1B7_2722_0A95u64;
+public const TEXT_INDEX_FIB_MULT: u64 = 0x9E37_79B9_7F4A_7C15u64;
+public const NO_TEXT_SLOT: u64 = 0xFFFF_FFFF_FFFF_FFFFu64;
+
+public data TextPosition [copy] {
+    page: u64;
+    offset: u64;
+}
+
+public data TextPrefixMeta [copy] {
+    start: u64;
+    end: u64;
+    storage_id: u64;
+}
+
+public data PrefixSlotResult [copy] {
+    found: bool;
+    storage_id: u64;
+    local_slot: u64;
+}
+
+public data IndexProbeResult [copy] {
+    found: bool;
+    slot: u64;
+    position: u64;
+}
+
+machine text_position_loop(
+    biased: u64,
+    page: u64,
+    page_span: u64
+) -> TextPosition
+    terminates?
+{
+    match page < 24u64 {
+        true ->
+            match page_span <= 0x7FFF_FFFF_FFFF_FFFFu64 {
+                true -> {
+                    let next_span: u64 = page_span * 2u64;
+                    match biased >= next_span {
+                        true -> text_position_loop(biased, page + 1u64, next_span),
+                        false ->
+                            match biased >= page_span {
+                                true -> TextPosition { page: page, offset: biased - page_span },
+                                false -> TextPosition { page: 0u64, offset: 0u64 }
+                            }
+                    }
+                },
+                false -> TextPosition { page: page, offset: 0u64 }
+            },
+        false ->
+            match biased >= page_span {
+                true -> TextPosition { page: page, offset: biased - page_span },
+                false -> TextPosition { page: page, offset: 0u64 }
+            }
+    }
+}
+
+// Mirrors `text_position(slot)`: maps a dense slot to `(page, offset)` across
+// geometric page sizes `256, 512, 1024, ...`.
+public machine text_position(
+    slot: u64
+) -> TextPosition
+    terminates?
+{
+    match slot <= 0xFFFF_FFFFu64 {
+        true -> text_position_loop(slot + FIRST_TEXT_PAGE, 0u64, FIRST_TEXT_PAGE),
+        false -> TextPosition { page: 0u64, offset: 0u64 }
+    }
+}
+
+machine wrapping_mul_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    let prod: u64 in |numeric_policy|::Wrapping = aw * bw;
+    prod as - |numeric_policy|::Wrapping
+}
+
+machine rotl5(
+    value: u64
+) -> u64 {
+    let low59: u64 = value & 0x07FF_FFFF_FFFF_FFFFu64;
+    (low59 << 5u64) | (value >> 59u64)
+}
+
+machine copy_tail_bytes(
+    bytes: @[u8],
+    pos: u64,
+    tail: @mutable [u8; 8],
+    i: u64
+)
+    requires pos <= bytes.length && i <= 8u64
+    terminates?
+{
+    match pos < bytes.length {
+        true ->
+            match i < 8u64 {
+                true -> {
+                    tail[i] = bytes[pos];
+                    copy_tail_bytes(bytes, pos + 1u64, tail, i + 1u64)
+                },
+                false -> {
+                }
+            },
+        false -> {
+        }
+    }
+}
+
+machine hash_bytes_loop(
+    bytes: @[u8],
+    pos: u64,
+    hash: u64
+) -> u64
+    requires pos <= bytes.length
+    terminates?
+{
+    let w: |cb|::OptU64 = |cb|::u64_at(bytes, pos);
+    match w.some && bytes.length - pos >= 8u64 {
+        true -> {
+            let mixed: u64 = wrapping_mul_u64(rotl5(hash) ^ w.value, TEXT_HASH_SEED);
+            hash_bytes_loop(bytes, pos + 8u64, mixed)
+        },
+        false -> {
+            mutable tail: [u8; 8];
+            copy_tail_bytes(bytes, pos, @mutable tail, 0u64);
+            let word: u64 = |cb|::u64_from_le_bytes(tail[0u64], tail[1u64], tail[2u64], tail[3u64], tail[4u64], tail[5u64], tail[6u64], tail[7u64]);
+            wrapping_mul_u64(rotl5(hash) ^ word, TEXT_HASH_SEED)
+        }
+    }
+}
+
+// Bit-exact port of `interners.rs::text_tag`.
+public machine text_tag(
+    bytes: @[u8]
+) -> u32
+    terminates?
+{
+    let final_hash: u64 = hash_bytes_loop(bytes, 0u64, bytes.length);
+    (((final_hash >> 32u64) ^ final_hash) & 0xFFFF_FFFFu64) as u32
+}
+
+// Mirrors `index_word(tag, slot)`.
+public machine index_word(
+    tag: u32,
+    slot: u64
+) -> u64 {
+    let low_slot: u64 = (slot & 0xFFFF_FFFFu64) + 1u64;
+    ((tag as u64) << 32u64) | (low_slot & 0xFFFF_FFFFu64)
+}
+
+// Mirrors `index_start(tag, mask)`.
+public machine index_start(
+    tag: u32,
+    mask: u64
+) -> u64 {
+    (wrapping_mul_u64(tag as u64, TEXT_INDEX_FIB_MULT) >> 32u64) & mask
+}
+
+machine insert_word_loop(
+    words: @mutable [u64],
+    mask: u64,
+    word: u64,
+    pos: u64,
+    steps: u64
+) -> bool
+    requires mask < words.length
+    terminates?
+{
+    match steps < words.length {
+        false -> false,
+        true -> {
+            let cur: u64 = pos & mask;
+            match words[cur] == 0u64 {
+                true -> {
+                    words[cur] = word;
+                    true
+                },
+                false -> insert_word_loop(words, mask, word, (cur + 1u64) & mask, steps + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `TextIndex::insert` into a power-of-two open-addressing table.
+public machine text_index_insert(
+    words: @mutable [u64],
+    word: u64
+) -> bool
+    terminates?
+{
+    match words.length > 0u64 {
+        false -> false,
+        true -> {
+            let mask: u64 = words.length - 1u64;
+            let tag: u32 = ((word >> 32u64) & 0xFFFF_FFFFu64) as u32;
+            let start: u64 = index_start(tag, mask);
+            insert_word_loop(words, mask, word, start, 0u64)
+        }
+    }
+}
+
+machine probe_tag_loop(
+    words: @[u64],
+    mask: u64,
+    tag: u32,
+    expected_slot: u64,
+    pos: u64,
+    steps: u64
+) -> IndexProbeResult
+    requires mask < words.length
+    terminates?
+{
+    match steps < words.length {
+        false -> IndexProbeResult { found: false, slot: NO_TEXT_SLOT, position: pos & mask },
+        true -> {
+            let cur: u64 = pos & mask;
+            let word: u64 = words[cur];
+            match word == 0u64 {
+                true -> IndexProbeResult { found: false, slot: NO_TEXT_SLOT, position: cur },
+                false -> {
+                    let word_tag: u32 = ((word >> 32u64) & 0xFFFF_FFFFu64) as u32;
+                    let raw_slot: u64 = word & 0xFFFF_FFFFu64;
+                    match raw_slot > 0u64 {
+                        true -> {
+                            let slot: u64 = raw_slot - 1u64;
+                            match word_tag == tag && slot == expected_slot {
+                                true -> IndexProbeResult { found: true, slot: slot, position: cur },
+                                false -> probe_tag_loop(words, mask, tag, expected_slot, (cur + 1u64) & mask, steps + 1u64)
+                            }
+                        },
+                        false -> probe_tag_loop(words, mask, tag, expected_slot, (cur + 1u64) & mask, steps + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TextIndex::probe` over `(tag, slot)` open-addressing table.
+public machine text_index_probe(
+    words: @[u64],
+    tag: u32,
+    expected_slot: u64
+) -> IndexProbeResult
+    terminates?
+{
+    match words.length > 0u64 {
+        false -> IndexProbeResult { found: false, slot: NO_TEXT_SLOT, position: 0u64 },
+        true -> {
+            let mask: u64 = words.length - 1u64;
+            let start: u64 = index_start(tag, mask);
+            probe_tag_loop(words, mask, tag, expected_slot, start, 0u64)
+        }
+    }
+}
+
+machine prefix_partition_loop(
+    prefixes: @[TextPrefixMeta],
+    lo: u64,
+    hi: u64,
+    slot: u64
+) -> u64
+    requires hi <= prefixes.length
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match prefixes[mid].end <= slot {
+                true -> prefix_partition_loop(prefixes, mid + 1u64, hi, slot),
+                false -> prefix_partition_loop(prefixes, lo, mid, slot)
+            }
+        }
+    }
+}
+
+// O(log P) fork-prefix routing for `OwnedTextInterner::text`.
+public machine route_text_slot(
+    prefixes: @[TextPrefixMeta],
+    prefix_count: u64,
+    prefix_len: u64,
+    local_storage_id: u64,
+    slot: u64
+) -> PrefixSlotResult
+    terminates?
+{
+    match slot >= 0xFFFF_FFFFu64 {
+        true -> PrefixSlotResult { found: false, storage_id: 0u64, local_slot: 0u64 },
+        false ->
+            match slot >= prefix_len {
+                true -> PrefixSlotResult {
+                        found: true,
+                        storage_id: local_storage_id,
+                        local_slot: slot - prefix_len
+                    },
+                false ->
+                    match prefix_count <= prefixes.length {
+                        false -> PrefixSlotResult { found: false, storage_id: 0u64, local_slot: 0u64 },
+                        true -> {
+                            let pos: u64 = prefix_partition_loop(prefixes, 0u64, prefix_count, slot);
+                            match pos < prefix_count {
+                                false -> PrefixSlotResult { found: false, storage_id: 0u64, local_slot: 0u64 },
+                                true -> {
+                                    let p: TextPrefixMeta = prefixes[pos];
+                                    match slot >= p.start {
+                                        true -> PrefixSlotResult {
+                                                found: true,
+                                                storage_id: p.storage_id,
+                                                local_slot: slot - p.start
+                                            },
+                                        false -> PrefixSlotResult { found: false, storage_id: 0u64, local_slot: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine shared_prefix_loop(
+    left: @[TextPrefixMeta],
+    left_count: u64,
+    right: @[TextPrefixMeta],
+    right_count: u64,
+    idx: u64,
+    start: u64
+) -> u64
+    requires left_count <= left.length
+    requires right_count <= right.length
+    terminates?
+{
+    match idx < left_count {
+        false -> start,
+        true ->
+            match idx < right_count {
+                false -> start,
+                true -> {
+                    let lp: TextPrefixMeta = left[idx];
+                    let rp: TextPrefixMeta = right[idx];
+                    match lp.start == start && rp.start == start && lp.end == rp.end && lp.storage_id == rp.storage_id {
+                        true -> shared_prefix_loop(left, left_count, right, right_count, idx + 1u64, lp.end),
+                        false -> start
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors the O(1) shared-prefix skip added to `OwnedTextInterner::eq`.
+public machine shared_prefix_skip(
+    left: @[TextPrefixMeta],
+    left_count: u64,
+    left_prefix_len: u64,
+    left_local_id: u64,
+    right: @[TextPrefixMeta],
+    right_count: u64,
+    right_prefix_len: u64,
+    right_local_id: u64,
+    total_len: u64
+) -> u64
+    terminates?
+{
+    match left_count <= left.length {
+        false -> 0u64,
+        true ->
+            match right_count <= right.length {
+                false -> 0u64,
+                true -> {
+                    let base: u64 = shared_prefix_loop(left, left_count, right, right_count, 0u64, 0u64);
+                    match base == left_prefix_len && left_count < right_count {
+                        true -> {
+                            let rp: TextPrefixMeta = right[left_count];
+                            match rp.start == base && rp.storage_id == left_local_id {
+                                true ->
+                                    match rp.end < total_len {
+                                        true -> rp.end,
+                                        false -> total_len
+                                    },
+                                false -> base
+                            }
+                        },
+                        false ->
+                            match base == right_prefix_len && right_count < left_count {
+                                true -> {
+                                    let lp: TextPrefixMeta = left[right_count];
+                                    match lp.start == base && lp.storage_id == right_local_id {
+                                        true ->
+                                            match lp.end < total_len {
+                                                true -> lp.end,
+                                                false -> total_len
+                                            },
+                                        false -> base
+                                    }
+                                },
+                                false -> base
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine zero_seen_loop(
+    seen: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= seen.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            seen[idx] = false;
+            zero_seen_loop(seen, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine check_renumber_loop(
+    numbers: @[u32],
+    count: u64,
+    seen: @mutable [bool],
+    idx: u64
+) -> bool
+    requires count <= numbers.length
+    requires count <= seen.length
+    terminates?
+{
+    match idx < count {
+        false -> true,
+        true -> {
+            let target: u64 = numbers[idx] as u64;
+            match target < count {
+                false -> false,
+                true ->
+                    match target < seen.length {
+                        false -> false,
+                        true ->
+                            match seen[target] {
+                                true -> false,
+                                false -> {
+                                    seen[target] = true;
+                                    check_renumber_loop(numbers, count, seen, idx + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors the bijection check in `OwnedTextInterner::write_renumbered`.
+public machine validate_renumbering(
+    numbers: @[u32],
+    count: u64,
+    seen_scratch: @mutable [bool]
+) -> bool
+    terminates?
+{
+    match numbers.length == count {
+        false -> false,
+        true ->
+            match count <= seen_scratch.length {
+                false -> false,
+                true -> {
+                    zero_seen_loop(seen_scratch, count, 0u64);
+                    check_renumber_loop(numbers, count, seen_scratch, 0u64)
+                }
+            }
+    }
+}

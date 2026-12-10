@@ -358,10 +358,9 @@ impl<T: Default> PagedArenaSet<T> {
         let pages = self.additional_pages.split_off(split);
         let mut taken = Self::with_generation(self.first_generation);
         taken.current_generation = self.current_generation.max(generation);
-        for (page_generation, page) in pages {
-            taken.active_count += page.len();
-            taken.insert_page(page_generation, page);
-        }
+        taken.active_count = pages.iter().map(|(_, page)| page.len()).sum();
+        taken.additional_pages = pages;
+        taken.index_page_positions();
         self.active_count -= taken.active_count;
         self.index_page_positions();
         self.current_generation = restored_current;
@@ -459,13 +458,11 @@ impl<T: Default> PagedArenaSet<T> {
     where
         T: Clone,
     {
-        let values = self
-            .span(first)
-            .into_iter()
-            .flatten()
-            .chain(self.span(second).into_iter().flatten())
-            .cloned()
-            .collect::<Vec<_>>();
+        let first_items = self.span(first).unwrap_or(&[]);
+        let second_items = self.span(second).unwrap_or(&[]);
+        let mut values = Vec::with_capacity(first_items.len() + second_items.len());
+        values.extend_from_slice(first_items);
+        values.extend_from_slice(second_items);
         self.insert_many(values)
     }
 
@@ -686,9 +683,22 @@ impl<T: Default> PagedArenaSet<T> {
 
     fn index_page_positions(&mut self) {
         self.page_positions.clear();
-        self.page_base = self.additional_pages.first().map_or(0, |(base, _)| *base);
-        for position in 0..self.additional_pages.len() {
-            self.record_page_position(self.additional_pages[position].0, position);
+        let Some(&(first_generation, _)) = self.additional_pages.first() else {
+            self.page_base = 0;
+            return;
+        };
+        let last_generation = self.additional_pages.last().expect("non-empty pages").0;
+        self.page_base = first_generation;
+        let span = usize::try_from(last_generation - first_generation)
+            .expect("paged arena generation exceeds usize")
+            .checked_add(1)
+            .expect("paged arena directory exceeds usize");
+        self.page_positions.resize(span, 0);
+        for (position, &(generation, _)) in self.additional_pages.iter().enumerate() {
+            let offset = usize::try_from(generation - first_generation)
+                .expect("paged arena generation exceeds usize");
+            self.page_positions[offset] =
+                u32::try_from(position + 1).expect("paged arena page roster overflow");
         }
     }
 
