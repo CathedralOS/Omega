@@ -1083,6 +1083,9 @@ public machine lower_inline_record_lit_by_did(
         let is_sub_match: bool = cur < 4088 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_MATCH;
         let is_sub_at: bool = |lcor|::tok_kind(ts, vi) == |lex|::TOK_AT;
         let b_fty_vf: u16 = |fir|::strip_domains(prog, fi.type_id);
+        let is_array_view: bool = b_fty_vf == |fir|::TY_SLICE && is_sub_at && vi < 4088 && ((|lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_IDENT
+            && |lcor|::tok_kind(ts, vi + 2) == |lex|::TOK_LBRACKET) || (|lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_MUTABLE && |lcor|::tok_kind(ts, vi + 2) == |lex|::TOK_IDENT
+            && |lcor|::tok_kind(ts, vi + 3) == |lex|::TOK_LBRACKET));
         let is_sl_str: bool = b_fty_vf == |fir|::TY_SLICE && vi < |lex|::TOK_LAST && |lcor|::tok_kind(ts, vi) == |lex|::TOK_STRING;
         let is_sub_fld: bool = cur < 4089 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
             ts,
@@ -1102,6 +1105,8 @@ public machine lower_inline_record_lit_by_did(
         let raw_val: |lcor|::ExprResult = match {
             !fi.found -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 },
             fw_k == |arena|::SOME_FW_CALLABLE -> cal_res.er,
+            is_array_view && fi.member_slot > 0 && fi.member_slot < |arena|::MAX_MEMBERS ->
+                lower_array_view_field(src, prog, mono, ts, vi, did, fi.member_slot, base, ir),
             is_sl_str -> |lidx|::lower_slice_arg(src, prog, ts, vi, |fir|::TY_U8, false, base, ir),
             (is_q_tf || is_u_tf) && vi < 4091 -> eval_tf_data_val(src, prog, mono, prov, ts, vi, is_q_tf, fi.type_id, base, ir),
             is_sub_sum ->
@@ -1185,6 +1190,26 @@ public machine lower_inline_record_lit_by_did(
             },
             iid > 0 && next_i > cur -> walk_f(src, prog, mono, prov, ts, next_i, pid, did, ty, ck, next_wty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 134, pos)
+        }
+        machine lower_array_view_field(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            ts: @|lex|::TokenStream,
+            i: u64,
+            owner: u64,
+            member_slot: u64,
+            base: u64,
+            ir: @mutable |fir|::FlatIR
+        ) -> |lcor|::ExprResult
+            requires owner < |arena|::MAX_DECLS, member_slot < |arena|::MAX_MEMBERS
+            terminates?
+        {
+            let field_type: |lcor|::ParamTypeInfo = |lcac|::resolve_declared_field_type(src, prog, mono, owner, member_slot);
+            transition |fir|::strip_domains(prog, field_type.type_id) == |fir|::TY_SLICE && field_type.elem_type != |fir|::TY_NONE {
+                true -> |lidx|::lower_slice_arg(src, prog, ts, i, field_type.elem_type, field_type.is_mut != 0, base, ir),
+                _ -> |lcor|::err_expr_d(ir, 134, |lcor|::tok_abs_start(ts, i, base))
+            }
         }
         machine eval_tf_data_val(
             src: @[u8],
@@ -3596,8 +3621,10 @@ public machine lower_one_simple_arg(
                             match is_match_arg {
                                 true -> |lcac|::lower_rec_field_match(src, prog, mono, ts, i, base, pti.type_id, ir),
                                 _ ->
-                                    match is_at_fld_or_paren {
-                                        true -> |lcst|::lower_borrow_expr(src, prog, ts, i, base, |fir|::TY_SLICE, ir),
+                                    match {
+                                        is_at_fld_or_paren -> |lcst|::lower_borrow_expr(src, prog, ts, i, base, |fir|::TY_SLICE, ir),
+                                        is_fld_only && i < 4093 && pti.is_mut == 0 ->
+                                            |lcac|::lower_shared_slice_field_arg(src, prog, mono, ts, i, pti, base, ir),
                                         _ ->
                                             match |lcor|::tok_kind(ts, i) == |lex|::TOK_LPAREN {
                                                 true ->
