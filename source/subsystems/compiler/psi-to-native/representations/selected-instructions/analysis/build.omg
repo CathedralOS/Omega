@@ -1,8 +1,10 @@
 use compaction_test.omg as ctest;
+use interference_test.omg as itest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_instruction_compaction" };
     _ = builder.tests.group::<|ctest|::CompactionTests::run, |ctest|::with_compaction_bufs>();
+    _ = builder.tests.group::<|itest|::InterferenceTests::run, |itest|::with_interference_bufs>();
 }

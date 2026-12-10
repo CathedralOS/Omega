@@ -124,6 +124,18 @@ impl VirtualInterferences {
         }
     }
 
+    /// O(log R + log K) membership test when pairs are sorted and run-coalesced.
+    pub fn contains_sorted(&self, pair: VirtualInterference) -> bool {
+        let Ok(run) = self.lower_ids.binary_search(&pair.lower) else {
+            return false;
+        };
+        let start = if run == 0 { 0 } else { self.run_ends[run - 1] };
+        let end = self.run_ends[run];
+        self.higher_ids[start..end]
+            .binary_search(&pair.higher)
+            .is_ok()
+    }
+
     pub fn sort_lower_tail(&mut self, start: usize) {
         assert!(start <= self.len());
         if start == self.len() {
@@ -131,21 +143,54 @@ impl VirtualInterferences {
         }
         let run = self.run_ends.partition_point(|end| *end <= start);
         assert_eq!(run + 1, self.lower_ids.len(), "tail must have one lower ID");
-        self.higher_ids[start..].sort_unstable();
+        if self.len() - start > 1 {
+            self.higher_ids[start..].sort_unstable();
+        }
+    }
+
+    fn is_strictly_sorted(&self) -> bool {
+        let mut prev_end = 0;
+        for (run, &end) in self.run_ends.iter().enumerate() {
+            if run > 0 && self.lower_ids[run - 1] >= self.lower_ids[run] {
+                return false;
+            }
+            if prev_end >= end || end > self.higher_ids.len() {
+                return false;
+            }
+            if self.higher_ids[prev_end..end]
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+            {
+                return false;
+            }
+            prev_end = end;
+        }
+        prev_end == self.higher_ids.len()
     }
 
     pub fn sort_unstable_and_dedup(&mut self) {
+        if self.len() <= 1 || self.is_strictly_sorted() {
+            return;
+        }
         let mut pairs: Vec<_> = self.iter().collect();
         pairs.sort_unstable();
         pairs.dedup();
-        *self = pairs.into_iter().collect();
+        self.clear();
+        for pair in pairs {
+            self.push(pair);
+        }
     }
 }
 
 impl FromIterator<VirtualInterference> for VirtualInterferences {
     fn from_iter<T: IntoIterator<Item = VirtualInterference>>(rows: T) -> Self {
-        let mut result = Self::new();
-        for row in rows {
+        let iter = rows.into_iter();
+        let mut result = Self {
+            lower_ids: Vec::new(),
+            run_ends: Vec::new(),
+            higher_ids: Vec::with_capacity(iter.size_hint().0),
+        };
+        for row in iter {
             result.push(row);
         }
         result
@@ -160,7 +205,13 @@ impl From<Vec<VirtualInterference>> for VirtualInterferences {
 
 impl PartialEq for VirtualInterferences {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.iter().eq(other.iter())
+        if self.higher_ids != other.higher_ids {
+            return false;
+        }
+        if self.lower_ids == other.lower_ids && self.run_ends == other.run_ends {
+            return true;
+        }
+        self.iter().eq(other.iter())
     }
 }
 
