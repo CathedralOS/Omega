@@ -1,0 +1,410 @@
+// Compact sorted deduplicated set of descriptor origin keys.
+// Mirrors `descriptors/replay/engine/origin_set.rs` (`OriginSet`).
+public data OriginSet [copy] {
+    len: u64;
+    items: [u64; 8];
+}
+
+public data InsertOriginResult [copy] {
+    set: OriginSet;
+    inserted: bool;
+}
+
+public machine origin_set_empty(
+) -> OriginSet
+    ensures result.len == 0u64
+{
+    OriginSet {
+        len: 0u64,
+        items: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+public machine origin_set_singleton(
+    origin: u64
+) -> OriginSet
+    ensures result.len == 1u64
+{
+    OriginSet {
+        len: 1u64,
+        items: [origin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+public machine origin_set_first(
+    set: OriginSet
+) -> u64 {
+    transition (set.len == 0u64) {
+        true -> 0u64,
+        false -> set.items[0u64]
+    }
+}
+
+machine search_from(
+    set: OriginSet,
+    target: u64,
+    idx: u64
+) -> bool
+    requires set.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx < set.len) {
+        false -> false,
+        true -> {
+            let current: u64 = set.items[idx];
+            transition (current == target) {
+                true -> true,
+                false -> {
+                    transition (current > target) {
+                        true -> false,
+                        false -> search_from(set, target, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    slot: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(slot == 0u64, val, arr[0u64]),
+        pick_u64(slot == 1u64, val, arr[1u64]),
+        pick_u64(slot == 2u64, val, arr[2u64]),
+        pick_u64(slot == 3u64, val, arr[3u64]),
+        pick_u64(slot == 4u64, val, arr[4u64]),
+        pick_u64(slot == 5u64, val, arr[5u64]),
+        pick_u64(slot == 6u64, val, arr[6u64]),
+        pick_u64(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+public machine origin_set_contains(
+    set: OriginSet,
+    target: u64
+) -> bool
+    requires set.len <= 8u64
+{
+    transition (set.len == 0u64) {
+        true -> false,
+        false -> {
+            transition (set.len == 1u64) {
+                true -> {
+                    set.items[0u64] == target
+                },
+                false -> search_from(set, target, 0u64)
+            }
+        }
+    }
+}
+
+machine find_insert_pos(
+    set: OriginSet,
+    target: u64,
+    idx: u64
+) -> u64
+    requires set.len <= 8u64
+    requires idx <= set.len
+    terminates by set.len - idx
+{
+    transition (idx < set.len) {
+        false -> idx,
+        true -> {
+            let current: u64 = set.items[idx];
+            transition (current >= target) {
+                true -> idx,
+                false -> find_insert_pos(set, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine shift_and_insert(
+    items: [u64; 8],
+    len: u64,
+    pos: u64,
+    target: u64,
+    cursor: u64
+) -> [u64; 8]
+    requires len < 8u64
+    requires pos <= len
+    requires cursor <= len
+    terminates by cursor
+{
+    transition (cursor > pos) {
+        false -> set_u64_8(items, pos, target),
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            let next: [u64; 8] = set_u64_8(items, cursor, items[prev]);
+            shift_and_insert(next, len, pos, target, prev)
+        }
+    }
+}
+
+public machine origin_set_insert(
+    set: OriginSet,
+    origin: u64
+) -> InsertOriginResult
+    requires set.len <= 8u64
+    ensures result.set.len <= 8u64
+{
+    transition (set.len == 0u64) {
+        true -> InsertOriginResult { set: origin_set_singleton(origin), inserted: true },
+        false -> {
+            let pos: u64 = find_insert_pos(set, origin, 0u64);
+            transition (pos < set.len) {
+                true -> {
+                    transition (set.items[pos] == origin) {
+                        true -> InsertOriginResult { set: set, inserted: false },
+                        false -> {
+                            transition (set.len < 8u64) {
+                                false -> InsertOriginResult { set: set, inserted: false },
+                                true -> {
+                                    let updated: [u64; 8] = shift_and_insert(set.items, set.len, pos, origin, set.len);
+                                    InsertOriginResult {
+                                        set: OriginSet { len: set.len + 1u64, items: updated },
+                                        inserted: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (set.len < 8u64) {
+                        false -> InsertOriginResult { set: set, inserted: false },
+                        true -> {
+                            let updated: [u64; 8] = set_u64_8(set.items, set.len, origin);
+                            InsertOriginResult {
+                                set: OriginSet { len: set.len + 1u64, items: updated },
+                                inserted: true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine subset_scan(
+    left: OriginSet,
+    right: OriginSet,
+    li: u64,
+    ri: u64
+) -> bool
+    requires left.len <= 8u64
+    requires right.len <= 8u64
+    requires li <= left.len
+    requires ri <= right.len
+    terminates by 16u64 - li - ri
+{
+    transition (li < left.len) {
+        false -> true,
+        true -> {
+            let rem_left: u64 = left.len - li;
+            let rem_right: u64 = right.len - ri;
+            transition (rem_left > rem_right) {
+                true -> false,
+                false -> {
+                    transition (ri < right.len) {
+                        false -> false,
+                        true -> {
+                            let lv: u64 = left.items[li];
+                            let rv: u64 = right.items[ri];
+                            transition (rv < lv) {
+                                true -> subset_scan(left, right, li, ri + 1u64),
+                                false -> {
+                                    transition (rv == lv) {
+                                        true -> subset_scan(left, right, li + 1u64, ri + 1u64),
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine origin_set_is_subset(
+    left: OriginSet,
+    right: OriginSet
+) -> bool
+    requires left.len <= 8u64
+    requires right.len <= 8u64
+{
+    transition (left.len == 0u64) {
+        true -> true,
+        false -> {
+            transition (left.len > right.len) {
+                true -> false,
+                false -> {
+                    transition (left.len == 1u64) {
+                        true -> origin_set_contains(right, left.items[0u64]),
+                        false -> subset_scan(left, right, 0u64, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine union_loop(
+    left: OriginSet,
+    right: OriginSet,
+    li: u64,
+    ri: u64,
+    acc: OriginSet
+) -> OriginSet
+    requires left.len <= 8u64
+    requires right.len <= 8u64
+    requires acc.len <= 8u64
+    requires li <= left.len
+    requires ri <= right.len
+    ensures result.len <= 8u64
+    terminates by 16u64 - li - ri
+{
+    transition (li < left.len) {
+        true -> {
+            transition (ri < right.len) {
+                true -> {
+                    let lv: u64 = left.items[li];
+                    let rv: u64 = right.items[ri];
+                    transition (lv < rv) {
+                        true -> {
+                            let next: InsertOriginResult = origin_set_insert(acc, lv);
+                            union_loop(left, right, li + 1u64, ri, next.set)
+                        },
+                        false -> {
+                            transition (rv < lv) {
+                                true -> {
+                                    let next: InsertOriginResult = origin_set_insert(acc, rv);
+                                    union_loop(left, right, li, ri + 1u64, next.set)
+                                },
+                                false -> {
+                                    let next: InsertOriginResult = origin_set_insert(acc, lv);
+                                    union_loop(left, right, li + 1u64, ri + 1u64, next.set)
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let next: InsertOriginResult = origin_set_insert(acc, left.items[li]);
+                    union_loop(left, right, li + 1u64, ri, next.set)
+                }
+            }
+        },
+        false -> {
+            transition (ri < right.len) {
+                false -> acc,
+                true -> {
+                    let next: InsertOriginResult = origin_set_insert(acc, right.items[ri]);
+                    union_loop(left, right, li, ri + 1u64, next.set)
+                }
+            }
+        }
+    }
+}
+
+public machine origin_set_union(
+    left: OriginSet,
+    right: OriginSet
+) -> OriginSet
+    requires left.len <= 8u64
+    requires right.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition (left.len == 0u64) {
+        true -> right,
+        false -> {
+            transition (right.len == 0u64) {
+                true -> left,
+                false -> {
+                    transition (left.len == 1u64) {
+                        true -> {
+                            let merged: InsertOriginResult = origin_set_insert(right, left.items[0u64]);
+                            merged.set
+                        },
+                        false -> {
+                            transition (right.len == 1u64) {
+                                true -> {
+                                    let merged: InsertOriginResult = origin_set_insert(left, right.items[0u64]);
+                                    merged.set
+                                },
+                                false -> union_loop(left, right, 0u64, 0u64, origin_set_empty())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Lexicographical comparison matching `BTreeSet` ordering: 0 = Equal, 1 = Less, 2 = Greater.
+machine cmp_loop(
+    left: OriginSet,
+    right: OriginSet,
+    idx: u64
+) -> u64
+    requires left.len <= 8u64
+    requires right.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx < left.len) {
+        false -> {
+            transition (idx < right.len) {
+                true -> 1u64,
+                false -> 0u64
+            }
+        },
+        true -> {
+            transition (idx < right.len) {
+                false -> 2u64,
+                true -> {
+                    let lv: u64 = left.items[idx];
+                    let rv: u64 = right.items[idx];
+                    transition (lv < rv) {
+                        true -> 1u64,
+                        false -> {
+                            transition (lv > rv) {
+                                true -> 2u64,
+                                false -> cmp_loop(left, right, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine origin_set_cmp(
+    left: OriginSet,
+    right: OriginSet
+) -> u64
+    requires left.len <= 8u64
+    requires right.len <= 8u64
+{
+    cmp_loop(left, right, 0u64)
+}

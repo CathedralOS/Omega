@@ -1,0 +1,203 @@
+use origin_set.omg as oset;
+use engine_dispatch.omg as edisp;
+
+public trait PsiSemanticsReplayEngineTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_origin_set_operations()
+    satisfies PsiSemanticsReplayEngineTests::run
+    crashes? Trap
+    terminates?
+{
+    let s0: |oset|::OriginSet = |oset|::origin_set_empty();
+    assert_true(s0.len == 0u64);
+    assert_true(|oset|::origin_set_first(s0) == 0u64);
+    assert_true(!|oset|::origin_set_contains(s0, 3u64));
+
+    let r1: |oset|::InsertOriginResult = |oset|::origin_set_insert(s0, 3u64);
+    assert_true(r1.inserted);
+    assert_true(r1.set.len == 1u64);
+    assert_true(|oset|::origin_set_first(r1.set) == 3u64);
+
+    let r1_dup: |oset|::InsertOriginResult = |oset|::origin_set_insert(r1.set, 3u64);
+    assert_true(!r1_dup.inserted);
+    assert_true(r1_dup.set.len == 1u64);
+
+    let r2: |oset|::InsertOriginResult = |oset|::origin_set_insert(r1.set, 1u64);
+    let r3: |oset|::InsertOriginResult = |oset|::origin_set_insert(r2.set, 2u64);
+    assert_true(r3.inserted);
+    assert_true(r3.set.len == 3u64);
+    assert_true(r3.set.items[0u64] == 1u64);
+    assert_true(r3.set.items[1u64] == 2u64);
+    assert_true(r3.set.items[2u64] == 3u64);
+
+    let o1: |oset|::InsertOriginResult = |oset|::origin_set_insert(|oset|::origin_set_singleton(4u64), 2u64);
+    assert_true(!|oset|::origin_set_is_subset(o1.set, r3.set));
+    assert_true(|oset|::origin_set_is_subset(|oset|::origin_set_singleton(2u64), r3.set));
+    assert_true(|oset|::origin_set_is_subset(s0, r3.set));
+
+    let sub13_a: |oset|::InsertOriginResult = |oset|::origin_set_insert(|oset|::origin_set_singleton(1u64), 3u64);
+    assert_true(|oset|::origin_set_is_subset(sub13_a.set, r3.set));
+
+    let merged: |oset|::OriginSet = |oset|::origin_set_union(r3.set, o1.set);
+    assert_true(merged.len == 4u64);
+    assert_true(merged.items[0u64] == 1u64);
+    assert_true(merged.items[1u64] == 2u64);
+    assert_true(merged.items[2u64] == 3u64);
+    assert_true(merged.items[3u64] == 4u64);
+
+    // Lexicographical compare: [5] > [1, 9] -> 2
+    let one_high: |oset|::OriginSet = |oset|::origin_set_singleton(5u64);
+    let many_low_res: |oset|::InsertOriginResult = |oset|::origin_set_insert(|oset|::origin_set_singleton(9u64), 1u64);
+    assert_true(|oset|::origin_set_cmp(one_high, many_low_res.set) == 2u64);
+    assert_true(|oset|::origin_set_cmp(many_low_res.set, one_high) == 1u64);
+    assert_true(|oset|::origin_set_cmp(one_high, one_high) == 0u64);
+}
+
+public machine test_slice_rows_machine_table_and_depth()
+    satisfies PsiSemanticsReplayEngineTests::run
+    crashes? Trap
+    terminates?
+{
+    // Contiguous 1-based unique lookup (hits O(1) fast-path)
+    let contiguous: |edisp|::SliceRowsById = |edisp|::SliceRowsById {
+        len: 3u64,
+        ids: [1u64, 2u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        rows: [10u64, 20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let hit2: |edisp|::LookupResult = |edisp|::slice_rows_unique(contiguous, 2u64);
+    assert_true(hit2.found && hit2.value == 20u64);
+    let miss4: |edisp|::LookupResult = |edisp|::slice_rows_unique(contiguous, 4u64);
+    assert_true(!miss4.found);
+
+    // Duplicate ID must be refused even when probe hits
+    let with_dup: |edisp|::SliceRowsById = |edisp|::SliceRowsById {
+        len: 3u64,
+        ids: [1u64, 2u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        rows: [10u64, 20u64, 21u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let dup2: |edisp|::LookupResult = |edisp|::slice_rows_unique(with_dup, 2u64);
+    assert_true(!dup2.found);
+    let ok1: |edisp|::LookupResult = |edisp|::slice_rows_unique(with_dup, 1u64);
+    assert_true(ok1.found && ok1.value == 10u64);
+
+    // MachineTable append fast-path, mid-insert, and replace
+    let mt0: |edisp|::MachineTable = |edisp|::machine_table_empty();
+    let mt1: |edisp|::MachineTable = |edisp|::machine_table_insert(mt0, 2u64, 200u64);
+    let mt2: |edisp|::MachineTable = |edisp|::machine_table_insert(mt1, 5u64, 500u64);
+    let mt3: |edisp|::MachineTable = |edisp|::machine_table_insert(mt2, 3u64, 300u64);
+    let mt4: |edisp|::MachineTable = |edisp|::machine_table_insert(mt3, 3u64, 333u64);
+    assert_true(mt4.len == 3u64);
+    let g3: |edisp|::LookupResult = |edisp|::machine_table_get(mt4, 3u64);
+    let g5: |edisp|::LookupResult = |edisp|::machine_table_get(mt4, 5u64);
+    assert_true(g3.found && g3.value == 333u64);
+    assert_true(g5.found && g5.value == 500u64);
+
+    // Depth bound = 128
+    assert_true(|edisp|::descriptor_read_depth_can_enter(0u64));
+    assert_true(|edisp|::descriptor_read_depth_can_enter(127u64));
+    assert_true(!|edisp|::descriptor_read_depth_can_enter(128u64));
+}
+
+public machine test_prepared_worker_dispatch_join_and_empty_interface()
+    satisfies PsiSemanticsReplayEngineTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|edisp|::prepared_worker_origin_allowed(0u64));
+    assert_true(!|edisp|::prepared_worker_origin_allowed(1u64));
+    assert_true(|edisp|::prepared_worker_origin_allowed(2u64));
+    assert_true(|edisp|::prepared_worker_origin_allowed(3u64));
+    assert_true(!|edisp|::prepared_worker_origin_allowed(4u64));
+
+    let pw_ok: |edisp|::PreparedWorkerInput = |edisp|::PreparedWorkerInput {
+        is_prepare_worker_target: true,
+        has_activation_backing: true,
+        body_unknown_count: 0u64,
+        all_slot_paths_bound: true,
+        all_origins_allowed: true,
+        any_worker_result_empty: false
+    };
+    assert_true(|edisp|::prepared_worker_eligible(pw_ok));
+
+    let pw_unknown: |edisp|::PreparedWorkerInput = |edisp|::PreparedWorkerInput {
+        is_prepare_worker_target: true,
+        has_activation_backing: true,
+        body_unknown_count: 1u64,
+        all_slot_paths_bound: true,
+        all_origins_allowed: true,
+        any_worker_result_empty: false
+    };
+    assert_true(!|edisp|::prepared_worker_eligible(pw_unknown));
+
+    // dispatch::join: Observed + IncompleteLocated -> IncompleteLocated with merged writes
+    let obs: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
+        mode: 0u64,
+        write_mask: 3u64,
+        invalidates_contents: false,
+        contents_compatible: true
+    };
+    let inc_loc: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
+        mode: 1u64,
+        write_mask: 6u64,
+        invalidates_contents: true,
+        contents_compatible: true
+    };
+    let j1: |edisp|::JoinedEffectState = |edisp|::join_summary_pair(obs, inc_loc, true);
+    assert_true(j1.mode == 1u64);
+    assert_true(j1.write_mask == 7u64);
+    assert_true(j1.invalidates_contents);
+    assert_true(j1.contents_compatible);
+
+    // IncompleteUnlocated short-circuits to mode 2 with cleared write mask
+    let inc_unloc: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
+        mode: 2u64,
+        write_mask: 0u64,
+        invalidates_contents: false,
+        contents_compatible: true
+    };
+    let j2: |edisp|::JoinedEffectState = |edisp|::join_summary_pair(j1, inc_unloc, false);
+    assert_true(j2.mode == 2u64);
+    assert_true(j2.write_mask == 0u64);
+    assert_true(!j2.contents_compatible);
+
+    // empty_interface_summary eligibility
+    let ei_ok: |edisp|::EmptyInterfaceInput = |edisp|::EmptyInterfaceInput {
+        has_return_type: false,
+        has_writable_param_slots: false,
+        may_write_indirect_contents: false,
+        has_unresolved_contents_writes: false,
+        graph_valid: true,
+        has_unknown_arg_contents: false,
+        any_callee_invalidates_contents: false
+    };
+    assert_true(|edisp|::empty_interface_eligible(ei_ok));
+
+    let ei_bad: |edisp|::EmptyInterfaceInput = |edisp|::EmptyInterfaceInput {
+        has_return_type: false,
+        has_writable_param_slots: false,
+        may_write_indirect_contents: false,
+        has_unresolved_contents_writes: false,
+        graph_valid: true,
+        has_unknown_arg_contents: false,
+        any_callee_invalidates_contents: true
+    };
+    assert_true(!|edisp|::empty_interface_eligible(ei_bad));
+}

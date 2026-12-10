@@ -136,12 +136,24 @@ pub(crate) struct SliceRowsById<'a> {
 impl<'a> SliceRowsById<'a> {
     pub(crate) fn new(rows: &'a [DescriptorMachine]) -> Self {
         let mut rows: Box<[_]> = rows.iter().map(|row| (row.id, row)).collect();
-        rows.sort_unstable_by_key(|(identity, _)| *identity);
+        if rows.len() > 1 && !rows.is_sorted_by_key(|(identity, _)| *identity) {
+            rows.sort_unstable_by_key(|(identity, _)| *identity);
+        }
         Self { rows }
     }
 
     /// The row with this identity when exactly one row has it.
     fn unique(&self, identity: MachineId) -> Option<&'a DescriptorMachine> {
+        if let Some(index) = usize::try_from(identity.get())
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            && let Some((found, row)) = self.rows.get(index)
+            && *found == identity
+        {
+            let prev_differs = index == 0 || self.rows[index - 1].0 != identity;
+            let next_differs = index + 1 == self.rows.len() || self.rows[index + 1].0 != identity;
+            return (prev_differs && next_differs).then_some(*row);
+        }
         let start = self.rows.partition_point(|(row, _)| *row < identity);
         match self.rows.get(start..)? {
             [(first, row), rest @ ..]
@@ -217,6 +229,10 @@ impl<T> MachineTable<T> {
     }
 
     pub(crate) fn insert(&mut self, id: MachineId, value: T) -> Option<T> {
+        if self.rows.last().is_none_or(|(last, _)| *last < id) {
+            self.rows.push((id, value));
+            return None;
+        }
         match self.rows.binary_search_by_key(&id, |(key, _)| *key) {
             Ok(index) => Some(std::mem::replace(&mut self.rows[index].1, value)),
             Err(index) => {
@@ -359,7 +375,7 @@ impl<'state> DescriptorReadDepth<'state> {
 
     pub(crate) fn enter(&self) -> Option<DescriptorReadGuard<'_>> {
         let depth = self.depth.get();
-        if depth >= 128 {
+        if depth >= STATE_REPLAY_DEPTH_BOUND {
             return None;
         }
         self.depth.set(depth + 1);
