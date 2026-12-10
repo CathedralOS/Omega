@@ -111,15 +111,33 @@ fn type_reference_mentions_any(
 
 const SMALL_VISITED_LIMIT: usize = 16;
 
-enum SmallVisited<H: Copy + Eq + std::hash::Hash> {
+trait HandleOrder: Copy + Eq {
+    fn order_key(self) -> (u32, u32);
+}
+
+impl HandleOrder for TypeReferenceHandle {
+    #[inline]
+    fn order_key(self) -> (u32, u32) {
+        (self.arena_index(), self.generation())
+    }
+}
+
+impl HandleOrder for ExpressionHandle {
+    #[inline]
+    fn order_key(self) -> (u32, u32) {
+        (self.arena_index(), self.generation())
+    }
+}
+
+enum SmallVisited<H: HandleOrder> {
     Inline {
         entries: [(H, u64); SMALL_VISITED_LIMIT],
         len: usize,
     },
-    Overflow(std::collections::HashSet<(H, u64), arena::BuildIndexHasher>),
+    Overflow(Vec<(H, u64)>),
 }
 
-impl<H: Copy + Eq + std::hash::Hash> SmallVisited<H> {
+impl<H: HandleOrder> SmallVisited<H> {
     fn new(empty: H) -> Self {
         Self::Inline {
             entries: [(empty, 0); SMALL_VISITED_LIMIT],
@@ -129,6 +147,7 @@ impl<H: Copy + Eq + std::hash::Hash> SmallVisited<H> {
 
     fn insert(&mut self, handle: H, mask: u64) -> bool {
         let entry = (handle, mask);
+        let key = (handle.order_key(), mask);
         match self {
             Self::Inline { entries, len } => {
                 if entries[..*len].contains(&entry) {
@@ -139,16 +158,22 @@ impl<H: Copy + Eq + std::hash::Hash> SmallVisited<H> {
                     *len += 1;
                     return true;
                 }
-                let mut set = std::collections::HashSet::with_capacity_and_hasher(
-                    SMALL_VISITED_LIMIT * 2,
-                    arena::BuildIndexHasher,
-                );
-                set.extend(entries.iter().copied());
-                set.insert(entry);
-                *self = Self::Overflow(set);
+                let mut sorted = Vec::with_capacity(SMALL_VISITED_LIMIT * 2);
+                sorted.extend_from_slice(&entries[..*len]);
+                sorted.push(entry);
+                sorted.sort_unstable_by_key(|&(h, m)| (h.order_key(), m));
+                *self = Self::Overflow(sorted);
                 true
             }
-            Self::Overflow(set) => set.insert(entry),
+            Self::Overflow(sorted) => {
+                match sorted.binary_search_by_key(&key, |&(h, m)| (h.order_key(), m)) {
+                    Ok(_) => false,
+                    Err(slot) => {
+                        sorted.insert(slot, entry);
+                        true
+                    }
+                }
+            }
         }
     }
 }
@@ -270,18 +295,39 @@ impl crate::source_state::references::TypedReferences for SmallFreeInputMentions
     }
 }
 
+fn insert_scoped_handle<H: HandleOrder>(
+    entries: &mut Vec<(H, Vec<SymbolHandle>)>,
+    handle: H,
+    bound: Vec<SymbolHandle>,
+) -> bool {
+    let target_handle = handle.order_key();
+    match entries.binary_search_by(|(existing_handle, existing_bound)| {
+        existing_handle
+            .order_key()
+            .cmp(&target_handle)
+            .then_with(|| {
+                existing_bound
+                    .iter()
+                    .map(|s| (s.arena_index(), s.generation()))
+                    .cmp(bound.iter().map(|s| (s.arena_index(), s.generation())))
+            })
+    }) {
+        Ok(_) => false,
+        Err(slot) => {
+            entries.insert(slot, (handle, bound));
+            true
+        }
+    }
+}
+
 struct LargeFreeInputMentions<'program, 'query> {
     program: &'program crate::source_state::TypedTrees,
     symbols: &'query [SymbolHandle],
     mentioned: bool,
     scopes: Vec<Vec<SymbolHandle>>,
     pending_binders: Vec<SymbolHandle>,
-    types: std::collections::HashSet<
-        (TypeReferenceHandle, Vec<SymbolHandle>),
-        arena::BuildIndexHasher,
-    >,
-    expressions:
-        std::collections::HashSet<(ExpressionHandle, Vec<SymbolHandle>), arena::BuildIndexHasher>,
+    types: Vec<(TypeReferenceHandle, Vec<SymbolHandle>)>,
+    expressions: Vec<(ExpressionHandle, Vec<SymbolHandle>)>,
 }
 
 impl<'program, 'query> LargeFreeInputMentions<'program, 'query> {
@@ -295,8 +341,8 @@ impl<'program, 'query> LargeFreeInputMentions<'program, 'query> {
             mentioned: false,
             scopes: Vec::new(),
             pending_binders: Vec::new(),
-            types: std::collections::HashSet::default(),
-            expressions: std::collections::HashSet::default(),
+            types: Vec::new(),
+            expressions: Vec::new(),
         }
     }
     fn context(&self) -> Vec<SymbolHandle> {
@@ -370,10 +416,18 @@ impl crate::source_state::references::TypedReferences for LargeFreeInputMentions
         !self.mentioned
     }
     fn type_reference(&mut self, reference: TypeReferenceHandle) -> bool {
-        !self.mentioned && self.types.insert((reference, self.context()))
+        if self.mentioned {
+            return false;
+        }
+        let context = self.context();
+        insert_scoped_handle(&mut self.types, reference, context)
     }
     fn expression(&mut self, expression: ExpressionHandle) -> bool {
-        !self.mentioned && self.expressions.insert((expression, self.context()))
+        if self.mentioned {
+            return false;
+        }
+        let context = self.context();
+        insert_scoped_handle(&mut self.expressions, expression, context)
     }
 }
 

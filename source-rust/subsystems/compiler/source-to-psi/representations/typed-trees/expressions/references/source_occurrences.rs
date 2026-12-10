@@ -1,7 +1,7 @@
 use super::{
-    DeclarationSelection, HashSet, StaticArgumentCall, TypeOccurrence, TypeOccurrences,
-    TypedReferences, visit_alias, visit_const, visit_data, visit_declarations, visit_machine,
-    visit_program, visit_trait,
+    DeclarationSelection, StaticArgumentCall, TypeOccurrence, TypeOccurrences, TypedReferences,
+    visit_alias, visit_const, visit_data, visit_declarations, visit_machine, visit_program,
+    visit_trait,
 };
 use crate::source_state::{TypedTrees, expression::ExpressionHandle, types::TypeReferenceHandle};
 use symbols::{SymbolHandle, SymbolKind};
@@ -686,10 +686,10 @@ pub fn authored_type_occurrences(
     program: &TypedTrees,
     owners: &[SymbolHandle],
 ) -> Vec<TypeOccurrence> {
-    let mut requested = HashSet::default();
-    let mut ancestors = HashSet::default();
+    let mut requested = crate::storage::HandleSet::new();
+    let mut ancestors = crate::storage::HandleSet::new();
     let mut descriptions = Vec::new();
-    let mut description_owners = HashSet::default();
+    let mut description_owners = crate::storage::HandleSet::new();
     for &owner in owners {
         if !owner.is_valid() || requested.contains(&owner) {
             continue;

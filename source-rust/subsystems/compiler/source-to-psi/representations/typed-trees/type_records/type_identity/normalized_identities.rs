@@ -65,8 +65,154 @@ pub struct TypeIdentityTable {
     has an identity part reaches the same identity. Only the texts are the
     table's record: the index is rebuilt as identities are asked for again.
 */
-type CompositeIndex =
-    std::collections::HashMap<CompositeKey, TypeIdentityId, arena::BuildIndexHasher>;
+const COMPOSITE_FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const COMPOSITE_FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+#[inline]
+fn mix_u32(mut hash: u64, value: u32) -> u64 {
+    hash ^= u64::from(value);
+    hash.wrapping_mul(COMPOSITE_FNV_PRIME)
+}
+
+#[inline]
+fn mix_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(COMPOSITE_FNV_PRIME);
+    }
+    hash
+}
+
+fn hash_composite_parts<'a>(
+    tag: &'static str,
+    part_count: usize,
+    parts: impl Iterator<Item = IdentityPartRef<'a>>,
+) -> u64 {
+    let mut hash = COMPOSITE_FNV_OFFSET_BASIS;
+    hash = mix_u32(hash, tag.len() as u32);
+    hash = mix_bytes(hash, tag.as_bytes());
+    hash = mix_u32(hash, part_count as u32);
+    for part in parts {
+        match part {
+            IdentityPartRef::Identity(identity) => {
+                hash = mix_u32(hash, 0);
+                hash = mix_u32(hash, identity.0);
+            }
+            IdentityPartRef::Text(text) => {
+                hash = mix_u32(hash, 1);
+                hash = mix_u32(hash, text.len() as u32);
+                hash = mix_bytes(hash, text.as_bytes());
+            }
+        }
+    }
+    hash
+}
+
+#[derive(Clone, Default)]
+struct CompositeIndex {
+    entries: Vec<(u64, CompositeKey, TypeIdentityId)>,
+    buckets: Vec<u32>,
+}
+
+impl CompositeIndex {
+    fn get_owned(
+        &self,
+        hash: u64,
+        tag: &'static str,
+        parts: &[IdentityPart],
+    ) -> Option<TypeIdentityId> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == u32::MAX {
+                return None;
+            }
+            let (entry_hash, entry_key, identity) = &self.entries[entry as usize];
+            if *entry_hash == hash && entry_key.0.tag == tag && entry_key.0.parts.as_ref() == parts
+            {
+                return Some(*identity);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn get_refs(
+        &self,
+        hash: u64,
+        tag: &'static str,
+        parts: &[IdentityPartRef<'_>],
+    ) -> Option<TypeIdentityId> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == u32::MAX {
+                return None;
+            }
+            let (entry_hash, entry_key, identity) = &self.entries[entry as usize];
+            if *entry_hash == hash
+                && entry_key.0.tag == tag
+                && entry_key.0.parts.len() == parts.len()
+                && entry_key
+                    .0
+                    .parts
+                    .iter()
+                    .zip(parts)
+                    .all(|(stored, probe)| stored.as_ref() == *probe)
+            {
+                return Some(*identity);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, hash: u64, key: CompositeKey, identity: TypeIdentityId) {
+        if (self.entries.len() + 1) * 10 > self.buckets.len() * 7 {
+            let new_len = if self.buckets.is_empty() {
+                16
+            } else {
+                self.buckets.len() * 2
+            };
+            self.buckets.clear();
+            self.buckets.resize(new_len, u32::MAX);
+            let mask = new_len - 1;
+            for (index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+                let mut slot = (*entry_hash as usize) & mask;
+                while self.buckets[slot] != u32::MAX {
+                    slot = (slot + 1) & mask;
+                }
+                self.buckets[slot] = index as u32;
+            }
+        }
+        let index = self.entries.len();
+        self.entries.push((hash, key, identity));
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        while self.buckets[slot] != u32::MAX {
+            slot = (slot + 1) & mask;
+        }
+        self.buckets[slot] = index as u32;
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    fn iter(&self) -> impl Iterator<Item = (&CompositeKey, &TypeIdentityId)> {
+        self.entries
+            .iter()
+            .map(|(_, key, identity)| (key, identity))
+    }
+}
 
 /// One part of a compound identity: an identity of this table, or text
 /// that is not itself one (a name, a length, a region).
@@ -82,12 +228,6 @@ impl IdentityPart {
             Self::Identity(identity) => IdentityPartRef::Identity(*identity),
             Self::Text(text) => IdentityPartRef::Text(text),
         }
-    }
-}
-
-impl std::hash::Hash for IdentityPart {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.as_ref().hash(state);
     }
 }
 
@@ -108,123 +248,13 @@ impl IdentityPartRef<'_> {
     }
 }
 
-impl std::hash::Hash for IdentityPartRef<'_> {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        match self {
-            Self::Identity(identity) => {
-                0u8.hash(state);
-                identity.hash(state);
-            }
-            Self::Text(text) => {
-                1u8.hash(state);
-                text.hash(state);
-            }
-        }
-    }
-}
-
-trait CompositeKeyLike {
-    fn tag(&self) -> &'static str;
-    fn part_count(&self) -> usize;
-    fn part_at(&self, index: usize) -> IdentityPartRef<'_>;
-}
-
-impl PartialEq for dyn CompositeKeyLike + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.tag() == other.tag()
-            && self.part_count() == other.part_count()
-            && (0..self.part_count()).all(|index| self.part_at(index) == other.part_at(index))
-    }
-}
-
-impl Eq for dyn CompositeKeyLike + '_ {}
-
-impl std::hash::Hash for dyn CompositeKeyLike + '_ {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.tag().hash(state);
-        self.part_count().hash(state);
-        for index in 0..self.part_count() {
-            self.part_at(index).hash(state);
-        }
-    }
-}
-
 struct CompositeKeyData {
     tag: &'static str,
     parts: Box<[IdentityPart]>,
 }
 
-impl CompositeKeyLike for CompositeKeyData {
-    fn tag(&self) -> &'static str {
-        self.tag
-    }
-
-    fn part_count(&self) -> usize {
-        self.parts.len()
-    }
-
-    fn part_at(&self, index: usize) -> IdentityPartRef<'_> {
-        self.parts[index].as_ref()
-    }
-}
-
 #[derive(Clone)]
 struct CompositeKey(std::sync::Arc<CompositeKeyData>);
-
-impl PartialEq for CompositeKey {
-    fn eq(&self, other: &Self) -> bool {
-        let left: &dyn CompositeKeyLike = &*self.0;
-        let right: &dyn CompositeKeyLike = &*other.0;
-        left == right
-    }
-}
-
-impl Eq for CompositeKey {}
-
-impl std::hash::Hash for CompositeKey {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        let key: &dyn CompositeKeyLike = &*self.0;
-        key.hash(state);
-    }
-}
-
-impl<'a> std::borrow::Borrow<dyn CompositeKeyLike + 'a> for CompositeKey {
-    fn borrow(&self) -> &(dyn CompositeKeyLike + 'a) {
-        &*self.0
-    }
-}
-
-struct OwnedSliceLookup<'a>(&'static str, &'a [IdentityPart]);
-
-impl CompositeKeyLike for OwnedSliceLookup<'_> {
-    fn tag(&self) -> &'static str {
-        self.0
-    }
-
-    fn part_count(&self) -> usize {
-        self.1.len()
-    }
-
-    fn part_at(&self, index: usize) -> IdentityPartRef<'_> {
-        self.1[index].as_ref()
-    }
-}
-
-struct RefSliceLookup<'a, 'b>(&'static str, &'a [IdentityPartRef<'b>]);
-
-impl CompositeKeyLike for RefSliceLookup<'_, '_> {
-    fn tag(&self) -> &'static str {
-        self.0
-    }
-
-    fn part_count(&self) -> usize {
-        self.1.len()
-    }
-
-    fn part_at(&self, index: usize) -> IdentityPartRef<'_> {
-        self.1[index]
-    }
-}
 
 impl Clone for TypeIdentityTable {
     fn clone(&self) -> Self {
@@ -333,16 +363,14 @@ impl TypeIdentityTable {
         tag: &'static str,
         parts: Vec<IdentityPart>,
     ) -> TypeIdentityId {
+        let hash = hash_composite_parts(tag, parts.len(), parts.iter().map(IdentityPart::as_ref));
+        if let Some(identity) = self
+            .composites
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .get_owned(hash, tag, &parts)
         {
-            let lookup: &(dyn CompositeKeyLike + '_) = &OwnedSliceLookup(tag, &parts);
-            if let Some(identity) = self
-                .composites
-                .read()
-                .unwrap_or_else(|error| error.into_inner())
-                .get(lookup)
-            {
-                return *identity;
-            }
+            return identity;
         }
         let identity = self.intern(&self.composite_text(tag, &parts));
         let mut index = self
@@ -350,20 +378,17 @@ impl TypeIdentityTable {
             .write()
             .unwrap_or_else(|error| error.into_inner());
         // Another writer may have installed this key while we spelled it.
-        // Existing keys borrow their slice without detaching the map or
+        // Existing keys borrow their slice without detaching the index or
         // allocating a key owner. A new key copies directory metadata,
         // retaining every earlier key's slice and text payload.
-        {
-            let lookup: &(dyn CompositeKeyLike + '_) = &OwnedSliceLookup(tag, &parts);
-            if let Some(identity) = index.get(lookup) {
-                return *identity;
-            }
+        if let Some(identity) = index.get_owned(hash, tag, &parts) {
+            return identity;
         }
         let key = CompositeKey(std::sync::Arc::new(CompositeKeyData {
             tag,
             parts: parts.into_boxed_slice(),
         }));
-        std::sync::Arc::make_mut(&mut index).insert(key, identity);
+        std::sync::Arc::make_mut(&mut index).insert(hash, key, identity);
         identity
     }
 
@@ -374,22 +399,22 @@ impl TypeIdentityTable {
         tag: &'static str,
         parts: &[IdentityPartRef<'_>],
     ) -> TypeIdentityId {
-        let lookup: &(dyn CompositeKeyLike + '_) = &RefSliceLookup(tag, parts);
+        let hash = hash_composite_parts(tag, parts.len(), parts.iter().copied());
         if let Some(identity) = self
             .composites
             .read()
             .unwrap_or_else(|error| error.into_inner())
-            .get(lookup)
+            .get_refs(hash, tag, parts)
         {
-            return *identity;
+            return identity;
         }
         let identity = self.intern(&self.composite_text_parts(tag, parts));
         let mut index = self
             .composites
             .write()
             .unwrap_or_else(|error| error.into_inner());
-        if let Some(identity) = index.get(lookup) {
-            return *identity;
+        if let Some(identity) = index.get_refs(hash, tag, parts) {
+            return identity;
         }
         let owned_parts = parts
             .iter()
@@ -400,7 +425,7 @@ impl TypeIdentityTable {
             tag,
             parts: owned_parts,
         }));
-        std::sync::Arc::make_mut(&mut index).insert(key, identity);
+        std::sync::Arc::make_mut(&mut index).insert(hash, key, identity);
         identity
     }
 

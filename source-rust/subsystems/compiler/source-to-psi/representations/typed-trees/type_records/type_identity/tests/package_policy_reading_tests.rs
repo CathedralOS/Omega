@@ -1448,11 +1448,16 @@ use crate::source_state::types::{FixedArrayLength, TypeConstraintNode, TypeRefer
 use application_identity::type_identity::TypeIdentityPackageOwnerVisitor;
 use application_identity::type_identity::TypeIdentityVisitError;
 use application_identity::type_identity::visit_type_identity_package_owners;
-use std::collections::BTreeSet;
+
+fn insert_sorted<T: Ord>(set: &mut Vec<T>, value: T) {
+    if let Err(slot) = set.binary_search(&value) {
+        set.insert(slot, value);
+    }
+}
 
 #[derive(Default)]
 struct Owners {
-    seen: BTreeSet<[u8; 32]>,
+    seen: Vec<[u8; 32]>,
     embedded: Vec<String>,
     depth: usize,
 }
@@ -1469,7 +1474,7 @@ impl TypeIdentityPackageOwnerVisitor for Owners {
         Ok(())
     }
     fn package_owner(&mut self, digest: [u8; 32]) -> Result<(), TypeIdentityVisitError> {
-        self.seen.insert(digest);
+        insert_sorted(&mut self.seen, digest);
         Ok(())
     }
     fn embedded_name(&mut self, name: &str) -> Result<(), TypeIdentityVisitError> {
@@ -1490,11 +1495,13 @@ fn check(fixture: &Fixture, witnesses: &[Witness]) {
     for witness in witnesses {
         let text = fixture.render(witness.reference, &witness.binders, &witness.substitutions);
         let (result, owners) = read(&text);
-        let expected = witness
+        let mut expected = witness
             .owners
             .iter()
             .map(|package| [*package; 32])
-            .collect::<BTreeSet<_>>();
+            .collect::<Vec<_>>();
+        expected.sort_unstable();
+        expected.dedup();
         if result != Ok(()) || owners.seen != expected {
             failures.push(format!(
                 "{}: {result:?}, {} of {} package owners visited\n    {text}",
@@ -1711,55 +1718,55 @@ fn witnesses_reach_every_node_kind() {
     check(&fixture, &witnesses);
 
     let table = &fixture.program.type_reference_table;
-    let mut types = BTreeSet::new();
-    let mut constraints = BTreeSet::new();
-    let mut domains = BTreeSet::new();
-    let mut lengths = BTreeSet::new();
+    let mut types = Vec::new();
+    let mut constraints = Vec::new();
+    let mut domains = Vec::new();
+    let mut lengths = Vec::new();
     for (_, node) in table.type_reference_rows() {
-        types.insert(type_kind(node));
+        insert_sorted(&mut types, type_kind(node));
         match node {
             TypeReferenceNode::Constrained {
                 constraints: span, ..
             } => {
                 for constraint in table.constraints(*span) {
-                    constraints.insert(constraint_kind(constraint));
+                    insert_sorted(&mut constraints, constraint_kind(constraint));
                     if let TypeConstraintNode::Domain(domain) = constraint {
-                        domains.insert(domain_kind(&domain.subject));
+                        insert_sorted(&mut domains, domain_kind(&domain.subject));
                     }
                 }
             }
             TypeReferenceNode::FixedArray { length, .. } => {
-                lengths.insert(length_kind(length));
+                insert_sorted(&mut lengths, length_kind(length));
             }
             _ => {}
         }
     }
-    assert_eq!(types, TypeKind::ALL.iter().copied().collect());
-    assert_eq!(constraints, ConstraintKind::ALL.iter().copied().collect());
-    assert_eq!(domains, DomainKind::ALL.iter().copied().collect());
-    assert_eq!(lengths, LengthKind::ALL.iter().copied().collect());
+    assert_eq!(types, TypeKind::ALL);
+    assert_eq!(constraints, ConstraintKind::ALL);
+    assert_eq!(domains, DomainKind::ALL);
+    assert_eq!(lengths, LengthKind::ALL);
 
     let table = &fixture.program.expression_table;
-    let mut expressions = BTreeSet::new();
-    let mut operators = BTreeSet::new();
-    let mut patterns = BTreeSet::new();
-    let mut actions = BTreeSet::new();
+    let mut expressions = Vec::new();
+    let mut operators = Vec::new();
+    let mut patterns = Vec::new();
+    let mut actions = Vec::new();
     for (_, node) in table.iter_expressions() {
-        expressions.insert(expression_kind(node));
+        insert_sorted(&mut expressions, expression_kind(node));
         match node {
             ExpressionNode::Binary(binary) => {
-                operators.insert(operator_kind(&binary.operator));
+                insert_sorted(&mut operators, operator_kind(&binary.operator));
             }
             ExpressionNode::Match(dispatch) => {
                 for arm in table.match_arms(dispatch.arms) {
                     if table.match_patterns(arm.patterns).is_empty() {
-                        patterns.insert(pattern_kind(&MatchPattern::Wildcard));
+                        insert_sorted(&mut patterns, pattern_kind(&MatchPattern::Wildcard));
                     }
                     for component in table.match_patterns(arm.patterns) {
-                        patterns.insert(pattern_kind(component));
+                        insert_sorted(&mut patterns, pattern_kind(component));
                         if let MatchPattern::Destructure(pattern) = component {
                             for field in table.match_fields(pattern.fields) {
-                                actions.insert(action_kind(&field.action));
+                                insert_sorted(&mut actions, action_kind(&field.action));
                             }
                         }
                     }
@@ -1776,11 +1783,11 @@ fn witnesses_reach_every_node_kind() {
             .iter()
             .copied()
             .filter(|kind| *kind != ExpressionKind::Block)
-            .collect()
+            .collect::<Vec<_>>()
     );
-    assert_eq!(operators, OperatorKind::ALL.iter().copied().collect());
-    assert_eq!(patterns, PatternKind::ALL.iter().copied().collect());
-    assert_eq!(actions, ActionKind::ALL.iter().copied().collect());
+    assert_eq!(operators, OperatorKind::ALL);
+    assert_eq!(patterns, PatternKind::ALL);
+    assert_eq!(actions, ActionKind::ALL);
 }
 
 #[test]
