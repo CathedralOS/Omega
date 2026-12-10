@@ -211,18 +211,14 @@ impl<'p> CallableValueView<'p> {
                 incoming_borrow || observed.path.contains(&DescriptorPathSegment::Referent),
             ),
         };
-        let has_element_wildcard = location.path.iter().any(|segment| {
+        let element_index = location.path.iter().position(|segment| {
             matches!(
                 segment,
                 DescriptorPathSegment::AnyElement | DescriptorPathSegment::RuntimeIndex { .. }
             )
         });
-        if let Some(element_index) = location.path.iter().position(|segment| {
-            matches!(
-                segment,
-                DescriptorPathSegment::AnyElement | DescriptorPathSegment::RuntimeIndex { .. }
-            )
-        }) {
+        let has_element_wildcard = element_index.is_some();
+        if let Some(element_index) = element_index {
             let prefix = &location.path[..element_index];
             let suffix = &location.path[element_index + 1..];
             let container = DescriptorLocation {
@@ -250,7 +246,8 @@ impl<'p> CallableValueView<'p> {
                         if let Some(count) = length.literal().filter(|count| *count <= 4096) {
                             let mut expanded = Vec::with_capacity(count as usize);
                             for index in 0..count {
-                                let mut path = prefix.to_vec();
+                                let mut path = Vec::with_capacity(prefix.len() + 1 + suffix.len());
+                                path.extend_from_slice(prefix);
                                 path.push(DescriptorPathSegment::FixedIndex(index));
                                 path.extend_from_slice(suffix);
                                 expanded.push(Source::Value(CallableValueQuery::Storage {
@@ -467,19 +464,18 @@ impl<'p> CallableValueView<'p> {
                     return Err("callable storage arrival has no exact actual binding");
                 }
                 let overlaps = |other: &DescriptorLocation| other.overlaps(&arrival);
-                let writes = flow
+                let mut overlapping = flow
                     .scalar_payload_writes
                     .get(producer)
                     .into_iter()
                     .flatten()
-                    .filter(|(written, _)| overlaps(written))
-                    .collect::<Vec<_>>();
-                if !writes.is_empty() {
-                    if writes.len() != 1 || writes[0].0 != arrival {
+                    .filter(|(written, _)| overlaps(written));
+                if let Some(first_write) = overlapping.next() {
+                    if overlapping.next().is_some() || first_write.0 != arrival {
                         result.push(Source::Ceiling);
                         continue;
                     }
-                    let ScalarTerm::Value { id, scalar_type } = &writes[0].1 else {
+                    let ScalarTerm::Value { id, scalar_type } = &first_write.1 else {
                         return Err("callable storage write is not a code value");
                     };
                     let ScalarType::Callable(actual) = *scalar_type else {
@@ -525,6 +521,7 @@ impl<'p> CallableValueView<'p> {
                         let root = *flow.place_types.get(&transported.root)?;
                         Self::callable_storage_contract(
                             self.structural_types,
+                            self.type_index,
                             root,
                             &transported.path,
                         )?;
@@ -607,25 +604,28 @@ impl<'p> CallableValueView<'p> {
                 .iter()
                 .map(|value| self.scalar_query(machine, *value, contract))
                 .collect::<CallableValueResult<Vec<_>>>()?,
-            Some(location) => body
-                .structural_returns
-                .iter()
-                .map(|(position, root)| {
-                    if self.flow(machine)?.place_types.get(root).copied() != body.structural_result
-                    {
-                        return Err("callable structural return changes its selected result type");
-                    }
-                    Ok(CallableValueQuery::Storage {
-                        machine,
-                        position: *position,
-                        location: DescriptorLocation {
-                            root: *root,
-                            path: location.path.clone(),
-                        },
-                        contract,
+            Some(location) => {
+                let flow = self.flow(machine)?;
+                body.structural_returns
+                    .iter()
+                    .map(|(position, root)| {
+                        if flow.place_types.get(root).copied() != body.structural_result {
+                            return Err(
+                                "callable structural return changes its selected result type",
+                            );
+                        }
+                        Ok(CallableValueQuery::Storage {
+                            machine,
+                            position: *position,
+                            location: DescriptorLocation {
+                                root: *root,
+                                path: location.path.clone(),
+                            },
+                            contract,
+                        })
                     })
-                })
-                .collect::<CallableValueResult<Vec<_>>>()?,
+                    .collect::<CallableValueResult<Vec<_>>>()?
+            }
         };
         if result.is_empty() {
             return Err("callable result has no normal return source");

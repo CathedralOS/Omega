@@ -1,0 +1,273 @@
+use callable_solver.omg as cs;
+
+public trait CallableSolverTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine empty_slot(
+) -> |cs|::QuerySlot {
+    |cs|::QuerySlot { def_idx: 0u64, value: |cs|::empty_possibilities() }
+}
+
+public machine test_solver_fixed_point_prefix_and_reached()
+    satisfies CallableSolverTests::run
+    crashes? Trap
+{
+    // Seg pool:
+    // 0..1: [Field(1)]
+    // 1..3: [Field(1), Field(2)] (strict extension of 0..1 -> widens to ceiling!)
+    let segs: [|cs|::PathSeg; 3] = [
+        |cs|::PathSeg { kind: |cs|::SEG_FIELD, id: 1u64 },
+        |cs|::PathSeg { kind: |cs|::SEG_FIELD, id: 1u64 },
+        |cs|::PathSeg { kind: |cs|::SEG_FIELD, id: 2u64 }
+    ];
+    // QueryDefs:
+    // 0: Scalar(m=1, v=1, c=3) -> sources 0..2: [SRC_VALUE(1), SRC_CONSTRUCTED(bit=2, c=3)]
+    // 1: Scalar(m=1, v=2, c=3) -> sources 2..3: [SRC_INPUT(bit=1)]
+    // 2: Self-cycle Scalar(m=1, v=3, c=4) -> sources 3..4: [SRC_VALUE(2)] (bottom -> ceiling(4))
+    // 3: Storage(m=2, p=0, root=1, path=0..1, c=5) -> sources 4..5: [SRC_VALUE(4)]
+    // 4: Storage(m=2, p=0, root=1, path=1..3, c=5) (strict extension of def 3 -> ceiling(5))
+    let defs: [|cs|::QueryDef; 5] = [
+        |cs|::QueryDef {
+            key: |cs|::QueryKey {
+                kind: |cs|::QUERY_SCALAR,
+                machine: 1u64,
+                node_id: 1u64,
+                root: 0u64,
+                path_start: 0u64,
+                path_len: 0u64,
+                contract: 3u64
+            },
+            sources_start: 0u64,
+            sources_len: 2u64
+        },
+        |cs|::QueryDef {
+            key: |cs|::QueryKey {
+                kind: |cs|::QUERY_SCALAR,
+                machine: 1u64,
+                node_id: 2u64,
+                root: 0u64,
+                path_start: 0u64,
+                path_len: 0u64,
+                contract: 3u64
+            },
+            sources_start: 2u64,
+            sources_len: 1u64
+        },
+        |cs|::QueryDef {
+            key: |cs|::QueryKey {
+                kind: |cs|::QUERY_SCALAR,
+                machine: 1u64,
+                node_id: 3u64,
+                root: 0u64,
+                path_start: 0u64,
+                path_len: 0u64,
+                contract: 4u64
+            },
+            sources_start: 3u64,
+            sources_len: 1u64
+        },
+        |cs|::QueryDef {
+            key: |cs|::QueryKey {
+                kind: |cs|::QUERY_STORAGE,
+                machine: 2u64,
+                node_id: 0u64,
+                root: 1u64,
+                path_start: 0u64,
+                path_len: 1u64,
+                contract: 5u64
+            },
+            sources_start: 4u64,
+            sources_len: 1u64
+        },
+        |cs|::QueryDef {
+            key: |cs|::QueryKey {
+                kind: |cs|::QUERY_STORAGE,
+                machine: 2u64,
+                node_id: 0u64,
+                root: 1u64,
+                path_start: 1u64,
+                path_len: 2u64,
+                contract: 5u64
+            },
+            sources_start: 5u64,
+            sources_len: 0u64
+        }
+    ];
+    let sources: [|cs|::SourceRow; 5] = [
+        |cs|::SourceRow {
+            kind: |cs|::SRC_VALUE,
+            target_query_idx: 1u64,
+            descriptor_bit: 0u64,
+            descriptor_contract: 0u64,
+            input_bit: 0u64
+        },
+        |cs|::SourceRow {
+            kind: |cs|::SRC_CONSTRUCTED,
+            target_query_idx: 0u64,
+            descriptor_bit: 2u64,
+            descriptor_contract: 3u64,
+            input_bit: 0u64
+        },
+        |cs|::SourceRow {
+            kind: |cs|::SRC_INPUT,
+            target_query_idx: 0u64,
+            descriptor_bit: 0u64,
+            descriptor_contract: 0u64,
+            input_bit: 1u64
+        },
+        |cs|::SourceRow {
+            kind: |cs|::SRC_VALUE,
+            target_query_idx: 2u64,
+            descriptor_bit: 0u64,
+            descriptor_contract: 0u64,
+            input_bit: 0u64
+        },
+        |cs|::SourceRow {
+            kind: |cs|::SRC_VALUE,
+            target_query_idx: 4u64,
+            descriptor_bit: 0u64,
+            descriptor_contract: 0u64,
+            input_bit: 0u64
+        }
+    ];
+
+    mutable slots: [|cs|::QuerySlot; 8] = [
+        empty_slot(),
+        empty_slot(),
+        empty_slot(),
+        empty_slot(),
+        empty_slot(),
+        empty_slot(),
+        empty_slot(),
+        empty_slot()
+    ];
+    mutable lookup: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Open mode: def 0 gathers descriptor bit 2 + formal input bit 1
+    let r0: |cs|::SolveResult = |cs|::resolve_callable_value(@defs[..], @sources[..], @segs[..], 0u64, @mutable slots[..], @mutable lookup[..]);
+    require_true(r0.status == |cs|::SOLVE_OK);
+    require_true(r0.value.descriptors_mask == 4u64);
+    require_true(r0.value.inputs_mask == 2u64);
+    require_true(r0.value.ceilings_mask == 0u64);
+
+    // Self-cycle bottom escalates to ceiling(4)
+    let r2: |cs|::SolveResult = |cs|::resolve_callable_value(@defs[..], @sources[..], @segs[..], 2u64, @mutable slots[..], @mutable lookup[..]);
+    require_true(r2.status == |cs|::SOLVE_OK);
+    require_true(r2.value.ceilings_mask == 16u64);
+
+    // Strict storage path prefix widens to ceiling(5)
+    let r3: |cs|::SolveResult = |cs|::resolve_callable_value(@defs[..], @sources[..], @segs[..], 3u64, @mutable slots[..], @mutable lookup[..]);
+    require_true(r3.status == |cs|::SOLVE_OK);
+    require_true(r3.value.ceilings_mask == 32u64);
+
+    // Reached-inputs mode: input bit 1 supplies descriptor bit 5
+    let reached: [|cs|::Possibilities; 2] = [
+        |cs|::empty_possibilities(),
+        |cs|::Possibilities {
+            descriptors_mask: 32u64,
+            inputs_mask: 0u64,
+            ceilings_mask: 0u64
+        }
+    ];
+    let rr: |cs|::SolveResult = |cs|::resolve_reached_value(@defs[..], @sources[..], @segs[..], @reached[..], 0u64, @mutable slots[..], @mutable lookup[..]);
+    require_true(rr.status == |cs|::SOLVE_OK);
+    require_true(rr.value.descriptors_mask == 36u64);
+    require_true(rr.value.inputs_mask == 0u64);
+    require_true(rr.requested_inputs_mask == 2u64);
+}
+
+public machine test_callable_storage_contract_walk()
+    satisfies CallableSolverTests::run
+    crashes? Trap
+{
+    // Types:
+    // 1: Sum with Case(10) -> fields 0..1 ([Field(11): Structural(2)])
+    // 2: FixedArray(elem=3, len=4)
+    // 3: Reference(referent=4)
+    // 4: PrimitiveScalar(Callable(77))
+    let types: [|cs|::ContractTypeRow; 4] = [
+        |cs|::ContractTypeRow {
+            id: 1u64,
+            shape_kind: |cs|::SHAPE_SUM,
+            callable_contract: 0u64,
+            elem_or_ref_type: 0u64,
+            array_len: 0u64,
+            has_literal_len: false,
+            items_start: 0u64,
+            items_len: 1u64
+        },
+        |cs|::ContractTypeRow {
+            id: 2u64,
+            shape_kind: |cs|::SHAPE_FIXED_ARRAY,
+            callable_contract: 0u64,
+            elem_or_ref_type: 3u64,
+            array_len: 4u64,
+            has_literal_len: true,
+            items_start: 0u64,
+            items_len: 0u64
+        },
+        |cs|::ContractTypeRow {
+            id: 3u64,
+            shape_kind: |cs|::SHAPE_REFERENCE,
+            callable_contract: 0u64,
+            elem_or_ref_type: 4u64,
+            array_len: 0u64,
+            has_literal_len: false,
+            items_start: 0u64,
+            items_len: 0u64
+        },
+        |cs|::ContractTypeRow {
+            id: 4u64,
+            shape_kind: |cs|::SHAPE_PRIMITIVE_CALLABLE,
+            callable_contract: 77u64,
+            elem_or_ref_type: 0u64,
+            array_len: 0u64,
+            has_literal_len: false,
+            items_start: 0u64,
+            items_len: 0u64
+        }
+    ];
+    let cases: [|cs|::ContractCaseRow; 1] = [|cs|::ContractCaseRow { id: 10u64, fields_start: 0u64, fields_len: 1u64 }];
+    let fields: [|cs|::ContractFieldRow; 1] = [|cs|::ContractFieldRow { id: 11u64, is_erased: false, kind: |cs|::FIELD_STRUCTURAL, payload_id: 2u64 }];
+    let path: [|cs|::PathSeg; 5] = [
+        |cs|::PathSeg { kind: |cs|::SEG_CASE, id: 10u64 },
+        |cs|::PathSeg { kind: |cs|::SEG_FIELD, id: 11u64 },
+        |cs|::PathSeg { kind: |cs|::SEG_FIXED_INDEX, id: 3u64 },
+        |cs|::PathSeg { kind: |cs|::SEG_REFERENT, id: 0u64 },
+        |cs|::PathSeg { kind: |cs|::SEG_FIXED_INDEX, id: 4u64 }
+    ];
+
+    // Valid path: Case(10) -> Field(11) -> FixedIndex(3) -> Referent => contract 77
+    let ok: |cs|::ContractLookup = |cs|::callable_storage_contract(@types[..], @fields[..], @cases[..], 1u64, @path[..], 0u64, 4u64);
+    require_true(ok.found);
+    require_true(ok.contract == 77u64);
+
+    // Dangling Case without Field rejected
+    let dangling: |cs|::ContractLookup = |cs|::callable_storage_contract(@types[..], @fields[..], @cases[..], 1u64, @path[..], 0u64, 1u64);
+    require_true(!dangling.found);
+
+    // Out-of-bounds FixedIndex(4) on len=4 rejected
+    let oob: |cs|::ContractLookup = |cs|::callable_storage_contract(@types[..], @fields[..], @cases[..], 2u64, @path[..], 4u64, 1u64);
+    require_true(!oob.found);
+}
