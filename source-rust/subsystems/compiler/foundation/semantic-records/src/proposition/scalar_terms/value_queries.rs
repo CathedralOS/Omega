@@ -1,6 +1,8 @@
 use super::{ScalarTerm, ScalarType, Step};
 use crate::proposition::{IntegerType, IntegerValue};
 
+const INLINE_QUERY_DEPTH: u8 = 32;
+
 impl ScalarTerm {
     pub fn scalar_type(&self) -> ScalarType {
         match self {
@@ -64,10 +66,271 @@ impl ScalarTerm {
         Some((scalar_type, scalar_type.compact_literal(&value)?))
     }
 
+    #[inline]
     pub fn integer_big(&self) -> Option<(IntegerType, bignum::BigInt)> {
-        // A leaf is finalized straight from `next`, and the root's result
-        // is returned without a push, so a literal or value allocates
-        // nothing. The root's step is the last one left on the stack.
+        self.integer_big_bounded(INLINE_QUERY_DEPTH)
+    }
+
+    fn integer_big_bounded(&self, depth: u8) -> Option<(IntegerType, bignum::BigInt)> {
+        if depth == 0 {
+            return self.integer_big_iterative();
+        }
+        let next = depth - 1;
+        match self {
+            Self::Integer { scalar_type, value } => {
+                Some((*scalar_type, IntegerType::big_from_compact(*value)))
+            }
+            Self::WideInteger { scalar_type, value } => Some((*scalar_type, (**value).clone())),
+            Self::IntegerBitwiseNot {
+                scalar_type,
+                operand,
+            } => {
+                let (operand_type, operand) = operand.integer_big_bounded(next)?;
+                if operand_type != *scalar_type {
+                    return None;
+                }
+                Some((*scalar_type, scalar_type.bitwise_not_big(&operand)?))
+            }
+            Self::IntegerWiden {
+                source_type,
+                target_type,
+                operand,
+            } => {
+                let (operand_type, operand) = operand.integer_big_bounded(next)?;
+                if operand_type != *source_type || !source_type.can_widen_to(*target_type) {
+                    return None;
+                }
+                Some((
+                    *target_type,
+                    source_type.widen_big_to(*target_type, &operand)?,
+                ))
+            }
+            Self::IntegerExactCast {
+                source_type,
+                target_type,
+                operand,
+            } => {
+                let (operand_type, operand) = operand.integer_big_bounded(next)?;
+                if operand_type != *source_type || !source_type.can_exact_cast_to(*target_type) {
+                    return None;
+                }
+                Some((
+                    *target_type,
+                    source_type.exact_cast_big_to(*target_type, &operand)?,
+                ))
+            }
+            Self::ExactIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            } => {
+                let (left_type, left) = left.integer_big_bounded(next)?;
+                let (right_type, right) = right.integer_big_bounded(next)?;
+                Some((
+                    *scalar_type,
+                    scalar_type.exact_add_big(left_type, &left, right_type, &right)?,
+                ))
+            }
+            Self::ExactIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            } => {
+                let (left_type, left) = left.integer_big_bounded(next)?;
+                let (right_type, right) = right.integer_big_bounded(next)?;
+                Some((
+                    *scalar_type,
+                    scalar_type.exact_sub_big(left_type, &left, right_type, &right)?,
+                ))
+            }
+            Self::WrappingIntegerShiftLeft {
+                value_type,
+                count_type,
+                value,
+                count,
+            }
+            | Self::WrappingIntegerShiftRight {
+                value_type,
+                count_type,
+                value,
+                count,
+            }
+            | Self::ExactIntegerShiftLeft {
+                value_type,
+                count_type,
+                value,
+                count,
+            }
+            | Self::ExactIntegerShiftRight {
+                value_type,
+                count_type,
+                value,
+                count,
+            } => {
+                let (actual_value_type, value) = value.integer_big_bounded(next)?;
+                if actual_value_type != *value_type {
+                    return None;
+                }
+                let (actual_count_type, count) = count.integer_big_bounded(next)?;
+                if actual_count_type != *count_type {
+                    return None;
+                }
+                let result = match self {
+                    Self::WrappingIntegerShiftLeft { .. } => {
+                        value_type.wrapping_shift_left_big(&value, *count_type, &count)?
+                    }
+                    Self::WrappingIntegerShiftRight { .. } => {
+                        value_type.wrapping_shift_right_big(&value, *count_type, &count)?
+                    }
+                    Self::ExactIntegerShiftLeft { .. } => {
+                        value_type.exact_shift_left_big(&value, *count_type, &count)?
+                    }
+                    Self::ExactIntegerShiftRight { .. } => {
+                        value_type.exact_shift_right_big(&value, *count_type, &count)?
+                    }
+                    _ => unreachable!(),
+                };
+                Some((*value_type, result))
+            }
+            Self::IntegerBitwiseAnd {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::IntegerBitwiseOr {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::IntegerBitwiseXor {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::WrappingIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::SaturatingIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::WrappingIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::SaturatingIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::WrappingIntegerMultiply {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::SaturatingIntegerMultiply {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::ExactIntegerMultiply {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::ExactIntegerDivide {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::ExactIntegerRemainder {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::WrappingIntegerDivide {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::WrappingIntegerRemainder {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::SaturatingIntegerDivide {
+                scalar_type,
+                left,
+                right,
+            }
+            | Self::SaturatingIntegerRemainder {
+                scalar_type,
+                left,
+                right,
+            } => {
+                let (left_type, left) = left.integer_big_bounded(next)?;
+                if left_type != *scalar_type {
+                    return None;
+                }
+                let (right_type, right) = right.integer_big_bounded(next)?;
+                if right_type != *scalar_type {
+                    return None;
+                }
+                let value = match self {
+                    Self::IntegerBitwiseAnd { .. } => scalar_type.bitwise_and_big(&left, &right)?,
+                    Self::IntegerBitwiseOr { .. } => scalar_type.bitwise_or_big(&left, &right)?,
+                    Self::IntegerBitwiseXor { .. } => scalar_type.bitwise_xor_big(&left, &right)?,
+                    Self::WrappingIntegerAdd { .. } => {
+                        scalar_type.wrapping_add_big(&left, &right)?
+                    }
+                    Self::SaturatingIntegerAdd { .. } => {
+                        scalar_type.saturating_add_big(&left, &right)?
+                    }
+                    Self::WrappingIntegerSubtract { .. } => {
+                        scalar_type.wrapping_sub_big(&left, &right)?
+                    }
+                    Self::SaturatingIntegerSubtract { .. } => {
+                        scalar_type.saturating_sub_big(&left, &right)?
+                    }
+                    Self::WrappingIntegerMultiply { .. } => {
+                        scalar_type.wrapping_mul_big(&left, &right)?
+                    }
+                    Self::SaturatingIntegerMultiply { .. } => {
+                        scalar_type.saturating_mul_big(&left, &right)?
+                    }
+                    Self::ExactIntegerMultiply { .. } => {
+                        scalar_type.exact_mul_big(&left, &right)?
+                    }
+                    Self::ExactIntegerDivide { .. } => scalar_type.exact_div_big(&left, &right)?,
+                    Self::ExactIntegerRemainder { .. } => {
+                        scalar_type.exact_rem_big(&left, &right)?
+                    }
+                    Self::WrappingIntegerDivide { .. } => {
+                        scalar_type.wrapping_div_big(&left, &right)?
+                    }
+                    Self::WrappingIntegerRemainder { .. } => {
+                        scalar_type.wrapping_rem_big(&left, &right)?
+                    }
+                    Self::SaturatingIntegerDivide { .. } => {
+                        scalar_type.saturating_div_big(&left, &right)?
+                    }
+                    Self::SaturatingIntegerRemainder { .. } => {
+                        scalar_type.saturating_rem_big(&left, &right)?
+                    }
+                    _ => unreachable!(),
+                };
+                Some((*scalar_type, value))
+            }
+            _ => None,
+        }
+    }
+
+    #[cold]
+    fn integer_big_iterative(&self) -> Option<(IntegerType, bignum::BigInt)> {
         let mut pending = Vec::new();
         let mut values = Vec::new();
         let mut next = Some(Step::Visit(self));
@@ -78,7 +341,7 @@ impl ScalarTerm {
                     | Self::IntegerWiden { operand, .. }
                     | Self::IntegerExactCast { operand, .. } => {
                         pending.push(Step::Finalize(term));
-                        pending.push(Step::Visit(operand));
+                        next = Some(Step::Visit(operand));
                     }
                     Self::WrappingIntegerShiftLeft { value, count, .. }
                     | Self::WrappingIntegerShiftRight { value, count, .. }
@@ -86,7 +349,7 @@ impl ScalarTerm {
                     | Self::ExactIntegerShiftRight { value, count, .. } => {
                         pending.push(Step::Finalize(term));
                         pending.push(Step::Visit(count));
-                        pending.push(Step::Visit(value));
+                        next = Some(Step::Visit(value));
                     }
                     Self::IntegerBitwiseAnd { left, right, .. }
                     | Self::IntegerBitwiseOr { left, right, .. }
@@ -108,7 +371,7 @@ impl ScalarTerm {
                     | Self::SaturatingIntegerMultiply { left, right, .. } => {
                         pending.push(Step::Finalize(term));
                         pending.push(Step::Visit(right));
-                        pending.push(Step::Visit(left));
+                        next = Some(Step::Visit(left));
                     }
                     _ => next = Some(Step::Finalize(term)),
                 },
@@ -324,8 +587,66 @@ impl ScalarTerm {
         Some((left, right))
     }
 
+    #[inline]
     pub fn boolean_value(&self) -> Option<bool> {
-        // As in `integer_value`: leaves and the root allocate nothing.
+        self.boolean_value_bounded(INLINE_QUERY_DEPTH)
+    }
+
+    fn boolean_value_bounded(&self, depth: u8) -> Option<bool> {
+        if depth == 0 {
+            return self.boolean_value_iterative();
+        }
+        let next = depth - 1;
+        match self {
+            Self::Boolean(value) => Some(*value),
+            Self::BooleanNot { operand } => Some(!operand.boolean_value_bounded(next)?),
+            Self::BooleanEqual { left, right } => {
+                let left = left.boolean_value_bounded(next)?;
+                let right = right.boolean_value_bounded(next)?;
+                Some(left == right)
+            }
+            Self::IntegerEqual {
+                scalar_type,
+                left,
+                right,
+            } => {
+                let (left_type, left) = left.integer_value()?;
+                if left_type != *scalar_type {
+                    return None;
+                }
+                let (right_type, right) = right.integer_value()?;
+                Some(left_type.compare_with(left, right_type, right)?.is_eq())
+            }
+            Self::IntegerLessThan {
+                scalar_type,
+                left,
+                right,
+            } => {
+                let (left_type, left) = left.integer_value()?;
+                if left_type != *scalar_type {
+                    return None;
+                }
+                let (right_type, right) = right.integer_value()?;
+                Some(left_type.compare_with(left, right_type, right)?.is_lt())
+            }
+            Self::IntegerLessOrEqual {
+                scalar_type,
+                left,
+                right,
+            } => {
+                let (left_type, left) = left.integer_value()?;
+                if left_type != *scalar_type {
+                    return None;
+                }
+                let (right_type, right) = right.integer_value()?;
+                Some(!left_type.compare_with(left, right_type, right)?.is_gt())
+            }
+            _ => None,
+        }
+    }
+
+    #[cold]
+    fn boolean_value_iterative(&self) -> Option<bool> {
         let mut pending = Vec::new();
         let mut values = Vec::new();
         let mut next = Some(Step::Visit(self));
@@ -334,12 +655,12 @@ impl ScalarTerm {
                 Step::Visit(term) => match term {
                     Self::BooleanNot { operand } => {
                         pending.push(Step::Finalize(term));
-                        pending.push(Step::Visit(operand));
+                        next = Some(Step::Visit(operand));
                     }
                     Self::BooleanEqual { left, right } => {
                         pending.push(Step::Finalize(term));
                         pending.push(Step::Visit(right));
-                        pending.push(Step::Visit(left));
+                        next = Some(Step::Visit(left));
                     }
                     _ => next = Some(Step::Finalize(term)),
                 },
