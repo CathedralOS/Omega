@@ -1,6 +1,5 @@
 use super::super::affinity_edges;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
 
 use register_model::RegisterViewId;
 
@@ -154,6 +153,28 @@ fn select(
         .expect("nonempty unassigned domain roster")
 }
 
+#[inline]
+fn incident_edges(incident: &[Vec<(usize, usize)>], domain_index: usize) -> &[(usize, usize)] {
+    incident.get(domain_index).map_or(&[], Vec::as_slice)
+}
+
+#[inline]
+fn view_count_increment(counts: &mut Vec<(RegisterViewId, usize)>, view: RegisterViewId) {
+    if let Some((_, count)) = counts.iter_mut().find(|(v, _)| *v == view) {
+        *count += 1;
+    } else {
+        counts.push((view, 1));
+    }
+}
+
+#[inline]
+fn view_count_get(counts: &[(RegisterViewId, usize)], view: RegisterViewId) -> usize {
+    counts
+        .iter()
+        .find(|&&(v, _)| v == view)
+        .map_or(0, |&(_, c)| c)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn preferred_view(
     domain_index: usize,
@@ -163,7 +184,7 @@ fn preferred_view(
     assigned: &[Option<RegisterViewId>],
     domains: &[Domain],
     conflicts: &Conflicts,
-    incident: &BTreeMap<usize, Vec<(usize, usize)>>,
+    incident: &[Vec<(usize, usize)>],
     work: &mut Work,
 ) -> Result<Option<RegisterViewId>, FixedPrecoloredSegmentHomeError> {
     let residual = if viable.len() > 1 {
@@ -206,19 +227,20 @@ fn preferred_view(
     for &view in pool {
         let mut guaranteed = 0usize;
         let mut votes = 0usize;
-        for &(lower, upper) in incident.get(&domain_index).map_or(&[][..], Vec::as_slice) {
+        for &(lower, upper) in incident_edges(incident, domain_index) {
             work.validation_steps(1)?;
             work.iterations(1)?;
             let partner = if lower == domain_index { upper } else { lower };
             if assigned.get(partner).copied().flatten() == Some(view) {
                 guaranteed += 1;
-            } else if let Some(outlook) = outlooks.get(&partner)
+            } else if let Ok(pos) = outlooks.binary_search_by_key(&partner, |&(id, _)| id)
                 && viables
                     .get(partner)
                     .and_then(Option::as_ref)
                     .is_some_and(|viable| viable.binary_search(&view).is_ok())
             {
-                let drawn = outlook.assigned.get(&view).copied().unwrap_or(0) + outlook.pending;
+                let outlook = &outlooks[pos].1;
+                let drawn = view_count_get(&outlook.assigned, view) + outlook.pending;
                 if drawn > outlook.peak
                     || (drawn == outlook.peak && outlook.peak_view.is_some_and(|peak| view < peak))
                 {
@@ -248,30 +270,39 @@ fn preferred_view(
         .or_else(|| pool.first().copied()))
 }
 
+type AssignedPartnerViews = Vec<(usize, Vec<(RegisterViewId, usize)>)>;
+
 fn assigned_partner_views(
     domain_index: usize,
     unassigned: &[usize],
     assigned: &[Option<RegisterViewId>],
-    incident: &BTreeMap<usize, Vec<(usize, usize)>>,
+    incident: &[Vec<(usize, usize)>],
     domains: &[Domain],
     conflicts: &Conflicts,
     work: &mut Work,
-) -> Result<BTreeMap<usize, BTreeMap<RegisterViewId, usize>>, FixedPrecoloredSegmentHomeError> {
-    let mut views = BTreeMap::<usize, BTreeMap<RegisterViewId, usize>>::new();
+) -> Result<AssignedPartnerViews, FixedPrecoloredSegmentHomeError> {
+    let mut views: AssignedPartnerViews = Vec::new();
     for &member in unassigned {
         if member == domain_index
             || !conflicts.domains(domains[member].id, domains[domain_index].id)
         {
             continue;
         }
-        for &(lower, upper) in incident.get(&member).map_or(&[][..], Vec::as_slice) {
+        let mut counts = Vec::new();
+        for &(lower, upper) in incident_edges(incident, member) {
             work.validation_steps(1)?;
             work.iterations(1)?;
             let other = if lower == member { upper } else { lower };
             if let Some(home) = assigned.get(other).copied().flatten() {
-                *views.entry(member).or_default().entry(home).or_default() += 1;
+                view_count_increment(&mut counts, home);
             }
         }
+        if !counts.is_empty() {
+            views.push((member, counts));
+        }
+    }
+    if views.len() > 1 {
+        views.sort_unstable_by_key(|&(member, _)| member);
     }
     Ok(views)
 }
@@ -282,7 +313,7 @@ fn stolen_coalesces(
     view: RegisterViewId,
     unassigned: &[usize],
     viables: &[Option<Vec<RegisterViewId>>],
-    partner_views: &BTreeMap<usize, BTreeMap<RegisterViewId, usize>>,
+    partner_views: &[(usize, Vec<(RegisterViewId, usize)>)],
     domains: &[Domain],
     conflicts: &Conflicts,
     work: &mut Work,
@@ -304,11 +335,9 @@ fn stolen_coalesces(
         if !conflicts.views(domains[neighbor].id, view, domains[domain_index].id, view) {
             continue;
         }
-        stolen += partner_views
-            .get(&neighbor)
-            .and_then(|views| views.get(&view))
-            .copied()
-            .unwrap_or(0);
+        if let Ok(pos) = partner_views.binary_search_by_key(&neighbor, |&(member, _)| member) {
+            stolen += view_count_get(&partner_views[pos].1, view);
+        }
     }
     Ok(stolen)
 }
@@ -316,7 +345,7 @@ fn stolen_coalesces(
 #[derive(Default)]
 struct PartnerOutlook {
     pending: usize,
-    assigned: BTreeMap<RegisterViewId, usize>,
+    assigned: Vec<(RegisterViewId, usize)>,
     peak: usize,
     peak_view: Option<RegisterViewId>,
 }
@@ -326,13 +355,13 @@ fn partner_outlooks(
     domain_index: usize,
     viables: &[Option<Vec<RegisterViewId>>],
     assigned: &[Option<RegisterViewId>],
-    incident: &BTreeMap<usize, Vec<(usize, usize)>>,
+    incident: &[Vec<(usize, usize)>],
     domains: &[Domain],
     conflicts: &Conflicts,
     work: &mut Work,
-) -> Result<BTreeMap<usize, PartnerOutlook>, FixedPrecoloredSegmentHomeError> {
-    let mut outlooks = BTreeMap::<usize, PartnerOutlook>::new();
-    for &(lower, upper) in incident.get(&domain_index).map_or(&[][..], Vec::as_slice) {
+) -> Result<Vec<(usize, PartnerOutlook)>, FixedPrecoloredSegmentHomeError> {
+    let mut outlooks: Vec<(usize, PartnerOutlook)> = Vec::new();
+    for &(lower, upper) in incident_edges(incident, domain_index) {
         work.validation_steps(1)?;
         work.iterations(1)?;
         let partner = if lower == domain_index { upper } else { lower };
@@ -340,25 +369,38 @@ fn partner_outlooks(
             && assigned.get(partner).copied().flatten().is_none()
             && !conflicts.domains(domains[partner].id, domains[domain_index].id)
         {
-            outlooks.entry(partner).or_default().pending += 1;
-        }
-    }
-    for (&member, outlook) in &mut outlooks {
-        for &(lower, upper) in incident.get(&member).map_or(&[][..], Vec::as_slice) {
-            work.validation_steps(1)?;
-            work.iterations(1)?;
-            let other = if lower == member { upper } else { lower };
-            if let Some(home) = assigned.get(other).copied().flatten() {
-                *outlook.assigned.entry(home).or_default() += 1;
+            if let Some((_, outlook)) = outlooks.iter_mut().find(|(id, _)| *id == partner) {
+                outlook.pending += 1;
+            } else {
+                outlooks.push((
+                    partner,
+                    PartnerOutlook {
+                        pending: 1,
+                        ..PartnerOutlook::default()
+                    },
+                ));
             }
         }
     }
-    for (&partner_domain, outlook) in &mut outlooks {
-        let Some(viable) = viables.get(partner_domain).and_then(Option::as_ref) else {
+    if outlooks.len() > 1 {
+        outlooks.sort_unstable_by_key(|&(member, _)| member);
+    }
+    for (member, outlook) in &mut outlooks {
+        for &(lower, upper) in incident_edges(incident, *member) {
+            work.validation_steps(1)?;
+            work.iterations(1)?;
+            let other = if lower == *member { upper } else { lower };
+            if let Some(home) = assigned.get(other).copied().flatten() {
+                view_count_increment(&mut outlook.assigned, home);
+            }
+        }
+    }
+    for (partner_domain, outlook) in &mut outlooks {
+        let Some(viable) = viables.get(*partner_domain).and_then(Option::as_ref) else {
             continue;
         };
         for &view in viable {
-            let count = outlook.assigned.get(&view).copied().unwrap_or(0);
+            let count = view_count_get(&outlook.assigned, view);
             if outlook.peak_view.is_none() || count > outlook.peak {
                 outlook.peak = count;
                 outlook.peak_view = Some(view);
@@ -368,6 +410,8 @@ fn partner_outlooks(
     Ok(outlooks)
 }
 
+type RetainedDomains = Vec<(FixedPrecoloredHomeDomainId, Vec<RegisterViewId>)>;
+
 fn residual_base(
     domain_index: usize,
     unassigned: &[usize],
@@ -375,11 +419,8 @@ fn residual_base(
     domains: &[Domain],
     conflicts: &Conflicts,
     work: &mut Work,
-) -> Result<
-    Option<BTreeMap<FixedPrecoloredHomeDomainId, Vec<RegisterViewId>>>,
-    FixedPrecoloredSegmentHomeError,
-> {
-    let mut retained = BTreeMap::<FixedPrecoloredHomeDomainId, Vec<RegisterViewId>>::new();
+) -> Result<Option<RetainedDomains>, FixedPrecoloredSegmentHomeError> {
+    let mut retained: RetainedDomains = Vec::with_capacity(unassigned.len());
     for &neighbor in unassigned {
         if neighbor == domain_index {
             continue;
@@ -388,14 +429,17 @@ fn residual_base(
             continue;
         };
         if !neighbor_viable.is_empty() {
-            retained.insert(domains[neighbor].id, neighbor_viable.clone());
+            retained.push((domains[neighbor].id, neighbor_viable.clone()));
         }
     }
+    if retained.len() > 1 && !retained.is_sorted_by_key(|(id, _)| *id) {
+        retained.sort_unstable_by_key(|(id, _)| *id);
+    }
     let mut forced = Vec::new();
-    let mut queued = BTreeSet::new();
-    for (&neighbor, keeps) in &retained {
-        if keeps.len() == 1 && queued.insert(neighbor) {
-            forced.push((neighbor, keeps[0]));
+    let mut queued: Vec<FixedPrecoloredHomeDomainId> = Vec::new();
+    for (neighbor, keeps) in &retained {
+        if keeps.len() == 1 && insert_sorted_unique(&mut queued, *neighbor) {
+            forced.push((*neighbor, keeps[0]));
         }
     }
     if propagate_forced(&mut retained, forced, queued, conflicts, work)?
@@ -406,29 +450,40 @@ fn residual_base(
     Ok(Some(retained))
 }
 
+#[inline]
+fn insert_sorted_unique(
+    set: &mut Vec<FixedPrecoloredHomeDomainId>,
+    id: FixedPrecoloredHomeDomainId,
+) -> bool {
+    match set.binary_search(&id) {
+        Ok(_) => false,
+        Err(pos) => {
+            set.insert(pos, id);
+            true
+        }
+    }
+}
+
 fn strands_neighbor(
     domain_index: usize,
     view: RegisterViewId,
-    residual: &BTreeMap<FixedPrecoloredHomeDomainId, Vec<RegisterViewId>>,
+    residual: &RetainedDomains,
     domains: &[Domain],
     conflicts: &Conflicts,
     work: &mut Work,
 ) -> Result<bool, FixedPrecoloredSegmentHomeError> {
     let mut retained = residual.clone();
     let home = (domains[domain_index].id, view);
-    Ok(propagate_forced(
-        &mut retained,
-        vec![home],
-        BTreeSet::from([home.0]),
-        conflicts,
-        work,
-    )? || clique_bound_violated(&retained, conflicts))
+    Ok(
+        propagate_forced(&mut retained, vec![home], vec![home.0], conflicts, work)?
+            || clique_bound_violated(&retained, conflicts),
+    )
 }
 
 fn propagate_forced(
-    retained: &mut BTreeMap<FixedPrecoloredHomeDomainId, Vec<RegisterViewId>>,
+    retained: &mut RetainedDomains,
     mut forced: Vec<(FixedPrecoloredHomeDomainId, RegisterViewId)>,
-    mut queued: BTreeSet<FixedPrecoloredHomeDomainId>,
+    mut queued: Vec<FixedPrecoloredHomeDomainId>,
     conflicts: &Conflicts,
     work: &mut Work,
 ) -> Result<bool, FixedPrecoloredSegmentHomeError> {
@@ -442,9 +497,10 @@ fn propagate_forced(
             work.candidates(1)?;
             work.validation_steps(1)?;
             work.iterations(1)?;
-            let Some(keeps) = retained.get_mut(&neighbor) else {
+            let Ok(pos) = retained.binary_search_by_key(&neighbor, |(id, _)| *id) else {
                 continue;
             };
+            let keeps = &mut retained[pos].1;
             if let Some(position) = keeps
                 .iter()
                 .position(|&candidate| candidate == conflicting_view)
@@ -453,7 +509,9 @@ fn propagate_forced(
             }
             match keeps.len() {
                 0 => return Ok(true),
-                1 if queued.insert(neighbor) => forced.push((neighbor, keeps[0])),
+                1 if insert_sorted_unique(&mut queued, neighbor) => {
+                    forced.push((neighbor, keeps[0]));
+                }
                 _ => {}
             }
         }
@@ -461,16 +519,13 @@ fn propagate_forced(
     Ok(false)
 }
 
-fn clique_bound_violated(
-    retained: &BTreeMap<FixedPrecoloredHomeDomainId, Vec<RegisterViewId>>,
-    conflicts: &Conflicts,
-) -> bool {
-    for (&base, pool) in retained {
+fn clique_bound_violated(retained: &RetainedDomains, conflicts: &Conflicts) -> bool {
+    for &(base, ref pool) in retained {
         if pool.len() < 2 {
             continue;
         }
         let mut clique = vec![base];
-        for (&neighbor, keeps) in retained {
+        for &(neighbor, ref keeps) in retained {
             if neighbor == base || keeps.len() > pool.len() {
                 continue;
             }

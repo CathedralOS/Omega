@@ -1,0 +1,123 @@
+use segment_placement.omg as sp;
+
+public trait SegmentPlacementTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+// Forced-unit propagation chain:
+//   domain 0 forced to view 0 -> conflicts with domain 1 view 0 (domain 1 had {0, 1}, forced to {1})
+//   domain 1 forced to view 1 -> conflicts with domain 2 view 1 (domain 2 had {1}, stranded -> true!)
+public machine test_propagate_forced_detects_stranding_chain()
+    satisfies SegmentPlacementTests::run
+    crashes? Trap
+    terminates?
+{
+    let conflicts: [|sp|::ConflictEntry; 2] = [
+        |sp|::ConflictEntry {
+            left_domain: 0u32,
+            left_view: 0u16,
+            right_domain: 1u32,
+            right_view: 0u16
+        },
+        |sp|::ConflictEntry {
+            left_domain: 1u32,
+            left_view: 1u16,
+            right_domain: 2u32,
+            right_view: 1u16
+        }
+    ];
+    // Case 1: domain 2 has only {1} -> stranding!
+    mutable retained1: [u64; 3] = [0u64, 3u64, 2u64];
+    mutable queued1: [bool; 3] = [true, false, false];
+    mutable fd1: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable fv1: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
+    let stranded1: bool = |sp|::propagate_forced(
+        @conflicts[..],
+        2u64,
+        3u64,
+        @mutable retained1[..],
+        @mutable queued1[..],
+        @mutable fd1[..],
+        @mutable fv1[..],
+        1u64
+    );
+
+    // Case 2: domain 2 has {1, 2} -> survives with view 2!
+    mutable retained2: [u64; 3] = [0u64, 3u64, 6u64];
+    mutable queued2: [bool; 3] = [true, false, false];
+    mutable fd2: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable fv2: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
+    let stranded2: bool = |sp|::propagate_forced(
+        @conflicts[..],
+        2u64,
+        3u64,
+        @mutable retained2[..],
+        @mutable queued2[..],
+        @mutable fd2[..],
+        @mutable fv2[..],
+        1u64
+    );
+
+    require_ok(stranded1 && !stranded2 && retained2[1] == 2u64 && retained2[2] == 4u64);
+}
+
+// Clique Hall-bound check:
+//   3 mutually conflicting domains (0, 1, 2) all restricted to the 2-element pool {0, 1} (mask 0b11) -> violated!
+//   When domain 2 expands to {0, 1, 2} (mask 0b111), clique of size 3 fits in pool of size 3 -> valid!
+public machine test_clique_hall_bound_detection()
+    satisfies SegmentPlacementTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mutual conflicts among 0, 1, 2:
+    let conflict_masks: [u64; 3] = [6u64, 5u64, 3u64];
+    let tight_retained: [u64; 3] = [3u64, 3u64, 3u64];
+    let ok_retained: [u64; 3] = [3u64, 3u64, 7u64];
+    mutable scratch: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let violated: bool = |sp|::clique_bound_violated(@tight_retained[..], 3u64, @conflict_masks[..], @mutable scratch[..]);
+    let fits: bool = |sp|::clique_bound_violated(@ok_retained[..], 3u64, @conflict_masks[..], @mutable scratch[..]);
+    require_ok(violated && !fits);
+}
+
+// Coalescing score: choosing between view 0 (stolen=1 from conflicting neighbor 1) and view 1 (stolen=0):
+//   domain 0 has pool {0, 1}, conflicts with unassigned domain 1 (viable {0, 1}).
+//   domain 1 has affinity with assigned domain 2 (assigned view 0).
+//   Picking view 0 for domain 0 steals 1 coalesce from domain 1; picking view 1 steals 0 -> view 1 wins!
+public machine test_coalescing_stolen_view_tiebreak()
+    satisfies SegmentPlacementTests::run
+    crashes? Trap
+    terminates?
+{
+    let edges: [|sp|::AffinityEdge; 1] = [|sp|::AffinityEdge { lower: 1u32, upper: 2u32 }];
+    let conflict_masks: [u64; 3] = [2u64, 1u64, 0u64];
+    let viable_masks: [u64; 3] = [3u64, 3u64, 0u64];
+    let assigned_flags: [bool; 3] = [false, false, true];
+    let assigned_views: [u16; 3] = [0u16, 0u16, 0u16];
+    let picked: |sp|::ViewScore = |sp|::pick_preferred_view(
+        3u64,
+        0u32,
+        @edges[..],
+        1u64,
+        @conflict_masks[..],
+        @viable_masks[..],
+        @assigned_flags[..],
+        @assigned_views[..]
+    );
+    require_ok(picked.found && picked.view == 1u16 && picked.guaranteed == 0u64 && picked.stolen == 0u64);
+}

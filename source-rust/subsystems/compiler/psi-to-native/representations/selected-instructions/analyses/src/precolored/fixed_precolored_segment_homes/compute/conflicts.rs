@@ -1,5 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use register_model::{RegisterView, RegisterViewId, ValidatedPhysicalRegisterModel};
 
 use crate::FixedPrecoloredSegmentHomeError;
@@ -18,9 +16,10 @@ type ViewConflict = (
 );
 
 pub(super) struct Conflicts {
-    constrained: BTreeSet<DomainPair>,
-    views: BTreeSet<ViewConflict>,
-    conflicting: BTreeMap<DomainView, Vec<DomainView>>,
+    constrained: Vec<DomainPair>,
+    views: Vec<ViewConflict>,
+    conflicting_keys: Vec<(DomainView, u32, u32)>,
+    conflicting_vals: Vec<DomainView>,
 }
 
 type DomainView = (FixedPrecoloredHomeDomainId, RegisterViewId);
@@ -31,7 +30,9 @@ impl Conflicts {
         left: FixedPrecoloredHomeDomainId,
         right: FixedPrecoloredHomeDomainId,
     ) -> bool {
-        self.constrained.contains(&ordered_domains(left, right))
+        self.constrained
+            .binary_search(&ordered_domains(left, right))
+            .is_ok()
     }
 
     pub(super) fn views(
@@ -41,12 +42,14 @@ impl Conflicts {
         right_domain: FixedPrecoloredHomeDomainId,
         right_view: RegisterViewId,
     ) -> bool {
-        self.views.contains(&ordered_views(
-            left_domain,
-            left_view,
-            right_domain,
-            right_view,
-        ))
+        self.views
+            .binary_search(&ordered_views(
+                left_domain,
+                left_view,
+                right_domain,
+                right_view,
+            ))
+            .is_ok()
     }
 
     pub(super) fn conflicting(
@@ -54,10 +57,16 @@ impl Conflicts {
         domain: FixedPrecoloredHomeDomainId,
         view: RegisterViewId,
     ) -> &[DomainView] {
-        self.conflicting
-            .get(&(domain, view))
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        match self
+            .conflicting_keys
+            .binary_search_by_key(&(domain, view), |&(key, _, _)| key)
+        {
+            Ok(pos) => {
+                let (_, start, end) = self.conflicting_keys[pos];
+                &self.conflicting_vals[start as usize..end as usize]
+            }
+            Err(_) => &[],
+        }
     }
 }
 
@@ -68,9 +77,9 @@ pub(super) fn build(
     physical: &ValidatedPhysicalRegisterModel,
     work: &mut Work,
 ) -> Result<Conflicts, FixedPrecoloredSegmentHomeError> {
-    let mut constrained = BTreeSet::new();
-    let mut views = BTreeSet::new();
-    let mut conflicting = BTreeMap::<DomainView, Vec<DomainView>>::new();
+    let mut constrained = Vec::new();
+    let mut views = Vec::new();
+    let mut conflicting_pairs = Vec::<(DomainView, DomainView)>::new();
     for left_index in 0..domains.len() {
         for right_index in left_index + 1..domains.len() {
             work.validation_steps(1)?;
@@ -83,7 +92,7 @@ pub(super) fn build(
             {
                 continue;
             }
-            constrained.insert((left.id, right.id));
+            constrained.push(ordered_domains(left.id, right.id));
             for &left_candidate in &left.candidates {
                 let left_view = checked_view(function, left, left_candidate, physical)?;
                 for &right_candidate in &right.candidates {
@@ -91,24 +100,49 @@ pub(super) fn build(
                     work.validation_steps(1)?;
                     let right_view = checked_view(function, right, right_candidate, physical)?;
                     if left_view.footprints_overlap(right_view) {
-                        views.insert((left.id, left_candidate, right.id, right_candidate));
-                        conflicting
-                            .entry((left.id, left_candidate))
-                            .or_default()
-                            .push((right.id, right_candidate));
-                        conflicting
-                            .entry((right.id, right_candidate))
-                            .or_default()
-                            .push((left.id, left_candidate));
+                        views.push(ordered_views(
+                            left.id,
+                            left_candidate,
+                            right.id,
+                            right_candidate,
+                        ));
+                        conflicting_pairs
+                            .push(((left.id, left_candidate), (right.id, right_candidate)));
+                        conflicting_pairs
+                            .push(((right.id, right_candidate), (left.id, left_candidate)));
                     }
                 }
             }
         }
     }
+    if constrained.len() > 1 {
+        constrained.sort_unstable();
+        constrained.dedup();
+    }
+    if views.len() > 1 {
+        views.sort_unstable();
+        views.dedup();
+    }
+    let mut conflicting_keys = Vec::new();
+    let mut conflicting_vals = Vec::with_capacity(conflicting_pairs.len());
+    if !conflicting_pairs.is_empty() {
+        conflicting_pairs.sort_by_key(|&(key, _)| key);
+        let mut start = 0usize;
+        while start < conflicting_pairs.len() {
+            let key = conflicting_pairs[start].0;
+            let val_start = conflicting_vals.len() as u32;
+            while start < conflicting_pairs.len() && conflicting_pairs[start].0 == key {
+                conflicting_vals.push(conflicting_pairs[start].1);
+                start += 1;
+            }
+            conflicting_keys.push((key, val_start, conflicting_vals.len() as u32));
+        }
+    }
     Ok(Conflicts {
         constrained,
         views,
-        conflicting,
+        conflicting_keys,
+        conflicting_vals,
     })
 }
 
