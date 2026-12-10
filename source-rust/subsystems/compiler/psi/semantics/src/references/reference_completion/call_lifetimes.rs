@@ -32,21 +32,9 @@ impl RetainedCallLoan {
         if !self.upgraded_mutability {
             return None;
         }
-        let ty = machine.structural_place_type(argument.place)?;
-        let types = &module.types.structural_types;
-        if !crate::runtime_structural_path_tip(types.iter(), ty, &self.path)?
-            .shape
-            .is_view_descriptor()
-        {
-            return None;
-        }
-        crate::descriptor_lifetimes::descriptor_location(
-            types,
-            argument.place,
-            ty,
-            &self.path,
-            None,
-        )
+        let type_index =
+            crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
+        self.upgraded_view_descriptor_indexed(&type_index, machine, argument)
     }
 
     /// Indexed equivalent of [`Self::upgraded_view_descriptor`].
@@ -367,55 +355,6 @@ pub fn reference_call_lifetimes_indexed(
 /// Whether `parameter` gives a callee writable storage that can hold a
 /// reference or view descriptor (excluding bare byte views and slices of
 /// plain non-borrowing elements).
-fn parameter_accepts_stored_references(
-    module: &terminal_psi::TerminalModule,
-    parameter: &terminal_psi::StructuralParameterDeclaration,
-) -> bool {
-    let mutable_root = matches!(
-        parameter.access,
-        terminal_psi::exclusive_borrow_pair_pattern!()
-    );
-    let Some(decl) = module.structural_type(parameter.structural_type) else {
-        return false;
-    };
-    match decl.shape {
-        StructuralTypeShape::ByteSequence(_) => false,
-        StructuralTypeShape::ElementView {
-            element,
-            access: Some(terminal_psi::exclusive_borrow_pair_pattern!()),
-        } => terminal_psi::structural_type_has_borrowed_storage_by(
-            |id| module.structural_type(id),
-            element,
-        ),
-        StructuralTypeShape::ElementView {
-            element,
-            access: None,
-        } => {
-            mutable_root
-                && terminal_psi::structural_type_has_borrowed_storage_by(
-                    |id| module.structural_type(id),
-                    element,
-                )
-        }
-        StructuralTypeShape::ElementView { .. } => false,
-        StructuralTypeShape::Reference {
-            referent,
-            access: terminal_psi::exclusive_borrow_pair_pattern!(),
-        } => terminal_psi::structural_type_has_borrowed_storage_by(
-            |id| module.structural_type(id),
-            referent,
-        ),
-        StructuralTypeShape::Reference { .. } => false,
-        _ => {
-            mutable_root
-                && terminal_psi::structural_type_has_borrowed_storage_by(
-                    |id| module.structural_type(id),
-                    parameter.structural_type,
-                )
-        }
-    }
-}
-
 fn parameter_accepts_stored_references_indexed(
     type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     parameter: &terminal_psi::StructuralParameterDeclaration,
@@ -453,10 +392,12 @@ pub fn callee_may_store_references(
     module: &terminal_psi::TerminalModule,
     machine: &terminal_psi::TerminalMachine,
 ) -> bool {
-    machine
-        .structural_parameters
-        .iter()
-        .any(|parameter| parameter_accepts_stored_references(module, parameter))
+    if machine.structural_parameters.is_empty() {
+        return false;
+    }
+    let type_index =
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
+    callee_may_store_references_indexed(&type_index, machine)
 }
 
 fn callee_may_store_references_indexed(
@@ -487,23 +428,20 @@ fn retain_stored_effect_loans(
             module, caller.id, operation, detail,
         )
     };
-    let Some(effects) = analysis.stored_effects(callee.id) else {
+    let Some(mut active_effects) = analysis.stored_effects(callee.id) else {
         // Any callee body that actually retains a reference in caller storage
         // is independently refused when checked without a complete summary;
         // boundary-wrapping helpers that only invalidate contents keep caller
         // loans conservative via `step.may_escape` in `append_invocation_flow`.
         return Ok(());
     };
-    let active_effects: Vec<_> = effects
-        .into_iter()
-        .filter(|effect| {
-            effect.origins.is_empty()
-                || !effect
-                    .origins
-                    .iter()
-                    .all(|origin| effect.keeps_incoming(origin))
-        })
-        .collect();
+    active_effects.retain(|effect| {
+        effect.origins.is_empty()
+            || !effect
+                .origins
+                .iter()
+                .all(|origin| effect.keeps_incoming(origin))
+    });
     if active_effects.is_empty() {
         return Ok(());
     }
@@ -570,17 +508,21 @@ fn retain_stored_effect_loans(
                         {
                             continue;
                         }
-                        let mut actual_path = argument.path.clone();
-                        for segment in &projection.path {
-                            match segment {
-                                StructuralPathSegment::Field(_)
-                                | StructuralPathSegment::Case(_)
-                                | StructuralPathSegment::FixedIndex(_) => {
-                                    actual_path.push(segment.clone());
-                                }
-                                _ => break,
-                            }
-                        }
+                        let exact = projection
+                            .path
+                            .iter()
+                            .take_while(|segment| {
+                                matches!(
+                                    segment,
+                                    StructuralPathSegment::Field(_)
+                                        | StructuralPathSegment::Case(_)
+                                        | StructuralPathSegment::FixedIndex(_)
+                                )
+                            })
+                            .count();
+                        let mut actual_path = Vec::with_capacity(argument.path.len() + exact);
+                        actual_path.extend_from_slice(&argument.path);
+                        actual_path.extend_from_slice(&projection.path[..exact]);
                         retain_call_lifetime(
                             retained,
                             *position,

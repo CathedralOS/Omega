@@ -12,11 +12,12 @@ pub use loan_sources::{
 };
 
 use crate::descriptor_lifetimes::{
-    DescriptorFlowStep, DescriptorLifetime, DescriptorPosition, descriptor_path,
+    DescriptorFlowStep, DescriptorLifetime, DescriptorPosition, StructuralTypeIndex,
 };
 #[cfg(test)]
 use semantic_vocabulary::StructuralTypeId;
 use semantic_vocabulary::{BlockId, PlaceId};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
     StructuralAccess, StructuralPathSegment, StructuralTypeDeclaration, TerminalAffineCleanupAction,
@@ -49,6 +50,7 @@ pub fn disposed_reference_on_return(
     // An empty intersection at a join proves no release: a different arrival
     // can still owe the loan. A closing cut must name actual authority there
     // and dispose every spelling that can survive on any arrival.
+    let type_index = OnceCell::new();
     let closes_names = |position, actions: &[TerminalAffineCleanupAction]| {
         lifetime
             .authorized
@@ -57,9 +59,10 @@ pub fn disposed_reference_on_return(
             && lifetime.surviving.get(&position).is_some_and(|names| {
                 !names.is_empty()
                     && names.iter().all(|name| {
+                        let index = type_index.get_or_init(|| StructuralTypeIndex::new(types));
                         machine
                             .structural_place_type(name.root)
-                            .and_then(|root| descriptor_path(types, root, &name.path))
+                            .and_then(|root| index.descriptor_path(root, &name.path))
                             .is_some_and(|path| {
                                 cleanup_disposes_reference(actions, name.root, &path)
                             })
@@ -92,7 +95,7 @@ pub fn disposed_reference_on_return(
     };
     let Some(flow) = flow else { return false };
     let mut pending = vec![formed_in];
-    let mut visited = BTreeSet::new();
+    let mut visited = arena::IdSet::<BlockId>::new();
     let mut found_end = false;
     while let Some(id) = pending.pop() {
         if !visited.insert(id) {
@@ -181,6 +184,8 @@ pub fn validate_reference_result_completion<Identity: PartialEq>(
     }
     let mut visited = vec![0u8; occurrences.len()];
     let mut closing = vec![false; occurrences.len()];
+    let mut any_closing = false;
+    let mut pending = Vec::new();
     for (position, occurrence) in occurrences
         .iter()
         .enumerate()
@@ -189,7 +194,8 @@ pub fn validate_reference_result_completion<Identity: PartialEq>(
         if occurrence.disposed {
             return Err(ReferenceCompletionError::UndisposedParent);
         }
-        let mut pending = vec![(position, false)];
+        pending.clear();
+        pending.push((position, false));
         while let Some((position, completed)) = pending.pop() {
             if completed {
                 visited[position] = 2;
@@ -211,22 +217,26 @@ pub fn validate_reference_result_completion<Identity: PartialEq>(
                 if !parent.in_caller_storage && (!parent.disposed || parent.returned) {
                     return Err(ReferenceCompletionError::UndisposedParent);
                 }
-                closing[parent_position] = !parent.in_caller_storage;
+                let marks_closing = !parent.in_caller_storage;
+                closing[parent_position] = marks_closing;
+                any_closing |= marks_closing;
                 pending.push((parent_position, false));
             }
         }
     }
-    for (position, occurrence) in occurrences.iter().enumerate() {
-        if !closing[position] {
-            continue;
-        }
-        if occurrences.iter().any(|child| {
-            child.parents.contains(&occurrence.identity)
-                && !child.returned
-                && !child.in_caller_storage
-                && !child.disposed
-        }) {
-            return Err(ReferenceCompletionError::SurvivingChild);
+    if any_closing {
+        for (position, occurrence) in occurrences.iter().enumerate() {
+            if !closing[position] {
+                continue;
+            }
+            if occurrences.iter().any(|child| {
+                child.parents.contains(&occurrence.identity)
+                    && !child.returned
+                    && !child.in_caller_storage
+                    && !child.disposed
+            }) {
+                return Err(ReferenceCompletionError::SurvivingChild);
+            }
         }
     }
     Ok(())

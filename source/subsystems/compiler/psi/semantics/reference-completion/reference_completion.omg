@@ -1,0 +1,829 @@
+// 1:1 port of `references/reference_completion/reference_completion.rs`
+// and core helpers from `references/reference_completion/call_lifetimes.rs`.
+
+public const ERR_OK: u64 = 0u64;
+public const ERR_DUPLICATE_OCCURRENCE: u64 = 1u64;
+public const ERR_MISSING_PARENT: u64 = 2u64;
+public const ERR_CYCLIC_ANCESTRY: u64 = 3u64;
+public const ERR_UNDISPOSED_PARENT: u64 = 4u64;
+public const ERR_SURVIVING_CHILD: u64 = 5u64;
+public const ERR_CAPACITY: u64 = 6u64;
+
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_CASE: u64 = 1u64;
+public const SEG_FIXED_INDEX: u64 = 2u64;
+public const SEG_REFERENT: u64 = 3u64;
+public const SEG_RUNTIME_INDEX: u64 = 4u64;
+public const SEG_ALL_ELEMENTS: u64 = 5u64;
+
+public const CLEANUP_DISCARD_ROOT: u64 = 0u64;
+public const CLEANUP_DISCARD_RESIDUAL: u64 = 1u64;
+public const CLEANUP_INVOKE_OWNED: u64 = 2u64;
+public const CLEANUP_RETIRE_HOME: u64 = 3u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+public const SHAPE_PLAIN: u64 = 0u64;
+public const SHAPE_BYTE_SEQUENCE: u64 = 1u64;
+public const SHAPE_ELEMENT_VIEW: u64 = 2u64;
+public const SHAPE_REFERENCE: u64 = 3u64;
+
+public data OccurrenceRow [copy] {
+    identity: u64;
+    parent_start: u64;
+    parent_len: u64;
+    returned: bool;
+    in_caller_storage: bool;
+    disposed: bool;
+}
+
+public data DfsFrame [copy] {
+    position: u64;
+    completed: bool;
+}
+
+public data LookupU64 [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data PathSeg [copy] {
+    kind: u64;
+    id: u64;
+}
+
+public data CleanupActionRow [copy] {
+    kind: u64;
+    carrier: u64;
+    access: u64;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data BlockDisposalRow [copy] {
+    ended_at_terminator: bool;
+    edge_start: u64;
+    edge_len: u64;
+}
+
+public data EdgeDisposalRow [copy] {
+    target_block: u64;
+    has_flow_edge: bool;
+    closes_all_and_clears_transport: bool;
+}
+
+public data ParamShapeRow [copy] {
+    shape: u64;
+    has_access: bool;
+    inner_access: u64;
+    inner_has_borrowed_storage: bool;
+    self_has_borrowed_storage: bool;
+}
+
+// =========================================================================
+// 1:1 port of `validate_reference_result_completion`
+// =========================================================================
+
+machine find_occ_by_identity_loop(
+    occs: @[OccurrenceRow],
+    identity: u64,
+    limit: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            match idx < occs.length {
+                false -> LookupU64 { found: false, value: 0u64 },
+                true ->
+                    match occs[idx].identity == identity {
+                        true -> LookupU64 { found: true, value: idx },
+                        false -> find_occ_by_identity_loop(occs, identity, limit, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine check_duplicates_loop(
+    occs: @[OccurrenceRow],
+    idx: u64
+) -> bool
+    requires idx <= occs.length
+    terminates by occs.length - idx
+{
+    match idx < occs.length {
+        false -> true,
+        true -> {
+            let dup: LookupU64 = find_occ_by_identity_loop(occs, occs[idx].identity, idx, 0u64);
+            match dup.found {
+                true -> false,
+                false -> check_duplicates_loop(occs, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine push_parents_loop(
+    occs: @[OccurrenceRow],
+    parents: @[u64],
+    start: u64,
+    len: u64,
+    rem: u64,
+    closing: @mutable [bool],
+    any_closing: @mutable [bool],
+    stack: @mutable [DfsFrame],
+    stack_len: @mutable [u64]
+) -> u64
+    requires rem <= len
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> ERR_OK,
+        false -> {
+            let off: u64 = rem - 1u64;
+            let pidx: u64 = start +% off;
+            match pidx < parents.length {
+                false -> ERR_MISSING_PARENT,
+                true -> {
+                    let hit: LookupU64 = find_occ_by_identity_loop(occs, parents[pidx], occs.length, 0u64);
+                    match hit.found && hit.value < occs.length {
+                        false -> ERR_MISSING_PARENT,
+                        true -> {
+                            let parent_pos: u64 = hit.value;
+                            let parent: OccurrenceRow = occs[parent_pos];
+                            match !parent.in_caller_storage && (!parent.disposed || parent.returned) {
+                                true -> ERR_UNDISPOSED_PARENT,
+                                false -> {
+                                    let marks_closing: bool = !parent.in_caller_storage;
+                                    match parent_pos < closing.length {
+                                        true -> {
+                                            closing[parent_pos] = marks_closing;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match marks_closing && any_closing.length > 0u64 {
+                                        true -> {
+                                            any_closing[0u64] = true;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match stack_len.length > 0u64 && stack_len[0u64] < stack.length {
+                                        false -> ERR_CAPACITY,
+                                        true -> {
+                                            let sp: u64 = stack_len[0u64];
+                                            stack[sp] = DfsFrame { position: parent_pos, completed: false };
+                                            stack_len[0u64] = sp +% 1u64;
+                                            push_parents_loop(occs, parents, start, len, off, closing, any_closing, stack, stack_len)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine completion_dfs_loop(
+    occs: @[OccurrenceRow],
+    parents: @[u64],
+    visited: @mutable [u64],
+    closing: @mutable [bool],
+    any_closing: @mutable [bool],
+    stack: @mutable [DfsFrame],
+    stack_len: @mutable [u64],
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    match stack_len.length == 0u64 || stack_len[0u64] == 0u64 {
+        true -> ERR_OK,
+        false ->
+            match fuel == 0u64 {
+                true -> ERR_CAPACITY,
+                false -> {
+                    let top_idx: u64 = stack_len[0u64] - 1u64;
+                    stack_len[0u64] = top_idx;
+                    match top_idx < stack.length {
+                        false -> ERR_CAPACITY,
+                        true -> {
+                            let frame: DfsFrame = stack[top_idx];
+                            match frame.position < occs.length && frame.position < visited.length {
+                                false -> ERR_CAPACITY,
+                                true ->
+                                    match frame.completed {
+                                        true -> {
+                                            visited[frame.position] = 2u64;
+                                            completion_dfs_loop(occs, parents, visited, closing, any_closing, stack, stack_len, fuel - 1u64)
+                                        },
+                                        false -> {
+                                            let state: u64 = visited[frame.position];
+                                            match state == 1u64 {
+                                                true -> ERR_CYCLIC_ANCESTRY,
+                                                false ->
+                                                    match state == 2u64 {
+                                                        true -> completion_dfs_loop(occs, parents, visited, closing, any_closing, stack, stack_len, fuel - 1u64),
+                                                        false -> {
+                                                            visited[frame.position] = 1u64;
+                                                            match stack_len[0u64] < stack.length {
+                                                                false -> ERR_CAPACITY,
+                                                                true -> {
+                                                                    let sp: u64 = stack_len[0u64];
+                                                                    stack[sp] = DfsFrame { position: frame.position, completed: true };
+                                                                    stack_len[0u64] = sp +% 1u64;
+                                                                    let occ: OccurrenceRow = occs[frame.position];
+                                                                    let pst: u64 = push_parents_loop(
+                                                                        occs,
+                                                                        parents,
+                                                                        occ.parent_start,
+                                                                        occ.parent_len,
+                                                                        occ.parent_len,
+                                                                        closing,
+                                                                        any_closing,
+                                                                        stack,
+                                                                        stack_len
+                                                                    );
+                                                                    match pst == ERR_OK {
+                                                                        false -> pst,
+                                                                        true ->
+                                                                            completion_dfs_loop(
+                                                                                occs,
+                                                                                parents,
+                                                                                visited,
+                                                                                closing,
+                                                                                any_closing,
+                                                                                stack,
+                                                                                stack_len,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine walk_roots_loop(
+    occs: @[OccurrenceRow],
+    parents: @[u64],
+    visited: @mutable [u64],
+    closing: @mutable [bool],
+    any_closing: @mutable [bool],
+    stack: @mutable [DfsFrame],
+    stack_len: @mutable [u64],
+    fuel: u64,
+    idx: u64
+) -> u64
+    requires idx <= occs.length
+    terminates by occs.length - idx
+{
+    match idx < occs.length {
+        false -> ERR_OK,
+        true -> {
+            let occ: OccurrenceRow = occs[idx];
+            match occ.returned || occ.in_caller_storage {
+                false -> walk_roots_loop(occs, parents, visited, closing, any_closing, stack, stack_len, fuel, idx + 1u64),
+                true ->
+                    match occ.disposed {
+                        true -> ERR_UNDISPOSED_PARENT,
+                        false ->
+                            match stack_len.length > 0u64 && stack.length > 0u64 {
+                                false -> ERR_CAPACITY,
+                                true -> {
+                                    stack[0u64] = DfsFrame { position: idx, completed: false };
+                                    stack_len[0u64] = 1u64;
+                                    let st: u64 = completion_dfs_loop(occs, parents, visited, closing, any_closing, stack, stack_len, fuel);
+                                    match st == ERR_OK {
+                                        false -> st,
+                                        true -> walk_roots_loop(occs, parents, visited, closing, any_closing, stack, stack_len, fuel, idx + 1u64)
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine parents_contains_loop(
+    parents: @[u64],
+    start: u64,
+    len: u64,
+    target: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> false,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < parents.length {
+                false -> false,
+                true ->
+                    match parents[idx] == target {
+                        true -> true,
+                        false -> parents_contains_loop(parents, start, len, target, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine has_surviving_child_loop(
+    occs: @[OccurrenceRow],
+    parents: @[u64],
+    parent_identity: u64,
+    idx: u64
+) -> bool
+    requires idx <= occs.length
+    terminates by occs.length - idx
+{
+    match idx < occs.length {
+        false -> false,
+        true -> {
+            let child: OccurrenceRow = occs[idx];
+            match !child.returned && !child.in_caller_storage && !child.disposed && parents_contains_loop(
+                    parents,
+                    child.parent_start,
+                    child.parent_len,
+                    parent_identity,
+                    0u64
+                ) {
+                true -> true,
+                false -> has_surviving_child_loop(occs, parents, parent_identity, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_closing_children_loop(
+    occs: @[OccurrenceRow],
+    parents: @[u64],
+    closing: @[bool],
+    idx: u64
+) -> u64
+    requires idx <= occs.length
+    terminates by occs.length - idx
+{
+    match idx < occs.length {
+        false -> ERR_OK,
+        true ->
+            match idx < closing.length && closing[idx] {
+                false -> check_closing_children_loop(occs, parents, closing, idx + 1u64),
+                true ->
+                    match has_surviving_child_loop(occs, parents, occs[idx].identity, 0u64) {
+                        true -> ERR_SURVIVING_CHILD,
+                        false -> check_closing_children_loop(occs, parents, closing, idx + 1u64)
+                    }
+            }
+    }
+}
+
+public machine validate_reference_result_completion(
+    occs: @[OccurrenceRow],
+    parents: @[u64],
+    visited: @mutable [u64],
+    closing: @mutable [bool],
+    stack: @mutable [DfsFrame],
+    fuel: u64
+) -> u64 {
+    match check_duplicates_loop(occs, 0u64) {
+        false -> ERR_DUPLICATE_OCCURRENCE,
+        true -> {
+            mutable any_closing: [bool; 1] = [false];
+            mutable stack_len: [u64; 1] = [0u64];
+            let st: u64 = walk_roots_loop(occs, parents, visited, closing, @mutable any_closing[..], stack, @mutable stack_len[..], fuel, 0u64);
+            match st == ERR_OK {
+                false -> st,
+                true ->
+                    match any_closing[0u64] {
+                        false -> ERR_OK,
+                        true -> check_closing_children_loop(occs, parents, @closing[..], 0u64)
+                    }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 1:1 port of `cleanup_disposes_reference`
+// =========================================================================
+
+machine slice_contains_referent_loop(
+    segs: @[PathSeg],
+    start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> false,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < segs.length {
+                false -> false,
+                true ->
+                    match segs[idx].kind == SEG_REFERENT {
+                        true -> true,
+                        false -> slice_contains_referent_loop(segs, start, len, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine slice_starts_with_loop(
+    segs: @[PathSeg],
+    path_start: u64,
+    prefix_start: u64,
+    prefix_len: u64,
+    off: u64
+) -> bool
+    requires off <= prefix_len
+    terminates by prefix_len - off
+{
+    match off < prefix_len {
+        false -> true,
+        true -> {
+            let pi: u64 = path_start +% off;
+            let qi: u64 = prefix_start +% off;
+            match pi < segs.length && qi < segs.length {
+                false -> false,
+                true -> {
+                    let a: PathSeg = segs[pi];
+                    let b: PathSeg = segs[qi];
+                    match a.kind == b.kind && a.id == b.id {
+                        false -> false,
+                        true -> slice_starts_with_loop(segs, path_start, prefix_start, prefix_len, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cleanup_disposes_loop(
+    actions: @[CleanupActionRow],
+    segs: @[PathSeg],
+    carrier: u64,
+    path_start: u64,
+    path_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= actions.length
+    terminates by actions.length - idx
+{
+    match idx < actions.length {
+        false -> false,
+        true -> {
+            let act: CleanupActionRow = actions[idx];
+            let matches_act: bool = match act.kind == CLEANUP_DISCARD_ROOT {
+                true -> act.carrier == carrier,
+                false ->
+                    match act.kind == CLEANUP_DISCARD_RESIDUAL {
+                        true ->
+                            act.carrier == carrier && path_len >= act.path_len && slice_starts_with_loop(segs, path_start, act.path_start, act.path_len, 0u64)
+                                && !slice_contains_referent_loop(segs, act.path_start, act.path_len, 0u64),
+                        false ->
+                            match act.kind == CLEANUP_INVOKE_OWNED {
+                                true ->
+                                    act.access == ACCESS_OWNED && act.carrier == carrier && path_len >= act.path_len && slice_starts_with_loop(
+                                        segs,
+                                        path_start,
+                                        act.path_start,
+                                        act.path_len,
+                                        0u64
+                                    ) && !slice_contains_referent_loop(segs, act.path_start, act.path_len, 0u64),
+                                false -> false
+                            }
+                    }
+            };
+            match matches_act {
+                true -> true,
+                false -> cleanup_disposes_loop(actions, segs, carrier, path_start, path_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine cleanup_disposes_reference(
+    actions: @[CleanupActionRow],
+    segs: @[PathSeg],
+    carrier: u64,
+    path_start: u64,
+    path_len: u64
+) -> bool {
+    match slice_contains_referent_loop(segs, path_start, path_len, 0u64) {
+        true -> false,
+        false -> cleanup_disposes_loop(actions, segs, carrier, path_start, path_len, 0u64)
+    }
+}
+
+// =========================================================================
+// 1:1 port of `disposed_reference_on_return` CFG worklist reachability
+// =========================================================================
+
+machine process_block_edges_loop(
+    edges: @[EdgeDisposalRow],
+    start: u64,
+    len: u64,
+    off: u64,
+    pending: @mutable [u64],
+    pending_len: @mutable [u64],
+    found_end: @mutable [bool]
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> true,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < edges.length {
+                false -> false,
+                true -> {
+                    let e: EdgeDisposalRow = edges[idx];
+                    match e.has_flow_edge {
+                        false -> false,
+                        true ->
+                            match e.closes_all_and_clears_transport {
+                                true -> {
+                                    match found_end.length > 0u64 {
+                                        true -> {
+                                            found_end[0u64] = true;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    process_block_edges_loop(edges, start, len, off + 1u64, pending, pending_len, found_end)
+                                },
+                                false ->
+                                    match pending_len.length > 0u64 && pending_len[0u64] < pending.length {
+                                        false -> false,
+                                        true -> {
+                                            let sp: u64 = pending_len[0u64];
+                                            pending[sp] = e.target_block;
+                                            pending_len[0u64] = sp +% 1u64;
+                                            process_block_edges_loop(edges, start, len, off + 1u64, pending, pending_len, found_end)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine disposed_cfg_dfs_loop(
+    blocks: @[BlockDisposalRow],
+    edges: @[EdgeDisposalRow],
+    at_block: u64,
+    ended_at_return: bool,
+    visited: @mutable [bool],
+    pending: @mutable [u64],
+    pending_len: @mutable [u64],
+    found_end: @mutable [bool],
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match pending_len.length == 0u64 || pending_len[0u64] == 0u64 {
+        true ->
+            match found_end.length > 0u64 {
+                true -> found_end[0u64],
+                false -> false
+            },
+        false ->
+            match fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = pending_len[0u64] - 1u64;
+                    pending_len[0u64] = top_idx;
+                    match top_idx < pending.length {
+                        false -> false,
+                        true -> {
+                            let id: u64 = pending[top_idx];
+                            match id < visited.length && id < blocks.length {
+                                false -> false,
+                                true ->
+                                    match visited[id] {
+                                        true ->
+                                            disposed_cfg_dfs_loop(
+                                                blocks,
+                                                edges,
+                                                at_block,
+                                                ended_at_return,
+                                                visited,
+                                                pending,
+                                                pending_len,
+                                                found_end,
+                                                fuel - 1u64
+                                            ),
+                                        false -> {
+                                            visited[id] = true;
+                                            match id == at_block {
+                                                true ->
+                                                    match ended_at_return {
+                                                        false -> false,
+                                                        true -> {
+                                                            match found_end.length > 0u64 {
+                                                                true -> {
+                                                                    found_end[0u64] = true;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                            disposed_cfg_dfs_loop(
+                                                                blocks,
+                                                                edges,
+                                                                at_block,
+                                                                ended_at_return,
+                                                                visited,
+                                                                pending,
+                                                                pending_len,
+                                                                found_end,
+                                                                fuel - 1u64
+                                                            )
+                                                        }
+                                                    },
+                                                false -> {
+                                                    let blk: BlockDisposalRow = blocks[id];
+                                                    match blk.ended_at_terminator {
+                                                        true -> {
+                                                            match found_end.length > 0u64 {
+                                                                true -> {
+                                                                    found_end[0u64] = true;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                            disposed_cfg_dfs_loop(
+                                                                blocks,
+                                                                edges,
+                                                                at_block,
+                                                                ended_at_return,
+                                                                visited,
+                                                                pending,
+                                                                pending_len,
+                                                                found_end,
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false ->
+                                                            match process_block_edges_loop(
+                                                                    edges,
+                                                                    blk.edge_start,
+                                                                    blk.edge_len,
+                                                                    0u64,
+                                                                    pending,
+                                                                    pending_len,
+                                                                    found_end
+                                                                ) {
+                                                                false -> false,
+                                                                true ->
+                                                                    disposed_cfg_dfs_loop(
+                                                                        blocks,
+                                                                        edges,
+                                                                        at_block,
+                                                                        ended_at_return,
+                                                                        visited,
+                                                                        pending,
+                                                                        pending_len,
+                                                                        found_end,
+                                                                        fuel - 1u64
+                                                                    )
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine disposed_reference_on_return(
+    surviving_at_return: bool,
+    closes_names_at_return: bool,
+    has_flow: bool,
+    formed_in: u64,
+    at_block: u64,
+    ended_at_return: bool,
+    blocks: @[BlockDisposalRow],
+    edges: @[EdgeDisposalRow],
+    visited: @mutable [bool],
+    pending: @mutable [u64],
+    fuel: u64
+) -> bool {
+    match surviving_at_return {
+        true -> closes_names_at_return,
+        false ->
+            match has_flow && pending.length > 0u64 {
+                false -> false,
+                true -> {
+                    pending[0u64] = formed_in;
+                    mutable pending_len: [u64; 1] = [1u64];
+                    mutable found_end: [bool; 1] = [false];
+                    disposed_cfg_dfs_loop(blocks, edges, at_block, ended_at_return, visited, pending, @mutable pending_len[..], @mutable found_end[..], fuel)
+                }
+            }
+    }
+}
+
+// =========================================================================
+// 1:1 port of `call_lifetimes.rs::{retained_call_path, parameter_accepts_stored_references}`
+// =========================================================================
+
+machine retained_exact_suffix_loop(
+    segs: @[PathSeg],
+    start: u64,
+    len: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> off,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < segs.length {
+                false -> off,
+                true -> {
+                    let k: u64 = segs[idx].kind;
+                    match k == SEG_FIELD || k == SEG_CASE || k == SEG_FIXED_INDEX {
+                        true -> retained_exact_suffix_loop(segs, start, len, off + 1u64),
+                        false -> off
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retained_call_path_len(
+    segs: @[PathSeg],
+    arg_path_len: u64,
+    source_start: u64,
+    source_len: u64
+) -> u64 {
+    match arg_path_len <= source_len {
+        false -> source_len,
+        true -> {
+            let extra: u64 = retained_exact_suffix_loop(segs, source_start +% arg_path_len, source_len - arg_path_len, 0u64);
+            arg_path_len +% extra
+        }
+    }
+}
+
+public machine parameter_accepts_stored_references(
+    param_access: u64,
+    shape: ParamShapeRow
+) -> bool {
+    let mutable_root: bool = param_access == ACCESS_MUTABLE || param_access == ACCESS_WRITE_ONLY;
+    let inner_exclusive: bool = shape.has_access && (shape.inner_access == ACCESS_MUTABLE || shape.inner_access == ACCESS_WRITE_ONLY);
+    match shape.shape == SHAPE_BYTE_SEQUENCE {
+        true -> false,
+        false ->
+            match shape.shape == SHAPE_ELEMENT_VIEW {
+                true ->
+                    match shape.has_access {
+                        true -> inner_exclusive && shape.inner_has_borrowed_storage,
+                        false -> mutable_root && shape.inner_has_borrowed_storage
+                    },
+                false ->
+                    match shape.shape == SHAPE_REFERENCE {
+                        true -> inner_exclusive && shape.inner_has_borrowed_storage,
+                        false -> mutable_root && shape.self_has_borrowed_storage
+                    }
+            }
+    }
+}
