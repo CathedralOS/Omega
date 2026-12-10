@@ -1865,8 +1865,7 @@ public machine lower_borrow_expr(
             terminates?
         {
             let pid: u64 = |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, tgt_i, base), |lcor|::tok_len(ts, tgt_i));
-            let raw_idx: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, tgt_i + 2, base, ir);
-            let idx_r: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw_idx, pos, ir);
+            let idx_r: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, tgt_i + 2, base, ir);
             let rb_ok: bool = idx_r.val_id > 0 && idx_r.next_tok < 4094 && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET;
             transition pid > 0 && pid < 128 && rb_ok && idx_r.val_id < 1024 {
                 true -> finish_eb(prog, pid, idx_r.val_id, idx_r.next_tok + 1, access, bty, pos, ir),
@@ -1916,8 +1915,18 @@ public machine lower_borrow_expr(
                 _ -> 0
             };
             transition {
-                p_base == |fir|::TY_SLICE && access_ok && access != |fir|::ACCESS_WRITE ->
-                    lower_slice_element_loan(prog, pid, idx_v, next_i, access, bty, elem_ty, pos, ir),
+                p_base == |fir|::TY_SLICE && access_ok && access != |fir|::ACCESS_WRITE -> {
+                    let index: |lcor|::ExprResult = |llfp|::widen_index_to_u64(
+                        |lcor|::ExprResult {
+                            val_id: idx_v,
+                            type_id: ir.vals[idx_v].type_id,
+                            next_tok: next_i
+                        },
+                        pos,
+                        ir
+                    );
+                    lower_slice_element_loan(prog, pid, index.val_id, index.next_tok, access, bty, elem_ty, pos, ir)
+                },
                 !is_arr || !access_ok || elem_ty == |fir|::TY_NONE || arr_len == 0 || arr_len > 16 || access > 255 || stride > 65536 ->
                     |lcor|::err_expr_d(ir, 125, pos),
                 is_const && cval < arr_len -> {

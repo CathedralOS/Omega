@@ -1260,8 +1260,12 @@ machine lower_act_claim_call(
 {
     let subst: |mcor|::TypeSubst = mono.cur_subst;
     let depth: u64 = mono.cur_depth;
-    let claim: |lcor|::ParamTypeInfo = match pos <= base_s && base_s <= src.length && base_l <= src.length - base_s {
-        true -> |lcor|::resolve_type_subst(src, prog, mono, pos, base_s - pos + base_l, @subst, depth),
+    let claim_end: u64 = match pos <= base_s && base_s <= src.length && base_l <= src.length - base_s {
+        true -> base_s + base_l,
+        _ -> pos
+    };
+    let claim: |lcor|::ParamTypeInfo = match pos <= claim_end && claim_end <= src.length {
+        true -> |lcor|::resolve_type_subst(src, prog, mono, pos, claim_end - pos, @subst, depth),
         _ -> |lcor|::ParamTypeInfo { type_id: |fir|::TY_NONE, .. }
     };
     transition {
