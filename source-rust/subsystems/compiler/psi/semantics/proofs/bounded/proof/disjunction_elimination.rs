@@ -1,6 +1,6 @@
 use super::{
-    CertificateAcceptance, ProofError, ProofNode, ProofRule, Proposition, PropositionContext,
-    accept_certificate,
+    ProofEvidenceAcceptance, ProofError, ProofNode, ProofRule, Proposition, PropositionContext,
+    accept_proof_evidence,
 };
 use crate::proof::assumption_proof;
 use semantic_vocabulary::PropositionId;
@@ -57,8 +57,8 @@ fn fixture() -> (Vec<Proposition>, ProofNode) {
 fn check(
     assumptions: &[Proposition],
     proof: &ProofNode,
-) -> Result<CertificateAcceptance, ProofError> {
-    accept_certificate(
+) -> Result<ProofEvidenceAcceptance, ProofError> {
+    accept_proof_evidence(
         &PropositionContext::default(),
         &proof.conclusion,
         assumptions,

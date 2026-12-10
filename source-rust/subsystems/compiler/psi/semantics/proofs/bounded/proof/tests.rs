@@ -10,7 +10,7 @@ use super::{
     IntegerAffineWitnessError, IntegerCastBoundConversionError, IntegerCastChainWitnessError,
     IntegerCorrelatedForbiddenRootConversionError, IntegerCorrelatedForbiddenRootWitnessError,
     MathematicalCoreDecision, ProofError, ProofNode, ProofRule, Proposition, PropositionContext,
-    ValueId, accept_certificate, accept_certificate_with_machine_parameters, check_certificate,
+    ValueId, accept_proof_evidence, accept_proof_evidence_with_machine_parameters, check_proof_evidence,
     lift_fixed_integer_relation,
 };
 use crate::IntegerAffineWitness;
@@ -20,7 +20,7 @@ use crate::{
 };
 use semantic_vocabulary::PropositionId;
 
-fn transport_certificate() -> (PropositionContext, Vec<Proposition>, ProofNode) {
+fn transport_proof_evidence() -> (PropositionContext, Vec<Proposition>, ProofNode) {
     let integer = IntegerType::new(IntegerSign::Signed, 8).expect("i8");
     let scalar_type = ScalarType::Integer(integer);
     let source = ValueId::new(1).expect("source");
@@ -88,7 +88,7 @@ fn shared_transport_diamond_dag_verifies_in_linear_time() {
         current = next;
     }
     let goal = current.conclusion.clone();
-    let accepted = accept_certificate(&context, &goal, &assumptions, &[], &current).unwrap();
+    let accepted = accept_proof_evidence(&context, &goal, &assumptions, &[], &current).unwrap();
     assert!(matches!(
         accepted.mathematical_core,
         MathematicalCoreDecision::Judged(_)
@@ -172,7 +172,7 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
     }
     let goal = current.conclusion.clone();
     let single_denoted_slots =
-        crate::denote_bounded_certificate(&context, &goal, &assumptions, &[], &current)
+        crate::denote_bounded_proof_evidence(&context, &goal, &assumptions, &[], &current)
             .unwrap()
             .arena
             .len();
@@ -200,7 +200,7 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
         });
     }
     let split_denoted_slots =
-        crate::denote_bounded_certificate(&context, &goal, &assumptions, &[], &split_proof)
+        crate::denote_bounded_proof_evidence(&context, &goal, &assumptions, &[], &split_proof)
             .unwrap()
             .arena
             .len();
@@ -210,7 +210,7 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
         single_denoted_slots,
         split_denoted_slots
     );
-    accept_certificate(&context, &goal, &assumptions, &[], &split_proof).unwrap();
+    accept_proof_evidence(&context, &goal, &assumptions, &[], &split_proof).unwrap();
 
     // Also verify cross-depth shift reuse across a 3-way disjunction (where
     // branch 0 is at depth +1 and branches 1..2 are at depth +2).
@@ -225,7 +225,7 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
             ],
         },
     };
-    accept_certificate(&context, &goal, &assumptions, &[], &tri_proof).unwrap();
+    accept_proof_evidence(&context, &goal, &assumptions, &[], &tri_proof).unwrap();
 
     // Negative twin: a shared `Arc<ProofNode>` citing the local branch
     // hypothesis (at index `assumptions.len()`) must NOT leak across sibling
@@ -264,12 +264,12 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
         },
     };
     assert!(matches!(
-        accept_certificate(&context, &local_p0, &neg_assumptions, &[], &forged),
+        accept_proof_evidence(&context, &local_p0, &neg_assumptions, &[], &forged),
         Err(ProofError::AssumptionConclusionMismatch(_, _))
     ));
     assert!(matches!(
-        crate::denote_bounded_certificate(&context, &local_p0, &neg_assumptions, &[], &forged),
-        Err(crate::BoundedDenotationError::Certificate(
+        crate::denote_bounded_proof_evidence(&context, &local_p0, &neg_assumptions, &[], &forged),
+        Err(crate::BoundedDenotationError::ProofEvidence(
             ProofError::AssumptionConclusionMismatch(_, _)
         ))
     ));
@@ -297,7 +297,7 @@ fn exact_citations_use_the_current_local_premise() {
         ]),
     };
     let context = PropositionContext::default();
-    let accepted = accept_certificate(&context, &goal, &[], &[], &proof).unwrap();
+    let accepted = accept_proof_evidence(&context, &goal, &[], &[], &proof).unwrap();
     assert!(matches!(
         accepted.mathematical_core,
         MathematicalCoreDecision::Judged(_)
@@ -315,12 +315,12 @@ fn exact_citations_use_the_current_local_premise() {
     };
     std::sync::Arc::make_mut(body).conclusion = Proposition::Atom(PropositionId::new(1).unwrap());
     assert!(matches!(
-        accept_certificate(&context, &goal, &[], &[], &proof),
+        accept_proof_evidence(&context, &goal, &[], &[], &proof),
         Err(ProofError::AssumptionConclusionMismatch(0, _))
     ));
     assert!(matches!(
-        crate::denote_bounded_certificate(&context, &goal, &[], &[], &proof),
-        Err(crate::BoundedDenotationError::Certificate(
+        crate::denote_bounded_proof_evidence(&context, &goal, &[], &[], &proof),
+        Err(crate::BoundedDenotationError::ProofEvidence(
             ProofError::AssumptionConclusionMismatch(0, _)
         ))
     ));
@@ -348,14 +348,14 @@ fn exact_citations_still_require_formed_headers_and_existing_indices() {
             &[][..]
         };
         let accepted =
-            accept_certificate(&context, &Proposition::Truth, assumptions, axioms, &truth);
+            accept_proof_evidence(&context, &Proposition::Truth, assumptions, axioms, &truth);
         assert!(matches!(
             accepted,
             Err(ProofError::MalformedProposition(
                 semantic_vocabulary::PropositionError::UnknownValue(id)
             )) if id == missing
         ));
-        let denoted = crate::denote_bounded_certificate(
+        let denoted = crate::denote_bounded_proof_evidence(
             &context,
             &Proposition::Truth,
             assumptions,
@@ -364,7 +364,7 @@ fn exact_citations_still_require_formed_headers_and_existing_indices() {
         );
         assert!(matches!(
             denoted,
-            Err(crate::BoundedDenotationError::Certificate(
+            Err(crate::BoundedDenotationError::ProofEvidence(
                 ProofError::MalformedProposition(
                     semantic_vocabulary::PropositionError::UnknownValue(id)
                 )
@@ -393,10 +393,10 @@ fn exact_citations_still_require_formed_headers_and_existing_indices() {
             ProofError::UnknownAssumption(1)
         };
         assert_eq!(
-            accept_certificate(&context, &Proposition::Truth, assumptions, axioms, &proof),
+            accept_proof_evidence(&context, &Proposition::Truth, assumptions, axioms, &proof),
             Err(expected.clone())
         );
-        let denoted = crate::denote_bounded_certificate(
+        let denoted = crate::denote_bounded_proof_evidence(
             &context,
             &Proposition::Truth,
             assumptions,
@@ -405,7 +405,7 @@ fn exact_citations_still_require_formed_headers_and_existing_indices() {
         );
         assert!(matches!(
             denoted,
-            Err(crate::BoundedDenotationError::Certificate(error)) if error == expected
+            Err(crate::BoundedDenotationError::ProofEvidence(error)) if error == expected
         ));
     }
 }
@@ -413,23 +413,23 @@ fn exact_citations_still_require_formed_headers_and_existing_indices() {
 #[test]
 fn public_bounded_entrypoints_keep_callers_default_stack() {
     std::thread::spawn(|| {
-        let (context, axioms, proof) = transport_certificate();
+        let (context, axioms, proof) = transport_proof_evidence();
         let before = bounded_verification_entries();
-        let accepted = accept_certificate(&context, &proof.conclusion, &[], &axioms, &proof)
-            .expect("transport certificate");
+        let accepted = accept_proof_evidence(&context, &proof.conclusion, &[], &axioms, &proof)
+            .expect("transport proof evidence");
         assert_eq!(bounded_verification_entries(), (before.0 + 1, before.1 + 1));
         let mut denoted =
-            crate::denote_bounded_certificate(&context, &proof.conclusion, &[], &axioms, &proof)
+            crate::denote_bounded_proof_evidence(&context, &proof.conclusion, &[], &axioms, &proof)
                 .expect("independent public denotation");
         assert_eq!(bounded_verification_entries(), (before.0 + 1, before.1 + 2));
-        crate::verify_mathematical_certificate(
+        crate::verify_mathematical_proof_evidence(
             &mut denoted.arena,
-            &denoted.certificate,
+            &denoted.proof_evidence,
             &mut crate::Budget::default(),
         )
         .expect("independent raw judgment of the public denotation");
         assert_eq!(bounded_verification_entries(), (before.0 + 1, before.1 + 2));
-        let verified = crate::verify_bounded_certificate(
+        let verified = crate::verify_bounded_proof_evidence(
             &context,
             &proof.conclusion,
             &[],
@@ -446,7 +446,7 @@ fn public_bounded_entrypoints_keep_callers_default_stack() {
         );
         assert_eq!(denoted.receipt(), verified.receipt());
         let wrong = Proposition::Falsehood;
-        assert!(accept_certificate(&context, &wrong, &[], &axioms, &proof).is_err());
+        assert!(accept_proof_evidence(&context, &wrong, &[], &axioms, &proof).is_err());
         assert_eq!(bounded_verification_entries(), (before.0 + 2, before.1 + 3));
     })
     .join()
@@ -454,11 +454,11 @@ fn public_bounded_entrypoints_keep_callers_default_stack() {
 }
 
 #[test]
-fn standalone_certificate_receipt_uses_default_stack_and_matches_admission() {
-    let (context, axioms, proof) = transport_certificate();
-    let accepted = accept_certificate(&context, &proof.conclusion, &[], &axioms, &proof)
-        .expect("transport certificate");
-    let denoted = crate::verify_bounded_certificate(
+fn standalone_proof_evidence_receipt_uses_default_stack_and_matches_admission() {
+    let (context, axioms, proof) = transport_proof_evidence();
+    let accepted = accept_proof_evidence(&context, &proof.conclusion, &[], &axioms, &proof)
+        .expect("transport proof evidence");
+    let denoted = crate::verify_bounded_proof_evidence(
         &context,
         &proof.conclusion,
         &[],
@@ -477,13 +477,13 @@ fn standalone_certificate_receipt_uses_default_stack_and_matches_admission() {
 }
 
 #[test]
-#[ignore = "manual certificate admission timing; cargo test -- --ignored --nocapture"]
-fn measure_repeated_transport_certificate_admission() {
-    let (context, axioms, proof) = transport_certificate();
+#[ignore = "manual proof evidence admission timing; cargo test -- --ignored --nocapture"]
+fn measure_repeated_transport_proof_evidence_admission() {
+    let (context, axioms, proof) = transport_proof_evidence();
     let started = std::time::Instant::now();
     for _ in 0..1000 {
-        let accepted = accept_certificate(&context, &proof.conclusion, &[], &axioms, &proof)
-            .expect("transport certificate");
+        let accepted = accept_proof_evidence(&context, &proof.conclusion, &[], &axioms, &proof)
+            .expect("transport proof evidence");
         std::hint::black_box(accepted);
     }
     eprintln!("1000 transport admissions: {:?}", started.elapsed());
@@ -499,7 +499,7 @@ fn existing_assumption_rule_checks_fixed_carrier_normalization_to_math() {
     let goal = lift_fixed_integer_relation(&assumption).expect("mathematical carrier relation");
     let context = integer_context(integer_type, &[88]);
     let proof = assumption_proof(goal.clone(), 0);
-    assert!(check_certificate(&context, &goal, &[assumption], &[], &proof).is_ok());
+    assert!(check_proof_evidence(&context, &goal, &[assumption], &[], &proof).is_ok());
 
     let wrong = Proposition::IntegerMathLessOrEqual(
         IntegerMathTerm::literal(IntegerValue::Signed(1)),
@@ -510,7 +510,7 @@ fn existing_assumption_rule_checks_fixed_carrier_normalization_to_math() {
     );
     let tampered = assumption_proof(wrong.clone(), 0);
     assert!(
-        check_certificate(
+        check_proof_evidence(
             &context,
             &wrong,
             &[Proposition::LessOrEqual(
@@ -542,7 +542,7 @@ fn disjunction_introduction_checks_one_exact_selected_child() {
         (branch(left.clone(), 0, 0), left.clone()),
         (branch(right.clone(), 1, 1), right.clone()),
     ] {
-        let accepted = accept_certificate(
+        let accepted = accept_proof_evidence(
             &PropositionContext::default(),
             &goal,
             &assumptions,
@@ -564,7 +564,7 @@ fn disjunction_introduction_checks_one_exact_selected_child() {
     }
 
     assert_eq!(
-        check_certificate(
+        check_proof_evidence(
             &PropositionContext::default(),
             &goal,
             &assumptions,
@@ -574,7 +574,7 @@ fn disjunction_introduction_checks_one_exact_selected_child() {
         Err(ProofError::UnknownDisjunct(2))
     );
     assert_eq!(
-        check_certificate(
+        check_proof_evidence(
             &PropositionContext::default(),
             &goal,
             &assumptions,
@@ -588,7 +588,7 @@ fn disjunction_introduction_checks_one_exact_selected_child() {
         conclusion: Box::new(left.clone()),
     };
     assert_eq!(
-        check_certificate(
+        check_proof_evidence(
             &PropositionContext::default(),
             &non_disjunction,
             &assumptions,
@@ -637,7 +637,7 @@ fn integer_order_transitivity_weakens_a_negative_bound_for_nonzero() {
     };
     let context = integer_context(integer, &[1]);
     let acceptance =
-        accept_certificate(&context, &goal, &[], from_ref(&negative_two_bound), &proof)
+        accept_proof_evidence(&context, &goal, &[], from_ref(&negative_two_bound), &proof)
             .expect("the tighter negative bound proves the canonical negative arm");
     assert_eq!(
         acceptance.rules,
@@ -673,7 +673,7 @@ fn integer_order_transitivity_requires_exact_middle_endpoints_and_relations() {
 
     let expected = Proposition::LessOrEqual(left.clone(), literal(-1));
     assert_eq!(
-        check_certificate(
+        check_proof_evidence(
             &context,
             &expected,
             from_ref(&first),
@@ -690,7 +690,7 @@ fn integer_order_transitivity_requires_exact_middle_endpoints_and_relations() {
     let wider_literal =
         |value| ScalarTerm::integer(wider, IntegerValue::Signed(value)).expect("i16 literal");
     assert_eq!(
-        check_certificate(
+        check_proof_evidence(
             &context,
             &expected,
             from_ref(&first),
@@ -705,7 +705,7 @@ fn integer_order_transitivity_requires_exact_middle_endpoints_and_relations() {
 
     let wrong_conclusion = Proposition::LessOrEqual(left, literal(0));
     assert_eq!(
-        check_certificate(
+        check_proof_evidence(
             &context,
             &wrong_conclusion,
             from_ref(&first),
@@ -719,7 +719,7 @@ fn integer_order_transitivity_requires_exact_middle_endpoints_and_relations() {
     );
 
     assert_eq!(
-        check_certificate(
+        check_proof_evidence(
             &context,
             &expected,
             from_ref(&first),
@@ -753,7 +753,7 @@ fn integer_order_substitution_transports_either_endpoint_in_either_equality_orie
             endpoint: 1,
         },
     };
-    let accepted = accept_certificate(
+    let accepted = accept_proof_evidence(
         &context,
         &positive,
         &[],
@@ -787,7 +787,7 @@ fn integer_order_substitution_transports_either_endpoint_in_either_equality_orie
             endpoint: 0,
         },
     };
-    let accepted = accept_certificate(
+    let accepted = accept_proof_evidence(
         &context,
         &negative,
         from_ref(&reverse_negative_equality),
@@ -834,7 +834,7 @@ fn integer_order_substitution_rejects_every_shape_and_endpoint_mismatch() {
     };
     let equality_child = || child(equality.clone(), ProofRule::SemanticAxiom { index: 0 });
     let check = |proof: &ProofNode, goal: &Proposition, axioms: &[Proposition]| {
-        check_certificate(&context, goal, &[], axioms, proof)
+        check_proof_evidence(&context, goal, &[], axioms, proof)
     };
 
     assert_eq!(
@@ -955,7 +955,7 @@ fn integer_affine_bound_checks_root_proof_normalization_and_exact_custody() {
             },
         };
 
-    let accepted = accept_certificate(
+    let accepted = accept_proof_evidence(
         &context,
         &conclusion,
         from_ref(&root_bound),
@@ -978,7 +978,7 @@ fn integer_affine_bound_checks_root_proof_normalization_and_exact_custody() {
         ]
     );
     assert_eq!(
-        check_certificate(
+        check_proof_evidence(
             &context,
             &conclusion,
             from_ref(&root_bound),
@@ -991,7 +991,7 @@ fn integer_affine_bound_checks_root_proof_normalization_and_exact_custody() {
     );
     let wrong_conclusion = Proposition::LessOrEqual(literal(2), target.clone());
     assert_eq!(
-        check_certificate(
+        check_proof_evidence(
             &context,
             &wrong_conclusion,
             from_ref(&root_bound),
@@ -1017,7 +1017,7 @@ fn integer_affine_bound_checks_root_proof_normalization_and_exact_custody() {
         },
     };
     assert_eq!(
-        check_certificate(
+        check_proof_evidence(
             &context,
             &conclusion,
             from_ref(&root_bound),
@@ -1067,7 +1067,7 @@ fn integer_cast_bound_checks_complete_definition_word_and_exact_custody() {
         },
     };
 
-    let accepted = accept_certificate(
+    let accepted = accept_proof_evidence(
         &context,
         &conclusion,
         from_ref(&root_bound),
@@ -1096,7 +1096,7 @@ fn integer_cast_bound_checks_complete_definition_word_and_exact_custody() {
         ScalarTerm::integer_exact_cast(u16_type, i8_type, middle).expect("second partial cast"),
     );
     let multi_axioms = [first_definition.clone(), second_definition.clone()];
-    let accepted = accept_certificate(
+    let accepted = accept_proof_evidence(
         &context,
         &conclusion,
         from_ref(&root_bound),
@@ -1112,7 +1112,7 @@ fn integer_cast_bound_checks_complete_definition_word_and_exact_custody() {
         ],
     );
     assert_eq!(
-        check_certificate(
+        check_proof_evidence(
             &context,
             &conclusion,
             from_ref(&root_bound),
@@ -1128,7 +1128,7 @@ fn integer_cast_bound_checks_complete_definition_word_and_exact_custody() {
         ScalarTerm::integer(i8_type, IntegerValue::Signed(1)).expect("i8 one"),
     );
     assert_eq!(
-        check_certificate(
+        check_proof_evidence(
             &context,
             &wrong_conclusion,
             from_ref(&root_bound),
@@ -1142,7 +1142,7 @@ fn integer_cast_bound_checks_complete_definition_word_and_exact_custody() {
 }
 
 #[test]
-fn implication_certificate_is_checked_structurally() {
+fn implication_proof_evidence_is_checked_structurally() {
     let proposition = Proposition::Atom(PropositionId::new(1).expect("atom identity"));
     let goal = Proposition::Implication {
         premise: Box::new(proposition.clone()),
@@ -1154,7 +1154,7 @@ fn implication_certificate_is_checked_structurally() {
             body: std::sync::Arc::new(assumption_proof(proposition, 0)),
         },
     };
-    let accepted = accept_certificate(&PropositionContext::default(), &goal, &[], &[], &proof)
+    let accepted = accept_proof_evidence(&PropositionContext::default(), &goal, &[], &[], &proof)
         .expect("P implies P");
     assert_eq!(
         accepted.rules,
@@ -1180,11 +1180,11 @@ fn excluded_middle_is_expressible_and_a_cited_premise_stays_recorded() {
     let proof = assumption_proof(goal.clone(), 0);
 
     assert_eq!(
-        accept_certificate(&context, &goal, &[], &[], &proof),
+        accept_proof_evidence(&context, &goal, &[], &[], &proof),
         Err(ProofError::UnknownAssumption(0))
     );
 
-    let accepted = accept_certificate(&context, &goal, from_ref(&goal), &[], &proof)
+    let accepted = accept_proof_evidence(&context, &goal, from_ref(&goal), &[], &proof)
         .expect("excluded middle supplied as an exact scoped premise");
     assert_eq!(accepted.assumptions, vec![recorded_premise(0, &goal)]);
     assert_eq!(accepted.rules, vec![AcceptedProofRule::Assumption]);
@@ -1200,7 +1200,7 @@ fn accepted_trust_closure_binds_the_exact_cited_premise() {
     let cited = Proposition::Atom(PropositionId::new(1).expect("cited atom"));
     let replacement = Proposition::Atom(PropositionId::new(2).expect("replacement atom"));
     let proof = assumption_proof(cited.clone(), 0);
-    let accepted = accept_certificate(
+    let accepted = accept_proof_evidence(
         &PropositionContext::default(),
         &cited,
         from_ref(&cited),
@@ -1210,7 +1210,7 @@ fn accepted_trust_closure_binds_the_exact_cited_premise() {
     .expect("exact cited premise");
     assert_eq!(accepted.assumptions, vec![recorded_premise(0, &cited)]);
     assert!(matches!(
-        accept_certificate(
+        accept_proof_evidence(
             &PropositionContext::default(),
             &cited,
             &[replacement],
@@ -1237,7 +1237,7 @@ fn nested_scopes_do_not_export_discharged_same_index_premises() {
     };
     let goal = Proposition::Conjunction(vec![implication(&first), implication(&second)]);
     let proof = proof_node!(goal.clone() => ProofRule::ConjunctionIntroduction(vec![std::sync::Arc::new(branch(&first)), std::sync::Arc::new(branch(&second))]));
-    let accepted = accept_certificate(&PropositionContext::default(), &goal, &[], &[], &proof)
+    let accepted = accept_proof_evidence(&PropositionContext::default(), &goal, &[], &[], &proof)
         .expect("both nested implication premises");
     assert!(accepted.assumptions.is_empty());
 }
@@ -1262,7 +1262,7 @@ fn semantic_equalities_compose_only_through_the_same_middle_term() {
     };
     let context = integer_context(integer, &[1, 2]);
     let accepted =
-        accept_certificate(&context, &goal, &[], &axioms, &proof).expect("transitive equality");
+        accept_proof_evidence(&context, &goal, &[], &axioms, &proof).expect("transitive equality");
     assert_eq!(
         accepted.semantic_axioms,
         vec![
@@ -1322,7 +1322,7 @@ fn canonical_content_equalities_compose_through_either_orientation() {
     )
     .expect("context");
 
-    check_certificate(&context, &goal, &[], &axioms, &proof)
+    check_proof_evidence(&context, &goal, &[], &axioms, &proof)
         .expect("canonical equality orientation must not erase transitivity");
 }
 
@@ -1404,7 +1404,7 @@ fn correlated_division_fixture() -> (
 #[test]
 fn correlated_forbidden_root_rule_binds_parameter_and_exact_premise_closure() {
     let (context, axioms, requirements, parameters, proof) = correlated_division_fixture();
-    let accepted = accept_certificate_with_machine_parameters(
+    let accepted = accept_proof_evidence_with_machine_parameters(
         &context,
         &proof.conclusion,
         &requirements,
@@ -1440,7 +1440,7 @@ fn correlated_forbidden_root_rule_binds_parameter_and_exact_premise_closure() {
 fn correlated_forbidden_root_rule_rejects_nonparameter_root_and_forged_conclusion() {
     let (context, axioms, requirements, _, proof) = correlated_division_fixture();
     assert!(matches!(
-        accept_certificate_with_machine_parameters(
+        accept_proof_evidence_with_machine_parameters(
             &context,
             &proof.conclusion,
             &requirements,
@@ -1455,7 +1455,7 @@ fn correlated_forbidden_root_rule_rejects_nonparameter_root_and_forged_conclusio
 
     let forged = proof_node!(Proposition::Truth => proof.rule);
     assert_eq!(
-        accept_certificate_with_machine_parameters(
+        accept_proof_evidence_with_machine_parameters(
             &context,
             &forged.conclusion,
             &requirements,
@@ -1526,7 +1526,7 @@ fn deep_logical_assumption_admission_uses_default_stack_and_exact_premise() {
         context.validate(&goal).expect("the whole source goal is admitted");
         eprintln!("8192-node assumption prepared; begin complete current-thread admission valid={valid}");
         let before = bounded_verification_entries();
-        let result = super::accept_certificate_with_machine_parameters(&context, &goal, &assumptions, &[], &[], &proof);
+        let result = super::accept_proof_evidence_with_machine_parameters(&context, &goal, &assumptions, &[], &[], &proof);
         if valid {
             let accepted = result.expect("exact logical assumption is independently kernel judged");
             assert_eq!(accepted.assumptions.len(), 1);
@@ -1571,16 +1571,16 @@ fn deep_scalar_assumption_admission_uses_default_stack_and_exact_premise() {
     }
     let expected = arena.insert(crate::Term::Id { ty: two, left: endpoints[0], right: endpoints[1] });
     let evidence = arena.insert(crate::Term::Variable(0));
-    let certificate = crate::MathematicalCertificate::closed(vec![expected], evidence, expected);
+    let proof_evidence = crate::MathematicalProofEvidence::closed(vec![expected], evidence, expected);
     let mut independent_budget = crate::Budget::default();
-    crate::verify_mathematical_certificate(&mut arena, &certificate, &mut independent_budget)
+    crate::verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut independent_budget)
         .expect("sharing equal syntax lets the unchanged judgment fit the default allowance");
     let consumed = crate::DEFAULT_CONVERSION_STEPS - independent_budget.remaining();
     assert!(consumed > 0);
-    crate::verify_mathematical_certificate(&mut arena, &certificate, &mut crate::Budget::new(consumed))
+    crate::verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut crate::Budget::new(consumed))
         .expect("the complete judgment fits its measured reduction debit");
     assert!(matches!(
-        crate::verify_mathematical_certificate(&mut arena, &certificate, &mut crate::Budget::new(consumed - 1)),
+        crate::verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut crate::Budget::new(consumed - 1)),
         Err(crate::CoreError::StepCeiling)
     ));
     for (depth, valid) in [(8192, true), (64, true), (64, false)] {
@@ -1601,7 +1601,7 @@ fn deep_scalar_assumption_admission_uses_default_stack_and_exact_premise() {
         let assumptions = [statement(depth, true)];
         let proof = ProofNode { conclusion: statement(depth, valid), rule: ProofRule::Assumption { index: 0 } };
         let before = bounded_verification_entries();
-        let result = super::accept_certificate_with_machine_parameters(&context, &goal, &assumptions, &[], &[], &proof);
+        let result = super::accept_proof_evidence_with_machine_parameters(&context, &goal, &assumptions, &[], &[], &proof);
         if valid {
             let accepted = result.expect("within the kernel's existing allowance, the complete exact scalar premise is kernel judged");
             assert_eq!(accepted.assumptions.len(), 1);
@@ -1663,7 +1663,7 @@ fn deep_open_integer_admission_preserves_exact_premises_on_default_stack() {
                 rule: ProofRule::Assumption { index: 0 },
             };
             let before = bounded_verification_entries();
-            let result = super::accept_certificate_with_machine_parameters(
+            let result = super::accept_proof_evidence_with_machine_parameters(
                 &context,
                 &goal,
                 &assumptions,

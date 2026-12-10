@@ -56,7 +56,7 @@ pub(crate) fn check<'a>(
                                 axioms,
                             } => {
                                 let cached = arrivals.get_mut(slot)?.take()?;
-                                Discharged::Certificate(cached.into_evidence(assumptions, axioms))
+                                Discharged::ProofEvidence(cached.into_evidence(assumptions, axioms))
                             }
                             SavedJoinVerdict::Inline(discharged) => discharged,
                         };
@@ -131,7 +131,7 @@ pub(crate) fn check<'a>(
     }
     let from_outcome = |outcome: crate::ArrivalOutcome| match outcome {
         crate::ArrivalOutcome::Evidence(evidence) => {
-            JoinVerdict::Discharged(Discharged::Certificate(evidence))
+            JoinVerdict::Discharged(Discharged::ProofEvidence(evidence))
         }
         crate::ArrivalOutcome::Cached {
             slot,
@@ -166,10 +166,10 @@ pub(crate) fn check<'a>(
                         },
                     ));
                 }
-                Ok(JoinVerdict::Discharged(Discharged::Certificate(evidence))) => {
+                Ok(JoinVerdict::Discharged(Discharged::ProofEvidence(evidence))) => {
                     saved[slot] = Some((
                         index,
-                        SavedJoinVerdict::Inline(Discharged::Certificate(evidence)),
+                        SavedJoinVerdict::Inline(Discharged::ProofEvidence(evidence)),
                     ));
                 }
                 Err(_) => {
@@ -533,7 +533,7 @@ pub(crate) fn check<'a>(
                     {
                         let (identity_clauses, mut other_parts) =
                             crate::discharge::split_mixed_identity_conjunction(&goal);
-                        let mut certificates = Vec::new();
+                        let mut proof_evidence = Vec::new();
                         let mut identities = Vec::with_capacity(identity_clauses.len());
                         for clause in identity_clauses {
                             let discharged = crate::decide_identity(clause, &mut certify, || {
@@ -559,8 +559,8 @@ pub(crate) fn check<'a>(
                                 JoinVerdict::Discharged(Discharged::Identity(judgment)) => {
                                     identities.push(judgment);
                                 }
-                                JoinVerdict::Discharged(Discharged::Certificate(evidence)) => {
-                                    certificates.push(evidence);
+                                JoinVerdict::Discharged(Discharged::ProofEvidence(evidence)) => {
+                                    proof_evidence.push(evidence);
                                 }
                                 JoinVerdict::Cached { .. } => {}
                                 other => return Ok(other),
@@ -572,14 +572,14 @@ pub(crate) fn check<'a>(
                             } else {
                                 Proposition::Conjunction(other_parts)
                             };
-                            if let JoinVerdict::Discharged(Discharged::Certificate(evidence)) =
+                            if let JoinVerdict::Discharged(Discharged::ProofEvidence(evidence)) =
                                 certify(scalar_goal)?
                             {
-                                certificates.push(evidence);
+                                proof_evidence.push(evidence);
                             }
                         }
                         return Ok(JoinVerdict::Discharged(Discharged::MixedConjunction {
-                            certificates,
+                            proof_evidence,
                             identities,
                         }));
                     }

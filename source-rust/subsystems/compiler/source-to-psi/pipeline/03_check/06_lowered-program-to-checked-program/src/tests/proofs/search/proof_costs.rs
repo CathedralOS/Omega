@@ -1,5 +1,5 @@
 //! What the kernel spends judging source laws over native inductives: the
-//! conversion steps of each law's certificate, on the declarations and laws
+//! conversion steps of each law's proof evidence, on the declarations and laws
 //! the prototype measurements used
 //! (`wiki/drafts/designs/recursive_data_encoding_experiments.md`), here
 //! written in source and carried through stage 05 and stage 06.

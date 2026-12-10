@@ -68,7 +68,7 @@ fn module_and_seals() -> (TerminalModule, EvidenceSeals) {
                 goal.clone(),
                 vec![goal.clone()],
                 Vec::new(),
-                CertificateEnvelope {
+                ProofEvidenceEnvelope {
                     identity: EvidenceIdentity::new(number).unwrap(),
                     proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                     proof: ProofNode {
@@ -113,11 +113,11 @@ fn saved_operation_evidence_round_trip_keeps_all_parts_and_order() {
     );
 }
 
-/// A saved artifact carries each operation seal's whole certificate, so a
-/// certificate citing the float and parameter-width rules must read back
+/// A saved artifact carries each operation seal's whole proof evidence, so a
+/// proof evidence citing the float and parameter-width rules must read back
 /// from the saved bytes. Kernel validity is not this record's question.
 #[test]
-fn saved_operation_evidence_reopens_float_and_width_certificate_rules() {
+fn saved_operation_evidence_reopens_float_and_width_proof_evidence_rules() {
     use terminal_psi::PrimitiveJudgment;
     let (module, mut evidence) = module_and_seals();
     for seal in &mut evidence.seals {
@@ -127,7 +127,7 @@ fn saved_operation_evidence_reopens_float_and_width_certificate_rules() {
             rule,
         };
         let assumption = || leaf(ProofRule::Assumption { index: 0 });
-        seal.certificate.proof = leaf(ProofRule::FloatMeaningNormalization(vec![
+        seal.proof_evidence.proof = leaf(ProofRule::FloatMeaningNormalization(vec![
             std::sync::Arc::new(leaf(ProofRule::IeeeFloatOrderChain(vec![
                 std::sync::Arc::new(assumption()),
                 std::sync::Arc::new(leaf(ProofRule::Primitive(
@@ -200,7 +200,7 @@ fn saved_operation_evidence_refuses_truncation_headers_counts_and_corrupt_finger
     *changed.last_mut().unwrap() ^= 1;
     assert_eq!(
         decode_operation_evidence(&changed),
-        Err(CodecError::MalformedMathematicalCertificate(
+        Err(CodecError::MalformedMathematicalProofEvidence(
             "operation evidence seal fingerprint mismatch"
         ))
     );
@@ -216,18 +216,18 @@ fn saved_operation_evidence_refuses_truncation_headers_counts_and_corrupt_finger
 }
 
 #[test]
-fn saved_operation_evidence_refuses_noncanonical_certificate_children() {
+fn saved_operation_evidence_refuses_noncanonical_proof_evidence_children() {
     let (_, mut evidence) = module_and_seals();
     evidence.seals.make_mut().truncate(1);
     let seal = &mut evidence.seals[0];
-    let child = std::sync::Arc::new(seal.certificate.proof.clone());
-    seal.certificate.proof = ProofNode {
+    let child = std::sync::Arc::new(seal.proof_evidence.proof.clone());
+    seal.proof_evidence.proof = ProofNode {
         conclusion: seal.goal.clone(),
         rule: ProofRule::ConjunctionIntroduction(vec![child.clone(), child]),
     };
     seal.fingerprint = seal.recompute().unwrap();
     let mut bytes = encode_operation_evidence(&evidence).unwrap();
-    // The final body field is the certificate's second child reference;
+    // The final body field is the proof evidence's second child reference;
     // the record ends with the seal's 32-byte fingerprint.
     let child_offset = bytes.len() - 32 - 4;
     bytes[child_offset..child_offset + 4].copy_from_slice(&0_u32.to_le_bytes());
@@ -340,7 +340,7 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
                 goal.clone(),
                 vec![goal.clone()],
                 vec![],
-                CertificateEnvelope {
+                ProofEvidenceEnvelope {
                     identity: EvidenceIdentity::new(raw).unwrap(),
                     proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                     proof: ProofNode {
@@ -486,7 +486,7 @@ fn operations_and_terminators_own_each_nested_array_bound() {
             goal.clone(),
             vec![goal.clone()],
             vec![],
-            CertificateEnvelope {
+            ProofEvidenceEnvelope {
                 identity: EvidenceIdentity::new(id).unwrap(),
                 proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                 proof: ProofNode {
@@ -912,7 +912,7 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
         expected.clone(),
         vec![expected.clone()],
         vec![],
-        CertificateEnvelope {
+        ProofEvidenceEnvelope {
             identity: EvidenceIdentity::new(1).unwrap(),
             proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
             proof: ProofNode {

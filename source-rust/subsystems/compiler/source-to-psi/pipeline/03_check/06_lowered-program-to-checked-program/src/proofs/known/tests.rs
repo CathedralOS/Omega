@@ -23,7 +23,7 @@ fn check_all(
 ) {
     for fact in &known.facts {
         assert!(!matches!(fact.origin, Origin::PendingConjunct));
-        proof_admission::accept_certificate(
+        proof_admission::accept_proof_evidence(
             context,
             fact.proposition(),
             assumptions,
@@ -107,7 +107,7 @@ fn nested_conjunctions_keep_postorder_and_exact_positional_evidence() {
     };
     *conjunct = 0;
     assert!(
-        proof_admission::accept_certificate(
+        proof_admission::accept_proof_evidence(
             &context,
             &first,
             std::slice::from_ref(&root),
@@ -159,7 +159,7 @@ fn conjuncts_share_only_their_own_whole_premise() {
     let goal = Proposition::Conjunction(branches.iter().map(|p| p.conclusion.clone()).collect());
     let proof = node(goal.clone(), ProofRule::ConjunctionIntroduction(branches));
     assert!(matches!(
-        proof_admission::accept_certificate(&context, &goal, &[], &[], &proof),
+        proof_admission::accept_proof_evidence(&context, &goal, &[], &[], &proof),
         Err(proof_admission::ProofError::AssumptionConclusionMismatch(
             0,
             _
@@ -181,7 +181,7 @@ fn an_empty_conjunction_keeps_its_origin_and_is_still_refused_by_the_kernel() {
     let expected = node(malformed.clone(), ProofRule::Assumption { index: 0 });
     assert_eq!(known.facts[0].proof(&known.facts), expected);
     assert!(matches!(
-        proof_admission::accept_certificate(
+        proof_admission::accept_proof_evidence(
             &context,
             &malformed,
             std::slice::from_ref(&malformed),
@@ -339,7 +339,7 @@ fn transported_branch_literals_capture_only_equations_available_before_the_conse
     check_all(&known, &context, &assumptions, &axioms);
     let false_branch = [Proposition::Equal(term(2), ScalarTerm::Boolean(false))];
     assert!(
-        proof_admission::accept_certificate(
+        proof_admission::accept_proof_evidence(
             &context,
             &yes(0),
             &false_branch,
@@ -499,16 +499,16 @@ fn branch_preparations_borrow_the_authored_disjunctions_and_nested_conjuncts() {
             assert!(std::ptr::eq(fact.proposition(), original));
         }
         // The equal disjunction under the nested axiom must cite that axiom.
-        let certificate = axiom_facts[2].proof(&known.facts);
-        proof_admission::accept_certificate(&context, &inner[1], &[], &axioms, &certificate)
+        let proof_evidence = axiom_facts[2].proof(&known.facts);
+        proof_admission::accept_proof_evidence(&context, &inner[1], &[], &axioms, &proof_evidence)
             .unwrap();
         assert!(
-            proof_admission::accept_certificate(
+            proof_admission::accept_proof_evidence(
                 &context,
                 &inner[1],
                 &assumptions,
                 &[],
-                &certificate,
+                &proof_evidence,
             )
             .is_err()
         );
@@ -677,7 +677,7 @@ fn chained_transport_facts_share_arc_nodes_in_linear_work() {
         "shared transport diamond should materialize in linear work, got {} nodes",
         work.nodes
     );
-    proof_admission::accept_certificate(&context, &final_eq, &assumptions, &axioms, &proof)
+    proof_admission::accept_proof_evidence(&context, &final_eq, &assumptions, &axioms, &proof)
         .unwrap();
 }
 
@@ -790,7 +790,7 @@ fn sibling_branches_share_ambient_transport_proof_arcs_and_isolate_local_assumpt
         Arc::ptr_eq(&left_arc, &right_arc),
         "sibling branches should share one Arc<ProofNode> for an ambient transported fact"
     );
-    proof_admission::accept_certificate(
+    proof_admission::accept_proof_evidence(
         &context,
         &transported,
         &base_assumptions,
@@ -824,7 +824,7 @@ fn sibling_branches_share_ambient_transport_proof_arcs_and_isolate_local_assumpt
         .expect("branch-local equation further normalizes the bound");
     let local_arc = local_fact.proof_arc(&local.facts);
     assert!(!Arc::ptr_eq(&local_arc, &left_arc));
-    proof_admission::accept_certificate(
+    proof_admission::accept_proof_evidence(
         &context,
         &local_reduced,
         &local_assumptions,
@@ -833,7 +833,7 @@ fn sibling_branches_share_ambient_transport_proof_arcs_and_isolate_local_assumpt
     )
     .unwrap();
     assert!(
-        proof_admission::accept_certificate(
+        proof_admission::accept_proof_evidence(
             &context,
             &local_reduced,
             &base_assumptions,

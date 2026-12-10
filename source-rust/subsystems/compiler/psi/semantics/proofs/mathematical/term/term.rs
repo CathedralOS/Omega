@@ -745,7 +745,7 @@ impl TermInternTable {
 ///
 /// Instantiating a [`TermArena`] from an `Arc<FrozenTermPrefix>` shares the
 /// prefix's term storage, binding summaries, and hash-consing table in O(1)
-/// instead of cloning thousands of terms and a hash map per certificate.
+/// instead of cloning thousands of terms and a hash map per proof evidence.
 #[derive(Clone)]
 pub(crate) struct FrozenTermPrefix {
     prefix_id: u64,

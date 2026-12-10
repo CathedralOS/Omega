@@ -15,7 +15,7 @@ The checking judgments are:
 | `Σ ⊢ ok` | declaration `i` checks under prefix `0..i` |
 | `Σ; Δ; Γ ⊢ t : T` | typing under signature `Σ`, level arity `Δ`, and context `Γ` |
 | `Σ; Δ; Γ ⊢ s ≡ t : T` | typed conversion at shared type `T` |
-| certificate `Σ; Δ; Γ ⊢ t : T` | signature check, context formation, then type checking |
+| proof evidence `Σ; Δ; Γ ⊢ t : T` | signature check, context formation, then type checking |
 | assumption closure | exact transitive assumption set over stored statements and bodies |
 
 Terms cover `Variable`, `Sort` (`Type u` relevant / `Strict u` irrelevant),
@@ -55,7 +55,7 @@ already-checked premises and compare directly without re-entering the public
 judgment.
 
 Like type inference and type checking, public conversion requires a well-formed
-context and signature (which certificate verification checks first, as described
+context and signature (which proof evidence verification checks first, as described
 under context validity below). It never accepts an unchecked context.
 
 Once the shared type `T` is verified to be a type, conversion `s ≡ t : T` runs
@@ -116,7 +116,7 @@ declaration is therefore sound at every instantiation, justifying instantiated
 `Constant` statements.
 
 **Context validity.** Every binding in a checked context is a type under its
-prefix. Certificate verification checks the sort of each context binding under
+prefix. Proof evidence verification checks the sort of each context binding under
 its prefix before extending, and signature checking checks each declaration
 closed under its level arity so any free variable is rejected.
 
@@ -279,14 +279,14 @@ other quotient declaration is admitted—for example, a lift whose result also
 depends on a premise about the class needs a function-valued motive and hence
 function extensionality, which the calculus omits, so the kernel provides none.
 
-**Bounded-certificate denotation.** Bounded-certificate denotation is an
-untrusted elaborator: it emits a mathematical certificate that the kernel
+**Bounded proof evidence denotation.** Bounded proof evidence denotation is an
+untrusted elaborator: it emits a mathematical proof evidence record that the kernel
 re-decides from scratch, reducing soundness to the kernel's own judgment. Atoms
 map to `Type 0` assumptions, scalar `Equal` to `Id` over its carrier,
 connectives to `Σ`/tagged sums/`Π`, and decided non-reflexive primitives to
 named decision assumptions.
 
-Every certificate rule family translates cleanly:
+Every proof evidence rule family translates cleanly:
 
 - **Propositions, equality, and integer orders.** Propositional rules and
   identity symmetry/transitivity (including `ContentConservation`) elaborate to
@@ -464,7 +464,7 @@ both source-level and kernel checks.
 
 Trusted code is limited to the mathematical kernel proper: term representation,
 capture-avoiding substitution, typing, typed conversion, signature checking, and
-certificate verification (including batch import, exact syntax interning, and
+proof evidence verification (including batch import, exact syntax interning, and
 reuse of already-checked ordered signatures). Batch checking imports into one
 owned arena and rechecks every context and judgment under one shared budget;
 local handles never imply cross-arena identity. Schemes, theorems, and bounded

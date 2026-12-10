@@ -1,7 +1,7 @@
 /*
-The one prover. It builds a certificate for a goal from the hypotheses it is
+The one prover. It builds a proof_evidence for a goal from the hypotheses it is
 given, in the kernel's own rules, and decides nothing itself: every node it
-emits is re-checked by `verify_obligation`, and a certificate the kernel
+emits is re-checked by `verify_obligation`, and a proof_evidence the kernel
 refuses is `Unproved`.
 
 The reasoning is interval bounds carried as proof. Each integer value gets a
@@ -81,15 +81,15 @@ use search::fact_tables::{
 
 use crate::known::{Fact, ProofValues, ValueRows, is_branch_fact};
 
-/// Why no certificate was built. Diagnostic only.
+/// Why no proof evidence was built. Diagnostic only.
 pub(crate) type Unproven = &'static str;
 
 /// How many arm combinations one obligation's case splits may cover
 /// (`wiki/spec/proofs/contracts.md`, "Case splits": "for up to 64 arm
 /// combinations per obligation"). A goal proved with no split is one
 /// combination; splitting one of them over a `k`-way disjunction adds `k - 1`.
-/// A split that fails gives its combinations back: only a certificate's case
-/// tree spends them. Running out supplies no premise or partial certificate.
+/// A split that fails gives its combinations back: only a proof evidence's case
+/// tree spends them. Running out supplies no premise or partial proof evidence.
 const CASE_COMBINATION_BUDGET: usize = 64;
 
 /// The work one goal's search may do, its branches and the side conditions
@@ -1038,7 +1038,7 @@ fn order(proposition: &Proposition) -> Option<(bool, &ScalarTerm, &ScalarTerm)> 
 
 /// This rule needs one side to evaluate to an integer constant. Skip other
 /// orders before searching for the opposite or expanding their evidence;
-/// neither can produce a certificate through this rule.
+/// neither can produce a proof evidence record through this rule.
 fn order_with_closed_endpoint(
     proposition: &Proposition,
 ) -> Option<(bool, &ScalarTerm, &ScalarTerm)> {
@@ -1613,7 +1613,7 @@ impl<'a> Prover<'a> {
         value
     }
 
-    /// A certificate whose conclusion is exactly `goal`: directly, or by a
+    /// A proof evidence record whose conclusion is exactly `goal`: directly, or by a
     /// case split over a disjunctive fact.
     pub(crate) fn prove(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
         self.with_search_stack(|prover| prover.prove_entered(goal, true))

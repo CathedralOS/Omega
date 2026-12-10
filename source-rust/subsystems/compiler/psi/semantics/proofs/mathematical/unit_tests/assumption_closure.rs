@@ -1,12 +1,12 @@
 use super::{constant, default_budget, pi, two, type_sort};
 use crate::{
-    Declaration, MathematicalCertificate, Term, TermArena, certificate_assumption_closure,
-    check_signature, judgment_assumption_closure, verify_mathematical_certificate,
+    Declaration, MathematicalProofEvidence, Term, TermArena, proof_evidence_assumption_closure,
+    check_signature, judgment_assumption_closure, verify_mathematical_proof_evidence,
 };
 use std::collections::BTreeSet;
 
 #[test]
-fn certificate_assumption_closure_stays_on_callers_stack() {
+fn proof_evidence_assumption_closure_stays_on_callers_stack() {
     std::thread::spawn(|| {
         let mut arena = TermArena::new();
         let universe = type_sort(&mut arena, 0);
@@ -21,12 +21,12 @@ fn certificate_assumption_closure_stays_on_callers_stack() {
         for _ in 0..131_072 {
             term = pi(&mut arena, domain, term);
         }
-        let certificate =
-            MathematicalCertificate::with_signature(signature, Vec::new(), term, universe);
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget())
+        let proof_evidence =
+            MathematicalProofEvidence::with_signature(signature, Vec::new(), term, universe);
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget())
             .expect("deep closed telescope has its declared universe");
         assert_eq!(
-            certificate_assumption_closure(&arena, &certificate),
+            proof_evidence_assumption_closure(&arena, &proof_evidence),
             BTreeSet::from([0]),
             "the definition's body contributes its axiom; unused declarations do not"
         );

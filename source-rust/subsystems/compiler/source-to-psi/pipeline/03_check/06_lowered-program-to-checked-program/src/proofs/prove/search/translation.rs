@@ -289,7 +289,7 @@ impl<'a> Prover<'a> {
         })
     }
 
-    /// A non-tightening relation leaves the earlier certificate selected.
+    /// A non-tightening relation leaves the earlier proof evidence selected.
     /// Settle its other endpoint in the original order, then avoid expanding
     /// the fact and copying that endpoint's proof when neither can be used.
     pub(in crate::proofs::prove) fn through_fact(
@@ -1251,13 +1251,13 @@ mod tests {
         let proof = prover
             .translated_fact_order(&matching_goal)
             .expect("cached order fact proves translated goal");
-        proof_admission::accept_certificate(
+        proof_admission::accept_proof_evidence(
             &context,
             &matching_goal,
             &assumptions,
             &axioms,
             &proof,
         )
-        .expect("kernel accepts translated order certificate");
+        .expect("kernel accepts translated order proof evidence");
     }
 }

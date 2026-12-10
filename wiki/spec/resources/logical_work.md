@@ -109,7 +109,7 @@ sequential call frames compose by maximum once the first frame returns.
 
 Executable cleanup counts toward its edge's work: sum actions on one edge and
 take the maximum across mutually exclusive paths. Because loops run backedge
-cleanup every iteration, bounded-cycle certificates count it inside repeated
+cleanup every iteration, bounded-cycle proof evidence records count it inside repeated
 work rather than once across edges. An iteration bound with entry,
 per-iteration, and exit ceilings composes as
 `entry + bound * maximum_iteration_work + exit`; ranking without a quantitative
@@ -127,12 +127,12 @@ redundant never removes its charge. Optimizations must preserve the
 logical-accounting contract of the analyzed semantic subject; physical
 shortcuts cannot silently substitute a new accounting subject.
 
-## Restricted certificates
+## Restricted proof evidence records
 
-A maximum-logical-work certificate states that entry `E`, under preconditions
+A maximum-logical-work proof evidence states that entry `E`, under preconditions
 `P`, uses at most `K` units under schedule `S`. It binds exact Terminal
 identity, entry, relevant preconditions, schedule, and scalar ceiling; segment
-certificates also bind start and endpoint. Private maximizing-path evidence may
+proof evidence records also bind start and endpoint. Private maximizing-path evidence may
 aid diagnosis, but has no semantic identity and never seeds target WCET
 analysis.
 
@@ -140,7 +140,7 @@ The restricted fragment requires bounded iteration and call multiplicity, an
 acyclic or explicitly measured call structure, and finite contracts on every
 reached blocking or foreign-completion edge. Static premises may discharge at
 installation; invocation-dependent premises stay ordinary call obligations.
-Unsupported or unrepresentable numeric ceilings reject the certificate request.
+Unsupported or unrepresentable numeric ceilings reject the proof evidence request.
 Well-founded descent alone is not a quantitative work bound.
 
 Derivation reconstructs outcome-sensitive paths and the complete reachable
@@ -178,7 +178,7 @@ Selected-point reports distinguish:
   publishes no finite bound.
 
 None of these verdicts creates an execution outcome or runtime meter. A
-fixed-work request still rejects when no numeric certificate can be built.
+fixed-work request still rejects when no numeric proof evidence can be built.
 
 ## Response and physical time
 
@@ -195,7 +195,7 @@ account for helper calls, expansions, and lowering-introduced structure. It may
 reuse enabling facts from Psi evidence, never a presumed maximizing path.
 
 Strict real-time profiles need analyzable evidence for every dependency:
-Terminal semantics, a verifiable native WCET certificate, or an admitted
+Terminal semantics, a verifiable native WCET proof evidence, or an admitted
 target-specific summary where policy allows it. Terminal is the preferred
 distribution form, not the only mathematical evidence source. Logical-work
 ceilings are not API/ABI identity unless an API promises a deadline or fixed

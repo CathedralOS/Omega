@@ -1,6 +1,6 @@
     use crate::AcceptedProofRule;
-    use crate::bounded_denotation::denote_bounded_certificate;
-    use mathematical_kernel::certificate_assumption_closure;
+    use crate::bounded_denotation::denote_bounded_proof_evidence;
+    use mathematical_kernel::proof_evidence_assumption_closure;
     use semantic_vocabulary::{
         IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
         ScalarType, ValueId,
@@ -55,7 +55,7 @@
                 witness: witness.clone(),
             },
         };
-        let d_le = denote_bounded_certificate(
+        let d_le = denote_bounded_proof_evidence(
             &ctx,
             &g_le,
             std::slice::from_ref(&p_le),
@@ -68,7 +68,7 @@
                 .contains(&AcceptedProofRule::IntegerQuotientAtMostDividend)
         );
         assert_eq!(
-            certificate_assumption_closure(&d_le.arena, &d_le.certificate).len(),
+            proof_evidence_assumption_closure(&d_le.arena, &d_le.proof_evidence).len(),
             3,
             "only a, b, and r may appear as signature assumptions"
         );
@@ -89,7 +89,7 @@
                 witness: witness.clone(),
             },
         };
-        let d_lt = denote_bounded_certificate(
+        let d_lt = denote_bounded_proof_evidence(
             &ctx,
             &g_lt,
             std::slice::from_ref(&p_lt),
@@ -98,7 +98,7 @@
         )
         .expect("strict quotient bound derives cleanly");
         assert_eq!(
-            certificate_assumption_closure(&d_lt.arena, &d_lt.certificate).len(),
+            proof_evidence_assumption_closure(&d_lt.arena, &d_lt.proof_evidence).len(),
             3
         );
 
@@ -114,7 +114,7 @@
             },
         };
         assert!(
-            denote_bounded_certificate(
+            denote_bounded_proof_evidence(
                 &ctx,
                 &g_lt,
                 std::slice::from_ref(&p_le),
@@ -161,7 +161,7 @@
                     witness: witness.clone(),
                 },
             };
-            let d_rem = denote_bounded_certificate(
+            let d_rem = denote_bounded_proof_evidence(
                 &ctx,
                 &goal,
                 std::slice::from_ref(&p_rem),
@@ -175,7 +175,7 @@
                     .contains(&AcceptedProofRule::IntegerRemainderWithinDividend)
             );
             assert_eq!(
-                certificate_assumption_closure(&d_rem.arena, &d_rem.certificate).len(),
+                proof_evidence_assumption_closure(&d_rem.arena, &d_rem.proof_evidence).len(),
                 3
             );
         }
@@ -183,7 +183,7 @@
 
     #[test]
     fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
-        use crate::bounded_denotation::verify_bounded_certificate;
+        use crate::bounded_denotation::verify_bounded_proof_evidence;
         use mathematical_kernel::Budget;
         use semantic_vocabulary::IntegerMathTerm;
 
@@ -234,7 +234,7 @@
             math_add.clone(),
             IntegerMathTerm::literal(IntegerValue::Unsigned(8184)),
         );
-        let checked = verify_bounded_certificate(
+        let checked = verify_bounded_proof_evidence(
             &ctx,
             &goal_8184,
             std::slice::from_ref(&prem_upper),
@@ -258,7 +258,7 @@
         )
         .expect("correlated add with non-carrier literal endpoint 8184 derives cleanly");
         assert_eq!(
-            certificate_assumption_closure(&checked.arena, &checked.certificate).len(),
+            proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence).len(),
             3
         );
 
@@ -277,7 +277,7 @@
                 value: cap_id,
             },
         );
-        verify_bounded_certificate(
+        verify_bounded_proof_evidence(
             &ctx,
             &goal_cap,
             std::slice::from_ref(&prem_upper),
@@ -305,7 +305,7 @@
         //    proves `pos + start <= 8184`.
         let eq_cap_8184 = Proposition::Equal(cap, ulit(8184));
         let axioms = vec![eq_cap_8184, def_cap_rem];
-        verify_bounded_certificate(
+        verify_bounded_proof_evidence(
             &ctx,
             &goal_8184,
             std::slice::from_ref(&prem_upper),
@@ -335,7 +335,7 @@
             IntegerMathTerm::literal(IntegerValue::Unsigned(8183)),
         );
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ctx,
                 &bad_goal,
                 std::slice::from_ref(&prem_upper),
@@ -363,7 +363,7 @@
 
     #[test]
     fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
-        use crate::bounded_denotation::verify_bounded_certificate;
+        use crate::bounded_denotation::verify_bounded_proof_evidence;
         use mathematical_kernel::Budget;
 
         let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
@@ -390,7 +390,7 @@
         };
         let p_pos = Proposition::LessThan(ulit(0), bu.clone());
         let g_direct = Proposition::LessThan(urem.clone(), bu.clone());
-        let d_direct = verify_bounded_certificate(
+        let d_direct = verify_bounded_proof_evidence(
             &uctx,
             &g_direct,
             std::slice::from_ref(&p_pos),
@@ -419,14 +419,14 @@
                 .contains(&AcceptedProofRule::IntegerAffineBound)
         );
         assert_eq!(
-            certificate_assumption_closure(&d_direct.arena, &d_direct.certificate).len(),
+            proof_evidence_assumption_closure(&d_direct.arena, &d_direct.proof_evidence).len(),
             2
         );
 
         let udef = Proposition::Equal(ru.clone(), urem);
         let p_ge1 = Proposition::LessOrEqual(ulit(1), bu.clone());
         let g_def = Proposition::LessThan(ru.clone(), bu.clone());
-        let d_def = verify_bounded_certificate(
+        let d_def = verify_bounded_proof_evidence(
             &uctx,
             &g_def,
             std::slice::from_ref(&p_ge1),
@@ -450,7 +450,7 @@
         )
         .expect("defined unsigned correlated remainder derives cleanly");
         assert_eq!(
-            certificate_assumption_closure(&d_def.arena, &d_def.certificate).len(),
+            proof_evidence_assumption_closure(&d_def.arena, &d_def.proof_evidence).len(),
             3
         );
 
@@ -476,7 +476,7 @@
             Proposition::LessOrEqual(ilit(1), bi.clone()),
         ]);
         let g_signed = Proposition::LessThan(ri.clone(), bi.clone());
-        let d_signed = verify_bounded_certificate(
+        let d_signed = verify_bounded_proof_evidence(
             &ictx,
             &g_signed,
             std::slice::from_ref(&p_signed),
@@ -500,7 +500,7 @@
         )
         .expect("signed correlated remainder derives cleanly");
         assert_eq!(
-            certificate_assumption_closure(&d_signed.arena, &d_signed.certificate).len(),
+            proof_evidence_assumption_closure(&d_signed.arena, &d_signed.proof_evidence).len(),
             3
         );
 
@@ -531,7 +531,7 @@
             } else {
                 Proposition::LessOrEqual(irem.clone(), ilit(expected))
             };
-            let d = verify_bounded_certificate(
+            let d = verify_bounded_proof_evidence(
                 &ictx,
                 &goal,
                 std::slice::from_ref(&prem),
@@ -557,7 +557,7 @@
                 panic!("direct remainder ({a_lo}..={a_hi}) % ({b_lo}..={b_hi}) lower={lower} failed: {e:?}")
             });
             assert_eq!(
-                certificate_assumption_closure(&d.arena, &d.certificate).len(),
+                proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
                 2,
                 "only a and b appear in the assumption closure"
             );
@@ -572,7 +572,7 @@
         ]);
         let bad_goal = Proposition::LessOrEqual(irem.clone(), ilit(5));
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ictx,
                 &bad_goal,
                 std::slice::from_ref(&bad_prem),
@@ -600,7 +600,7 @@
 
     #[test]
     fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
-        use crate::bounded_denotation::{BigInt, IntegerMathTerm, verify_bounded_certificate};
+        use crate::bounded_denotation::{BigInt, IntegerMathTerm, verify_bounded_proof_evidence};
         use mathematical_kernel::Budget;
 
         let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
@@ -667,7 +667,7 @@
             } else {
                 Proposition::IntegerMathLessOrEqual(mul_math.clone(), lit)
             };
-            let d = verify_bounded_certificate(
+            let d = verify_bounded_proof_evidence(
                 &ctx,
                 &goal,
                 std::slice::from_ref(&prem),
@@ -695,7 +695,7 @@
                 )
             });
             assert_eq!(
-                certificate_assumption_closure(&d.arena, &d.certificate).len(),
+                proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
                 2,
                 "only a and b appear in the assumption closure"
             );
@@ -749,7 +749,7 @@
             } else {
                 Proposition::LessOrEqual(quot_target.clone(), ilit(expected))
             };
-            let d = verify_bounded_certificate(
+            let d = verify_bounded_proof_evidence(
                 &ctx,
                 &goal,
                 std::slice::from_ref(&prem),
@@ -777,7 +777,7 @@
                 )
             });
             assert_eq!(
-                certificate_assumption_closure(&d.arena, &d.certificate).len(),
+                proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
                 2,
                 "only a and b appear in the assumption closure"
             );
@@ -792,7 +792,7 @@
         ]);
         let bad_goal = Proposition::LessOrEqual(quot_target.clone(), ilit(5));
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ctx,
                 &bad_goal,
                 std::slice::from_ref(&bad_prem),
@@ -820,7 +820,7 @@
 
     #[test]
     fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_axioms() {
-        use crate::bounded_denotation::verify_bounded_certificate;
+        use crate::bounded_denotation::verify_bounded_proof_evidence;
         use mathematical_kernel::Budget;
 
         let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
@@ -886,7 +886,7 @@
         ];
         let prem_chain = Proposition::LessOrEqual(xi.clone(), ilit(10));
         let goal_chain = Proposition::LessOrEqual(ilit(-5), v3i.clone());
-        let d_chain = verify_bounded_certificate(
+        let d_chain = verify_bounded_proof_evidence(
             &ictx,
             &goal_chain,
             std::slice::from_ref(&prem_chain),
@@ -910,7 +910,7 @@
         )
         .expect("multi-step exact arithmetic chain derives cleanly");
         assert_eq!(
-            certificate_assumption_closure(&d_chain.arena, &d_chain.certificate).len(),
+            proof_evidence_assumption_closure(&d_chain.arena, &d_chain.proof_evidence).len(),
             5,
             "only x, v1, v2, v3, lit appear in the assumption closure"
         );
@@ -926,7 +926,7 @@
         )];
         let prem_lt = Proposition::LessThan(xi.clone(), ilit(10));
         let goal_lt = Proposition::LessThan(v1i.clone(), ilit(7));
-        let d_inv = verify_bounded_certificate(
+        let d_inv = verify_bounded_proof_evidence(
             &ictx,
             &goal_lt,
             std::slice::from_ref(&prem_lt),
@@ -950,7 +950,7 @@
         )
         .expect("strict inverse add chain derives cleanly");
         assert_eq!(
-            certificate_assumption_closure(&d_inv.arena, &d_inv.certificate).len(),
+            proof_evidence_assumption_closure(&d_inv.arena, &d_inv.proof_evidence).len(),
             2
         );
 
@@ -976,7 +976,7 @@
         ];
         let prem_refl = Proposition::LessOrEqual(xi.clone(), xi.clone());
         let goal_rel_pos = Proposition::LessThan(xi.clone(), v2i.clone());
-        let d_rel_pos = verify_bounded_certificate(
+        let d_rel_pos = verify_bounded_proof_evidence(
             &ictx,
             &goal_rel_pos,
             std::slice::from_ref(&prem_refl),
@@ -1000,7 +1000,7 @@
         )
         .expect("positive relative translation derives cleanly");
         assert_eq!(
-            certificate_assumption_closure(&d_rel_pos.arena, &d_rel_pos.certificate).len(),
+            proof_evidence_assumption_closure(&d_rel_pos.arena, &d_rel_pos.proof_evidence).len(),
             3
         );
 
@@ -1017,7 +1017,7 @@
             Proposition::LessOrEqual(ilit(0), v1i.clone()),
             Proposition::LessOrEqual(v1i.clone(), ilit(0x3f)),
         ] {
-            let d = verify_bounded_certificate(
+            let d = verify_bounded_proof_evidence(
                 &ictx,
                 &goal,
                 &[],
@@ -1041,7 +1041,7 @@
             )
             .expect("signed bitwise AND mask bound derives cleanly");
             assert_eq!(
-                certificate_assumption_closure(&d.arena, &d.certificate).len(),
+                proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
                 2
             );
         }
@@ -1068,7 +1068,7 @@
                 Proposition::LessOrEqual(v1i.clone(), ilit(7)),
             ),
         ] {
-            let d = verify_bounded_certificate(
+            let d = verify_bounded_proof_evidence(
                 &ictx,
                 &goal,
                 std::slice::from_ref(&prem),
@@ -1092,7 +1092,7 @@
             )
             .expect("signed bitwise OR image bound derives cleanly");
             assert_eq!(
-                certificate_assumption_closure(&d.arena, &d.certificate).len(),
+                proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
                 2
             );
         }
@@ -1109,7 +1109,7 @@
         let prem_u = Proposition::LessOrEqual(xu.clone(), ulit(4));
         for bound in [4u128, 9u128] {
             let goal_u = Proposition::LessOrEqual(v1u.clone(), ulit(bound));
-            let d = verify_bounded_certificate(
+            let d = verify_bounded_proof_evidence(
                 &uctx,
                 &goal_u,
                 std::slice::from_ref(&prem_u),
@@ -1133,7 +1133,7 @@
             )
             .expect("unsigned remainder chain derives cleanly");
             assert_eq!(
-                certificate_assumption_closure(&d.arena, &d.certificate).len(),
+                proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
                 2
             );
         }
@@ -1141,7 +1141,7 @@
         // Negative twin: tighter than `0x3f` for `x & 0x3f` is refused.
         let bad_goal = Proposition::LessOrEqual(v1i.clone(), ilit(0x3e));
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ictx,
                 &bad_goal,
                 &[],
@@ -1169,7 +1169,7 @@
 
     #[test]
     fn direct_saturating_add_sub_and_multiply_derive_without_rule_axioms() {
-        use crate::{Budget, verify_bounded_certificate};
+        use crate::{Budget, verify_bounded_proof_evidence};
         let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
         let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
         let uvar = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(u8_ty));
@@ -1194,7 +1194,7 @@
                             root: ScalarTerm,
                             prem: Proposition,
                             goal: Proposition| {
-            let d = verify_bounded_certificate(
+            let d = verify_bounded_proof_evidence(
                 ctx,
                 &goal,
                 std::slice::from_ref(&prem),
@@ -1218,7 +1218,7 @@
             )
             .expect("direct saturating bound derives cleanly");
             assert_eq!(
-                certificate_assumption_closure(&d.arena, &d.certificate).len(),
+                proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
                 2,
                 "must depend only on the 2 integer variables (zero rule/numeral axioms)"
             );
@@ -1354,7 +1354,7 @@
             Proposition::LessOrEqual(ilit(-10), iy),
         ]);
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ictx,
                 &bad_goal,
                 std::slice::from_ref(&bad_prem),
@@ -1382,7 +1382,7 @@
 
     #[test]
     fn direct_wrapping_add_sub_and_multiply_derive_without_rule_axioms() {
-        use crate::{Budget, verify_bounded_certificate};
+        use crate::{Budget, verify_bounded_proof_evidence};
         let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
         let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
         let uvar = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(u8_ty));
@@ -1407,7 +1407,7 @@
                             root: ScalarTerm,
                             prem: Proposition,
                             goal: Proposition| {
-            let d = verify_bounded_certificate(
+            let d = verify_bounded_proof_evidence(
                 ctx,
                 &goal,
                 std::slice::from_ref(&prem),
@@ -1431,7 +1431,7 @@
             )
             .expect("direct wrapping bound derives cleanly");
             assert_eq!(
-                certificate_assumption_closure(&d.arena, &d.certificate).len(),
+                proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
                 2,
                 "must depend only on the 2 integer variables (zero rule/numeral axioms)"
             );
@@ -1539,7 +1539,7 @@
             Proposition::LessOrEqual(ilit(-10), iy),
         ]);
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ictx,
                 &bad_goal,
                 std::slice::from_ref(&bad_prem),
@@ -1567,7 +1567,7 @@
 
     #[test]
     fn chain_saturating_and_wrapping_bounds_derive_without_rule_axioms() {
-        use crate::{Budget, verify_bounded_certificate};
+        use crate::{Budget, verify_bounded_proof_evidence};
         let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
         let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
         let ux = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty));
@@ -1612,7 +1612,7 @@
                     },
                 },
             };
-            let checked = verify_bounded_certificate(
+            let checked = verify_bounded_proof_evidence(
                 ctx,
                 &goal,
                 &assumptions,
@@ -1627,14 +1627,14 @@
                     .contains(&AcceptedProofRule::IntegerAffineBound),
                 "{label}: expected IntegerAffineBound in rules"
             );
-            let closure = certificate_assumption_closure(&checked.arena, &checked.certificate);
+            let closure = proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
             assert_eq!(
                 closure.len(),
                 2 + expected_carrier_bounds,
                 "{label}: expected 2 variables + {expected_carrier_bounds} carrier bound(s) in assumption closure (zero rule/numeral axioms), got {closure:?}",
             );
             for &decl_idx in &closure {
-                let decl = &checked.certificate.signature[decl_idx as usize];
+                let decl = &checked.proof_evidence.signature[decl_idx as usize];
                 assert!(
                     !matches!(
                         checked.arena.get(decl.ty),
@@ -1842,7 +1842,7 @@
 
     #[test]
     fn shift_bounds_derive_without_rule_axioms() {
-        use crate::{Budget, verify_bounded_certificate};
+        use crate::{Budget, verify_bounded_proof_evidence};
         use bignum::BigInt;
         use semantic_vocabulary::IntegerMathTerm;
         let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
@@ -1874,7 +1874,7 @@
                             axioms: &[Proposition],
                             witness: IntegerAffineWitness,
                             goal: Proposition| {
-            let checked = verify_bounded_certificate(
+            let checked = verify_bounded_proof_evidence(
                 ctx,
                 &goal,
                 std::slice::from_ref(&prem),
@@ -1892,9 +1892,9 @@
                 &mut Budget::default(),
             )
             .unwrap_or_else(|err| panic!("{label} failed: {err:?}"));
-            let closure = certificate_assumption_closure(&checked.arena, &checked.certificate);
+            let closure = proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
             for &decl_idx in &closure {
-                let decl = &checked.certificate.signature[decl_idx as usize];
+                let decl = &checked.proof_evidence.signature[decl_idx as usize];
                 assert!(
                     !matches!(
                         checked.arena.get(decl.ty),
@@ -2055,7 +2055,7 @@
         let bad_goal = Proposition::LessOrEqual(iy.clone(), s(-3));
         let bad_prem = Proposition::LessOrEqual(ix.clone(), s(-3));
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ictx,
                 &bad_goal,
                 std::slice::from_ref(&bad_prem),
@@ -2084,7 +2084,7 @@
 
     #[test]
     fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
-        use crate::{Budget, PrimitiveJudgment, verify_bounded_certificate};
+        use crate::{Budget, PrimitiveJudgment, verify_bounded_proof_evidence};
         let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
         let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
         let u = |v: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(v)).unwrap();
@@ -2114,7 +2114,7 @@
                             axioms: &[Proposition],
                             witness: IntegerAffineWitness,
                             goal: Proposition| {
-            let checked = verify_bounded_certificate(
+            let checked = verify_bounded_proof_evidence(
                 ctx,
                 &goal,
                 std::slice::from_ref(&prem),
@@ -2132,9 +2132,9 @@
                 &mut Budget::default(),
             )
             .unwrap_or_else(|err| panic!("{label}: {err:?}"));
-            let closure = certificate_assumption_closure(&checked.arena, &checked.certificate);
+            let closure = proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
             for &decl_idx in &closure {
-                let decl = &checked.certificate.signature[decl_idx as usize];
+                let decl = &checked.proof_evidence.signature[decl_idx as usize];
                 assert!(
                     !matches!(
                         checked.arena.get(decl.ty),
@@ -2290,7 +2290,7 @@
             },
         );
         let truth_goal = Proposition::LessOrEqual(iy.clone(), s(12));
-        let checked_truth = verify_bounded_certificate(
+        let checked_truth = verify_bounded_proof_evidence(
             &ictx,
             &truth_goal,
             &[],
@@ -2314,9 +2314,9 @@
         )
         .expect("i8 chain saturating div truth-rooted strict upper");
         for &decl_idx in
-            &certificate_assumption_closure(&checked_truth.arena, &checked_truth.certificate)
+            &proof_evidence_assumption_closure(&checked_truth.arena, &checked_truth.proof_evidence)
         {
-            let decl = &checked_truth.certificate.signature[decl_idx as usize];
+            let decl = &checked_truth.proof_evidence.signature[decl_idx as usize];
             assert!(
                 !matches!(
                     checked_truth.arena.get(decl.ty),
@@ -2330,7 +2330,7 @@
         let bad_goal = Proposition::LessOrEqual(s(3), iy.clone());
         let bad_prem = Proposition::LessOrEqual(s(20), ix.clone());
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ictx,
                 &bad_goal,
                 std::slice::from_ref(&bad_prem),
@@ -2363,7 +2363,7 @@
         ]);
         let overflow_goal = Proposition::LessOrEqual(s(5), i_wrap_div.clone());
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ictx,
                 &overflow_goal,
                 std::slice::from_ref(&overflow_prem),
@@ -2392,7 +2392,7 @@
 
     #[test]
     fn direct_wrapping_wide_carriers_stay_within_default_budget() {
-        use crate::{Budget, verify_bounded_certificate};
+        use crate::{Budget, verify_bounded_proof_evidence};
         for ty in [
             IntegerType::new(IntegerSign::Signed, 16).unwrap(),
             IntegerType::new(IntegerSign::Signed, 32).unwrap(),
@@ -2418,7 +2418,7 @@
                 Proposition::LessOrEqual(lit(1), y.clone()),
             ]);
             let goal = Proposition::LessOrEqual(add.clone(), lit(11));
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ctx,
                 &goal,
                 std::slice::from_ref(&prem),
@@ -2444,7 +2444,7 @@
 
             let bad_goal = Proposition::LessOrEqual(add.clone(), lit(10));
             assert!(
-                verify_bounded_certificate(
+                verify_bounded_proof_evidence(
                     &ctx,
                     &bad_goal,
                     std::slice::from_ref(&prem),
@@ -2473,7 +2473,7 @@
 
     #[test]
     fn wide_carrier_multiply_bounds_verify_with_naf_reduction() {
-        use crate::{Budget, verify_bounded_certificate};
+        use crate::{Budget, verify_bounded_proof_evidence};
         let ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
         let var = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(ty));
         let lit = |n: i128| ScalarTerm::integer(ty, IntegerValue::Signed(n)).unwrap();
@@ -2484,7 +2484,7 @@
         .unwrap();
         let (x, y) = (var(1), var(2));
         let check = |target: ScalarTerm, prem: Proposition, goal: Proposition| {
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ctx,
                 &goal,
                 std::slice::from_ref(&prem),

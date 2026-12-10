@@ -1,7 +1,7 @@
 //! Builds proof goals, dispatches identity and case checks, and caches verified arrivals.
 
 use super::knowledge_index::{
-    KnowledgeIndex, NarrowedKnowledge, search_certificate, search_certificate_with_witnesses,
+    KnowledgeIndex, NarrowedKnowledge, search_proof_evidence, search_proof_evidence_with_witnesses,
 };
 use super::substitution::{CollectionContractBindings, at_call_actuals, substitute_goal};
 use super::verification::{Hypotheses, verify, verify_compacted};
@@ -13,7 +13,7 @@ use crate::effects::crashes;
 use crate::proofs::{prove, theorems};
 use crate::storage::places;
 use arena::IdTable;
-use proof_admission::{AcceptedFact, CertificateEnvelope};
+use proof_admission::{AcceptedFact, ProofEvidenceEnvelope};
 use semantic_vocabulary::{
     ClauseIdentity, MachineId, ObligationId, Proposition, PropositionContext, ScalarTerm,
     ScalarType, ValueId,
@@ -446,7 +446,7 @@ pub(crate) fn split_mixed_identity_conjunction(
 pub(crate) struct VerifiedArrivalEvidence {
     used_assumptions: Vec<Proposition>,
     used_axioms: Vec<Proposition>,
-    certificate: CertificateEnvelope,
+    proof_evidence: ProofEvidenceEnvelope,
     fact: AcceptedFact,
 }
 
@@ -509,7 +509,7 @@ impl VerifiedArrivalEvidence {
             goal: self.fact.proposition.clone(),
             assumptions,
             axioms,
-            certificate: self.certificate,
+            proof_evidence: self.proof_evidence,
             fact: self.fact,
         }
     }
@@ -567,7 +567,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                     goal: goal.clone(),
                     assumptions,
                     axioms,
-                    certificate: entry.certificate.clone(),
+                    proof_evidence: entry.proof_evidence.clone(),
                     fact: entry.fact.clone(),
                 }))
             }
@@ -584,14 +584,14 @@ pub(crate) fn decide_indexed_with_arrivals(
                     let Evidence {
                         assumptions,
                         axioms,
-                        certificate,
+                        proof_evidence,
                         fact,
                         ..
                     } = evidence;
                     *cell = Some(VerifiedArrivalEvidence {
                         used_assumptions,
                         used_axioms,
-                        certificate,
+                        proof_evidence,
                         fact,
                     });
                     return ArrivalOutcome::Cached {
@@ -608,7 +608,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                     *cell = Some(VerifiedArrivalEvidence {
                         used_assumptions,
                         used_axioms,
-                        certificate: evidence.certificate.clone(),
+                        proof_evidence: evidence.proof_evidence.clone(),
                         fact: evidence.fact.clone(),
                     });
                 }
@@ -624,7 +624,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 return Ok(outcome);
             }
             let mut narrowed_activity = activity.continuation();
-            let narrowed_result = search_certificate(
+            let narrowed_result = search_proof_evidence(
                 context,
                 &tables.values,
                 id,
@@ -638,9 +638,9 @@ pub(crate) fn decide_indexed_with_arrivals(
                 false,
             );
             activity.record_continuation_work(&mut narrowed_activity);
-            if let Ok(certificate) = narrowed_result {
+            if let Ok(proof_evidence) = narrowed_result {
                 let (evidence, used_assumptions, used_axioms) =
-                    verify_compacted(context, id, obligation, goal, narrowed, certificate)?;
+                    verify_compacted(context, id, obligation, goal, narrowed, proof_evidence)?;
                 return Ok(finish(evidence, used_assumptions, used_axioms));
             }
             // Every row excluded by `narrowed_or_full` is variable-disjoint from
@@ -652,7 +652,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 knowledge.disconnected_from_last_narrow(graph, tables, point)?
             {
                 let mut disjoint_activity = activity.continuation();
-                let disjoint_absurd = search_certificate(
+                let disjoint_absurd = search_proof_evidence(
                     context,
                     &tables.values,
                     id,
@@ -695,7 +695,7 @@ pub(crate) fn decide_indexed_with_arrivals(
             if let Some(outcome) = lookup(&goal, &full) {
                 return Ok(outcome);
             }
-            let certificate = search_certificate(
+            let proof_evidence = search_proof_evidence(
                 context,
                 &tables.values,
                 id,
@@ -709,14 +709,14 @@ pub(crate) fn decide_indexed_with_arrivals(
                 diagnose,
             )?;
             let (evidence, used_assumptions, used_axioms) =
-                verify_compacted(context, id, obligation, goal, full, certificate)?;
+                verify_compacted(context, id, obligation, goal, full, proof_evidence)?;
             Ok(finish(evidence, used_assumptions, used_axioms))
         }
         NarrowedKnowledge::All(hypotheses) => {
             if let Some(outcome) = lookup(&goal, &hypotheses) {
                 return Ok(outcome);
             }
-            let certificate = search_certificate(
+            let proof_evidence = search_proof_evidence(
                 context,
                 &tables.values,
                 id,
@@ -730,7 +730,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 diagnose,
             )?;
             let (evidence, used_assumptions, used_axioms) =
-                verify_compacted(context, id, obligation, goal, hypotheses, certificate)?;
+                verify_compacted(context, id, obligation, goal, hypotheses, proof_evidence)?;
             Ok(finish(evidence, used_assumptions, used_axioms))
         }
     }
@@ -761,7 +761,7 @@ pub(crate) fn decide_indexed(
     match knowledge.narrowed_cone(graph, tables, id, concerns, point, &goal)? {
         NarrowedKnowledge::Narrowed(narrowed) => {
             let mut narrowed_activity = activity.continuation();
-            let narrowed_result = search_certificate(
+            let narrowed_result = search_proof_evidence(
                 context,
                 &tables.values,
                 id,
@@ -775,11 +775,11 @@ pub(crate) fn decide_indexed(
                 false,
             );
             activity.record_continuation_work(&mut narrowed_activity);
-            if let Ok(certificate) = narrowed_result {
-                return verify(context, id, obligation, goal, narrowed, certificate);
+            if let Ok(proof_evidence) = narrowed_result {
+                return verify(context, id, obligation, goal, narrowed, proof_evidence);
             }
             let full = knowledge.full(graph, tables, id, concerns, point)?;
-            let certificate = search_certificate_with_witnesses(
+            let proof_evidence = search_proof_evidence_with_witnesses(
                 context,
                 &tables.values,
                 id,
@@ -793,10 +793,10 @@ pub(crate) fn decide_indexed(
                 counterexamples,
                 true,
             )?;
-            verify(context, id, obligation, goal, full, certificate)
+            verify(context, id, obligation, goal, full, proof_evidence)
         }
         NarrowedKnowledge::All(hypotheses) => {
-            let certificate = search_certificate_with_witnesses(
+            let proof_evidence = search_proof_evidence_with_witnesses(
                 context,
                 &tables.values,
                 id,
@@ -810,13 +810,13 @@ pub(crate) fn decide_indexed(
                 counterexamples,
                 true,
             )?;
-            verify(context, id, obligation, goal, hypotheses, certificate)
+            verify(context, id, obligation, goal, hypotheses, proof_evidence)
         }
     }
 }
 
 /// Proves every case-tag flag required by a payload access (`places::CaseGoal`)
-/// via the kernel without keeping a certificate. `Err` signals a table defect.
+/// via the kernel without keeping a proof evidence record. `Err` signals a table defect.
 pub(crate) fn decide_case_goal(
     context: &PropositionContext,
     graph: &Graph,
@@ -873,7 +873,7 @@ pub(super) fn decide_storage_predicate(
         )
         .prove(statement)
         .is_ok_and(|proof| {
-            proof_admission::accept_certificate(
+            proof_admission::accept_proof_evidence(
                 context,
                 statement,
                 &hypotheses.assumptions,
@@ -1011,7 +1011,7 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
                 return Ok(None);
             };
             let accepted = prover.prove(&statement).is_ok_and(|proof| {
-                proof_admission::accept_certificate(
+                proof_admission::accept_proof_evidence(
                     self.context,
                     &statement,
                     &hypotheses.assumptions,

@@ -4,7 +4,7 @@
 // way a defective elaborator could, and requires that the route still does
 // not accept the program. Before `minted` existed most of these corruptions
 // turned the rejection into an acceptance, because every remaining row had a
-// certificate.
+// proof evidence.
 //
 // Four kinds of fault: an obligation that is missing, a call that owes fewer
 // clauses than its callee requires, an obligation or call stated over the

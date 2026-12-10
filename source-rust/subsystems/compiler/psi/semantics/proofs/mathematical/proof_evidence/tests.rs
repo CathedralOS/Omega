@@ -1,6 +1,6 @@
 use super::{
-    CoreError, Declaration, MathematicalCertificate, TermArena, TermHandle,
-    certificate_assumption_closure, verify_mathematical_certificate,
+    CoreError, Declaration, MathematicalProofEvidence, TermArena, TermHandle,
+    proof_evidence_assumption_closure, verify_mathematical_proof_evidence,
 };
 use crate::unit_tests::{
     default_budget, lambda, pi, polymorphic_identity_declaration, strict_sort, type_sort, variable,
@@ -36,7 +36,7 @@ fn polymorphic_identity(arena: &mut TermArena) -> (TermHandle, TermHandle) {
 
 // Every proposition checks an argument against a computationally
 // equal type. Rechecking every shrinking pair tail repeats that work.
-fn nested_pair_certificate(arena: &mut TermArena, count: usize) -> MathematicalCertificate {
+fn nested_pair_proof_evidence(arena: &mut TermArena, count: usize) -> MathematicalProofEvidence {
     let two = arena.insert(Term::Two);
     let zero = arena.insert(Term::TwoZero);
     let empty = arena.insert(Term::Empty);
@@ -72,14 +72,14 @@ fn nested_pair_certificate(arena: &mut TermArena, count: usize) -> MathematicalC
             second: term,
         });
     }
-    MathematicalCertificate::with_signature(vec![predicate], Vec::new(), term, expected)
+    MathematicalProofEvidence::with_signature(vec![predicate], Vec::new(), term, expected)
 }
 
 #[test]
 fn nested_pair_proofs_fit_the_default_checking_budget() {
     let mut arena = TermArena::new();
-    let certificate = nested_pair_certificate(&mut arena, 384);
-    verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()).unwrap();
+    let proof_evidence = nested_pair_proof_evidence(&mut arena, 384);
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 }
 
 #[test]
@@ -96,9 +96,9 @@ fn a_malformed_pair_target_is_formed_before_its_components_are_used() {
         first: zero,
         second: zero,
     });
-    let certificate = MathematicalCertificate::closed(Vec::new(), term, expected);
+    let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), term, expected);
     assert!(matches!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::UnboundVariable { .. })
     ));
 }
@@ -128,9 +128,9 @@ fn dependent_pair_components_keep_their_actual_target() {
         let first = if invalid == 2 { type_zero } else { one };
         let second = if invalid == 1 { zero } else { identity };
         let term = arena.insert(Term::Pair { first, second });
-        let certificate = MathematicalCertificate::closed(Vec::new(), term, expected);
+        let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), term, expected);
         let checked =
-            verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget());
+            verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget());
         assert_eq!(checked.is_ok(), invalid == 0, "case {invalid}: {checked:?}");
     }
 }
@@ -150,9 +150,9 @@ fn lambda_annotations_cannot_hide_an_ill_typed_argument() {
         });
         let term = lambda(&mut arena, annotation, zero);
         let expected = pi(&mut arena, two, two);
-        let certificate = MathematicalCertificate::closed(Vec::new(), term, expected);
+        let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), term, expected);
         let checked =
-            verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget());
+            verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget());
         if valid {
             checked.expect("a well-typed computational annotation remains valid");
         } else {
@@ -168,11 +168,11 @@ fn lambda_annotations_cannot_hide_an_ill_typed_argument() {
 }
 
 #[test]
-fn a_complete_certificate_verifies() {
+fn a_complete_proof_evidence_verifies() {
     let mut arena = TermArena::new();
     let (identity, expected) = polymorphic_identity(&mut arena);
-    let certificate = MathematicalCertificate::closed(Vec::new(), identity, expected);
-    verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()).unwrap();
+    let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), identity, expected);
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 }
 
 #[test]
@@ -180,15 +180,15 @@ fn the_context_is_part_of_the_checked_judgment() {
     let mut arena = TermArena::new();
     let type_zero = type_sort(&mut arena, 0);
     let bound = variable(&mut arena, 0);
-    let certificate = MathematicalCertificate::closed(vec![type_zero], bound, type_zero);
-    verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()).unwrap();
+    let proof_evidence = MathematicalProofEvidence::closed(vec![type_zero], bound, type_zero);
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 
     let mut arena = TermArena::new();
     let type_zero = type_sort(&mut arena, 0);
     let bound = variable(&mut arena, 0);
-    let certificate = MathematicalCertificate::closed(Vec::new(), bound, type_zero);
+    let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), bound, type_zero);
     assert_eq!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::UnboundVariable {
             index: 0,
             context_depth: 0,
@@ -202,16 +202,16 @@ fn dependent_context_bindings_check_formation_under_their_prefix() {
     let type_zero = type_sort(&mut arena, 0);
     let bound = variable(&mut arena, 0);
     let shifted = variable(&mut arena, 1);
-    let certificate = MathematicalCertificate::closed(vec![type_zero, bound], bound, shifted);
-    verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()).unwrap();
+    let proof_evidence = MathematicalProofEvidence::closed(vec![type_zero, bound], bound, shifted);
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 
     let mut arena = TermArena::new();
     let type_zero = type_sort(&mut arena, 0);
     let bound = variable(&mut arena, 0);
     let not_a_type = lambda(&mut arena, type_zero, bound);
-    let certificate = MathematicalCertificate::closed(vec![not_a_type], bound, type_zero);
+    let proof_evidence = MathematicalProofEvidence::closed(vec![not_a_type], bound, type_zero);
     assert!(matches!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::NotASort { .. })
     ));
 }
@@ -225,22 +225,22 @@ fn a_tampered_term_or_claimed_type_rejects() {
     let bound = variable(&mut arena, 0);
     let wrong_inner = pi(&mut arena, bound, type_zero);
     let wrong_expected = pi(&mut arena, type_zero, wrong_inner);
-    let certificate = MathematicalCertificate::closed(Vec::new(), identity, wrong_expected);
+    let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), identity, wrong_expected);
     assert!(matches!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::TypeMismatch { .. })
     ));
 
     let free_variable = variable(&mut arena, 0);
-    let certificate = MathematicalCertificate::closed(Vec::new(), free_variable, expected);
+    let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), free_variable, expected);
     assert!(matches!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::UnboundVariable { .. })
     ));
 }
 
 #[test]
-fn a_certificate_carries_dependent_two_elimination() {
+fn a_proof_evidence_carries_dependent_two_elimination() {
     let mut arena = TermArena::new();
     let type_zero = type_sort(&mut arena, 0);
     let a_binding = variable(&mut arena, 1);
@@ -270,28 +270,28 @@ fn a_certificate_carries_dependent_two_elimination() {
         scrutinee,
     });
     let expected = arena.insert(term!(Apply => family => scrutinee));
-    let certificate = MathematicalCertificate::closed(
+    let proof_evidence = MathematicalProofEvidence::closed(
         vec![type_zero, type_zero, a_binding, b_binding, two_binding],
         term,
         expected,
     );
-    verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()).unwrap();
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 
     let zero = arena.insert(Term::TwoZero);
     let wrong_expected = arena.insert(term!(Apply => family => zero));
-    let certificate = MathematicalCertificate::closed(
+    let proof_evidence = MathematicalProofEvidence::closed(
         vec![type_zero, type_zero, a_binding, b_binding, two_binding],
         term,
         wrong_expected,
     );
     assert!(matches!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::TypeMismatch { .. })
     ));
 }
 
 #[test]
-fn a_certificate_carries_identity_elimination() {
+fn a_proof_evidence_carries_identity_elimination() {
     let mut arena = TermArena::new();
     let type_zero = type_sort(&mut arena, 0);
     let x_binding = variable(&mut arena, 0);
@@ -367,7 +367,7 @@ fn a_certificate_carries_identity_elimination() {
         let y = variable(&mut arena, 2);
         arena.insert(term!(Apply => predicate => y))
     };
-    let certificate = MathematicalCertificate::closed(
+    let proof_evidence = MathematicalProofEvidence::closed(
         vec![
             type_zero,
             x_binding,
@@ -379,14 +379,14 @@ fn a_certificate_carries_identity_elimination() {
         term,
         expected,
     );
-    verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()).unwrap();
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 
     let wrong_expected = {
         let predicate = variable(&mut arena, 3);
         let x = variable(&mut arena, 4);
         arena.insert(term!(Apply => predicate => x))
     };
-    let certificate = MathematicalCertificate::closed(
+    let proof_evidence = MathematicalProofEvidence::closed(
         vec![
             type_zero,
             x_binding,
@@ -399,13 +399,13 @@ fn a_certificate_carries_identity_elimination() {
         wrong_expected,
     );
     assert!(matches!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::TypeMismatch { .. })
     ));
 }
 
 #[test]
-fn a_certificate_carries_native_inductive_elimination() {
+fn a_proof_evidence_carries_native_inductive_elimination() {
     let mut arena = TermArena::new();
     let type_zero = type_sort(&mut arena, 0);
     // Native `Nat : Type 0` with `zero : Nat`, `succ : Nat -> Nat`, `Nat.rec`.
@@ -465,41 +465,41 @@ fn a_certificate_carries_native_inductive_elimination() {
     let term = arena.insert(term!(Apply => app3 => one));
     let expected = arena.insert(term!(Apply => p => one));
     let context = vec![p_binding, mz_binding, ms_binding, nat_head];
-    let certificate =
-        MathematicalCertificate::with_signature(signature.clone(), context.clone(), term, expected);
-    verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()).unwrap();
+    let proof_evidence =
+        MathematicalProofEvidence::with_signature(signature.clone(), context.clone(), term, expected);
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 
     let wrong_expected = arena.insert(term!(Apply => p => t));
-    let certificate =
-        MathematicalCertificate::with_signature(signature, context, term, wrong_expected);
+    let proof_evidence =
+        MathematicalProofEvidence::with_signature(signature, context, term, wrong_expected);
     assert!(matches!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::TypeMismatch { .. })
     ));
 }
 
 #[test]
-fn strict_sorts_flow_through_the_certificate() {
+fn strict_sorts_flow_through_the_proof_evidence() {
     let mut arena = TermArena::new();
     let strict_zero = strict_sort(&mut arena, 0);
     let bound = variable(&mut arena, 0);
     let shifted = variable(&mut arena, 1);
-    let certificate = MathematicalCertificate::closed(vec![strict_zero, bound], bound, shifted);
-    verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()).unwrap();
+    let proof_evidence = MathematicalProofEvidence::closed(vec![strict_zero, bound], bound, shifted);
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 
     let mut arena = TermArena::new();
     let type_zero = type_sort(&mut arena, 0);
     let bound = variable(&mut arena, 0);
     let identity_body = lambda(&mut arena, type_zero, bound);
-    let certificate = MathematicalCertificate::closed(Vec::new(), bound, identity_body);
+    let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), bound, identity_body);
     assert!(matches!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::NotASort { .. })
     ));
 }
 
 #[test]
-fn a_certificate_is_parametric_over_its_level_arity() {
+fn a_proof_evidence_is_parametric_over_its_level_arity() {
     let mut arena = TermArena::new();
     let type_u = arena.insert(Term::Sort(Sort::Type(Level::Parameter(0))));
     let bound = variable(&mut arena, 0);
@@ -509,25 +509,25 @@ fn a_certificate_is_parametric_over_its_level_arity() {
     let codomain_body = variable(&mut arena, 1);
     let codomain = pi(&mut arena, codomain_domain, codomain_body);
     let expected = pi(&mut arena, type_u, codomain);
-    let certificate = MathematicalCertificate {
+    let proof_evidence = MathematicalProofEvidence {
         signature: Vec::new(),
         level_arity: 1,
         context: Vec::new(),
         term: identity,
         expected,
     };
-    verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()).unwrap();
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 
-    let certificate = MathematicalCertificate::closed(Vec::new(), identity, expected);
+    let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), identity, expected);
     assert_eq!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::UnboundLevelParameter { index: 0, arity: 0 })
     );
 
     let mut arena = TermArena::new();
     let type_v = arena.insert(Term::Sort(Sort::Type(Level::Parameter(1))));
     let bound = variable(&mut arena, 0);
-    let certificate = MathematicalCertificate {
+    let proof_evidence = MathematicalProofEvidence {
         signature: Vec::new(),
         level_arity: 1,
         context: vec![type_v],
@@ -535,7 +535,7 @@ fn a_certificate_is_parametric_over_its_level_arity() {
         expected: type_v,
     };
     assert_eq!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::UnboundLevelParameter { index: 1, arity: 1 })
     );
 }
@@ -549,14 +549,14 @@ fn instantiated_identity_type(arena: &mut TermArena, u: Level) -> TermHandle {
 }
 
 #[test]
-fn a_signed_certificate_verifies_its_declaration_closure() {
+fn a_signed_proof_evidence_verifies_its_declaration_closure() {
     let mut arena = TermArena::new();
     let declaration = polymorphic_identity_declaration(&mut arena);
     let evidence = arena.insert(term!(Constant => 0 => vec![Level::Constant(0)]));
     let expected = instantiated_identity_type(&mut arena, Level::Constant(0));
-    let certificate =
-        MathematicalCertificate::with_signature(vec![declaration], Vec::new(), evidence, expected);
-    verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()).unwrap();
+    let proof_evidence =
+        MathematicalProofEvidence::with_signature(vec![declaration], Vec::new(), evidence, expected);
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 }
 
 #[test]
@@ -565,10 +565,10 @@ fn a_forged_declaration_index_never_verifies() {
     let declaration = polymorphic_identity_declaration(&mut arena);
     let forged = arena.insert(term!(Constant => 1 => vec![Level::Constant(0)]));
     let expected = instantiated_identity_type(&mut arena, Level::Constant(0));
-    let certificate =
-        MathematicalCertificate::with_signature(vec![declaration], Vec::new(), forged, expected);
+    let proof_evidence =
+        MathematicalProofEvidence::with_signature(vec![declaration], Vec::new(), forged, expected);
     assert_eq!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::UnknownDeclaration {
             declaration: 1,
             signature_len: 1,
@@ -587,16 +587,16 @@ fn an_unchecked_signature_entry_never_verifies() {
     let unsound = Declaration::definition(0, two, type_zero);
     let evidence = arena.insert(term!(Constant => 1 => Vec::new()));
     let two = arena.insert(Term::Two);
-    let certificate =
-        MathematicalCertificate::with_signature(vec![sound, unsound], Vec::new(), evidence, two);
+    let proof_evidence =
+        MathematicalProofEvidence::with_signature(vec![sound, unsound], Vec::new(), evidence, two);
     assert!(matches!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()),
         Err(CoreError::TypeMismatch { .. })
     ));
 }
 
 #[test]
-fn the_certificate_records_its_exact_assumption_closure() {
+fn the_proof_evidence_records_its_exact_assumption_closure() {
     let mut arena = TermArena::new();
     let type_zero = type_sort(&mut arena, 0);
     let axiom = Declaration::assumption(0, type_zero);
@@ -605,11 +605,11 @@ fn the_certificate_records_its_exact_assumption_closure() {
     let uses = Declaration::definition(0, type_zero, axiom_constant);
     let evidence = arena.insert(term!(Constant => 1 => Vec::new()));
     let type_zero = type_sort(&mut arena, 0);
-    let certificate =
-        MathematicalCertificate::with_signature(vec![axiom, uses], Vec::new(), evidence, type_zero);
-    verify_mathematical_certificate(&mut arena, &certificate, &mut default_budget()).unwrap();
+    let proof_evidence =
+        MathematicalProofEvidence::with_signature(vec![axiom, uses], Vec::new(), evidence, type_zero);
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
     assert_eq!(
-        certificate_assumption_closure(&arena, &certificate),
+        proof_evidence_assumption_closure(&arena, &proof_evidence),
         [0].into_iter().collect()
     );
 }

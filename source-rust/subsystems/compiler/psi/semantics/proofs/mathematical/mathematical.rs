@@ -1,15 +1,15 @@
-//! Check explicit mathematical certificates with the selected predicative kernel.
+//! Check explicit mathematical proof evidence records with the selected predicative kernel.
 //! Terms, declarations, reductions and typing judgments belong to this package.
 #![forbid(unsafe_code)]
 
 #[path = "arithmetic/arithmetic.rs"]
 pub mod arithmetic;
-#[path = "certificate/certificate.rs"]
-mod certificate;
-#[path = "certificate/abstraction.rs"]
-mod certificate_abstraction;
-#[path = "certificate/strict.rs"]
-mod certificate_strict;
+#[path = "proof_evidence/proof_evidence.rs"]
+mod proof_evidence;
+#[path = "proof_evidence/abstraction.rs"]
+mod proof_evidence_abstraction;
+#[path = "proof_evidence/strict.rs"]
+mod proof_evidence_strict;
 mod conversion;
 #[path = "inductive/indexed_data.rs"]
 mod indexed_data;
@@ -33,19 +33,19 @@ mod typing;
 #[path = "unit_tests/unit_tests.rs"]
 mod unit_tests;
 
-pub use certificate::{
-    MathematicalCertificate, MathematicalCertificateBatchError, certificate_assumption_closure,
-    certificate_assumption_closure_count, certificate_type_signature_prefix,
-    verify_mathematical_certificate, verify_mathematical_certificates,
+pub use proof_evidence::{
+    MathematicalProofEvidence, MathematicalProofEvidenceBatchError, proof_evidence_assumption_closure,
+    proof_evidence_assumption_closure_count, proof_evidence_type_signature_prefix,
+    verify_mathematical_proof_evidence, verify_mathematical_proof_evidence_batch,
 };
-pub use certificate_abstraction::{
-    AbstractedCertificate, AbstractedType, CertificateAbstractionError, MathematicalJudgmentType,
-    abstract_certificate_assumptions, abstract_definition_parameters, abstract_judgment_type,
+pub use proof_evidence_abstraction::{
+    AbstractedProofEvidence, AbstractedType, ProofEvidenceAbstractionError, MathematicalJudgmentType,
+    abstract_proof_evidence_assumptions, abstract_definition_parameters, abstract_judgment_type,
     quantify_declaration_parameters,
 };
-pub use certificate_strict::{
-    StrictAndAbstractError, StrictCertificateError, strict_and_abstract_certificate,
-    strict_certificate_context,
+pub use proof_evidence_strict::{
+    StrictAndAbstractError, StrictProofEvidenceError, strict_and_abstract_proof_evidence,
+    strict_proof_evidence_context,
 };
 pub use conversion::Budget;
 pub use conversion::{

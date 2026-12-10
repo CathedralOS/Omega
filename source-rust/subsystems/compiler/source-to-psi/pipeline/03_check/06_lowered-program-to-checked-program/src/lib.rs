@@ -27,7 +27,7 @@ Per machine, discharge does five things (`wiki/drafts/designs/check_on_lowered_f
 - States each obligation's goal over Terminal values (`discharge::substitution`,
   `discharge::goals`).
 - Passes dominating hypotheses to the prover (`proofs::prove`) and asks the
-  proof kernel (`discharge::verification`) to decide the certificate.
+  proof kernel (`discharge::verification`) to decide the proof_evidence.
 */
 
 // Crate-wide aliases for sibling stages and the shared test fixtures.
@@ -160,9 +160,9 @@ pub(crate) use discharge::{
     at_call_actuals, decide_identity, decide_indexed_with_arrivals, derive_theorem_obligation,
     entry_goal, entry_snapshot_conjuncts, erased_actuals, finish_discharge, goal, hypotheses,
     operation_result, position, prepare_discharge_collecting, publish_rankings, push_knowledge,
-    refusal, result_equation, scalar_actual, scalar_actuals, search_certificate, semantics_refusal,
+    refusal, result_equation, scalar_actual, scalar_actuals, search_proof_evidence, semantics_refusal,
     storage_conjuncts, substitute, substitute_goal, substitute_observed_premise, terminal_machine,
-    unproved, unproved_conservation, verify, verify_certificate,
+    unproved, unproved_conservation, verify, verify_proof_evidence,
 };
 #[cfg(test)]
 pub(crate) use discharge::{NarrowedKnowledge, formed_observation_axioms, published};

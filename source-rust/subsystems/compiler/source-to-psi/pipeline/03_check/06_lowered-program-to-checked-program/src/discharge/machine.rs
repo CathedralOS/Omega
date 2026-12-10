@@ -121,7 +121,7 @@ fn check_prepared_machine(
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineDischarge> {
-    fn keep_certificate(
+    fn keep_proof_evidence(
         retention: DischargeRetention,
         tables: &MachineTables,
         obligation: ObligationId,
@@ -129,10 +129,10 @@ fn check_prepared_machine(
     ) -> bool {
         match retention {
             DischargeRetention::RetainAll => true,
-            DischargeRetention::ReleaseCertificates {
+            DischargeRetention::ReleaseProofEvidence {
                 seal_operations: false,
             } => false,
-            DischargeRetention::ReleaseCertificates {
+            DischargeRetention::ReleaseProofEvidence {
                 seal_operations: true,
             } => match kind {
                 ObligationKind::OperationSafety { .. } => true,
@@ -165,9 +165,9 @@ fn check_prepared_machine(
         activity,
     )?;
     monitor.set_subphase("loans", tables.knowledge.len());
-    if matches!(retention, DischargeRetention::ReleaseCertificates { .. }) {
+    if matches!(retention, DischargeRetention::ReleaseProofEvidence { .. }) {
         for slot in &mut decided {
-            if matches!(slot, Some(Ok(Discharged::Certificate(_)))) {
+            if matches!(slot, Some(Ok(Discharged::ProofEvidence(_)))) {
                 *slot = Some(Ok(Discharged::Verified));
             }
         }
@@ -384,7 +384,7 @@ fn check_prepared_machine(
         // A guarantee about a payload a return cannot hold, such as a field
         // of `Ok` on a return of `Err`, has no term there. When the facts
         // at that return are contradictory, no execution reaches it, and
-        // the certificate of `Falsehood` discharges the guarantee there.
+        // the proof evidence of `Falsehood` discharges the guarantee there.
         if let (ObligationKind::NormalGuarantee { .. }, Err(refused)) = (&row.kind, &formed_goal)
             && matches!(refused.reason, RefusalReason::Unproved(_))
             && let Ok(unreachable) = decide_indexed(
@@ -407,8 +407,8 @@ fn check_prepared_machine(
             )
         {
             decided[index] = Some(Ok(
-                if keep_certificate(retention, tables, obligation, &row.kind) {
-                    Discharged::Certificate(unreachable)
+                if keep_proof_evidence(retention, tables, obligation, &row.kind) {
+                    Discharged::ProofEvidence(unreachable)
                 } else {
                     Discharged::Verified
                 },
@@ -438,7 +438,7 @@ fn check_prepared_machine(
         }
         let verdict = formed_goal.and_then(|goal| {
             let expansion_terms = activity.index_expansion_terms();
-            let retain = keep_certificate(retention, tables, obligation, &row.kind);
+            let retain = keep_proof_evidence(retention, tables, obligation, &row.kind);
             let mut certify = |goal| {
                 decide_indexed(
                     &mut super::goals::DecisionContext {
@@ -460,7 +460,7 @@ fn check_prepared_machine(
                 )
                 .map(|evidence| {
                     if retain {
-                        Discharged::Certificate(evidence)
+                        Discharged::ProofEvidence(evidence)
                     } else {
                         Discharged::Verified
                     }
@@ -525,7 +525,7 @@ fn check_prepared_machine(
             {
                 let (identity_clauses, mut other_parts) =
                     super::split_mixed_identity_conjunction(&goal);
-                let mut certificates = Vec::new();
+                let mut proof_evidence = Vec::new();
                 let mut identities = Vec::with_capacity(identity_clauses.len());
                 for clause in identity_clauses {
                     let discharged = decide_identity(clause, &mut certify, || match row.kind {
@@ -570,7 +570,7 @@ fn check_prepared_machine(
                     })?;
                     match discharged {
                         Discharged::Identity(judgment) => identities.push(judgment),
-                        Discharged::Certificate(evidence) => certificates.push(evidence),
+                        Discharged::ProofEvidence(evidence) => proof_evidence.push(evidence),
                         other => return Ok(other),
                     }
                 }
@@ -580,12 +580,12 @@ fn check_prepared_machine(
                     } else {
                         Proposition::Conjunction(other_parts)
                     };
-                    if let Discharged::Certificate(evidence) = certify(scalar_goal)? {
-                        certificates.push(evidence);
+                    if let Discharged::ProofEvidence(evidence) = certify(scalar_goal)? {
+                        proof_evidence.push(evidence);
                     }
                 }
                 return Ok(Discharged::MixedConjunction {
-                    certificates,
+                    proof_evidence,
                     identities,
                 });
             }
@@ -599,7 +599,7 @@ fn check_prepared_machine(
                     goal.clone(),
                 )
             {
-                return Ok(Discharged::Certificate(evidence));
+                return Ok(Discharged::ProofEvidence(evidence));
             }
             // Map boolean results of user comparisons back to equality over the call
             // (`contracts.md#equality-bridges-and-comparison-facts`): `v` is `v == true`,
@@ -749,7 +749,7 @@ fn check_prepared_machine(
                 let retain = tables
                     .obligations
                     .get(obligation)
-                    .is_none_or(|row| keep_certificate(retention, tables, obligation, &row.kind));
+                    .is_none_or(|row| keep_proof_evidence(retention, tables, obligation, &row.kind));
                 let verdict = decide_indexed(
                     &mut super::goals::DecisionContext {
                         context,
@@ -770,7 +770,7 @@ fn check_prepared_machine(
                 )
                 .map(|evidence| {
                     if retain {
-                        Discharged::Certificate(evidence)
+                        Discharged::ProofEvidence(evidence)
                     } else {
                         Discharged::Verified
                     }
@@ -792,7 +792,7 @@ fn check_prepared_machine(
             let retain = tables
                 .obligations
                 .get(obligation)
-                .is_none_or(|row| keep_certificate(retention, tables, obligation, &row.kind));
+                .is_none_or(|row| keep_proof_evidence(retention, tables, obligation, &row.kind));
             let verdict = decide_indexed(
                 &mut super::goals::DecisionContext {
                     context,
@@ -813,7 +813,7 @@ fn check_prepared_machine(
             )
             .map(|evidence| {
                 if retain {
-                    Discharged::Certificate(evidence)
+                    Discharged::ProofEvidence(evidence)
                 } else {
                     Discharged::Verified
                 }
@@ -1060,7 +1060,7 @@ fn check_prepared_machine(
         };
         settled.push(match verdict {
             // Construction and restoring writes prove owning default-domain clauses.
-            Ok(verdict @ (Discharged::Certificate(_) | Discharged::Verified)) if stores => {
+            Ok(verdict @ (Discharged::ProofEvidence(_) | Discharged::Verified)) if stores => {
                 let owner = storage.owner(operation, clause, concerns)?;
                 restoring.push((
                     storage.capture_owner(references, operation, owner, concerns)?,

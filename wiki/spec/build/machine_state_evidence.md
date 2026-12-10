@@ -28,7 +28,7 @@ parameter. Static and dynamic code obey the same limits. The trust report
 separates effects derived from checked code from claims admitted for opaque
 providers.
 
-<a id="certificate-and-replay"></a>
+<a id="proof-evidence-and-replay"></a>
 <a id="final-artifact-validation-placement"></a>
 
 ## Native emission and backend testing

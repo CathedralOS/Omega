@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     AcceptedProofRule, MathematicalCoreDecision, PrimitiveJudgment, ProofNode, ProofRule,
-    accept_certificate, decide_primitive,
+    accept_proof_evidence, decide_primitive,
 };
 use numerics::float_semantics::{FloatSemanticOperation, FloatToIntegerError};
 use semantic_vocabulary::{
@@ -36,7 +36,7 @@ fn primitive(goal: Proposition) -> ProofNode {
         rule: ProofRule::Primitive(PrimitiveJudgment::ClosedFloatIntegerRelation),
     }
 }
-fn certificate(
+fn proof_evidence(
     context: &PropositionContext,
     goal: &Proposition,
     equation: &Proposition,
@@ -67,8 +67,8 @@ fn conversion_rule_checks_both_children_and_keeps_only_the_cited_equation() {
         IeeeFloatValue::Binary64(0x4045_0000_0000_0000),
     ); // 42
     let axioms = [equation.clone(), Proposition::Truth];
-    let proof = certificate(&context, &goal, &equation);
-    let accepted = accept_certificate(&context, &goal, &[], &axioms, &proof).unwrap();
+    let proof = proof_evidence(&context, &goal, &equation);
+    let accepted = accept_proof_evidence(&context, &goal, &[], &axioms, &proof).unwrap();
     assert_eq!(accepted.semantic_axioms.len(), 1);
     assert_eq!(accepted.semantic_axioms[0].index, 0);
     assert!(accepted.assumptions.is_empty());
@@ -93,7 +93,7 @@ fn conversion_rule_checks_both_children_and_keeps_only_the_cited_equation() {
             std::sync::Arc::make_mut(computed.as_mut().unwrap()).rule =
                 ProofRule::Primitive(PrimitiveJudgment::Truth);
         }
-        assert!(accept_certificate(&context, &goal, &[], &axioms, &forged).is_err());
+        assert!(accept_proof_evidence(&context, &goal, &[], &axioms, &forged).is_err());
     }
     for bits in [
         0,
@@ -123,7 +123,7 @@ fn conversion_rule_checks_both_children_and_keeps_only_the_cited_equation() {
         ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0x4045_0000_0000_0000)),
         integer(IntegerSign::Signed, 16),
     );
-    assert!(accept_certificate(&context, &goal, &[], &axioms, &changed).is_err());
+    assert!(accept_proof_evidence(&context, &goal, &[], &axioms, &changed).is_err());
 }
 
 fn graph(value: IeeeFloatValue, result: i128, saturating: bool) -> Proposition {
@@ -298,7 +298,7 @@ fn embedded(bits: u32, format: IeeeFloatFormat) -> IeeeFloatValue {
 }
 
 #[test]
-fn conversion_certificates_match_all_independent_miniature_encodings() {
+fn conversion_proof_evidence_match_all_independent_miniature_encodings() {
     for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
         for (sign, lower, upper) in [(IntegerSign::Signed, -2, 1), (IntegerSign::Unsigned, 0, 3)] {
             let target = integer(sign, 2);
@@ -332,9 +332,9 @@ fn conversion_certificates_match_all_independent_miniature_encodings() {
                 if let Mini::Finite(_) = mini(bits) {
                     let goal = exact(source.clone(), target);
                     let equation = equal(source.clone(), literal);
-                    let proof = certificate(&context, &goal, &equation);
+                    let proof = proof_evidence(&context, &goal, &equation);
                     assert_eq!(
-                        accept_certificate(&context, &goal, &[], &[equation], &proof).is_ok(),
+                        accept_proof_evidence(&context, &goal, &[], &[equation], &proof).is_ok(),
                         expected
                     );
                 }
@@ -355,7 +355,7 @@ fn conversion_certificates_match_all_independent_miniature_encodings() {
                         },
                     };
                     assert_eq!(
-                        accept_certificate(&context, &goal, &[], &[], &proof).is_ok(),
+                        accept_proof_evidence(&context, &goal, &[], &[], &proof).is_ok(),
                         expected
                     );
                     if expected {
@@ -404,7 +404,7 @@ fn converter_preconditions_need_the_checked_exact_source_and_destination() {
         },
     };
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &goal,
             std::slice::from_ref(&eligibility),
@@ -419,7 +419,7 @@ fn converter_preconditions_need_the_checked_exact_source_and_destination() {
         equal(source.clone(), IeeeFloatValue::Binary64(0)),
     ] {
         assert!(
-            accept_certificate(
+            accept_proof_evidence(
                 &context,
                 &goal,
                 std::slice::from_ref(&wrong),
@@ -497,7 +497,7 @@ fn integer_float_exact_matches_an_independent_small_integer_model() {
 }
 
 #[test]
-fn integer_float_exact_checks_complete_carriers_and_literal_certificates() {
+fn integer_float_exact_checks_complete_carriers_and_literal_proof_evidence() {
     for (format, precision) in [
         (IeeeFloatFormat::Binary32, 24u16),
         (IeeeFloatFormat::Binary64, 53),
@@ -523,7 +523,7 @@ fn integer_float_exact_checks_complete_carriers_and_literal_certificates() {
                 conclusion: goal.clone(),
                 rule: ProofRule::IntegerFloatExact,
             };
-            let result = accept_certificate(&context, &goal, &[], &[], &proof);
+            let result = accept_proof_evidence(&context, &goal, &[], &[], &proof);
             assert_eq!(result.is_ok(), expected, "{sign:?}/{width}/{format:?}");
             if let Ok(accepted) = result {
                 assert!(
@@ -577,7 +577,7 @@ fn integer_float_exact_checks_complete_carriers_and_literal_certificates() {
             conclusion: goal.clone(),
             rule: ProofRule::IntegerFloatExact,
         };
-        let result = accept_certificate(&PropositionContext::default(), &goal, &[], &[], &proof);
+        let result = accept_proof_evidence(&PropositionContext::default(), &goal, &[], &[], &proof);
         assert_eq!(result.is_ok(), expected, "{value}/{format:?}");
         if let Ok(accepted) = result {
             let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
@@ -619,14 +619,14 @@ fn integer_float_exact_uses_checked_integer_equality_and_refuses_wrong_sources()
             })],
         },
     };
-    let accepted = accept_certificate(&context, &goal, &[], &[equation], &proof).unwrap();
+    let accepted = accept_proof_evidence(&context, &goal, &[], &[equation], &proof).unwrap();
     assert_eq!(accepted.semantic_axioms.len(), 1);
-    assert!(accept_certificate(&context, &goal, &[], &[Proposition::Truth], &proof).is_err());
+    assert!(accept_proof_evidence(&context, &goal, &[], &[Proposition::Truth], &proof).is_err());
     let direct = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IntegerFloatExact,
     };
-    assert!(accept_certificate(&context, &goal, &[], &[], &direct).is_err());
+    assert!(accept_proof_evidence(&context, &goal, &[], &[], &direct).is_err());
     let wrong = Proposition::IntegerIeeeFloatExact {
         source: ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(0)),
         target: IeeeFloatFormat::Binary64,

@@ -260,7 +260,7 @@ impl Triple {
 //         let bits = triple.values.map(|value| value.bits(format));
 //         // Check the actual kernel's six literal judgments against ab/bc/ac.
 //         for chain in triple.chains() {
-//             // Construct genuine premise certificates when both premises hold;
+//             // Construct genuine premise proof evidence records when both premises hold;
 //             // use independent malformed/missing-premise controls otherwise.
 //             // Compare kernel acceptance with this explicit oracle, not itself.
 //         }

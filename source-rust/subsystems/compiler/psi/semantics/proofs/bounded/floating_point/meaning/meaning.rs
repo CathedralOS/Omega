@@ -32,7 +32,7 @@ pub enum FloatMeaningNormalizationError {
 }
 
 /// All premise proof nodes must have been independently checked first. The
-/// surrounding certificate checker also validates every proposition against
+/// surrounding proof evidence checker also validates every proposition against
 /// its actual value/type context; this function grants no source ownership.
 pub fn check_float_meaning_normalization<'a>(
     conclusion: &Proposition,

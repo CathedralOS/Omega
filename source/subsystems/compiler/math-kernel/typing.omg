@@ -2755,7 +2755,7 @@ public machine convertible(
     convertible_retaining(la, ta, sa, rs, ws, ts, inf, left, right, shared_ty, budget, 0)
 }
 
-public machine check_certificate_context(
+public machine check_proof_evidence_context(
     la: @mutable |lvl|::LevelArena,
     ta: @mutable |tm|::TermArena,
     sa: @|tm|::SignatureArena,

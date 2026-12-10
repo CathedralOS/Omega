@@ -24,7 +24,7 @@
     "name": "kernel",
     "role": 1,
     "files": [
-      "certificate.omg",
+      "proof_evidence.omg",
       "signature.omg",
       "quotient.omg",
       "inductive.omg",

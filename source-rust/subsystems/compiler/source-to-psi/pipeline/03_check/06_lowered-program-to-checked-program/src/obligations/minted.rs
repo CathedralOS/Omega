@@ -1,5 +1,5 @@
 /*
-The discharge decides the rows it is given, so a certificate for every row
+The discharge decides the rows it is given, so a proof_evidence for every row
 says nothing about a row that is missing, names the wrong subject or sits at
 the wrong point. This module closes that: before anything is decided it
 recomputes, from the lowered form alone, what each machine owes and where,

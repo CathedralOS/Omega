@@ -100,11 +100,11 @@ fn the_sum_of_a_vector_is_bounded_by_induction_over_it() {
     // its two cases used, and on nothing about the data: the family, its
     // constructors and the induction are definitions.
     assert!(receipt.assumption_closure > 0, "{receipt:?}");
-    // The certificate the kernel judged is closed and checks on its own.
-    let mut checked = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+    // The proof evidence the kernel judged is closed and checks on its own.
+    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
-        &checked.certificate,
+        &checked.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();

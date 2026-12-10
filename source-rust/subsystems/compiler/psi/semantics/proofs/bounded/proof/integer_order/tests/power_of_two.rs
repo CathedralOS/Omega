@@ -1,6 +1,6 @@
 use super::power;
 use crate::proof::assumption_proof;
-use crate::{AcceptedProofRule, PrimitiveJudgment, ProofNode, ProofRule, accept_certificate};
+use crate::{AcceptedProofRule, PrimitiveJudgment, ProofNode, ProofRule, accept_proof_evidence};
 use semantic_vocabulary::{
     IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, MachineId, Proposition,
     PropositionContext, ScalarTerm, ScalarType, ValueId, WidthParameter,
@@ -49,7 +49,7 @@ fn a_lower_exponent_orders_its_powers() {
     let context = context();
     let premise = order(number(1), binder());
     let goal = order(power(number(1)), power(binder()));
-    accept_certificate(
+    accept_proof_evidence(
         &context,
         &goal,
         std::slice::from_ref(&premise),
@@ -63,7 +63,7 @@ fn a_lower_exponent_orders_its_powers() {
         one,
         ScalarTerm::value(width(), ScalarType::Integer(IntegerType::width_binder())),
     );
-    accept_certificate(
+    accept_proof_evidence(
         &context,
         &goal,
         std::slice::from_ref(&scalar),
@@ -82,7 +82,7 @@ fn higher_literal_exponents_order_open_powers_within_default_budget() {
         let premise = order(number(low), binder());
         let goal = order(power(number(low)), power(binder()));
         let proof = rule(premise.clone(), goal.clone());
-        accept_certificate(&context, &goal, std::slice::from_ref(&premise), &[], &proof)
+        accept_proof_evidence(&context, &goal, std::slice::from_ref(&premise), &[], &proof)
             .unwrap_or_else(|error| panic!("2^{low} <= 2^N failed: {error:?}"));
     }
     // Negative twins for a higher exponent: reversed order and off-by-one target refuse.
@@ -92,7 +92,7 @@ fn higher_literal_exponents_order_open_powers_within_default_budget() {
         order(power(number(17)), power(binder())),
     ] {
         assert!(
-            accept_certificate(
+            accept_proof_evidence(
                 &context,
                 &bad_goal,
                 std::slice::from_ref(&premise),
@@ -129,7 +129,7 @@ fn no_other_order_of_powers_follows() {
         ),
     ] {
         assert!(
-            accept_certificate(
+            accept_proof_evidence(
                 &context,
                 &conclusion,
                 std::slice::from_ref(&premise),
@@ -164,7 +164,7 @@ fn every_small_exponent_pair_agrees_with_computed_powers() {
                     order: std::sync::Arc::new(premise),
                 },
             };
-            let accepted = accept_certificate(&context, &goal, &[], &[], &proof).is_ok();
+            let accepted = accept_proof_evidence(&context, &goal, &[], &[], &proof).is_ok();
             assert_eq!(accepted, ordered, "2^{low} <= 2^{high}");
         }
     }
@@ -239,7 +239,7 @@ fn a_strict_order_of_open_terms_gains_one() {
         }
     };
     let good = step(1);
-    accept_certificate(
+    accept_proof_evidence(
         &context,
         &good.conclusion,
         std::slice::from_ref(&premise),
@@ -249,7 +249,7 @@ fn a_strict_order_of_open_terms_gains_one() {
     .unwrap();
     let bad = step(2);
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &bad.conclusion,
             std::slice::from_ref(&premise),

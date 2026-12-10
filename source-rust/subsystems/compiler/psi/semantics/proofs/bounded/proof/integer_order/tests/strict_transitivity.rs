@@ -1,5 +1,5 @@
 use crate::proof::{assumption_proof, semantic_axiom_proof};
-use crate::{ProofNode, ProofRule, check_certificate, lift_fixed_integer_relation, value_context};
+use crate::{ProofNode, ProofRule, check_proof_evidence, lift_fixed_integer_relation, value_context};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId,
 };
@@ -39,7 +39,7 @@ fn nonstrict_chains_and_endpoint_or_domain_drift_reject() {
     for mathematical in [false, true] {
         let (context, premises, proof) = fixture([false, false], mathematical);
         assert!(
-            check_certificate(
+            check_proof_evidence(
                 &context,
                 &proof.conclusion,
                 &premises[..1],
@@ -91,7 +91,7 @@ fn nonstrict_chains_and_endpoint_or_domain_drift_reject() {
                 _ => unreachable!(),
             }
             assert!(
-                check_certificate(
+                check_proof_evidence(
                     &context,
                     &proof.conclusion,
                     &premises[..1],
@@ -120,7 +120,7 @@ fn boolean_relations_and_mismatched_integer_carriers_reject() {
     }))
     .unwrap();
     assert!(
-        check_certificate(
+        check_proof_evidence(
             &wrong,
             &proof.conclusion,
             &premises[..1],
@@ -132,7 +132,7 @@ fn boolean_relations_and_mismatched_integer_carriers_reject() {
     let first = Proposition::LessThan(ScalarTerm::Boolean(false), ScalarTerm::Boolean(true));
     let second = Proposition::LessOrEqual(ScalarTerm::Boolean(true), ScalarTerm::Boolean(true));
     assert!(super::check(&first, &second, &first).is_err());
-    check_certificate(
+    check_proof_evidence(
         &context,
         &proof.conclusion,
         &premises[..1],
@@ -163,6 +163,6 @@ fn order_composition_preserves_scalar_carriers_without_arithmetic_conversion() {
                 middle_to_right: std::sync::Arc::new(assumption_proof(premises[1].clone(), 1)),
             },
         };
-        check_certificate(&context, &proof.conclusion, &premises, &[], &proof).unwrap();
+        check_proof_evidence(&context, &proof.conclusion, &premises, &[], &proof).unwrap();
     }
 }

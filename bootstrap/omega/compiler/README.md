@@ -746,7 +746,7 @@ also keeps a checked subtraction in a local and compares against that limit.
 [Scanner programs and refusal cases](../../../tests/fixtures/bootstrap/compiler_cases/guarded_slice_scans)
 For a literal scale, the bootstrap checker divides the available unsigned
 capacity by the scale and checks the input against that bound. This covers the
-decimal scanner in `math-kernel/certificate.omg`. On the successful path,
+decimal scanner in `math-kernel/proof_evidence.omg`. On the successful path,
 `acc <= 429496720` and `digit <= 9` leave room for both `acc * 10` and the
 addition. The same rule applies to other literal bases and to commuted operands.
 [Scaled arithmetic cases](../../../tests/fixtures/bootstrap/compiler_cases/scaled_u32)

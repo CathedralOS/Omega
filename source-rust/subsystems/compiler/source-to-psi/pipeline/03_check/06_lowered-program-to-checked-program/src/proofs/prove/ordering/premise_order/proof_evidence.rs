@@ -44,7 +44,7 @@ struct Segment {
 }
 
 impl Prover<'_> {
-    pub(super) fn order_certificate(
+    pub(super) fn order_proof_evidence(
         &self,
         goal: &Proposition,
         selected: &[Step],

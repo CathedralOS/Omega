@@ -111,7 +111,7 @@ are not fresh validation of this design.
 - **Separate consumption:** build a library proof under a larger discovery
   budget and consume it under a smaller one, verifying retained evidence once
   at the trust boundary. Reject tampered subjects, operations, premises,
-  substitutions, and malformed certificates. Keep verification exhaustion apart
+  substitutions, and malformed proof evidence records. Keep verification exhaustion apart
   from discovery exhaustion and producer receipts apart from consumer charges.
 - **Carry-through:** run the admitted programs through the lowered-form
   checker, serialized/reloaded Terminal Psi, interpreter, and native execution

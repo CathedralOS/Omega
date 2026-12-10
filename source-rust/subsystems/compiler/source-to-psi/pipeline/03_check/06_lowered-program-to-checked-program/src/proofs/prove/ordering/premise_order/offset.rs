@@ -1,5 +1,5 @@
 //! A difference constraint relates two fixed integer values with unit
-//! coefficients. Keep the carrier with the value for certificate replay.
+//! coefficients. Keep the carrier with the value for proof evidence replay.
 use super::{IntegerMathTerm as Term, Proposition};
 use bignum::BigInt;
 use semantic_vocabulary::{IntegerType, ScalarTerm, ValueId};

@@ -481,7 +481,7 @@ public data WorkTable {
     dirty: u8;                    // 1 if any work/WCSU slot was written (O(1) fast-path skip)
     work_status: [u8; 4096];      // WORK_*
     work_bound: [u64; 4096];      // Proved Schedule-1 max logical work units
-    work_req_ceiling: [u64; 4096];// Optional requested certificate ceiling (0 = none)
+    work_req_ceiling: [u64; 4096];// Optional requested proof evidence ceiling (0 = none)
     wcsu_bytes: [u64; 4096];      // Derived worst-case stack demand in bytes
 }
 

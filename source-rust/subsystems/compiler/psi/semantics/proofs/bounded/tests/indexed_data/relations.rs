@@ -17,9 +17,9 @@
 
 use crate::common::*;
 use proof_admission::{
-    Budget, Context, CoreError, Declaration, Level, MathematicalCertificate, Signature, Sort,
-    TermArena, TermHandle, certificate_assumption_closure, check_signature, check_type,
-    declare_inductive_family, infer_sort, infer_type, verify_mathematical_certificate,
+    Budget, Context, CoreError, Declaration, Level, MathematicalProofEvidence, Signature, Sort,
+    TermArena, TermHandle, proof_evidence_assumption_closure, check_signature, check_type,
+    declare_inductive_family, infer_sort, infer_type, verify_mathematical_proof_evidence,
     weak_head_normalize,
 };
 
@@ -165,17 +165,17 @@ fn a_squashed_family_is_existence_without_witness_access() {
         Err(CoreError::NonStrictBoxDomain { .. })
     ));
 
-    // Certificate re-decides with an empty assumption closure (native inductive
+    // Proof evidence re-decides with an empty assumption closure (native inductive
     // declarations are not assumptions).
-    let certificate = MathematicalCertificate::with_signature(
+    let proof_evidence = MathematicalProofEvidence::with_signature(
         leaf_declarations(&mut arena),
         Vec::new(),
         witness,
         squashed,
     );
     let mut spent = measure_budget();
-    verify_mathematical_certificate(&mut arena, &certificate, &mut spent).unwrap();
-    let closure = certificate_assumption_closure(&arena, &certificate);
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut spent).unwrap();
+    let closure = proof_evidence_assumption_closure(&arena, &proof_evidence);
     assert!(closure.is_empty());
 }
 

@@ -89,7 +89,7 @@ ABI facts—without exposing host services, private source structure, or compile
 storage.
 
 `LayoutPlan` is the core plan type in `{omega}/language/core/memory/layout.omg`. It is
-ordinary data, not a certificate of validity. The compiler validates every
+ordinary data, not a proof evidence record of validity. The compiler validates every
 returned plan before storage, projection, recast, or ABI consumers use it. A
 package-defined implementation has the same rights and obligations as one
 shipped in core or system.

@@ -1,6 +1,6 @@
 // Equality, strict/nonstrict integer order transitivity, weakening, endpoint
 // substitution, translation, multiplication monotonicity, antisymmetry,
-// discreteness, and addition/subtraction order rules for bounded certificates.
+// discreteness, and addition/subtraction order rules for bounded proof evidence records.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/
 // {equality_rules.rs, integer_order/{add.rs, subtract.rs, discreteness.rs,
 // strict_transitivity.rs, integer_order.rs}}` 1:1 with zero heap allocation.

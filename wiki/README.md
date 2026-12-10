@@ -122,7 +122,7 @@ public spellings.
   [encoding](../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md),
   [fact validity](spec/terminal-psi/fact_validity.md),
   [mathematical proof values](spec/terminal-psi/mathematical_values.md), and
-  [integer certificates](spec/terminal-psi/integer_certificates.md).
+  [integer proof evidence records](spec/terminal-psi/integer_proof_evidence.md).
 - Resources: [logical work](spec/resources/logical_work.md) and
   [storage](spec/resources/storage.md),
   [external-entry stacks](spec/resources/entry_stacks.md),

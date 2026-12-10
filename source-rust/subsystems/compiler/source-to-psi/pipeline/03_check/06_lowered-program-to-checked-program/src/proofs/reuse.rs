@@ -1,19 +1,19 @@
 /*
 Reusing a saved proof. A consumer re-decides a proof found elsewhere instead of
 searching for one. The compile reaches this module in one place: a machine
-stage 04 generated from a generic machine takes its certificates from that
+stage 04 generated from a generic machine takes its proof_evidence from that
 machine's check form (`Carried`, decided in `discharge`).
 
 A consumer never trusts a saved proof's statement of what it proves. It
 computes the goal and the hypotheses from its own lowered program and tables,
 exactly as `discharge` does, and takes from the saved evidence only the
-certificate. The proof kernel then decides that certificate for that goal
+proof_evidence. The proof kernel then decides that proof_evidence for that goal
 under those hypotheses (`verify`, the same acceptance path as `discharge`).
 Nothing here searches: this module cannot reach the prover.
 
 A stale proof (the goal changed), a proof whose assumption is gone, or a proof
 attached to the wrong obligation or machine fails because the kernel checks
-the certificate's conclusion against the consumer's goal and each cited
+the proof_evidence's conclusion against the consumer's goal and each cited
 hypothesis against the consumer's own.
 */
 
@@ -38,12 +38,12 @@ use transport::{Cited, Moved, Transport};
 use arena::IdTable;
 #[cfg(any(test, feature = "test-support"))]
 use proof_admission::{
-    AcceptedFact, CertificateEnvelope, EvidenceRoute, IntegerAffineWitness, Obligation,
+    AcceptedFact, ProofEvidenceEnvelope, EvidenceRoute, IntegerAffineWitness, Obligation,
     ObligationClass, ProofNode, ProofRule, ProofSystemMarker, verify_obligation,
 };
 #[cfg(not(any(test, feature = "test-support")))]
 use proof_admission::{
-    CertificateEnvelope, IntegerAffineWitness, ProofNode, ProofRule, ProofSystemMarker,
+    ProofEvidenceEnvelope, IntegerAffineWitness, ProofNode, ProofRule, ProofSystemMarker,
 };
 use semantic_vocabulary::{
     EvidenceIdentity, IntegerMathTerm, MachineId, ObligationId, Proposition, PropositionContext,

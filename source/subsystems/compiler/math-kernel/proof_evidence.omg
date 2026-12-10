@@ -1,6 +1,6 @@
-// Layer C: MathematicalCertificate, leaf-frame MathKernelState (~112 KiB), iterative 3-color DAG
-// sharing (rejecting cycles with ERR_DUMMY_TERM), verify_mathematical_certificate,
-// strict_certificate_context (Squash lifting), and verify_mathematical_certificates batch replay
+// Layer C: MathematicalProofEvidence, leaf-frame MathKernelState (~112 KiB), iterative 3-color DAG
+// sharing (rejecting cycles with ERR_DUMMY_TERM), verify_mathematical_proof_evidence,
+// strict_proof_evidence_context (Squash lifting), and verify_mathematical_proof_evidence_batch batch replay
 // with prefix signature caching.
 
 use levels.omg as lvl;
@@ -70,7 +70,7 @@ machine dag_reset(ks: @mutable MathKernelState) terminates? {
     machine done() terminates? {}
 }
 
-public data MathematicalCertificate [copy] {
+public data MathematicalProofEvidence [copy] {
     sig: [|tm|::Declaration; 64];
     sig_len: u32;
     level_arity: u32;
@@ -80,8 +80,8 @@ public data MathematicalCertificate [copy] {
     expected: u32;
 }
 
-public machine cert_closed(term: u32, expected: u32) -> MathematicalCertificate terminates? {
-    mutable c: MathematicalCertificate;
+public machine closed_proof_evidence(term: u32, expected: u32) -> MathematicalProofEvidence terminates? {
+    mutable c: MathematicalProofEvidence;
     c.term = term;
     c.expected = expected;
     c
@@ -182,87 +182,87 @@ machine dag_visit_root(
     }
 }
 
-// Iterative 3-color DAG validation & canonicalization of a certificate in place.
+// Iterative 3-color DAG validation & canonicalization of a proof evidence record in place.
 // Rejects cycles and invalid/dummy handles with ERR_DUMMY_TERM.
-public machine share_certificate_in_place(
+public machine share_proof_evidence_in_place(
     ks: @mutable MathKernelState,
-    cert: @mutable MathematicalCertificate
+    evidence: @mutable MathematicalProofEvidence
 ) -> u8 terminates? {
     dag_reset(ks);
-    let r1: |sub|::TermRes = visit_sig(ks, cert, 0, 0);
+    let r1: |sub|::TermRes = visit_sig(ks, evidence, 0, 0);
     transition r1.err == |lvl|::ERR_OK {
-        true -> step_ctx(ks, cert, r1.handle),
+        true -> step_ctx(ks, evidence, r1.handle),
         _ -> r1.err
     }
-    machine visit_sig(ks: @mutable MathKernelState, cert: @MathematicalCertificate, i: u32, plen: u32) -> |sub|::TermRes terminates? {
-        transition i < cert.sig_len && i < 64 {
-            true -> vs_one(ks, cert, i, plen),
+    machine visit_sig(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, i: u32, plen: u32) -> |sub|::TermRes terminates? {
+        transition i < evidence.sig_len && i < 64 {
+            true -> vs_one(ks, evidence, i, plen),
             _ -> |sub|::TermRes { handle: plen, err: |lvl|::ERR_OK }
         }
     }
-    machine vs_one(ks: @mutable MathKernelState, cert: @MathematicalCertificate, i: u32, plen: u32) -> |sub|::TermRes
+    machine vs_one(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, i: u32, plen: u32) -> |sub|::TermRes
     requires i < 64 terminates? {
-        let d: |tm|::Declaration = cert.sig[i];
+        let d: |tm|::Declaration = evidence.sig[i];
         let r1: |sub|::TermRes = dag_visit_root(ks, d.ty, plen);
         transition r1.err == |lvl|::ERR_OK {
-            true -> vs_body(ks, cert, i, d.body, r1.handle),
+            true -> vs_body(ks, evidence, i, d.body, r1.handle),
             _ -> r1
         }
     }
-    machine vs_body(ks: @mutable MathKernelState, cert: @MathematicalCertificate, i: u32, body: u32, plen: u32) -> |sub|::TermRes
+    machine vs_body(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, i: u32, body: u32, plen: u32) -> |sub|::TermRes
     requires i < 64 terminates? {
         transition body != 0 {
-            true -> vs_b2(ks, cert, i, body, plen),
-            _ -> visit_sig(ks, cert, i + 1, plen)
+            true -> vs_b2(ks, evidence, i, body, plen),
+            _ -> visit_sig(ks, evidence, i + 1, plen)
         }
-        machine vs_b2(ks: @mutable MathKernelState, cert: @MathematicalCertificate, i: u32, body: u32, plen: u32) -> |sub|::TermRes
+        machine vs_b2(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, i: u32, body: u32, plen: u32) -> |sub|::TermRes
         requires i < 64 terminates? {
             let r2: |sub|::TermRes = dag_visit_root(ks, body, plen);
             transition r2.err == |lvl|::ERR_OK {
-                true -> visit_sig(ks, cert, i + 1, r2.handle),
+                true -> visit_sig(ks, evidence, i + 1, r2.handle),
                 _ -> r2
             }
         }
     }
-    machine step_ctx(ks: @mutable MathKernelState, cert: @mutable MathematicalCertificate, plen: u32) -> u8 terminates? {
-        let r2: |sub|::TermRes = visit_ctx(ks, cert, 0, plen);
+    machine step_ctx(ks: @mutable MathKernelState, evidence: @mutable MathematicalProofEvidence, plen: u32) -> u8 terminates? {
+        let r2: |sub|::TermRes = visit_ctx(ks, evidence, 0, plen);
         transition r2.err == |lvl|::ERR_OK {
-            true -> step_roots(ks, cert, r2.handle),
+            true -> step_roots(ks, evidence, r2.handle),
             _ -> r2.err
         }
     }
-    machine visit_ctx(ks: @mutable MathKernelState, cert: @MathematicalCertificate, i: u32, plen: u32) -> |sub|::TermRes terminates? {
-        transition i < cert.ctx_len && i < 16 {
-            true -> vc_one(ks, cert, i, plen),
+    machine visit_ctx(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, i: u32, plen: u32) -> |sub|::TermRes terminates? {
+        transition i < evidence.ctx_len && i < 16 {
+            true -> vc_one(ks, evidence, i, plen),
             _ -> |sub|::TermRes { handle: plen, err: |lvl|::ERR_OK }
         }
     }
-    machine vc_one(ks: @mutable MathKernelState, cert: @MathematicalCertificate, i: u32, plen: u32) -> |sub|::TermRes
+    machine vc_one(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, i: u32, plen: u32) -> |sub|::TermRes
     requires i < 16 terminates? {
-        let r: |sub|::TermRes = dag_visit_root(ks, cert.ctx[i], plen);
+        let r: |sub|::TermRes = dag_visit_root(ks, evidence.ctx[i], plen);
         transition r.err == |lvl|::ERR_OK {
-            true -> visit_ctx(ks, cert, i + 1, r.handle),
+            true -> visit_ctx(ks, evidence, i + 1, r.handle),
             _ -> r
         }
     }
-    machine step_roots(ks: @mutable MathKernelState, cert: @mutable MathematicalCertificate, plen: u32) -> u8 terminates? {
-        let r3: |sub|::TermRes = dag_visit_root(ks, cert.term, plen);
+    machine step_roots(ks: @mutable MathKernelState, evidence: @mutable MathematicalProofEvidence, plen: u32) -> u8 terminates? {
+        let r3: |sub|::TermRes = dag_visit_root(ks, evidence.term, plen);
         transition r3.err == |lvl|::ERR_OK {
-            true -> step_exp(ks, cert, r3.handle),
+            true -> step_exp(ks, evidence, r3.handle),
             _ -> r3.err
         }
     }
-    machine step_exp(ks: @mutable MathKernelState, cert: @mutable MathematicalCertificate, plen: u32) -> u8 terminates? {
-        let r4: |sub|::TermRes = dag_visit_root(ks, cert.expected, plen);
+    machine step_exp(ks: @mutable MathKernelState, evidence: @mutable MathematicalProofEvidence, plen: u32) -> u8 terminates? {
+        let r4: |sub|::TermRes = dag_visit_root(ks, evidence.expected, plen);
         transition r4.err == |lvl|::ERR_OK {
-            true -> canonicalize_postorder(ks, cert, r4.handle),
+            true -> canonicalize_postorder(ks, evidence, r4.handle),
             _ -> r4.err
         }
     }
-    machine canonicalize_postorder(ks: @mutable MathKernelState, cert: @mutable MathematicalCertificate, plen: u32) -> u8 terminates? {
-        // Deduplicate postorder handles via small open-addressed scan and rewrite certificate handles.
+    machine canonicalize_postorder(ks: @mutable MathKernelState, evidence: @mutable MathematicalProofEvidence, plen: u32) -> u8 terminates? {
+        // Deduplicate postorder handles via small open-addressed scan and rewrite proof evidence handles.
         mark_canon(ks, 0, plen);
-        rewrite_cert(ks, cert);
+        rewrite_cert(ks, evidence);
         dag_reset(ks);
         |lvl|::ERR_OK
     }
@@ -285,48 +285,48 @@ public machine share_certificate_in_place(
         ks.dag_canon[h] = h;
         mark_canon(ks, i + 1, plen)
     }
-    machine rewrite_cert(ks: @MathKernelState, cert: @mutable MathematicalCertificate) terminates? {
-        let t: u32 = cert.term;
-        let e: u32 = cert.expected;
+    machine rewrite_cert(ks: @MathKernelState, evidence: @mutable MathematicalProofEvidence) terminates? {
+        let t: u32 = evidence.term;
+        let e: u32 = evidence.expected;
         transition t < 16384 && e < 16384 {
-            true -> rw_te(ks, cert, t, e),
+            true -> rw_te(ks, evidence, t, e),
             _ -> done()
         }
-        machine rw_te(ks: @MathKernelState, cert: @mutable MathematicalCertificate, t: u32, e: u32)
+        machine rw_te(ks: @MathKernelState, evidence: @mutable MathematicalProofEvidence, t: u32, e: u32)
         requires t < 16384, e < 16384 terminates? {
             let ct: u32 = ks.dag_canon[t];
             let ce: u32 = ks.dag_canon[e];
             transition ct != 0 && ce != 0 {
-                true -> set_te(cert, ct, ce),
+                true -> set_te(evidence, ct, ce),
                 _ -> done()
             }
         }
-        machine set_te(cert: @mutable MathematicalCertificate, ct: u32, ce: u32) terminates? {
-            cert.term = ct;
-            cert.expected = ce;
+        machine set_te(evidence: @mutable MathematicalProofEvidence, ct: u32, ce: u32) terminates? {
+            evidence.term = ct;
+            evidence.expected = ce;
         }
     }
     machine done() terminates? {}
 }
 
-// Verify a single MathematicalCertificate (DAG check + prefix signature check + context & proof check).
-public machine verify_mathematical_certificate(
+// Verify a single MathematicalProofEvidence (DAG check + prefix signature check + context & proof check).
+public machine verify_mathematical_proof_evidence(
     ks: @mutable MathKernelState,
-    cert: @mutable MathematicalCertificate,
+    evidence: @mutable MathematicalProofEvidence,
     budget: @mutable |lvl|::Budget
 ) -> u8 terminates? {
-    let de: u8 = share_certificate_in_place(ks, cert);
-    let sl0: u32 = cert.sig_len;
-    let cl0: u32 = cert.ctx_len;
+    let de: u8 = share_proof_evidence_in_place(ks, evidence);
+    let sl0: u32 = evidence.sig_len;
+    let cl0: u32 = evidence.ctx_len;
     transition de == |lvl|::ERR_OK && sl0 <= 64 && cl0 <= 16 {
-        true -> run_checks(ks, cert, sl0, cl0, budget),
+        true -> run_checks(ks, evidence, sl0, cl0, budget),
         _ -> match de == |lvl|::ERR_OK { true -> |lvl|::ERR_ARENA_OVERFLOW, _ -> de }
     }
-    machine run_checks(ks: @mutable MathKernelState, cert: @MathematicalCertificate, slen: u32, clen: u32, budget: @mutable |lvl|::Budget) -> u8
+    machine run_checks(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, slen: u32, clen: u32, budget: @mutable |lvl|::Budget) -> u8
     requires slen <= 64, clen <= 16 terminates? {
-        let sr: |sig|::SigCheckRes = |sig|::check_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @cert.sig[0..(slen as u64)], budget);
+        let sr: |sig|::SigCheckRes = |sig|::check_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @evidence.sig[0..(slen as u64)], budget);
         transition sr.err == |lvl|::ERR_OK {
-            true -> |typ|::check_certificate_context(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, cert.level_arity, @cert.ctx[0..(clen as u64)], cert.term, cert.expected, budget),
+            true -> |typ|::check_proof_evidence_context(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, evidence.level_arity, @evidence.ctx[0..(clen as u64)], evidence.term, evidence.expected, budget),
             _ -> sr.err
         }
     }
@@ -334,105 +334,105 @@ public machine verify_mathematical_certificate(
 
 // Lift `p_1: P_1, ..., p_n: P_n |- t : Q` to `h_1: Squash P_1, ..., h_n: Squash P_n |- Squash Q`.
 // Rejects dependent premises (ERR_DEPENDENT_PREMISE) and dependent conclusions (ERR_DEPENDENT_CONCLUSION).
-public machine strict_certificate_context(
+public machine strict_proof_evidence_context(
     ks: @mutable MathKernelState,
-    cert: @mutable MathematicalCertificate,
-    out_strict: @mutable MathematicalCertificate,
+    evidence: @mutable MathematicalProofEvidence,
+    out_strict: @mutable MathematicalProofEvidence,
     budget: @mutable |lvl|::Budget
 ) -> u8 terminates? {
-    let ve: u8 = verify_mathematical_certificate(ks, cert, budget);
+    let ve: u8 = verify_mathematical_proof_evidence(ks, evidence, budget);
     transition ve == |lvl|::ERR_OK {
-        true -> chk_indep(ks, cert, out_strict, budget),
+        true -> chk_indep(ks, evidence, out_strict, budget),
         _ -> ve
     }
-    machine chk_indep(ks: @mutable MathKernelState, cert: @MathematicalCertificate, out_strict: @mutable MathematicalCertificate, budget: @mutable |lvl|::Budget) -> u8 terminates? {
-        let pe: u8 = chk_premises(@ks.ta, cert, 0);
+    machine chk_indep(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, out_strict: @mutable MathematicalProofEvidence, budget: @mutable |lvl|::Budget) -> u8 terminates? {
+        let pe: u8 = chk_premises(@ks.ta, evidence, 0);
         transition pe == |lvl|::ERR_OK {
-            true -> chk_conc(ks, cert, out_strict, budget),
+            true -> chk_conc(ks, evidence, out_strict, budget),
             _ -> pe
         }
     }
-    machine chk_premises(ta: @|tm|::TermArena, cert: @MathematicalCertificate, i: u32) -> u8 terminates? {
-        transition i < cert.ctx_len && i < 16 {
-            true -> cp_one(ta, cert, i),
+    machine chk_premises(ta: @|tm|::TermArena, evidence: @MathematicalProofEvidence, i: u32) -> u8 terminates? {
+        transition i < evidence.ctx_len && i < 16 {
+            true -> cp_one(ta, evidence, i),
             _ -> |lvl|::ERR_OK
         }
-        machine cp_one(ta: @|tm|::TermArena, cert: @MathematicalCertificate, i: u32) -> u8
+        machine cp_one(ta: @|tm|::TermArena, evidence: @MathematicalProofEvidence, i: u32) -> u8
         requires i < 16 terminates? {
-            let p: u32 = cert.ctx[i];
+            let p: u32 = evidence.ctx[i];
             transition p < 16384 {
-                true -> cp_chk(ta, cert, i, p),
+                true -> cp_chk(ta, evidence, i, p),
                 _ -> |lvl|::ERR_DUMMY_TERM
             }
         }
-        machine cp_chk(ta: @|tm|::TermArena, cert: @MathematicalCertificate, i: u32, p: u32) -> u8
+        machine cp_chk(ta: @|tm|::TermArena, evidence: @MathematicalProofEvidence, i: u32, p: u32) -> u8
         requires i < 16, p < 16384 terminates? {
             transition ta.req_bind[p] == 0 {
-                true -> chk_premises(ta, cert, i + 1),
+                true -> chk_premises(ta, evidence, i + 1),
                 _ -> |lvl|::ERR_DEPENDENT_PREMISE
             }
         }
     }
-    machine chk_conc(ks: @mutable MathKernelState, cert: @MathematicalCertificate, out_strict: @mutable MathematicalCertificate, budget: @mutable |lvl|::Budget) -> u8 terminates? {
-        let e: u32 = cert.expected;
+    machine chk_conc(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, out_strict: @mutable MathematicalProofEvidence, budget: @mutable |lvl|::Budget) -> u8 terminates? {
+        let e: u32 = evidence.expected;
         transition e < 16384 {
-            true -> cc_chk(ks, cert, out_strict, budget, e),
+            true -> cc_chk(ks, evidence, out_strict, budget, e),
             _ -> |lvl|::ERR_DUMMY_TERM
         }
-        machine cc_chk(ks: @mutable MathKernelState, cert: @MathematicalCertificate, out_strict: @mutable MathematicalCertificate, budget: @mutable |lvl|::Budget, e: u32) -> u8
+        machine cc_chk(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, out_strict: @mutable MathematicalProofEvidence, budget: @mutable |lvl|::Budget, e: u32) -> u8
         requires e < 16384 terminates? {
             transition ks.ta.req_bind[e] == 0 {
-                true -> build_strict(ks, cert, out_strict, budget),
+                true -> build_strict(ks, evidence, out_strict, budget),
                 _ -> |lvl|::ERR_DEPENDENT_CONCLUSION
             }
         }
     }
-    machine build_strict(ks: @mutable MathKernelState, cert: @MathematicalCertificate, out_strict: @mutable MathematicalCertificate, budget: @mutable |lvl|::Budget) -> u8 terminates? {
-        let exp_sq: u32 = |tm|::term_squash(@mutable ks.ta, cert.expected);
-        let t0: u32 = |tm|::term_squash_intro(@mutable ks.ta, cert.expected, cert.term);
-        let n: u32 = cert.ctx_len;
-        let lifted_t: u32 = wrap_elims(@mutable ks.ta, cert, exp_sq, t0, n, n);
+    machine build_strict(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, out_strict: @mutable MathematicalProofEvidence, budget: @mutable |lvl|::Budget) -> u8 terminates? {
+        let exp_sq: u32 = |tm|::term_squash(@mutable ks.ta, evidence.expected);
+        let t0: u32 = |tm|::term_squash_intro(@mutable ks.ta, evidence.expected, evidence.term);
+        let n: u32 = evidence.ctx_len;
+        let lifted_t: u32 = wrap_elims(@mutable ks.ta, evidence, exp_sq, t0, n, n);
         // Populate out_strict
-        copy_sig(cert, out_strict, 0, cert.sig_len);
-        out_strict.sig_len = cert.sig_len;
-        out_strict.level_arity = cert.level_arity;
-        squash_ctx(@mutable ks.ta, cert, out_strict, 0, n);
+        copy_sig(evidence, out_strict, 0, evidence.sig_len);
+        out_strict.sig_len = evidence.sig_len;
+        out_strict.level_arity = evidence.level_arity;
+        squash_ctx(@mutable ks.ta, evidence, out_strict, 0, n);
         out_strict.ctx_len = n;
         out_strict.term = lifted_t;
         out_strict.expected = exp_sq;
-        verify_mathematical_certificate(ks, out_strict, budget)
+        verify_mathematical_proof_evidence(ks, out_strict, budget)
     }
-    machine wrap_elims(ta: @mutable |tm|::TermArena, cert: @MathematicalCertificate, exp_sq: u32, cur: u32, count: u32, rem: u32) -> u32 terminates? {
+    machine wrap_elims(ta: @mutable |tm|::TermArena, evidence: @MathematicalProofEvidence, exp_sq: u32, cur: u32, count: u32, rem: u32) -> u32 terminates? {
         transition rem > 0 && rem <= 16 && count > 0 {
-            true -> we_one(ta, cert, exp_sq, cur, count, rem - 1),
+            true -> we_one(ta, evidence, exp_sq, cur, count, rem - 1),
             _ -> cur
         }
-        machine we_one(ta: @mutable |tm|::TermArena, cert: @MathematicalCertificate, exp_sq: u32, cur: u32, count: u32, i: u32) -> u32
+        machine we_one(ta: @mutable |tm|::TermArena, evidence: @MathematicalProofEvidence, exp_sq: u32, cur: u32, count: u32, i: u32) -> u32
         requires i < 16, count > 0 terminates? {
-            let prem: u32 = cert.ctx[i];
+            let prem: u32 = evidence.ctx[i];
             let fn_t: u32 = |tm|::term_lam(ta, prem, cur);
             let scr: u32 = |tm|::term_var(ta, count - 1);
             let nxt: u32 = |tm|::term_squash_elim(ta, exp_sq, fn_t, scr);
-            wrap_elims(ta, cert, exp_sq, nxt, count, i)
+            wrap_elims(ta, evidence, exp_sq, nxt, count, i)
         }
     }
-    machine copy_sig(src: @MathematicalCertificate, dst: @mutable MathematicalCertificate, i: u32, n: u32) terminates? {
+    machine copy_sig(src: @MathematicalProofEvidence, dst: @mutable MathematicalProofEvidence, i: u32, n: u32) terminates? {
         transition i < n && i < 64 {
             true -> cs_one(src, dst, i, n),
             _ -> done()
         }
-        machine cs_one(src: @MathematicalCertificate, dst: @mutable MathematicalCertificate, i: u32, n: u32)
+        machine cs_one(src: @MathematicalProofEvidence, dst: @mutable MathematicalProofEvidence, i: u32, n: u32)
         requires i < 64 terminates? {
             dst.sig[i] = src.sig[i];
             copy_sig(src, dst, i + 1, n)
         }
     }
-    machine squash_ctx(ta: @mutable |tm|::TermArena, src: @MathematicalCertificate, dst: @mutable MathematicalCertificate, i: u32, n: u32) terminates? {
+    machine squash_ctx(ta: @mutable |tm|::TermArena, src: @MathematicalProofEvidence, dst: @mutable MathematicalProofEvidence, i: u32, n: u32) terminates? {
         transition i < n && i < 16 {
             true -> sq_one(ta, src, dst, i, n),
             _ -> done()
         }
-        machine sq_one(ta: @mutable |tm|::TermArena, src: @MathematicalCertificate, dst: @mutable MathematicalCertificate, i: u32, n: u32)
+        machine sq_one(ta: @mutable |tm|::TermArena, src: @MathematicalProofEvidence, dst: @mutable MathematicalProofEvidence, i: u32, n: u32)
         requires i < 16 terminates? {
             dst.ctx[i] = |tm|::term_squash(ta, src.ctx[i]);
             squash_ctx(ta, src, dst, i + 1, n)
@@ -441,24 +441,24 @@ public machine strict_certificate_context(
     machine done() terminates? {}
 }
 
-// Check whether `sa` already holds the exact same signature as `cert.sig[0..cert.sig_len]`.
-machine sig_matches_cached(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, cert: @MathematicalCertificate) -> bool terminates? {
+// Check whether `sa` already holds the exact same signature as `evidence.sig[0..evidence.sig_len]`.
+machine sig_matches_cached(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, evidence: @MathematicalProofEvidence) -> bool terminates? {
     let scnt: u32 = sa.count;
-    let csl: u32 = cert.sig_len;
+    let csl: u32 = evidence.sig_len;
     transition scnt == csl && csl <= 64 {
-        true -> walk(la, ta, sa, cert, 0, csl),
+        true -> walk(la, ta, sa, evidence, 0, csl),
         _ -> false
     }
-    machine walk(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, cert: @MathematicalCertificate, i: u32, n: u32) -> bool
+    machine walk(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, evidence: @MathematicalProofEvidence, i: u32, n: u32) -> bool
     requires n <= 64 terminates? {
         transition i < n {
-            true -> cmp_one(la, ta, sa, cert, i, n),
+            true -> cmp_one(la, ta, sa, evidence, i, n),
             _ -> true
         }
     }
-    machine cmp_one(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, cert: @MathematicalCertificate, i: u32, n: u32) -> bool
+    machine cmp_one(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, evidence: @MathematicalProofEvidence, i: u32, n: u32) -> bool
     requires n <= 64, i < n terminates? {
-        let d: |tm|::Declaration = cert.sig[i];
+        let d: |tm|::Declaration = evidence.sig[i];
         let same_meta: bool = sa.level_arity[i] == d.level_arity
             && sa.kind[i] == d.kind
             && sa.k_a[i] == d.k_a
@@ -469,7 +469,7 @@ machine sig_matches_cached(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, sa: @|t
         let same_body: bool = (sa.body[i] == 0 && d.body == 0)
             || (sa.body[i] != 0 && d.body != 0 && |tm|::term_structurally_equal(la, ta, sa.body[i], d.body));
         transition same_meta && same_ty && same_body {
-            true -> walk(la, ta, sa, cert, i + 1, n),
+            true -> walk(la, ta, sa, evidence, i + 1, n),
             _ -> false
         }
     }
@@ -481,88 +481,88 @@ public data BatchVerifyRes [copy] {
     err: u8;
 }
 
-// Batch certificate replay with prefix signature caching: if certificate `i` shares the exact
-// same signature as the previously verified certificate, skip re-checking the signature.
-public machine verify_mathematical_certificates(
+// Batch proof evidence replay with prefix signature caching: if proof evidence `i` shares the exact
+// same signature as the previously verified proof evidence, skip re-checking the signature.
+public machine verify_mathematical_proof_evidence_batch(
     ks: @mutable MathKernelState,
-    certs: @mutable [MathematicalCertificate],
+    evidence_batch: @mutable [MathematicalProofEvidence],
     budget: @mutable |lvl|::Budget
 ) -> BatchVerifyRes terminates? {
-    walk(ks, certs, 0, false, 0, budget)
+    walk(ks, evidence_batch, 0, false, 0, budget)
 
-    machine walk(ks: @mutable MathKernelState, certs: @mutable [MathematicalCertificate], i: u64, has_cached: bool, hits: u32, budget: @mutable |lvl|::Budget) -> BatchVerifyRes terminates? {
-        transition i < certs.length && i < 65535 {
-            true -> step(ks, certs, i, has_cached, hits, budget),
+    machine walk(ks: @mutable MathKernelState, evidence_batch: @mutable [MathematicalProofEvidence], i: u64, has_cached: bool, hits: u32, budget: @mutable |lvl|::Budget) -> BatchVerifyRes terminates? {
+        transition i < evidence_batch.length && i < 65535 {
+            true -> step(ks, evidence_batch, i, has_cached, hits, budget),
             _ -> BatchVerifyRes { failed_ordinal: 0, cache_hits: hits, err: |lvl|::ERR_OK }
         }
     }
-    machine step(ks: @mutable MathKernelState, certs: @mutable [MathematicalCertificate], i: u64, has_cached: bool, hits: u32, budget: @mutable |lvl|::Budget) -> BatchVerifyRes
-    requires i < certs.length, i < 65535 terminates? {
-        mutable cert: MathematicalCertificate = certs[i];
-        let de: u8 = share_certificate_in_place(ks, @mutable cert);
-        let slen: u32 = cert.sig_len;
-        let clen: u32 = cert.ctx_len;
-        let hit: bool = de == |lvl|::ERR_OK && slen <= 64 && clen <= 16 && has_cached && sig_matches_cached(@ks.la, @ks.ta, @ks.sa, @cert);
+    machine step(ks: @mutable MathKernelState, evidence_batch: @mutable [MathematicalProofEvidence], i: u64, has_cached: bool, hits: u32, budget: @mutable |lvl|::Budget) -> BatchVerifyRes
+    requires i < evidence_batch.length, i < 65535 terminates? {
+        mutable evidence: MathematicalProofEvidence = evidence_batch[i];
+        let de: u8 = share_proof_evidence_in_place(ks, @mutable evidence);
+        let slen: u32 = evidence.sig_len;
+        let clen: u32 = evidence.ctx_len;
+        let hit: bool = de == |lvl|::ERR_OK && slen <= 64 && clen <= 16 && has_cached && sig_matches_cached(@ks.la, @ks.ta, @ks.sa, @evidence);
         let new_hits: u32 = match hit && hits < 65535 { true -> hits + 1, _ -> hits };
         let ce: u8 = match de == |lvl|::ERR_OK && slen <= 64 && clen <= 16 {
-            true -> run_one(ks, @cert, slen, clen, hit, budget),
+            true -> run_one(ks, @evidence, slen, clen, hit, budget),
             _ -> match de == |lvl|::ERR_OK { true -> |lvl|::ERR_ARENA_OVERFLOW, _ -> de }
         };
         transition ce == |lvl|::ERR_OK {
-            true -> walk(ks, certs, i + 1, true, new_hits, budget),
+            true -> walk(ks, evidence_batch, i + 1, true, new_hits, budget),
             _ -> BatchVerifyRes { failed_ordinal: i as u32, cache_hits: new_hits, err: ce }
         }
-        machine run_one(ks: @mutable MathKernelState, cert: @MathematicalCertificate, slen: u32, clen: u32, hit: bool, budget: @mutable |lvl|::Budget) -> u8
+        machine run_one(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, slen: u32, clen: u32, hit: bool, budget: @mutable |lvl|::Budget) -> u8
         requires slen <= 64, clen <= 16 terminates? {
             let se: u8 = match hit {
                 true -> |lvl|::ERR_OK,
-                _ -> run_sig(ks, cert, slen, budget)
+                _ -> run_sig(ks, evidence, slen, budget)
             };
             match se == |lvl|::ERR_OK {
-                true -> |typ|::check_certificate_context(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, cert.level_arity, @cert.ctx[0..(clen as u64)], cert.term, cert.expected, budget),
+                true -> |typ|::check_proof_evidence_context(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, evidence.level_arity, @evidence.ctx[0..(clen as u64)], evidence.term, evidence.expected, budget),
                 _ -> se
             }
         }
-        machine run_sig(ks: @mutable MathKernelState, cert: @MathematicalCertificate, slen: u32, budget: @mutable |lvl|::Budget) -> u8
+        machine run_sig(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, slen: u32, budget: @mutable |lvl|::Budget) -> u8
         requires slen <= 64 terminates? {
-            let sr: |sig|::SigCheckRes = |sig|::check_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @cert.sig[0..(slen as u64)], budget);
+            let sr: |sig|::SigCheckRes = |sig|::check_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @evidence.sig[0..(slen as u64)], budget);
             sr.err
         }
     }
 }
 
-// Compute the exact assumption closure bitmask of a MathematicalCertificate.
-public machine certificate_assumption_closure(ks: @MathKernelState, cert: @MathematicalCertificate) -> u64 terminates? {
+// Compute the exact assumption closure bitmask of a MathematicalProofEvidence.
+public machine proof_evidence_assumption_closure(ks: @MathKernelState, evidence: @MathematicalProofEvidence) -> u64 terminates? {
     mutable roots: [u32; 18];
-    let n: u32 = copy_roots(cert, @mutable roots);
+    let n: u32 = copy_roots(evidence, @mutable roots);
     transition n <= 18 {
         true -> |sig|::judgment_assumption_closure(@ks.ta, @ks.sa, @roots[0..(n as u64)]),
         _ -> 0
     }
-    machine copy_roots(cert: @MathematicalCertificate, dst: @mutable [u32; 18]) -> u32 terminates? {
-        let cl: u32 = match cert.ctx_len <= 16 { true -> cert.ctx_len, _ -> 16 };
-        cp(cert, dst, 0, cl);
-        dst[cl] = cert.term;
-        dst[cl + 1] = cert.expected;
+    machine copy_roots(evidence: @MathematicalProofEvidence, dst: @mutable [u32; 18]) -> u32 terminates? {
+        let cl: u32 = match evidence.ctx_len <= 16 { true -> evidence.ctx_len, _ -> 16 };
+        cp(evidence, dst, 0, cl);
+        dst[cl] = evidence.term;
+        dst[cl + 1] = evidence.expected;
         cl + 2
     }
-    machine cp(cert: @MathematicalCertificate, dst: @mutable [u32; 18], i: u32, n: u32)
+    machine cp(evidence: @MathematicalProofEvidence, dst: @mutable [u32; 18], i: u32, n: u32)
     requires n <= 16 terminates? {
         transition i < n {
-            true -> do_cp(cert, dst, i, n),
+            true -> do_cp(evidence, dst, i, n),
             _ -> done()
         }
-        machine do_cp(cert: @MathematicalCertificate, dst: @mutable [u32; 18], i: u32, n: u32)
+        machine do_cp(evidence: @MathematicalProofEvidence, dst: @mutable [u32; 18], i: u32, n: u32)
         requires n <= 16, i < n terminates? {
-            dst[i] = cert.ctx[i];
-            cp(cert, dst, i + 1, n)
+            dst[i] = evidence.ctx[i];
+            cp(evidence, dst, i + 1, n)
         }
     }
     machine done() terminates? {}
 }
 
 // ============================================================================
-// First-Class Quotient Scheme & Certificate Verification (wired via quotient.omg)
+// First-Class Quotient Scheme & Proof evidence Verification (wired via quotient.omg)
 // ============================================================================
 
 // Verify the full 20-declaration set-quotient scheme (7 assumptions + 13 derived
@@ -587,23 +587,23 @@ public machine verify_quotient_scheme(
     }
 }
 
-// Verify a MathematicalCertificate against the 20-declaration set-quotient scheme
-// (plus any additional declarations in `cert.sig[0..cert.sig_len]`).
-public machine verify_quotient_certificate(
+// Verify a MathematicalProofEvidence against the 20-declaration set-quotient scheme
+// (plus any additional declarations in `evidence.sig[0..evidence.sig_len]`).
+public machine verify_quotient_proof_evidence(
     ks: @mutable MathKernelState,
-    cert: @mutable MathematicalCertificate,
+    evidence: @mutable MathematicalProofEvidence,
     budget: @mutable |lvl|::Budget
 ) -> u8 terminates? {
-    let de: u8 = share_certificate_in_place(ks, cert);
-    let slen: u32 = cert.sig_len;
-    let clen: u32 = cert.ctx_len;
+    let de: u8 = share_proof_evidence_in_place(ks, evidence);
+    let slen: u32 = evidence.sig_len;
+    let clen: u32 = evidence.ctx_len;
     transition de == |lvl|::ERR_OK && slen <= 44 && clen <= 16 {
-        true -> run_with_q(ks, cert, slen, clen, budget),
+        true -> run_with_q(ks, evidence, slen, clen, budget),
         _ -> match de == |lvl|::ERR_OK { true -> |lvl|::ERR_ARENA_OVERFLOW, _ -> de }
     }
     machine run_with_q(
         ks: @mutable MathKernelState,
-        cert: @MathematicalCertificate,
+        evidence: @MathematicalProofEvidence,
         slen: u32,
         clen: u32,
         budget: @mutable |lvl|::Budget
@@ -611,34 +611,34 @@ public machine verify_quotient_certificate(
     requires slen <= 44, clen <= 16 terminates? {
         let qe: u8 = verify_quotient_scheme(ks, budget);
         transition qe == |lvl|::ERR_OK {
-            true -> ext_and_check(ks, cert, slen, clen, budget),
+            true -> ext_and_check(ks, evidence, slen, clen, budget),
             _ -> qe
         }
     }
     machine ext_and_check(
         ks: @mutable MathKernelState,
-        cert: @MathematicalCertificate,
+        evidence: @MathematicalProofEvidence,
         slen: u32,
         clen: u32,
         budget: @mutable |lvl|::Budget
     ) -> u8
     requires slen <= 44, clen <= 16 terminates? {
         let ee: u8 = match slen > 0 {
-            true -> ext_sig(ks, cert, slen, budget),
+            true -> ext_sig(ks, evidence, slen, budget),
             _ -> |lvl|::ERR_OK
         };
         transition ee == |lvl|::ERR_OK {
-            true -> |typ|::check_certificate_context(
+            true -> |typ|::check_proof_evidence_context(
                 @mutable ks.la, @mutable ks.ta, @ks.sa,
                 @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
-                cert.level_arity, @cert.ctx[0..(clen as u64)], cert.term, cert.expected, budget
+                evidence.level_arity, @evidence.ctx[0..(clen as u64)], evidence.term, evidence.expected, budget
             ),
             _ -> ee
         }
     }
     machine ext_sig(
         ks: @mutable MathKernelState,
-        cert: @MathematicalCertificate,
+        evidence: @MathematicalProofEvidence,
         slen: u32,
         budget: @mutable |lvl|::Budget
     ) -> u8
@@ -646,15 +646,15 @@ public machine verify_quotient_certificate(
         let sr: |sig|::SigCheckRes = |sig|::extend_signature(
             @mutable ks.la, @mutable ks.ta, @mutable ks.sa,
             @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
-            @cert.sig[0..(slen as u64)], budget
+            @evidence.sig[0..(slen as u64)], budget
         );
         sr.err
     }
 }
 
-// Compute the exact quotient-scheme assumption bits used by `cert`.
-public machine quotient_assumption_closure(ks: @MathKernelState, cert: @MathematicalCertificate) -> u64 terminates? {
-    certificate_assumption_closure(ks, cert) & |quot|::QUOTIENT_ALL_ASSUMPTIONS_MASK
+// Compute the exact quotient-scheme assumption bits used by `evidence`.
+public machine quotient_assumption_closure(ks: @MathKernelState, evidence: @MathematicalProofEvidence) -> u64 terminates? {
+    proof_evidence_assumption_closure(ks, evidence) & |quot|::QUOTIENT_ALL_ASSUMPTIONS_MASK
 }
 
 // ============================================================================
@@ -988,8 +988,8 @@ public machine verify_math_decl_slice(
         ) -> u8 terminates? {
             let ty: u32 = |dexpr|::close_math_parameters(@mutable ks.ta, env, ty_h, env.parameter_count, false);
             let body: u32 = |dexpr|::close_math_parameters(@mutable ks.ta, env, body_h, env.parameter_count, true);
-            mutable c: MathematicalCertificate = cert_closed(body, ty);
-            let de: u8 = share_certificate_in_place(ks, @mutable c);
+            mutable c: MathematicalProofEvidence = closed_proof_evidence(body, ty);
+            let de: u8 = share_proof_evidence_in_place(ks, @mutable c);
             transition de == |lvl|::ERR_OK {
                 true -> {
                     let did: u32 = ks.sa.count;
@@ -1140,12 +1140,12 @@ public machine verify_math_decl_slice(
         machine pt_check(
             ks: @mutable MathKernelState, d: MathDeclDesc, ty_h: u32, body_h: u32, budget: @mutable |lvl|::Budget
         ) -> u8 terminates? {
-            mutable c: MathematicalCertificate = cert_closed(body_h, ty_h);
-            let de: u8 = share_certificate_in_place(ks, @mutable c);
+            mutable c: MathematicalProofEvidence = closed_proof_evidence(body_h, ty_h);
+            let de: u8 = share_proof_evidence_in_place(ks, @mutable c);
             transition de == |lvl|::ERR_OK {
                 true -> {
                     let empty_ctx: [u32; 1] = [0];
-                    |typ|::check_certificate_context(
+                    |typ|::check_proof_evidence_context(
                         @mutable ks.la, @mutable ks.ta, @ks.sa,
                         @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
                         d.level_arity as u32, @empty_ctx[0..0], c.term, c.expected, budget

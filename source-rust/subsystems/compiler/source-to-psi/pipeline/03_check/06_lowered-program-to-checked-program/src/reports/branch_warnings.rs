@@ -3,7 +3,7 @@
 //! These results are advisory and never discharge a program obligation.
 
 use proof_admission::{
-    AcceptedFactRoute, CertificateEnvelope, EvidenceRoute, Obligation, ObligationClass,
+    AcceptedFactRoute, ProofEvidenceEnvelope, EvidenceRoute, Obligation, ObligationClass,
     ProofSystemMarker, verify_obligation,
 };
 use semantic_vocabulary::{
@@ -395,7 +395,7 @@ fn refutation_full(
     refutation_from_hypotheses(context, tables, probe, known, activity)
 }
 
-/// One search and kernel decision. The accepted certificate already records
+/// One search and kernel decision. The accepted proof evidence already records
 /// its ambient assumptions, including scopes discharged inside the proof; do
 /// not recover those dependencies by walking syntax or retrying subsets.
 fn refutation_from_hypotheses(
@@ -423,17 +423,17 @@ fn refutation_from_hypotheses(
         },
         &known.assumptions,
         &known.axioms,
-        EvidenceRoute::CertificateDerived(CertificateEnvelope {
+        EvidenceRoute::ProofEvidenceDerived(ProofEvidenceEnvelope {
             identity: EvidenceIdentity::new(probe.get())?,
             proof_system_marker: ProofSystemMarker::CURRENT,
             proof: &proof,
         }),
     )
     .ok()?;
-    let AcceptedFactRoute::CertificateDerived { acceptance, .. } = accepted.route else {
+    let AcceptedFactRoute::ProofEvidenceDerived { acceptance, .. } = accepted.route else {
         return None;
     };
-    // Keep authored row order regardless of the certificate's citation order.
+    // Keep authored row order regardless of the proof evidence's citation order.
     // Each retained citation must identify the exact supplied proposition.
     let mut used = vec![false; known.assumptions.len()];
     for premise in acceptance.assumptions {

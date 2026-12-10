@@ -136,17 +136,17 @@ fn theorem_citation_actual_with_context(
             )?;
             let actual_key = crate::theorem_implication_key(
                 &theorem.denotation.arena,
-                &theorem.denotation.certificate,
+                &theorem.denotation.proof_evidence,
             )
             .map_err(|_| "cited theorem has no canonical mathematical type")?;
             if actual_key != carrier.carrier_key {
                 return Err("cited theorem proves another complete implication");
             }
-            let certificate = crate::encode_mathematical_certificate(
+            let proof_evidence = crate::encode_mathematical_proof_evidence(
                 &theorem.denotation.arena,
-                &theorem.denotation.certificate,
+                &theorem.denotation.proof_evidence,
             )
-            .map_err(|_| "cited theorem has no canonical mathematical certificate")?;
+            .map_err(|_| "cited theorem has no canonical mathematical proof evidence")?;
             let type_identity = module
                 .identities
                 .text(expected.type_identity)
@@ -155,7 +155,7 @@ fn theorem_citation_actual_with_context(
                 .to_owned();
             Ok(ProofTerm::Mathematical {
                 type_identity,
-                certificate,
+                proof_evidence,
             })
         }
     }
@@ -325,7 +325,7 @@ pub fn validate_theorem_parameters(module: &TerminalModule) -> Result<(), &'stat
             terminal_semantics::theorems::contract_type(contract, &sums, &mut Budget::default())?;
         let key = crate::theorem_implication_key(
             &expected.arena,
-            &mathematical_kernel::MathematicalCertificate {
+            &mathematical_kernel::MathematicalProofEvidence {
                 signature: expected.signature,
                 level_arity: 0,
                 context: Vec::new(),
@@ -346,11 +346,11 @@ pub fn validate_theorem_parameters(module: &TerminalModule) -> Result<(), &'stat
 pub(crate) fn validate_received_theorems(module: &TerminalModule) -> Result<(), &'static str> {
     validate_parameters_with(module, |contract, stored| {
         terminal_semantics::theorems::contract_subjects(contract)?;
-        let decoded = crate::decode_mathematical_certificate(stored)
+        let decoded = crate::decode_mathematical_proof_evidence(stored)
             .map_err(|_| "logical parameter has no canonical mathematical type")?;
-        if decoded.certificate.level_arity != 0
-            || !decoded.certificate.context.is_empty()
-            || crate::theorem_implication_key(&decoded.arena, &decoded.certificate)
+        if decoded.proof_evidence.level_arity != 0
+            || !decoded.proof_evidence.context.is_empty()
+            || crate::theorem_implication_key(&decoded.arena, &decoded.proof_evidence)
                 .map_err(|_| "logical parameter key has an invalid dependency")?
                 != stored
         {
@@ -389,7 +389,7 @@ pub(crate) fn validate_received_theorems(module: &TerminalModule) -> Result<(), 
                 TheoremSource::Named(source),
                 ProofTerm::Mathematical {
                     type_identity,
-                    certificate,
+                    proof_evidence,
                 },
             ) => {
                 let supplied = module
@@ -414,12 +414,12 @@ pub(crate) fn validate_received_theorems(module: &TerminalModule) -> Result<(), 
                     citation.instantiation.len(),
                 )?;
                 recorded_roles(&citation.derivations, goals)?;
-                let decoded = crate::decode_mathematical_certificate(certificate)
-                    .map_err(|_| "theorem supply has no canonical mathematical certificate")?;
+                let decoded = crate::decode_mathematical_proof_evidence(proof_evidence)
+                    .map_err(|_| "theorem supply has no canonical mathematical proof evidence")?;
                 if module.identities.text(expected.type_identity) != Some(type_identity.as_str())
-                    || decoded.certificate.level_arity != 0
-                    || !decoded.certificate.context.is_empty()
-                    || crate::theorem_implication_key(&decoded.arena, &decoded.certificate)
+                    || decoded.proof_evidence.level_arity != 0
+                    || !decoded.proof_evidence.context.is_empty()
+                    || crate::theorem_implication_key(&decoded.arena, &decoded.proof_evidence)
                         .map_err(|_| "theorem supply has an invalid type dependency")?
                         != carrier.carrier_key
                 {
@@ -584,7 +584,7 @@ fn validate_application_subjects(
 
 /// The recorded derivations keep their roles and declared judgments.
 fn recorded_roles(
-    derivations: &[terminal_psi::CertificateEnvelope],
+    derivations: &[terminal_psi::ProofEvidenceEnvelope],
     goals: [semantic_vocabulary::Proposition; 3],
 ) -> Result<(), &'static str> {
     if derivations.len() != goals.len()
@@ -687,7 +687,7 @@ fn named_supply(
         &supply.derivations,
         budget,
     )?;
-    if crate::theorem_implication_key(&theorem.denotation.arena, &theorem.denotation.certificate)
+    if crate::theorem_implication_key(&theorem.denotation.arena, &theorem.denotation.proof_evidence)
         .map_err(|_| "instantiating theorem has no canonical mathematical type")?
         != key
     {
@@ -727,7 +727,7 @@ fn implication_key(
     )?;
     crate::theorem_implication_key(
         &expected.arena,
-        &mathematical_kernel::MathematicalCertificate {
+        &mathematical_kernel::MathematicalProofEvidence {
             signature: expected.signature,
             level_arity: 0,
             context: Vec::new(),

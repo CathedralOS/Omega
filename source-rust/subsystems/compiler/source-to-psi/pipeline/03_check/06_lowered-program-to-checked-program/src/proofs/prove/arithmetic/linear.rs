@@ -4,7 +4,7 @@
 //! The floor leaves out general linear combinations
 //! (`wiki/drafts/designs/required_automatic_discharge.md`, "Left out"), and a
 //! checker may prove more than the floor. These proofs use only existing
-//! certificate rules, so the kernel re-checks every step. Each equation
+//! proof evidence rules, so the kernel re-checks every step. Each equation
 //! `a == b` used with coefficient `+1` rewrites the current endpoint `T` of an
 //! order chain to `b + (T - a)`: the closed-relation primitive orders `T` and
 //! `a + (T - a)`, whose ring normal forms agree, and
@@ -1803,7 +1803,7 @@ impl Prover<'_> {
             .collect()
     }
 
-    /// Materialize a premise only after elimination selects it for the certificate.
+    /// Materialize a premise only after elimination selects it for the proof evidence.
     fn linear_premise(&mut self, equation: &Equation, values: &[usize]) -> Option<ProofNode> {
         let mut proof = self.compound_order_fact(equation.fact);
         if matches!(proof.conclusion, Proposition::Equal(..)) {

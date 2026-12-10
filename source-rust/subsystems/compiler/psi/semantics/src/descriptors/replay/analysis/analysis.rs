@@ -456,7 +456,7 @@ impl<'a> DescriptorAnalysis<'a> {
         self.replay.summaries.get(&identity).cloned()
     }
 
-    /// Package certificates replayed on the same immutable module as these rows.
+    /// Package proof evidence records replayed on the same immutable module as these rows.
     pub fn checked_package_sites(
         &self,
         module: &terminal_psi::TerminalModule,

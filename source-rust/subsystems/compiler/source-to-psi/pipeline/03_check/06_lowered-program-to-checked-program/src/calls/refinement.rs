@@ -109,7 +109,7 @@ pub fn prove_callable_refinement(
 }
 
 /// Complete the catalog's retained proof questions without any source-checker
-/// hypotheses. Existing certificates are replayed rather than replaced, so a
+/// hypotheses. Existing proof evidence records are replayed rather than replaced, so a
 /// malformed imported proof never becomes a freshly trusted construction.
 pub fn finalize_callable_refinements(
     module: &mut terminal_psi::TerminalModule,
@@ -120,7 +120,7 @@ pub fn finalize_callable_refinements(
         validate_callable_evidence_contracts_in, validate_descriptor_refinement_evidence,
     };
     // A real construction owes its operational contract before acceptance,
-    // even if its logical refinement already has retained certificates.
+    // even if its logical refinement already has retained proof evidence records.
     // Abstract contract witnesses have no descriptor or nominal publication.
     if let Some(descriptor) = module.execution.callables.descriptors.first() {
         terminal_semantics::callable_envelopes::validate_callable_envelope_catalog(module)
@@ -180,7 +180,7 @@ pub fn finalize_callable_refinements(
             .map_err(|detail| refuse(RefusalReason::ForeignIdentity, detail))?;
         if !descriptor.refinement_evidence.is_empty() {
             // Receiving admission below authenticates the exact retained
-            // questions and certificates, including their identity and count.
+            // questions and proof evidence records, including their identity and count.
             continue;
         }
         let context = callable_refinement_context(module, descriptor.contract)
@@ -202,7 +202,7 @@ pub fn finalize_callable_refinements(
             .chain(contract.proof_result.scalar_ref())
             .map(|formal| (formal.id, formal.scalar_type))
             .collect::<Vec<_>>();
-        let certificates = goals
+        let proof_evidence = goals
             .into_iter()
             .map(|(id, goal)| {
                 crate::derive_contract_obligation(
@@ -226,7 +226,7 @@ pub fn finalize_callable_refinements(
                 })
             })
             .collect::<Checked<Vec<_>>>()?;
-        prepared.push((descriptor.id, certificates));
+        prepared.push((descriptor.id, proof_evidence));
     }
     if let Some(descriptor) = module.execution.callables.descriptors.first() {
         validate_callable_evidence_contracts_in(
@@ -245,7 +245,7 @@ pub fn finalize_callable_refinements(
             )
         })?;
     }
-    for (id, certificates) in prepared {
+    for (id, proof_evidence) in prepared {
         let descriptor = module
             .execution
             .callables
@@ -253,7 +253,7 @@ pub fn finalize_callable_refinements(
             .iter_mut()
             .find(|row| row.id == id)
             .expect("prepared descriptors remain in the borrowed catalog");
-        descriptor.refinement_evidence = certificates;
+        descriptor.refinement_evidence = proof_evidence;
     }
     if let Some(descriptor) = module.execution.callables.descriptors.first() {
         validate_descriptor_refinement_evidence(module).map_err(|detail| {

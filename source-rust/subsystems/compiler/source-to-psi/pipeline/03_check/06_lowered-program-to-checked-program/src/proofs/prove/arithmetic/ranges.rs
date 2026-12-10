@@ -9,7 +9,7 @@ arithmetic of `IntegerAffineBound`." The kernel replays one such operation as
 a one-step endpoint chain: the witness roots at the operand that is a value,
 cites the operation's result equation as the only definition, and lands the
 other operand on the earlier equation that fixes it to a literal
-(`wiki/spec/terminal-psi/integer_certificates.md`, "IntegerAffineBound"). The
+(`wiki/spec/terminal-psi/integer_proof_evidence.md`, "IntegerAffineBound"). The
 prover supplies the root's own bound and reads the image the kernel computes
 (`map_integer_affine_bound`); it does no endpoint arithmetic itself.
 
@@ -209,7 +209,7 @@ impl Prover<'_> {
                 }
             }
         }
-        // Use the recorded fact order for stable conjunction and certificate types.
+        // Use the recorded fact order for stable conjunction and proof evidence types.
         indices.sort_unstable();
         let clauses: Vec<_> = indices
             .iter()

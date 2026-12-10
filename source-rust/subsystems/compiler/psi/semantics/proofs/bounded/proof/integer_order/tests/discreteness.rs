@@ -1,7 +1,7 @@
 use super::{IntegerValue, Proposition, ScalarTerm, adjacent};
 use crate::proof::semantic_axiom_proof;
 use crate::{
-    MathematicalCoreDecision, ProofNode, ProofRule, accept_certificate, check_certificate,
+    MathematicalCoreDecision, ProofNode, ProofRule, accept_proof_evidence, check_proof_evidence,
 };
 use semantic_vocabulary::{
     IntegerMathTerm, IntegerSign, IntegerType, PropositionContext, ScalarType, ValueId,
@@ -37,15 +37,15 @@ fn a_strict_bound_moves_one_literal_endpoint_inward() {
                     relation: std::sync::Arc::new(semantic_axiom_proof(premise.clone(), 0)),
                 },
             };
-            check_certificate(&context, &goal, &[], from_ref(&premise), &proof).unwrap();
+            check_proof_evidence(&context, &goal, &[], from_ref(&premise), &proof).unwrap();
             // The strict-to-nonstrict form has no derivation from the
             // adjacency laws, so the core judges it as one named
             // instance of the checked statement instead of skipping it.
             let accepted =
-                accept_certificate(&context, &goal, &[], from_ref(&premise), &proof).unwrap();
+                accept_proof_evidence(&context, &goal, &[], from_ref(&premise), &proof).unwrap();
             let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
             assert!(receipt.assumption_closure >= 1);
-            assert!(check_certificate(&context, &goal, &[], &[], &proof).is_err());
+            assert!(check_proof_evidence(&context, &goal, &[], &[], &proof).is_err());
             for wrong in [
                 Proposition::LessOrEqual(literal(2), value.clone()),
                 Proposition::LessOrEqual(value.clone(), literal(0)),
@@ -56,7 +56,7 @@ fn a_strict_bound_moves_one_literal_endpoint_inward() {
                 let mut altered = proof.clone();
                 altered.conclusion = wrong.clone();
                 assert!(
-                    check_certificate(&context, &wrong, &[], from_ref(&premise), &altered).is_err(),
+                    check_proof_evidence(&context, &wrong, &[], from_ref(&premise), &altered).is_err(),
                     "{wrong:?}"
                 );
             }
@@ -87,7 +87,7 @@ fn the_open_mathematical_form_reaches_the_core_and_rejects_a_wrong_endpoint() {
             relation: std::sync::Arc::new(semantic_axiom_proof(premise.clone(), 0)),
         },
     };
-    let accepted = accept_certificate(&context, &goal, &[], from_ref(&premise), &proof).unwrap();
+    let accepted = accept_proof_evidence(&context, &goal, &[], from_ref(&premise), &proof).unwrap();
     assert!(matches!(
         accepted.mathematical_core,
         MathematicalCoreDecision::Judged(_)
@@ -99,7 +99,7 @@ fn the_open_mathematical_form_reaches_the_core_and_rejects_a_wrong_endpoint() {
     );
     let mut altered = proof.clone();
     altered.conclusion = wrong.clone();
-    assert!(accept_certificate(&context, &wrong, &[], from_ref(&premise), &altered).is_err());
+    assert!(accept_proof_evidence(&context, &wrong, &[], from_ref(&premise), &altered).is_err());
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn wide_adjacent_bounds_recheck_in_both_directions() {
                         relation: std::sync::Arc::new(semantic_axiom_proof(premise.clone(), 0)),
                     },
                 };
-                accept_certificate(&context, goal, &[], from_ref(premise), &proof).unwrap();
+                accept_proof_evidence(&context, goal, &[], from_ref(premise), &proof).unwrap();
             }
         }
     }

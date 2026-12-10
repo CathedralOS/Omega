@@ -85,7 +85,7 @@ inventory and the existing field, case and range obligations. A `const` still
 has no stable address: `INITIAL` initializes ordinary owned `backing` storage.
 
 Exact streams and sentinel checks are runtime falsifiers, not address-identity
-certificates. Independent inspection of the retained four root native images
+proof evidence records. Independent inspection of the retained four root native images
 also tracks the actual `Cell` home plus four bytes through the pointer descriptor
 into the target's imported `write`/`_write`, followed by reads of that same home's
 three fields.

@@ -6,7 +6,7 @@ API.
 
 `PackageLock` is inert project state storing immutable source pins, compact
 normalized policy acceptances, accepted compilation inputs, and past decisions.
-It is not an old checkout, compiler session, proof certificate, evaluator
+It is not an old checkout, compiler session, proof evidence, evaluator
 receipt, or native replay. Loading it writes no files, resolves no selectors,
 fetches no sources, certifies no audit, and approves no changed candidate.
 

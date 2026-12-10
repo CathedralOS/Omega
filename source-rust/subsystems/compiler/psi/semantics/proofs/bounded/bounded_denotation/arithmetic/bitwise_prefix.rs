@@ -1105,8 +1105,8 @@ impl Denotation {
 #[cfg(test)]
 mod tests {
     use crate::AcceptedProofRule;
-    use crate::bounded_denotation::verify_bounded_certificate;
-    use mathematical_kernel::{Budget, certificate_assumption_closure};
+    use crate::bounded_denotation::verify_bounded_proof_evidence;
+    use mathematical_kernel::{Budget, proof_evidence_assumption_closure};
     use semantic_vocabulary::{
         IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
         ScalarType, ValueId,
@@ -1165,7 +1165,7 @@ mod tests {
                 },
             },
         };
-        let d = verify_bounded_certificate(
+        let d = verify_bounded_proof_evidence(
             &ctx,
             &goal_lo,
             &[p_lo.clone(), p_hi.clone()],
@@ -1180,7 +1180,7 @@ mod tests {
         );
         assert!(!AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix.is_provisional());
         assert_eq!(
-            certificate_assumption_closure(&d.arena, &d.certificate).len(),
+            proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
             2,
             "only x and r appear as signature assumptions"
         );
@@ -1211,7 +1211,7 @@ mod tests {
                 },
             },
         };
-        let d_hi = verify_bounded_certificate(
+        let d_hi = verify_bounded_proof_evidence(
             &ctx,
             &goal_hi,
             &[p_lo.clone(), p_hi.clone()],
@@ -1221,7 +1221,7 @@ mod tests {
         )
         .expect("127-bit commuted bitwise AND upper bound verifies cleanly");
         assert_eq!(
-            certificate_assumption_closure(&d_hi.arena, &d_hi.certificate).len(),
+            proof_evidence_assumption_closure(&d_hi.arena, &d_hi.proof_evidence).len(),
             2,
             "only x and r appear as signature assumptions"
         );
@@ -1233,7 +1233,7 @@ mod tests {
             rule: proof_lo.rule,
         };
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ctx,
                 &bad_goal,
                 &[p_lo, p_hi],
@@ -1273,7 +1273,7 @@ mod tests {
                 },
             },
         };
-        let d2 = verify_bounded_certificate(
+        let d2 = verify_bounded_proof_evidence(
             &ctx,
             &goal_or,
             &[p_hi2, p_lo2],
@@ -1283,7 +1283,7 @@ mod tests {
         )
         .expect("k=127 direct bitwise OR upper bound verifies cleanly");
         assert_eq!(
-            certificate_assumption_closure(&d2.arena, &d2.certificate).len(),
+            proof_evidence_assumption_closure(&d2.arena, &d2.proof_evidence).len(),
             1,
             "only x appears as a signature assumption"
         );

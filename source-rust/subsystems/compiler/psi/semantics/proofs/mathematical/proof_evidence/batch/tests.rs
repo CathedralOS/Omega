@@ -1,8 +1,8 @@
 use super::*;
 use crate::Level;
-use crate::{DEFAULT_CONVERSION_STEPS, Sort, verify_mathematical_certificate};
+use crate::{DEFAULT_CONVERSION_STEPS, Sort, verify_mathematical_proof_evidence};
 
-fn judgment(padding: bool) -> (TermArena, MathematicalCertificate) {
+fn judgment(padding: bool) -> (TermArena, MathematicalProofEvidence) {
     let mut arena = TermArena::new();
     if padding {
         arena.insert(Term::TwoOne);
@@ -34,25 +34,25 @@ fn judgment(padding: bool) -> (TermArena, MathematicalCertificate) {
         function: constant,
         argument: zero,
     });
-    let certificate = MathematicalCertificate::with_signature(
+    let proof_evidence = MathematicalProofEvidence::with_signature(
         vec![Declaration::definition(0, function_type, function)],
         Vec::new(),
         term,
         two,
     );
-    (arena, certificate)
+    (arena, proof_evidence)
 }
 
 #[test]
 fn batch_shares_exact_signature_across_distinct_arenas_and_checks_each_judgment() {
-    let (mut first, certificate) = judgment(false);
+    let (mut first, proof_evidence) = judgment(false);
     let (second, other) = judgment(true);
-    assert_ne!(certificate.signature, other.signature);
+    assert_ne!(proof_evidence.signature, other.signature);
     let mut single = Budget::new(DEFAULT_CONVERSION_STEPS);
-    verify_mathematical_certificate(&mut first, &certificate, &mut single).unwrap();
+    verify_mathematical_proof_evidence(&mut first, &proof_evidence, &mut single).unwrap();
     let single_steps = DEFAULT_CONVERSION_STEPS - single.remaining();
     let mut batch = Budget::new(DEFAULT_CONVERSION_STEPS);
-    verify_mathematical_certificates(&[(&first, &certificate), (&second, &other)], &mut batch)
+    verify_mathematical_proof_evidence_batch(&[(&first, &proof_evidence), (&second, &other)], &mut batch)
         .unwrap();
     let batch_steps = DEFAULT_CONVERSION_STEPS - batch.remaining();
     assert!(
@@ -63,13 +63,13 @@ fn batch_shares_exact_signature_across_distinct_arenas_and_checks_each_judgment(
         batch_steps < 2 * single_steps,
         "identical checked signature must be shared"
     );
-    verify_mathematical_certificates(
-        &[(&first, &certificate), (&second, &other)],
+    verify_mathematical_proof_evidence_batch(
+        &[(&first, &proof_evidence), (&second, &other)],
         &mut Budget::new(batch_steps),
     )
     .unwrap();
-    let exhausted = verify_mathematical_certificates(
-        &[(&first, &certificate), (&second, &other)],
+    let exhausted = verify_mathematical_proof_evidence_batch(
+        &[(&first, &proof_evidence), (&second, &other)],
         &mut Budget::new(batch_steps - 1),
     )
     .unwrap_err();
@@ -78,8 +78,8 @@ fn batch_shares_exact_signature_across_distinct_arenas_and_checks_each_judgment(
     let mut wrong = other.clone();
     let mut malformed = second.clone();
     wrong.term = malformed.insert(Term::Variable(0));
-    let failure = verify_mathematical_certificates(
-        &[(&first, &certificate), (&malformed, &wrong)],
+    let failure = verify_mathematical_proof_evidence_batch(
+        &[(&first, &proof_evidence), (&malformed, &wrong)],
         &mut Budget::new(DEFAULT_CONVERSION_STEPS),
     )
     .unwrap_err();
@@ -89,19 +89,19 @@ fn batch_shares_exact_signature_across_distinct_arenas_and_checks_each_judgment(
 
 #[test]
 fn batch_rechecks_changed_signature_body_and_context_formation() {
-    let (first, certificate) = judgment(false);
+    let (first, proof_evidence) = judgment(false);
     let (mut second, mut changed) = judgment(true);
     changed.signature[0].body = Some(second.insert(Term::Sort(Sort::Type(Level::Constant(0)))));
-    let failure = verify_mathematical_certificates(
-        &[(&first, &certificate), (&second, &changed)],
+    let failure = verify_mathematical_proof_evidence_batch(
+        &[(&first, &proof_evidence), (&second, &changed)],
         &mut Budget::new(DEFAULT_CONVERSION_STEPS),
     )
     .unwrap_err();
     assert_eq!(failure.ordinal, 1);
     let (_, mut context) = judgment(true);
     context.context.push(second.insert(Term::TwoZero));
-    let failure = verify_mathematical_certificates(
-        &[(&first, &certificate), (&second, &context)],
+    let failure = verify_mathematical_proof_evidence_batch(
+        &[(&first, &proof_evidence), (&second, &context)],
         &mut Budget::new(DEFAULT_CONVERSION_STEPS),
     )
     .unwrap_err();
@@ -110,17 +110,17 @@ fn batch_rechecks_changed_signature_body_and_context_formation() {
 
 #[test]
 fn batch_import_preserves_indices_levels_and_raw_dependency_closure() {
-    use crate::{Level, certificate_assumption_closure};
-    let (mut arena, mut certificate) = judgment(false);
+    use crate::{Level, proof_evidence_assumption_closure};
+    let (mut arena, mut proof_evidence) = judgment(false);
     let two = arena.insert(Term::Two);
     let constant = arena.insert(Term::Constant {
         declaration: 1,
         levels: Vec::new(),
     });
-    certificate.signature.push(Declaration::assumption(0, two));
-    certificate.context = vec![two];
-    certificate.term = arena.insert(Term::Variable(0));
-    certificate.expected = two;
+    proof_evidence.signature.push(Declaration::assumption(0, two));
+    proof_evidence.context = vec![two];
+    proof_evidence.term = arena.insert(Term::Variable(0));
+    proof_evidence.expected = two;
     let outer = arena.insert(Term::Variable(1));
     let ignored = arena.insert(Term::Lambda {
         domain: two,
@@ -130,35 +130,35 @@ fn batch_import_preserves_indices_levels_and_raw_dependency_closure() {
         function: ignored,
         argument: constant,
     });
-    certificate.term = raw;
-    let before = certificate_assumption_closure(&arena, &certificate);
+    proof_evidence.term = raw;
+    let before = proof_evidence_assumption_closure(&arena, &proof_evidence);
     let mut destination = TermArena::new();
     let mut imported = ImportedTerms::new(&mut destination);
-    let copy = imported.certificate(&arena, &certificate).unwrap();
+    let copy = imported.proof_evidence(&arena, &proof_evidence).unwrap();
     assert_eq!(
         before,
-        certificate_assumption_closure(imported.arena, &copy)
+        proof_evidence_assumption_closure(imported.arena, &copy)
     );
-    verify_mathematical_certificates(
-        &[(&arena, &certificate)],
+    verify_mathematical_proof_evidence_batch(
+        &[(&arena, &proof_evidence)],
         &mut Budget::new(DEFAULT_CONVERSION_STEPS),
     )
     .unwrap();
     let sort = arena.insert(Term::Sort(Sort::Type(Level::Parameter(0))));
-    let mut polymorphic = certificate.clone();
+    let mut polymorphic = proof_evidence.clone();
     polymorphic.level_arity = 1;
     polymorphic.signature.push(Declaration::assumption(1, sort));
     polymorphic.context = vec![sort];
     polymorphic.term = arena.insert(Term::Variable(0));
     polymorphic.expected = sort;
-    verify_mathematical_certificates(
+    verify_mathematical_proof_evidence_batch(
         &[(&arena, &polymorphic)],
         &mut Budget::new(DEFAULT_CONVERSION_STEPS),
     )
     .unwrap();
     let mut wrong_scope = polymorphic.clone();
     wrong_scope.signature.last_mut().unwrap().level_arity = 0;
-    let failure = verify_mathematical_certificates(
+    let failure = verify_mathematical_proof_evidence_batch(
         &[(&arena, &polymorphic), (&arena, &wrong_scope)],
         &mut Budget::new(DEFAULT_CONVERSION_STEPS),
     )
@@ -170,7 +170,7 @@ fn batch_import_preserves_indices_levels_and_raw_dependency_closure() {
     ));
 }
 #[test]
-fn deep_certificate_import_preserves_judgment_on_default_stack() {
+fn deep_proof_evidence_import_preserves_judgment_on_default_stack() {
     std::thread::spawn(|| {
         let mut source = TermArena::new();
         let two = source.insert(Term::Two);
@@ -186,7 +186,7 @@ fn deep_certificate_import_preserves_judgment_on_default_stack() {
                 codomain: expected,
             });
         }
-        let certificate = MathematicalCertificate::closed(Vec::new(), term, expected);
+        let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), term, expected);
         let inferred = crate::infer_type(&mut source, &Context::empty(), term, &mut Budget::new(0))
             .expect("the source term independently has its complete type");
         assert!(source.structurally_equal(inferred, expected));
@@ -196,7 +196,7 @@ fn deep_certificate_import_preserves_judgment_on_default_stack() {
         let mut destination = TermArena::new();
         let mut imported = ImportedTerms::new(&mut destination);
         let copied = imported
-            .certificate(&source, &certificate)
+            .proof_evidence(&source, &proof_evidence)
             .expect("all finite source terms import");
         let inferred = crate::infer_type(
             imported.arena,
@@ -212,7 +212,7 @@ fn deep_certificate_import_preserves_judgment_on_default_stack() {
 }
 #[test]
 fn single_and_batch_share_repeated_closed_applications() {
-    let (mut arena, mut certificate) = judgment(false);
+    let (mut arena, mut proof_evidence) = judgment(false);
     for _ in 1..64 {
         let function = arena.insert(Term::Constant {
             declaration: 0,
@@ -220,22 +220,22 @@ fn single_and_batch_share_repeated_closed_applications() {
         });
         let argument = arena.insert(Term::TwoZero);
         let field = arena.insert(Term::Apply { function, argument });
-        certificate.term = arena.insert(Term::Pair {
+        proof_evidence.term = arena.insert(Term::Pair {
             first: field,
-            second: certificate.term,
+            second: proof_evidence.term,
         });
         let domain = arena.insert(Term::Two);
-        certificate.expected = arena.insert(Term::Sigma {
+        proof_evidence.expected = arena.insert(Term::Sigma {
             domain,
-            codomain: certificate.expected,
+            codomain: proof_evidence.expected,
         });
     }
     let mut single_arena = arena.clone();
     let mut single = Budget::new(DEFAULT_CONVERSION_STEPS);
-    verify_mathematical_certificate(&mut single_arena, &certificate, &mut single)
+    verify_mathematical_proof_evidence(&mut single_arena, &proof_evidence, &mut single)
         .expect("every independently allocated field has its declared type");
     let mut batch = Budget::new(DEFAULT_CONVERSION_STEPS);
-    verify_mathematical_certificates(&[(&arena, &certificate)], &mut batch)
+    verify_mathematical_proof_evidence_batch(&[(&arena, &proof_evidence)], &mut batch)
         .expect("sharing raw syntax preserves the complete judgment");
     assert_eq!(
         single.remaining(),
@@ -244,25 +244,25 @@ fn single_and_batch_share_repeated_closed_applications() {
     );
     assert!(batch.remaining() < DEFAULT_CONVERSION_STEPS);
     assert!(matches!(
-        verify_mathematical_certificate(&mut arena.clone(), &certificate, &mut Budget::new(0),),
+        verify_mathematical_proof_evidence(&mut arena.clone(), &proof_evidence, &mut Budget::new(0),),
         Err(CoreError::StepCeiling)
     ));
 
-    let Term::Pair { second, .. } = arena.get(certificate.term) else {
+    let Term::Pair { second, .. } = arena.get(proof_evidence.term) else {
         unreachable!()
     };
     let function = arena.insert(Term::Constant {
         declaration: 0,
         levels: Vec::new(),
     });
-    certificate.term = arena.insert(Term::Pair {
+    proof_evidence.term = arena.insert(Term::Pair {
         first: function,
         second,
     });
     assert!(matches!(
-        verify_mathematical_certificate(
+        verify_mathematical_proof_evidence(
             &mut arena,
-            &certificate,
+            &proof_evidence,
             &mut Budget::new(DEFAULT_CONVERSION_STEPS),
         ),
         Err(CoreError::TypeMismatch { .. })
@@ -276,10 +276,10 @@ fn single_failure_terms_stay_in_the_callers_arena() {
     let two = arena.insert(Term::Two);
     let body = arena.insert(Term::Variable(0));
     let term = arena.insert(Term::Lambda { domain: two, body });
-    let certificate = MathematicalCertificate::closed(Vec::new(), term, two);
-    let failure = verify_mathematical_certificate(
+    let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), term, two);
+    let failure = verify_mathematical_proof_evidence(
         &mut arena,
-        &certificate,
+        &proof_evidence,
         &mut Budget::new(DEFAULT_CONVERSION_STEPS),
     )
     .expect_err("a function does not have the scalar receiving type");
@@ -306,9 +306,9 @@ fn single_import_refuses_handles_born_during_its_own_copy() {
     let future = TermHandle::from_arena_index(u32::try_from(arena.len() + 1).unwrap());
     let stale = TermHandle::from_parts(lower.arena_index(), lower.generation() + 1);
     for invalid in [future, stale] {
-        let certificate = MathematicalCertificate::closed(vec![lower], invalid, higher);
+        let proof_evidence = MathematicalProofEvidence::closed(vec![lower], invalid, higher);
         assert!(matches!(
-            verify_mathematical_certificate(&mut arena, &certificate, &mut Budget::new(0)),
+            verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut Budget::new(0)),
             Err(CoreError::DummyTerm)
         ));
     }
@@ -324,9 +324,9 @@ fn single_import_refuses_a_source_cycle() {
         body: cycle,
     });
     assert_eq!(term, cycle);
-    let certificate = MathematicalCertificate::closed(Vec::new(), term, two);
+    let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), term, two);
     assert!(matches!(
-        verify_mathematical_certificate(&mut arena, &certificate, &mut Budget::new(0)),
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut Budget::new(0)),
         Err(CoreError::DummyTerm)
     ));
 }
@@ -349,23 +349,23 @@ fn public_mathematical_verification_keeps_its_callers_default_stack() {
                 codomain: expected,
             });
         }
-        let certificate = MathematicalCertificate::closed(Vec::new(), term, expected);
-        verify_mathematical_certificate(&mut arena, &certificate, &mut Budget::new(0))
+        let proof_evidence = MathematicalProofEvidence::closed(Vec::new(), term, expected);
+        verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut Budget::new(0))
             .expect("single verification uses complete handle judgments");
         let source_nodes = arena.len();
-        verify_mathematical_certificates(&[(&arena, &certificate)], &mut Budget::new(0))
+        verify_mathematical_proof_evidence_batch(&[(&arena, &proof_evidence)], &mut Budget::new(0))
             .expect("batch verification imports and checks the same complete judgment");
         assert_eq!(
             arena.len(),
             source_nodes,
             "batch import owns its destination arena"
         );
-        let invalid = MathematicalCertificate {
+        let invalid = MathematicalProofEvidence {
             context: vec![zero],
-            ..certificate
+            ..proof_evidence
         };
         assert!(matches!(
-            verify_mathematical_certificate(&mut arena, &invalid, &mut Budget::new(0)),
+            verify_mathematical_proof_evidence(&mut arena, &invalid, &mut Budget::new(0)),
             Err(CoreError::NotASort { .. })
         ));
     })

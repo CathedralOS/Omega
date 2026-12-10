@@ -85,7 +85,7 @@ and one `Strict` or `Preserving` edge row per internal jump, plus one
 jump, whose goal is `successor_rank <
 source_rank` or `<=` under edge argument substitution.
 The structural check—that dropping `Strict` edges leaves an acyclic graph—needs
-no certificate, just like initialization in the places lane.
+no proof evidence, just like initialization in the places lane.
 
 **What a machine publishes.** `Summary::termination` is `Terminates` when the
 machine has no cycle and all its callees terminate, or when it belongs to a

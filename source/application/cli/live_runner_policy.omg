@@ -211,7 +211,7 @@ public machine report_load_fail(
     cs_z.err_kind = 0;
     cs_z.err_pos = 0;
     transition {
-        stage == |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION -> |lr_hlp|::report_err_simple("check", path, "math kernel proof certificate verification failed"),
+        stage == |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION -> |lr_hlp|::report_err_simple("check", path, "math kernel proof evidence verification failed"),
         stage == |loader|::LOAD_ERR_INDEX -> |lr_hlp|::report_err_compiler_fail("load", path, "index", ts, prog, @ir_z, @cs_z),
         stage == |loader|::LOAD_ERR_IO_READ -> |lr_hlp|::report_err_simple("io", path, "cannot read source file"),
         stage == |loader|::LOAD_ERR_BUILD_PARSE && is_sum_case_call -> {

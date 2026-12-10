@@ -730,7 +730,7 @@ pub(super) fn declaration_contract_commitment<'a>(
     crash_routes.hash(&mut commitment);
     // A caller relies on the promise, never on how it is discharged:
     // termination.md, "Ranking subjects, view, rank range, cyclic-component
-    // mapping, and proof certificate remain private. Changing a valid
+    // mapping, and proof evidence remain private. Changing a valid
     // witness revalidates the provider and its proof state, not
     // caller/requirement identity". So a witness commits as its promise.
     signature.termination.hash(&mut commitment);

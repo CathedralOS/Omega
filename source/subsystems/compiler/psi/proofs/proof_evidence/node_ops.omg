@@ -1,7 +1,7 @@
-// Port of `source-rust/subsystems/compiler/psi/proofs/certificates/node_ops.rs`.
+// Port of `source-rust/subsystems/compiler/psi/proofs/proof_evidence/node_ops.rs`.
 // Iterative, pointer/index-identity-short-circuiting equality and DAG walk over proof nodes.
 
-use certificates.omg as cert;
+use proof_evidence.omg as evidence;
 
 data PairStack [copy] {
     left: [u64; 128];
@@ -36,8 +36,8 @@ machine push_optional_pair(
     l: u64,
     r: u64
 ) -> bool {
-    let l_none: bool = l == |cert|::NO_CHILD;
-    let r_none: bool = r == |cert|::NO_CHILD;
+    let l_none: bool = l == |evidence|::NO_CHILD;
+    let r_none: bool = r == |evidence|::NO_CHILD;
     transition l_none && r_none {
         true -> true,
         false -> {
@@ -118,8 +118,8 @@ machine push_children_slice(
 }
 
 machine compare_rules_step(
-    l: |cert|::ProofNode,
-    r: |cert|::ProofNode,
+    l: |evidence|::ProofNode,
+    r: |evidence|::ProofNode,
     children: @[u64],
     st: @mutable PairStack
 ) -> bool
@@ -128,7 +128,7 @@ machine compare_rules_step(
     transition l.rule_kind != r.rule_kind || l.aux0 != r.aux0 || l.aux1 != r.aux1 {
         true -> false,
         false -> {
-            transition |cert|::is_leaf_rule(l.rule_kind) {
+            transition |evidence|::is_leaf_rule(l.rule_kind) {
                 true -> true,
                 false -> {
                     transition push_children_slice(children, l.children_start, l.children_len, r.children_start, r.children_len, st) {
@@ -152,7 +152,7 @@ machine compare_rules_step(
 }
 
 machine equal_loop(
-    nodes: @[|cert|::ProofNode],
+    nodes: @[|evidence|::ProofNode],
     nodes_len: u64,
     children: @[u64],
     st: @mutable PairStack,
@@ -184,8 +184,8 @@ machine equal_loop(
                                             transition ri < nodes_len {
                                                 false -> false,
                                                 true -> {
-                                                    let ln: |cert|::ProofNode = nodes[li];
-                                                    let rn: |cert|::ProofNode = nodes[ri];
+                                                    let ln: |evidence|::ProofNode = nodes[li];
+                                                    let rn: |evidence|::ProofNode = nodes[ri];
                                                     transition ln.conclusion_id != rn.conclusion_id {
                                                         true -> false,
                                                         false -> {
@@ -211,7 +211,7 @@ machine equal_loop(
 
 // Mirrors `node_ops.rs::proof_nodes_equal`: short-circuits on identity and conclusion before touching the stack.
 public machine proof_nodes_equal(
-    nodes: @[|cert|::ProofNode],
+    nodes: @[|evidence|::ProofNode],
     nodes_len: u64,
     children: @[u64],
     left_idx: u64,
@@ -229,8 +229,8 @@ public machine proof_nodes_equal(
                     transition right_idx < nodes_len {
                         false -> false,
                         true -> {
-                            let ln: |cert|::ProofNode = nodes[left_idx];
-                            let rn: |cert|::ProofNode = nodes[right_idx];
+                            let ln: |evidence|::ProofNode = nodes[left_idx];
+                            let rn: |evidence|::ProofNode = nodes[right_idx];
                             transition ln.conclusion_id != rn.conclusion_id {
                                 true -> false,
                                 false -> {

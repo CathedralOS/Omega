@@ -52,7 +52,7 @@ All nine reject twins refuse with `cannot prove requires contract for call verif
 
 ## Requirements and Evidence
 
-Owning requirement: `wiki/spec/language/numeric_values.md#bounds-as-propositions`, `wiki/spec/language/numeric_values.md#ieee-comparisons`, and `wiki/spec/terminal-psi/integer_certificates.md#canonical-scalar-goals`.
+Owning requirement: `wiki/spec/language/numeric_values.md#bounds-as-propositions`, `wiki/spec/language/numeric_values.md#ieee-comparisons`, and `wiki/spec/terminal-psi/integer_proof_evidence.md#canonical-scalar-goals`.
 Parent task: **conservation contract** (`TASKS.md`).
 This row establishes that a 32-bit IEEE `f32` ordered comparison guard establishing `reading >= 1.25f32 && reading <= 2.75f32` refines a finite, non-NaN sub-interval that strictly satisfies a downstream contract requiring `reading >= 1.0f32 && reading <= 3.0f32` across all nine places.
 

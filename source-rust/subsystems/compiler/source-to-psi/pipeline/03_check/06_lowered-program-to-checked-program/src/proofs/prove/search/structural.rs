@@ -221,7 +221,7 @@ impl<'a> Prover<'a> {
             };
             let fact = self.facts[index].proof(&self.facts);
             if [&proof, &fact].into_iter().all(|node| {
-                proof_admission::accept_certificate(
+                proof_admission::accept_proof_evidence(
                     self.context,
                     &node.conclusion,
                     self.assumptions.original,
@@ -234,7 +234,7 @@ impl<'a> Prover<'a> {
                 // where its premise holds, including argument formation.
                 return condition.is_none_or(|condition| {
                     self.prove_direct_subgoal(condition).is_ok_and(|proof| {
-                        proof_admission::accept_certificate(
+                        proof_admission::accept_proof_evidence(
                             self.context,
                             condition,
                             self.assumptions.original,
@@ -596,7 +596,7 @@ impl<'a> Prover<'a> {
             Proposition::IntegerMathEqual(left, right) => {
                 // An exact result equation makes the goal one transport
                 // step; only when no definition decides it does the prover
-                // build the two-sided order certificate.
+                // build the two-sided order proof evidence.
                 if let Some(proof) = self
                     .reflexive(goal.clone())
                     .or_else(|| self.closed(goal.clone()))

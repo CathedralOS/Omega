@@ -29,7 +29,7 @@ Byte-sequence equality compares live lengths and live byte prefixes; pointer ide
 
 Each fixed-integer member or literal keeps its carrier and arithmetic policy. Bitwise terms are total; wrapping and saturating arithmetic keep their own meaning. Wrapping shifts preserve Euclidean count reduction and an independently typed count. Exact arithmetic and conversions keep their representability requirements; exact shifts also require legal counts, and exact left shifts require representable results.
 
-Division and remainder require a nonzero divisor under every policy, and exact signed operations also exclude `MIN / -1`. Runtime operands carry their full reconstructed requirements, substituted at calls. [Integer certificates](integer_certificates.md) defines the canonical questions; a source sufficient-form matcher cannot replace them or waive an earlier operation's obligation.
+Division and remainder require a nonzero divisor under every policy, and exact signed operations also exclude `MIN / -1`. Runtime operands carry their full reconstructed requirements, substituted at calls. [Integer proof evidence records](integer_proof_evidence.md) defines the canonical questions; a source sufficient-form matcher cannot replace them or waive an earlier operation's obligation.
 
 Direct Trapping arithmetic neither forms predicate terms nor creates a proof-side crash effect. Explicit `embed` yields a mathematical integer with the source's carrier and range, while same-carrier `as` selects Exact arithmetic and keeps its proof obligations. Executable Trapping operations carry their primitive denotation and path-conditioned crash site, checked against the published same-cause ceiling.
 

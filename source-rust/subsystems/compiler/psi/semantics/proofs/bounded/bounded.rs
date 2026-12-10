@@ -38,14 +38,14 @@ pub(crate) mod term_matchers;
 
 pub use admission::{
     AcceptedFact, AcceptedFactRoute, AdmissionEvidence, AdmissionKind, AuthorizedAdmission,
-    CertificateEnvelope, EvidenceError, EvidenceRoute, Obligation, ObligationClass,
+    ProofEvidenceEnvelope, EvidenceError, EvidenceRoute, Obligation, ObligationClass,
     ProofSystemMarker, verify_obligation, verify_obligation_with_machine_parameters,
 };
 pub use bounded_denotation::{
     BoundedDenotation, BoundedDenotationError, BoundedImplicationType, BoundedTheorem,
     BoundedTheoremError, DataFieldShape, DataSubject, DataSubjectShape, SourceContentTheory,
     SourceIntegerPositions, SourceIntegerTheory, SourceIntegerVocabulary,
-    denote_bounded_certificate, denote_bounded_implication_type, verify_bounded_certificate,
+    denote_bounded_proof_evidence, denote_bounded_implication_type, verify_bounded_proof_evidence,
     verify_bounded_theorem,
 };
 pub use classicality::ProofRuleFoundation;
@@ -90,19 +90,19 @@ pub use kernel::{
 };
 pub use mathematical_kernel::{
     Budget, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration, DeclarationKind,
-    EquivalenceProofs, GenericPlainData, GenericPlainField, Level, MathematicalCertificate,
-    MathematicalCertificateBatchError, PlainData, PlainField, QUOTIENT, QUOTIENT_BETA,
+    EquivalenceProofs, GenericPlainData, GenericPlainField, Level, MathematicalProofEvidence,
+    MathematicalProofEvidenceBatchError, PlainData, PlainField, QUOTIENT, QUOTIENT_BETA,
     QUOTIENT_BOX_PROP, QUOTIENT_COVERAGE, QUOTIENT_EFFECTIVE, QUOTIENT_ELIM, QUOTIENT_ID_CANCEL,
     QUOTIENT_ID_SYM, QUOTIENT_ID_TRANS, QUOTIENT_IND_PROP, QUOTIENT_IS_SET, QUOTIENT_LIFT,
     QUOTIENT_LIFT_BETA, QUOTIENT_PROJECT, QUOTIENT_PROP_IS_SET, QUOTIENT_SET, QUOTIENT_SOUND,
     QUOTIENT_TRANSPORT, QUOTIENT_TRANSPORT_CONST, QUOTIENT_UNIQUE, QuotientFamily, Signature,
     SignatureCheckError, Sort, Term, TermArena, TermHandle, argument_error_pair_pattern,
-    assumption_closure, certificate_assumption_closure, check_signature,
+    assumption_closure, proof_evidence_assumption_closure, check_signature,
     check_signature_with_attribution, check_type, convertible, convertible_retaining,
     declare_inductive_family, declare_mutual_inductive_family, extend_signature,
     identity_substitution, infer_sort, infer_type, instantiate, instantiate_levels,
     judgment_assumption_closure, quotient_scheme, shift, substitute, universe_parameter_arity,
-    verify_mathematical_certificate, verify_mathematical_certificates, weak_head_normalize,
+    verify_mathematical_proof_evidence, verify_mathematical_proof_evidence_batch, weak_head_normalize,
     weak_head_normalize_retaining,
 };
 pub use predicate_denotation::{
@@ -113,17 +113,17 @@ pub use predicate_denotation::{
 };
 pub use proof::subtract_antitone::{UnsignedDifference, unsigned_difference};
 pub use proof::{
-    AcceptedPremise, AcceptedProofRule, CertificateAcceptance, MathematicalCoreDecision,
-    MathematicalJudgmentReceipt, ProofError, ProofNode, ProofRule, accept_certificate,
-    accept_certificate_over_data, accept_certificate_with_machine_parameters,
-    case_exhaustion_cases, check_certificate, lift_exact_integer_order,
+    AcceptedPremise, AcceptedProofRule, ProofEvidenceAcceptance, MathematicalCoreDecision,
+    MathematicalJudgmentReceipt, ProofError, ProofNode, ProofRule, accept_proof_evidence,
+    accept_proof_evidence_over_data, accept_proof_evidence_with_machine_parameters,
+    case_exhaustion_cases, check_proof_evidence, lift_exact_integer_order,
     lift_fixed_integer_relation, lower_integer_math_literal, lower_integer_math_relation,
 };
 
-/// Build a certificate candidate for the other spelling of a fixed integer relation.
+/// Build a proof evidence record candidate for the other spelling of a fixed integer relation.
 /// A directly cited assumption or axiom can carry the requested conclusion. A
 /// derived relation first enters the premise context with its existing proof.
-/// Certificate admission checks the equivalence in either case.
+/// Proof evidence admission checks the equivalence in either case.
 pub fn restate_integer_relation(
     goal: semantic_vocabulary::Proposition,
     proof: ProofNode,
@@ -162,12 +162,12 @@ pub fn restate_integer_relation(
 
 #[cfg(test)]
 pub(crate) fn forge_term_and_assert_rejected(denoted: &mut BoundedDenotation) -> TermHandle {
-    let evidence = denoted.certificate.term;
-    denoted.certificate.term = denoted.arena.insert(Term::TwoZero);
+    let evidence = denoted.proof_evidence.term;
+    denoted.proof_evidence.term = denoted.arena.insert(Term::TwoZero);
     assert!(
-        verify_mathematical_certificate(
+        verify_mathematical_proof_evidence(
             &mut denoted.arena,
-            &denoted.certificate,
+            &denoted.proof_evidence,
             &mut Budget::default()
         )
         .is_err()

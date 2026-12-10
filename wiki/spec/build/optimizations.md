@@ -7,7 +7,7 @@ imply support for every rule, phase, or program shape.
 
 Optimizations may rely on producer-established facts only for trusted inputs
 under [Psi admission](../terminal-psi/product.md#publication-and-separate-consumption).
-Neither a certificate nor canonical encoding grants that trust. Interpreter
+Neither a proof evidence record nor canonical encoding grants that trust. Interpreter
 containment never authorizes optimizing untrusted guest claims into omitted
 checks or lowering them to native code.
 
@@ -150,7 +150,7 @@ Instruction count, code size, register pressure, compile work, and wall time are
 costs, not [logical work](../resources/logical_work.md). The Terminal work
 schedule is external deterministic accounting: exhaustion is an incomplete
 consumer outcome, not a source result, and native runs have no implicit work
-meter. Fixed-work certificates bind immutable Terminal subjects. Relocating an
+meter. Fixed-work proof evidence records bind immutable Terminal subjects. Relocating an
 op preserves its work settlement and provenance at the new site; mutable IR
 cannot invent loop charges. Evaluating optimized IR requires an explicit
 accounting contract before activation.
@@ -187,7 +187,7 @@ Suspension is an interprocedural state of the exact call, never a synthesized
 local successor. Cycles retain verifier-derived topology, loop-carried args,
 ownership fixed points, and distinct ranked, bounded, or unranked progress
 evidence under [control flow](../terminal-psi/control_flow.md). Analysis
-receipts authorize neither execution, rewrites, work certificates, nor
+receipts authorize neither execution, rewrites, work proof evidence records, nor
 publication. Rewrites must preserve or independently reconstruct cycle and
 ranking evidence required downstream.
 

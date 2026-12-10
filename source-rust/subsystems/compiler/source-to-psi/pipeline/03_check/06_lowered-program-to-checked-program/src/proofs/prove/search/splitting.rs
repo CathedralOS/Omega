@@ -1009,7 +1009,7 @@ impl<'a> Prover<'a> {
     /// term such as `(21 <<% 1) >>% 1` has one, but the kernel's denotation
     /// calls a relation `Falsehood` only between plain literals
     /// (`closed_integer_relation`). Chained as it stood, `T < T` reached
-    /// `ex_falso` undecided and the kernel refused the certificate
+    /// `ex_falso` undecided and the kernel refused the proof evidence
     /// (`RuleConclusionMismatch("predicate denotation")`), which blocked
     /// programs whose untaken arm calls a crashing state. Each closed endpoint
     /// gains one closed step to its value, as `literal_endpoint` does, so the

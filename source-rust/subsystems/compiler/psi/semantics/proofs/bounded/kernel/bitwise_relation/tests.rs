@@ -150,10 +150,10 @@ fn saved_bitwise_decision_preserves_atom_identity_and_word_type() {
             )
             .expect("replay the exact primitive after binding both arbitrary words")
             .denotation;
-            assert!(published.certificate.context.is_empty());
-            mathematical_kernel::verify_mathematical_certificate(
+            assert!(published.proof_evidence.context.is_empty());
+            mathematical_kernel::verify_mathematical_proof_evidence(
                 &mut published.arena,
-                &published.certificate,
+                &published.proof_evidence,
                 &mut mathematical_kernel::Budget::default(),
             )
             .unwrap();

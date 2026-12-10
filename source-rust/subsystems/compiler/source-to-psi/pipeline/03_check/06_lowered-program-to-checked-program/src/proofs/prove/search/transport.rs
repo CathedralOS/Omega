@@ -54,7 +54,7 @@ impl<'a> Prover<'a> {
     /// requirements, `prefix - 496` lands on 0, so `result <= last` denotes
     /// `0 + last <= last` without unfolding `prefix`'s 31 summands, which
     /// would exceed the kernel's predicate depth. Each landing is the
-    /// antisymmetry of the value's two bound certificates, and the kernel
+    /// antisymmetry of the value's two bound proof evidence records, and the kernel
     /// checks it with the transport. A definition already in the goal's
     /// closure is used as it stands; nothing is landed without both bounds.
     pub(in crate::proofs::prove) fn landed_transport(
@@ -403,7 +403,7 @@ impl<'a> Prover<'a> {
         ) {
             return true;
         }
-        // Use the same exact definitions as certificate construction. A
+        // Use the same exact definitions as proof evidence construction. A
         // checked update can expose `entry + 1 == entry + 2`: the kernel can
         // decide that comparison even though its original result was open.
         self.transported_goal(goal).is_some_and(|goal| {

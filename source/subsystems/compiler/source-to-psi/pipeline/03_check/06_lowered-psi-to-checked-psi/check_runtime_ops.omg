@@ -1485,7 +1485,7 @@ public machine check_m18_ptr_marshal(ins: |fir|::Inst, idx: u64, cs: @mutable |c
 
 // --- M19 classicality audit and Pass 3 checkers (160..=169) ---
 
-// Exhaustive classification of all 32 certificate rules (`wiki/spec/proofs/classicality.md`).
+// Exhaustive classification of all 32 proof evidence rules (`wiki/spec/proofs/classicality.md`).
 // No accepted rule maps to PROOF_FOUND_CLASSICAL (4); only SemanticAxiom (tag 2) maps to TRUSTED (3).
 public machine classify_proof_rule(rule_tag: u8) -> u8 terminates? {
     transition rule_tag {

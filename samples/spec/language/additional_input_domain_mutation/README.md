@@ -82,7 +82,7 @@ producer provenance.
   separate checks; the controls above exercise their failure boundaries.
 - Checked-to-Terminal Psi: the same normal write and call plans execute in the
   interpreter. The `Before` precondition is checked rather than made into an
-  invented return certificate. Lowering carries the lifetime of an additional
+  invented return proof evidence. Lowering carries the lifetime of an additional
   input observation separately from storage requirements. Copies and joins keep
   that distinction, and the Terminal and retained native-plan encodings preserve it.
 - Layout/provider/ABI: existing `u32` record geometry and write-only pointer

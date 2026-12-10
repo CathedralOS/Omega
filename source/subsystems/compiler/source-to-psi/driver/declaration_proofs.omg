@@ -3,7 +3,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_math_kernel}/certificate.omg as kernel;
+use {compiler_math_kernel}/proof_evidence.omg as kernel;
 use {compiler_math_kernel}/decl_expr.omg as dexpr;
 use {compiler_math_kernel}/levels.omg as levels;
 

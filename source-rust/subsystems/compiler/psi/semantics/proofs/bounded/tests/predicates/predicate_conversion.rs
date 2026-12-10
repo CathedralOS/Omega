@@ -1,5 +1,5 @@
 use crate::common::*;
-use proof_admission::{PrimitiveJudgment, ProofNode, ProofRule, check_certificate};
+use proof_admission::{PrimitiveJudgment, ProofNode, ProofRule, check_proof_evidence};
 use semantic_vocabulary::IntegerType;
 use semantic_vocabulary::{Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId};
 use std::slice::from_ref;
@@ -42,7 +42,7 @@ fn conversion_rejects_wrong_polarity_identity_type_and_unproved_child() {
                 rule: ProofRule::Assumption { index: 0 },
             },
         );
-        assert!(check_certificate(&context(), &goal, from_ref(&original), &[], &proof).is_err());
+        assert!(check_proof_evidence(&context(), &goal, from_ref(&original), &[], &proof).is_err());
     }
     let proof = converted(
         original.clone(),
@@ -51,7 +51,7 @@ fn conversion_rejects_wrong_polarity_identity_type_and_unproved_child() {
             rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
         },
     );
-    assert!(check_certificate(&context(), &original, &[], &[], &proof).is_err());
+    assert!(check_proof_evidence(&context(), &original, &[], &[], &proof).is_err());
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn same_integer_comparison_and_identity_replay_in_both_directions() {
 }
 
 #[test]
-fn unbounded_identity_certificate_replays_at_the_original_sign_and_magnitude() {
+fn unbounded_identity_proof_evidence_replays_at_the_original_sign_and_magnitude() {
     use semantic_vocabulary::{
         ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, IntegerSign,
     };
@@ -256,7 +256,7 @@ fn conversion_cannot_bypass_denotation_resource_limits() {
             rule: ProofRule::Assumption { index: 0 },
         },
     );
-    assert!(check_certificate(&context(), &deep, from_ref(&deep), &[], &proof).is_err());
+    assert!(check_proof_evidence(&context(), &deep, from_ref(&deep), &[], &proof).is_err());
 }
 
 #[test]

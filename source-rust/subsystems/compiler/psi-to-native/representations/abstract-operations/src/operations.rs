@@ -12,7 +12,7 @@ authoritative table instead of guessing storage custody from variant names.
 Every runtime-selected path element (`RuntimeIndex { index, obligation }`) is
 collected in operand order by `AbstractOperation::runtime_indices` so optimizer
 rewrites preserve the exact selector values named by discharged bounds
-certificates.
+proof_evidence.
 */
 
 use crate::{

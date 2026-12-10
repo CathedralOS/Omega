@@ -234,8 +234,8 @@ fn integer_carrier_bound(left: &ScalarTerm, right: &ScalarTerm) -> bool {
     // A parameter width has no literal endpoint, so no literal is one. Every
     // numeric address is zero or positive on every target, so an address
     // has the lower endpoint zero; its upper endpoint is the selected
-    // target's and is never assumed here (integer_certificates.md,
-    // "Elementary certificate rules").
+    // target's and is never assumed here (integer_proof_evidence.md,
+    // "Elementary proof evidence rules").
     match integer_type.carrier() {
         IntegerCarrier::Fixed => {
             Some(literal_value)

@@ -1,6 +1,6 @@
 // Positive IEEE float order chains, exact integer shift chains, and exact
 // integer cast/widen chains with interval intersection for bounded proof
-// certificates.
+// proof evidence records.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
 // {floating_point/comparison/comparison.rs,
 //  integer_rules/integer_shift/integer_shift.rs,

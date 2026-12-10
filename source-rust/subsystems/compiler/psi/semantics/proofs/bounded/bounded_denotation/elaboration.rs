@@ -27,7 +27,7 @@ pub(super) struct Elaboration<'a> {
 
 macro_rules! cert_err {
     ($e:expr) => {
-        BoundedDenotationError::Certificate($e)
+        BoundedDenotationError::ProofEvidence($e)
     };
 }
 
@@ -746,7 +746,7 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                     ps.iter().map(|p| &p.conclusion),
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 let pairs: Vec<(&Proposition, TermHandle)> =
                     ps.iter().map(|p| (&p.conclusion, ops.take(p))).collect();
                 let term = self
@@ -935,7 +935,7 @@ impl<'a> Elaboration<'a> {
                     &b.conclusion,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 let (ft, st, gt) = (
                     self.denotation.denote(&a.conclusion)?,
                     self.denotation.denote(&b.conclusion)?,
@@ -955,7 +955,7 @@ impl<'a> Elaboration<'a> {
                     &premise.conclusion,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?
+                .map_err(BoundedDenotationError::ProofEvidence)?
                 {
                     self.rules.insert(AcceptedProofRule::PredicateDenotation);
                     return self.denotation.integer_comparison_evidence(bridge, ev);
@@ -993,7 +993,7 @@ impl<'a> Elaboration<'a> {
                     equalities.iter().map(|e| &e.conclusion),
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 let evidence = self
                     .denotation
                     .compositional_transport(
@@ -1026,7 +1026,7 @@ impl<'a> Elaboration<'a> {
                     &positive.conclusion,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 self.rules.insert(AcceptedProofRule::IntegerSubtractOrder);
                 self.denotation.subtraction_evidence(
                     &difference.conclusion,
@@ -1038,7 +1038,7 @@ impl<'a> Elaboration<'a> {
             ProofRule::IntegerAddOrder { sum, positive } => {
                 let (se, pe) = (ops.take(sum), ops.take(positive));
                 add_order::check(&sum.conclusion, &positive.conclusion, &proof.conclusion)
-                    .map_err(BoundedDenotationError::Certificate)?;
+                    .map_err(BoundedDenotationError::ProofEvidence)?;
                 self.rules.insert(AcceptedProofRule::IntegerAddOrder);
                 self.denotation
                     .addition_order_evidence(&sum.conclusion, se, pe, &proof.conclusion)
@@ -1055,7 +1055,7 @@ impl<'a> Elaboration<'a> {
                     &order.conclusion,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 self.rules
                     .insert(AcceptedProofRule::IntegerSubtractAntitone);
                 self.denotation
@@ -1075,7 +1075,7 @@ impl<'a> Elaboration<'a> {
             ProofRule::IntegerOrderDiscreteness { relation } => {
                 let ev = ops.take(relation);
                 order_discreteness::check(&relation.conclusion, &proof.conclusion)
-                    .map_err(BoundedDenotationError::Certificate)?;
+                    .map_err(BoundedDenotationError::ProofEvidence)?;
                 self.rules
                     .insert(AcceptedProofRule::IntegerOrderDiscreteness);
                 if !matches!(
@@ -1094,7 +1094,7 @@ impl<'a> Elaboration<'a> {
             ProofRule::IntegerOrderWeakening { relation } => {
                 let ev = ops.take(relation);
                 integer_order_rules::order_weakening(&relation.conclusion, &proof.conclusion)
-                    .map_err(BoundedDenotationError::Certificate)?;
+                    .map_err(BoundedDenotationError::ProofEvidence)?;
                 let (pt, gt) = (
                     self.denotation.denote(&relation.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,
@@ -1122,7 +1122,7 @@ impl<'a> Elaboration<'a> {
                         &b.conclusion,
                         &proof.conclusion,
                     )
-                    .map_err(BoundedDenotationError::Certificate)?;
+                    .map_err(BoundedDenotationError::ProofEvidence)?;
                     AcceptedProofRule::IntegerLessOrEqualTransitivity
                 } else {
                     strict_order_transitivity::check(
@@ -1130,7 +1130,7 @@ impl<'a> Elaboration<'a> {
                         &b.conclusion,
                         &proof.conclusion,
                     )
-                    .map_err(BoundedDenotationError::Certificate)?;
+                    .map_err(BoundedDenotationError::ProofEvidence)?;
                     AcceptedProofRule::IntegerStrictOrderTransitivity
                 };
                 let (ft, st, gt) = (
@@ -1152,7 +1152,7 @@ impl<'a> Elaboration<'a> {
                     &backward.conclusion,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 self.rules
                     .insert(AcceptedProofRule::IntegerOrderAntisymmetry);
                 let concl = self.denotation.denote(&proof.conclusion)?;
@@ -1166,7 +1166,7 @@ impl<'a> Elaboration<'a> {
                     addend,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 self.rules
                     .insert(AcceptedProofRule::IntegerMathOrderTranslation);
                 self.denotation
@@ -1182,7 +1182,7 @@ impl<'a> Elaboration<'a> {
                     &relation.conclusion,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 self.rules.insert(AcceptedProofRule::IntegerMultiplyOrder);
                 self.denotation.multiply_order_evidence(
                     &nonnegative.conclusion,
@@ -1204,7 +1204,7 @@ impl<'a> Elaboration<'a> {
                     *endpoint,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 let (rt, et, gt) = (
                     self.denotation.denote(&relation.conclusion)?,
                     self.denotation.denote(&equality.conclusion)?,
@@ -1255,7 +1255,7 @@ impl<'a> Elaboration<'a> {
                     witness,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 if let Some(ev) = self.denotation.unsigned_subtract_bound_evidence(
                     &root_bound.conclusion,
                     root,
@@ -1458,7 +1458,7 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                     op,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 let (def, var) = self.cited_axiom(*definition_axiom)?;
                 self.rules.insert(rule);
                 self.denotation
@@ -1488,7 +1488,7 @@ impl<'a> Elaboration<'a> {
                     witness,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 let mut ax_evs = Vec::with_capacity(cits.len());
                 for &i in &cits {
                     let (_, v) = self.cited_axiom(i)?;
@@ -1515,7 +1515,7 @@ impl<'a> Elaboration<'a> {
                     witness,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::ProofEvidence)?;
                 let (mut ax_ev, mut bd_ev) = (Vec::new(), Vec::new());
                 for i in cits.semantic_axioms {
                     let (p, v) = self.cited_axiom(i)?;
@@ -1542,7 +1542,7 @@ impl<'a> Elaboration<'a> {
             ProofRule::IntegerPowerOfTwoOrder { order } => {
                 let ev = ops.take(order);
                 crate::proof::power_of_two_order::check(&order.conclusion, &proof.conclusion)
-                    .map_err(BoundedDenotationError::Certificate)?;
+                    .map_err(BoundedDenotationError::ProofEvidence)?;
                 self.rules.insert(AcceptedProofRule::IntegerPowerOfTwoOrder);
                 self.denotation.power_of_two_order_evidence(
                     &order.conclusion,
@@ -1654,7 +1654,7 @@ impl<'a> Elaboration<'a> {
     pub(super) fn finish(self, term: TermHandle) -> BoundedDenotation {
         BoundedDenotation {
             arena: self.denotation.arena,
-            certificate: MathematicalCertificate {
+            proof_evidence: MathematicalProofEvidence {
                 signature: self.denotation.declarations,
                 level_arity: 0,
                 context: self.context_bindings,

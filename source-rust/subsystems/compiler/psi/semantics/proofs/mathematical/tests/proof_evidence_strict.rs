@@ -1,7 +1,7 @@
 use mathematical_kernel::{
-    Budget, Context, Declaration, MathematicalCertificate, Signature, StrictCertificateError, Term,
-    TermArena, abstract_certificate_assumptions, check_type, infer_sort,
-    strict_certificate_context,
+    Budget, Context, Declaration, MathematicalProofEvidence, Signature, StrictProofEvidenceError, Term,
+    TermArena, abstract_proof_evidence_assumptions, check_type, infer_sort,
+    strict_proof_evidence_context,
 };
 
 #[test]
@@ -25,13 +25,13 @@ fn an_implication_keeps_both_premises_inside_its_strict_conclusion() {
         right: one,
     });
     let term = arena.insert(Term::Variable(0));
-    let input = MathematicalCertificate::with_signature(
+    let input = MathematicalProofEvidence::with_signature(
         vec![Declaration::assumption(0, two)],
         vec![first, second],
         term,
         second,
     );
-    let strict = strict_certificate_context(&mut arena, &input, &mut Budget::default())
+    let strict = strict_proof_evidence_context(&mut arena, &input, &mut Budget::default())
         .expect("each relevant premise is used only inside Strict elimination");
     assert_eq!(strict.signature, input.signature);
     assert_eq!(strict.context.len(), 2);
@@ -61,15 +61,15 @@ fn an_implication_keeps_both_premises_inside_its_strict_conclusion() {
         "Strict proof evidence cannot produce a relevant identity witness"
     );
     let closed =
-        abstract_certificate_assumptions(&mut arena, &strict, &[0], &mut Budget::default())
+        abstract_proof_evidence_assumptions(&mut arena, &strict, &[0], &mut Budget::default())
             .unwrap();
-    assert!(closed.certificate.signature.is_empty());
-    assert!(closed.certificate.context.is_empty());
+    assert!(closed.proof_evidence.signature.is_empty());
+    assert!(closed.proof_evidence.context.is_empty());
     assert!(
         infer_sort(
             &mut arena,
             &Context::empty(),
-            closed.certificate.expected,
+            closed.proof_evidence.expected,
             &mut Budget::default(),
         )
         .unwrap()
@@ -91,10 +91,10 @@ fn a_conclusion_that_observes_the_witness_is_not_reinterpreted_as_a_fact() {
         ty: two,
         value: witness,
     });
-    let input = MathematicalCertificate::closed(vec![two], term, expected);
+    let input = MathematicalProofEvidence::closed(vec![two], term, expected);
     assert!(matches!(
-        strict_certificate_context(&mut arena, &input, &mut Budget::default()),
-        Err(StrictCertificateError::DependentConclusion)
+        strict_proof_evidence_context(&mut arena, &input, &mut Budget::default()),
+        Err(StrictProofEvidenceError::DependentConclusion)
     ));
 }
 
@@ -118,16 +118,16 @@ fn a_dependent_premise_requires_its_own_full_interpretation() {
         ty: two,
         value: zero,
     });
-    let input = MathematicalCertificate::closed(vec![two, relation], term, expected);
+    let input = MathematicalProofEvidence::closed(vec![two, relation], term, expected);
     assert!(matches!(
-        strict_certificate_context(&mut arena, &input, &mut Budget::default()),
-        Err(StrictCertificateError::DependentPremise(1))
+        strict_proof_evidence_context(&mut arena, &input, &mut Budget::default()),
+        Err(StrictProofEvidenceError::DependentPremise(1))
     ));
 }
 
 #[test]
-fn a_certificate_binding_is_checked_under_its_own_prefix() {
-    use mathematical_kernel::{CoreError, Level, Sort, verify_mathematical_certificate};
+fn a_proof_evidence_binding_is_checked_under_its_own_prefix() {
+    use mathematical_kernel::{CoreError, Level, Sort, verify_mathematical_proof_evidence};
 
     let mut arena = TermArena::new();
     let universe = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
@@ -136,11 +136,11 @@ fn a_certificate_binding_is_checked_under_its_own_prefix() {
     let two = arena.insert(Term::Two);
     // With A in scope, the second binding introduces x of type A. The same
     // variable now names x, which cannot serve as the type of a third binding.
-    let accepted = MathematicalCertificate::closed(vec![universe, latest], zero, two);
-    verify_mathematical_certificate(&mut arena, &accepted, &mut Budget::default()).unwrap();
-    let refused = MathematicalCertificate::closed(vec![universe, latest, latest], zero, two);
+    let accepted = MathematicalProofEvidence::closed(vec![universe, latest], zero, two);
+    verify_mathematical_proof_evidence(&mut arena, &accepted, &mut Budget::default()).unwrap();
+    let refused = MathematicalProofEvidence::closed(vec![universe, latest, latest], zero, two);
     assert!(matches!(
-        verify_mathematical_certificate(&mut arena, &refused, &mut Budget::default()),
+        verify_mathematical_proof_evidence(&mut arena, &refused, &mut Budget::default()),
         Err(CoreError::NotASort { .. })
     ));
 }

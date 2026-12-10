@@ -148,7 +148,7 @@ impl Signature {
     }
 
     /// Creates a delta signature backed by this flat signature's immutable
-    /// declaration vector so checking a short certificate tail never clones
+    /// declaration vector so checking a short proof evidence record tail never clones
     /// the shared prefix declarations.
     pub(crate) fn fork_delta(&self, extra_capacity: usize) -> Self {
         debug_assert!(self.base.is_none(), "fork_delta requires a flat signature");

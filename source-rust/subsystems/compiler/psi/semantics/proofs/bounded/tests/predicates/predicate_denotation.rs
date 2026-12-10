@@ -44,7 +44,7 @@ fn data_identity_is_reflexive_but_distinct_subjects_need_a_premise() {
     let checked = check_predicate_denotations(&context, &reflexive, &[], &[]).unwrap();
     assert_eq!(checked.goal(), &Proposition::Truth);
     checked
-        .check_certificate(
+        .check_proof_evidence(
             &context,
             &ProofNode {
                 conclusion: Proposition::Truth,
@@ -58,13 +58,13 @@ fn data_identity_is_reflexive_but_distinct_subjects_need_a_premise() {
     assert_eq!(checked.goal(), &distinct);
     assert!(
         checked
-            .check_certificate(&context, &citation(&distinct, false))
+            .check_proof_evidence(&context, &citation(&distinct, false))
             .is_err()
     );
     let premises = [distinct.clone()];
     let checked = check_predicate_denotations(&context, &distinct, &premises, &[]).unwrap();
     checked
-        .check_certificate(&context, &citation(&distinct, false))
+        .check_proof_evidence(&context, &citation(&distinct, false))
         .unwrap();
 }
 
@@ -220,7 +220,7 @@ fn nonliteral_boolean_equality_never_asserts_either_operand() {
     let requirements = [Proposition::Equal(boolean(1), boolean(2))];
     let checked = check_predicate_denotations(&context, &goal, &requirements, &[]).unwrap();
     checked
-        .check_certificate(&context, &citation(checked.goal(), false))
+        .check_proof_evidence(&context, &citation(checked.goal(), false))
         .unwrap();
 
     let truth_goal = observe(boolean(1), true);
@@ -228,7 +228,7 @@ fn nonliteral_boolean_equality_never_asserts_either_operand() {
     let checked = check_predicate_denotations(&context, &truth_goal, &equal_only, &[]).unwrap();
     assert!(
         checked
-            .check_certificate(&context, &citation(checked.goal(), false))
+            .check_proof_evidence(&context, &citation(checked.goal(), false))
             .is_err()
     );
     let unequal = observe(term, false);
@@ -236,7 +236,7 @@ fn nonliteral_boolean_equality_never_asserts_either_operand() {
     assert!(matches!(checked.goal(), Proposition::Disjunction(_)));
     assert!(
         checked
-            .check_certificate(&context, &citation(checked.goal(), false))
+            .check_proof_evidence(&context, &citation(checked.goal(), false))
             .is_err()
     );
 }
@@ -263,17 +263,17 @@ fn normalization_does_not_hide_malformed_operand_types_or_context_changes() {
         rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
     };
     checked
-        .check_certificate(&boolean_context(), &proof)
+        .check_proof_evidence(&boolean_context(), &proof)
         .unwrap();
     let changed = PropositionContext::from_value_types([(
         ValueId::new(1).unwrap(),
         ScalarType::Integer(integer_type),
     )])
     .unwrap();
-    assert!(checked.check_certificate(&changed, &proof).is_err());
+    assert!(checked.check_proof_evidence(&changed, &proof).is_err());
     assert!(
         checked
-            .check_certificate(&PropositionContext::default(), &proof)
+            .check_proof_evidence(&PropositionContext::default(), &proof)
             .is_err()
     );
 }
@@ -289,7 +289,7 @@ fn conjunction_conversion_preserves_falsehood_and_exact_premise_order() {
     ])];
     let checked = check_predicate_denotations(&context, &goal, &requirements, &[]).unwrap();
     checked
-        .check_certificate(&context, &citation(checked.goal(), false))
+        .check_proof_evidence(&context, &citation(checked.goal(), false))
         .unwrap();
 
     let false_goal = Proposition::Conjunction(vec![goal.clone(), Proposition::Falsehood]);
@@ -297,7 +297,7 @@ fn conjunction_conversion_preserves_falsehood_and_exact_premise_order() {
     assert_eq!(checked.goal(), &Proposition::Falsehood);
     assert!(
         checked
-            .check_certificate(&context, &citation(checked.goal(), false))
+            .check_proof_evidence(&context, &citation(checked.goal(), false))
             .is_err()
     );
 }
@@ -513,12 +513,12 @@ fn ieee_and_mathematical_integer_atoms_are_preserved_without_new_laws() {
             conclusion: checked.goal().clone(),
             rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
         };
-        assert!(checked.check_certificate(&context, &proof).is_err());
+        assert!(checked.check_proof_evidence(&context, &proof).is_err());
         let requirements = [goal.clone()];
         let checked = check_predicate_denotations(&context, &goal, &requirements, &[]).unwrap();
         assert_eq!(checked.requirements(), &requirements);
         checked
-            .check_certificate(&context, &citation(checked.goal(), false))
+            .check_proof_evidence(&context, &citation(checked.goal(), false))
             .unwrap();
     }
 }

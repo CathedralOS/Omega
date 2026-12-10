@@ -26,7 +26,7 @@ fn result_searches_carry_the_spent_proof_allowance_forward_once() {
 
 // A client forwards a known lower bound to a callee whose contract has
 // alternating conjunctions and disjunctions. Both sides of the former
-// 128-frame cutoff must produce a certificate on an ordinary worker stack.
+// 128-frame cutoff must produce a proof evidence record on an ordinary worker stack.
 #[test]
 fn nested_contract_goals_use_their_counted_steps() {
     std::thread::Builder::new()
@@ -66,7 +66,7 @@ fn nested_contract_goals_use_their_counted_steps() {
                 assert!(!prover.steps_exhausted());
                 assert!(prover.remaining_steps < PROOF_STEP_BUDGET);
                 assert!(prover.remaining_steps > 0);
-                proof_admission::accept_certificate(&context, &goal, &known, &[], &proof).unwrap();
+                proof_admission::accept_proof_evidence(&context, &goal, &known, &[], &proof).unwrap();
             }
         })
         .unwrap()
@@ -193,7 +193,7 @@ mod exact_fact_index {
         let expected = node(goal.clone(), ProofRule::Assumption { index: 1 });
         assert_eq!(format!("{proof:?}"), format!("{expected:?}"));
         let accepted =
-            proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof)
+            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
                 .unwrap();
         assert_eq!(
             accepted
@@ -240,7 +240,7 @@ mod exact_fact_index {
             let proof = Prover::new(&context, &premises, &[], &values, &mut activity)
                 .prove(&goal)
                 .unwrap();
-            proof_admission::accept_certificate(&context, &goal, &premises, &[], &proof).unwrap();
+            proof_admission::accept_proof_evidence(&context, &goal, &premises, &[], &proof).unwrap();
         }
         for limit in [13, u128::from(u64::MAX)] {
             let premises = [mathematical(limit)];
@@ -263,7 +263,7 @@ mod exact_fact_index {
         let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
             .prove(&goal)
             .unwrap();
-        proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
         assert!(
             Prover::new(&context, &[], &[], &values, &mut activity)
                 .prove(&goal)
@@ -288,7 +288,7 @@ mod exact_fact_index {
             ProofRule::Primitive(PrimitiveJudgment::Truth)
         ));
         let accepted =
-            proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof)
+            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
                 .unwrap();
         assert_eq!(
             accepted
@@ -461,7 +461,7 @@ mod bound_fact_index {
         let mut prover = Prover::new(&context, &[], &[], &values, &mut activity);
         for direction in [Direction::Lower, Direction::Upper] {
             let proof = prover.arithmetic_image(&subject, direction).unwrap();
-            proof_admission::accept_certificate(&context, &proof.conclusion, &[], &[], &proof)
+            proof_admission::accept_proof_evidence(&context, &proof.conclusion, &[], &[], &proof)
                 .unwrap();
         }
         let count = IntegerMathTerm::MathValue {
@@ -479,7 +479,7 @@ mod bound_fact_index {
             let proof = prover
                 .prove(&order)
                 .unwrap_or_else(|reason| panic!("{order:?}: {reason}"));
-            proof_admission::accept_certificate(&context, &order, &[], &[], &proof).unwrap();
+            proof_admission::accept_proof_evidence(&context, &order, &[], &[], &proof).unwrap();
         }
         let decreasing = IntegerMathTerm::Add(
             Box::new(subject.clone()),
@@ -580,7 +580,7 @@ mod bound_fact_index {
                 "strict extent={strict_extent}, strict count={strict_count}: {observed:?}"
             );
             if let Ok(proof) = observed {
-                proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof)
+                proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
                     .unwrap();
             }
         }
@@ -615,7 +615,7 @@ mod bound_fact_index {
         let proof = Prover::new(&context, &assumptions, &axioms, &values, &mut activity)
             .prove(&alias_goal)
             .unwrap();
-        proof_admission::accept_certificate(&context, &alias_goal, &assumptions, &axioms, &proof)
+        proof_admission::accept_proof_evidence(&context, &alias_goal, &assumptions, &axioms, &proof)
             .unwrap();
     }
 
@@ -677,7 +677,7 @@ mod bound_fact_index {
                 bound.literal.compact(),
                 Some(IntegerValue::Unsigned(expected))
             );
-            proof_admission::accept_certificate(
+            proof_admission::accept_proof_evidence(
                 &context,
                 &bound.proof.conclusion,
                 &assumptions,
@@ -689,7 +689,7 @@ mod bound_fact_index {
     }
 
     #[test]
-    fn tied_bounds_keep_the_first_certificate_and_original_premise_ordinal() {
+    fn tied_bounds_keep_the_first_proof_evidence_and_original_premise_ordinal() {
         let values = inputs(11, 2);
         let subject = values.identity_at(0).unwrap();
         let other = values.identity_at(1).unwrap();
@@ -714,7 +714,7 @@ mod bound_fact_index {
         );
         assert_eq!(bound.proof, expected);
         assert_eq!(activity.literal_bound_fact_nodes, 1);
-        proof_admission::accept_certificate(
+        proof_admission::accept_proof_evidence(
             &context,
             &expected.conclusion,
             &assumptions,
@@ -741,7 +741,7 @@ mod bound_fact_index {
             },
         );
         assert_eq!(bound.proof, expected);
-        proof_admission::accept_certificate(&context, &goal, &raw_tie, &[], &bound.proof).unwrap();
+        proof_admission::accept_proof_evidence(&context, &goal, &raw_tie, &[], &bound.proof).unwrap();
         assert!(
             prover
                 .prove(&Proposition::LessOrEqual(value(subject), literal(8)))
@@ -765,7 +765,7 @@ mod bound_fact_index {
             .prove(&goal)
             .unwrap();
         let accepted =
-            proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof)
+            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
                 .unwrap();
         let mut cited: Vec<_> = accepted.assumptions.iter().map(|used| used.index).collect();
         cited.sort_unstable();
@@ -806,7 +806,7 @@ mod bound_fact_index {
         let mut prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
         let initial_checks = prover.activity.normalization_checks;
         let proof = prover.split(&goal).unwrap();
-        proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof)
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
             .unwrap();
         assert!(activity.normalization_checks <= initial_checks + 2);
 
@@ -881,7 +881,7 @@ mod bound_fact_index {
                 Prover::new(&context, &assumptions, &[], &values, &mut activity).prove(&goal);
             assert_eq!(result.is_ok(), succeeds);
             if let Ok(proof) = result {
-                proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof)
+                proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
                     .unwrap();
             }
         }
@@ -904,7 +904,7 @@ mod bound_fact_index {
                 .bound(subject, Direction::Upper)
                 .unwrap();
             assert_eq!(bound.literal.compact(), Some(IntegerValue::Unsigned(9)));
-            proof_admission::accept_certificate(
+            proof_admission::accept_proof_evidence(
                 &context,
                 &bound.proof.conclusion,
                 &assumptions,
@@ -1018,7 +1018,7 @@ fn symbolic_ieee_bounds_exclude_their_exact_crash_complements() {
                 .prove(&goal)
                 .unwrap();
             let accepted =
-                proof_admission::accept_certificate(&context, &goal, selected, &[], &proof)
+                proof_admission::accept_proof_evidence(&context, &goal, selected, &[], &proof)
                     .unwrap();
             assert!(accepted.semantic_axioms.is_empty());
             assert!(accepted.assumptions.iter().any(|used| used.index == index));
@@ -1046,7 +1046,7 @@ fn symbolic_ieee_bounds_exclude_their_exact_crash_complements() {
         )
         .prove(&goal)
         .unwrap();
-        proof_admission::accept_certificate(
+        proof_admission::accept_proof_evidence(
             &context,
             &goal,
             std::slice::from_ref(&unordered_lower),
@@ -1132,7 +1132,7 @@ fn float_result_meanings_decide_ieee_comparisons() {
                 let proof = Prover::new(&context, &[], &facts, &values, &mut activity)
                     .prove(&goal)
                     .unwrap();
-                proof_admission::accept_certificate(&context, &goal, &[], &facts, &proof).unwrap();
+                proof_admission::accept_proof_evidence(&context, &goal, &[], &facts, &proof).unwrap();
             }
             assert!(
                 Prover::new(
@@ -1200,7 +1200,7 @@ fn false_ieee_assumptions_use_checked_contradiction_with_the_actual_equation() {
                 .prove(&excludes_invalid);
             assert_eq!(result.is_ok(), excludes);
             if let Ok(proof) = result {
-                let accepted = proof_admission::accept_certificate(
+                let accepted = proof_admission::accept_proof_evidence(
                     &context,
                     &excludes_invalid,
                     &[],
@@ -1217,7 +1217,7 @@ fn false_ieee_assumptions_use_checked_contradiction_with_the_actual_equation() {
                 .prove(&Proposition::Falsehood);
             assert_eq!(result.is_ok(), excludes);
             if let Ok(proof) = result {
-                let accepted = proof_admission::accept_certificate(
+                let accepted = proof_admission::accept_proof_evidence(
                     &context,
                     &Proposition::Falsehood,
                     &assumptions,
@@ -1280,7 +1280,7 @@ fn a_later_named_result_can_bound_the_same_expression_more_tightly() {
         .comparison_proof(&expression, Direction::Upper, side)
         .unwrap();
     let goal = Proposition::LessOrEqual(expression, limit);
-    proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof.unwrap())
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof.unwrap())
         .unwrap();
 }
 
@@ -1310,7 +1310,7 @@ fn an_unfolded_expression_keeps_its_known_range() {
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     for goal in [lower(47), upper(58)] {
         let proof = prover.prove(&goal).unwrap();
-        proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
     }
     for goal in [lower(49), upper(56)] {
         assert!(prover.prove(&goal).is_err());
@@ -1358,7 +1358,7 @@ fn wrapping_product_bounds_stop_at_the_first_overflowing_input() {
             Proposition::LessOrEqual(result.clone(), literal(126)),
         ] {
             let proof = prover.prove(&goal).unwrap();
-            proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof)
+            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
                 .unwrap();
         }
     }
@@ -1425,7 +1425,7 @@ fn wrapping_decimal_division_and_remainder_propagate_checked_bounds() {
             Prover::new(&context, &assumptions, &axioms, &values, &mut activity).prove(&goal);
         assert_eq!(proof.is_ok(), provable);
         if let Ok(proof) = proof {
-            proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof)
+            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
                 .unwrap();
         }
     }
@@ -1475,7 +1475,7 @@ fn policy_translation_maps_bounds_only_with_the_required_headroom() {
         let mut prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
         for goal in [&dependent_bound, &ordinary_bound] {
             let proof = prover.prove(goal).unwrap();
-            proof_admission::accept_certificate(&context, goal, &assumptions, &axioms, &proof)
+            proof_admission::accept_proof_evidence(&context, goal, &assumptions, &axioms, &proof)
                 .unwrap();
         }
         assert!(
@@ -1525,7 +1525,7 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
     };
     let bound = prover.bound(id, Direction::Upper).unwrap();
     assert_eq!(bound.literal.compact(), Some(IntegerValue::Unsigned(9)));
-    proof_admission::accept_certificate(
+    proof_admission::accept_proof_evidence(
         &context,
         &bound.proof.conclusion,
         &assumptions,
@@ -1535,7 +1535,7 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
     .unwrap();
     let goal = Proposition::LessOrEqual(literal(2), result.clone());
     let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof).unwrap();
     assert!(prover.activity.in_progress_bound_reuses > 0);
 
     // With no headroom premise, 254 + 2 wraps to 0. A pending attempt to
@@ -1565,7 +1565,7 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
             Prover::new(&context, &assumptions, &axioms, &values, &mut activity).prove(&goal);
         if valid {
             let proof = proof.unwrap();
-            proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof)
+            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
                 .unwrap();
         } else {
             assert!(proof.is_err(), "254 + 2 may produce zero");
@@ -1698,7 +1698,7 @@ fn scalar_counterexamples_check_every_premise_and_semantic_axiom() {
     let mut prover = Prover::new(&context, &assumptions, &conflicting, &values, &mut activity);
     assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
     let proof = prover.prove(&Proposition::Falsehood).unwrap();
-    proof_admission::accept_certificate(
+    proof_admission::accept_proof_evidence(
         &context,
         &Proposition::Falsehood,
         &assumptions,
@@ -1777,7 +1777,7 @@ fn relaxed_variable_order_and_mixed_corner_counterexamples_stop_falsehood_splits
     let mut prover = Prover::new(&context, &contradictory, &[], &values, &mut activity);
     assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
     let proof = prover.prove(&Proposition::Falsehood).unwrap();
-    proof_admission::accept_certificate(
+    proof_admission::accept_proof_evidence(
         &context,
         &Proposition::Falsehood,
         &contradictory,
@@ -1845,7 +1845,7 @@ fn a_taken_equality_can_supply_a_counterexample_between_both_extrema() {
                 CASE_COMBINATION_BUDGET - 1
             );
         } else {
-            proof_admission::accept_certificate(
+            proof_admission::accept_proof_evidence(
                 &context,
                 &Proposition::Falsehood,
                 &assumptions,
@@ -1913,7 +1913,7 @@ fn a_counterexample_chooses_one_case_of_each_sum() {
     let mut prover = Prover::new(&context, &impossible, &[], &values, &mut activity);
     assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
     let proof = prover.prove(&Proposition::Falsehood).unwrap();
-    proof_admission::accept_certificate(
+    proof_admission::accept_proof_evidence(
         &context,
         &Proposition::Falsehood,
         &impossible,
@@ -1980,7 +1980,7 @@ fn sibling_disjunctions_in_one_premise_remain_separate_cuts() {
     )
     .prove(&goal)
     .unwrap();
-    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
     for omitted in 0..cuts.len() {
         let assumptions = [cuts[1 - omitted].clone()];
         assert!(
@@ -2034,7 +2034,7 @@ fn each_case_branch_allocates_rows_only_for_the_values_it_names() {
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     prover.remaining_case_combinations = 1;
     let proof = prover.split(&goal).unwrap();
-    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
     assert_eq!(prover.activity.started, 3, "the root and both branches");
     assert!(
         prover.activity.value_rows <= 3 * 4,
@@ -2068,7 +2068,7 @@ fn case_search_does_not_materialize_exhausted_or_active_cuts() {
     prover.remaining_case_combinations = 1;
     let proof = prover.split(&goal).unwrap();
     assert_eq!(prover.remaining_case_combinations, 0);
-    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
     assert_eq!(prover.activity.disjunction_materializations, 1);
     assert_eq!(prover.activity.started, 3);
 
@@ -2106,7 +2106,7 @@ fn case_search_does_not_materialize_exhausted_or_active_cuts() {
     let mut failed = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     assert!(failed.split(&unknown).is_none());
     assert!(failed.active_cuts.is_empty());
-    // A failed cut gives back what it took: only a certificate's case tree
+    // A failed cut gives back what it took: only a proof evidence's case tree
     // spends combinations.
     assert_eq!(
         failed.remaining_case_combinations,
@@ -2221,7 +2221,7 @@ fn remaining_capacity_bounds_the_exact_sum_and_its_use() {
         let proof = Prover::new(&context, &assumptions, axioms, &values, &mut activity)
             .prove(goal)
             .unwrap();
-        proof_admission::accept_certificate(&context, goal, &assumptions, axioms, &proof).unwrap();
+        proof_admission::accept_proof_evidence(&context, goal, &assumptions, axioms, &proof).unwrap();
         let reversed = [
             assumptions[0].clone(),
             Proposition::LessOrEqual(capacity.clone(), count.clone()),
@@ -2264,7 +2264,7 @@ fn strict_index_inside_remaining_capacity() {
     let proof = Prover::new(&context, &strict, &[], &values, &mut activity)
         .prove(&goal)
         .unwrap();
-    proof_admission::accept_certificate(&context, &goal, &strict, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &strict, &[], &proof).unwrap();
     let inclusive = [capacity, Proposition::LessOrEqual(index, count)];
     assert!(
         Prover::new(&context, &inclusive, &[], &values, &mut activity)
@@ -2308,7 +2308,7 @@ fn ieee_order_search_uses_only_connected_ordered_premises() {
     let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
         .prove(&goal)
         .unwrap();
-    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
     assert!(
         Prover::new(&context, &[], &[], &values, &mut activity)
             .prove(&goal)
@@ -2341,7 +2341,7 @@ fn ieee_order_search_uses_only_connected_ordered_premises() {
     let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
         .prove(&zero_goal)
         .unwrap();
-    proof_admission::accept_certificate(&context, &zero_goal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &zero_goal, &assumptions, &[], &proof).unwrap();
 }
 
 #[test]
@@ -2375,7 +2375,7 @@ fn ieee_equality_chains_through_signed_zeros_and_refutes_its_complement() {
     let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
         .prove(&equal)
         .unwrap();
-    proof_admission::accept_certificate(&context, &equal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &equal, &assumptions, &[], &proof).unwrap();
     let refuted = Proposition::Implication {
         premise: Box::new(relation(Kind::NotEqual, zero.clone(), value.clone())),
         conclusion: Box::new(Proposition::Falsehood),
@@ -2383,7 +2383,7 @@ fn ieee_equality_chains_through_signed_zeros_and_refutes_its_complement() {
     let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
         .prove(&refuted)
         .unwrap();
-    proof_admission::accept_certificate(&context, &refuted, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &refuted, &assumptions, &[], &proof).unwrap();
     let ordered = [
         relation(Kind::LessOrEqual, value.clone(), zero.clone()),
         relation(Kind::LessOrEqual, zero.clone(), value.clone()),
@@ -2463,7 +2463,7 @@ fn ieee_literal_and_copy_equations_reach_the_closed_kernel_judgment() {
             assert_eq!(result.is_ok(), expected);
             if let Ok(proof) = result {
                 let accepted =
-                    proof_admission::accept_certificate(&context, &goal, &[], &axioms, &proof)
+                    proof_admission::accept_proof_evidence(&context, &goal, &[], &axioms, &proof)
                         .unwrap();
                 assert_eq!(accepted.semantic_axioms.len(), 2);
             }
@@ -2494,7 +2494,7 @@ fn a_strict_comparison_proves_the_same_order_on_widened_results() {
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &premises, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_certificate(&context, &goal, &premises, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &premises, &[], &proof).unwrap();
     assert!(
         prover
             .prove(&Proposition::LessOrEqual(right, left))
@@ -2575,7 +2575,7 @@ fn compound_exact_orders_prove_value_relations_and_reject_unsound_variants() {
             .prove(goal)
             .unwrap_or_else(|err| panic!("failed on {assumptions:?} |- {goal:?}: {err}"));
         let accepted =
-            proof_admission::accept_certificate(&context, goal, &assumptions, &[], &proof).unwrap();
+            proof_admission::accept_proof_evidence(&context, goal, &assumptions, &[], &proof).unwrap();
         assert!(
             matches!(
                 accepted.mathematical_core,
@@ -2668,7 +2668,7 @@ fn compound_exact_orders_prove_value_relations_and_reject_unsound_variants() {
     )
     .prove(&signed_strict_goal)
     .unwrap();
-    let accepted = proof_admission::accept_certificate(
+    let accepted = proof_admission::accept_proof_evidence(
         &signed_context,
         &signed_strict_goal,
         &guarded,
@@ -2721,18 +2721,18 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
         prover.literal_bounds(index_id),
         (None, Some(IntegerValue::Unsigned(2)))
     );
-    let before_copies = prover.activity.bound_certificate_copies;
+    let before_copies = prover.activity.bound_proof_evidence_copies;
     assert_eq!(
         prover.literal_bounds(index_id),
         (None, Some(IntegerValue::Unsigned(2)))
     );
-    assert_eq!(prover.activity.bound_certificate_copies, before_copies);
+    assert_eq!(prover.activity.bound_proof_evidence_copies, before_copies);
     let exact_goal = Proposition::LessOrEqual(index.clone(), lit(2));
     {
         let Slot::Done(Some(bound)) =
             &prover.bounds.as_ref().unwrap().get(index_id).unwrap()[Direction::Upper.index()]
         else {
-            panic!("the offset bound must retain its completed certificate");
+            panic!("the offset bound must retain its completed proof evidence");
         };
         let mut translated = &bound.proof;
         for expected_endpoint in [1, 0] {
@@ -2778,11 +2778,11 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
                 },
             )
         );
-        proof_admission::accept_certificate(&context, &exact_goal, &assumptions, &[], &bound.proof)
+        proof_admission::accept_proof_evidence(&context, &exact_goal, &assumptions, &[], &bound.proof)
             .unwrap();
     }
     let proof = prover.prove(&exact_goal).unwrap();
-    proof_admission::accept_certificate(&context, &exact_goal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &exact_goal, &assumptions, &[], &proof).unwrap();
     assert!(
         prover
             .prove(&Proposition::LessOrEqual(index.clone(), lit(1)))
@@ -2802,7 +2802,7 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
         Proposition::LessOrEqual(lit(2), count.clone()),
     ] {
         let proof = prover.prove(&goal).unwrap();
-        proof_admission::accept_certificate(&context, &goal, &chained, &[], &proof).unwrap();
+        proof_admission::accept_proof_evidence(&context, &goal, &chained, &[], &proof).unwrap();
     }
     assert!(
         prover
@@ -2831,7 +2831,7 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
     );
     let next_goal = Proposition::LessOrEqual(next, lit(6));
     let proof = prover.prove(&next_goal).unwrap();
-    proof_admission::accept_certificate(
+    proof_admission::accept_proof_evidence(
         &context,
         &next_goal,
         &ssa_assumptions,
@@ -2876,7 +2876,7 @@ fn numeric_conclusions_use_checked_implications_and_keep_their_premises() {
         .prove(&goal)
         .unwrap();
     let accepted =
-        proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
     assert_eq!(accepted.assumptions.len(), 2);
     let observed = ScalarTerm::value(read, ScalarType::Integer(byte));
     let literal = ScalarTerm::integer(byte, IntegerValue::Unsigned(7)).unwrap();
@@ -2892,7 +2892,7 @@ fn numeric_conclusions_use_checked_implications_and_keep_their_premises() {
         .prove(&equality)
         .unwrap();
     let accepted =
-        proof_admission::accept_certificate(&context, &equality, &reversed, &[], &proof).unwrap();
+        proof_admission::accept_proof_evidence(&context, &equality, &reversed, &[], &proof).unwrap();
     assert_eq!(accepted.assumptions.len(), 2);
 
     for missing in [
@@ -2979,7 +2979,7 @@ fn unsigned_carrier_endpoint_uses_the_existing_checked_primitive() {
         proof.rule,
         ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound)
     ));
-    let accepted = proof_admission::accept_certificate(&context, &goal, &[], &[], &proof).unwrap();
+    let accepted = proof_admission::accept_proof_evidence(&context, &goal, &[], &[], &proof).unwrap();
     assert!(accepted.assumptions.is_empty());
     assert!(accepted.semantic_axioms.is_empty());
 
@@ -3036,12 +3036,12 @@ fn falsehood_implications_do_not_restart_the_same_contradiction_search() {
     assert_eq!(activity.contradiction_searches, 1);
 
     // A proved antecedent still eliminates its implication, with both actual
-    // assumptions cited in the certificate.
+    // assumptions cited in the proof evidence.
     let assumptions = [excludes.clone(), premise];
     let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
         .prove(&Proposition::Falsehood)
         .unwrap();
-    let accepted = proof_admission::accept_certificate(
+    let accepted = proof_admission::accept_proof_evidence(
         &context,
         &Proposition::Falsehood,
         &assumptions,
@@ -3061,7 +3061,7 @@ fn falsehood_implications_do_not_restart_the_same_contradiction_search() {
     let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
         .prove(&Proposition::Falsehood)
         .unwrap();
-    proof_admission::accept_certificate(
+    proof_admission::accept_proof_evidence(
         &context,
         &Proposition::Falsehood,
         &assumptions,
@@ -3072,7 +3072,7 @@ fn falsehood_implications_do_not_restart_the_same_contradiction_search() {
 }
 
 #[test]
-fn contradictory_strict_orders_discharge_an_unrelated_goal_with_an_admitted_certificate() {
+fn contradictory_strict_orders_discharge_an_unrelated_goal_with_an_admitted_proof_evidence() {
     use semantic_vocabulary::{IntegerType, IntegerValue};
     let mut activity = ProofSearchActivity::default();
     let signed = IntegerType::new(IntegerSign::Signed, 32).unwrap();
@@ -3106,16 +3106,16 @@ fn contradictory_strict_orders_discharge_an_unrelated_goal_with_an_admitted_cert
         let result = Prover::new(&context, &assumptions, &[], &values, &mut activity).prove(&goal);
         assert_eq!(result.is_ok(), inconsistent);
         if let Ok(proof) = result {
-            proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof)
+            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
                 .unwrap();
         }
     }
 }
 
 #[test]
-fn dense_order_arrivals_copy_only_the_bounds_the_certificate_uses() {
+fn dense_order_arrivals_copy_only_the_bounds_the_proof_evidence_uses() {
     // The relations have quadratic size, but they all carry the same endpoint.
-    // Replaying equal endpoints must not copy a growing certificate per edge.
+    // Replaying equal endpoints must not copy a growing proof evidence record per edge.
     for count in [4, 8, 16] {
         let integer = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
         let scalar_type = ScalarType::Integer(integer);
@@ -3150,14 +3150,14 @@ fn dense_order_arrivals_copy_only_the_bounds_the_certificate_uses() {
         let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
         let proof = prover.prove(&goal).unwrap();
         let accepted =
-            proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof)
+            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
                 .unwrap();
         assert!(accepted.assumptions.iter().any(|used| used.index == 0));
         assert!(accepted.assumptions.iter().any(|used| used.index > 0));
         assert!(
-            prover.activity.bound_certificate_copies <= count,
+            prover.activity.bound_proof_evidence_copies <= count,
             "{} copies for {count} subjects",
-            prover.activity.bound_certificate_copies,
+            prover.activity.bound_proof_evidence_copies,
         );
 
         // Without the literal arrival, all subjects can be 10. Keep this
@@ -3207,14 +3207,14 @@ fn an_undecided_comparison_does_not_copy_its_endpoint_proofs() {
     // which the next comparison can use without searching again.
     assert!(prover.compare(&left, &right, true).is_err());
     assert_eq!(prover.activity.bound_value_searches, 2);
-    assert_eq!(prover.activity.bound_certificate_copies, 0);
+    assert_eq!(prover.activity.bound_proof_evidence_copies, 0);
 
     let proof = prover.compare(&left, &right, false).unwrap();
     assert_eq!(prover.activity.bound_value_searches, 2);
-    assert_eq!(prover.activity.bound_certificate_copies, 2);
+    assert_eq!(prover.activity.bound_proof_evidence_copies, 2);
     let goal = Proposition::LessOrEqual(left, right);
     let accepted =
-        proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
     assert_eq!(
         accepted
             .assumptions
@@ -3263,7 +3263,7 @@ fn discarded_compound_endpoints_keep_queries_without_copying_their_bound() {
         prover.bounds.as_ref().unwrap().get(limit_id).unwrap()[Direction::Upper.index()],
         Slot::Unknown
     ));
-    let before_copies = prover.activity.bound_certificate_copies;
+    let before_copies = prover.activity.bound_proof_evidence_copies;
     let before_signs = prover.activity.sign_queries;
     assert_eq!(
         prover.bound_literal(subject_id, Direction::Upper),
@@ -3276,11 +3276,11 @@ fn discarded_compound_endpoints_keep_queries_without_copying_their_bound() {
     ));
     // The sign query may use the offset proof. Discarding the weaker bound
     // needs no additional copy of the limit proof.
-    assert!(prover.activity.bound_certificate_copies - before_copies <= 1);
+    assert!(prover.activity.bound_proof_evidence_copies - before_copies <= 1);
     let goal = Proposition::LessOrEqual(subject.clone(), literal(5));
     let proof = prover.prove(&goal).unwrap();
     let accepted =
-        proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
     assert_eq!(
         accepted
             .assumptions
@@ -3342,7 +3342,7 @@ fn selected_relation_bounds_keep_strict_steps_and_equality_direction() {
                 .prove(&goal)
                 .unwrap();
             let accepted =
-                proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof)
+                proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
                     .unwrap();
             assert!(accepted.assumptions.iter().any(|used| used.index == 0));
             assert!(accepted.assumptions.iter().any(|used| used.index == 1));
@@ -3392,7 +3392,7 @@ fn refutation_without_a_closed_endpoint_skips_bound_work() {
             .refute(&assumptions[0], |_, _| Some(local), &Proposition::Falsehood)
             .is_none()
     );
-    let copied_for_refutation = prover.activity.bound_certificate_copies;
+    let copied_for_refutation = prover.activity.bound_proof_evidence_copies;
     assert_eq!(
         prover.remaining_case_combinations,
         CASE_COMBINATION_BUDGET - 1
@@ -3439,7 +3439,7 @@ fn literal_endpoint_refutation_keeps_the_actual_conflicting_premises() {
         let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
             .prove(&Proposition::Falsehood)
             .unwrap();
-        let accepted = proof_admission::accept_certificate(
+        let accepted = proof_admission::accept_proof_evidence(
             &context,
             &Proposition::Falsehood,
             &assumptions,
@@ -3506,7 +3506,7 @@ fn a_compound_direct_endpoint_tightens_a_raw_tie_by_its_strict_step() {
     let goal = Proposition::LessOrEqual(subject.clone(), literal(4));
     let proof = prover.prove(&goal).unwrap();
     let accepted =
-        proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
     for required in [1, 2, 3] {
         assert!(
             accepted
@@ -3556,15 +3556,15 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
     );
     let before_nodes = prover.activity.compound_order_fact_nodes;
     let before_signs = prover.activity.sign_queries;
-    let before_copies = prover.activity.bound_certificate_copies;
+    let before_copies = prover.activity.bound_proof_evidence_copies;
     assert_eq!(
         prover.bound_literal(subject_id, Direction::Upper),
         Some(IntegerValue::Unsigned(5))
     );
     assert_eq!(prover.activity.sign_queries - before_signs, 1);
     // The sign query may settle `0 < offset` from the fact `1 <= offset`
-    // without copying the offset's bound certificate.
-    assert!(prover.activity.bound_certificate_copies - before_copies <= 1);
+    // without copying the offset's bound proof evidence.
+    assert!(prover.activity.bound_proof_evidence_copies - before_copies <= 1);
     assert!(
         matches!(&prover.bounds.as_ref().unwrap().get(limit_id).unwrap()[Direction::Upper.index()],
         Slot::Done(Some(bound)) if bound.literal.compact() == Some(IntegerValue::Unsigned(9)))
@@ -3573,7 +3573,7 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
     let goal = Proposition::LessOrEqual(subject.clone(), literal(5));
     let proof = prover.prove(&goal).unwrap();
     let accepted =
-        proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
     assert_eq!(
         accepted
             .assumptions
@@ -3605,12 +3605,12 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
             let goal = Prover::oriented(&subject, literal(8), direction);
             let proof = prover.prove(&goal).unwrap();
             let accepted =
-                proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof)
+                proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
                     .unwrap();
             for index in [0, 1] {
                 assert!(accepted.assumptions.iter().any(|used| used.index == index));
             }
-            // Which search finds the bound is not pinned: the certificate
+            // Which search finds the bound is not pinned: the proof evidence
             // must cite both premises, and the exact offset must survive.
             let beyond = match direction {
                 Direction::Upper => 7,
@@ -3681,7 +3681,7 @@ fn sixty_four_goal_relevant_combinations_prove_beside_unrelated_disjunctions() {
     assert_eq!(prover.remaining_case_combinations, 0);
     assert!(!prover.case_combinations_exhausted);
     assert_eq!(prover.activity.disjunction_materializations, 63);
-    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
 }
 
 #[test]
@@ -3766,7 +3766,7 @@ fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
         let mut prover = Prover::new(&ctx, &assumptions, &[], &values, &mut activity);
         let found = prover.literal_bounds(id);
         let proved = prover.prove(&required).ok().is_some_and(|proof| {
-            proof_admission::accept_certificate(&ctx, &required, &assumptions, &[], &proof).is_ok()
+            proof_admission::accept_proof_evidence(&ctx, &required, &assumptions, &[], &proof).is_ok()
         });
         assert_eq!(found, expected, "{assumptions:?}");
         assert!(proved, "{required:?}");
@@ -3822,7 +3822,7 @@ fn equal_strides_prove_the_cross_product_only_with_both_footprints() {
         let result = prover.prove(&goal);
         assert_eq!(result.is_ok(), valid, "{facts:?}: {result:?}");
         if let Ok(proof) = result {
-            proof_admission::verify_bounded_certificate(
+            proof_admission::verify_bounded_proof_evidence(
                 &context,
                 &goal,
                 &facts,
@@ -3871,7 +3871,7 @@ fn equal_through_equations_cites_only_reachable_first_wins_equalities() {
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let proof = prover.equal_through_equations(&goal).unwrap();
     let accepted =
-        proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
     let used: Vec<usize> = accepted.assumptions.iter().map(|used| used.index).collect();
     assert_eq!(used, vec![0, 1, 2]);
 }
@@ -3915,7 +3915,7 @@ fn branch_refutation_offsets_assumption_index_for_restated_math_bound() {
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
 }
 
 #[test]
@@ -3962,7 +3962,7 @@ fn unit_disjunction_pre_refutation_offsets_assumption_index_for_restated_order()
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
     assert!(prover.unit_disjunction_state.contains(&1));
 }
 
@@ -4013,7 +4013,7 @@ fn zeroed_utf8_byte_cases_follow_from_their_impossible_premises() {
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &[], &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_certificate(&context, &goal, &[], &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &[], &[], &proof).unwrap();
 }
 
 #[test]
@@ -4068,7 +4068,7 @@ fn deep_saturating_contract_equality_chain_proves_on_two_mib_stack() {
             );
             let goal = Proposition::LessOrEqual(scalar(depth), lit(i128::from(depth) + 10));
             let proof = prover.prove(&goal).unwrap();
-            proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof)
+            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
                 .unwrap();
         })
         .unwrap();
@@ -4187,10 +4187,10 @@ fn bitwise_prefix_goal(
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
     // `None` when unproved or refused by the kernel; otherwise whether the
-    // certificate used the within-prefix form.
+    // proof evidence used the within-prefix form.
     let proof = prover.prove(&goal).ok()?;
     let accepted =
-        proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof).ok()?;
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof).ok()?;
     Some(
         accepted
             .rules
@@ -4313,7 +4313,7 @@ fn open_self_containing_sum_image_fails_without_exhausting_steps() {
     let mut prover = Prover::new(&context, &positive_assumptions, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
     assert!(!prover.steps_exhausted());
-    proof_admission::accept_certificate(&context, &goal, &positive_assumptions, &[], &proof)
+    proof_admission::accept_proof_evidence(&context, &goal, &positive_assumptions, &[], &proof)
         .unwrap();
 }
 
@@ -4364,7 +4364,7 @@ fn mutual_open_sum_cycle_terminates_cleanly_at_landing_limit() {
     // An independent provable goal afterward must still succeed.
     let provable = Proposition::LessOrEqual(scalar(3), scalar(6));
     let proof = prover.prove(&provable).unwrap();
-    proof_admission::accept_certificate(&context, &provable, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &provable, &assumptions, &[], &proof).unwrap();
 
     // Even when `x <= limit` becomes provable under a branch/different prover with `x <= 5`,
     // clean failure caching on truncated searches must not reject a direct fact.
@@ -4372,7 +4372,7 @@ fn mutual_open_sum_cycle_terminates_cleanly_at_landing_limit() {
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let proof = prover.prove(&unprovable).unwrap();
-    proof_admission::accept_certificate(&context, &unprovable, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &unprovable, &assumptions, &[], &proof).unwrap();
 }
 
 #[test]
@@ -4457,7 +4457,7 @@ fn nested_interior_sum_edges_do_not_recurse_reentrantly() {
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let provable = Proposition::LessThan(sums[0].clone(), sums[1].clone());
     let proof = prover.prove(&provable).unwrap();
-    proof_admission::accept_certificate(&context, &provable, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &provable, &assumptions, &[], &proof).unwrap();
 }
 
 #[test]
@@ -4569,7 +4569,7 @@ fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let proof = prover.prove(&valid_goal).unwrap();
     assert_eq!(prover.activity.disjunction_materializations, 0);
-    proof_admission::accept_certificate(&context, &valid_goal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &valid_goal, &assumptions, &[], &proof).unwrap();
 
     // Negative twin: 744 is 1 below the worst-case arm sum and must be rejected.
     let too_tight = Proposition::LessOrEqual(scalar(11), lit(744));
@@ -4627,7 +4627,7 @@ fn linear_equations_preserve_weighted_decimal_budget() {
         let result = prover.prove(&goal);
         assert_eq!(result.is_ok(), valid, "decrement {decrement}: {result:?}");
         if let Ok(proof) = result {
-            proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof)
+            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
                 .unwrap();
         }
     }
@@ -4693,8 +4693,8 @@ fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
     let mut prover = Prover::new(&context, &req_assumptions, &[], &values, &mut activity);
     let proof2 = prover.prove(&goal2).unwrap();
     let proof7 = prover.prove(&goal7).unwrap();
-    proof_admission::accept_certificate(&context, &goal2, &req_assumptions, &[], &proof2).unwrap();
-    proof_admission::accept_certificate(&context, &goal7, &req_assumptions, &[], &proof7).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal2, &req_assumptions, &[], &proof2).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal7, &req_assumptions, &[], &proof7).unwrap();
 
     // Negative twin 1: `6 * stride + len <= length` does NOT prove `s7 + len <= length`.
     let six_stride_plus_len = ScalarTerm::exact_integer_add(
@@ -4719,7 +4719,7 @@ fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &guard_assumptions, &[], &values, &mut activity);
     let proof_guard = prover.prove(&goal2).unwrap();
-    proof_admission::accept_certificate(&context, &goal2, &guard_assumptions, &[], &proof_guard)
+    proof_admission::accept_proof_evidence(&context, &goal2, &guard_assumptions, &[], &proof_guard)
         .unwrap();
 
     // Negative twin 2: `stride <= length - len` only covers `s1`, not `s2`.
@@ -4785,7 +4785,7 @@ fn signed_multi_stride_requires_nonnegative_stride_proof() {
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &positive, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_certificate(&context, &goal, &positive, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &positive, &[], &proof).unwrap();
 }
 
 // A fixed-array UTF-8 obligation expands to several implications per byte
@@ -4852,7 +4852,7 @@ fn vacuous_implication_premises_refute_in_place_without_exhausting_steps() {
     let proof = prover.prove(&goal).unwrap();
     assert!(!prover.steps_exhausted());
     assert_eq!(activity.started, 1);
-    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
 
     // Negative twin: relaxing byte 0 to `<= 0xE0` leaves `b0 == 0xE0` possible.
     let mut negative = assumptions;
@@ -4922,7 +4922,7 @@ fn unit_disjunctions_propagate_before_exponential_branching() {
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
     assert!(!prover.steps_exhausted());
-    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
 
     // Negative twin: without `stride != 0`, `storage_len == 0` stays possible
     // and `merged_base == expected_base` must not be proved.
@@ -4988,7 +4988,7 @@ fn repeated_refutation_checks_preserve_scoped_bounds_and_unit_disjunction_state(
         conclusion: Box::new(Proposition::LessOrEqual(lit(99), z.clone())),
     };
     let proof1 = prover.prove(&first).unwrap();
-    proof_admission::accept_certificate(&context, &first, &assumptions, &[], &proof1).unwrap();
+    proof_admission::accept_proof_evidence(&context, &first, &assumptions, &[], &proof1).unwrap();
     assert!(!prover.scoped_bounds.is_empty());
 
     let second = Proposition::Implication {
@@ -4996,11 +4996,11 @@ fn repeated_refutation_checks_preserve_scoped_bounds_and_unit_disjunction_state(
         conclusion: Box::new(Proposition::LessOrEqual(lit(77), z.clone())),
     };
     let proof2 = prover.prove(&second).unwrap();
-    proof_admission::accept_certificate(&context, &second, &assumptions, &[], &proof2).unwrap();
+    proof_admission::accept_proof_evidence(&context, &second, &assumptions, &[], &proof2).unwrap();
 
     let unit_goal = Proposition::LessOrEqual(lit(1), z.clone());
     let proof3 = prover.prove(&unit_goal).unwrap();
-    proof_admission::accept_certificate(&context, &unit_goal, &assumptions, &[], &proof3).unwrap();
+    proof_admission::accept_proof_evidence(&context, &unit_goal, &assumptions, &[], &proof3).unwrap();
     assert!(prover.unit_disjunction_state.contains(&1));
 
     // Negative twin: a satisfiable premise (`y <= 15`) must not refute, and
@@ -5107,7 +5107,7 @@ fn interior_sum_edges_memoize_without_exhausting_step_budget() {
     let mut prover = Prover::new(&context, &positive, &pos_axioms, &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
     assert!(!prover.steps_exhausted());
-    proof_admission::accept_certificate(&context, &goal, &positive, &pos_axioms, &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &positive, &pos_axioms, &proof).unwrap();
 
     // Negative twin: clamping at 65_536 instead of 65_535 must be refused cleanly
     // without exhausting the proof search step budget.
@@ -5225,7 +5225,7 @@ fn unit_disjunction_refutation_offsets_nested_binder_assumption_index() {
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &positive, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
-    proof_admission::accept_certificate(&context, &goal, &positive, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &positive, &[], &proof).unwrap();
 
     // Negative twin: relaxing the upper arm to `x <= 64` leaves `63 < x`
     // satisfiable (`x == 64`), so `1 <= z` must be refused.

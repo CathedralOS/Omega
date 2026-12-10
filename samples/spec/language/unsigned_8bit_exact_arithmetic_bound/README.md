@@ -6,7 +6,7 @@ Every place performs the same operation: bound two 8-bit unsigned operands (`lhs
 
 - **Claim ticket:** `76cb87b0bf5c409a885a09cd24e1a9eb` (row closure, `factsr1-pins-fd`); the row content was authored at `e854525acbd`.
 - **Obligation class:** Exact-arithmetic proof obligation (decision 17: `may overflow \`u8\``) over a synthesized post-addition interval, and range-contract transport (`requires` / `ensures`).
-- **Specification references:** [numeric values](wiki/spec/language/numeric_values.md), [integer certificates](wiki/spec/terminal-psi/integer_certificates.md), [domains](wiki/spec/language/domains.md).
+- **Specification references:** [numeric values](wiki/spec/language/numeric_values.md), [integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), [domains](wiki/spec/language/domains.md).
 
 ## Places
 

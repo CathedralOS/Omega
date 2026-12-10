@@ -86,7 +86,7 @@ fn closed_mathematical_negation_requires_a_false_relation() {
             rule: crate::ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
         };
         assert_eq!(
-            crate::accept_certificate(&PropositionContext::default(), &goal, &[], &[], &proof)
+            crate::accept_proof_evidence(&PropositionContext::default(), &goal, &[], &[], &proof)
                 .is_ok(),
             accepted
         );

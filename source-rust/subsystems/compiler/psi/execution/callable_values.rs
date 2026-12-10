@@ -85,7 +85,7 @@ pub struct TerminalMachineDescriptor {
     pub machine: MachineId,
     pub origin: TerminalMachineDescriptorOrigin,
     pub refinement_obligations: Vec<ObligationId>,
-    pub refinement_evidence: Vec<crate::CertificateEnvelope>,
+    pub refinement_evidence: Vec<crate::ProofEvidenceEnvelope>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

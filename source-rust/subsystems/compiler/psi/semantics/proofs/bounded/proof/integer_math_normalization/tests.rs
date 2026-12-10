@@ -1,5 +1,5 @@
 use super::*;
-use crate::check_certificate;
+use crate::check_proof_evidence;
 use semantic_vocabulary::{
     IntegerSign, IntegerValue, PlaceId, PropositionContext, ScalarType, StructuralFieldId,
     StructuralPlaceKind, ValueId,
@@ -66,7 +66,7 @@ fn an_exact_cast_between_a_count_and_an_address_keeps_its_mathematical_value() {
             conclusion: goal.clone(),
             rule: rule.clone(),
         };
-        check_certificate(&context, &goal, &[], &[], &proof).unwrap();
+        check_proof_evidence(&context, &goal, &[], &[], &proof).unwrap();
         let wrong = equality(
             embedded,
             IntegerMathTerm::Add(
@@ -78,7 +78,7 @@ fn an_exact_cast_between_a_count_and_an_address_keeps_its_mathematical_value() {
             conclusion: wrong.clone(),
             rule,
         };
-        assert!(check_certificate(&context, &wrong, &[], &[], &forged).is_err());
+        assert!(check_proof_evidence(&context, &wrong, &[], &[], &forged).is_err());
     }
     // No exact conversion relates an address to an unbounded integer, so a
     // term spelled that way has no lift.
@@ -139,8 +139,8 @@ fn exact_address_arithmetic_preserves_its_typed_mathematical_value() {
             conclusion: goal.clone(),
             rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::ClosedIntegerRelation),
         };
-        check_certificate(&context, &goal, &[], &[], &proof).unwrap();
-        crate::verify_bounded_certificate(
+        check_proof_evidence(&context, &goal, &[], &[], &proof).unwrap();
+        crate::verify_bounded_proof_evidence(
             &context,
             &goal,
             &[],
@@ -160,9 +160,9 @@ fn exact_address_arithmetic_preserves_its_typed_mathematical_value() {
             conclusion: wrong.clone(),
             rule: proof.rule.clone(),
         };
-        assert!(check_certificate(&context, &wrong, &[], &[], &forged).is_err());
+        assert!(check_proof_evidence(&context, &wrong, &[], &[], &forged).is_err());
         assert!(
-            crate::verify_bounded_certificate(
+            crate::verify_bounded_proof_evidence(
                 &context,
                 &wrong,
                 &[],
@@ -235,8 +235,8 @@ fn total_widening_preserves_the_mathematical_integer() {
             conclusion: goal.clone(),
             rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::ClosedIntegerRelation),
         };
-        check_certificate(&context, &goal, &[], &[], &proof).unwrap();
-        crate::verify_bounded_certificate(
+        check_proof_evidence(&context, &goal, &[], &[], &proof).unwrap();
+        crate::verify_bounded_proof_evidence(
             &context,
             &goal,
             &[],
@@ -338,8 +338,8 @@ fn embedded_endpoints_preserve_projection_and_operation_meaning() {
                 conclusion: goal.clone(),
                 rule: ProofRule::Assumption { index: 0 },
             };
-            check_certificate(&context, &goal, from_ref(&requirement), &[], &proof).unwrap();
-            crate::verify_bounded_certificate(
+            check_proof_evidence(&context, &goal, from_ref(&requirement), &[], &proof).unwrap();
+            crate::verify_bounded_proof_evidence(
                 &context,
                 &goal,
                 &[requirement],
@@ -357,7 +357,7 @@ fn embedded_endpoints_preserve_projection_and_operation_meaning() {
             conclusion: wrong.clone(),
             rule: ProofRule::Assumption { index: 0 },
         };
-        assert!(check_certificate(&context, &wrong, &[mathematical], &[], &proof).is_err());
+        assert!(check_proof_evidence(&context, &wrong, &[mathematical], &[], &proof).is_err());
     }
     let other = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
     let mixed = Proposition::IntegerMathLessThan(
@@ -451,7 +451,7 @@ fn a_closed_math_relation_restates_as_the_fixed_relation_it_lifts_from() {
                 )),
             },
         );
-        check_certificate(&context, &goal, &[], &[], &proof)
+        check_proof_evidence(&context, &goal, &[], &[], &proof)
     };
     under_case(Proposition::LessOrEqual(u8_literal(160), u8_literal(0))).unwrap();
     assert!(matches!(

@@ -2,7 +2,7 @@
 
 Ratified 2026-11-10. Because Omega rejects any unproved obligation, what a
 checker proves unaided determines which programs compile. The spec already
-defined valid proofs (kernel-checked certificates) and search budgets, but not
+defined valid proofs (kernel-checked proof evidence records) and search budgets, but not
 the minimum set of proofs every checker must find automatically — meaning two
 valid checkers could disagree on the same program. The spec now fixes a floor
 every checker must discharge on its own:
@@ -49,8 +49,8 @@ Delete this note once implementation and acceptance finish.
    combinations per obligation.
 5. Run the floor outside the proof-work search budget; both parts take
    polynomial time in machine body size.
-6. Produce existing kernel certificates for every floor proof, adding no new
-   certificate rule.
+6. Produce existing kernel proof evidence records for every floor proof, adding no new
+   proof evidence rule.
 7. Report three outcomes: accepted; "does not follow from the premises in scope"
    with a counterexample assignment (for order goals); and not established (for
    everything else).
@@ -59,7 +59,7 @@ Delete this note once implementation and acceptance finish.
 
 ## Why this fragment
 
-Existing certificate rules already implement order reasoning and range
+Existing proof evidence rules already implement order reasoning and range
 propagation: `IntegerStrictOrderTransitivity`, `IntegerOrderSubstitution`,
 `IntegerMathOrderTranslation`, `IntegerOrderDiscreteness`,
 `IntegerCarrierBound`, and their neighbors cover order reasoning, while
@@ -79,14 +79,14 @@ expresses.
 
 ## Work
 
-1. Audit that every floor derivation has a certificate under existing rules,
+1. Audit that every floor derivation has a proof evidence record under existing rules,
    including literal-offset atoms and mixed-type comparisons. Close any gap by
    adding a rule rather than shrinking the floor.
 2. Make the Rust checker complete for order reasoning and report counterexample
    assignments on definite rejections.
 3. Bring the self-hosted checker in `source/psi/checking` up to the same floor.
    Because it uses difference facts and intervals without naming integer
-   certificate rules, verify its coverage against the corpus below.
+   proof evidence rules, verify its coverage against the corpus below.
 4. Add `--floor-only`.
 5. Add the shared acceptance corpus below.
 
@@ -111,4 +111,4 @@ expresses.
 ## Left out
 
 General linear combinations and window instantiation. Either can join the floor
-later once real obligations need it and kernel certificates exist.
+later once real obligations need it and kernel proof evidence records exist.

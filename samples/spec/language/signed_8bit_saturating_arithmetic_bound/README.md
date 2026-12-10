@@ -26,7 +26,7 @@ Run each place with `omega run <place>/main.omg`.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `scalar range contracts` ([TASKS.md](../../../../../TASKS.md)), the item the `signed_8bit_exact_arithmetic_bound` and `signed_8bit_wrapping_arithmetic_bound` siblings name; the earlier `numeric values` / `integer certificates` / `instruction selection` names appear in no revision of the board.
+- **Parent outcome:** `scalar range contracts` ([TASKS.md](../../../../../TASKS.md)), the item the `signed_8bit_exact_arithmetic_bound` and `signed_8bit_wrapping_arithmetic_bound` siblings name; the earlier `numeric values` / `integer proof evidence records` / `instruction selection` names appear in no revision of the board.
 - **Requirement established:** 8-bit signed integer saturating addition arithmetic bounds proof and realization (`Psi 06–08` / `Omega 00–09`), verifying that saturating addition `lhs + rhs` (denoted `lhs +| rhs`) on bounded `i8 in Saturating` operands produces a bounded sum `50i8 <= sum <= 100i8`, which proves that exact 8-bit signed subtractions `100i8 - sum` and `sum - 50i8` are provably overflow-free across all nine standard places.
 
 Full 8-layer specification and lowering evidence:
@@ -50,7 +50,7 @@ Full 8-layer specification and lowering evidence:
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA saturating addition instructions: clamped 8-bit addition on `x86_64` and signed saturating addition `sqadd` on `arm64`. Register allocation assigns register homes and activation frames honoring the `StatePlan` ceiling.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Direct PE/ELF/Mach-O images are emitted with valid machine-state footprint evidence, executing natively and agreeing with Terminal Psi (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across all hosted targets.
 
-Remaining open: dynamic runtime saturation trapping certificates, 16-bit to 64-bit multi-precision saturating arithmetic, and SIMD packed signed saturating arithmetic instructions.
+Remaining open: dynamic runtime saturation trapping proof evidence records, 16-bit to 64-bit multi-precision saturating arithmetic, and SIMD packed signed saturating arithmetic instructions.
 
 ## Build-owned target-body migration
 

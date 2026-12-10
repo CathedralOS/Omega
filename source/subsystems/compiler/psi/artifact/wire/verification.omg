@@ -126,21 +126,21 @@ public machine evidence_seal_intact(
     |wire|::bytes32_eq(actual, stored)
 }
 
-// Validate an identity-formation catalog roster: empty-certificate rule,
+// Validate an identity-formation catalog roster: empty-proof evidence rule,
 // strictly increasing declaration indices, matching origin/carrier counts,
 // non-inverted origin spans (`start <= end`), non-empty identities, and
 // in-bounds declaration indices. Mirrors `identity_formations.rs::receive_catalog`.
 public machine validate_identity_formation_rows(
     rows: @[IdentityFormationRow],
     origins: @[OriginSpan],
-    has_certificate: bool,
+    has_proof_evidence: bool,
     signature_len: u64
 ) -> u8
     terminates?
 {
     match rows.length == 0u64 {
         true ->
-            match has_certificate {
+            match has_proof_evidence {
                 true -> VERIFY_ERR_EMPTY_WITH_CERT,
                 _ -> VERIFY_OK
             },

@@ -13,7 +13,7 @@ pub(crate) use crate::structural_wire::{
     structural_signature_wire, structural_type_wire,
 };
 pub(crate) use crate::term_wire::{
-    content_wire, contract_wire, mathematical_certificate_wire, proof_declaration_wire,
+    content_wire, contract_wire, mathematical_proof_evidence_wire, proof_declaration_wire,
     proof_term_wire, proposition_wire, scalar_qualification_wire, scalar_term_wire, scalar_wire,
 };
 pub(crate) use crate::wire_fields::{self, wire};

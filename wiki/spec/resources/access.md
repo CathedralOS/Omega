@@ -33,7 +33,7 @@ type governed by the policy, while a separate target-resolved
 effect-free and terminate under compile-time admission—no boundary services,
 suspension, blocking, or unadmitted linear carriers. It may call ordinary
 layout helpers and needs no layout argument or two-argument composition trait.
-The returned plan is data, not a validation certificate: validation verifies
+The returned plan is data, not a validation proof evidence record: validation verifies
 exact schema/region correspondence, callable identity, operations, and reach,
 and establishment checks the independent layout and supply join without
 trusting intermediate calculations or asserted properties of the policy result.

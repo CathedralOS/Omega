@@ -209,7 +209,7 @@ impl ClauseIdentity {
     }
 
     /// The true builtin comparison that a checked same-type identity can
-    /// supply, or that a certificate must prove to establish this identity.
+    /// supply, or that a proof evidence record must prove to establish this identity.
     pub fn true_integer_comparison(&self) -> Option<crate::Proposition> {
         let (ty, left, right) = self.integer_subjects()?;
         let compared = ScalarTerm::integer_equal(ty, left.clone(), right.clone()).ok()?;

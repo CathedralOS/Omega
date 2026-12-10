@@ -6,7 +6,7 @@ These rules decide when a fact can justify a later obligation in Terminal Psi. P
 
 The [product admission contract](product.md#publication-and-separate-consumption) governs when a consumer may reuse producer-established judgments. A trusted producer's exact artifact keeps their subjects, substitutions, and assumption dependencies, and later stages preserve the validity rules below. A theorem name or success flag from an untrusted artifact grants no premise.
 
-Receipt requires neither rediscovering source theorems nor replaying carried certificates; the local kernel stays in source proving. Canonical proof encoding alone proves neither the encoded judgment nor its link to an executable operation.
+Receipt requires neither rediscovering source theorems nor replaying carried proof evidence records; the local kernel stays in source proving. Canonical proof encoding alone proves neither the encoded judgment nor its link to an executable operation.
 
 The interpreter enforces operation checks on actual values, storage, and permissions even for trusted artifacts. Untrusted interpretation, when admitted under containment, cannot use asserted facts to skip those checks or gain host authority, and proves no arbitrary logical claim. Optimization and native lowering may consume producer judgments only from trusted input.
 

@@ -465,7 +465,7 @@ impl ReplayScope<'_> {
         &mut self,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
-        // `finalize_callable_refinements` only attaches certificates to
+        // `finalize_callable_refinements` only attaches proof evidence records to
         // callable descriptors; `finalize_citations` only updates erased proof
         // arguments on the machines that own theorem citations.
         let mut cited_machines: Vec<MachineId> = self

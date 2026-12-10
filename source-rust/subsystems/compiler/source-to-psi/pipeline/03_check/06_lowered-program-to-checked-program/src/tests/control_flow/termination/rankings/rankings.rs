@@ -166,9 +166,9 @@ fn finite_integer_rankings_use_real_kernel_checked_edge_goals() {
                     matches!(verdicts.get(obligation), Some(Ok(Discharged::FiniteIntegerRanking(relation))) if relation.component == component && relation.carriers.len() == if tuple { 2 } else { 1 })
                 ),
                 ObligationKind::RankComparison { .. } => {
-                    let Some(Ok(Discharged::Certificate(evidence))) = verdicts.get(obligation)
+                    let Some(Ok(Discharged::ProofEvidence(evidence))) = verdicts.get(obligation)
                     else {
-                        panic!("rank edge has no certificate")
+                        panic!("rank edge has no proof evidence")
                     };
                     assert_kernel_checked(&elaboration, 1, obligation, evidence);
                     let mut consumer = elaboration.clone();
@@ -178,7 +178,7 @@ fn finite_integer_rankings_use_real_kernel_checked_edge_goals() {
                         &mut replay,
                         id(1),
                         obligation,
-                        &evidence.certificate,
+                        &evidence.proof_evidence,
                         &mut activity,
                     )
                     .unwrap();

@@ -1,8 +1,8 @@
-// Strict certificate lifting (`Squash` premise/conclusion lifting with
+// Strict proof evidence lifting (`Squash` premise/conclusion lifting with
 // postorder context-independence checking) and direct weak-head focus
 // replacement over the flat `TermNode` arena.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
-// {certificate/strict.rs, conversion.rs}` 1:1 with zero heap allocation.
+// {proof evidence/strict.rs, conversion.rs}` 1:1 with zero heap allocation.
 
 use levels.omg as lv;
 use terms_and_whnf.omg as tw;
@@ -289,7 +289,7 @@ public machine context_independent(
 // `h_0: Squash P_0, ..., h_{n-1}: Squash P_{n-1} |- Squash expected`, checking
 // context independence of all premises and `expected` and hoisting the
 // invariant `Variable(count - 1)` scrutinee outside the elimination loop.
-public machine strict_certificate_lift(
+public machine strict_proof_evidence_lift(
     arena: @mutable [|tw|::TermNode],
     arena_len: u32,
     context: @[u32],

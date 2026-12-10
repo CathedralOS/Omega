@@ -1,5 +1,5 @@
-    use crate::bounded_denotation::denote_bounded_certificate;
-    use mathematical_kernel::certificate_assumption_closure;
+    use crate::bounded_denotation::denote_bounded_proof_evidence;
+    use mathematical_kernel::proof_evidence_assumption_closure;
     use semantic_vocabulary::{
         IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
         ScalarType, ValueId,
@@ -43,7 +43,7 @@
                 })],
             },
         };
-        let checked = denote_bounded_certificate(
+        let checked = denote_bounded_proof_evidence(
             &context,
             &goal_lt,
             std::slice::from_ref(&prem_true),
@@ -52,7 +52,7 @@
         )
         .expect("v3 == true with v3 == (v1 < v2) proves v1 < v2");
         assert_eq!(
-            certificate_assumption_closure(&checked.arena, &checked.certificate).len(),
+            proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence).len(),
             3,
             "only the two integer inputs and boolean input belong in the assumption closure"
         );
@@ -80,7 +80,7 @@
                 })],
             },
         };
-        let checked_ne = denote_bounded_certificate(
+        let checked_ne = denote_bounded_proof_evidence(
             &context,
             &goal_ne,
             std::slice::from_ref(&prem_false),
@@ -89,7 +89,7 @@
         )
         .expect("v3 == false with v3 == (v1 == v2) proves v1 < v2 || v2 < v1");
         assert_eq!(
-            certificate_assumption_closure(&checked_ne.arena, &checked_ne.certificate).len(),
+            proof_evidence_assumption_closure(&checked_ne.arena, &checked_ne.proof_evidence).len(),
             3,
             "disjunctive inequality transport uses zero extra assumptions"
         );
@@ -113,7 +113,7 @@
                 })],
             },
         };
-        let checked_contra = denote_bounded_certificate(
+        let checked_contra = denote_bounded_proof_evidence(
             &context,
             &prem_false,
             std::slice::from_ref(&refl_lt),
@@ -122,7 +122,7 @@
         )
         .expect("open irreflexive v1 < v1 refutes impossible goal");
         assert_eq!(
-            certificate_assumption_closure(&checked_contra.arena, &checked_contra.certificate)
+            proof_evidence_assumption_closure(&checked_contra.arena, &checked_contra.proof_evidence)
                 .len(),
             2,
             "irreflexive contradiction uses only v1 and v3"
@@ -143,7 +143,7 @@
             },
         };
         assert!(
-            denote_bounded_certificate(
+            denote_bounded_proof_evidence(
                 &context,
                 &goal_lt,
                 std::slice::from_ref(&prem_false),
@@ -187,7 +187,7 @@
                 })],
             },
         };
-        let checked = denote_bounded_certificate(
+        let checked = denote_bounded_proof_evidence(
             &context,
             &refuted,
             std::slice::from_ref(&not_x_zero),
@@ -196,7 +196,7 @@
         )
         .expect("!(x == 0) with x == 0 transports to Truth -> Falsehood");
         assert_eq!(
-            certificate_assumption_closure(&checked.arena, &checked.certificate).len(),
+            proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence).len(),
             1,
             "only the single integer input belongs in the assumption closure"
         );
@@ -217,7 +217,7 @@
             },
         };
         assert!(
-            denote_bounded_certificate(
+            denote_bounded_proof_evidence(
                 &context,
                 &refuted,
                 std::slice::from_ref(&not_x_zero),
@@ -285,7 +285,7 @@
                 ],
             },
         };
-        denote_bounded_certificate(&context, &goal_rem, &[], &axioms, &proof_rem)
+        denote_bounded_proof_evidence(&context, &goal_rem, &[], &axioms, &proof_rem)
             .expect("closed LCG remainder folds to 58671");
 
         // Negative twin for closed remainder.
@@ -311,7 +311,7 @@
             },
         };
         assert!(
-            denote_bounded_certificate(&context, &bad_rem, &[], &axioms, &bad_proof_rem).is_err()
+            denote_bounded_proof_evidence(&context, &bad_rem, &[], &axioms, &bad_proof_rem).is_err()
         );
 
         // 2. Signed negative dividend & negative divisor quotient/remainder: `(-17) % (-5) == -2`.
@@ -344,7 +344,7 @@
                 ],
             },
         };
-        denote_bounded_certificate(&context, &goal_neg, &[], &neg_axioms, &proof_neg)
+        denote_bounded_proof_evidence(&context, &goal_neg, &[], &neg_axioms, &proof_neg)
             .expect("closed signed (-17) % (-5) folds to -2");
 
         // 3. Open-left bitwise AND mask bound: `(x ^ (x << 13)) & 255 <= 2147483647` with zero extra axioms.
@@ -381,7 +381,7 @@
                 })],
             },
         };
-        denote_bounded_certificate(
+        denote_bounded_proof_evidence(
             &context,
             &goal_le,
             &[],
@@ -412,7 +412,7 @@
                 })],
             },
         };
-        denote_bounded_certificate(
+        denote_bounded_proof_evidence(
             &context,
             &goal_and,
             &[],
@@ -442,7 +442,7 @@
                 })],
             },
         };
-        denote_bounded_certificate(
+        denote_bounded_proof_evidence(
             &context,
             &goal_or,
             &[],
@@ -506,7 +506,7 @@
                 })],
             },
         };
-        let checked = denote_bounded_certificate(
+        let checked = denote_bounded_proof_evidence(
             &context,
             &goal,
             std::slice::from_ref(&prem),
@@ -515,7 +515,7 @@
         )
         .expect("same-side comparison disjunction proves ((a > level) != (b > level)) == false");
         assert_eq!(
-            certificate_assumption_closure(&checked.arena, &checked.certificate).len(),
+            proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence).len(),
             4,
             "conjunction-to-Two transport uses zero extra assumptions"
         );
@@ -536,7 +536,7 @@
             },
         };
         assert!(
-            denote_bounded_certificate(
+            denote_bounded_proof_evidence(
                 &context,
                 &bad_goal,
                 std::slice::from_ref(&prem),
@@ -595,7 +595,7 @@
                 })],
             },
         };
-        let hazard_checked = denote_bounded_certificate(
+        let hazard_checked = denote_bounded_proof_evidence(
             &ctx2,
             &hazard_goal,
             std::slice::from_ref(&hazard_prem),
@@ -604,7 +604,7 @@
         )
         .expect("mixed boolean/equality/disequality disjunction proves (val != (a == 2)) == false");
         assert_eq!(
-            certificate_assumption_closure(&hazard_checked.arena, &hazard_checked.certificate)
+            proof_evidence_assumption_closure(&hazard_checked.arena, &hazard_checked.proof_evidence)
                 .len(),
             3,
             "mixed conjunction-to-Two transport uses zero extra assumptions"
@@ -613,7 +613,7 @@
 
     #[test]
     fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
-        use crate::{Budget, certificate_assumption_closure, verify_bounded_certificate};
+        use crate::{Budget, proof_evidence_assumption_closure, verify_bounded_proof_evidence};
         use semantic_vocabulary::{
             IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
             ScalarType, ValueId,
@@ -705,9 +705,9 @@
             },
         };
         let checked =
-            verify_bounded_certificate(&ctx, &goal, &[], &eqs, &proof, &mut Budget::default())
+            verify_bounded_proof_evidence(&ctx, &goal, &[], &eqs, &proof, &mut Budget::default())
                 .expect("chained wrapping shifts and xor verify cleanly within default budget");
-        let closure = certificate_assumption_closure(&checked.arena, &checked.certificate);
+        let closure = proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
         assert_eq!(
             closure.len(),
             9,
@@ -746,7 +746,7 @@
             (ValueId::new(2).unwrap(), ScalarType::Integer(u32_ty)),
         ])
         .unwrap();
-        let checked_shl = verify_bounded_certificate(
+        let checked_shl = verify_bounded_proof_evidence(
             &shl_ctx,
             &shl_goal,
             &[],
@@ -756,7 +756,7 @@
         )
         .expect("u32 wrapping shift left verifies cleanly without decisions");
         assert_eq!(
-            certificate_assumption_closure(&checked_shl.arena, &checked_shl.certificate).len(),
+            proof_evidence_assumption_closure(&checked_shl.arena, &checked_shl.proof_evidence).len(),
             2,
             "closed wrapping shift left must depend only on its 2 variables"
         );
@@ -811,7 +811,7 @@
                 ],
             },
         };
-        let checked_ishl = verify_bounded_certificate(
+        let checked_ishl = verify_bounded_proof_evidence(
             &ictx,
             &ishl_goal,
             &[],
@@ -821,7 +821,7 @@
         )
         .expect("signed i8 wrapping shl with wrapped count verifies cleanly");
         assert_eq!(
-            certificate_assumption_closure(&checked_ishl.arena, &checked_ishl.certificate).len(),
+            proof_evidence_assumption_closure(&checked_ishl.arena, &checked_ishl.proof_evidence).len(),
             2
         );
 
@@ -866,7 +866,7 @@
                 ],
             },
         };
-        let checked_ishr = verify_bounded_certificate(
+        let checked_ishr = verify_bounded_proof_evidence(
             &ictx,
             &ishr_goal,
             &[],
@@ -876,7 +876,7 @@
         )
         .expect("signed i8 wrapping shr with wrapped count verifies cleanly");
         assert_eq!(
-            certificate_assumption_closure(&checked_ishr.arena, &checked_ishr.certificate).len(),
+            proof_evidence_assumption_closure(&checked_ishr.arena, &checked_ishr.proof_evidence).len(),
             2
         );
 
@@ -895,7 +895,7 @@
             },
         };
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ctx,
                 &bad_goal,
                 &[],
@@ -910,7 +910,7 @@
     #[test]
     fn shift_left_with_opaque_unit_value_preserves_compositional_transport() {
         use crate::Budget;
-        use crate::bounded_denotation::verify_bounded_certificate;
+        use crate::bounded_denotation::verify_bounded_proof_evidence;
         use semantic_vocabulary::IntegerMathTerm;
 
         let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
@@ -986,7 +986,7 @@
                 equalities: eq_nodes.clone(),
             },
         };
-        verify_bounded_certificate(&ctx, &ok_goal, &[], &eqs, &ok_proof, &mut Budget::default())
+        verify_bounded_proof_evidence(&ctx, &ok_goal, &[], &eqs, &ok_proof, &mut Budget::default())
             .expect("ShiftLeft over opaque closed expression evaluating to 1 must transport");
 
         // Negative twin: `(3 ^ 2) << 2 = 4`, so `<= 3` must be refused.
@@ -1004,7 +1004,7 @@
             },
         };
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ctx,
                 &bad_goal,
                 &[],
@@ -1018,7 +1018,7 @@
 
     #[test]
     fn wrapping_shift_boolean_match_exhaustiveness_step_budget() {
-        use crate::{Budget, verify_bounded_certificate};
+        use crate::{Budget, verify_bounded_proof_evidence};
         use semantic_vocabulary::{
             IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
             ScalarType, ValueId,
@@ -1212,6 +1212,6 @@
                 }),
             ]),
         };
-        verify_bounded_certificate(&ctx, &goal, &assms, &axioms, &proof, &mut Budget::default())
+        verify_bounded_proof_evidence(&ctx, &goal, &assms, &axioms, &proof, &mut Budget::default())
             .expect("boolean equality over wrapping-shift comparison must verify within default step budget");
     }

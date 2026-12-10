@@ -248,7 +248,7 @@ fn a_false_law_by_induction_over_a_nested_inductive_is_refused() {
     );
 }
 
-/// `rebuild_id`'s published certificate, with `forge` applied to the
+/// `rebuild_id`'s published proof evidence, with `forge` applied to the
 /// recursor of the `Rose`/`Seq<Rose>` block, through the wire format a Psi
 /// consumer reads, and the kernel's verdict on it.
 fn verify_forged(
@@ -261,9 +261,9 @@ fn verify_forged(
         .iter()
         .find(|law| law.machine == "rebuild_id")
         .expect("the law is judged");
-    let mut decoded = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
+    let mut decoded = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
     // A recursor of the two-member block.
-    let signature = &mut decoded.certificate.signature;
+    let signature = &mut decoded.proof_evidence.signature;
     let recursor = signature
         .iter()
         .position(|declaration| match declaration.kind {
@@ -276,12 +276,12 @@ fn verify_forged(
         .expect("the nested block's recursor");
     forge(&mut decoded.arena, signature, recursor);
     let bytes =
-        terminal_codec::encode_mathematical_certificate(&decoded.arena, &decoded.certificate)
-            .expect("a forged certificate still encodes");
-    let mut read = terminal_codec::decode_mathematical_certificate(&bytes).unwrap();
-    proof_admission::verify_mathematical_certificate(
+        terminal_codec::encode_mathematical_proof_evidence(&decoded.arena, &decoded.proof_evidence)
+            .expect("a forged proof evidence record still encodes");
+    let mut read = terminal_codec::decode_mathematical_proof_evidence(&bytes).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut read.arena,
-        &read.certificate,
+        &read.proof_evidence,
         &mut Default::default(),
     )
     .map(|_| ())
@@ -289,7 +289,7 @@ fn verify_forged(
 
 #[test]
 fn a_published_proof_over_a_nested_inductive_checks_on_its_own() {
-    verify_forged(|_, _, _| {}).expect("the certificate as published verifies");
+    verify_forged(|_, _, _| {}).expect("the proof evidence as published verifies");
 }
 
 #[test]

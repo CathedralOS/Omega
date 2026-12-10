@@ -106,7 +106,7 @@ fn schedule_witnesses<T: Send>(
 
 /// Matches each specialized machine in a proof module to checked generic forms
 /// with the same template identity. `Carry::new` verifies exact body layout and
-/// parameter instantiation before reusing any certificate or identity proof.
+/// parameter instantiation before reusing any proof evidence or identity proof.
 fn carried_for_witness<'a>(
     witness: &Elaboration,
     forms: &'a [GenericForm],
@@ -253,7 +253,7 @@ fn has_form(forms: &[GenericForm], template: symbols::SymbolHandle) -> bool {
 }
 
 /// Maps each specialized machine in `closure` to the proved generic forms it
-/// can reuse certificates from, along with the selected implementation for each
+/// can reuse proof evidence records from, along with the selected implementation for each
 /// machine parameter.
 pub(super) fn carried<'a>(
     closure: &Elaboration,

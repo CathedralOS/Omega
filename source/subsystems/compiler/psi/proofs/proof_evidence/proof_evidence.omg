@@ -1,4 +1,4 @@
-// Port of `source-rust/subsystems/compiler/psi/proofs/certificates.rs`.
+// Port of `source-rust/subsystems/compiler/psi/proofs/proof_evidence.rs`.
 
 public const PROOF_SYSTEM_MARKER_CURRENT: u16 = 11u16;
 
@@ -13,7 +13,7 @@ public const ADMISSION_PROVIDER_FACT: u8 = 1u8;
 public const ADMISSION_CHECKED_ASSEMBLY: u8 = 2u8;
 
 public const ROUTE_KERNEL_DERIVED: u8 = 0u8;
-public const ROUTE_CERTIFICATE_DERIVED: u8 = 1u8;
+public const ROUTE_PROOF_EVIDENCE_DERIVED: u8 = 1u8;
 public const ROUTE_ADMITTED: u8 = 2u8;
 public const ROUTE_SOURCE_CHECKED: u8 = 3u8;
 
@@ -70,7 +70,7 @@ public data AdmissionEvidence [copy] {
     profile_decision: u64;
 }
 
-public data CertificateEnvelope [copy] {
+public data ProofEvidenceEnvelope [copy] {
     identity: u64;
     proof_system_marker: u16;
     root_node: u64;
@@ -79,7 +79,7 @@ public data CertificateEnvelope [copy] {
 public data EvidenceRoute [copy] {
     kind: u8;
     primitive: u8;
-    certificate: CertificateEnvelope;
+    proof_evidence: ProofEvidenceEnvelope;
     admission: AdmissionEvidence;
 }
 

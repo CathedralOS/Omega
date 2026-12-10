@@ -53,7 +53,7 @@ Applicable requirements:
   higher-universe, Const, Machine and region-dependent source-family profiles
   remain outside this row's demonstrated acceptance.
 - **Psi 06–08:** exact Type/value telescopes and proof-formal tags survive
-  checked lowering and canonical mathematical certificates. A carrier is
+  checked lowering and canonical mathematical proof evidence records. A carrier is
   recorded without an ambient context only when ordinary kernel formation
   succeeds in an empty context, then is checked again against the completed
   signature. Open carriers retain their telescope; receiving gates stay intact.
@@ -91,7 +91,7 @@ Ordered mixed arguments preserve both runtime scalar observations and erased
 formal positions. Scalar carrier identities rejoin independently formed
 checked-source carrier keys. Exact SSA arguments are compared with the trusted
 source-produced expected Terminal module; this is not a new pre-emission
-scalar-symbol attestation. Closed function certificates and their complete
+scalar-symbol attestation. Closed function proof evidence records and their complete
 assumption grants still pass ordinary kernel checking. Every instantiated Pi
 domain and result carrier must form independently in the empty context;
 unrepresented dependent or premise-carrying applications remain unsupported.

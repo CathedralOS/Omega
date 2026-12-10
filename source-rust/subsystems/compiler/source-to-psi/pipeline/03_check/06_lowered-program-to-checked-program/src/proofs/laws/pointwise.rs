@@ -404,16 +404,16 @@ pub(super) fn prove_law(
             body: proof,
         });
     }
-    // The kernel checks the proof once, as the certificate it will publish.
+    // The kernel checks the proof once, as the proof evidence it will publish.
     // That check has the whole of a law's budget. Each search for a proof
     // or a premise had one of its own, so what a search computed on the way
     // is no part of what the law costs to check.
     let mut check = Budget::default();
-    let mut certificate =
-        MathematicalCertificate::with_signature(prefix, Vec::new(), proof, statement);
-    certificate.level_arity = level_arity;
+    let mut proof_evidence =
+        MathematicalProofEvidence::with_signature(prefix, Vec::new(), proof, statement);
+    proof_evidence.level_arity = level_arity;
     let receipt =
-        MathematicalJudgmentReceipt::verify(arena, &certificate, &mut check).map_err(kernel)?;
+        MathematicalJudgmentReceipt::verify(arena, &proof_evidence, &mut check).map_err(kernel)?;
     if let Some(declared) = &law.declared {
         // Something other than the machine decides what it must prove: the
         // requirement it satisfies, or the declaration that selects it. The
@@ -478,7 +478,7 @@ pub(super) fn prove_law(
     judged(
         arena,
         law,
-        &certificate,
+        &proof_evidence,
         receipt,
         &check,
         (selected_row || body_guarantee).then_some(law.machine),

@@ -1,4 +1,4 @@
-//! Dominating knowledge indexing, connectedness filtering and certificate search.
+//! Dominating knowledge indexing, connectedness filtering and proof evidence search.
 
 use super::goals::concrete;
 use super::refusal;
@@ -7,7 +7,7 @@ use super::verification::Hypotheses;
 use crate::ProofSearchActivity;
 use crate::control_flow::graph::Graph;
 use crate::proofs::{known, prove};
-use proof_admission::{CertificateEnvelope, ProofSystemMarker};
+use proof_admission::{ProofEvidenceEnvelope, ProofSystemMarker};
 use semantic_vocabulary::{
     BlockId, EvidenceIdentity, MachineId, ObligationId, Proposition, PropositionContext,
     ScalarTerm, ValueId,
@@ -1201,7 +1201,7 @@ impl KnowledgeIndex {
 ///
 /// A long machine accumulates thousands of available facts (a layout plan
 /// that fills a 64-entry record array has over 5,000), and the kernel
-/// re-checks every certificate in the context of every premise it is given,
+/// re-checks every proof evidence in the context of every premise it is given,
 /// so passing all of them made each obligation cost time linear in the
 /// machine's size. A fact whose values are disjoint from the goal's
 /// component can only matter by contradicting the others; the caller keeps
@@ -1326,9 +1326,9 @@ fn format_raw_counterexample(counterexample: &prove::OrderCounterexample) -> Str
 
 /// Declaration formation and executable obligations search the same proof
 /// rules. Their callers provide the exact typed inputs and independent facts;
-/// the resulting certificate still needs the kernel's acceptance.
+/// the resulting proof evidence still needs the kernel's acceptance.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn search_certificate(
+pub(crate) fn search_proof_evidence(
     context: &PropositionContext,
     values: &dyn known::ProofValues,
     id: MachineId,
@@ -1340,8 +1340,8 @@ pub(crate) fn search_certificate(
     activity: &mut ProofSearchActivity,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
     diagnose: bool,
-) -> Checked<CertificateEnvelope> {
-    search_certificate_with_witnesses(
+) -> Checked<ProofEvidenceEnvelope> {
+    search_proof_evidence_with_witnesses(
         context,
         values,
         id,
@@ -1358,7 +1358,7 @@ pub(crate) fn search_certificate(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn search_certificate_with_witnesses(
+pub(crate) fn search_proof_evidence_with_witnesses(
     context: &PropositionContext,
     values: &dyn known::ProofValues,
     id: MachineId,
@@ -1371,7 +1371,7 @@ pub(crate) fn search_certificate_with_witnesses(
     activity: &mut ProofSearchActivity,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
     diagnose: bool,
-) -> Checked<CertificateEnvelope> {
+) -> Checked<ProofEvidenceEnvelope> {
     let mut prover = prove::Prover::new(context, assumptions, axioms, values, activity);
     if !diagnose {
         prover = prover.with_speculative_join_budget();
@@ -1443,7 +1443,7 @@ pub(crate) fn search_certificate_with_witnesses(
                 let mut probe_prover =
                     prove::Prover::new(context, assumptions, axioms, values, &mut probe_activity);
                 if let Ok(default_proof) = probe_prover.prove(goal)
-                    && proof_admission::accept_certificate(
+                    && proof_admission::accept_proof_evidence(
                         context,
                         goal,
                         assumptions,
@@ -1485,7 +1485,7 @@ pub(crate) fn search_certificate_with_witnesses(
             "obligation identity is not an evidence identity",
         )
     })?;
-    Ok(CertificateEnvelope {
+    Ok(ProofEvidenceEnvelope {
         identity,
         proof_system_marker: ProofSystemMarker::CURRENT,
         proof,

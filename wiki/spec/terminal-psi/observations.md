@@ -6,7 +6,7 @@
 
 ## Meaning of a profile
 
-`TerminalTraceV1` is a static observer reconstructed from the canonical module, not a log filled in at runtime. Every execution has one maximal semantic trace, and a certificate proves refinement under that reconstructed profile. Matching profile identities show only that two checks used the same observer — never that two programs behave alike without a subject-bound refinement proof.
+`TerminalTraceV1` is a static observer reconstructed from the canonical module, not a log filled in at runtime. Every execution has one maximal semantic trace, and a proof evidence record proves refinement under that reconstructed profile. Matching profile identities show only that two checks used the same observer — never that two programs behave alike without a subject-bound refinement proof.
 
 The ordered, termination-sensitive trace domain is:
 

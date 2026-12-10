@@ -308,7 +308,7 @@ proof.
 
 Recheck acquired content and candidate/project identity before publication.
 Build-generated source belongs to the checked candidate and stays in custody
-through use. Compiler transcripts, replay records, and certificate caches are
+through use. Compiler transcripts, replay records, and proof evidence caches are
 not lock acceptance.
 
 Source contracts whose proof goals are supported but unprovable from stated

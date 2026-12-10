@@ -53,7 +53,7 @@ fn admits(
     let Some(proof) = search(&prover) else {
         return false;
     };
-    proof_admission::accept_certificate(&context, goal, facts, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, goal, facts, &[], &proof).unwrap();
     true
 }
 
@@ -257,7 +257,7 @@ fn sixty_four_step_chain_replays_under_floor_only() {
     let proof = prover
         .prove(&goal)
         .expect("64-step chain is inside the required automatic floor");
-    proof_admission::accept_certificate(&context, &goal, &facts, &[], &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &facts, &[], &proof).unwrap();
 }
 
 #[test]
@@ -480,7 +480,7 @@ fn cancel_addend_proves_in_default_mode_and_refuses_under_floor_only() {
     let proof = default_prover
         .prove(&goal)
         .expect("default mode proves (a + b) - b == a");
-    proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof).unwrap();
 
     let mut floor_activity =
         ProofSearchActivity::with_mode(crate::AutomaticDischargeMode::FloorOnly);

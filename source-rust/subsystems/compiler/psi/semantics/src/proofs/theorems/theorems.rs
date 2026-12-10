@@ -950,7 +950,7 @@ pub fn denote_citation(
     supplied: &terminal_psi::TerminalMachine,
     formals: &[&TheoremContract],
     instantiated: usize,
-    derivations: &[terminal_psi::CertificateEnvelope],
+    derivations: &[terminal_psi::ProofEvidenceEnvelope],
     budget: &mut proof_admission::Budget,
 ) -> Result<proof_admission::BoundedTheorem, &'static str> {
     use terminal_psi::{ProofNode, ProofRule};
@@ -972,7 +972,7 @@ pub fn denote_citation(
         {
             return Err("theorem derivation has another role or proof system");
         }
-        proof_admission::accept_certificate_over_data(&context, goal, &data, &derivation.proof)
+        proof_admission::accept_proof_evidence_over_data(&context, goal, &data, &derivation.proof)
             .map_err(|_| "cited theorem implication was refused by the proof kernel")?;
     }
     let [actual, entry, refinement]: [ProofNode; 3] = derivations
@@ -1143,7 +1143,7 @@ mod premise_tests {
         ] {
             let proof = joined_premises_proof(&premises).unwrap();
             let context = PropositionContext::from_value_types([]).unwrap();
-            proof_admission::accept_certificate(
+            proof_admission::accept_proof_evidence(
                 &context,
                 &proof.conclusion,
                 &premises,
@@ -1166,7 +1166,7 @@ mod premise_tests {
         };
         let context = PropositionContext::from_value_types([]).unwrap();
         assert!(
-            proof_admission::accept_certificate(
+            proof_admission::accept_proof_evidence(
                 &context,
                 &proof.conclusion,
                 &premises,

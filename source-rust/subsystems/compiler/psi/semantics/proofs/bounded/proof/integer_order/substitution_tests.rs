@@ -1,5 +1,5 @@
 use super::{
-    ProofError, ProofNode, ProofRule, Proposition, PropositionContext, ValueId, check_certificate,
+    ProofError, ProofNode, ProofRule, Proposition, PropositionContext, ValueId, check_proof_evidence,
     lift_fixed_integer_relation,
 };
 use crate::PrimitiveJudgment;
@@ -82,7 +82,7 @@ fn substitution_cannot_change_order_strictness_in_either_direction() {
                 _ => unreachable!(),
             };
             assert_eq!(
-                check_certificate(&context, &proof.conclusion, &[], &axioms, &proof),
+                check_proof_evidence(&context, &proof.conclusion, &[], &axioms, &proof),
                 Err(ProofError::IntegerOrderConclusionMismatch)
             );
         }
@@ -112,7 +112,7 @@ fn substitution_rejects_endpoint_equality_and_carrier_drift() {
             }
         }
         assert!(
-            check_certificate(&context, &proof.conclusion, &[], &axioms, &proof).is_err(),
+            check_proof_evidence(&context, &proof.conclusion, &[], &axioms, &proof).is_err(),
             "mutation {mutation}"
         );
     }
@@ -125,7 +125,7 @@ fn substitution_rejects_endpoint_equality_and_carrier_drift() {
     ])
     .unwrap();
     assert!(
-        check_certificate(
+        check_proof_evidence(
             &wrong_context,
             &original.conclusion,
             &[],
@@ -140,7 +140,7 @@ fn substitution_rejects_endpoint_equality_and_carrier_drift() {
 fn strict_substitution_preserves_existing_fixed_to_math_conclusion_projection() {
     let (context, axioms, mut proof) = fixture(true, false, false);
     proof.conclusion = lift_fixed_integer_relation(&proof.conclusion).unwrap();
-    check_certificate(&context, &proof.conclusion, &[], &axioms, &proof).unwrap();
+    check_proof_evidence(&context, &proof.conclusion, &[], &axioms, &proof).unwrap();
 }
 
 #[test]

@@ -316,7 +316,7 @@ impl Scope<'_, '_> {
                 )
             })?;
         let probe = ObligationId::new(1).expect("nonzero");
-        let certificate = crate::search_certificate(
+        let proof_evidence = crate::search_proof_evidence(
             &context,
             &self.facts,
             self.diagnostic,
@@ -330,14 +330,14 @@ impl Scope<'_, '_> {
             true,
         )
         .map_err(unproved)?;
-        crate::verify_certificate(
+        crate::verify_proof_evidence(
             &context,
             self.diagnostic,
             probe,
             goal,
             &self.facts.premises,
             &self.facts.equations,
-            &certificate,
+            &proof_evidence,
         )
         .map_err(unproved)?;
         if self.facts.proved_goals.insert(goal.clone()) {

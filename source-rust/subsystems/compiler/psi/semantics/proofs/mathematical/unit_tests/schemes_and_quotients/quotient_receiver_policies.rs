@@ -6,11 +6,11 @@ use crate::unit_tests::{
     squash_intro, two, two_identity, two_one, two_quotient, two_quotient_over, two_zero, variable,
 };
 use crate::{
-    Context, CoreError, Level, MathematicalCertificate, QUOTIENT, QUOTIENT_BETA,
+    Context, CoreError, Level, MathematicalProofEvidence, QUOTIENT, QUOTIENT_BETA,
     QUOTIENT_EFFECTIVE, QUOTIENT_ELIM, QUOTIENT_ID_SYM, QUOTIENT_PROJECT, QUOTIENT_SET,
     QUOTIENT_SOUND, QuotientFamily, Signature, TermArena, assumption_closure,
-    certificate_assumption_closure, check_type, infer_type, quotient_scheme,
-    verify_mathematical_certificate,
+    proof_evidence_assumption_closure, check_type, infer_type, quotient_scheme,
+    verify_mathematical_proof_evidence,
 };
 
 fn squashed_two_quotient(arena: &mut TermArena) -> QuotientFamily {
@@ -180,7 +180,7 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
     )
     .unwrap();
 
-    let certificate = {
+    let proof_evidence = {
         let projection_identity = {
             let a = variable(&mut arena, 1);
             let left = family.project(&mut arena, a);
@@ -201,7 +201,7 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
             let body = squash(&mut arena, body);
             boxed(&mut arena, body)
         };
-        MathematicalCertificate {
+        MathematicalProofEvidence {
             signature: quotient_scheme(&mut arena),
             level_arity: 0,
             context: vec![
@@ -217,8 +217,8 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
             expected,
         }
     };
-    verify_mathematical_certificate(&mut arena, &certificate, &mut budget).unwrap();
-    let closure = certificate_assumption_closure(&arena, &certificate);
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut budget).unwrap();
+    let closure = proof_evidence_assumption_closure(&arena, &proof_evidence);
     let expected_closure: BTreeSet<u32> = [QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_EFFECTIVE]
         .into_iter()
         .collect();
@@ -232,7 +232,7 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
 /// through effectivity. With `R := λ_ _. Id Two zero one`, the bare
 /// `effective(x, x, refl)` the kernel once admitted is refused, and the
 /// same conclusion checks only under a context that assumes `R` is an
-/// equivalence, so the certificate commits to that unprovable premise.
+/// equivalence, so the proof evidence commits to that unprovable premise.
 #[test]
 fn effectivity_requires_the_relation_to_be_a_propositional_equivalence() {
     let mut arena = TermArena::new();
@@ -269,7 +269,7 @@ fn effectivity_requires_the_relation_to_be_a_propositional_equivalence() {
             .fold(effective, |function, argument| {
                 apply(&mut arena, function, argument)
             });
-        MathematicalCertificate {
+        MathematicalProofEvidence {
             signature: quotient_scheme(&mut arena),
             level_arity: 0,
             context: vec![two(&mut arena)],
@@ -278,7 +278,7 @@ fn effectivity_requires_the_relation_to_be_a_propositional_equivalence() {
         }
     };
     let error =
-        verify_mathematical_certificate(&mut arena, &unhypothesized, &mut budget).unwrap_err();
+        verify_mathematical_proof_evidence(&mut arena, &unhypothesized, &mut budget).unwrap_err();
     assert!(
         matches!(error, CoreError::ArgumentTypeMismatch { .. }),
         "effectivity without equivalence proofs proves nothing: {error:?}"
@@ -290,7 +290,7 @@ fn effectivity_requires_the_relation_to_be_a_propositional_equivalence() {
         let laws = equivalence_proofs(&mut arena, 1);
         let x = variable(&mut arena, 0);
         let p = self_identity(&mut arena, 0);
-        MathematicalCertificate {
+        MathematicalProofEvidence {
             signature: quotient_scheme(&mut arena),
             level_arity: 0,
             context: vec![
@@ -304,11 +304,11 @@ fn effectivity_requires_the_relation_to_be_a_propositional_equivalence() {
             expected: absurd,
         }
     };
-    verify_mathematical_certificate(&mut arena, &hypothesized, &mut budget).unwrap();
+    verify_mathematical_proof_evidence(&mut arena, &hypothesized, &mut budget).unwrap();
 }
 
 #[test]
-fn a_quotient_refusing_policy_distinguishes_the_same_certificate() {
+fn a_quotient_refusing_policy_distinguishes_the_same_proof_evidence() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
     let family = two_quotient(&mut arena);
@@ -332,13 +332,13 @@ fn a_quotient_refusing_policy_distinguishes_the_same_certificate() {
         let packed = sigma(&mut arena, a_domain, codomain);
         squash(&mut arena, packed)
     };
-    let quotient_certificate = MathematicalCertificate::with_signature(
+    let quotient_proof_evidence = MathematicalProofEvidence::with_signature(
         declarations.clone(),
         vec![element],
         covered,
         covered_type,
     );
-    verify_mathematical_certificate(&mut arena, &quotient_certificate, &mut budget).unwrap();
+    verify_mathematical_proof_evidence(&mut arena, &quotient_proof_evidence, &mut budget).unwrap();
 
     let identity_ab = two_identity(&mut arena, 1, 0);
     let symmetrized = {
@@ -354,33 +354,33 @@ fn a_quotient_refusing_policy_distinguishes_the_same_certificate() {
         )
     };
     let symmetrized_type = two_identity(&mut arena, 1, 2);
-    let representative_certificate = MathematicalCertificate::with_signature(
+    let representative_proof_evidence = MathematicalProofEvidence::with_signature(
         declarations.clone(),
         vec![two(&mut arena), two(&mut arena), identity_ab],
         symmetrized,
         symmetrized_type,
     );
-    verify_mathematical_certificate(&mut arena, &representative_certificate, &mut budget).unwrap();
+    verify_mathematical_proof_evidence(&mut arena, &representative_proof_evidence, &mut budget).unwrap();
 
-    let forged = MathematicalCertificate::with_signature(declarations, vec![element], covered, {
+    let forged = MathematicalProofEvidence::with_signature(declarations, vec![element], covered, {
         let carrier = two(&mut arena);
         squash(&mut arena, carrier)
     });
     let error =
-        verify_mathematical_certificate(&mut arena, &forged, &mut default_budget()).unwrap_err();
+        verify_mathematical_proof_evidence(&mut arena, &forged, &mut default_budget()).unwrap_err();
     assert!(
         matches!(error, CoreError::TypeMismatch { .. }),
-        "a forged certificate is refused before any policy runs: {error:?}"
+        "a forged proof evidence record is refused before any policy runs: {error:?}"
     );
 
-    let quotient_closure = certificate_assumption_closure(&arena, &quotient_certificate);
+    let quotient_closure = proof_evidence_assumption_closure(&arena, &quotient_proof_evidence);
     let expected_quotient_closure: BTreeSet<u32> =
         [QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_SOUND, QUOTIENT_ELIM]
             .into_iter()
             .collect();
     assert_eq!(quotient_closure, expected_quotient_closure);
     let representative_closure =
-        certificate_assumption_closure(&arena, &representative_certificate);
+        proof_evidence_assumption_closure(&arena, &representative_proof_evidence);
     assert!(
         representative_closure.is_empty(),
         "a checked definition drags no admitted assumption into the closure"

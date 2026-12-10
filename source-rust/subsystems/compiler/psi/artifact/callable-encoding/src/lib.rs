@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod catalogs;
-pub mod certificates;
+pub mod proof_evidence;
 pub mod contracts;
 pub mod evidence;
 pub mod machine_declarations;

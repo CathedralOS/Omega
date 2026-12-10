@@ -838,7 +838,7 @@ fn saved_operation_evidence_replays_the_integer_identity_premise() {
         proposition: seal.goal.clone(),
         class: ObligationClass::Derivable,
     };
-    let route = EvidenceRoute::CertificateDerived(seal.certificate.clone());
+    let route = EvidenceRoute::ProofEvidenceDerived(seal.proof_evidence.clone());
     let replay = |goal: &Obligation, assumptions: &[Proposition]| {
         verify_obligation(&context, goal, assumptions, &seal.axioms, route.as_ref())
     };
@@ -859,7 +859,7 @@ fn saved_operation_evidence_replays_the_integer_identity_premise() {
         .to_string();
     assert!(message.contains("requested ("), "{message}");
     assert!(
-        message.contains(" <= 254; certificate proves ("),
+        message.contains(" <= 254; proof evidence proves ("),
         "{message}"
     );
     assert!(message.ends_with(" <= 255"), "{message}");
@@ -883,7 +883,7 @@ fn saved_operation_evidence_replays_the_integer_identity_premise() {
     assert_eq!(
         replay(&goal, &assumptions).unwrap_err().to_string(),
         format!(
-            "certificate: assumption {index}: proof requires Identity<u8>(%{id}, 1); supplied Identity<u8>(%{id}, 2)"
+            "proof evidence: assumption {index}: proof requires Identity<u8>(%{id}, 1); supplied Identity<u8>(%{id}, 2)"
         )
     );
     let without_identity = |inputs: &[Proposition]| {

@@ -58,7 +58,7 @@ dependent_values.md: "If zero satisfies the default domain, the value is
 zero-constructible. Otherwise the type is gated: construction or checked
 qualification must establish the domain before observation." This is a
 structural judgment, not a proposition: it has no obligation row and no
-certificate.
+proof_evidence.
 
 Invariant windows (`Storage::consumptions`). The same walk, asked which of
 three writes a path meets last: the one that opened the window, a store

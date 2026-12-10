@@ -3,7 +3,7 @@
 //
 // `PackagePolicyBaseline` records one reviewed package in one exact target
 // activation for comparison, not an acceptance decision or compiler
-// certificate.
+// proof evidence.
 
 use crate::record::accessors::field_projection_accessors;
 use crate::record::{

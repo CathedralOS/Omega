@@ -1,7 +1,7 @@
 //! Transitivity between integer values whose carriers can differ. A premise
 //! bounds the difference between its two subjects. Search these bounds first,
-//! then construct a certificate for the selected facts.
-mod certificate;
+//! then construct a proof evidence record for the selected facts.
+mod proof_evidence;
 mod counterexample;
 mod offset;
 
@@ -451,12 +451,12 @@ impl Prover<'_> {
             Direction::Lower => Proposition::LessOrEqual(literal, term.clone()),
             Direction::Upper => Proposition::LessOrEqual(term.clone(), literal),
         };
-        Some((endpoint, self.order_certificate(&goal, &selected)?))
+        Some((endpoint, self.order_proof_evidence(&goal, &selected)?))
     }
 
     fn order_proof(&self, goal: &Proposition, result: Search) -> Option<ProofNode> {
         match result {
-            Search::Path(path) => self.order_certificate(goal, &path),
+            Search::Path(path) => self.order_proof_evidence(goal, &path),
             Search::Cycle(cycle) => self
                 .order_cycle(&cycle)
                 .map(|absurd| ex_falso(absurd, goal)),

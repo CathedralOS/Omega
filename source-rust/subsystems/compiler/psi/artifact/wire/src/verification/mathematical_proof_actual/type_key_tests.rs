@@ -13,7 +13,7 @@ fn theorem_type_identity_and_assumption_grants_use_their_own_signatures() {
     let mut arena = TermArena::new();
     let strict = arena.insert(Term::Sort(Sort::Strict(Level::Constant(0))));
     let proposition = constant(&mut arena, 0);
-    let required = MathematicalCertificate::with_signature(
+    let required = MathematicalProofEvidence::with_signature(
         vec![Declaration::assumption(0, strict)],
         Vec::new(),
         proposition,
@@ -21,7 +21,7 @@ fn theorem_type_identity_and_assumption_grants_use_their_own_signatures() {
     );
     let key = theorem_implication_key(&arena, &required).unwrap();
     let witness = constant(&mut arena, 1);
-    let supplied = MathematicalCertificate::with_signature(
+    let supplied = MathematicalProofEvidence::with_signature(
         vec![
             Declaration::assumption(0, strict),
             Declaration::assumption(0, proposition),
@@ -35,7 +35,7 @@ fn theorem_type_identity_and_assumption_grants_use_their_own_signatures() {
     assert_ne!(authorized_key, key);
     let actual = ProofTerm::Mathematical {
         type_identity: "required-P".into(),
-        certificate: encode_mathematical_certificate(&arena, &supplied).unwrap(),
+        proof_evidence: encode_mathematical_proof_evidence(&arena, &supplied).unwrap(),
     };
     let declared = terminal_psi::TerminalMathematicalCarrier {
         type_identity: terminal_psi::TerminalIdentityIndex(1),
@@ -89,7 +89,7 @@ fn forwarded_theorem_uses_the_source_calls_exact_proof_dependency() {
     let block = ProofTerm::Formal { position: 0 };
     let named = ProofTerm::Mathematical {
         type_identity: "same-implication".into(),
-        certificate: vec![],
+        proof_evidence: vec![],
     };
     let check = |received: &ProofTerm, trusted: &ProofTerm| {
         forwarded_proof_formal(&source[0], received, trusted, &source, &source)
@@ -115,7 +115,7 @@ fn distinct_opaque_declarations_keep_their_original_positions() {
         Declaration::assumption(0, strict),
     ];
     let carrier =
-        |ty| MathematicalCertificate::with_signature(signature.clone(), Vec::new(), ty, ty);
+        |ty| MathematicalProofEvidence::with_signature(signature.clone(), Vec::new(), ty, ty);
     assert_ne!(
         theorem_implication_key(&arena, &carrier(left)).unwrap(),
         theorem_implication_key(&arena, &carrier(right)).unwrap(),

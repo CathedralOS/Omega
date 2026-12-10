@@ -778,7 +778,7 @@ public machine test_inductive_head_match_and_iota_reduction()
     require_true(o.handle != z.handle);
 }
 
-public machine test_strict_certificate_lift_and_focus_replace()
+public machine test_strict_proof_evidence_lift_and_focus_replace()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap
     terminates?
@@ -859,12 +859,12 @@ public machine test_strict_certificate_lift_and_focus_replace()
     let ci_open: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, v0.handle, |tw|::budget_default());
     require_true(ci_open.status == |sc|::STRICT_OK && !ci_open.independent);
 
-    // Lifting a certificate with 2 closed premises wraps expected in Squash,
+    // Lifting a proof evidence record with 2 closed premises wraps expected in Squash,
     // squashes both premises, and wraps term in 2 nested SquashElims sharing
     // the hoisted `Variable(1)` scrutinee.
     let ctx_closed: [u32; 2] = [two.handle, pi_closed.handle];
     mutable out_ctx: [u32; 2] = [0u32, 0u32];
-    let lift_ok: |sc|::StrictLiftResult = |sc|::strict_certificate_lift(
+    let lift_ok: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift(
         @mutable arena[..],
         len,
         @ctx_closed[..],
@@ -888,7 +888,7 @@ public machine test_strict_certificate_lift_and_focus_replace()
 
     // Dependent premise is refused with `failed_premise == 1`.
     let ctx_dep: [u32; 2] = [two.handle, v0.handle];
-    let lift_dep: |sc|::StrictLiftResult = |sc|::strict_certificate_lift(
+    let lift_dep: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift(
         @mutable arena[..],
         len,
         @ctx_dep[..],
@@ -900,7 +900,7 @@ public machine test_strict_certificate_lift_and_focus_replace()
     require_true(lift_dep.status == |sc|::STRICT_ERR_DEPENDENT_PREMISE && lift_dep.failed_premise == 1u64);
 
     // Dependent conclusion is refused.
-    let lift_dep_c: |sc|::StrictLiftResult = |sc|::strict_certificate_lift(
+    let lift_dep_c: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift(
         @mutable arena[..],
         len,
         @ctx_closed[..],

@@ -93,17 +93,17 @@ All tests passed in all three sandboxes (147/147 in `opt_d1_payload`, 148/148 in
 | `Vector::Cons` typing | 285 steps | **0 steps** |
 | `vector_bound` theorem | 361 steps | **12 steps** |
 
-Option C's kernel validator rejected all 10 negative soundness tests: negative recursion (`Bad -> Empty`), non-strictly-positive recursion (`(Bad -> Two) -> Bad`), universe cheats (`Type 1` field in `Type 0`), bad constructor return heads, mismatched uniform parameters in return or recursive fields, strict-sort inductives, strict motives at call sites, forged strict recursors in certificates, and wrong-index `Vector::Cons`. It accepted uniform-parameterized `List<A>` and higher-order strictly-positive `Tree` (`Node : (Two -> Tree) -> Tree`) with no assumptions.
+Option C's kernel validator rejected all 10 negative soundness tests: negative recursion (`Bad -> Empty`), non-strictly-positive recursion (`(Bad -> Two) -> Bad`), universe cheats (`Type 1` field in `Type 0`), bad constructor return heads, mismatched uniform parameters in return or recursive fields, strict-sort inductives, strict motives at call sites, forged strict recursors in proof evidence records, and wrong-index `Vector::Cons`. It accepted uniform-parameterized `List<A>` and higher-order strictly-positive `Tree` (`Node : (Two -> Tree) -> Tree`) with no assumptions.
 
 Prototype notes:
 - **D1:** Encoding a 0-payload case's unit as `Fin(0) -> Fin(0)` gives definitional unit eta for free from `FinEta(0)` without extra kernel rules; existing `Sigma` eta handles multi-payload tuples.
 - **D2:** Supporting payloads required payload well-formedness checks in `PlainCtor`, raising `PlainInd`'s universe to `max(0, max_i u_i)`, and converting non-identical payload types (such as type aliases) in `PlainElim` (+511 lines in `typing.rs`).
-- **Option C:** Representing `I`, `C_k`, and `I.rec` as ordinary `Term::Constant`s applied via `Term::Apply` avoids variable-arity `Term` variants and leaves `substitution.rs` and `typing.rs` unchanged. Because constructor and recursor reduction rules live solely inside the checked `Signature`, no certificate can forge a recursor type or reduction rule.
+- **Option C:** Representing `I`, `C_k`, and `I.rec` as ordinary `Term::Constant`s applied via `Term::Apply` avoids variable-arity `Term` variants and leaves `substitution.rs` and `typing.rs` unchanged. Because constructor and recursor reduction rules live solely inside the checked `Signature`, no proof evidence can forge a recursor type or reduction rule.
 - **Conclusion:** **Option C** handles plain, payloaded, and indexed families with one mechanism and took the fewest steps on the measured bounds proofs. D2 used fewer steps on the 12-case single reduction (25 vs. 42). The mutual-family prototype projects 2,640 fewer production lines once `W`/`IW` are retired.
 
 ## Stress test: mutual inductives, 50-case AST, and unary `Nat` limits (Option C)
 
-We cloned `opt_c` into `opt_c_stress` and extended `check_inductive_block` for mutually recursive blocks (`M >= 1` inductives, `K` constructors, `M` mutual recursors). That cost **+201 LOC** (+172 `inductive.rs`, +23 `signature.rs`, +6 `certificate.rs`, **0** in `conversion.rs`, `typing.rs`, `term.rs`), bringing Option C's kernel diff to **+1,215 LOC** (**-2,640 net production LOC** after retiring `W`/`IW`). All **154/154** tests passed.
+We cloned `opt_c` into `opt_c_stress` and extended `check_inductive_block` for mutually recursive blocks (`M >= 1` inductives, `K` constructors, `M` mutual recursors). That cost **+201 LOC** (+172 `inductive.rs`, +23 `signature.rs`, +6 `proof_evidence.rs`, **0** in `conversion.rs`, `typing.rs`, `term.rs`), bringing Option C's kernel diff to **+1,215 LOC** (**-2,640 net production LOC** after retiring `W`/`IW`). All **154/154** tests passed.
 
 | Probe | Steps (`Budget 20M`) | Arena Terms | Wall-Clock (ms) | Fits `65,536` |
 |---|---:|---:|---:|:---:|
@@ -146,7 +146,7 @@ Negative soundness checks: `Acc Nat (=) Zero -> Void` proves in 8 steps (reflexi
 
 Option C is now the production kernel, and the W/IW encoding is gone. On 2026-11-27 we ran the prototype benchmarks unchanged against production (`mathematical-kernel` tests `native_inductives` and `mutual_inductives`, Linux x86-64, `mbx test`). Every step count matches Option C above: 0 for declarations, 9/21/68 for `Nat`, 53/132 for 4- and 8-case copies, 364 for 12-case `bounds_mono`, 0/0/12 for `Vector`, 122/201 for mutual `Expr`+`Stmt`, and 969/1,723 for `Ast50`. Allocations are slightly lower (e.g., 390 vs. 434 terms for the 12-case declaration, and 46,113 terms for `Ast50 bounds_mono`, matching `opt_c_opt`).
 
-We then wrote the same laws in Omega source and ran them through stages 05 and 06 (`proof_costs.rs` in `lowered-program-to-checked-program`). Stage 06 searches for each proof and the kernel checks the certificate once; the table reports those conversion steps. Source declarations still check in 0 steps.
+We then wrote the same laws in Omega source and ran them through stages 05 and 06 (`proof_costs.rs` in `lowered-program-to-checked-program`). Stage 06 searches for each proof and the kernel checks the proof evidence once; the table reports those conversion steps. Source declarations still check in 0 steps.
 
 | Law from source | Steps from source | Option C, hand-built | Option A (W), proof only |
 |---|---:|---:|---:|

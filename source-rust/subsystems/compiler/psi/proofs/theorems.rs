@@ -18,11 +18,11 @@ pub struct TerminalIdentityFormation {
 }
 
 /// One shared checked signature avoids repeating it for every Id occurrence.
-/// Each row names a transparent type-valued definition in the certificate.
+/// Each row names a transparent type-valued definition in the proof evidence.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TerminalIdentityFormations {
     pub rows: Vec<TerminalIdentityFormation>,
-    pub certificate: Vec<u8>,
+    pub proof_evidence: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +31,6 @@ pub struct TerminalIndexedTheorem {
     pub ensure_ordinal: u32,
     pub evidence_source_position: u32,
     pub type_identity: TerminalIdentityIndex,
-    pub certificate: Vec<u8>,
+    pub proof_evidence: Vec<u8>,
     pub assumption_closure: Vec<u32>,
 }

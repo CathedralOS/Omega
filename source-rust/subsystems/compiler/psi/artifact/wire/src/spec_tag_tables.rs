@@ -179,7 +179,7 @@ fn tag_tables() -> Vec<TagTable> {
     };
     use crate::term_wire::{
         content_wire, contract_wire, integer_math_term_wire,
-        mathematical_certificate_wire as certificate, proof_declaration_wire as proof_declaration,
+        mathematical_proof_evidence_wire as proof_evidence, proof_declaration_wire as proof_declaration,
         proof_term_wire, proposition_wire, scalar_term_wire, scalar_wire,
     };
     use crate::wire_fields;
@@ -576,18 +576,18 @@ fn tag_tables() -> Vec<TagTable> {
             debug_refusal(debug_map::decode_subject(reader))
         }),
         table(
-            "certificate-declaration-kind-tags",
+            "proof-evidence-declaration-kind-tags",
             &["declaration kind"],
-            read::<_, certificate::DeclKind>,
+            read::<_, proof_evidence::DeclKind>,
         ),
-        table("certificate-term-tags", &["MathematicalTerm"], |reader| {
-            refusal(certificate::decode_term(reader, &[]))
+        table("proof-evidence-term-tags", &["MathematicalTerm"], |reader| {
+            refusal(proof_evidence::decode_term(reader, &[]))
         }),
-        table("certificate-sort-tags", &["MathematicalSort"], |reader| {
-            refusal(certificate::decode_sort(reader))
+        table("proof-evidence-sort-tags", &["MathematicalSort"], |reader| {
+            refusal(proof_evidence::decode_sort(reader))
         }),
-        table("certificate-level-tags", &["MathematicalLevel"], |reader| {
-            refusal(certificate::decode_level(reader))
+        table("proof-evidence-level-tags", &["MathematicalLevel"], |reader| {
+            refusal(proof_evidence::decode_level(reader))
         }),
         table(
             "observation-row-group-tags",

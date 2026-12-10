@@ -14,7 +14,7 @@ Omega follows a Cargo-style install/update model from repositories, adding
 review of compiler-derived reachability, unsafe APIs, and assumptions. The lock
 stores pins, the dependency graph, accepted policy, per-occurrence compilation
 inputs, and decisions, trusting whoever lands it—no certified `PackageInstance`
-or lock-acceptance certificate exists. Compiler proof/reach checks and native
+or lock-acceptance proof evidence exists. Compiler proof/reach checks and native
 artifact checks remain independent of installation.
 
 ```text
@@ -214,7 +214,7 @@ schema and plan digests, and terminal permissions.
 Version 4 `omega.lock` text frames source, compact acceptance, accepted
 compilation, and decision sections by explicit byte length; older versions
 (including version 3) fail rather than guessing inputs. Loading needs no
-checkout, acquisition, compiler run, proof certificate, or native replay,
+checkout, acquisition, compiler run, proof evidence, or native replay,
 validating framing, canonical meaning, and links under
 `PackageLockRecoveryLimits` (bounding input, owned storage including scratch,
 targets, package rows, dependency requests, policy/binding/permission/class

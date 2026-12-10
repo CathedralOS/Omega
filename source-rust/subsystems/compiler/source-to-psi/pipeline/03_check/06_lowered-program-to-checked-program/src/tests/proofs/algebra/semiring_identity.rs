@@ -174,12 +174,12 @@ fn semiring_identity_starts_from_the_forms_identity_table() {
     let [(_, Ok(Discharged::Identity(judgment)))] = guarantees.as_slice() else {
         panic!("{guarantees:?}")
     };
-    let checked = terminal_codec::decode_mathematical_certificate(&judgment.certificate).unwrap();
+    let checked = terminal_codec::decode_mathematical_proof_evidence(&judgment.proof_evidence).unwrap();
     // Every declaration past the table is one of the machine's two inputs.
-    let declared = checked.certificate.signature.len();
+    let declared = checked.proof_evidence.signature.len();
     let table_declarations = declared - 2;
     assert!(
-        checked.certificate.signature[table_declarations..]
+        checked.proof_evidence.signature[table_declarations..]
             .iter()
             .all(proof_admission::Declaration::is_assumption)
     );
@@ -258,15 +258,15 @@ fn assert_cited_semiring_identity(verdict: RouteVerdict) {
     ));
     assert_eq!(judgment.citations.len(), 1);
     let mut checked =
-        terminal_codec::decode_mathematical_certificate(&judgment.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+        terminal_codec::decode_mathematical_proof_evidence(&judgment.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
-        &checked.certificate,
+        &checked.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();
     use proof_admission::Term;
-    let Term::Id { ty, left, right } = checked.arena.get(checked.certificate.expected) else {
+    let Term::Id { ty, left, right } = checked.arena.get(checked.proof_evidence.expected) else {
         panic!("the contract must denote kernel Id")
     };
     let binary = |term| {
@@ -294,7 +294,7 @@ fn assert_cited_semiring_identity(verdict: RouteVerdict) {
     assert!(!checked.arena.structurally_equal(a, b));
     assert!(matches!(checked.arena.get(ty), Term::Constant { .. }));
     assert!(matches!(
-        checked.arena.get(checked.certificate.term),
+        checked.arena.get(checked.proof_evidence.term),
         Term::IdElim { .. }
     ));
 }
@@ -399,15 +399,15 @@ fn an_erased_declaration_application_keeps_the_cited_equality() {
     ));
     assert_eq!(judgment.citations.len(), 1);
     let mut checked =
-        terminal_codec::decode_mathematical_certificate(&judgment.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+        terminal_codec::decode_mathematical_proof_evidence(&judgment.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
-        &checked.certificate,
+        &checked.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();
     let proof_admission::Term::Id { left, right, .. } =
-        checked.arena.get(checked.certificate.expected)
+        checked.arena.get(checked.proof_evidence.expected)
     else {
         panic!("the erased requirement must denote kernel Identity");
     };

@@ -440,8 +440,8 @@ fn carrier_proof(goal: &Proposition) -> Result<usize, String> {
         &mut Budget::default(),
     )
     .map_err(|error| format!("{error:?}"))?;
-    assert!(theorem.denotation.certificate.context.is_empty());
-    let (mut body, mut count) = (theorem.denotation.certificate.expected, 0);
+    assert!(theorem.denotation.proof_evidence.context.is_empty());
+    let (mut body, mut count) = (theorem.denotation.proof_evidence.expected, 0);
     while let Term::Pi { codomain, .. } = theorem.denotation.arena.get(body) {
         count += 1;
         body = codomain;
@@ -575,7 +575,7 @@ fn a_case_exhaustion_needs_its_sum_declaration() {
         )],
     )
     .unwrap();
-    let error = proof_admission::accept_certificate(&context, &goal, &[], &[], &proof).unwrap_err();
+    let error = proof_admission::accept_proof_evidence(&context, &goal, &[], &[], &proof).unwrap_err();
     let shown = format!("{error:?}");
     assert!(
         shown.contains("a case exhaustion of other than a theorem's sum input"),

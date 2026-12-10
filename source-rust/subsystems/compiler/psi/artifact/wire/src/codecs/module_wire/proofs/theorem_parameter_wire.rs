@@ -1,5 +1,5 @@
 use crate::CodecError;
-use crate::obligation_evidence::Certificate;
+use crate::obligation_evidence::ProofEvidence;
 use crate::wire::{Reader, Writer};
 use crate::wire_fields::{
     Field, Id, InvocationSite, List, Proposition, ScalarTermField, U32, wire_enum, wire_record,
@@ -38,7 +38,7 @@ pub struct Hypothesis;
 impl Field<TheoremContract> for Hypothesis {
     fn write(writer: &mut Writer, value: &TheoremContract) -> Result<(), CodecError> {
         if !value.proof_parameters.is_empty() {
-            return Err(CodecError::MalformedMathematicalCertificate(
+            return Err(CodecError::MalformedMathematicalProofEvidence(
                 "a logical contract's proof parameter takes proof parameters of its own",
             ));
         }
@@ -87,12 +87,12 @@ wire_record! {
         site: InvocationSite,
         proof_position: U32,
         source: Source,
-        derivations: List<Certificate>,
+        derivations: List<ProofEvidence>,
         instantiation: List<Instantiation>,
     }
     Instantiation: TheoremInstantiation {
         source: Source,
-        derivations: List<Certificate>,
+        derivations: List<ProofEvidence>,
     }
 }
 

@@ -1,7 +1,7 @@
-// Mathematical-kernel certificate term sharing, cross-arena term import,
+// Mathematical-kernel proof evidence term sharing, cross-arena term import,
 // assumption dependency analysis, and scoped assumption abstraction.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
-// certificate/{batch/batch.rs, abstraction.rs}` 1:1 with zero heap allocation.
+// proof evidence/{batch/batch.rs, abstraction.rs}` 1:1 with zero heap allocation.
 
 use levels.omg as lv;
 use terms_and_whnf.omg as tw;
@@ -200,7 +200,7 @@ machine rebuild_node_from_map(
 }
 
 // Structural DAG deduplication in-place with cycle detection, mirroring
-// `certificate/batch/batch.rs::share_certificate_in_place` 1:1.
+// `proof_evidence/batch/batch.rs::share_proof_evidence_in_place` 1:1.
 public machine share_term_in_place(
     nodes: @mutable [|tw|::TermNode],
     len: u32,
@@ -539,7 +539,7 @@ public machine share_term_in_place(
 }
 
 // Cross-arena term import with flat cycle check and destination structural
-// interning, mirroring `certificate/batch/batch.rs::ImportedTerms::term` 1:1.
+// interning, mirroring `proof_evidence/batch/batch.rs::ImportedTerms::term` 1:1.
 public machine import_term_into_arena(
     src: @[|tw|::TermNode],
     src_len: u32,
@@ -687,7 +687,7 @@ public machine import_term_into_arena(
 }
 
 // Validate selected assumptions and plan global/bound/definition bindings across
-// a signature, mirroring `certificate/abstraction.rs::{parameter_bindings,
+// a signature, mirroring `proof evidence/abstraction.rs::{parameter_bindings,
 // depends_on_selected}` 1:1.
 public machine plan_abstraction_bindings(
     nodes: @[|tw|::TermNode],
@@ -1078,7 +1078,7 @@ public machine plan_abstraction_bindings(
 }
 
 // Scoped iterative term rewriter for assumption abstraction, mirroring
-// `certificate/abstraction.rs::Rewriter::term` 1:1 with zero-alloc reuse when
+// `proof_evidence/abstraction.rs::Rewriter::term` 1:1 with zero-alloc reuse when
 // subterms are unchanged.
 public machine rewrite_abstracted_term(
     nodes: @mutable [|tw|::TermNode],
@@ -1660,7 +1660,7 @@ public machine rewrite_abstracted_term(
 }
 
 // Quantify a conclusion over selected assumption parameters in order,
-// mirroring `certificate/abstraction.rs::quantify_declaration_parameters` 1:1.
+// mirroring `proof_evidence/abstraction.rs::quantify_declaration_parameters` 1:1.
 public machine quantify_declaration_parameters(
     nodes: @mutable [|tw|::TermNode],
     len: u32,

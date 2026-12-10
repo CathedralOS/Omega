@@ -1863,8 +1863,8 @@ fn match_factor_divisible_prop(
 #[cfg(test)]
 mod tests {
     use crate::AcceptedProofRule;
-    use crate::bounded_denotation::verify_bounded_certificate;
-    use mathematical_kernel::{Budget, certificate_assumption_closure};
+    use crate::bounded_denotation::verify_bounded_proof_evidence;
+    use mathematical_kernel::{Budget, proof_evidence_assumption_closure};
     use semantic_vocabulary::{
         IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
         ScalarType, ValueId,
@@ -1916,7 +1916,7 @@ mod tests {
                 },
             },
         };
-        let d = verify_bounded_certificate(
+        let d = verify_bounded_proof_evidence(
             &ctx,
             &goal,
             std::slice::from_ref(&disj),
@@ -1931,7 +1931,7 @@ mod tests {
         );
         assert!(!AcceptedProofRule::IntegerMultipleRemainder.is_provisional());
         assert_eq!(
-            certificate_assumption_closure(&d.arena, &d.certificate).len(),
+            proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
             3,
             "only x, y, and p appear as signature assumptions"
         );
@@ -1964,7 +1964,7 @@ mod tests {
             },
         };
         assert!(
-            verify_bounded_certificate(
+            verify_bounded_proof_evidence(
                 &ctx,
                 &bad_goal,
                 &[],

@@ -95,7 +95,7 @@ fn a_body_over_a_value_parameter_is_checked_once_and_carried_to_two_literals() {
     let (mut form, found) = checked_once(clamp(), 1);
     let proved = verdicts(&form, &found, 1, guarantee);
     assert_eq!(proved.len(), 1);
-    assert_kernel_checked(&form, 1, proved[0].0, certificate(proved[0].1));
+    assert_kernel_checked(&form, 1, proved[0].0, proof_evidence(proved[0].1));
     for units in [7, 9] {
         let (consumer, verdicts, started) = carried(&mut form, &found, clamp_at(units, units));
         assert_eq!(started, 0, "carrying a proof started a prover");
@@ -134,7 +134,7 @@ fn a_proof_that_chains_two_requirements_is_carried_too() {
     let (mut form, found) = checked_once(least, 1);
     let proved = verdicts(&form, &found, 1, guarantee);
     assert_eq!(proved.len(), 1);
-    let evidence = certificate(proved[0].1);
+    let evidence = proof_evidence(proved[0].1);
     assert_eq!(evidence.assumptions.len(), 2);
     assert_kernel_checked(&form, 1, proved[0].0, evidence);
     let (consumer, verdicts, started) = carried(&mut form, &found, least_at_7);
@@ -260,7 +260,7 @@ fn an_integer_width_body_carries_its_own_proof_to_two_closed_widths() {
     let (mut form, found) = checked_once(width_identity(), 1);
     let proved = verdicts(&form, &found, 1, guarantee);
     assert_eq!(proved.len(), 1);
-    assert_kernel_checked(&form, 1, proved[0].0, certificate(proved[0].1));
+    assert_kernel_checked(&form, 1, proved[0].0, proof_evidence(proved[0].1));
     for bits in [8, 32] {
         let (consumer, moved, started) = carried(&mut form, &found, width_identity_at(bits));
         assert_eq!(started, 0, "width carry started a prover");

@@ -171,20 +171,20 @@ ensures |proof|::Identity::<N>(sample(state, n), n) {}",
             _ => None,
         })
         .unwrap();
-    let mut received = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+    let mut received = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut received.arena,
-        &received.certificate,
+        &received.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();
-    let Term::Pi { domain, .. } = received.arena.get(received.certificate.expected) else {
+    let Term::Pi { domain, .. } = received.arena.get(received.proof_evidence.expected) else {
         panic!("the law quantifies over its state");
     };
     let Term::Constant { declaration, .. } = received.arena.get(domain) else {
         panic!("the state names its declared type");
     };
-    let state = &received.certificate.signature[declaration as usize];
+    let state = &received.proof_evidence.signature[declaration as usize];
     assert_eq!(
         received.arena.get(state.ty),
         Term::Sort(Sort::Type(Level::Constant(1)))
@@ -334,23 +334,23 @@ ensures |proof|::Identity::<N>(sample(pack(f), n), apply(f, n)) {}",
         .unwrap();
     let MathematicalCoreDecision::Judged(receipt) = law.decision;
     assert_eq!((receipt.context_depth, receipt.assumption_closure), (0, 0));
-    let mut proof = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-    let check = |arena: &mut _, certificate: &_| {
-        proof_admission::verify_mathematical_certificate(
+    let mut proof = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let check = |arena: &mut _, proof_evidence: &_| {
+        proof_admission::verify_mathematical_proof_evidence(
             arena,
-            certificate,
+            proof_evidence,
             &mut Default::default(),
         )
         .unwrap();
     };
-    check(&mut proof.arena, &proof.certificate);
+    check(&mut proof.arena, &proof.proof_evidence);
     // Replay the same proof at the explicit statement about every function
     // and index. Both sampler applications must compute to f(n).
     let arena = &mut proof.arena;
     let Term::Pi {
         domain: function,
         codomain,
-    } = arena.get(proof.certificate.expected)
+    } = arena.get(proof.proof_evidence.expected)
     else {
         panic!("the function formal")
     };
@@ -377,11 +377,11 @@ ensures |proof|::Identity::<N>(sample(pack(f), n), apply(f, n)) {}",
         domain: index,
         codomain: goal,
     });
-    proof.certificate.expected = arena.insert(Term::Pi {
+    proof.proof_evidence.expected = arena.insert(Term::Pi {
         domain: function,
         codomain: body,
     });
-    check(arena, &proof.certificate);
+    check(arena, &proof.proof_evidence);
     let wrong = accepted.replace("apply(f, n)) {}", "N::Z) {}");
     assert!(
         judged(&wrong)
@@ -489,22 +489,22 @@ machine stored(p: OnlyZero) ensures |proof|::Squash::<|proof|::Identity::<N>(p.v
                 _ => None,
             })
             .unwrap();
-        let mut proof = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-        proof_admission::verify_mathematical_certificate(
+        let mut proof = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+        proof_admission::verify_mathematical_proof_evidence(
             &mut proof.arena,
-            &proof.certificate,
+            &proof.proof_evidence,
             &mut Default::default(),
         )
         .expect("the receiver checks the record and its projected condition");
         if name == "stored" {
             use mathematical_kernel::Term;
-            let Term::Pi { domain, .. } = proof.arena.get(proof.certificate.expected) else {
+            let Term::Pi { domain, .. } = proof.arena.get(proof.proof_evidence.expected) else {
                 panic!("the theorem takes a record");
             };
             let Term::Constant { declaration, .. } = proof.arena.get(domain) else {
                 panic!("the input names its declared record type");
             };
-            let record = proof.certificate.signature[declaration as usize]
+            let record = proof.proof_evidence.signature[declaration as usize]
                 .body
                 .expect("defined record");
             let Term::Sigma { codomain, .. } = proof.arena.get(record) else {
@@ -512,7 +512,7 @@ machine stored(p: OnlyZero) ensures |proof|::Squash::<|proof|::Identity::<N>(p.v
             };
             assert!(matches!(proof.arena.get(codomain), Term::Box { .. }));
         }
-        assert!(proof.certificate.context.is_empty());
+        assert!(proof.proof_evidence.context.is_empty());
         let MathematicalCoreDecision::Judged(receipt) = law.decision;
         assert_eq!(receipt.assumption_closure, 0);
     }

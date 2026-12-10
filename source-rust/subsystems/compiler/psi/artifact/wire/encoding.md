@@ -17,7 +17,7 @@ defines program meaning. A reader that decodes a well-formed module must still
 check its obligations and obtain the authority required for execution.
 
 The [documentation index](../../../../../../wiki/README.md) lists operation subjects.
-[Proof values](../../../../../../wiki/spec/terminal-psi/mathematical_values.md) and [certificate rules](../../../../../../wiki/spec/terminal-psi/integer_certificates.md)
+[Proof values](../../../../../../wiki/spec/terminal-psi/mathematical_values.md) and [proof evidence rules](../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md)
 define semantics; the tables below give the physical layout of every operation,
 terminator, scalar-term, and proposition form the codec accepts, plus the
 catalog, scalar-block-invariant, and machine rows.
@@ -383,7 +383,7 @@ retains its exact proposition, subjects, substitution and selected law authority
 separately from keys. Reuse of established judgments follows
 [Psi admission](../../../../../../wiki/spec/terminal-psi/product.md#publication-and-separate-consumption): the host
 authorizes the trusted producer's exact artifact. Receipt requires neither
-theorem rediscovery nor certificate replay. Proof-discovery policy and usage
+theorem rediscovery nor proof evidence replay. Proof-discovery policy and usage
 are accounting; they neither rename applications nor establish claims. Closed
 values retain their own evaluation obligations.
 
@@ -441,7 +441,7 @@ exact argument/destination-parameter pair at its ordinal; its destination is a
 fresh value carrying the domain and its source does not already carry it. The
 source, destination and domain have the same payload carrier. These rows retain
 the checker's original normal-exit decisions and alternatives; they are not
-portable predicate-proof certificates or an arbitrary successor-coercion grant.
+portable predicate proof evidence records or an arbitrary successor-coercion grant.
 
 Forwarding requires the source's existing membership. A vacuous origin belongs
 only to a completion introducing a predicate-free, route-free tag. An established
@@ -458,7 +458,7 @@ A proved origin belongs only to an unrestricted predicate domain at an exact
 completion. The destination's scalar block invariant must retain the domain's
 predicate with its formal subject replaced by that destination value. Every
 actual arrival owes that invariant through the ordinary lowered proof kernel;
-the origin row is not a certificate or an additional premise. A routed domain
+the origin row is not a proof evidence record or an additional premise. A routed domain
 still requires an established origin independently of its predicate proof.
 Primitive scalar storage rows retain the same complete scalar type for homes,
 references and array elements; field rows do so at the exact declared field.
@@ -980,8 +980,8 @@ record/enum carrier construction and never stands in for a runtime operand.
 | 2 | Formal (block scope) | `u32` position |
 | 3 | Scalar | scalar term table |
 | 4 | Array | type identity string + `u32` element count + one proof term per element |
-| 5 | Mathematical | type identity string + counted canonical mathematical-certificate bytes |
-| 6 | MathematicalApplication | result type identity string + counted canonical mathematical-function certificate bytes + `u8` formal namespace (0 block, 1 invocation) + counted `u32` caller proof-formal positions |
+| 5 | Mathematical | type identity string + counted canonical mathematical proof evidence bytes |
+| 6 | MathematicalApplication | result type identity string + counted canonical mathematical-function proof evidence bytes + `u8` formal namespace (0 block, 1 invocation) + counted `u32` caller proof-formal positions |
 | 7 | InvocationFormal | `u32` position in the machine contract proof roster |
 | 8 | MixedMathematicalApplication | tag 6's fields, except each counted argument is a `u8` kind: 0 + `u32` caller proof-formal position; 1 + scalar source carrier identity string + scalar term table |
 | 9 | Projection | type identity string + `u32` formal position + counted field identity strings |
@@ -1642,24 +1642,24 @@ these roles provide no read permission from write-only access.
 
 The indexed theorem root row encodes a checked-machine declaration, `u32` ensure
 ordinal, `u32` evidence source position, `u32` carrier identity-table index,
-counted canonical mathematical-certificate bytes, then counted `u32` assumption
+counted canonical mathematical proof evidence bytes, then counted `u32` assumption
 positions. A mathematical carrier row encodes a `u32` identity-table index and
 counted canonical carrier-key bytes.
 
 The Id formation catalog follows mathematical carriers. It encodes a counted
-row list followed by one counted mathematical certificate. Each row contains
+row list followed by one counted mathematical proof evidence. Each row contains
 `u32` identity-table indices for the source owner and exact carrier, the `u32`
-declaration position in the shared certificate signature, a counted list of
+declaration position in the shared proof evidence signature, a counted list of
 `(u32 start, u32 end)` source occurrence positions in capture order, then a
 counted list of subject-carrier identity-table indices. An empty roster has an
-empty certificate.
+empty proof evidence.
 
-The shared certificate checks a closed `TwoZero : Two` judgment under its
+The shared proof evidence checks a closed `TwoZero : Two` judgment under its
 complete signature. Each listed declaration is a transparent type-valued
 function over the retained subject telescope. Its body reduces to the actual
 kernel `Id` constructor after those lambdas. This checks formation; it proves
 neither endpoint equality nor a runtime value correspondence. Like other carried
-certificates, decoding checks only the catalog's canonical shape and does not
+proof evidence records, decoding checks only the catalog's canonical shape and does not
 run the kernel; source-bound receiving replays the signature check and the
 reduction to `Id`, and additionally compares the shared signature and ordered application
 judgments with roots supplied independently by the checked-source authority.
@@ -1671,7 +1671,7 @@ identity-table indices, counted parameter identity-table indices, callable and
 result identity-table indices, the 32-byte contract commitment, then a Boolean
 specialization flag. When set, the flag is followed by template and template-callable
 identity-table indices and the 32-byte specialization commitment. Each identity-table
-index is a `u32`. Mathematical certificates use the `PSICORE\0` format described
+index is a `u32`. Mathematical proof evidence records use the `PSICORE\0` format described
 below; a carrier key uses that same format with the claimed type as both judgment
 roots. Canonical decoding of either row grants no theorem or carrier law;
 reuse of producer judgments follows the host's exact-artifact trust decision.
@@ -1725,7 +1725,7 @@ Older markers are rejected before their payload is read.
 | 1 | identity catalog | counted UTF-8 identity strings |
 | 2 | indexed theorem roots | counted cited theorem root rows, above |
 | 3 | mathematical carriers | counted closed carrier keys, above |
-| 4 | Id formations | counted rows and one shared mathematical certificate, above |
+| 4 | Id formations | counted rows and one shared mathematical proof evidence, above |
 | 5 | scalar qualification catalog | the eight counted catalog tables above |
 | 6 | quotient catalog | the canonical quotient catalog |
 | 7 | folded constant closure | optional primary target and counted selected-realization dependencies, below |
@@ -2149,7 +2149,7 @@ clauses. Basic numeric arithmetic retains its complete result-meaning equation,
 including the exact semantic operation, format and ordered operands. Vocabulary
 marker 136 distinguishes this clause family. Earlier semantic formats,
 including 275, reject before table decoding. The native terminal-input record
-uses `OMGNTI31`; `OMGNTI30` is retired. The mathematical certificate envelope
+uses `OMGNTI31`; `OMGNTI30` is retired. The mathematical proof evidence envelope
 and proof-system marker remain unchanged because this adds no proof rule.
 
 One predecessor marked 277 added whether a boundary requirement's service
@@ -2203,16 +2203,16 @@ terminal-input record uses `OMGNTI39` and rejects predecessor schemas
 `OMGNTI33`, `OMGNTI35`, `OMGNTI36`, `OMGNTI37` and `OMGNTI38`, as well as other stale versions. Calling applications
 retain an optional exact semantic formal for dispatch-only table use rather
 than the retired omitted-prefix count. Proof-system marker 9 separately
-records the integer-to-float representability rule and certificate tag 32,
-which the stored certificate decoder reads; it does not change the `PSICORE` envelope.
-Proof-system marker 10 adds certificate tag 33, `StructuralCaseExhaustion`:
+records the integer-to-float representability rule and proof evidence tag 32,
+which the stored proof evidence decoder reads; it does not change the `PSICORE` envelope.
+Proof-system marker 10 adds proof evidence tag 33, `StructuralCaseExhaustion`:
 a leaf concluding that a theorem's sum input is in one of its cases. Readers
-reject a certificate under marker 9 or earlier, so a saved program with one
+reject a proof evidence record under marker 9 or earlier, so a saved program with one
 must be rebuilt; the semantic format marker is unchanged.
-Proof-system marker 11 adds certificate tag 34, `IntegerMultiplyOrder`:
+Proof-system marker 11 adds proof evidence tag 34, `IntegerMultiplyOrder`:
 two child nodes (`nonnegative`, `relation`) concluding `a * b <= a * c` or
 `b * a <= c * a` over mathematical integers from `0 <= a` and `b <= c`.
-Readers reject a certificate under marker 10 or earlier; the semantic format
+Readers reject a proof evidence record under marker 10 or earlier; the semantic format
 marker is unchanged.
 
 Native record `OMGNTI39` also retains the classified `IntegerAggregate` ABI
@@ -2226,7 +2226,7 @@ byte string after its retained native bindings. The string is an operation-evide
 companion with magic `PSIOEVD\0`, `u16` format marker 1, `u16` vocabulary marker,
 32-byte module semantic fingerprint and a counted seal roster. Each seal carries
 its owning machine and obligation ids, canonical goal proposition, counted
-ordered assumptions and axioms, complete ordinary certificate, and original
+ordered assumptions and axioms, complete ordinary proof evidence, and original
 32-byte seal fingerprint. Seal order and all hypothesis orders are preserved.
 The existing `psi-obligation-evidence-fingerprint\0` domain and fingerprint
 preimage remain unchanged.
@@ -2572,7 +2572,7 @@ requires its complete live frontier and loan graph.
 ## Module declaration tables
 
 The counted module tables that precede the machine roster carry the module's
-declarations, custody evidence, and certificate indexes. Their rows are
+declarations, custody evidence, and proof evidence indexes. Their rows are
 byte-encoded exactly as below; a receiver decodes them with no access to
 producer state and rederives every ordering rule.
 
@@ -3089,7 +3089,7 @@ independently of a descriptor's refinement assertion.
 | --- | --- |
 | callable contract | contract id + normalized contract identity-table index + scalar parameter declarations + runtime parameter-order tags + structural parameter declarations + boundary result shape + machine proof-result declaration + entry claim paths + result claim paths + result reference regions + machine proof contract + evidence lanes + operational envelope |
 | callable evidence lane | evidence-lane kind + `u32` position + proof declaration + proof application + evidence term + argument subjects |
-| machine descriptor | descriptor id + contract id + machine id + origin + refinement obligation ids + ordinary obligation certificates |
+| machine descriptor | descriptor id + contract id + machine id + origin + refinement obligation ids + ordinary obligation proof evidence records |
 | descriptor origin | application identity-table index + optional conformance identity-table index + optional requirement identity-table index |
 | named-machine envelope | machine id + operational envelope |
 | boundary envelope | boundary machine id + operational envelope |
@@ -3106,7 +3106,7 @@ duplicate or unrelated rows reject.
 Lists use ordinary counted-table encoding. Optional identity-table indices use a
 presence Boolean followed by a `u32` index; both envelope tables likewise
 use a presence Boolean before each present row. The existing declaration,
-result, claim, proof and certificate encodings apply to the corresponding fields.
+result, claim, proof and proof evidence encodings apply to the corresponding fields.
 Runtime parameter-order tags are `0` scalar and `1` structural; erased formals
 have no runtime position. An invocation dependency is tag `1` plus a `u32`
 callable parameter position, or tag `2` plus a service id. Termination tag `0`
@@ -3333,8 +3333,8 @@ and its implication is its `requires` and `ensures`.
 | theorem sum subject | place id + structural type id |
 | theorem parameter | owner machine id + `u32` proof position + theorem contract |
 | theorem application | owner machine id + edge id + successor block id + proof source + counted fixed scalar subjects + counted sum argument place ids + counted premise obligation ids + counted theorem instantiations |
-| theorem supply | caller machine id + invocation site + `u32` proof position + proof source + counted certificate envelopes + counted theorem instantiations |
-| theorem instantiation | proof source + counted certificate envelopes |
+| theorem supply | caller machine id + invocation site + `u32` proof position + proof source + counted proof evidence envelopes + counted theorem instantiations |
+| theorem instantiation | proof source + counted proof evidence envelopes |
 | proof source | `u8`: 1 + cited machine id; 2 + `u32` caller proof-formal position |
 
 An application supplies every substituted premise on its edge. Only its unique
@@ -3349,7 +3349,7 @@ implication, the alias premises implying the cited premises, and the alias
 premises plus cited conclusions implying the alias conclusions. The source checker
 composes these derivations into the complete Strict proof and checks its
 mathematical type. Ordinary decoding checks each recorded judgment’s source,
-role and subjects, its invocation, and the actual certificate’s canonical
+role and subjects, its invocation, and the actual proof evidence’s canonical
 encoding and declared type. Source-bound validation can replay the derivations.
 The receiving host authorizes the exact artifact and its assumption dependencies
 under [publication and separate consumption](../../../../../../wiki/spec/terminal-psi/product.md#publication-and-separate-consumption). A forwarded supply names the caller's exact
@@ -3651,9 +3651,9 @@ Decoding rejects trailing bytes, requires the empty selection set to leave
 both input/output identities unchanged, and requires byte-for-byte
 re-encoding.
 
-## Mathematical certificate
+## Mathematical proof evidence
 
-A mathematical certificate is `PSICORE\0` + `u16` format marker 5 + `u32`
+A mathematical proof evidence record is `PSICORE\0` + `u16` format marker 5 + `u32`
 level arity + the counted node table + the counted declaration signature +
 the counted context + two `u32` root handles. It represents a self-contained
 judgment that the local kernel can decide. Canonical receipt does not perform
@@ -3661,7 +3661,7 @@ that decision or confer admission authority. Declaration statements and bodies,
 context bindings, and the claimed `term : expected` pair all name rows in one
 shared term table.
 
-<!-- certificate-framing -->
+<!-- proof-evidence-framing -->
 | # | Framing field | Bytes |
 | --- | --- | --- |
 | 1 | level arity | `u32` level parameter count of the judgment |
@@ -3672,7 +3672,7 @@ shared term table.
 
 Each declaration kind starts with a `u8` tag. Its fields follow in table order.
 
-<!-- certificate-declaration-kind-tags -->
+<!-- proof-evidence-declaration-kind-tags -->
 | Tag | Declaration kind | Fields after the tag |
 | --- | --- | --- |
 | 0 | Ordinary | — |
@@ -3685,13 +3685,13 @@ postorder DAG whose nodes are keyed by their own wire bytes, so two encoders
 of the same judgment emit the same table and producer-local aliases collapse
 onto one entry. Signature statements and bodies enter the table first, in
 signature order, then the context, then the judgment roots. A `Dummy` term
-reachable from any root rejects the certificate. Decoding places no bound on term
+reachable from any root rejects the proof evidence. Decoding places no bound on term
 or level nesting, requires every child index to precede its
-parent, rejects trailing bytes, and requires the decoded certificate to
+parent, rejects trailing bytes, and requires the decoded proof evidence to
 re-encode byte-for-byte — unreachable nodes and alternate tables cannot alias
-one certificate.
+one proof evidence.
 
-<!-- certificate-term-tags -->
+<!-- proof-evidence-term-tags -->
 | Tag | Term | Fields after the tag |
 | --- | --- | --- |
 | 1 | Variable | `u32` de Bruijn index |
@@ -3724,13 +3724,13 @@ Unadorned names in the field column are `u32` handles into earlier table
 rows. A sort row is one `u8` tag plus its level; a level is a small tree,
 written inline with no sharing table.
 
-<!-- certificate-sort-tags -->
+<!-- proof-evidence-sort-tags -->
 | Tag | Sort | Fields after the tag |
 | --- | --- | --- |
 | 1 | Type | level |
 | 2 | Strict | level |
 
-<!-- certificate-level-tags -->
+<!-- proof-evidence-level-tags -->
 | Tag | Level | Fields after the tag |
 | --- | --- | --- |
 | 1 | Constant | `u32` value |
@@ -3762,7 +3762,7 @@ outside this codec.
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |
 | optimization execution | `PSIOEXE\0` | 2 | no |
-| mathematical certificate | `PSICORE\0` | 5 | no |
+| mathematical proof evidence | `PSICORE\0` | 5 | no |
 
 The reconstructed manifest binds each present component under its own hash domain.
 Absent differs from present-but-empty. Replacing valid nonsemantic evidence

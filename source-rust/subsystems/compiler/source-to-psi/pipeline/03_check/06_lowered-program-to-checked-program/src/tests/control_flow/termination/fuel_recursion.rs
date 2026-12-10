@@ -442,13 +442,13 @@ fn the_public_real_quotient_identifies_converging_sequences() {
     crate::tests::quotient::verify_quotient_projection(law("convergent_sequences"));
     let effectiveness = law("equal_classes_converge");
     let proof =
-        terminal_codec::decode_mathematical_certificate(&effectiveness.certificate).unwrap();
+        terminal_codec::decode_mathematical_proof_evidence(&effectiveness.proof_evidence).unwrap();
     use proof_admission::{QUOTIENT, QUOTIENT_EFFECTIVE, QUOTIENT_PROJECT};
     let mut grants =
         std::collections::BTreeSet::from([QUOTIENT, QUOTIENT_EFFECTIVE, QUOTIENT_PROJECT]);
-    let mut carrier = proof.certificate.clone();
+    let mut carrier = proof.proof_evidence.clone();
     let assumed_laws: Vec<_> =
-        proof_admission::certificate_assumption_closure(&proof.arena, &proof.certificate)
+        proof_admission::proof_evidence_assumption_closure(&proof.arena, &proof.proof_evidence)
             .difference(&grants)
             .map(|&index| {
                 carrier.expected = carrier.signature[index as usize].ty;
@@ -465,8 +465,8 @@ fn the_public_real_quotient_identifies_converging_sequences() {
             .filter(|row| row.machine == name)
             .map(|row| {
                 let checked =
-                    terminal_codec::decode_mathematical_certificate(&row.certificate).unwrap();
-                terminal_codec::theorem_implication_key(&checked.arena, &checked.certificate)
+                    terminal_codec::decode_mathematical_proof_evidence(&row.proof_evidence).unwrap();
+                terminal_codec::theorem_implication_key(&checked.arena, &checked.proof_evidence)
                     .unwrap()
             })
             .collect();
@@ -492,10 +492,10 @@ fn the_public_real_quotient_identifies_converging_sequences() {
         "class_of_pair_samples",
     ] {
         let mut received =
-            terminal_codec::decode_mathematical_certificate(&law(name).certificate).unwrap();
-        proof_admission::verify_mathematical_certificate(
+            terminal_codec::decode_mathematical_proof_evidence(&law(name).proof_evidence).unwrap();
+        proof_admission::verify_mathematical_proof_evidence(
             &mut received.arena,
-            &received.certificate,
+            &received.proof_evidence,
             &mut Default::default(),
         )
         .unwrap();
@@ -544,14 +544,14 @@ fn the_published_real_and_its_total_carrier_keep_their_universe() {
                 .collect();
             panic!("expected one saved {name} carrier in {names:?}");
         };
-        let carrier = terminal_codec::decode_mathematical_certificate(&row.carrier_key).unwrap();
-        let Term::Constant { declaration, .. } = carrier.arena.get(carrier.certificate.term) else {
+        let carrier = terminal_codec::decode_mathematical_proof_evidence(&row.carrier_key).unwrap();
+        let Term::Constant { declaration, .. } = carrier.arena.get(carrier.proof_evidence.term) else {
             panic!("{name} must name its carrier")
         };
         assert_eq!(
             carrier
                 .arena
-                .get(carrier.certificate.signature[declaration as usize].ty),
+                .get(carrier.proof_evidence.signature[declaration as usize].ty),
             Term::Sort(Sort::Type(Level::Constant(1))),
             "{name}"
         );
@@ -685,15 +685,15 @@ fn every_law_of_cauchy_is_judged() {
     // Check the serialized bound again. Its dependencies must already be
     // justified by the existing rational metric's reflexivity theorem.
     let checked = |name| {
-        let mut proof = terminal_codec::decode_mathematical_certificate(&law(name).certificate)
-            .expect("the mathematical certificate");
-        proof_admission::verify_mathematical_certificate(
+        let mut proof = terminal_codec::decode_mathematical_proof_evidence(&law(name).proof_evidence)
+            .expect("the mathematical proof evidence");
+        proof_admission::verify_mathematical_proof_evidence(
             &mut proof.arena,
-            &proof.certificate,
+            &proof.proof_evidence,
             &mut Default::default(),
         )
         .expect("the receiving kernel checks the closed law");
-        assert!(proof.certificate.context.is_empty());
+        assert!(proof.proof_evidence.context.is_empty());
         proof
     };
     for name in [
@@ -710,20 +710,20 @@ fn every_law_of_cauchy_is_judged() {
     ] {
         checked(name);
     }
-    let assumptions = |proof: &terminal_codec::DecodedMathematicalCertificate| {
-        proof_admission::certificate_assumption_closure(&proof.arena, &proof.certificate)
+    let assumptions = |proof: &terminal_codec::DecodedMathematicalProofEvidence| {
+        proof_admission::proof_evidence_assumption_closure(&proof.arena, &proof.proof_evidence)
             .into_iter()
             .map(|declaration| {
-                let mut certificate = proof.certificate.clone();
-                certificate.expected = certificate.signature[declaration as usize].ty;
-                terminal_codec::theorem_implication_key(&proof.arena, &certificate).unwrap()
+                let mut proof_evidence = proof.proof_evidence.clone();
+                proof_evidence.expected = proof_evidence.signature[declaration as usize].ty;
+                terminal_codec::theorem_implication_key(&proof.arena, &proof_evidence).unwrap()
             })
             .collect::<Vec<_>>()
     };
     let reflexive = checked("rat_within_reflexive");
     let known = assumptions(&reflexive);
     let cited =
-        terminal_codec::theorem_implication_key(&reflexive.arena, &reflexive.certificate).unwrap();
+        terminal_codec::theorem_implication_key(&reflexive.arena, &reflexive.proof_evidence).unwrap();
     let bound = checked("constant_regular_at");
     let used = assumptions(&bound);
     assert!(

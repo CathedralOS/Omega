@@ -139,7 +139,7 @@ mod ieee_transport_tests {
     };
 
     #[test]
-    fn carried_ieee_certificates_rename_actuals_without_changing_format_or_bits() {
+    fn carried_ieee_proof_evidence_rename_actuals_without_changing_format_or_bits() {
         for (format, literals) in [
             (
                 Format::Binary32,
@@ -208,7 +208,7 @@ mod ieee_transport_tests {
                     rule: ProofRule::Assumption { index: 0 },
                 })]),
             };
-            let moved = transport.certificate(&proof).unwrap();
+            let moved = transport.proof_evidence(&proof).unwrap();
             let ProofRule::IeeeFloatOrderChain(children) = &moved.rule else {
                 panic!("chain was lost")
             };
@@ -216,7 +216,7 @@ mod ieee_transport_tests {
                 (1..=2).map(|id| (ValueId::new(id).unwrap(), scalar)),
             )
             .unwrap();
-            proof_admission::accept_certificate(
+            proof_admission::accept_proof_evidence(
                 &context,
                 &moved.conclusion,
                 &[children[0].conclusion.clone()],
@@ -228,7 +228,7 @@ mod ieee_transport_tests {
                 scalar_type: &|_| Some(ScalarType::Boolean),
                 ..transport
             };
-            assert!(changed_format.certificate(&proof).is_err());
+            assert!(changed_format.proof_evidence(&proof).is_err());
         }
     }
 }
@@ -337,14 +337,14 @@ mod meaning_unification_tests {
             assumption: &|index, _| Ok(Cited::Index(index + 1)),
             axiom: &Ok,
         };
-        let moved = transport.certificate(&proof).unwrap();
+        let moved = transport.proof_evidence(&proof).unwrap();
         let ProofRule::FloatIntegerConversion { premise, computed } = &moved.rule else {
             unreachable!()
         };
         assert!(computed.is_some());
         let context =
             PropositionContext::from_value_types([(ValueId::new(11).unwrap(), scalar)]).unwrap();
-        proof_admission::accept_certificate(
+        proof_admission::accept_proof_evidence(
             &context,
             &moved.conclusion,
             &[Proposition::Truth, premise.conclusion.clone()],
@@ -368,12 +368,12 @@ mod meaning_unification_tests {
                 computed: None,
             },
         };
-        let moved = transport.certificate(&proof).unwrap();
+        let moved = transport.proof_evidence(&proof).unwrap();
         let ProofRule::FloatIntegerConversion { premise, computed } = &moved.rule else {
             unreachable!()
         };
         assert!(computed.is_none());
-        proof_admission::accept_certificate(
+        proof_admission::accept_proof_evidence(
             &context,
             &moved.conclusion,
             &[Proposition::Truth, premise.conclusion.clone()],
@@ -415,11 +415,11 @@ mod meaning_unification_tests {
             scalar_type: &|_| Some(ScalarType::Boolean),
             ..transport
         };
-        assert!(wrong.certificate(&proof).is_err());
+        assert!(wrong.proof_evidence(&proof).is_err());
     }
 
     #[test]
-    fn carried_float_meaning_certificates_remap_the_live_equation_and_actuals() {
+    fn carried_float_meaning_proof_evidence_remap_the_live_equation_and_actuals() {
         use semantic_vocabulary::{
             ClauseIdentity, IeeeFloatFormat as IeeeFormat, PropositionContext,
         };
@@ -464,7 +464,7 @@ mod meaning_unification_tests {
             assumption: &|index, _| Ok(Cited::Index(index + 1)),
             axiom: &Ok,
         };
-        let moved = transport.certificate(&proof).unwrap();
+        let moved = transport.proof_evidence(&proof).unwrap();
         let ProofRule::FloatMeaningNormalization(children) = &moved.rule else {
             panic!("meaning rule was lost")
         };
@@ -480,7 +480,7 @@ mod meaning_unification_tests {
             ),
         ])
         .unwrap();
-        proof_admission::accept_certificate(
+        proof_admission::accept_proof_evidence(
             &context,
             &moved.conclusion,
             &[Proposition::Truth, children[0].conclusion.clone()],
@@ -492,7 +492,7 @@ mod meaning_unification_tests {
             scalar_type: &|_| Some(ScalarType::Boolean),
             ..transport
         };
-        assert!(changed_format.certificate(&proof).is_err());
+        assert!(changed_format.proof_evidence(&proof).is_err());
     }
 }
 
@@ -517,7 +517,7 @@ mod integer_float_reuse_tests {
             assumption: &|index, _| Ok(Cited::Index(index)),
             axiom: &Ok,
         };
-        let moved = transport.certificate(&proof).unwrap();
+        let moved = transport.proof_evidence(&proof).unwrap();
         assert_eq!(
             moved.conclusion,
             Proposition::IntegerIeeeFloatExact {
@@ -527,14 +527,14 @@ mod integer_float_reuse_tests {
         );
         let context =
             PropositionContext::from_value_types([(ValueId::new(11).unwrap(), scalar)]).unwrap();
-        proof_admission::accept_certificate(&context, &moved.conclusion, &[], &[], &moved).unwrap();
+        proof_admission::accept_proof_evidence(&context, &moved.conclusion, &[], &[], &moved).unwrap();
         let mut wrong = moved;
         let Proposition::IntegerIeeeFloatExact { target, .. } = &mut wrong.conclusion else {
             unreachable!()
         };
         *target = IeeeFloatFormat::Binary32;
         assert!(
-            proof_admission::accept_certificate(&context, &wrong.conclusion, &[], &[], &wrong)
+            proof_admission::accept_proof_evidence(&context, &wrong.conclusion, &[], &[], &wrong)
                 .is_err()
         );
     }

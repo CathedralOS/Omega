@@ -194,7 +194,7 @@ debug = 0
 # sample replay. Debug assertions and overflow checks remain enabled.
 opt-level = 1
 
-# Native publication repeatedly replays mathematical certificates. Optimizing
+# Native publication repeatedly replays mathematical proof evidence records. Optimizing
 # just their checker materially shortens that path without optimizing every
 # compiler crate on each edit. The test profile inherits this package override;
 # development assertions and overflow checks remain enabled.

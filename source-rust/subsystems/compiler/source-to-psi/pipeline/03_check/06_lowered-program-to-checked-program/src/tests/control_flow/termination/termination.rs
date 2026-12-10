@@ -175,7 +175,7 @@ fn every_rank_obligation_of_an_accepted_loop_has_checked_evidence() {
                     ObligationKind::WellFoundedness { component } if component == relation.component));
             }
             _ => {
-                assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+                assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
             }
         }
     }
@@ -483,7 +483,7 @@ fn a_joint_measure_checks_both_members_of_a_mutual_call_cycle() {
                         &accepted.elaboration,
                         machine.get(),
                         obligation,
-                        certificate(discharged.verdicts.get(obligation).unwrap()),
+                        proof_evidence(discharged.verdicts.get(obligation).unwrap()),
                     );
                     comparisons += 1;
                 }
@@ -565,13 +565,13 @@ fn suffix_parser_proves_each_members_own_distance_and_cuts_the_cycle() {
             let ObligationKind::RankComparison { component, edge } = row.kind else {
                 continue;
             };
-            let evidence = certificate(discharged.verdicts.get(obligation).unwrap());
+            let evidence = proof_evidence(discharged.verdicts.get(obligation).unwrap());
             assert_kernel_checked(&checked.elaboration, machine.get(), obligation, evidence);
             crate::reverify(
                 &mut replay,
                 machine,
                 obligation,
-                &evidence.certificate,
+                &evidence.proof_evidence,
                 &mut activity,
             )
             .unwrap();

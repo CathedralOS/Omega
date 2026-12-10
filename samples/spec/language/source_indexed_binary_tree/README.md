@@ -97,9 +97,9 @@ Applicable obligations and acceptance:
    `Two`/pair/empty constructions. Ordinary empty-context signature/kernel checks
    still admit the complete `Pi(position). IW(next(label,position))` function.
    Predicate derivations, transitive assumptions and source correspondence keep
-   their independent owners; source recursion is not a trusted certificate.
+   their independent owners; source recursion is not a trusted proof evidence record.
 5. **Psi 06–08:** mathematical child functions and actual arguments remain in
-   checked canonical certificates and source-bound receiving; runtime erasure
+   checked canonical proof evidence records and source-bound receiving; runtime erasure
    contributes no executable child lane. Terminal execution must retain the
    scalar bound's behavior and agree with the native result.
 6. **Omega 00–02:** ordinary hosted Build/ProgramEntry settlement and existing

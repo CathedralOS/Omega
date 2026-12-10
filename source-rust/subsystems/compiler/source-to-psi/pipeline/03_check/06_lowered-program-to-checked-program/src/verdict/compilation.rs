@@ -149,7 +149,7 @@ fn judge_compilation_with_activity_and_policy(
             let retention = if retain_all {
                 crate::discharge::DischargeRetention::RetainAll
             } else {
-                crate::discharge::DischargeRetention::ReleaseCertificates {
+                crate::discharge::DischargeRetention::ReleaseProofEvidence {
                     seal_operations: closure.generic_binders.is_empty(),
                 }
             };

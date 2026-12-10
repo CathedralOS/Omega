@@ -1,7 +1,7 @@
 // Each test states a scalar program as closed bodies, lowers it with
 // prepared-typed-trees-to-lowered-program's own lowering, discharges it, and checks the verdict
 // of each obligation. A discharged verdict is re-decided here by the kernel
-// from the evidence alone, and a tampered certificate must be refused.
+// from the evidence alone, and a tampered proof evidence record must be refused.
 
 use crate::lowering::{
     ArmGuard, Body, CaseSelector, CrashCeiling, Expression, ExpressionKind, Selector, Signature,
@@ -9,7 +9,7 @@ use crate::lowering::{
 };
 use arena::{IdTable, NumericId};
 use proof_admission::{
-    AcceptedFactRoute, CertificateEnvelope, EvidenceRoute, MathematicalCoreDecision, Obligation,
+    AcceptedFactRoute, ProofEvidenceEnvelope, EvidenceRoute, MathematicalCoreDecision, Obligation,
     ObligationClass, verify_obligation,
 };
 use semantic_vocabulary::{
@@ -284,7 +284,7 @@ fn guarantee(kind: &ObligationKind) -> bool {
 }
 
 /// The kernel decides the evidence again from its parts, its mathematical
-/// core judged it too, and the same certificate is refused once its
+/// core judged it too, and the same proof evidence is refused once its
 /// conclusion is tampered with.
 fn assert_kernel_checked(
     elaboration: &crate::lowering::Elaboration,
@@ -300,7 +300,7 @@ fn assert_kernel_checked(
 }
 
 /// As `assert_kernel_checked`, returning the mathematical core's decision
-/// instead of requiring `Judged`: `verify_obligation` accepts a certificate
+/// instead of requiring `Judged`: `verify_obligation` accepts a proof evidence record
 /// whose rule families the core does not cover.
 fn assert_kernel_accepted(
     elaboration: &crate::lowering::Elaboration,
@@ -310,7 +310,7 @@ fn assert_kernel_accepted(
 ) -> MathematicalCoreDecision {
     assert!(matches!(
         evidence.fact.route,
-        AcceptedFactRoute::CertificateDerived { .. }
+        AcceptedFactRoute::ProofEvidenceDerived { .. }
     ));
     let tables = elaboration.tables.machines.get(id(machine)).unwrap();
     let resolve = |rows: &[terminal_check_tables::KnowledgeId]| {
@@ -333,7 +333,7 @@ fn assert_kernel_accepted(
             .map(|place| (place.id, place.kind)),
     )
     .unwrap();
-    let decide = |goal: &Proposition, certificate: &CertificateEnvelope| {
+    let decide = |goal: &Proposition, proof_evidence: &ProofEvidenceEnvelope| {
         verify_obligation(
             &context,
             &Obligation {
@@ -343,17 +343,17 @@ fn assert_kernel_accepted(
             },
             &resolve(&evidence.assumptions),
             &crate::formed_observation_axioms(goal, resolve(&evidence.axioms)),
-            EvidenceRoute::CertificateDerived(certificate.as_ref()),
+            EvidenceRoute::ProofEvidenceDerived(proof_evidence.as_ref()),
         )
     };
     // The mathematical core judged it too; a `Refused` core decision would
-    // mean only the rule checker saw this certificate.
-    let fact = decide(&evidence.goal, &evidence.certificate).unwrap();
-    let AcceptedFactRoute::CertificateDerived { acceptance, .. } = &fact.route else {
-        panic!("certificate route");
+    // mean only the rule checker saw this proof evidence.
+    let fact = decide(&evidence.goal, &evidence.proof_evidence).unwrap();
+    let AcceptedFactRoute::ProofEvidenceDerived { acceptance, .. } = &fact.route else {
+        panic!("proof evidence route");
     };
     let core = acceptance.mathematical_core.clone();
-    let mut tampered = evidence.certificate.clone();
+    let mut tampered = evidence.proof_evidence.clone();
     tampered.proof.conclusion = Proposition::Falsehood;
     assert!(decide(&evidence.goal, &tampered).is_err());
     core
@@ -407,7 +407,7 @@ fn bounded_operands_discharge_an_exact_add_with_kernel_evidence() {
     let verdicts = verdicts(&elaboration, &result, 1, safety);
     assert_eq!(verdicts.len(), 1);
     let (obligation, verdict) = verdicts[0];
-    let evidence = certificate(verdict);
+    let evidence = proof_evidence(verdict);
     assert_kernel_checked(&elaboration, 1, obligation, evidence);
 }
 
@@ -456,7 +456,7 @@ fn a_bound_follows_an_earlier_exact_result() {
     };
     let (elaboration, result) = run(vec![chained]);
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-        assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     }
 }
 
@@ -485,7 +485,7 @@ fn a_signed_add_needs_both_bounds() {
     both.extend(range(2));
     let (elaboration, result) = run(vec![add(both)]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     // Upper bounds alone leave the sum's lower end at the carrier minimum.
     let upper_only = vec![
         Proposition::LessOrEqual(formal(1, i32_type()), signed(100)),
@@ -510,7 +510,7 @@ fn a_divisor_known_nonzero_discharges_and_a_zero_divisor_is_refused() {
     };
     let (elaboration, result) = run(vec![divide(vec![at_least(2, 1)], slot(1, u32_type()))]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
 
     let (elaboration, result) = run(vec![divide(Vec::new(), slot(1, u32_type()))]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety)[0].1);
@@ -534,7 +534,7 @@ fn a_multiply_of_bounded_operands_discharges() {
     };
     let (elaboration, result) = run(vec![multiply]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
 }
 
 /// Machine 1 calls machine 2, whose `requires` is `x <= 10`.
@@ -554,7 +554,7 @@ fn caller(requires: Vec<Proposition>, argument: Expression) -> Vec<Machine> {
 fn a_call_requirement_discharges_from_the_callers_requires() {
     let (elaboration, result) = run(caller(vec![at_most(1, 5)], slot(0, u32_type())));
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
 }
 
 #[test]
@@ -570,7 +570,7 @@ fn a_call_requirement_broken_by_a_constant_is_refused() {
     // The same call with 7 holds by the constant's own result equation.
     let (elaboration, result) = run(caller(Vec::new(), unsigned(7)));
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
 }
 
 fn guaranteeing(requires: Vec<Proposition>, ensures: Proposition) -> Machine {
@@ -585,7 +585,7 @@ fn guaranteeing(requires: Vec<Proposition>, ensures: Proposition) -> Machine {
 fn a_normal_guarantee_discharges_from_the_entry_requires() {
     let (elaboration, result) = run(vec![guaranteeing(vec![at_most(1, 3)], at_most(1, 10))]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, guarantee)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
 }
 
 #[test]
@@ -666,7 +666,7 @@ fn knowledge_after_an_arm_operation_is_not_available_after_the_guard() {
     assert!(graph.dominates(entry, in_arm).unwrap() && graph.dominates(entry, in_rest).unwrap());
     // Both adds discharge from `a <= 10` and their own constants.
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
-        assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     }
 }
 
@@ -704,7 +704,7 @@ fn assert_all_kernel_checked(machine: Machine, expected: usize) {
     let verdicts = verdicts(&elaboration, &result, 1, safety);
     assert_eq!(verdicts.len(), expected);
     for (obligation, verdict) in verdicts {
-        assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     }
 }
 
@@ -751,7 +751,7 @@ fn a_true_branch_bounds_its_arm() {
         unsigned(10),
     )))]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
-    let core = assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    let core = assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     assert!(
         matches!(core, MathematicalCoreDecision::Judged(ref receipt) if receipt.assumption_closure >= 1),
         "the core must judge the discrete integer step and retain its rule instance: {core:?}"
@@ -789,7 +789,7 @@ fn a_false_branch_bounds_the_continuation() {
     );
     let (elaboration, result) = run(vec![program]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
 }
 
 #[test]
@@ -970,10 +970,10 @@ fn an_index_below_a_length_passes_to_a_callee_with_no_literal_bound() {
     };
     let (elaboration, result) = run(vec![check, at]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     // `i <= len` from `i < len`: a strict relation, weakened.
     let (obligation, verdict) = verdicts(&elaboration, &result, 2, guarantee)[0];
-    assert_kernel_checked(&elaboration, 2, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 2, obligation, proof_evidence(verdict));
 }
 
 #[test]
@@ -992,7 +992,7 @@ fn an_unsigned_difference_is_safe_when_the_subtrahend_is_no_larger() {
     };
     let (elaboration, result) = run(vec![subtract(vec![relate(false, 2, 1)])]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     // a <= b says nothing about a - b staying above zero.
     let (elaboration, result) = run(vec![subtract(vec![relate(false, 1, 2)])]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety)[0].1);
@@ -1011,7 +1011,7 @@ fn order_between_values_is_transitive() {
     };
     let (elaboration, result) = run(vec![chain(relate(false, 1, 3))]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, guarantee)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     let (elaboration, result) = run(vec![chain(relate(false, 3, 1))]);
     assert_unproved(verdicts(&elaboration, &result, 1, guarantee)[0].1);
 }
@@ -1035,16 +1035,16 @@ fn a_branch_relation_makes_a_difference_safe() {
     );
     let (elaboration, result) = run(vec![program]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
 }
 
-/// The certificate of a discharged verdict.
-fn certificate(verdict: &Checked<Discharged>) -> &Evidence {
+/// The proof evidence of a discharged verdict.
+fn proof_evidence(verdict: &Checked<Discharged>) -> &Evidence {
     verdict
         .as_ref()
         .expect("discharged")
-        .certificate()
-        .expect("a certificate")
+        .proof_evidence()
+        .expect("a proof evidence")
 }
 
 fn published(kind: &ObligationKind) -> bool {
@@ -1120,7 +1120,7 @@ fn a_disequality_guard_splits_into_cases() {
     );
     let (elaboration, result) = run(vec![program]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
-    let core = assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    let core = assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     assert!(
         matches!(core, MathematicalCoreDecision::Judged(ref receipt) if receipt.assumption_closure >= 1),
         "the core must judge the discrete integer step and retain its rule instance: {core:?}"
@@ -2212,7 +2212,7 @@ fn a_read_after_construction_is_provably_the_constructed_operand() {
     let [(first, needs_y), (_, needs_x)] = requirements.as_slice() else {
         panic!("two requirements");
     };
-    assert_kernel_checked(&elaboration, 1, *first, certificate(needs_y));
+    assert_kernel_checked(&elaboration, 1, *first, proof_evidence(needs_y));
     assert_unproved(needs_x);
 }
 
@@ -2259,7 +2259,7 @@ fn a_formal_leaf_reads_as_its_one_entry_content_value() {
     // still holds its entry content.
     assert_eq!(read_equals(tables, *second), Some(first.1));
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
-    assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
 
     let (elaboration, result) = run_places(vec![difference(0, 1)]);
     let tables = elaboration.tables.machines.get(id(1)).unwrap();
@@ -2338,7 +2338,7 @@ fn a_copy_reads_as_what_its_source_held_and_a_call_result_as_its_own_unknown_lea
     let [(first, through_copy), (_, through_result)] = requirements.as_slice() else {
         panic!("two requirements");
     };
-    assert_kernel_checked(&elaboration, 1, *first, certificate(through_copy));
+    assert_kernel_checked(&elaboration, 1, *first, proof_evidence(through_copy));
     assert_unproved(through_result);
 }
 
@@ -2373,7 +2373,7 @@ fn a_record_actual_leaves_scalar_clauses_named_by_their_own_lane() {
     };
     let (elaboration, result) = run_places(vec![caller(7), takes_again()]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     let (elaboration, result) = run_places(vec![caller(20), takes_again()]);
     assert_unproved(verdicts(&elaboration, &result, 1, requirement)[0].1);
 }
@@ -2711,7 +2711,7 @@ fn a_stored_leaf_reads_as_the_stored_value_and_its_sibling_keeps_its_content() {
         panic!("two requirements");
     };
     // What was known about the value read before the store survives it.
-    assert_kernel_checked(&elaboration, 1, *first, certificate(needs_old));
+    assert_kernel_checked(&elaboration, 1, *first, proof_evidence(needs_old));
     assert_unproved(needs_stored);
     assert_eq!(uses(&result), [Ok(()), Ok(()), Ok(())]);
 }
@@ -3020,7 +3020,7 @@ fn a_scalar_local_without_an_initializer_is_established_as_zero() {
     assert_eq!(read_equals(tables, home_read(&elaboration)), Some(zero));
     let required = verdicts_of(&elaboration, &result);
     assert_eq!(required.len(), 1);
-    assert_kernel_checked(&elaboration, 1, required[0].0, certificate(required[0].1));
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
     // f() -> u32 { mutable x: u32; x = 3; x }: the store replaces the zero,
     // and the read equals the stored value.
     let (elaboration, result) = run_places(vec![unwritten(vec![
@@ -3200,7 +3200,7 @@ fn a_store_on_one_way_to_a_join_does_not_establish_the_read_after_it() {
                 |kind| matches!(kind, ObligationKind::DataDomain { operation, .. } if *operation == store),
             );
             assert_eq!(owed.len(), 1);
-            assert_kernel_checked(&elaboration, 1, owed[0].0, certificate(owed[0].1));
+            assert_kernel_checked(&elaboration, 1, owed[0].0, proof_evidence(owed[0].1));
         }
         let tables = elaboration.tables.machines.get(id(1)).unwrap();
         (uses(&result), read_equals(tables, read))
@@ -3619,9 +3619,9 @@ fn a_bound_payload_is_what_its_leaf_was_constructed_with_and_nothing_from_a_sibl
     let [(first, needs_r), (_, needs_l), (dot, needs_at)] = requirements.as_slice() else {
         panic!("three requirements");
     };
-    assert_kernel_checked(&elaboration, 1, *first, certificate(needs_r));
+    assert_kernel_checked(&elaboration, 1, *first, proof_evidence(needs_r));
     assert_unproved(needs_l);
-    assert_kernel_checked(&elaboration, 1, *dot, certificate(needs_at));
+    assert_kernel_checked(&elaboration, 1, *dot, proof_evidence(needs_at));
 
     // Two payload fields of one case are disjoint.
     let leaf = |case: u64, field: u64| {
@@ -3717,7 +3717,7 @@ fn a_payload_read_is_accepted_where_every_reaching_write_constructed_that_case()
         &elaboration,
         1,
         requirements[0].0,
-        certificate(requirements[0].1),
+        proof_evidence(requirements[0].1),
     );
 
     // let s = Shape::Dot { at: 3 }; s.l      -- built as another case
@@ -3985,7 +3985,7 @@ fn a_fact_from_one_match_arm_does_not_survive_the_join() {
     let [(obligation, in_arm)] = verdicts_of(&elaboration, &result)[..] else {
         panic!("one requirement");
     };
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(in_arm));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(in_arm));
 }
 
 #[test]
@@ -4028,7 +4028,7 @@ fn a_sum_local_without_an_initializer_is_its_first_case_with_a_zeroed_payload() 
     assert_eq!(*held, number(0));
     let required = verdicts_of(&elaboration, &result);
     assert_eq!(required.len(), 1);
-    assert_kernel_checked(&elaboration, 1, required[0].0, certificate(required[0].1));
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
     // A payload of a case the zero value is not is not established: the
     // zero value of `Shape` is `Dot`, never `Pair`.
     let (_, _, verdicts) = sum_uses(
@@ -4260,7 +4260,7 @@ fn a_construction_binds_the_value_that_reaches_it_and_not_the_initializer() {
     let (elaboration, result) = built(7, 1);
     let owed = domains(&elaboration, &result);
     assert_eq!(owed.len(), 1);
-    let evidence = certificate(owed[0].1);
+    let evidence = proof_evidence(owed[0].1);
     assert_eq!(evidence.goal, at_most_value(constants(&elaboration)[1], 5));
     assert_kernel_checked(&elaboration, 1, owed[0].0, evidence);
 }
@@ -4291,12 +4291,12 @@ fn a_literal_on_a_sibling_field_is_no_evidence_for_the_bounded_field() {
     let (elaboration, result) = make(vec![at_least(1, 1), at_most(1, 255)]);
     let owed = domains(&elaboration, &result);
     assert_eq!(
-        certificate(owed[0].1).goal,
+        proof_evidence(owed[0].1).goal,
         at_most_value(id(1), 255),
         "the goal names the operand of the bounded field"
     );
     for (obligation, verdict) in owed {
-        assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     }
 }
 
@@ -4326,16 +4326,16 @@ fn a_field_store_owes_the_clause_over_the_stored_value_and_the_other_fields_logg
     };
     let value = |value| ScalarTerm::value(value, u32_type());
     assert_eq!(
-        certificate(owed[0].1).goal,
+        proof_evidence(owed[0].1).goal,
         Proposition::LessOrEqual(value(one), value(nine))
     );
     // The goal names the stored value, never the value `low` held before.
     assert_eq!(
-        certificate(owed[1].1).goal,
+        proof_evidence(owed[1].1).goal,
         Proposition::LessOrEqual(value(five), value(nine))
     );
     for (obligation, verdict) in &owed {
-        assert_kernel_checked(&elaboration, 1, *obligation, certificate(verdict));
+        assert_kernel_checked(&elaboration, 1, *obligation, proof_evidence(verdict));
     }
     // The store's obligation is created before the store: the completed
     // write's own row is not among its premises.
@@ -4354,7 +4354,7 @@ fn a_field_store_owes_the_clause_over_the_stored_value_and_the_other_fields_logg
     // it consumes nothing; the return ends the scope of `s`, which does.
     let (elaboration, result) = span_store(12);
     let owed = domains(&elaboration, &result);
-    assert!(matches!(owed[0].1, Ok(Discharged::Certificate(_))));
+    assert!(matches!(owed[0].1, Ok(Discharged::ProofEvidence(_))));
     assert_opens_a_window(owed[1].1);
     let [consumed] = windows(&result) else {
         panic!("only the return consumes `s`: {:?}", windows(&result));
@@ -4409,7 +4409,7 @@ fn a_clause_over_a_field_a_call_returned_is_stated_over_that_calls_result_leaf()
     let (elaboration, result) = returned_span_store(0);
     let owed = domains(&elaboration, &result);
     assert_eq!(owed.len(), 1);
-    assert_kernel_checked(&elaboration, 1, owed[0].0, certificate(owed[0].1));
+    assert_kernel_checked(&elaboration, 1, owed[0].0, proof_evidence(owed[0].1));
     // The twin stores 10. The `9` written inside `make` is not known here,
     // so the store is not shown to keep the clause: it opens a window, which
     // keeps the reason, and the clause is never dropped.
@@ -4475,17 +4475,17 @@ fn a_nested_store_owes_the_clauses_of_every_type_that_contains_the_field() {
     let (one, top, eight) = (constants[0], constants[2], constants[3]);
     let value = |value| ScalarTerm::value(value, u32_type());
     assert_eq!(
-        certificate(at_store[0].1).goal,
+        proof_evidence(at_store[0].1).goal,
         Proposition::LessOrEqual(value(one), value(eight)),
         "the inner type's clause, over the stored value and the logged sibling"
     );
     assert_eq!(
-        certificate(at_store[1].1).goal,
+        proof_evidence(at_store[1].1).goal,
         Proposition::LessOrEqual(value(eight), value(top)),
         "the enclosing type's clause"
     );
     for (obligation, verdict) in &at_store {
-        assert_kernel_checked(&elaboration, 1, *obligation, certificate(verdict));
+        assert_kernel_checked(&elaboration, 1, *obligation, proof_evidence(verdict));
     }
     // Storing 12 keeps `Span` (1 <= 12) and breaks `Wrap` (12 <= 9).
     let (elaboration, result) = nested_store(12);
@@ -4493,7 +4493,7 @@ fn a_nested_store_owes_the_clauses_of_every_type_that_contains_the_field() {
     let verdicts: Vec<bool> = owed.iter().map(|(_, verdict)| verdict.is_ok()).collect();
     // The inner literal, the outer literal, then the store's two.
     assert_eq!(verdicts, [true, true, true, true]);
-    assert!(matches!(owed[2].1, Ok(Discharged::Certificate(_))));
+    assert!(matches!(owed[2].1, Ok(Discharged::ProofEvidence(_))));
     // The store opens a window on `w` for `Wrap`'s clause and none on
     // `w.span`.
     assert_opens_a_window(owed[3].1);
@@ -4540,12 +4540,12 @@ fn a_clause_that_tests_a_case_is_decided_by_the_constructed_case() {
     );
     let owed = domains(&elaboration, &result);
     assert_eq!(owed.len(), 1);
-    assert_eq!(certificate(owed[0].1).goal, Proposition::Truth);
+    assert_eq!(proof_evidence(owed[0].1).goal, Proposition::Truth);
     // `ByteRead::Byte { value: 7 }`: the false disjunct drops, the true
     // conjunct drops, and what is left is over the operand value alone.
     let (elaboration, result) = make(Vec::new(), byte(unsigned(7)));
     let owed = domains(&elaboration, &result);
-    let evidence = certificate(owed[0].1);
+    let evidence = proof_evidence(owed[0].1);
     assert_eq!(
         evidence.goal,
         at_most_value(constants(&elaboration)[0], 255)
@@ -4587,15 +4587,15 @@ fn a_data_local_without_an_initializer_is_established_as_zero_when_zero_satisfie
     let owed = domains(&elaboration, &result);
     assert_eq!(owed.len(), 1);
     assert_eq!(
-        certificate(owed[0].1).goal,
+        proof_evidence(owed[0].1).goal,
         Proposition::LessOrEqual(number(0), number(5))
     );
-    assert_kernel_checked(&elaboration, 1, owed[0].0, certificate(owed[0].1));
+    assert_kernel_checked(&elaboration, 1, owed[0].0, proof_evidence(owed[0].1));
     assert_eq!(uses(&result), [Ok(())]);
     let tables = elaboration.tables.machines.get(id(1)).unwrap();
     assert_read_equation(tables, field_reads(&elaboration)[0], number(0));
     let required = verdicts_of(&elaboration, &result);
-    assert_kernel_checked(&elaboration, 1, required[0].0, certificate(required[0].1));
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
 }
 
 #[test]
@@ -4636,7 +4636,7 @@ fn zeroed_storage_of_a_gated_type_is_not_an_established_value() {
     let owed = domains(&elaboration, &result);
     assert_eq!(owed.len(), 2);
     assert!(matches!(owed[0].1, Ok(Discharged::Window(_))));
-    assert_kernel_checked(&elaboration, 1, owed[1].0, certificate(owed[1].1));
+    assert_kernel_checked(&elaboration, 1, owed[1].0, proof_evidence(owed[1].1));
     assert_eq!(uses(&result), [Ok(())]);
     // f() -> u32 { mutable g: Gated; g = Gated { v: 3 }; g.v }: the zeroed
     // storage is never observed, so nothing about the program is refused.
@@ -4686,10 +4686,10 @@ fn every_data_domain_obligation_has_exactly_one_verdict() {
     assert!(tables.obligations.keys().eq(verdicts.keys()));
     let owed = domains(&elaboration, &result);
     assert_eq!(owed.len(), 4);
-    assert!(matches!(owed[0].1, Ok(Discharged::Certificate(_))));
+    assert!(matches!(owed[0].1, Ok(Discharged::ProofEvidence(_))));
     assert_opens_a_window(owed[1].1);
     assert!(matches!(owed[2].1, Ok(Discharged::Window(_))));
-    assert!(matches!(owed[3].1, Ok(Discharged::Certificate(_))));
+    assert!(matches!(owed[3].1, Ok(Discharged::ProofEvidence(_))));
 }
 
 /// What machine 1's knowledge says of a read's value beside its equation:
@@ -4732,7 +4732,7 @@ fn a_read_of_an_established_value_carries_the_clause_of_the_one_field_it_reads()
         [at_most_value(observed.1, 5)]
     );
     let required = verdicts_of(&elaboration, &result);
-    assert_kernel_checked(&elaboration, 1, required[0].0, certificate(required[0].1));
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
 
     // g(s: Span, p: Paired) -> u32 { s.low & p.neighbor & p.value }
     // `low <= high` relates two fields and is no premise on one read; the
@@ -4877,7 +4877,7 @@ fn a_dispatched_payload_of_an_established_value_carries_its_clause_under_the_sel
         [(edge, at_most_value(value, 255))]
     );
     let required = verdicts_of(&elaboration, &result);
-    assert_kernel_checked(&elaboration, 1, required[0].0, certificate(required[0].1));
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
 }
 
 #[test]
@@ -4972,7 +4972,7 @@ fn a_place_this_machine_wrote_lends_no_clause_to_a_read() {
         [at_most_value(observed.1, 5)]
     );
     let required = verdicts_of(&elaboration, &result);
-    assert_kernel_checked(&elaboration, 1, required[0].0, certificate(required[0].1));
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
 }
 
 #[test]
@@ -5059,7 +5059,7 @@ fn a_read_of_what_a_call_returned_carries_its_types_clause() {
         [at_most_value(observed.1, 5)]
     );
     let required = verdicts_of(&elaboration, &result);
-    assert_kernel_checked(&elaboration, 1, required[0].0, certificate(required[0].1));
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
 }
 
 // Entry clauses over a field of a record formal.
@@ -5121,7 +5121,7 @@ fn a_requirement_over_a_field_of_a_record_formal_is_decided_by_the_actuals_leaf(
     let (elaboration, result) = calling(7);
     let required = verdicts_of(&elaboration, &result);
     assert_eq!(required.len(), 1);
-    let evidence = certificate(required[0].1);
+    let evidence = proof_evidence(required[0].1);
     assert_eq!(
         evidence.goal,
         Proposition::Equal(
@@ -5214,7 +5214,7 @@ fn an_entry_clause_over_a_formals_field_is_known_of_its_entry_content() {
         .collect();
     assert_eq!(stated, [at_most_value(entry, 7)]);
     let required = verdicts_of(&elaboration, &result);
-    assert_kernel_checked(&elaboration, 1, required[0].0, certificate(required[0].1));
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
     // Without the clause nothing bounds the field.
     let (elaboration, result) = reading(Vec::new());
     assert_unproved(verdicts_of(&elaboration, &result)[0].1);
@@ -5359,10 +5359,10 @@ fn a_window_a_later_store_restores_is_closed_before_the_value_is_consumed() {
         };
         let value = |value| ScalarTerm::value(value, u32_type());
         assert_eq!(
-            certificate(owed[2].1).goal,
+            proof_evidence(owed[2].1).goal,
             Proposition::LessOrEqual(value(twelve), value(twenty))
         );
-        assert_kernel_checked(&elaboration, 1, owed[2].0, certificate(owed[2].1));
+        assert_kernel_checked(&elaboration, 1, owed[2].0, proof_evidence(owed[2].1));
         assert!(windows(&result).is_empty(), "{:?}", windows(&result));
         assert!(
             result
@@ -5539,7 +5539,7 @@ fn a_window_is_proved_again_at_its_consumption_point_from_what_flow_adds() {
         Construct::Operation(whole_copies(&elaboration)[0])
     );
     // The clause over what `s` holds at the copy: the literal's `1` and the
-    // stored formal. The certificate is issued under the window's own
+    // stored formal. The proof evidence is issued under the window's own
     // obligation and the kernel decides it again here.
     let evidence = consumed.verdict.as_ref().unwrap();
     let one = constants(&elaboration)[0];
@@ -5612,7 +5612,7 @@ fn an_inner_and_an_outer_window_are_opened_and_consumed_independently() {
     // that follow it are.
     let (elaboration, result, fresh) = program(&[0, 1], None, taking(2, span_of_wrap(0)));
     let owed = domains(&elaboration, &result);
-    assert!(matches!(owed[2].1, Ok(Discharged::Certificate(_))));
+    assert!(matches!(owed[2].1, Ok(Discharged::ProofEvidence(_))));
     assert_opens_a_window(owed[3].1);
     let copy = Construct::Operation(whole_copies(&elaboration)[0]);
     assert!(!windows(&result).is_empty());
@@ -5643,7 +5643,7 @@ fn an_inner_and_an_outer_window_are_opened_and_consumed_independently() {
         let (elaboration, result, fresh) = program(&[0, 0], None, consume);
         let owed = domains(&elaboration, &result);
         assert_opens_a_window(owed[2].1);
-        assert!(matches!(owed[3].1, Ok(Discharged::Certificate(_))));
+        assert!(matches!(owed[3].1, Ok(Discharged::ProofEvidence(_))));
         let consumed = &windows(&result)[0];
         assert_eq!(consumed.opened_by, owed[2].0);
         assert_eq!(
@@ -5687,13 +5687,13 @@ fn a_store_to_a_sibling_field_does_not_close_a_window_of_another_clause() {
     let result = discharge(&mut elaboration, &mut Default::default()).unwrap();
     let owed = domains(&elaboration, &result);
     assert_eq!(owed.len(), 6, "two clauses at each of three operations");
-    assert!(matches!(owed[2].1, Ok(Discharged::Certificate(_))));
+    assert!(matches!(owed[2].1, Ok(Discharged::ProofEvidence(_))));
     assert_opens_a_window(owed[3].1);
     // The sibling store proves `value <= 255` again over the `0` the place
     // holds, which closes nothing of the other clause; and it leaves
     // `1 <= value` exactly as unproved as it was, without opening a second
     // window for it.
-    assert!(matches!(owed[4].1, Ok(Discharged::Certificate(_))));
+    assert!(matches!(owed[4].1, Ok(Discharged::ProofEvidence(_))));
     assert!(matches!(owed[5].1, Ok(Discharged::Preserved)));
     let stores = scalar_stores(&elaboration);
     let RouteVerdict::Rejected {
@@ -5877,14 +5877,14 @@ fn a_gated_local_established_field_by_field_is_a_value_once_its_requires_holds()
     assert_eq!(owed.len(), 6);
     assert!(matches!(owed[0].1, Ok(Discharged::Window(_))));
     assert!(matches!(owed[1].1, Ok(Discharged::Window(_))));
-    assert!(matches!(owed[2].1, Ok(Discharged::Certificate(_))));
+    assert!(matches!(owed[2].1, Ok(Discharged::ProofEvidence(_))));
     assert!(matches!(owed[3].1, Ok(Discharged::Preserved)));
     for position in [4, 5] {
         assert_kernel_checked(
             &elaboration,
             1,
             owed[position].0,
-            certificate(owed[position].1),
+            proof_evidence(owed[position].1),
         );
     }
     assert!(windows(&result).is_empty(), "{:?}", windows(&result));
@@ -6189,7 +6189,7 @@ fn a_store_that_does_not_restore_an_open_window_opens_no_second_one() {
 mod reuse {
     // Saving a proof and reusing it: the consumer recomputes its goal and
     // hypotheses from its own program; the saved evidence supplies only the
-    // certificate, and the kernel decides it. No search runs on reuse.
+    // proof evidence, and the kernel decides it. No search runs on reuse.
     use super::*;
     use crate::ProofSearchActivity;
     use crate::{prepare_replay, reverify, reverify_at_call};
@@ -6199,15 +6199,15 @@ mod reuse {
         add_of_formals(vec![at_most(1, bound), at_most(2, 100)])
     }
 
-    /// The saved certificate of `machine`'s first obligation of kind `select`.
+    /// The saved proof evidence of `machine`'s first obligation of kind `select`.
     fn saved(
         machines: Vec<Machine>,
         machine: u64,
         select: impl Fn(&ObligationKind) -> bool,
-    ) -> (ObligationId, proof_admission::CertificateEnvelope) {
+    ) -> (ObligationId, proof_admission::ProofEvidenceEnvelope) {
         let (elaboration, result) = run(machines);
         let (obligation, verdict) = verdicts(&elaboration, &result, machine, select)[0];
-        (obligation, certificate(verdict).certificate.clone())
+        (obligation, proof_evidence(verdict).proof_evidence.clone())
     }
 
     #[test]
@@ -6219,7 +6219,7 @@ mod reuse {
         let mut producer = lower(vec![add(10)]).unwrap();
         let result = discharge(&mut producer, &mut activity).unwrap();
         let (obligation, verdict) = verdicts(&producer, &result, 1, safety)[0];
-        let certificate = certificate(verdict).certificate.clone();
+        let proof_evidence = proof_evidence(verdict).proof_evidence.clone();
         let started = activity.started();
         assert!(
             started > 0,
@@ -6229,11 +6229,11 @@ mod reuse {
         let mut replay = prepare_replay(&mut consumer, &mut activity).unwrap();
         let started = activity.started();
         let evidence =
-            reverify(&mut replay, id(1), obligation, &certificate, &mut activity).unwrap();
+            reverify(&mut replay, id(1), obligation, &proof_evidence, &mut activity).unwrap();
         assert_eq!(activity.started(), started, "reuse started a prover");
         assert!(matches!(
             evidence.fact.route,
-            AcceptedFactRoute::CertificateDerived { .. }
+            AcceptedFactRoute::ProofEvidenceDerived { .. }
         ));
     }
 
@@ -6243,11 +6243,11 @@ mod reuse {
         // `a <= 10` becomes `a <= 9`, still true under `a <= 5`), the old
         // proof does not carry over: its conclusion is not the new goal.
         let program = |bound| vec![guaranteeing(vec![at_most(1, 5)], at_most(1, bound))];
-        let (obligation, certificate) = saved(program(10), 1, guarantee);
+        let (obligation, proof_evidence) = saved(program(10), 1, guarantee);
         let mut consumer = lower(program(9)).unwrap();
         let mut activity = ProofSearchActivity::default();
         let mut replay = prepare_replay(&mut consumer, &mut activity).unwrap();
-        assert!(reverify(&mut replay, id(1), obligation, &certificate, &mut activity,).is_err());
+        assert!(reverify(&mut replay, id(1), obligation, &proof_evidence, &mut activity,).is_err());
         // The new program's own goal is provable; only the stale proof fails.
         let (_, result) = run(program(9));
         let verdicts = &result.machines.get(id(1)).unwrap().verdicts;
@@ -6258,11 +6258,11 @@ mod reuse {
     fn a_proof_whose_assumption_is_gone_is_refused() {
         // Shows: the proof cited the entry `requires a <= 10`; without it the
         // consumer has no such hypothesis and the kernel refuses the citation.
-        let (obligation, certificate) = saved(vec![add(10)], 1, safety);
+        let (obligation, proof_evidence) = saved(vec![add(10)], 1, safety);
         let mut consumer = lower(vec![add_of_formals(vec![at_most(2, 100)])]).unwrap();
         let mut activity = ProofSearchActivity::default();
         let mut replay = prepare_replay(&mut consumer, &mut activity).unwrap();
-        assert!(reverify(&mut replay, id(1), obligation, &certificate, &mut activity,).is_err());
+        assert!(reverify(&mut replay, id(1), obligation, &proof_evidence, &mut activity,).is_err());
     }
 
     #[test]
@@ -6288,7 +6288,7 @@ mod reuse {
         let (elaboration, result) = run(program());
         let safeties = verdicts(&elaboration, &result, 1, safety);
         assert_eq!(safeties.len(), 2);
-        let first = certificate(safeties[0].1).certificate.clone();
+        let first = proof_evidence(safeties[0].1).proof_evidence.clone();
         let mut consumer = lower(program()).unwrap();
         let mut activity = ProofSearchActivity::default();
         let mut replay = prepare_replay(&mut consumer, &mut activity).unwrap();
@@ -6311,21 +6311,21 @@ mod reuse {
                 add(third),
             ]
         };
-        let (obligation, certificate) = saved(program(100), 2, safety);
+        let (obligation, proof_evidence) = saved(program(100), 2, safety);
         let mut looser = lower(program(100)).unwrap();
         let mut activity = ProofSearchActivity::default();
         let mut replay = prepare_replay(&mut looser, &mut activity).unwrap();
-        assert!(reverify(&mut replay, id(3), obligation, &certificate, &mut activity,).is_err());
+        assert!(reverify(&mut replay, id(3), obligation, &proof_evidence, &mut activity,).is_err());
         let mut same = lower(program(10)).unwrap();
         let mut replay = prepare_replay(&mut same, &mut activity).unwrap();
-        assert!(reverify(&mut replay, id(3), obligation, &certificate, &mut activity,).is_ok());
+        assert!(reverify(&mut replay, id(3), obligation, &proof_evidence, &mut activity,).is_ok());
     }
 
     #[test]
     fn a_guarantee_over_formals_reverifies_at_each_call_by_substitution() {
         // Shows: `clamp(x) requires x <= 10 ensures x <= 11` is proved once,
         // over its formal. At each call the consumer substitutes the actual
-        // into the guarantee, the requires and the certificate, and the kernel
+        // into the guarantee, the requires and the proof evidence, and the kernel
         // re-decides it with no search. A third call whose actual breaks the
         // requires is refused: the instance holds only under the requires.
         // This is substitution of actuals for formals, not type-parameter
@@ -6348,7 +6348,7 @@ mod reuse {
         };
         let (mut elaboration, result) = run(vec![caller, clamp]);
         let (_, proved) = verdicts(&elaboration, &result, 2, guarantee)[0];
-        let saved = certificate(proved).certificate.clone();
+        let saved = proof_evidence(proved).proof_evidence.clone();
         let tables = elaboration.tables.machines.get(id(1)).unwrap();
         let calls: Vec<_> = tables.invocations.keys().collect();
         assert_eq!(calls.len(), 3);
@@ -6436,8 +6436,8 @@ mod reuse {
             for (machine, discharged) in result.machines.iter() {
                 for (obligation, verdict) in discharged.verdicts.iter() {
                     obligations += 1;
-                    if let Ok(Discharged::Certificate(evidence)) = verdict {
-                        saved.push((machine, obligation, evidence.certificate.clone()));
+                    if let Ok(Discharged::ProofEvidence(evidence)) = verdict {
+                        saved.push((machine, obligation, evidence.proof_evidence.clone()));
                     }
                 }
             }
@@ -6448,12 +6448,12 @@ mod reuse {
             let mut elaboration = lower(program()).unwrap();
             let mut activity = ProofSearchActivity::default();
             let mut replay = prepare_replay(&mut elaboration, &mut activity).unwrap();
-            for (machine, obligation, certificate) in &saved {
+            for (machine, obligation, proof_evidence) in &saved {
                 reverify(
                     &mut replay,
                     *machine,
                     *obligation,
-                    certificate,
+                    proof_evidence,
                     &mut activity,
                 )
                 .unwrap();
@@ -6461,7 +6461,7 @@ mod reuse {
         }
         let reusing = started.elapsed();
         eprintln!(
-            "timing rounds={ROUNDS} obligations={obligations} certificates={} discharge_total_us={} reverify_total_us={}",
+            "timing rounds={ROUNDS} obligations={obligations} proof evidence records={} discharge_total_us={} reverify_total_us={}",
             saved.len(),
             finding.as_micros(),
             reusing.as_micros(),
@@ -6471,7 +6471,7 @@ mod reuse {
 
 mod generic_bodies {
     // One generic body, checked once with its machine parameter rigid, then
-    // specialized to two implementations. The generic body's certificates
+    // specialized to two implementations. The generic body's proof evidence records
     // are carried into each specialization and the kernel decides them
     // again there; nothing searches on that path.
     //
@@ -6599,7 +6599,7 @@ mod generic_bodies {
     }
 
     /// The generic body checked once: every obligation of `advance` that
-    /// takes a certificate has one, found against `Step::apply`'s contract.
+    /// takes a proof evidence record has one, found against `Step::apply`'s contract.
     fn checked_once(bound: u128) -> (crate::lowering::Elaboration, Discharge) {
         let mut form = generic(vec![advance(bound), step()]);
         let found = discharge(&mut form, &mut Default::default()).unwrap();
@@ -6707,7 +6707,7 @@ mod generic_bodies {
         ));
     }
 
-    /// Carries the generic body's certificates into `advance` specialized
+    /// Carries the generic body's proof evidence records into `advance` specialized
     /// to `implementation`, whose refinement proof is `refines`' witness.
     fn carried(
         bound: u128,
@@ -6747,7 +6747,7 @@ mod generic_bodies {
     fn the_generic_body_is_checked_against_the_requirement_alone() {
         // Shows: with the machine parameter rigid, `advance` is proved from
         // `Step::apply`'s contract: its call requirement, the add's safety
-        // and its guarantee each get a kernel-checked certificate. The
+        // and its guarantee each get a kernel-checked proof evidence. The
         // requirement has no body, and its own guarantee is not decided.
         let (form, found) = checked_once(21);
         assert_eq!(form.requirements, vec![id(2)]);
@@ -6757,7 +6757,7 @@ mod generic_bodies {
         });
         assert_eq!(all.len(), 3);
         for (obligation, verdict) in all {
-            assert_kernel_checked(&form, 1, obligation, certificate(verdict));
+            assert_kernel_checked(&form, 1, obligation, proof_evidence(verdict));
         }
         for (_, verdict) in verdicts(&form, &found, 2, |_| true) {
             assert_eq!(
@@ -6773,7 +6773,7 @@ mod generic_bodies {
     }
 
     #[test]
-    fn its_certificates_reverify_in_two_different_implementations() {
+    fn its_proof_evidence_reverify_in_two_different_implementations() {
         // Shows: the same three proofs, found once, are accepted by the
         // kernel in `advance<Double>` and in `advance<Shift>`, against each
         // specialization's own goals and hypotheses, with no prover started.
@@ -6804,7 +6804,7 @@ mod generic_bodies {
     }
 
     #[test]
-    fn public_call_certificates_do_not_admit_a_crossed_implementation_witness() {
+    fn public_call_proof_evidence_do_not_admit_a_crossed_implementation_witness() {
         // These callers all advertise Step's <=20 postcondition. Conditional
         // arithmetic proofs can use it, even when offered an unrelated or
         // failed refinement. That evidence is not implementation admission.
@@ -6919,7 +6919,7 @@ mod generic_bodies {
                 assert!(verdict.is_ok());
                 continue;
             }
-            assert_kernel_checked(&consumer, 1, obligation, certificate(verdict));
+            assert_kernel_checked(&consumer, 1, obligation, proof_evidence(verdict));
         }
         let accepted = |discharge: &Discharge| -> Vec<bool> {
             discharge
@@ -7021,7 +7021,7 @@ mod generic_bodies {
     fn a_refinement_proof_cannot_supply_another_implementations_guarantee() {
         // Shift's proof needs result <=17, while Wide's actual call offers
         // only <=25. Matching the same clause ordinal cannot supply that
-        // premise, so the two dependent certificates remain unavailable.
+        // premise, so the two dependent proof evidence records remain unavailable.
         // The generic <=10 input proof does match Wide's <=10 input goal;
         // that arithmetic fact authenticates no selected implementation.
         let (consumer, carried, started) = carried(21, wide(), shift());
@@ -7102,7 +7102,7 @@ fn a_branch_fact_on_a_join_parameter_reaches_its_use() {
     let arrivals = verdicts(&elaboration, &result, 1, arrival);
     assert_eq!(arrivals.len(), 2);
     for (obligation, verdict) in arrivals {
-        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     assert!(
         result
@@ -7122,9 +7122,9 @@ fn a_branch_fact_on_a_join_parameter_reaches_its_use() {
         1
     );
     // The add on the guard's false edge is safe through the join: its
-    // certificate cites the join's predicate.
+    // proof evidence cites the join's predicate.
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
-    let evidence = certificate(verdict);
+    let evidence = proof_evidence(verdict);
     assert_kernel_accepted(&elaboration, 1, obligation, evidence);
     assert!(evidence.assumptions.iter().any(|row| matches!(
         tables.knowledge.get(*row).unwrap().justification,
@@ -7158,7 +7158,7 @@ fn a_branch_fact_on_a_conjunction_join_bounds_its_arm() {
     );
     let (elaboration, result) = run(vec![program]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, safety)[0];
-    assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
 }
 
 fn crash_coverage(kind: &ObligationKind) -> bool {
@@ -7233,11 +7233,11 @@ fn a_crash_site_is_covered_by_its_published_route() {
     let [(obligation, verdict)] = verdicts(&elaboration, &result, 1, crash_coverage)[..] else {
         panic!("one crash site")
     };
-    assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     // A route guarded by `a < 10` covers the site from the path decision.
     let (elaboration, result) = crashing_below_ten(trap_when(vec![below(10)]));
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, crash_coverage)[0];
-    assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
 }
 
 #[test]
@@ -7310,11 +7310,11 @@ fn a_requirement_rules_out_a_crash_site_whose_guard_contradicts_it() {
     let [(obligation, verdict)] = verdicts(&elaboration, &result, 1, crash_coverage)[..] else {
         panic!("one crash site")
     };
-    assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     // So does `requires a >= 1`, an order fact the guard contradicts.
     let (elaboration, result) = crashing_at_zero(vec![at_least(1, 1)]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, crash_coverage)[0];
-    assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
 }
 
 #[test]
@@ -7404,7 +7404,7 @@ fn a_callers_requirement_rules_out_the_callees_route() {
     let [(obligation, verdict)] = verdicts(&elaboration, &result, 1, crash_coverage)[..] else {
         panic!("one call site")
     };
-    assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     // `requires a != 1` does not: `callee(0)` crashes.
     let (elaboration, result) = calling_a_zero_route(vec![differs_from(1)]);
     assert_unproved(verdicts(&elaboration, &result, 1, crash_coverage)[0].1);
@@ -7428,7 +7428,7 @@ fn an_exit_guarantee_is_about_the_value_that_exit_returns() {
     };
     let (elaboration, result) = run(vec![returning_seven(7)]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, guarantee)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     let (elaboration, result) = run(vec![returning_seven(6)]);
     assert_unproved(verdicts(&elaboration, &result, 1, guarantee)[0].1);
 }
@@ -7451,7 +7451,7 @@ fn a_callee_guarantee_on_its_result_reaches_the_caller() {
     );
     let (elaboration, result) = run(vec![caller, callee, limited]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    let evidence = certificate(verdict);
+    let evidence = proof_evidence(verdict);
     assert_kernel_checked(&elaboration, 1, obligation, evidence);
     let tables = elaboration.tables.machines.get(id(1)).unwrap();
     assert!(evidence.assumptions.iter().any(|row| matches!(
@@ -7540,7 +7540,7 @@ fn a_call_that_may_crash_is_covered_by_its_callers_route() {
     let [(obligation, verdict)] = verdicts(&elaboration, &result, 1, operation_site)[..] else {
         panic!("one call site")
     };
-    assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_accepted(&elaboration, 1, obligation, proof_evidence(verdict));
     // A caller that publishes no route for the cause cannot let it through.
     let (elaboration, result) = program(Vec::new());
     assert_unproved(verdicts(&elaboration, &result, 1, operation_site)[0].1);
@@ -7580,7 +7580,7 @@ fn keeps_seventy_under(bound: Expression) -> Vec<Machine> {
 fn a_requirement_over_an_erased_formal_discharges_from_the_supplied_term() {
     let (elaboration, result) = run(keeps_seventy_under(unsigned(100)));
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     // The erased formal's own entry requirement is knowledge in the callee
     // like any other, over its value identity.
     let callee = elaboration.tables.machines.get(id(2)).unwrap();
@@ -7622,7 +7622,7 @@ fn an_erased_formal_forwards_as_the_erased_term_of_a_call() {
     )];
     let (elaboration, result) = run(forward(held));
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     let (elaboration, result) = run(forward(Vec::new()));
     assert_unproved(verdicts(&elaboration, &result, 1, requirement)[0].1);
 }
@@ -7642,7 +7642,7 @@ fn a_guarantee_over_an_erased_formal_reaches_the_caller_under_the_supplied_term(
     };
     let (elaboration, result) = run(vec![caller(100), keep(vec![stated])]);
     for (obligation, verdict) in verdicts(&elaboration, &result, 1, requirement) {
-        assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+        assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     }
     let callee_guarantee = elaboration
         .tables
@@ -7686,7 +7686,7 @@ fn an_erased_local_supplies_the_term_it_names() {
     };
     let (elaboration, result) = run(with_local(100));
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     let module = &elaboration.module;
     let operations: Vec<_> = module.machines[0]
         .blocks
@@ -7724,7 +7724,7 @@ fn an_erased_formal_written_before_a_runtime_one_keeps_both_positions() {
     };
     let (elaboration, result) = run(vec![main(100), keep_first()]);
     let (obligation, verdict) = verdicts(&elaboration, &result, 1, requirement)[0];
-    assert_kernel_checked(&elaboration, 1, obligation, certificate(verdict));
+    assert_kernel_checked(&elaboration, 1, obligation, proof_evidence(verdict));
     let callee = elaboration.tables.machines.get(id(2)).unwrap();
     assert_eq!(
         callee.values.get(id(1)).unwrap().origin,

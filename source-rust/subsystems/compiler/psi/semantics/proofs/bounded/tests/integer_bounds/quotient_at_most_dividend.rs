@@ -8,11 +8,11 @@
 //! of `i8` and of `u8` operands, including the pairs the side conditions
 //! exclude: a zero divisor, a negative divisor (with it `MIN / -1`), and a
 //! negative dividend, where the statement is false for some pairs. The rest
-//! check whole certificates at the edges and remove one condition at a time.
+//! check whole proof evidence records at the edges and remove one condition at a time.
 
 use proof_admission::{
     AcceptedProofRule, IntegerAffineWitness, PrimitiveJudgment, ProofNode, ProofRule,
-    accept_certificate, check_certificate, check_integer_affine_bound_conversion,
+    accept_proof_evidence, check_proof_evidence, check_integer_affine_bound_conversion,
     check_integer_affine_witness, decide_primitive, map_integer_affine_bound,
 };
 use semantic_vocabulary::{
@@ -215,7 +215,7 @@ fn pinned(integer: IntegerType, dividend: i128, divisor: i128) -> [Proposition; 
 }
 
 #[test]
-fn whole_certificates_are_accepted_exactly_where_both_premises_are_provable() {
+fn whole_proof_evidence_are_accepted_exactly_where_both_premises_are_provable() {
     // Both operands pinned by facts; `0 < divisor` derived from `0 < d` and
     // `d <= divisor`, which the kernel refuses unless `d` is positive. On the
     // operands at and next to the ends of the range and zero, which include
@@ -247,14 +247,14 @@ fn whole_certificates_are_accepted_exactly_where_both_premises_are_provable() {
                 };
                 let proof = related(integer, assumption(facts[0].clone(), 0), divisor_premise);
                 let accepted =
-                    check_certificate(&context, &proof.conclusion, &facts, &axioms, &proof).is_ok();
+                    check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).is_ok();
                 assert_eq!(accepted, a >= 0 && d > 0, "{sign:?} {a} / {d}");
             }
         }
     }
 }
 
-/// `0 <= dividend`, `0 < divisor`, and the certificate of `result <= dividend`.
+/// `0 <= dividend`, `0 < divisor`, and the proof evidence of `result <= dividend`.
 fn small_case(integer: IntegerType) -> ([Proposition; 2], ProofNode) {
     let facts = [at_least(integer, 0), positive(integer, DIVISOR)];
     let proof = related(
@@ -271,7 +271,7 @@ fn an_acceptance_records_the_checked_row_and_its_definition() {
         let integer = carrier(sign);
         let (facts, proof) = small_case(integer);
         let axioms = [definition(integer)];
-        let accepted = accept_certificate(
+        let accepted = accept_proof_evidence(
             &context(integer),
             &proof.conclusion,
             &facts,
@@ -318,7 +318,7 @@ fn strict_quotient_order_needs_both_strengthened_premises() {
             assumption(premises[1].clone(), 1),
         );
         proof.conclusion = actual.clone();
-        let accepted = accept_certificate(&context, &actual, &premises, &axioms, &proof).unwrap();
+        let accepted = accept_proof_evidence(&context, &actual, &premises, &axioms, &proof).unwrap();
         assert!(
             accepted
                 .rules
@@ -345,7 +345,7 @@ fn strict_quotient_order_needs_both_strengthened_premises() {
             ScalarTerm::exact_integer_divide(integer, numerator.clone(), value(OTHER, integer))
                 .unwrap(),
         );
-        assert!(check_certificate(&context, &actual, &premises, &[wrong_divisor], &proof).is_err());
+        assert!(check_proof_evidence(&context, &actual, &premises, &[wrong_divisor], &proof).is_err());
         for other in [
             [at_least(integer, 0), premises[1].clone()],
             [premises[0].clone(), positive(integer, DIVISOR)],
@@ -360,7 +360,7 @@ fn strict_quotient_order_needs_both_strengthened_premises() {
                 assumption(other[1].clone(), 1),
             );
             forged.conclusion = actual.clone();
-            assert!(check_certificate(&context, &actual, &other, &axioms, &forged).is_err());
+            assert!(check_proof_evidence(&context, &actual, &other, &axioms, &forged).is_err());
         }
     }
 }
@@ -379,7 +379,7 @@ fn a_missing_weaker_or_misdirected_premise_is_refused() {
             assumption(facts[0].clone(), 0),
             assumption(facts[1].clone(), 1),
         );
-        check_certificate(&context, &proof.conclusion, facts, &axioms, &proof).is_err()
+        check_proof_evidence(&context, &proof.conclusion, facts, &axioms, &proof).is_err()
     };
     assert!(!refused(&[good.0.clone(), good.1.clone()]));
     // A larger nonnegative lower bound is still a nonnegative dividend.
@@ -433,7 +433,7 @@ fn a_missing_weaker_or_misdirected_premise_is_refused() {
                 witness: witness(integer),
             },
         };
-        assert!(check_certificate(&context, &proof.conclusion, &facts, &axioms, &proof).is_err());
+        assert!(check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).is_err());
     }
 }
 
@@ -443,9 +443,9 @@ fn a_changed_definition_or_conclusion_is_refused() {
     let context = context(integer);
     let (facts, proof) = small_case(integer);
     let axioms = [definition(integer)];
-    check_certificate(&context, &proof.conclusion, &facts, &axioms, &proof).unwrap();
+    check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, &proof).unwrap();
     let refused = |axioms: &[Proposition], proof: &ProofNode| {
-        check_certificate(&context, &proof.conclusion, &facts, axioms, proof).is_err()
+        check_proof_evidence(&context, &proof.conclusion, &facts, axioms, proof).is_err()
     };
     // Not strict, not reversed, and not against the divisor.
     for stronger in [

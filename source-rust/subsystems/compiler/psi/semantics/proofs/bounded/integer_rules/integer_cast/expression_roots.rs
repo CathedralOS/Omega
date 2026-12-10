@@ -2,7 +2,7 @@ use super::{
     IntegerCastChainWitness, IntegerCastChainWitnessError, check_integer_cast_chain_witness,
 };
 use crate::proof::assumption_proof;
-use crate::{MathematicalCoreDecision, ProofNode, ProofRule, accept_certificate};
+use crate::{MathematicalCoreDecision, ProofNode, ProofRule, accept_proof_evidence};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, PropositionError,
     ScalarTerm, ScalarType, ValueId,
@@ -104,7 +104,7 @@ fn expression_root_transports_only_independently_proved_endpoints() {
                 witness: fixture.witness(),
             },
         };
-        let acceptance = accept_certificate(
+        let acceptance = accept_proof_evidence(
             &fixture.context,
             &conclusion,
             std::slice::from_ref(&root_bound),
@@ -121,7 +121,7 @@ fn expression_root_transports_only_independently_proved_endpoints() {
         assert_eq!(acceptance.semantic_axioms.len(), 1);
         assert_eq!(acceptance.semantic_axioms[0].proposition, definition);
         assert!(
-            accept_certificate(
+            accept_proof_evidence(
                 &fixture.context,
                 &conclusion,
                 &[],
@@ -146,7 +146,7 @@ fn expression_root_transports_only_independently_proved_endpoints() {
             rule: proof.rule,
         };
         assert!(
-            accept_certificate(
+            accept_proof_evidence(
                 &fixture.context,
                 &stronger,
                 &[root_bound],

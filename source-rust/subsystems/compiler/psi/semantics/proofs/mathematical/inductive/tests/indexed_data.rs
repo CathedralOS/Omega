@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    MathematicalCertificate, abstract_certificate_assumptions, check_signature, check_type,
+    MathematicalProofEvidence, abstract_proof_evidence_assumptions, check_signature, check_type,
     convertible, judgment_assumption_closure,
 };
 
@@ -220,7 +220,7 @@ fn shared_high_universe_constraint_is_lifted_without_assuming_its_truth() {
 }
 
 /// The deleted elaborator closed each case lemma over its fields with
-/// its own `abstract_parameters`; `abstract_certificate_assumptions` is
+/// its own `abstract_parameters`; `abstract_proof_evidence_assumptions` is
 /// that operation in this crate.
 #[test]
 fn constructor_abstraction_binds_dependent_child_and_premise_domains() {
@@ -243,9 +243,9 @@ fn constructor_abstraction_binds_dependent_child_and_premise_domains() {
         Declaration::assumption(0, two),
         Declaration::assumption(0, predicate),
     ];
-    let abstracted = abstract_certificate_assumptions(
+    let abstracted = abstract_proof_evidence_assumptions(
         &mut arena,
-        &MathematicalCertificate {
+        &MathematicalProofEvidence {
             signature: declarations,
             level_arity: 0,
             context: Vec::new(),
@@ -257,9 +257,9 @@ fn constructor_abstraction_binds_dependent_child_and_premise_domains() {
     )
     .unwrap();
     assert_eq!(abstracted.retained_declarations, vec![None, None]);
-    let proof = abstracted.certificate.term;
-    let statement = abstracted.certificate.expected;
-    let signature = Signature::from_declarations(abstracted.certificate.signature);
+    let proof = abstracted.proof_evidence.term;
+    let statement = abstracted.proof_evidence.expected;
+    let signature = Signature::from_declarations(abstracted.proof_evidence.signature);
     assert!(judgment_assumption_closure(&arena, &signature, &[proof, statement]).is_empty());
     let context = Context::empty().with_signature(signature);
     check_type(
@@ -466,7 +466,7 @@ fn lifted_constructor_projection_and_induction_compute_at_a_generalized_level() 
     );
 }
 
-/// As above, with `abstract_certificate_assumptions` and
+/// As above, with `abstract_proof_evidence_assumptions` and
 /// `judgment_assumption_closure` in place of the deleted elaborator's
 /// `abstract_parameters` and `excludes_parameters`.
 #[test]
@@ -494,9 +494,9 @@ fn source_case_abstraction_preserves_bound_proof_variables_and_dependency_closur
     });
     let signature = Signature::from_declarations(declarations.clone());
     assert!(judgment_assumption_closure(&arena, &signature, &[proof, ty]).contains(&0));
-    let abstracted = abstract_certificate_assumptions(
+    let abstracted = abstract_proof_evidence_assumptions(
         &mut arena,
-        &MathematicalCertificate {
+        &MathematicalProofEvidence {
             signature: declarations.clone(),
             level_arity: 0,
             context: Vec::new(),
@@ -507,8 +507,8 @@ fn source_case_abstraction_preserves_bound_proof_variables_and_dependency_closur
         &mut Budget::new(DEFAULT_CONVERSION_STEPS),
     )
     .unwrap();
-    let (proof, ty) = (abstracted.certificate.term, abstracted.certificate.expected);
-    let signature = Signature::from_declarations(abstracted.certificate.signature);
+    let (proof, ty) = (abstracted.proof_evidence.term, abstracted.proof_evidence.expected);
+    let signature = Signature::from_declarations(abstracted.proof_evidence.signature);
     assert!(judgment_assumption_closure(&arena, &signature, &[proof, ty]).is_empty());
     check_type(
         &mut arena,

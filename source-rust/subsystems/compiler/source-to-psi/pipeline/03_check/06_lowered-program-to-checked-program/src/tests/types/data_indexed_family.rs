@@ -117,7 +117,7 @@ fn even_program() -> String {
     )
 }
 
-/// The program's theorem `machine`, judged, with a certificate that checks
+/// The program's theorem `machine`, judged, with a proof evidence record that checks
 /// on its own.
 fn judged_theorem(source: &str, machine: &str) {
     let verdicts = judged(source);
@@ -131,10 +131,10 @@ fn judged_theorem(source: &str, machine: &str) {
     // The theorem rests on nothing: the families, their constructors, the
     // machines and the induction are definitions.
     assert_eq!(receipt.assumption_closure, 0, "{receipt:?}");
-    let mut checked = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
-        &checked.certificate,
+        &checked.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();
@@ -222,8 +222,8 @@ fn a_published_proof_over_a_derivation_with_a_forged_recursor_is_refused() {
         .iter()
         .find(|law| law.machine == "lookup_extended")
         .expect("the theorem is judged");
-    let mut decoded = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
-    let signature = &mut decoded.certificate.signature;
+    let mut decoded = terminal_codec::decode_mathematical_proof_evidence(&law.proof_evidence).unwrap();
+    let signature = &mut decoded.proof_evidence.signature;
     // The family's recursor: the last recursor of the signature, which
     // declares the family after the data it is indexed by.
     let recursor = signature
@@ -240,13 +240,13 @@ fn a_published_proof_over_a_derivation_with_a_forged_recursor_is_refused() {
     };
     signature[recursor].ty = signature[inductive as usize].ty;
     let bytes =
-        terminal_codec::encode_mathematical_certificate(&decoded.arena, &decoded.certificate)
-            .expect("a forged certificate still encodes");
-    let mut read = terminal_codec::decode_mathematical_certificate(&bytes).unwrap();
+        terminal_codec::encode_mathematical_proof_evidence(&decoded.arena, &decoded.proof_evidence)
+            .expect("a forged proof evidence record still encodes");
+    let mut read = terminal_codec::decode_mathematical_proof_evidence(&bytes).unwrap();
     assert_eq!(
-        proof_admission::verify_mathematical_certificate(
+        proof_admission::verify_mathematical_proof_evidence(
             &mut read.arena,
-            &read.certificate,
+            &read.proof_evidence,
             &mut Default::default(),
         )
         .map(|_| ()),

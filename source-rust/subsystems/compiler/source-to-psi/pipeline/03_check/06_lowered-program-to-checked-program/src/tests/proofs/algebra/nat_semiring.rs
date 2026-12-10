@@ -132,21 +132,21 @@ fn a_program_over_the_library_nat_gets_its_whole_semiring_conformance() {
     // a commutativity or associativity law of the library's conformance.
     let own = law("relies_on_the_semiring");
     assert!(matches!(own.decision, MathematicalCoreDecision::Judged(_)));
-    let mut checked = terminal_codec::decode_mathematical_certificate(&own.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+    let mut checked = terminal_codec::decode_mathematical_proof_evidence(&own.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
-        &checked.certificate,
+        &checked.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();
     let closure =
-        proof_admission::certificate_assumption_closure(&checked.arena, &checked.certificate);
+        proof_admission::proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
     assert!(closure.len() >= 2, "{closure:?}");
     let mut operations = Vec::new();
     for assumed in closure {
         let (operation, _) = operand_law(
             &checked.arena,
-            checked.certificate.signature[assumed as usize].ty,
+            checked.proof_evidence.signature[assumed as usize].ty,
         )
         .expect("each assumption states a law of one operation");
         if !operations.contains(&operation) {

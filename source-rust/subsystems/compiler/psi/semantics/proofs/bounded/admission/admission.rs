@@ -1,13 +1,13 @@
 //! Check the selected evidence route against the obligation and its authorized premises.
 
 pub use terminal_psi::ProofSystemMarker;
-pub use terminal_psi::{AdmissionEvidence, AdmissionKind, CertificateEnvelope, EvidenceRoute};
+pub use terminal_psi::{AdmissionEvidence, AdmissionKind, ProofEvidenceEnvelope, EvidenceRoute};
 
 use semantic_vocabulary::{
     AdmissionSiteId, EvidenceIdentity, ObligationId, Proposition, PropositionContext,
 };
 
-use crate::{CertificateAcceptance, PrimitiveJudgment, accept_certificate_with_machine_parameters};
+use crate::{ProofEvidenceAcceptance, PrimitiveJudgment, accept_proof_evidence_with_machine_parameters};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthorizedAdmission {
@@ -32,10 +32,10 @@ pub struct Obligation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AcceptedFactRoute {
     KernelDerived(PrimitiveJudgment),
-    CertificateDerived {
+    ProofEvidenceDerived {
         identity: EvidenceIdentity,
         proof_system_marker: ProofSystemMarker,
-        acceptance: CertificateAcceptance,
+        acceptance: ProofEvidenceAcceptance,
     },
     Admitted(AdmissionEvidence),
 }
@@ -81,19 +81,19 @@ pub fn verify_obligation_with_machine_parameters(
                 .map_err(EvidenceError::Kernel)?;
             AcceptedFactRoute::KernelDerived(judgment)
         }
-        EvidenceRoute::CertificateDerived(certificate) => {
-            let acceptance = accept_certificate_with_machine_parameters(
+        EvidenceRoute::ProofEvidenceDerived(proof_evidence) => {
+            let acceptance = accept_proof_evidence_with_machine_parameters(
                 context,
                 &obligation.proposition,
                 assumptions,
                 semantic_axioms,
                 machine_parameter_values,
-                certificate.proof,
+                proof_evidence.proof,
             )
-            .map_err(EvidenceError::Certificate)?;
-            AcceptedFactRoute::CertificateDerived {
-                identity: certificate.identity,
-                proof_system_marker: certificate.proof_system_marker,
+            .map_err(EvidenceError::ProofEvidence)?;
+            AcceptedFactRoute::ProofEvidenceDerived {
+                identity: proof_evidence.identity,
+                proof_system_marker: proof_evidence.proof_system_marker,
                 acceptance,
             }
         }
@@ -142,7 +142,7 @@ fn primitive_derivation(proposition: &Proposition) -> Option<PrimitiveJudgment> 
 pub enum EvidenceError {
     MalformedProposition(semantic_vocabulary::PropositionError),
     Kernel(crate::KernelError),
-    Certificate(crate::ProofError),
+    ProofEvidence(crate::ProofError),
     AdmissionCannotReplaceDerivation,
     AdmissionSiteMismatch,
     AdmissionNotAcceptedByProfile,
@@ -152,7 +152,7 @@ pub enum EvidenceError {
 impl std::fmt::Display for EvidenceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Certificate(error) => write!(f, "certificate: {error}"),
+            Self::ProofEvidence(error) => write!(f, "proof evidence: {error}"),
             _ => write!(f, "{self:?}"),
         }
     }

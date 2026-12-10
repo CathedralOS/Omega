@@ -1031,7 +1031,7 @@ fn unsigned_remainder_intersects_dividend_bounds_and_accepts_legacy_images() {
         assert_eq!(
             check!(&form => &premise => &Proposition::LessOrEqual(target.clone(), literal(255))),
             Ok(()),
-            "the previous total-image certificate remains valid",
+            "the previous total-image proof evidence remains valid",
         );
     }
     for wrong in [56, 58] {

@@ -70,17 +70,17 @@ ensures |proof|::Identity::<Coin>(a, b) {{}}"
             panic!("{guarantees:?}")
         };
         let mut decoded =
-            terminal_codec::decode_mathematical_certificate(&judgment.certificate).unwrap();
-        assert!(decoded.certificate.signature.iter().any(|entry| matches!(
+            terminal_codec::decode_mathematical_proof_evidence(&judgment.proof_evidence).unwrap();
+        assert!(decoded.proof_evidence.signature.iter().any(|entry| matches!(
             entry.kind,
             proof_admission::DeclarationKind::Inductive {
                 num_constructors: 2,
                 ..
             }
         )));
-        proof_admission::verify_mathematical_certificate(
+        proof_admission::verify_mathematical_proof_evidence(
             &mut decoded.arena,
-            &decoded.certificate,
+            &decoded.proof_evidence,
             &mut Default::default(),
         )
         .unwrap();
@@ -92,11 +92,11 @@ ensures |proof|::Identity::<Coin>(a, b) {{}}"
             left: yes,
             right: yes,
         });
-        decoded.certificate.context.fill(trivial);
+        decoded.proof_evidence.context.fill(trivial);
         assert!(
-            proof_admission::verify_mathematical_certificate(
+            proof_admission::verify_mathematical_proof_evidence(
                 &mut decoded.arena,
-                &decoded.certificate,
+                &decoded.proof_evidence,
                 &mut Default::default()
             )
             .is_err()
@@ -192,23 +192,23 @@ fn a_record_is_identical_when_every_field_is() {
     // `i32` carrier and the four values the fields held at entry.
     assert_eq!((receipt.context_depth, receipt.assumption_closure), (2, 5));
     let mut checked =
-        terminal_codec::decode_mathematical_certificate(&judgment.certificate).unwrap();
-    proof_admission::verify_mathematical_certificate(
+        terminal_codec::decode_mathematical_proof_evidence(&judgment.proof_evidence).unwrap();
+    proof_admission::verify_mathematical_proof_evidence(
         &mut checked.arena,
-        &checked.certificate,
+        &checked.proof_evidence,
         &mut Default::default(),
     )
     .unwrap();
     // The statement is kernel Id at the record, and the record is declared
     // as the product of its two `i32` fields.
     use proof_admission::Term;
-    let Term::Id { ty, .. } = checked.arena.get(checked.certificate.expected) else {
+    let Term::Id { ty, .. } = checked.arena.get(checked.proof_evidence.expected) else {
         panic!("the contract must denote kernel Id")
     };
     let Term::Constant { declaration, .. } = checked.arena.get(ty) else {
         panic!("the record is a declared constant")
     };
-    let Some(Term::Sigma { domain, codomain }) = checked.certificate.signature
+    let Some(Term::Sigma { domain, codomain }) = checked.proof_evidence.signature
         [declaration as usize]
         .body
         .map(|body| checked.arena.get(body))

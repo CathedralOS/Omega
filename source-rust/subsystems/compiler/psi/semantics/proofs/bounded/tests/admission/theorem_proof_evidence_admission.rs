@@ -4,11 +4,11 @@
 //! The authored theorem is `machine equal_symmetric(a: u64, b: u64)
 //! requires a == b ensures b == a { }`. Lowering reconstructs its
 //! `ensures` clause as a Terminal obligation whose assumption roster is
-//! the machine's `requires`, and ships the certificate
+//! the machine's `requires`, and ships the proof evidence
 //! `EqualitySymmetry { Assumption 0 }` in the proof bundle. The verifier
-//! hands that obligation, roster and decoded certificate to
+//! hands that obligation, roster and decoded proof evidence to
 //! `verify_obligation`, which is what these tests call directly: the
-//! admission re-decides the certificate with the bounded rules *and*
+//! admission re-decides the proof evidence with the bounded rules *and*
 //! denotes it into the core's judgment — `a == b` and `b == a` share
 //! the canonical `Id Int m_a m_b` denotation, so the judgment is
 //! `[h : Id Int m_a m_b] ⊢ h : Id Int m_a m_b`, which the kernel
@@ -18,16 +18,16 @@
 //! Four invalid controls each reject: a wrong goal and a wrong proof at
 //! the admission, and a forged closure and a missing dependency at the
 //! kernel on the exact elaborated judgment. This shows the kernel really
-//! decides this certificate rather than standing by.
+//! decides this proof evidence rather than standing by.
 
 use std::collections::BTreeSet;
 
 use proof_admission::{
-    AcceptedFactRoute, AcceptedProofRule, Budget, CertificateEnvelope, CoreError,
+    AcceptedFactRoute, AcceptedProofRule, Budget, ProofEvidenceEnvelope, CoreError,
     DEFAULT_CONVERSION_STEPS, EvidenceError, EvidenceRoute, MathematicalCoreDecision, Obligation,
     ObligationClass, ProofError, ProofNode, ProofRule, ProofSystemMarker, Term,
-    certificate_assumption_closure, denote_bounded_certificate, lift_fixed_integer_relation,
-    verify_mathematical_certificate, verify_obligation,
+    proof_evidence_assumption_closure, denote_bounded_proof_evidence, lift_fixed_integer_relation,
+    verify_mathematical_proof_evidence, verify_obligation,
 };
 use semantic_vocabulary::{
     EvidenceIdentity, IntegerSign, IntegerType, ObligationId, Proposition, PropositionContext,
@@ -66,7 +66,7 @@ fn obligation(proposition: Proposition) -> Obligation {
 }
 
 fn envelope(proof: ProofNode) -> EvidenceRoute {
-    EvidenceRoute::CertificateDerived(CertificateEnvelope {
+    EvidenceRoute::ProofEvidenceDerived(ProofEvidenceEnvelope {
         identity: EvidenceIdentity::new(7).expect("evidence identity"),
         proof_system_marker: ProofSystemMarker::CURRENT,
         proof,
@@ -82,7 +82,7 @@ fn cite(index: usize, proposition: Proposition) -> ProofNode {
 
 /// `EqualitySymmetry { Assumption 0 }` concluding `b == a` — the shape
 /// lowering ships for `requires a == b ensures b == a`.
-fn symmetry_certificate() -> ProofNode {
+fn symmetry_proof_evidence() -> ProofNode {
     ProofNode {
         conclusion: equal(2, 1),
         rule: ProofRule::EqualitySymmetry {
@@ -103,16 +103,16 @@ fn admit(
         &[],
         envelope(proof).as_ref(),
     )?;
-    let AcceptedFactRoute::CertificateDerived { acceptance, .. } = accepted.route else {
-        panic!("a certificate envelope is accepted on the certificate route");
+    let AcceptedFactRoute::ProofEvidenceDerived { acceptance, .. } = accepted.route else {
+        panic!("a proof evidence record envelope is accepted on the proof evidence route");
     };
     Ok(acceptance.mathematical_core)
 }
 
 #[test]
 fn the_symmetry_theorem_obligation_is_judged_by_the_kernel_at_admission() {
-    let decision = admit(equal(2, 1), &[equal(1, 2)], symmetry_certificate())
-        .expect("the shipped symmetry certificate discharges the ensures obligation");
+    let decision = admit(equal(2, 1), &[equal(1, 2)], symmetry_proof_evidence())
+        .expect("the shipped symmetry proof evidence discharges the ensures obligation");
     // The integer carrier is an inductive declaration, so the judgment's
     // assumption closure commits only to the two mathematical endpoints
     // alongside one bound premise.
@@ -125,11 +125,11 @@ fn the_symmetry_theorem_obligation_is_judged_by_the_kernel_at_admission() {
 
 #[test]
 fn a_wrong_goal_rejects_at_the_admission() {
-    // The verifier reconstructs `b == c`; the certificate proves `b == a`.
-    // The goal is bound by the receiver, never read from the certificate.
+    // The verifier reconstructs `b == c`; the proof evidence proves `b == a`.
+    // The goal is bound by the receiver, never read from the proof evidence.
     assert!(matches!(
-        admit(equal(2, 3), &[equal(1, 2)], symmetry_certificate()).expect_err("wrong goal"),
-        EvidenceError::Certificate(ProofError::CertificateConclusionMismatch(_))
+        admit(equal(2, 3), &[equal(1, 2)], symmetry_proof_evidence()).expect_err("wrong goal"),
+        EvidenceError::ProofEvidence(ProofError::ProofEvidenceConclusionMismatch(_))
     ));
 }
 
@@ -139,12 +139,12 @@ fn a_wrong_proof_rejects_at_the_admission() {
     // entry is `a == b`, and symmetry is not applied for free.
     assert!(matches!(
         admit(equal(2, 1), &[equal(1, 2)], cite(0, equal(2, 1))).expect_err("wrong proof"),
-        EvidenceError::Certificate(ProofError::AssumptionConclusionMismatch(0, _))
+        EvidenceError::ProofEvidence(ProofError::AssumptionConclusionMismatch(0, _))
     ));
     // A symmetry step over a premise that is not in the roster.
     assert!(matches!(
-        admit(equal(2, 1), &[equal(1, 3)], symmetry_certificate()).expect_err("missing premise"),
-        EvidenceError::Certificate(ProofError::AssumptionConclusionMismatch(0, _))
+        admit(equal(2, 1), &[equal(1, 3)], symmetry_proof_evidence()).expect_err("missing premise"),
+        EvidenceError::ProofEvidence(ProofError::AssumptionConclusionMismatch(0, _))
     ));
 }
 
@@ -164,7 +164,7 @@ fn a_wrong_axiom_names_the_cited_slot_and_both_statements() {
     .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "certificate: semantic axiom 1: proof requires %2 == %1; supplied %1 == %3"
+        "proof evidence: semantic axiom 1: proof requires %2 == %1; supplied %1 == %3"
     );
 }
 
@@ -172,17 +172,17 @@ fn a_wrong_axiom_names_the_cited_slot_and_both_statements() {
 fn the_kernel_rejects_a_forged_claim_over_the_same_elaborated_judgment() {
     // The exact judgment the admission hands the kernel, re-elaborated
     // here so the forgeries land on the term the kernel really checks.
-    let mut denoted = denote_bounded_certificate(
+    let mut denoted = denote_bounded_proof_evidence(
         &context(),
         &equal(2, 1),
         &[equal(1, 2)],
         &[],
-        &symmetry_certificate(),
+        &symmetry_proof_evidence(),
     )
-    .expect("the certificate denotes");
-    verify_mathematical_certificate(
+    .expect("the proof evidence denotes");
+    verify_mathematical_proof_evidence(
         &mut denoted.arena,
-        &denoted.certificate,
+        &denoted.proof_evidence,
         &mut Budget::new(DEFAULT_CONVERSION_STEPS),
     )
     .expect("the honest judgment verifies");
@@ -198,7 +198,7 @@ fn the_kernel_rejects_a_forged_claim_over_the_same_elaborated_judgment() {
     // premise variable `h : Id Int m_a m_b`; claiming the non-canonical
     // orientation `Id Int m_b m_a` — a different denoted type, however
     // propositionally equivalent — mismatches in the kernel.
-    let Term::Id { ty, left, right } = denoted.arena.get(denoted.certificate.expected) else {
+    let Term::Id { ty, left, right } = denoted.arena.get(denoted.proof_evidence.expected) else {
         panic!("the goal denotes to an identity");
     };
     let forged_goal = denoted.arena.insert(Term::Id {
@@ -206,10 +206,10 @@ fn the_kernel_rejects_a_forged_claim_over_the_same_elaborated_judgment() {
         left: right,
         right: left,
     });
-    let mut forged = denoted.certificate.clone();
+    let mut forged = denoted.proof_evidence.clone();
     forged.expected = forged_goal;
     assert!(matches!(
-        verify_mathematical_certificate(
+        verify_mathematical_proof_evidence(
             &mut denoted.arena,
             &forged,
             &mut Budget::new(DEFAULT_CONVERSION_STEPS)
@@ -224,17 +224,17 @@ fn the_kernel_rejects_a_forged_claim_over_the_same_elaborated_judgment() {
         ty: carrier,
         left: endpoint,
         ..
-    } = denoted.arena.get(denoted.certificate.expected)
+    } = denoted.arena.get(denoted.proof_evidence.expected)
     else {
         panic!("the goal denotes to an identity");
     };
-    let mut forged = denoted.certificate.clone();
+    let mut forged = denoted.proof_evidence.clone();
     forged.term = denoted.arena.insert(Term::Refl {
         ty: carrier,
         value: endpoint,
     });
     assert!(matches!(
-        verify_mathematical_certificate(
+        verify_mathematical_proof_evidence(
             &mut denoted.arena,
             &forged,
             &mut Budget::new(DEFAULT_CONVERSION_STEPS)
@@ -246,15 +246,15 @@ fn the_kernel_rejects_a_forged_claim_over_the_same_elaborated_judgment() {
     // (the integer carrier is checked inductive, not an assumption). Dropping
     // the last declaration leaves the constant naming it dangling, and the
     // kernel refuses the signature — a missing dependency, not a weaker judgment.
-    let sig_len = u32::try_from(denoted.certificate.signature.len()).unwrap();
+    let sig_len = u32::try_from(denoted.proof_evidence.signature.len()).unwrap();
     assert_eq!(
-        certificate_assumption_closure(&denoted.arena, &denoted.certificate),
+        proof_evidence_assumption_closure(&denoted.arena, &denoted.proof_evidence),
         BTreeSet::from([sig_len - 2, sig_len - 1])
     );
-    let mut forged = denoted.certificate.clone();
+    let mut forged = denoted.proof_evidence.clone();
     forged.signature.pop();
     assert_eq!(
-        verify_mathematical_certificate(
+        verify_mathematical_proof_evidence(
             &mut denoted.arena,
             &forged,
             &mut Budget::new(DEFAULT_CONVERSION_STEPS)

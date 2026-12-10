@@ -93,7 +93,7 @@ pub(super) fn check_direct_witness(
 /// Whether `root_bound` asks for this form: the chain is exactly one bitwise
 /// AND or OR literal step and the child is a conjunction of two members.
 /// The one-endpoint chain accepts no second member for such a step, so no
-/// certificate matches both.
+/// proof evidence matches both.
 pub(super) fn applies(form: &CheckedIntegerAffineForm, root_bound: &Proposition) -> bool {
     matches!(
         form.endpoint_steps.as_slice(),

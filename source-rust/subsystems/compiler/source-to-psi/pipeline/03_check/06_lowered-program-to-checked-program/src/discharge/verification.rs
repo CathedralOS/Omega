@@ -9,7 +9,7 @@ use crate::control_flow::graph::Graph;
 use crate::proofs::prove;
 use arena::{HandleKeyMap, IdTable};
 use proof_admission::{
-    AcceptedFact, CertificateEnvelope, EvidenceRoute, Obligation, ObligationClass,
+    AcceptedFact, ProofEvidenceEnvelope, EvidenceRoute, Obligation, ObligationClass,
     ProofSystemMarker, verify_obligation,
 };
 use semantic_vocabulary::{
@@ -546,19 +546,19 @@ fn referenced_compaction(
     Some((kept_assumptions, kept_axioms))
 }
 
-/// Keep the premises cited by this certificate and renumber their references.
+/// Keep the premises cited by this proof evidence and renumber their references.
 pub(super) fn compact_premises(
-    certificate: &mut CertificateEnvelope,
+    proof_evidence: &mut ProofEvidenceEnvelope,
     assumptions: &mut Vec<Proposition>,
     axioms: &mut Vec<Proposition>,
 ) -> Option<(Vec<usize>, Vec<usize>)> {
     let old_ambient = assumptions.len();
     let old_graph_axioms = axioms.len();
     let (kept_assumptions, kept_axioms) =
-        referenced_compaction(old_ambient, old_graph_axioms, &certificate.proof)?;
+        referenced_compaction(old_ambient, old_graph_axioms, &proof_evidence.proof)?;
     let mut remapped = RemappedProofNodes::default();
     remap_proof_indices(
-        &mut certificate.proof,
+        &mut proof_evidence.proof,
         old_ambient,
         old_graph_axioms,
         &kept_assumptions,
@@ -570,9 +570,9 @@ pub(super) fn compact_premises(
     Some((kept_assumptions, kept_axioms))
 }
 
-fn compact_for_verification(hypotheses: &mut Hypotheses, certificate: &mut CertificateEnvelope) {
+fn compact_for_verification(hypotheses: &mut Hypotheses, proof_evidence: &mut ProofEvidenceEnvelope) {
     if let Some((assumptions, axioms)) = compact_premises(
-        certificate,
+        proof_evidence,
         &mut hypotheses.assumptions,
         &mut hypotheses.axioms,
     ) {
@@ -582,28 +582,28 @@ fn compact_for_verification(hypotheses: &mut Hypotheses, certificate: &mut Certi
 }
 
 /// Keep the actual program-point dependencies beside the kernel's accepted
-/// certificate so a later consumer can reconstruct the same judgment.
+/// proof evidence so a later consumer can reconstruct the same judgment.
 ///
 /// The kernel still checks a compacted copy with unreferenced premises pruned,
 /// while the returned `Evidence` keeps the caller's original premise ordinals
-/// so `reverify` can replay the saved certificate against the same view.
+/// so `reverify` can replay the saved proof evidence against the same view.
 pub(crate) fn verify(
     context: &PropositionContext,
     id: MachineId,
     obligation: ObligationId,
     goal: Proposition,
     hypotheses: Hypotheses,
-    certificate: CertificateEnvelope,
+    proof_evidence: ProofEvidenceEnvelope,
 ) -> Checked<Evidence> {
     let old_ambient = hypotheses.assumptions.len();
     let old_graph_axioms = hypotheses.axioms.len();
     let fact = if let Some((kept_assumptions, kept_axioms)) =
-        referenced_compaction(old_ambient, old_graph_axioms, &certificate.proof)
+        referenced_compaction(old_ambient, old_graph_axioms, &proof_evidence.proof)
     {
-        let mut compacted_certificate = certificate.clone();
+        let mut compacted_proof_evidence = proof_evidence.clone();
         let mut remapped = RemappedProofNodes::default();
         remap_proof_indices(
-            &mut compacted_certificate.proof,
+            &mut compacted_proof_evidence.proof,
             old_ambient,
             old_graph_axioms,
             &kept_assumptions,
@@ -619,37 +619,37 @@ pub(crate) fn verify(
             .map(|&i| hypotheses.axioms[i].clone())
             .collect();
         let axioms = formed_observation_axioms(&goal, kept_axiom_props.as_slice());
-        verify_certificate(
+        verify_proof_evidence(
             context,
             id,
             obligation,
             &goal,
             &kept_assumption_props,
             &axioms,
-            &compacted_certificate,
+            &compacted_proof_evidence,
         )?
     } else {
-        verify_certificate(
+        verify_proof_evidence(
             context,
             id,
             obligation,
             &goal,
             &hypotheses.assumptions,
             &hypotheses.axioms_for(&goal),
-            &certificate,
+            &proof_evidence,
         )?
     };
     Ok(Evidence {
         goal,
         assumptions: hypotheses.assumption_rows,
         axioms: hypotheses.axiom_rows,
-        certificate,
+        proof_evidence,
         fact,
     })
 }
 
 /// Like [`verify`], but retains the compacted premise rows and remapped
-/// certificate in the returned `Evidence` (together with the compacted premise
+/// proof evidence in the returned `Evidence` (together with the compacted premise
 /// propositions) so reused arrival evidence only depends on the premises the
 /// proof actually referenced without cloning the uncompacted hypotheses.
 pub(super) fn verify_compacted(
@@ -658,38 +658,38 @@ pub(super) fn verify_compacted(
     obligation: ObligationId,
     goal: Proposition,
     mut hypotheses: Hypotheses,
-    mut certificate: CertificateEnvelope,
+    mut proof_evidence: ProofEvidenceEnvelope,
 ) -> Checked<(Evidence, Vec<Proposition>, Vec<Proposition>)> {
-    compact_for_verification(&mut hypotheses, &mut certificate);
-    let fact = verify_certificate(
+    compact_for_verification(&mut hypotheses, &mut proof_evidence);
+    let fact = verify_proof_evidence(
         context,
         id,
         obligation,
         &goal,
         &hypotheses.assumptions,
         &hypotheses.axioms_for(&goal),
-        &certificate,
+        &proof_evidence,
     )?;
     let evidence = Evidence {
         goal,
         assumptions: hypotheses.assumption_rows,
         axioms: hypotheses.axiom_rows,
-        certificate,
+        proof_evidence,
         fact,
     };
     Ok((evidence, hypotheses.assumptions, hypotheses.axioms))
 }
 
 /// The kernel checks the exact goal and independent premises before this
-/// certificate can justify a declaration or an executable obligation.
-pub(crate) fn verify_certificate(
+/// proof evidence can justify a declaration or an executable obligation.
+pub(crate) fn verify_proof_evidence(
     context: &PropositionContext,
     id: MachineId,
     obligation: ObligationId,
     goal: &Proposition,
     assumptions: &[Proposition],
     axioms: &[Proposition],
-    certificate: &CertificateEnvelope,
+    proof_evidence: &ProofEvidenceEnvelope,
 ) -> Checked<AcceptedFact> {
     artifacts::compile_timings::counters::record_kernel_verification();
     verify_obligation(
@@ -701,7 +701,7 @@ pub(crate) fn verify_certificate(
         },
         assumptions,
         axioms,
-        EvidenceRoute::CertificateDerived(certificate.as_ref()),
+        EvidenceRoute::ProofEvidenceDerived(proof_evidence.as_ref()),
     )
     .map_err(|error| {
         unproved(
@@ -713,7 +713,7 @@ pub(crate) fn verify_certificate(
     })
 }
 
-/// Build and replay a certificate for a closed contract implication. Callers
+/// Build and replay a proof evidence record for a closed contract implication. Callers
 /// provide declarations, never hypotheses from source checking. This is the
 /// same prover and kernel used for obligations at executable program points.
 pub fn derive_contract_obligation(
@@ -723,7 +723,7 @@ pub fn derive_contract_obligation(
     goal: &Proposition,
     declarations: &[(ValueId, ScalarType)],
     activity: &mut ProofSearchActivity,
-) -> Checked<CertificateEnvelope> {
+) -> Checked<ProofEvidenceEnvelope> {
     derive_theorem_obligation(site, context, obligation, goal, declarations, &[], activity)
 }
 
@@ -738,7 +738,7 @@ pub(crate) fn derive_theorem_obligation(
     declarations: &[(ValueId, ScalarType)],
     data_subjects: &[proof_admission::DataSubject],
     activity: &mut ProofSearchActivity,
-) -> Checked<CertificateEnvelope> {
+) -> Checked<ProofEvidenceEnvelope> {
     let malformed = |detail| Refusal::at(RefusalReason::ForeignIdentity, site, detail);
     context
         .validate(goal)
@@ -777,10 +777,10 @@ pub(crate) fn derive_theorem_obligation(
                     .over_data(data_subjects);
             if let Ok(default_proof) = probe_prover.prove(goal) {
                 let accepted = if data_subjects.is_empty() {
-                    proof_admission::accept_certificate(context, goal, &[], &[], &default_proof)
+                    proof_admission::accept_proof_evidence(context, goal, &[], &[], &default_proof)
                         .is_ok()
                 } else {
-                    proof_admission::accept_certificate_over_data(
+                    proof_admission::accept_proof_evidence_over_data(
                         context,
                         goal,
                         data_subjects,
@@ -815,7 +815,7 @@ pub(crate) fn derive_theorem_obligation(
             ..Refusal::at(RefusalReason::Unproved(cause), site, detail)
         }
     })?;
-    let certificate = CertificateEnvelope {
+    let proof_evidence = ProofEvidenceEnvelope {
         identity: EvidenceIdentity::new(obligation.get())
             .ok_or_else(|| malformed("contract obligation identity is absent"))?,
         proof_system_marker: ProofSystemMarker::CURRENT,
@@ -831,15 +831,15 @@ pub(crate) fn derive_theorem_obligation(
             },
             &[],
             &[],
-            EvidenceRoute::CertificateDerived(certificate.as_ref()),
+            EvidenceRoute::ProofEvidenceDerived(proof_evidence.as_ref()),
         )
         .is_ok()
     } else {
-        proof_admission::accept_certificate_over_data(
+        proof_admission::accept_proof_evidence_over_data(
             context,
             goal,
             data_subjects,
-            &certificate.proof,
+            &proof_evidence.proof,
         )
         .is_ok()
     };
@@ -847,10 +847,10 @@ pub(crate) fn derive_theorem_obligation(
         return Err(Refusal::at(
             RefusalReason::Unproved(UnprovedCause::KernelRefused),
             site,
-            "contract implication certificate was refused by the proof kernel",
+            "contract implication proof evidence was refused by the proof kernel",
         ));
     }
-    Ok(certificate)
+    Ok(proof_evidence)
 }
 
 #[cfg(test)]
@@ -885,7 +885,7 @@ mod tests {
                 conjunct: 1,
             },
         };
-        let mut certificate = CertificateEnvelope {
+        let mut proof_evidence = ProofEvidenceEnvelope {
             identity: EvidenceIdentity::new(1).unwrap(),
             proof_system_marker: ProofSystemMarker::CURRENT,
             proof: ProofNode {
@@ -900,14 +900,14 @@ mod tests {
             axioms: Vec::new(),
         };
 
-        compact_for_verification(&mut hypotheses, &mut certificate);
+        compact_for_verification(&mut hypotheses, &mut proof_evidence);
 
         assert_eq!(hypotheses.assumptions, vec![conj]);
         assert_eq!(
             hypotheses.assumption_rows,
             vec![KnowledgeId::new(2).unwrap()]
         );
-        let ProofRule::ConjunctionIntroduction(children) = &certificate.proof.rule else {
+        let ProofRule::ConjunctionIntroduction(children) = &proof_evidence.proof.rule else {
             panic!("expected ConjunctionIntroduction");
         };
         let ProofRule::ConjunctionElimination {

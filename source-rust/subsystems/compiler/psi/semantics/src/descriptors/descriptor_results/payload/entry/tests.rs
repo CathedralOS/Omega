@@ -1,5 +1,5 @@
 use super::*;
-use proof_admission::check_certificate;
+use proof_admission::check_proof_evidence;
 use semantic_vocabulary::{PropositionContext, ScalarTerm, ScalarType, ValueId};
 
 #[test]
@@ -26,8 +26,8 @@ fn disjunction_transport_checks_every_alternative_in_its_own_scope() {
     ])];
     let goal = Proposition::Disjunction(mathematical[..2].to_vec());
     let proof = prove(&context, &goal, &requirements, 0).unwrap();
-    check_certificate(&context, &goal, &requirements, &[], &proof).unwrap();
-    proof_admission::verify_bounded_certificate(
+    check_proof_evidence(&context, &goal, &requirements, &[], &proof).unwrap();
+    proof_admission::verify_bounded_proof_evidence(
         &context,
         &goal,
         &requirements,
@@ -67,7 +67,7 @@ fn disjunction_proof_uses_one_established_alternative_without_inventing_the_othe
         )
         .unwrap();
         let proof = prove(&context, checked.goal(), checked.requirements(), 0).unwrap();
-        assert!(checked.check_certificate(&context, &proof).is_ok());
+        assert!(checked.check_proof_evidence(&context, &proof).is_ok());
     }
     assert!(prove(&context, &goal, &[], 0).is_none());
     assert!(
@@ -102,11 +102,11 @@ fn selected_finite_relation_uses_the_kernel_mathematical_citation_bridge() {
         finite.clone(),
     ])];
     let proof = prove(&context, &goal, &requirements, 0).unwrap();
-    assert!(check_certificate(&context, &goal, &requirements, &[], &proof).is_ok());
+    assert!(check_proof_evidence(&context, &goal, &requirements, &[], &proof).is_ok());
     assert!(prove(&context, &goal, &[], 0).is_none());
     let reverse_requirements = [goal];
     let reverse = prove(&context, &finite, &reverse_requirements, 0).unwrap();
-    assert!(check_certificate(&context, &finite, &reverse_requirements, &[], &reverse).is_ok());
+    assert!(check_proof_evidence(&context, &finite, &reverse_requirements, &[], &reverse).is_ok());
     let wrong = Proposition::LessThan(
         ScalarTerm::value(other, ScalarType::Integer(integer)),
         ScalarTerm::integer(integer, IntegerValue::Unsigned(10)).unwrap(),

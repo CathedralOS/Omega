@@ -340,8 +340,8 @@ impl Field<TerminalIndexedTheorem> for IndexedTheorem {
         writer.u32(value.ensure_ordinal);
         writer.u32(value.evidence_source_position);
         writer.u32(value.type_identity.0);
-        writer.len("indexed theorem certificate", value.certificate.len())?;
-        writer.bytes(&value.certificate);
+        writer.len("indexed theorem proof evidence", value.proof_evidence.len())?;
+        writer.bytes(&value.proof_evidence);
         List::<U32>::write(writer, &value.assumption_closure)
     }
     fn read(reader: &mut Reader<'_>) -> Result<TerminalIndexedTheorem, CodecError> {
@@ -349,11 +349,11 @@ impl Field<TerminalIndexedTheorem> for IndexedTheorem {
         let ensure_ordinal = reader.u32()?;
         let evidence_source_position = reader.u32()?;
         let type_identity = TerminalIdentityIndex(reader.u32()?);
-        let certificate = decode_bytes(reader)?;
-        super::super::mathematical_certificate_wire::decode_mathematical_certificate(&certificate)?;
+        let proof_evidence = decode_bytes(reader)?;
+        super::super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(&proof_evidence)?;
         let assumption_closure = List::<U32>::read(reader)?;
         if !strictly_increasing(assumption_closure.iter().copied()) || type_identity.is_absent() {
-            return Err(CodecError::MalformedMathematicalCertificate(
+            return Err(CodecError::MalformedMathematicalProofEvidence(
                 "invalid indexed theorem root",
             ));
         }
@@ -362,7 +362,7 @@ impl Field<TerminalIndexedTheorem> for IndexedTheorem {
             ensure_ordinal,
             evidence_source_position,
             type_identity,
-            certificate,
+            proof_evidence,
             assumption_closure,
         })
     }
@@ -379,17 +379,17 @@ impl Field<TerminalMathematicalCarrier> for MathematicalCarrier {
     fn read(reader: &mut Reader<'_>) -> Result<TerminalMathematicalCarrier, CodecError> {
         let type_identity = TerminalIdentityIndex(reader.u32()?);
         let carrier_key = decode_bytes(reader)?;
-        let decoded = super::super::mathematical_certificate_wire::decode_mathematical_certificate(
+        let decoded = super::super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
             &carrier_key,
         )?;
         if !decoded
             .arena
-            .structurally_equal(decoded.certificate.term, decoded.certificate.expected)
-            || !decoded.certificate.context.is_empty()
-            || decoded.certificate.level_arity != 0
+            .structurally_equal(decoded.proof_evidence.term, decoded.proof_evidence.expected)
+            || !decoded.proof_evidence.context.is_empty()
+            || decoded.proof_evidence.level_arity != 0
             || type_identity.is_absent()
         {
-            return Err(CodecError::MalformedMathematicalCertificate(
+            return Err(CodecError::MalformedMathematicalProofEvidence(
                 "invalid mathematical carrier key",
             ));
         }
@@ -410,7 +410,7 @@ wire_record! {
     }
     IdentityFormations: TerminalIdentityFormations {
         rows: List<IdentityFormation>,
-        certificate: super::super::wire_fields::Bytes,
+        proof_evidence: super::super::wire_fields::Bytes,
     }
 }
 

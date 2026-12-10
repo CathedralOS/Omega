@@ -935,7 +935,7 @@ impl Program<'_> {
         .map_err(unavailable)?;
         let carrier_key = terminal_codec::theorem_implication_key(
             &expected.arena,
-            &proof_admission::MathematicalCertificate {
+            &proof_admission::MathematicalProofEvidence {
                 signature: expected.signature,
                 level_arity: 0,
                 context: Vec::new(),

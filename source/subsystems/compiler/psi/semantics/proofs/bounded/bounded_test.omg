@@ -50,7 +50,7 @@ public machine test_classicality_and_admission_routes()
         |bd|::RULE_INTEGER_ADD_ORDER,
         |bd|::RULE_SEMANTIC_AXIOM
     ];
-    require_true(|bd|::certificate_worst_foundation(@rules[..]) == |bd|::FOUNDATION_TRUSTED_ADMISSION);
+    require_true(|bd|::proof_evidence_worst_foundation(@rules[..]) == |bd|::FOUNDATION_TRUSTED_ADMISSION);
 
     // Admission route fail-closed checks.
     let auth: |bd|::AuthorizedAdmission = |bd|::AuthorizedAdmission { site: 7u64, kind: 1u8, authority_identity: 99u64 };

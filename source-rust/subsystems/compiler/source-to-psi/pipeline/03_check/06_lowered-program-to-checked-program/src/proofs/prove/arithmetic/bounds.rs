@@ -253,7 +253,7 @@ impl<'a> Prover<'a> {
     ) -> Option<Bound> {
         #[cfg(test)]
         {
-            self.activity.bound_certificate_copies += 1;
+            self.activity.bound_proof_evidence_copies += 1;
         }
         match self.bound_slot(value, direction)? {
             Slot::Done(bound) | Slot::InProgress(bound) => bound.as_deref().cloned(),
@@ -261,7 +261,7 @@ impl<'a> Prover<'a> {
         }
     }
 
-    /// Settle the same search without copying its certificate. A relation
+    /// Settle the same search without copying its proof evidence. A relation
     /// needs the endpoint first; evidence matters only if that endpoint
     /// tightens the best bound already retained by its caller.
     pub(in crate::proofs::prove) fn bound_literal(

@@ -11,7 +11,7 @@
 
 use proof_admission::{
     AcceptedProofRule, IntegerAffineWitness, PrimitiveJudgment, ProofNode, ProofRule,
-    accept_certificate, check_certificate, check_integer_affine_bound_conversion,
+    accept_proof_evidence, check_proof_evidence, check_integer_affine_bound_conversion,
     check_integer_affine_witness, decide_primitive,
 };
 use semantic_vocabulary::{
@@ -261,7 +261,7 @@ fn cast_and_axiom_chains_certify_zero_remainder_and_record_provisional_rule() {
                 witness: witness.clone(),
             },
         };
-        let accepted = accept_certificate(&context, &goal, &[], &axioms, &proof).unwrap();
+        let accepted = accept_proof_evidence(&context, &goal, &[], &axioms, &proof).unwrap();
         assert!(
             accepted
                 .rules
@@ -324,7 +324,7 @@ fn cast_and_axiom_chains_certify_zero_remainder_and_record_provisional_rule() {
             witness: inline_witness.clone(),
         },
     };
-    let accepted = accept_certificate(&context, &goal, &required, &[], &proof).unwrap();
+    let accepted = accept_proof_evidence(&context, &goal, &required, &[], &proof).unwrap();
     assert!(
         accepted
             .rules
@@ -340,7 +340,7 @@ fn cast_and_axiom_chains_certify_zero_remainder_and_record_provisional_rule() {
             witness: inline_witness,
         },
     };
-    assert!(check_certificate(&context, &goal, &required, &[], &forged).is_err());
+    assert!(check_proof_evidence(&context, &goal, &required, &[], &forged).is_err());
 }
 
 #[test]
@@ -477,7 +477,7 @@ fn aligned_sum_uses_both_addends_and_the_completed_exact_addition() {
     let target = remainder(sum.clone(), 8);
     let goal = Proposition::LessOrEqual(target.clone(), literal(ty, 0));
     let premises = [aligned(left.clone(), 8), aligned(right.clone(), 8)];
-    let certificate = |parts: &[Proposition]| ProofNode {
+    let proof_evidence = |parts: &[Proposition]| ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IntegerAffineBound {
             root_bound: std::sync::Arc::new(ProofNode {
@@ -498,12 +498,12 @@ fn aligned_sum_uses_both_addends_and_the_completed_exact_addition() {
             },
         },
     };
-    let accepted = accept_certificate(
+    let accepted = accept_proof_evidence(
         &context,
         &goal,
         &premises,
         std::slice::from_ref(&exact),
-        &certificate(&premises),
+        &proof_evidence(&premises),
     )
     .unwrap();
     assert_eq!(accepted.assumptions.len(), 2);
@@ -514,25 +514,25 @@ fn aligned_sum_uses_both_addends_and_the_completed_exact_addition() {
             .contains(&AcceptedProofRule::IntegerMultipleRemainder)
     );
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &goal,
             &premises[..1],
             std::slice::from_ref(&exact),
-            &certificate(&premises)
+            &proof_evidence(&premises)
         )
         .is_err()
     );
     let wrong = [premises[0].clone(), aligned(right.clone(), 4)];
-    assert!(accept_certificate(&context, &goal, &wrong, &[exact], &certificate(&wrong)).is_err());
+    assert!(accept_proof_evidence(&context, &goal, &wrong, &[exact], &proof_evidence(&wrong)).is_err());
     let wrapping = sum_definition(ScalarTerm::wrapping_integer_add(ty, left, right).unwrap());
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &goal,
             &premises,
             &[wrapping],
-            &certificate(&premises)
+            &proof_evidence(&premises)
         )
         .is_err()
     );
@@ -577,7 +577,7 @@ fn a_product_can_use_either_divisible_factor() {
             },
         };
         assert!(
-            accept_certificate(
+            accept_proof_evidence(
                 &context,
                 &goal,
                 std::slice::from_ref(factor),
@@ -586,7 +586,7 @@ fn a_product_can_use_either_divisible_factor() {
             )
             .is_ok()
         );
-        assert!(accept_certificate(&context, &goal, &[], &definitions, &proof).is_err());
+        assert!(accept_proof_evidence(&context, &goal, &[], &definitions, &proof).is_err());
     }
 }
 
@@ -658,7 +658,7 @@ fn mathematical_equality_premises_certify_zero_remainder_and_refuse_odd_and_unus
                 witness: witness.clone(),
             },
         };
-        let accepted = accept_certificate(
+        let accepted = accept_proof_evidence(
             &context,
             &goal,
             std::slice::from_ref(&direct_premise),
@@ -694,7 +694,7 @@ fn mathematical_equality_premises_certify_zero_remainder_and_refuse_odd_and_unus
         },
     };
     let accepted_chain =
-        accept_certificate(&context, &chain_goal, &chain, &[], &chain_proof).unwrap();
+        accept_proof_evidence(&context, &chain_goal, &chain, &[], &chain_proof).unwrap();
     assert!(
         accepted_chain
             .rules
@@ -712,7 +712,7 @@ fn mathematical_equality_premises_certify_zero_remainder_and_refuse_odd_and_unus
         },
     };
     assert!(
-        accept_certificate(
+        accept_proof_evidence(
             &context,
             &goal,
             std::slice::from_ref(&odd_premise),
@@ -742,5 +742,5 @@ fn mathematical_equality_premises_certify_zero_remainder_and_refuse_odd_and_unus
             witness,
         },
     };
-    assert!(accept_certificate(&context, &goal, &both, &[], &unused_proof).is_err());
+    assert!(accept_proof_evidence(&context, &goal, &both, &[], &unused_proof).is_err());
 }

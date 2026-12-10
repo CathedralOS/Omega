@@ -95,7 +95,7 @@ Producer: `omega` (`--build-profile` reporting `{"schema":"omega-compiler-build-
 
 ## Requirements and Evidence
 
-Owning requirement: `wiki/spec/language/numeric_values.md#bounds-as-propositions`, `wiki/spec/language/numeric_values.md#ieee-comparisons`, and `wiki/spec/terminal-psi/integer_certificates.md#canonical-scalar-goals`.
+Owning requirement: `wiki/spec/language/numeric_values.md#bounds-as-propositions`, `wiki/spec/language/numeric_values.md#ieee-comparisons`, and `wiki/spec/terminal-psi/integer_proof_evidence.md#canonical-scalar-goals`.
 Parent task: **conservation contract** (`TASKS.md`).
 This row establishes that an IEEE `f64` ordered comparison guard establishing `reading >= 1.5 && reading <= 2.5` refines a finite, non-NaN sub-interval that strictly satisfies a downstream contract requiring `reading >= 1.0 && reading <= 3.0` across all nine places.
 
