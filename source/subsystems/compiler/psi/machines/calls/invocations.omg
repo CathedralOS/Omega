@@ -1,0 +1,337 @@
+// Block boundary/module invocations and external-reach classification.
+// 1:1 port of source-rust/subsystems/compiler/psi/machines/calls/invocations.rs.
+
+use call_contexts.omg as cc;
+use direct_calls.omg as dc;
+
+public const REACH_NONE: u8 = 0u8;
+public const REACH_MACHINE: u8 = 1u8;
+public const REACH_BOUNDARY: u8 = 2u8;
+public const REACH_INSTRUCTION_SERVICE: u8 = 3u8;
+public const REACH_COMPUTED_CALL: u8 = 4u8;
+
+public const TERM_RETURN_UNIT: u8 = 0u8;
+public const TERM_INVOKE_NO_NORMAL: u8 = 1u8;
+public const TERM_EXTERNAL_COMPLETION: u8 = 2u8;
+
+public const COMPLETION_NORMAL: u8 = 0u8;
+public const COMPLETION_EXTERNAL: u8 = 1u8;
+
+public const CLEANUP_RETIRE_HOME: u8 = 0u8;
+public const CLEANUP_INVOKE_OWNED: u8 = 1u8;
+
+public data ExternalReach [copy] {
+    kind: u8;
+    target_id: u32;
+    has_service: bool;
+}
+
+public data CleanupActionSummary [copy] {
+    kind: u8;
+    cleanup_machine: u32;
+    obligation_count: u64;
+}
+
+public data TerminatorSummary [copy] {
+    kind: u8;
+    edge: u32;
+    target: u32;
+    external_completion_kind: u8;
+    scalar_arg_start: u64;
+    scalar_arg_len: u64;
+    has_static_reach_binding: bool;
+    static_reach_binding: u32;
+    cleanup_len: u64;
+}
+
+public data BoundaryInvocationRecord [copy] {
+    block: u32;
+    site: |cc|::InvocationSite;
+    boundary: u32;
+    scalar_arg_start: u64;
+    scalar_arg_len: u64;
+    completion_kind: u8;
+    external_completion_kind: u8;
+}
+
+public data ModuleInvocationRecord [copy] {
+    site: |cc|::InvocationSite;
+    callee: u32;
+    has_static_reach_binding: bool;
+    static_reach_binding: u32;
+    structural_arg_len: u64;
+}
+
+public machine operation_external_reach(
+    op: |dc|::CallOperationSummary
+) -> ExternalReach {
+    transition op.kind == |dc|::OP_CALL || op.kind == |dc|::OP_CALL_UNIT || op.kind == |dc|::OP_CALL_STRUCTURAL_SCALAR || op.kind == |dc|::OP_CALL_STRUCTURAL
+            || op.kind == |dc|::OP_CALL_STRUCTURAL_WITH_SCALAR {
+        true -> ExternalReach {
+                kind: REACH_MACHINE,
+                target_id: op.callee,
+                has_service: false
+            },
+        false -> {
+            transition op.kind == |dc|::OP_BOUNDARY_CALL {
+                true -> ExternalReach {
+                        kind: REACH_BOUNDARY,
+                        target_id: op.callee,
+                        has_service: false
+                    },
+                false -> {
+                    transition op.kind == |dc|::OP_CALL_MACHINE {
+                        true -> ExternalReach {
+                                kind: REACH_COMPUTED_CALL,
+                                target_id: 0u32,
+                                has_service: false
+                            },
+                        false -> {
+                            transition op.kind == |dc|::OP_INSTR_SERVICE {
+                                true -> ExternalReach {
+                                        kind: REACH_INSTRUCTION_SERVICE,
+                                        target_id: op.service_id,
+                                        has_service: true
+                                    },
+                                false -> {
+                                    transition op.kind == |dc|::OP_REGISTER_ACCESS {
+                                        true -> ExternalReach {
+                                                kind: REACH_INSTRUCTION_SERVICE,
+                                                target_id: op.service_id,
+                                                has_service: op.has_service
+                                            },
+                                        false -> ExternalReach { kind: REACH_NONE, target_id: 0u32, has_service: false }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine terminator_external_reach(
+    term: TerminatorSummary
+) -> ExternalReach {
+    transition term.kind == TERM_INVOKE_NO_NORMAL {
+        true -> ExternalReach {
+                kind: REACH_MACHINE,
+                target_id: term.target,
+                has_service: false
+            },
+        false -> {
+            transition term.kind == TERM_EXTERNAL_COMPLETION {
+                true -> ExternalReach {
+                        kind: REACH_BOUNDARY,
+                        target_id: term.target,
+                        has_service: false
+                    },
+                false -> ExternalReach { kind: REACH_NONE, target_id: 0u32, has_service: false }
+            }
+        }
+    }
+}
+
+machine collect_boundary_ops_step(
+    block_id: u32,
+    ops: @[|dc|::CallOperationSummary],
+    idx: u64,
+    ops_len: u64,
+    out: @mutable [BoundaryInvocationRecord],
+    out_len: u64
+) -> u64
+    requires idx <= ops_len
+    requires ops_len <= ops.length
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition idx == ops_len || out_len == out.length {
+        true -> out_len,
+        false -> {
+            let op: |dc|::CallOperationSummary = ops[idx];
+            transition op.kind == |dc|::OP_BOUNDARY_CALL {
+                true -> {
+                    out[out_len] = BoundaryInvocationRecord {
+                        block: block_id,
+                        site: |cc|::InvocationSite {
+                            kind: |cc|::INV_SITE_OPERATION,
+                            id: op.op_id,
+                            action_ordinal: 0u32
+                        },
+                        boundary: op.callee,
+                        scalar_arg_start: op.scalar_arg_start,
+                        scalar_arg_len: op.scalar_arg_len,
+                        completion_kind: COMPLETION_NORMAL,
+                        external_completion_kind: 0u8
+                    };
+                    collect_boundary_ops_step(block_id, ops, idx + 1u64, ops_len, out, out_len + 1u64)
+                },
+                false -> collect_boundary_ops_step(block_id, ops, idx + 1u64, ops_len, out, out_len)
+            }
+        }
+    }
+}
+
+public machine collect_block_boundary_invocations(
+    block_id: u32,
+    ops: @[|dc|::CallOperationSummary],
+    ops_len: u64,
+    term: TerminatorSummary,
+    out: @mutable [BoundaryInvocationRecord]
+) -> u64
+    requires ops_len <= ops.length
+    terminates?
+{
+    let after_ops: u64 = collect_boundary_ops_step(block_id, ops, 0u64, ops_len, out, 0u64);
+    transition term.kind == TERM_EXTERNAL_COMPLETION && after_ops < out.length {
+        true -> {
+            out[after_ops] = BoundaryInvocationRecord {
+                block: block_id,
+                site: |cc|::InvocationSite {
+                    kind: |cc|::INV_SITE_EXTERNAL_COMPLETION,
+                    id: term.edge,
+                    action_ordinal: 0u32
+                },
+                boundary: term.target,
+                scalar_arg_start: term.scalar_arg_start,
+                scalar_arg_len: term.scalar_arg_len,
+                completion_kind: COMPLETION_EXTERNAL,
+                external_completion_kind: term.external_completion_kind
+            };
+            after_ops + 1u64
+        },
+        false -> after_ops
+    }
+}
+
+machine op_is_module_invocation(
+    kind: u8
+) -> bool {
+    kind == |dc|::OP_CALL || kind == |dc|::OP_CALL_UNIT || kind == |dc|::OP_CALL_STRUCTURAL_SCALAR || kind == |dc|::OP_CALL_STRUCTURAL || kind == |dc|::OP_CALL_STRUCTURAL_WITH_SCALAR
+}
+
+machine collect_module_ops_step(
+    ops: @[|dc|::CallOperationSummary],
+    idx: u64,
+    ops_len: u64,
+    out: @mutable [ModuleInvocationRecord],
+    out_len: u64
+) -> u64
+    requires idx <= ops_len
+    requires ops_len <= ops.length
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition idx == ops_len || out_len == out.length {
+        true -> out_len,
+        false -> {
+            let op: |dc|::CallOperationSummary = ops[idx];
+            transition op_is_module_invocation(op.kind) {
+                true -> {
+                    out[out_len] = ModuleInvocationRecord {
+                        site: |cc|::InvocationSite {
+                            kind: |cc|::INV_SITE_OPERATION,
+                            id: op.op_id,
+                            action_ordinal: 0u32
+                        },
+                        callee: op.callee,
+                        has_static_reach_binding: op.has_static_reach_binding,
+                        static_reach_binding: op.static_reach_binding,
+                        structural_arg_len: |dc|::call_structural_arg_len(op)
+                    };
+                    collect_module_ops_step(ops, idx + 1u64, ops_len, out, out_len + 1u64)
+                },
+                false -> collect_module_ops_step(ops, idx + 1u64, ops_len, out, out_len)
+            }
+        }
+    }
+}
+
+machine collect_cleanup_step(
+    edge: u32,
+    cleanups: @[CleanupActionSummary],
+    ordinal: u64,
+    cleanup_len: u64,
+    out: @mutable [ModuleInvocationRecord],
+    out_len: u64
+) -> u64
+    requires ordinal <= cleanup_len
+    requires cleanup_len <= cleanups.length
+    requires cleanup_len <= 1000000u64
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition ordinal == cleanup_len || out_len == out.length {
+        true -> out_len,
+        false -> {
+            let act: CleanupActionSummary = cleanups[ordinal];
+            transition act.kind == CLEANUP_INVOKE_OWNED {
+                true -> {
+                    out[out_len] = ModuleInvocationRecord {
+                        site: |cc|::InvocationSite {
+                            kind: |cc|::INV_SITE_CLEANUP,
+                            id: edge,
+                            action_ordinal: ordinal as u32
+                        },
+                        callee: act.cleanup_machine,
+                        has_static_reach_binding: false,
+                        static_reach_binding: 0u32,
+                        structural_arg_len: 1u64
+                    };
+                    collect_cleanup_step(edge, cleanups, ordinal + 1u64, cleanup_len, out, out_len + 1u64)
+                },
+                false -> collect_cleanup_step(edge, cleanups, ordinal + 1u64, cleanup_len, out, out_len)
+            }
+        }
+    }
+}
+
+public machine collect_block_module_invocations(
+    ops: @[|dc|::CallOperationSummary],
+    ops_len: u64,
+    term: TerminatorSummary,
+    cleanups: @[CleanupActionSummary],
+    cleanup_len: u64,
+    out: @mutable [ModuleInvocationRecord]
+) -> u64
+    requires ops_len <= ops.length
+    requires cleanup_len <= cleanups.length
+    requires cleanup_len <= 1000000u64
+    terminates?
+{
+    let after_ops: u64 = collect_module_ops_step(ops, 0u64, ops_len, out, 0u64);
+    let after_term: u64 = append_term_invocation(term, out, after_ops);
+    collect_cleanup_step(term.edge, cleanups, 0u64, cleanup_len, out, after_term)
+}
+
+machine append_term_invocation(
+    term: TerminatorSummary,
+    out: @mutable [ModuleInvocationRecord],
+    cur_len: u64
+) -> u64
+    requires cur_len <= out.length
+    ensures result <= out.length
+{
+    transition term.kind == TERM_INVOKE_NO_NORMAL && cur_len < out.length {
+        true -> {
+            out[cur_len] = ModuleInvocationRecord {
+                site: |cc|::InvocationSite {
+                    kind: |cc|::INV_SITE_INVOKE_NO_NORMAL,
+                    id: term.edge,
+                    action_ordinal: 0u32
+                },
+                callee: term.target,
+                has_static_reach_binding: term.has_static_reach_binding,
+                static_reach_binding: term.static_reach_binding,
+                structural_arg_len: 0u64
+            };
+            cur_len + 1u64
+        },
+        false -> cur_len
+    }
+}

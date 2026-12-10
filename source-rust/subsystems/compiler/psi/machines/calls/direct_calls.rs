@@ -21,27 +21,67 @@ pub struct DirectCallParts<'a> {
 /// Read a direct call through the operands its invocation declares, adding
 /// only the call's result role and its outcome-specific evidence.
 pub fn direct_call_parts(kind: &OperationKind) -> Option<DirectCallParts<'_>> {
-    let (role, selected_evidence) = match kind {
-        OperationKind::Call { .. } | OperationKind::CallStructuralScalar { .. } => {
-            (DirectCallRole::Scalar, &[][..])
-        }
-        OperationKind::CallUnit { .. } => (DirectCallRole::Unit, &[][..]),
+    match kind {
+        OperationKind::Call {
+            callee, arguments, ..
+        } => Some(DirectCallParts {
+            callee: *callee,
+            role: DirectCallRole::Scalar,
+            arguments,
+            structural_arguments: &[],
+            selected_evidence: &[],
+        }),
+        OperationKind::CallStructuralScalar {
+            callee,
+            arguments,
+            structural_arguments,
+            ..
+        } => Some(DirectCallParts {
+            callee: *callee,
+            role: DirectCallRole::Scalar,
+            arguments,
+            structural_arguments,
+            selected_evidence: &[],
+        }),
+        OperationKind::CallUnit {
+            callee,
+            arguments,
+            structural_arguments,
+            ..
+        } => Some(DirectCallParts {
+            callee: *callee,
+            role: DirectCallRole::Unit,
+            arguments,
+            structural_arguments,
+            selected_evidence: &[],
+        }),
         OperationKind::CallStructural {
-            selected_evidence, ..
-        }
-        | OperationKind::CallStructuralWithScalarArguments {
-            selected_evidence, ..
-        } => (DirectCallRole::Structural, selected_evidence.as_slice()),
-        _ => return None,
-    };
-    let invocation = kind.module_invocation()?;
-    Some(DirectCallParts {
-        callee: invocation.callee,
-        role,
-        arguments: invocation.arguments,
-        structural_arguments: invocation.structural_arguments,
-        selected_evidence,
-    })
+            callee,
+            structural_arguments,
+            selected_evidence,
+            ..
+        } => Some(DirectCallParts {
+            callee: *callee,
+            role: DirectCallRole::Structural,
+            arguments: &[],
+            structural_arguments,
+            selected_evidence,
+        }),
+        OperationKind::CallStructuralWithScalarArguments {
+            callee,
+            arguments,
+            structural_arguments,
+            selected_evidence,
+            ..
+        } => Some(DirectCallParts {
+            callee: *callee,
+            role: DirectCallRole::Structural,
+            arguments,
+            structural_arguments,
+            selected_evidence,
+        }),
+        _ => None,
+    }
 }
 
 pub fn call_structural_arguments(kind: &OperationKind) -> &[StructuralArgument] {
@@ -53,7 +93,23 @@ pub fn call_structural_arguments(kind: &OperationKind) -> &[StructuralArgument] 
         | OperationKind::CallMachine {
             structural_arguments,
             ..
+        }
+        | OperationKind::CallUnit {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::CallStructuralScalar {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::CallStructural {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::CallStructuralWithScalarArguments {
+            structural_arguments,
+            ..
         } => structural_arguments,
-        kind => direct_call_parts(kind).map_or(&[], |call| call.structural_arguments),
+        _ => &[],
     }
 }

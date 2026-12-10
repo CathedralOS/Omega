@@ -164,7 +164,7 @@ pub struct ModuleInvocationInputs<'a, Callable = MachineId> {
 }
 
 impl<'a> ModuleInvocationInputs<'a> {
-    pub fn declared(self) -> ModuleInvocationInputs<'a, super::super::TargetMachineCallable> {
+    pub const fn declared(self) -> ModuleInvocationInputs<'a, super::super::TargetMachineCallable> {
         ModuleInvocationInputs {
             callee: super::super::TargetMachineCallable::Machine(self.callee),
             required_contract: self.required_contract,
@@ -326,16 +326,15 @@ impl Terminator {
         InvocationSite,
         ModuleInvocationInputs<'_, super::super::TargetMachineCallable>,
     )> {
-        if let Self::ExternalCompletion {
-            edge,
-            boundary,
-            arguments,
-            structural_arguments,
-            requirement_obligations,
-            ..
-        } = self
-        {
-            return Some((
+        match self {
+            Self::ExternalCompletion {
+                edge,
+                boundary,
+                arguments,
+                structural_arguments,
+                requirement_obligations,
+                ..
+            } => Some((
                 InvocationSite::ExternalCompletion(*edge),
                 ModuleInvocationInputs {
                     callee: super::super::TargetMachineCallable::Boundary(*boundary),
@@ -349,14 +348,36 @@ impl Terminator {
                     requirement_obligations,
                     crash_continuations: &[],
                 },
-            ));
+            )),
+            Self::InvokeNoNormal {
+                edge,
+                callee,
+                required_contract,
+                arguments,
+                erased_arguments,
+                erased_proof_arguments,
+                structural_arguments,
+                claim_transfers,
+                requirement_obligations,
+                crash_continuations,
+                ..
+            } => Some((
+                InvocationSite::InvokeNoNormal(*edge),
+                ModuleInvocationInputs {
+                    callee: super::super::TargetMachineCallable::Machine(*callee),
+                    required_contract: *required_contract,
+                    arguments,
+                    erased_arguments,
+                    erased_proof_arguments,
+                    structural_arguments,
+                    claim_transfers,
+                    completion_receipts: &[],
+                    requirement_obligations,
+                    crash_continuations,
+                },
+            )),
+            _ => None,
         }
-        self.module_invocation().map(|inputs| {
-            (
-                InvocationSite::InvokeNoNormal(self.edge()),
-                inputs.declared(),
-            )
-        })
     }
 
     pub fn module_invocation(&self) -> Option<ModuleInvocationInputs<'_>> {
@@ -410,23 +431,38 @@ impl super::super::Block {
                         inputs,
                     })
             })
-            .chain(
-                self.terminator
-                    .module_invocation()
-                    .map(|inputs| ModuleInvocation {
-                        site: semantic_vocabulary::InvocationSite::InvokeNoNormal(
-                            self.terminator.edge(),
-                        ),
-                        static_reach_binding: match self.terminator {
-                            Terminator::InvokeNoNormal {
-                                static_reach_binding,
-                                ..
-                            } => static_reach_binding,
-                            _ => None,
-                        },
-                        inputs,
-                    }),
-            )
+            .chain(match &self.terminator {
+                Terminator::InvokeNoNormal {
+                    edge,
+                    callee,
+                    required_contract,
+                    static_reach_binding,
+                    arguments,
+                    erased_arguments,
+                    erased_proof_arguments,
+                    structural_arguments,
+                    claim_transfers,
+                    requirement_obligations,
+                    crash_continuations,
+                    ..
+                } => Some(ModuleInvocation {
+                    site: semantic_vocabulary::InvocationSite::InvokeNoNormal(*edge),
+                    static_reach_binding: *static_reach_binding,
+                    inputs: ModuleInvocationInputs {
+                        callee: *callee,
+                        required_contract: *required_contract,
+                        arguments,
+                        erased_arguments,
+                        erased_proof_arguments,
+                        structural_arguments,
+                        claim_transfers,
+                        completion_receipts: &[],
+                        requirement_obligations,
+                        crash_continuations,
+                    },
+                }),
+                _ => None,
+            })
             .chain(
                 self.terminator
                     .cleanup_rosters()
@@ -483,11 +519,15 @@ pub enum ExternalReach {
 }
 
 impl OperationKind {
-    pub fn external_reach(&self) -> Option<ExternalReach> {
-        if let Some(callee) = self.direct_callee() {
-            return Some(ExternalReach::Machine(callee));
-        }
+    pub const fn external_reach(&self) -> Option<ExternalReach> {
         Some(match self {
+            Self::Call { callee, .. }
+            | Self::CallUnit { callee, .. }
+            | Self::CallStructuralScalar { callee, .. }
+            | Self::CallStructural { callee, .. }
+            | Self::CallStructuralWithScalarArguments { callee, .. } => {
+                ExternalReach::Machine(*callee)
+            }
             Self::BoundaryCall { boundary, .. } => ExternalReach::Boundary(*boundary),
             Self::CallMachine { .. } => ExternalReach::ComputedCall,
             Self::ActivateTaskRegister { service, .. }
