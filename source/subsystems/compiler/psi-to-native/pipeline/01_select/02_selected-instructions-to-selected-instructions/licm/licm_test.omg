@@ -1,0 +1,109 @@
+use licm.omg;
+
+public trait LicmTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_budgets_dominators_and_natural_loops()
+    satisfies LicmTests::run
+    crashes? Trap
+    terminates?
+{
+    // Register pressure budgets: AArch64 (27 GPRs) vs x86-64 (14 GPRs).
+    require_true(|licm|::compute_vec_headroom(32u64, 10u64) == 16u64);
+    require_true(|licm|::compute_vec_headroom(16u64, 10u64) == 2u64);
+    require_true(|licm|::compute_gpr_pressure_budget(27u64, 3u64) == 18u64);
+    require_true(|licm|::compute_gpr_headroom(27u64, 18u64) == 8u64);
+    require_true(|licm|::compute_gpr_headroom(14u64, 8u64) == 6u64);
+    require_true(|licm|::gpr_hoist_allowed(true, false, true, 0u64, 3u64));
+    require_true(!|licm|::gpr_hoist_allowed(true, false, true, 1u64, 3u64));
+    require_true(|licm|::gpr_hoist_allowed(true, true, true, 10u64, 1u64));
+
+    // CFG: 0 (preheader) -> 1 (header), 1 -> {2 (body), 3 (exit)}, 2 -> 1 (backedge).
+    let preds: [u64; 4] = [
+        0u64,
+        (1u64 << 0u64) | (1u64 << 2u64),
+        1u64 << 1u64,
+        1u64 << 1u64
+    ];
+    mutable doms: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    |licm|::compute_dominators(@preds[..], 4u64, 0u64, @mutable doms[..]);
+    require_true(|licm|::dominates(@doms[..], 0u64, 1u64));
+    require_true(|licm|::dominates(@doms[..], 1u64, 2u64));
+    require_true(|licm|::dominates(@doms[..], 1u64, 3u64));
+    require_true(!|licm|::dominates(@doms[..], 2u64, 3u64));
+
+    let loop_body: u64 = |licm|::collect_natural_loop_body(@preds[..], @doms[..], 4u64, 1u64);
+    require_true(loop_body == ((1u64 << 1u64) | (1u64 << 2u64)));
+    require_true(|licm|::collect_natural_loop_body(@preds[..], @doms[..], 4u64, 0u64) == 0u64);
+}
+
+public machine test_load_safety_and_bitset_liveness()
+    satisfies LicmTests::run
+    crashes? Trap
+    terminates?
+{
+    // ReadOnlyStatic hoists even under unknown writes.
+    require_true(|licm|::is_load_safe_to_hoist(|licm|::ROOT_READ_ONLY_STATIC, 0u32, 16u32, 16u32, 0u64, false, false, true, true, true, true, true, false));
+    // SharedBorrow hoists if not written; MutableBorrow only for view descriptor (offset 0/8, width 8, descriptor not written).
+    require_true(|licm|::is_load_safe_to_hoist(|licm|::ROOT_STRUCTURAL_SHARED, 0u32, 8u32, 4u32, 0u64, true, false, true, false, false, false, false, false));
+    require_true(!|licm|::is_load_safe_to_hoist(|licm|::ROOT_STRUCTURAL_MUTABLE, 0u32, 0u32, 4u32, 0u64, true, true, true, false, true, false, false, false));
+    require_true(|licm|::is_load_safe_to_hoist(|licm|::ROOT_STRUCTURAL_MUTABLE, 0u32, 8u32, 8u32, 0u64, true, true, true, false, true, false, false, false));
+    // Local slot bounds check.
+    require_true(|licm|::is_load_safe_to_hoist(|licm|::ROOT_LOCAL, 16u32, 0u32, 16u32, 32u64, false, false, false, false, false, false, false, false));
+    require_true(!|licm|::is_load_safe_to_hoist(|licm|::ROOT_LOCAL, 24u32, 0u32, 16u32, 32u64, false, false, false, false, false, false, false, false));
+
+    // Two-block loop liveness:
+    // B0 (header): param v0, uses {v1, v2}, defs {v0, v3}, succs {B1}, exit_live {v4}.
+    // B1 (body): uses {v0, v3, v5}, defs {}, succs {B0}.
+    // At B0 exit -> live_out = {v4} | (live_in[B1] = {v0, v3, v5}) = {v0, v3, v4, v5} (4 bits).
+    // At B0 entry -> live_in = {v1, v2} | ({v0, v3, v4, v5} & !{v0, v3}) = {v1, v2, v4, v5} (4 bits).
+    // At B1 exit -> live_out = (live_in[B0] & !{v0}) = {v1, v2, v4, v5} (4 bits).
+    // At B1 entry -> live_in = {v0, v3, v5} | {v1, v2, v4, v5} = {v0, v1, v2, v3, v4, v5} (6 bits)!
+    let blocks: [|licm|::BlockLivenessBits; 2] = [
+        |licm|::BlockLivenessBits {
+            uses: (1u64 << 1u64) | (1u64 << 2u64),
+            defs: (1u64 << 0u64) | (1u64 << 3u64),
+            params: 1u64 << 0u64,
+            edge_out_uses: 0u64,
+            exit_live: 1u64 << 4u64,
+            succ_mask: 1u64 << 1u64
+        },
+        |licm|::BlockLivenessBits {
+            uses: (1u64 << 0u64) | (1u64 << 3u64) | (1u64 << 5u64),
+            defs: 0u64,
+            params: 0u64,
+            edge_out_uses: 0u64,
+            exit_live: 0u64,
+            succ_mask: 1u64 << 0u64
+        }
+    ];
+    mutable live_in: [u64; 2] = [0u64, 0u64];
+    mutable live_out: [u64; 2] = [0u64, 0u64];
+    let peak: u64 = |licm|::compute_loop_peak_live_bits(@blocks[..], 2u64, @mutable live_in[..], @mutable live_out[..]);
+    require_true(peak == 6u64);
+    require_true(live_in[0u64] == ((1u64 << 1u64) | (1u64 << 2u64) | (1u64 << 4u64) | (1u64 << 5u64)));
+    require_true(live_out[0u64] == ((1u64 << 0u64) | (1u64 << 1u64) | (1u64 << 2u64) | (1u64 << 3u64) | (1u64 << 4u64) | (1u64 << 5u64)));
+}

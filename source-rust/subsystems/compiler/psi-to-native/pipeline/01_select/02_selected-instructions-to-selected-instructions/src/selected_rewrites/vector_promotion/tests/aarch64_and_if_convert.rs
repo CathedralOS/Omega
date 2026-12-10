@@ -1544,7 +1544,8 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
         func
     };
 
-    let empty_slots = std::collections::HashMap::new();
+    let empty_slots: std::collections::HashMap<LocalStorageSlotId, usize> =
+        std::collections::HashMap::new();
     let empty_multi_def: std::collections::HashSet<VirtualRegisterId> =
         std::collections::HashSet::new();
 
@@ -1554,8 +1555,8 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
         &mut low_pressure,
         &env,
         vec_class,
-        &empty_slots,
-        &empty_multi_def,
+        |s| empty_slots.get(&s).copied().unwrap_or(0),
+        |v| empty_multi_def.contains(&v),
     );
     assert!(hoisted_low, "low-pressure loop must hoist AddressOffset");
     assert!(
@@ -1572,8 +1573,8 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
         &mut high_pressure,
         &env,
         vec_class,
-        &empty_slots,
-        &empty_multi_def,
+        |s| empty_slots.get(&s).copied().unwrap_or(0),
+        |v| empty_multi_def.contains(&v),
     );
     assert!(
         !hoisted_high,
@@ -4908,7 +4909,8 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
         func
     };
 
-    let empty_slots = std::collections::HashMap::new();
+    let empty_slots: std::collections::HashMap<LocalStorageSlotId, usize> =
+        std::collections::HashMap::new();
     let empty_multi_def: std::collections::HashSet<VirtualRegisterId> =
         std::collections::HashSet::new();
 
@@ -4919,8 +4921,8 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
         &mut immut,
         &env,
         vec_class,
-        &empty_slots,
-        &empty_multi_def,
+        |s| empty_slots.get(&s).copied().unwrap_or(0),
+        |v| empty_multi_def.contains(&v),
     ));
     let preheader_loads = immut.blocks[0]
         .instructions
@@ -4959,8 +4961,8 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
         &mut mutated,
         &env,
         vec_class,
-        &empty_slots,
-        &empty_multi_def,
+        |s| empty_slots.get(&s).copied().unwrap_or(0),
+        |v| empty_multi_def.contains(&v),
     );
     let mutated_preheader_loads = mutated.blocks[0]
         .instructions
