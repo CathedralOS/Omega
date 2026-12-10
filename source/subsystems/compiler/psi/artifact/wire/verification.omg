@@ -1,0 +1,403 @@
+// Wire verification helpers: obligation evidence seal domain fingerprinting,
+// identity-formation catalog validation, theorem citation strict ordering and
+// binary-search site range lookup, and closed callable catalog lookup.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/wire/src/verification/
+// {obligation_evidence.rs, identity_formations.rs, theorem_citations.rs,
+// closed_types.rs}` 1:1 with zero heap allocation.
+
+use {wire}/digest_encoder.omg as de;
+use loading_and_sections.omg as wire;
+
+// "psi-obligation-evidence-fingerprint\0" (36 bytes).
+public const EVIDENCE_SEAL_DOMAIN_LEN: u64 = 36u64;
+
+public const VERIFY_OK: u8 = 0u8;
+public const VERIFY_ERR_EMPTY_WITH_CERT: u8 = 1u8;
+public const VERIFY_ERR_UNORDERED_DECLARATIONS: u8 = 2u8;
+public const VERIFY_ERR_INVALID_ORIGINS: u8 = 3u8;
+public const VERIFY_ERR_EMPTY_IDENTITY: u8 = 4u8;
+public const VERIFY_ERR_DECLARATION_OUT_OF_RANGE: u8 = 5u8;
+public const VERIFY_ERR_UNASSOCIATED_DECLARATIONS: u8 = 6u8;
+public const VERIFY_ERR_UNORDERED_CITATIONS: u8 = 7u8;
+
+public data OriginSpan [copy] {
+    start: u32;
+    end: u32;
+}
+
+public data IdentityFormationRow [copy] {
+    declaration: u32;
+    has_owner_identity: bool;
+    has_carrier_identity: bool;
+    origins_start: u32;
+    origins_len: u32;
+    carriers_len: u32;
+}
+
+public data TheoremCitationKey [copy] {
+    machine_id: u64;
+    site_op_id: u64;
+    proof_position: u32;
+}
+
+public data CitationRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine evidence_seal_domain_bytes(
+) -> [u8; 36] {
+    [
+        112u8,
+        115u8,
+        105u8,
+        45u8,
+        111u8,
+        98u8,
+        108u8,
+        105u8,
+        103u8,
+        97u8,
+        116u8,
+        105u8,
+        111u8,
+        110u8,
+        45u8,
+        101u8,
+        118u8,
+        105u8,
+        100u8,
+        101u8,
+        110u8,
+        99u8,
+        101u8,
+        45u8,
+        102u8,
+        105u8,
+        110u8,
+        103u8,
+        101u8,
+        114u8,
+        112u8,
+        114u8,
+        105u8,
+        110u8,
+        116u8,
+        0u8
+    ]
+}
+
+// Compute the canonical domain-separated evidence seal fingerprint over
+// pre-encoded seal part bytes: `DOMAIN || le64(parts.length) || parts`.
+// Mirrors `ObligationEvidenceSeal::recompute` 1:1.
+public machine evidence_seal_fingerprint(
+    enc: @mutable |de|::DomainDigestEncoder,
+    parts: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    let dom: [u8; 36] = evidence_seal_domain_bytes();
+    |de|::dde_init(enc, @dom[..]);
+    let len_u64: u64 = parts.length;
+    let len_le: [u8; 8] = [
+        (len_u64 & 255u64) as u8,
+        ((len_u64 >> 8u64) & 255u64) as u8,
+        ((len_u64 >> 16u64) & 255u64) as u8,
+        ((len_u64 >> 24u64) & 255u64) as u8,
+        ((len_u64 >> 32u64) & 255u64) as u8,
+        ((len_u64 >> 40u64) & 255u64) as u8,
+        ((len_u64 >> 48u64) & 255u64) as u8,
+        ((len_u64 >> 56u64) & 255u64) as u8
+    ];
+    |de|::dde_raw(enc, @len_le[..]);
+    |de|::dde_raw(enc, parts);
+    |de|::dde_finish(enc)
+}
+
+// Check whether a stored evidence seal fingerprint matches `parts`.
+public machine evidence_seal_intact(
+    enc: @mutable |de|::DomainDigestEncoder,
+    parts: @[u8],
+    stored: [u8; 32]
+) -> bool
+    terminates?
+{
+    let actual: [u8; 32] = evidence_seal_fingerprint(enc, parts);
+    |wire|::bytes32_eq(actual, stored)
+}
+
+// Validate an identity-formation catalog roster: empty-certificate rule,
+// strictly increasing declaration indices, matching origin/carrier counts,
+// non-inverted origin spans (`start <= end`), non-empty identities, and
+// in-bounds declaration indices. Mirrors `identity_formations.rs::receive_catalog`.
+public machine validate_identity_formation_rows(
+    rows: @[IdentityFormationRow],
+    origins: @[OriginSpan],
+    has_certificate: bool,
+    signature_len: u64
+) -> u8
+    terminates?
+{
+    match rows.length == 0u64 {
+        true ->
+            match has_certificate {
+                true -> VERIFY_ERR_EMPTY_WITH_CERT,
+                _ -> VERIFY_OK
+            },
+        _ -> check_row(rows, origins, signature_len, 0u64, false, 0u32)
+    }
+
+    machine check_origins(
+        origins: @[OriginSpan],
+        start: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires start <= origins.length && len <= origins.length - start && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let sp: OriginSpan = origins[start + i];
+                match sp.start > sp.end {
+                    true -> false,
+                    _ -> check_origins(origins, start, len, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine check_row(
+        rows: @[IdentityFormationRow],
+        origins: @[OriginSpan],
+        signature_len: u64,
+        i: u64,
+        has_prev: bool,
+        prev_decl: u32
+    ) -> u8
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let row: IdentityFormationRow = rows[i];
+                match has_prev && prev_decl >= row.declaration {
+                    true -> VERIFY_ERR_UNORDERED_DECLARATIONS,
+                    _ ->
+                        match row.origins_len != row.carriers_len {
+                            true -> VERIFY_ERR_INVALID_ORIGINS,
+                            _ -> {
+                                let ostart: u64 = row.origins_start as u64;
+                                let olen: u64 = row.origins_len as u64;
+                                match ostart > origins.length || olen > origins.length - ostart {
+                                    true -> VERIFY_ERR_INVALID_ORIGINS,
+                                    _ ->
+                                        match !check_origins(origins, ostart, olen, 0u64) {
+                                            true -> VERIFY_ERR_INVALID_ORIGINS,
+                                            _ ->
+                                                match !row.has_owner_identity || !row.has_carrier_identity {
+                                                    true -> VERIFY_ERR_EMPTY_IDENTITY,
+                                                    _ ->
+                                                        match (row.declaration as u64) >= signature_len {
+                                                            true -> VERIFY_ERR_DECLARATION_OUT_OF_RANGE,
+                                                            _ -> check_row(rows, origins, signature_len, i + 1u64, true, row.declaration)
+                                                        }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> VERIFY_OK
+        }
+    }
+}
+
+// Verify that non-empty `rows` form a contiguous suffix `[prefix..signature_len)`
+// with `rows[i].declaration == prefix + i`.
+public machine verify_identity_formation_suffix(
+    rows: @[IdentityFormationRow],
+    signature_len: u64
+) -> u8
+    terminates?
+{
+    match rows.length == 0u64 {
+        true -> VERIFY_OK,
+        _ -> {
+            let prefix: u64 = rows[0].declaration as u64;
+            match prefix > signature_len || rows.length > 4294967295u64 || rows.length != signature_len - prefix {
+                true -> VERIFY_ERR_UNASSOCIATED_DECLARATIONS,
+                _ -> check_contig(rows, prefix, 0u64)
+            }
+        }
+    }
+
+    machine check_contig(
+        rows: @[IdentityFormationRow],
+        prefix: u64,
+        i: u64
+    ) -> u8
+        requires i <= rows.length && prefix <= 4294967295u64 && rows.length <= 4294967295u64
+        terminates?
+    {
+        transition i < rows.length {
+            true ->
+                match (rows[i].declaration as u64) != prefix + i {
+                    true -> VERIFY_ERR_UNASSOCIATED_DECLARATIONS,
+                    _ -> check_contig(rows, prefix, i + 1u64)
+                },
+            _ -> VERIFY_OK
+        }
+    }
+}
+
+public machine citation_key_lt(
+    a: TheoremCitationKey,
+    b: TheoremCitationKey
+) -> bool {
+    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.site_op_id < b.site_op_id || (a.site_op_id == b.site_op_id && a.proof_position < b.proof_position)))
+}
+
+// Verify that theorem citations are strictly ordered by `(machine, site, proof_position)`.
+public machine validate_citation_order(
+    keys: @[TheoremCitationKey]
+) -> u8
+    terminates?
+{
+    match keys.length <= 1u64 {
+        true -> VERIFY_OK,
+        _ -> check(keys, 1u64)
+    }
+
+    machine check(
+        keys: @[TheoremCitationKey],
+        i: u64
+    ) -> u8
+        requires keys.length >= 2u64 && i >= 1u64 && i <= keys.length
+        terminates?
+    {
+        transition i < keys.length {
+            true ->
+                match citation_key_lt(keys[i - 1u64], keys[i]) {
+                    true -> check(keys, i + 1u64),
+                    _ -> VERIFY_ERR_UNORDERED_CITATIONS
+                },
+            _ -> VERIFY_OK
+        }
+    }
+}
+
+// O(log N) binary-search partition-point range `[start, end)` of all citations
+// targeting `(machine_id, site_op_id)`. Mirrors `validate_theorem_supply_sites`.
+public machine citation_range_for_site(
+    keys: @[TheoremCitationKey],
+    machine_id: u64,
+    site_op_id: u64
+) -> CitationRange
+    terminates?
+{
+    let lo: u64 = lower_bound(keys, machine_id, site_op_id, 0u64, keys.length);
+    let hi: u64 = upper_bound(keys, machine_id, site_op_id, lo, keys.length);
+    CitationRange { start: lo, end: hi }
+
+    machine site_lt(
+        k: TheoremCitationKey,
+        machine_id: u64,
+        site_op_id: u64
+    ) -> bool {
+        k.machine_id < machine_id || (k.machine_id == machine_id && k.site_op_id < site_op_id)
+    }
+
+    machine site_le(
+        k: TheoremCitationKey,
+        machine_id: u64,
+        site_op_id: u64
+    ) -> bool {
+        k.machine_id < machine_id || (k.machine_id == machine_id && k.site_op_id <= site_op_id)
+    }
+
+    machine lower_bound(
+        keys: @[TheoremCitationKey],
+        machine_id: u64,
+        site_op_id: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= keys.length
+        ensures result <= keys.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match site_lt(keys[mid], machine_id, site_op_id) {
+                    true -> lower_bound(keys, machine_id, site_op_id, mid + 1u64, hi),
+                    _ -> lower_bound(keys, machine_id, site_op_id, lo, mid)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine upper_bound(
+        keys: @[TheoremCitationKey],
+        machine_id: u64,
+        site_op_id: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= keys.length
+        ensures result <= keys.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match site_le(keys[mid], machine_id, site_op_id) {
+                    true -> upper_bound(keys, machine_id, site_op_id, mid + 1u64, hi),
+                    _ -> upper_bound(keys, machine_id, site_op_id, lo, mid)
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+// O(log N) binary-search membership check in a sorted `ClosedTypeCatalog`
+// callable contract table. Mirrors `ClosedTypeCatalog::scalar`.
+public machine closed_callable_contains(
+    sorted_callables: @[u64],
+    contract_id: u64
+) -> bool
+    terminates?
+{
+    search(sorted_callables, contract_id, 0u64, sorted_callables.length)
+
+    machine search(
+        arr: @[u64],
+        target: u64,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires lo <= hi && hi <= arr.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let val: u64 = arr[mid];
+                match val == target {
+                    true -> true,
+                    _ ->
+                        match val < target {
+                            true -> search(arr, target, mid + 1u64, hi),
+                            _ -> search(arr, target, lo, mid)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
