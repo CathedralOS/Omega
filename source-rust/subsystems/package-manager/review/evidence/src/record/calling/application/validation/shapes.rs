@@ -73,7 +73,8 @@ fn visit(
                 .fields
                 .get(usize::from(first_field)..usize::from(first_field) + usize::from(field_count))
                 .ok_or("calling record field span is out of bounds")?;
-            let mut occupied = Vec::with_capacity(fields.len());
+            let mut occupied = [(0u32, 0u32); 256];
+            let mut occupied_len = 0usize;
             for field in fields {
                 visit(graph, usize::from(field.shape), colors)?;
                 let child = &graph.shapes[usize::from(field.shape)];
@@ -83,10 +84,12 @@ fn visit(
                     return Err("calling record field exceeds its parent extent");
                 }
                 if start < end {
-                    occupied.push((start, end));
+                    occupied[occupied_len] = (start, end);
+                    occupied_len += 1;
                 }
             }
             // Authored records keep declaration order even when storage is reordered.
+            let occupied = &mut occupied[..occupied_len];
             occupied.sort_unstable();
             if occupied.windows(2).any(|pair| pair[1].0 < pair[0].1) {
                 return Err("calling record fields overlap");
@@ -124,9 +127,7 @@ pub(super) fn validate_opaque(policy: &PackagePolicyCallingPlan) -> Result<(), &
         }
         ordered(&use_.occurrences)?;
         if use_.occurrences.is_empty()
-            || policy.opaque_uses[..index]
-                .iter()
-                .any(|prior| prior.opaque == use_.opaque)
+            || (index > 0 && policy.opaque_uses[index - 1].opaque == use_.opaque)
         {
             return Err("calling opaque selection or occurrences are repeated or absent");
         }

@@ -50,40 +50,47 @@ impl PackagePolicyCallingPlan {
         // binder kinds in this declaration telescope. Neither replaces the other.
         // Whole-parameter callback binders are retained in `self.callbacks.binders`
         // and share one target function-pointer ABI across concrete callback bodies.
-        let operands_match = |statics: &[&crate::record::PackagePolicyTypeParameter]| {
-            statics.len() == self.abi.operands.len()
-                && statics
-                    .iter()
-                    .zip(&self.abi.operands)
-                    .all(|(parameter, operand)| {
-                        use crate::record::PackagePolicyTypeParameterKind as Parameter;
-                        use semantic_vocabulary::CallingOperandKind as Operand;
-                        let kind = match parameter.kind {
-                            Parameter::Type => Operand::Type,
-                            Parameter::Implementation => Operand::Implementation,
-                            Parameter::Const(_) => Operand::Const,
-                            Parameter::Value(_) => Operand::Value,
-                            Parameter::Machine(_) => Operand::Machine,
-                            Parameter::Proposition(_) => Operand::Proposition,
-                        };
-                        kind == operand.kind
-                    })
-        };
-        let all_statics: Vec<_> = self.static_parameters.iter().collect();
-        let non_callback_statics: Vec<_> = self
-            .static_parameters
-            .iter()
-            .enumerate()
-            .filter(|(ordinal, _)| {
-                !self
-                    .callbacks
-                    .binders
-                    .iter()
-                    .any(|binder| binder.static_parameter_ordinal as usize == *ordinal)
-            })
-            .map(|(_, parameter)| parameter)
-            .collect();
-        if !(operands_match(&all_statics) || operands_match(&non_callback_statics))
+        let operands_match =
+            |statics: &mut dyn Iterator<Item = &crate::record::PackagePolicyTypeParameter>| {
+                let mut operands = self.abi.operands.iter();
+                loop {
+                    match (statics.next(), operands.next()) {
+                        (Some(parameter), Some(operand)) => {
+                            use crate::record::PackagePolicyTypeParameterKind as Parameter;
+                            use semantic_vocabulary::CallingOperandKind as Operand;
+                            let kind = match parameter.kind {
+                                Parameter::Type => Operand::Type,
+                                Parameter::Implementation => Operand::Implementation,
+                                Parameter::Const(_) => Operand::Const,
+                                Parameter::Value(_) => Operand::Value,
+                                Parameter::Machine(_) => Operand::Machine,
+                                Parameter::Proposition(_) => Operand::Proposition,
+                            };
+                            if kind != operand.kind {
+                                return false;
+                            }
+                        }
+                        (None, None) => return true,
+                        _ => return false,
+                    }
+                }
+            };
+        let statics_match =
+            operands_match(&mut self.static_parameters.iter())
+                || (!self.callbacks.binders.is_empty()
+                    && operands_match(
+                        &mut self
+                            .static_parameters
+                            .iter()
+                            .enumerate()
+                            .filter(|(ordinal, _)| {
+                                !self.callbacks.binders.iter().any(|binder| {
+                                    binder.static_parameter_ordinal as usize == *ordinal
+                                })
+                            })
+                            .map(|(_, parameter)| parameter),
+                    ));
+        if !statics_match
             || !self.boundary_arguments.is_empty()
             || (!self.requirement_arguments.is_empty()
                 && self.requirement_arguments != method.signature.requirement_arguments)
@@ -171,6 +178,7 @@ impl PackagePolicyCallingPlan {
             return Err("calling semantic, native, and physical telescopes disagree");
         }
         shapes::validate(self)?;
+        let mut semantic_native_counts = [0u16; 256];
         for (ordinal, parameter) in self.native_parameters.iter().enumerate() {
             if parameter.name.is_empty()
                 || self.native_parameters[..ordinal]
@@ -192,6 +200,7 @@ impl PackagePolicyCallingPlan {
                     if formal.shape_root != shape_root || formal.name != parameter.name {
                         return Err("calling native formal changed its semantic origin");
                     }
+                    semantic_native_counts[formal_ordinal as usize] += 1;
                     let shape = self
                         .shape_graph
                         .shapes
@@ -229,8 +238,8 @@ impl PackagePolicyCallingPlan {
         }
         for (ordinal, formal) in self.semantic_parameters.iter().enumerate() {
             if self.shape_graph.parameters[ordinal] != formal.shape_root
-                || self.native_parameters.iter().filter(|native| matches!(native.origin,
-                    PackagePolicyNativeParameterOrigin::SemanticFormal { formal_ordinal, .. } if formal_ordinal as usize == ordinal)).count() != usize::from(self.dispatch_only_formal != Some(ordinal as u32))
+                || semantic_native_counts[ordinal]
+                    != u16::from(self.dispatch_only_formal != Some(ordinal as u32))
             {
                 return Err("calling semantic formal has no unique native placement");
             }
@@ -310,10 +319,7 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
     }
     for (index, demand) in callbacks.demands.iter().enumerate() {
         demand.requirement.validate_resolved()?;
-        if callbacks.demands[..index]
-            .iter()
-            .any(|prior| prior.destination == demand.destination)
-        {
+        if index > 0 && callbacks.demands[index - 1].destination == demand.destination {
             return Err("calling callback demand destination is repeated");
         }
         let rows = callbacks
@@ -367,6 +373,7 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
             && callbacks.demands.iter().filter(|demand| matches!(demand.destination, Destination::Parameter { native_ordinal } if native_ordinal as usize == index)).count() != 1
         { return Err("calling private native parameter has no unique callback demand"); }
     }
+    let mut all_ranges: Vec<(u32, u64, u64)> = Vec::new();
     for (index, layout) in callbacks.layouts.iter().enumerate() {
         self::validate_application_lifetimes(policy, &layout.terminal_slot)?;
         if let Some(policy) = &layout.root_layout.policy {
@@ -436,30 +443,18 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
         if composed != layout.composed_placements {
             return Err("calling terminal callback field has inconsistent composed geometry");
         }
-        callback_ranges(layout)?;
-    }
-    validate_disjoint_layouts(&callbacks.layouts)?;
-    Ok(())
-}
-
-fn validate_disjoint_layouts(
-    layouts: &[crate::record::PackagePolicyCallbackLayout],
-) -> Result<(), &'static str> {
-    for (index, layout) in layouts.iter().enumerate() {
-        let ranges = callback_ranges(layout)?;
-        for prior in &layouts[..index] {
-            if prior.native_ordinal != layout.native_ordinal {
-                continue;
-            }
-            let prior_ranges = callback_ranges(prior)?;
-            if ranges.iter().any(|(start, end)| {
-                prior_ranges
-                    .iter()
-                    .any(|(prior_start, prior_end)| prior_start < end && start < prior_end)
-            }) {
-                return Err("calling callback destinations overlap within one native parameter");
+        for (start, end) in callback_ranges(layout)? {
+            if start < end {
+                all_ranges.push((layout.native_ordinal, start, end));
             }
         }
+    }
+    all_ranges.sort_unstable();
+    if all_ranges
+        .windows(2)
+        .any(|pair| pair[0].0 == pair[1].0 && pair[1].1 < pair[0].2)
+    {
+        return Err("calling callback destinations overlap within one native parameter");
     }
     Ok(())
 }

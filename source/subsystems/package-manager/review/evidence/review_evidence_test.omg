@@ -7,6 +7,7 @@ use policy_rows.omg as pr;
 use permission_acceptance.omg as pa;
 use baseline_validation.omg as bv;
 use provider_and_boundary_validation.omg as pbv;
+use calling_and_representation.omg as cr;
 
 public data ReviewEvidenceTestBufs {
     accepted: [|pa|::AcceptedPermissionRow; 8];
@@ -748,4 +749,177 @@ public machine test_terminal_permissions_and_boundary_applications(
         @ords_bad[..],
         @real_ok[..]
     ) == |pbv|::PROV_ERR_BOUNDARY_DEMAND_BINDER_ORDER);
+}
+
+public machine test_calling_target_shape_dag_and_opaque_paths(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.key_pool[0];
+    // Target coordinate geometry checks.
+    let host_ok: |cr|::RepresentationTarget = |cr|::RepresentationTarget {
+        profile: |cr|::REPR_PROFILE_CROSS_PLATFORM_CLI,
+        architecture: |cr|::REPR_ARCH_X86_64,
+        object_format: |cr|::REPR_FMT_ELF,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16
+    };
+    assert_true(|cr|::validate_representation_target(host_ok) == |cr|::CALL_OK);
+    let host_bad: |cr|::RepresentationTarget = |cr|::RepresentationTarget {
+        profile: |cr|::REPR_PROFILE_LOCAL_UNCHECKED,
+        architecture: |cr|::REPR_ARCH_X86_64,
+        object_format: |cr|::REPR_FMT_ELF,
+        pointer_size: 6u16,
+        pointer_alignment: 4u16
+    };
+    assert_true(|cr|::validate_representation_target(host_bad) == |cr|::CALL_ERR_HOST_POINTER_GEOMETRY);
+    let linux_ok: |cr|::RepresentationTarget = |cr|::RepresentationTarget {
+        profile: |cr|::REPR_PROFILE_LINUX_X64,
+        architecture: |cr|::REPR_ARCH_X86_64,
+        object_format: |cr|::REPR_FMT_ELF,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16
+    };
+    assert_true(|cr|::validate_representation_target(linux_ok) == |cr|::CALL_OK);
+    let linux_bad: |cr|::RepresentationTarget = |cr|::RepresentationTarget {
+        profile: |cr|::REPR_PROFILE_LINUX_X64,
+        architecture: |cr|::REPR_ARCH_AARCH64,
+        object_format: |cr|::REPR_FMT_ELF,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16
+    };
+    assert_true(|cr|::validate_representation_target(linux_bad) == |cr|::CALL_ERR_TARGET_COORDINATES);
+    assert_true(|cr|::contained(8u64, 8u64, 8u64, 16u64));
+    assert_true(!|cr|::contained(4u64, 8u64, 8u64, 16u64));
+
+    // Reordered, padded, and zero-length record fields pass (mirroring Rust shapes::tests).
+    mutable ws: |cr|::ShapeGraphWorkspace;
+    let shapes_ok: [|cr|::BoundaryShape; 3] = [
+        |cr|::BoundaryShape {
+            class: |cr|::SHAPE_RECORD,
+            byte_size: 16u16,
+            alignment: 4u16,
+            child_or_first_field: 0u16,
+            length_or_field_count: 4u16
+        },
+        |cr|::BoundaryShape {
+            class: |cr|::SHAPE_INTEGER,
+            byte_size: 4u16,
+            alignment: 4u16,
+            child_or_first_field: 0u16,
+            length_or_field_count: 0u16
+        },
+        |cr|::BoundaryShape {
+            class: |cr|::SHAPE_FIXED_ARRAY,
+            byte_size: 0u16,
+            alignment: 4u16,
+            child_or_first_field: 1u16,
+            length_or_field_count: 0u16
+        }
+    ];
+    let fields_ok: [|cr|::BoundaryShapeField; 4] = [
+        |cr|::BoundaryShapeField { shape: 1u16, byte_offset: 8u16 },
+        |cr|::BoundaryShapeField { shape: 1u16, byte_offset: 0u16 },
+        |cr|::BoundaryShapeField { shape: 1u16, byte_offset: 4u16 },
+        |cr|::BoundaryShapeField { shape: 2u16, byte_offset: 4u16 }
+    ];
+    let roots: [u16; 1] = [0u16];
+    assert_true(|cr|::validate_shape_graph(@shapes_ok[..], @fields_ok[..], @roots[..], false, 0u16, @mutable ws) == |cr|::CALL_OK);
+
+    // Overlapping fields -> CALL_ERR_RECORD_FIELD_OVERLAP.
+    let fields_overlap: [|cr|::BoundaryShapeField; 4] = [
+        |cr|::BoundaryShapeField { shape: 1u16, byte_offset: 2u16 },
+        |cr|::BoundaryShapeField { shape: 1u16, byte_offset: 0u16 },
+        |cr|::BoundaryShapeField { shape: 1u16, byte_offset: 8u16 },
+        |cr|::BoundaryShapeField { shape: 2u16, byte_offset: 4u16 }
+    ];
+    assert_true(|cr|::validate_shape_graph(@shapes_ok[..], @fields_overlap[..], @roots[..], false, 0u16, @mutable ws) == |cr|::CALL_ERR_RECORD_FIELD_OVERLAP);
+
+    // Cycle in shape DAG -> CALL_ERR_SHAPE_CYCLE.
+    let shapes_cycle: [|cr|::BoundaryShape; 1] = [|cr|::BoundaryShape { class: |cr|::SHAPE_FIXED_ARRAY, byte_size: 8u16, alignment: 8u16, child_or_first_field: 0u16, length_or_field_count: 1u16 }];
+    let fields_empty: [|cr|::BoundaryShapeField; 0] = [];
+    assert_true(|cr|::validate_shape_graph(@shapes_cycle[..], @fields_empty[..], @roots[..], false, 0u16, @mutable ws) == |cr|::CALL_ERR_SHAPE_CYCLE);
+
+    // Opaque shape path walk: Record(0) -> field 3 -> FixedArray(2) -> elem -> Integer(1).
+    let steps_ok: [|cr|::OpaquePathStep; 2] = [
+        |cr|::OpaquePathStep { kind: |cr|::OPAQUE_PATH_RECORD_FIELD, field_ordinal: 3u16 },
+        |cr|::OpaquePathStep { kind: |cr|::OPAQUE_PATH_ARRAY_ELEM, field_ordinal: 0u16 }
+    ];
+    assert_true(|cr|::verify_opaque_shape_path(@shapes_ok[..], @fields_ok[..], 0u16, @steps_ok[..], 1u16) == |cr|::CALL_OK);
+    assert_true(|cr|::verify_opaque_shape_path(@shapes_ok[..], @fields_ok[..], 0u16, @steps_ok[..], 2u16) == |cr|::CALL_ERR_OPAQUE_PATH_INVALID);
+}
+
+public machine test_calling_formal_correspondence_callbacks_and_repr_policy(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.key_pool[0];
+    let linux_ok: |cr|::RepresentationTarget = |cr|::RepresentationTarget {
+        profile: |cr|::REPR_PROFILE_LINUX_X64,
+        architecture: |cr|::REPR_ARCH_X86_64,
+        object_format: |cr|::REPR_FMT_ELF,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16
+    };
+    let shapes: [|cr|::BoundaryShape; 1] = [|cr|::BoundaryShape { class: |cr|::SHAPE_INTEGER, byte_size: 8u16, alignment: 8u16, child_or_first_field: 0u16, length_or_field_count: 0u16 }];
+    // 2 semantic formals where formal 0 is dispatch-only, plus 1 private callback parameter.
+    let formals: [|cr|::SemanticFormalSummary; 2] = [
+        |cr|::SemanticFormalSummary { shape_root: 0u16, name_hash: 10u64 },
+        |cr|::SemanticFormalSummary { shape_root: 0u16, name_hash: 20u64 }
+    ];
+    let natives: [|cr|::NativeParamSummary; 2] = [
+        |cr|::NativeParamSummary {
+            origin_kind: |cr|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            formal_or_binder_index: 1u32,
+            shape_root: 0u16,
+            name_hash: 20u64,
+            byte_size: 8u16,
+            alignment: 8u16,
+            physical_byte_size: 8u32,
+            physical_alignment: 8u16
+        },
+        |cr|::NativeParamSummary {
+            origin_kind: |cr|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
+            formal_or_binder_index: 0u32,
+            shape_root: 0u16,
+            name_hash: 30u64,
+            byte_size: 8u16,
+            alignment: 8u16,
+            physical_byte_size: 8u32,
+            physical_alignment: 8u16
+        }
+    ];
+    assert_true(|cr|::validate_calling_native_formal_correspondence(linux_ok, @shapes[..], @formals[..], @natives[..], 1u64, true, 0u32) == |cr|::CALL_OK);
+    // Without dispatch_only_formal, formal 0 has count 0 != 1 -> CALL_ERR_TELESCOPE_MISMATCH.
+    assert_true(|cr|::validate_calling_native_formal_correspondence(linux_ok, @shapes[..], @formals[..], @natives[..], 1u64, false, 0u32) == |cr|::CALL_ERR_TELESCOPE_MISMATCH);
+
+    // Callback ranges: disjoint across same ordinal passes; overlapping fails.
+    mutable cb_ranges: [|cr|::CallbackRange; 3];
+    cb_ranges[0] = |cr|::CallbackRange { native_ordinal: 1u32, start: 16u64, end: 24u64 };
+    cb_ranges[1] = |cr|::CallbackRange { native_ordinal: 1u32, start: 0u64, end: 8u64 };
+    cb_ranges[2] = |cr|::CallbackRange { native_ordinal: 2u32, start: 0u64, end: 8u64 };
+    assert_true(|cr|::validate_disjoint_callback_ranges(@mutable cb_ranges[..], 3u64) == |cr|::CALL_OK);
+    cb_ranges[2] = |cr|::CallbackRange { native_ordinal: 1u32, start: 4u64, end: 12u64 };
+    assert_true(|cr|::validate_disjoint_callback_ranges(@mutable cb_ranges[..], 3u64) == |cr|::CALL_ERR_CALLBACK_OVERLAP);
+
+    // Representation policy: declarations, producer availability, selections, and grouped demands.
+    let decls: [u64; 1] = [500u64];
+    let producers: [|cr|::ReprProducerSummary; 1] = [|cr|::ReprProducerSummary { conformance_id: 10u64, conformance_owner_kind: |bv|::OWNER_KIND_PACKAGE, conformance_owner_pkg: 7u64, opaque_owner_kind: |bv|::OWNER_KIND_PACKAGE, opaque_owner_pkg: 7u64, opaque_id: 500u64, carrier_id: 600u64, trait_id: 700u64, arg_count: 2u32, lifetime_arg_count: 0u32, req_count: 0u32, args_hash: 888u64 }];
+    let selections: [|cr|::ReprSelectionSummary; 1] = [|cr|::ReprSelectionSummary { opaque_owner_kind: |bv|::OWNER_KIND_PACKAGE, opaque_owner_pkg: 7u64, opaque_id: 500u64, carrier_id: 600u64, selection_owner_kind: |bv|::OWNER_KIND_PACKAGE, selection_owner_pkg: 7u64, decl_id: 10u64, trait_id: 700u64, trait_arg_count: 2u32, lifetime_arg_count: 0u32, trait_lifetime_arg_count: 0u32, row_count: 0u32, args_hash: 888u64, meaning_hash: 999u64 }];
+    let demands_ok: [|cr|::ReprDemandSummary; 1] = [|cr|::ReprDemandSummary { calling_group_id: 1u64, calling_opaque_use_count: 1u64, opaque_id: 500u64, meaning_hash: 999u64 }];
+    assert_true(|cr|::validate_representation_policy(7u64, linux_ok, @decls[..], @producers[..], @selections[..], @demands_ok[..]) == |cr|::CALL_OK);
+
+    // Demand group with wrong coverage count -> CALL_ERR_REPR_DEMAND_COVERAGE.
+    let demands_bad_cov: [|cr|::ReprDemandSummary; 1] = [|cr|::ReprDemandSummary { calling_group_id: 1u64, calling_opaque_use_count: 2u64, opaque_id: 500u64, meaning_hash: 999u64 }];
+    assert_true(|cr|::validate_representation_policy(7u64, linux_ok, @decls[..], @producers[..], @selections[..], @demands_bad_cov[..]) == |cr|::CALL_ERR_REPR_DEMAND_COVERAGE);
+
+    // Owned opaque absent from declarations -> CALL_ERR_REPR_MISSING_OPAQUE.
+    let decls_empty: [u64; 0] = [];
+    assert_true(|cr|::validate_representation_policy(7u64, linux_ok, @decls_empty[..], @producers[..], @selections[..], @demands_ok[..]) == |cr|::CALL_ERR_REPR_MISSING_OPAQUE);
 }
