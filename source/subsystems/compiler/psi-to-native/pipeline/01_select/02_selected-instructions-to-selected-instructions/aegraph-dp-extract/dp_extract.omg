@@ -1,0 +1,578 @@
+// 1:1 port of aegraph/dp_extract.rs bottom-up Sethi-Ullman DP solver, scheduler, and live-register meter.
+
+use cost_model.omg as cm;
+
+public data ENodeRecord [copy] {
+    op_tag: u8;
+    const_val: u64;
+    arity: u8;
+    c0: u32;
+    c1: u32;
+    c2: u32;
+}
+
+public data EClassSpan [copy] {
+    nodes_start: u32;
+    nodes_len: u32;
+}
+
+public data ClassCost [copy] {
+    ready: bool;
+    cycle_cost: u32;
+    throughput_q4: u32;
+    regs_needed: u16;
+    gpr_regs_needed: u16;
+    vec_regs_needed: u16;
+    total_cost: u32;
+    best_node: u32;
+    tie_rank: u8;
+}
+
+machine sat_sub_u16(
+    a: u16,
+    b: u16
+) -> u16 {
+    transition a <= b {
+        true -> 0u16,
+        _ -> {
+            a - b
+        }
+    }
+}
+
+machine sat_mul_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    transition a == 0u32 || b == 0u32 {
+        true -> 0u32,
+        _ -> {
+            transition a > 65535u32 || b > 65535u32 {
+                true -> 4294967295u32,
+                _ -> {
+                    a * b
+                }
+            }
+        }
+    }
+}
+
+machine candidate_beats(
+    cand: ClassCost,
+    best: ClassCost
+) -> bool {
+    transition !best.ready {
+        true -> true,
+        _ -> {
+            transition cand.total_cost != best.total_cost {
+                true -> {
+                    cand.total_cost < best.total_cost
+                },
+                _ -> {
+                    transition cand.cycle_cost != best.cycle_cost {
+                        true -> {
+                            cand.cycle_cost < best.cycle_cost
+                        },
+                        _ -> {
+                            transition cand.throughput_q4 != best.throughput_q4 {
+                                true -> {
+                                    cand.throughput_q4 < best.throughput_q4
+                                },
+                                _ -> {
+                                    transition cand.regs_needed != best.regs_needed {
+                                        true -> {
+                                            cand.regs_needed < best.regs_needed
+                                        },
+                                        _ -> {
+                                            cand.tie_rank < best.tie_rank
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_node_cost(
+    node: ENodeRecord,
+    nid: u32,
+    costs: @[ClassCost],
+    model: |cm|::TargetCostModel
+) -> ClassCost {
+    let empty: ClassCost = ClassCost {
+        ready: false,
+        cycle_cost: 0u32,
+        throughput_q4: 0u32,
+        regs_needed: 0u16,
+        gpr_regs_needed: 0u16,
+        vec_regs_needed: 0u16,
+        total_cost: 0u32,
+        best_node: 0u32,
+        tie_rank: 255u8
+    };
+    let op_c: |cm|::OpCost = |cm|::node_cost(model, node.op_tag, node.const_val);
+    let rclass: u8 = |cm|::node_reg_class(node.op_tag);
+    let tr: u8 = |cm|::node_tie_rank(node.op_tag);
+    transition node.arity == 0u8 {
+        true -> {
+            let gpr: u16 = select_u16(rclass == |cm|::REG_CLASS_GPR, 1u16, 0u16);
+            let vec: u16 = select_u16(rclass == |cm|::REG_CLASS_VEC128, 1u16, 0u16);
+            finish_class_cost(op_c.latency, op_c.recip_throughput_q4 as u32, gpr, vec, 1u16, nid, tr, model)
+        },
+        _ -> eval_node_with_children(node, nid, costs, model, op_c, rclass, tr, empty)
+    }
+}
+
+machine select_u16(
+    cond: bool,
+    t: u16,
+    f: u16
+) -> u16 {
+    transition cond {
+        true -> t,
+        _ -> f
+    }
+}
+
+machine finish_class_cost(
+    cycle_cost: u32,
+    throughput_q4: u32,
+    gpr_regs: u16,
+    vec_regs: u16,
+    regs_needed: u16,
+    nid: u32,
+    tie_rank: u8,
+    model: |cm|::TargetCostModel
+) -> ClassCost {
+    let gpr_ex: u32 = sat_sub_u16(gpr_regs, model.target_reg_budget) as u32;
+    let vec_ex: u32 = sat_sub_u16(vec_regs, model.target_vec_reg_budget) as u32;
+    let pen: u32 = |cm|::sat_add_u32(sat_mul_u32(gpr_ex, model.spill_penalty_per_reg), sat_mul_u32(vec_ex, model.vec_spill_penalty_per_reg));
+    let total: u32 = |cm|::sat_add_u32(cycle_cost, pen);
+    ClassCost {
+        ready: true,
+        cycle_cost: cycle_cost,
+        throughput_q4: throughput_q4,
+        regs_needed: regs_needed,
+        gpr_regs_needed: gpr_regs,
+        vec_regs_needed: vec_regs,
+        total_cost: total,
+        best_node: nid,
+        tie_rank: tie_rank
+    }
+}
+
+machine eval_node_with_children(
+    node: ENodeRecord,
+    nid: u32,
+    costs: @[ClassCost],
+    model: |cm|::TargetCostModel,
+    op_c: |cm|::OpCost,
+    rclass: u8,
+    tr: u8,
+    empty: ClassCost
+) -> ClassCost {
+    let i0: u64 = node.c0 as u64;
+    transition i0 >= costs.length || !costs[i0].ready {
+        true -> empty,
+        _ -> {
+            let k0: ClassCost = costs[i0];
+            transition node.arity == 1u8 {
+                true -> combine_1_child(k0, op_c, rclass, nid, tr, model),
+                _ -> {
+                    let i1: u64 = node.c1 as u64;
+                    transition i1 >= costs.length || !costs[i1].ready {
+                        true -> empty,
+                        _ -> {
+                            let k1: ClassCost = costs[i1];
+                            transition node.arity == 2u8 {
+                                true -> {
+                                    transition node.c0 == node.c1 {
+                                        true -> combine_1_child(k0, op_c, rclass, nid, tr, model),
+                                        _ -> combine_2_children(k0, k1, op_c, rclass, nid, tr, model)
+                                    }
+                                },
+                                _ -> {
+                                    let i2: u64 = node.c2 as u64;
+                                    transition i2 >= costs.length || !costs[i2].ready {
+                                        true -> empty,
+                                        _ -> {
+                                            let k2: ClassCost = costs[i2];
+                                            combine_3_children(node, k0, k1, k2, op_c, rclass, nid, tr, model)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine combine_1_child(
+    k0: ClassCost,
+    op_c: |cm|::OpCost,
+    rclass: u8,
+    nid: u32,
+    tr: u8,
+    model: |cm|::TargetCostModel
+) -> ClassCost {
+    let cyc: u32 = |cm|::sat_add_u32(op_c.latency, k0.cycle_cost);
+    let tput: u32 = |cm|::sat_add_u32(op_c.recip_throughput_q4 as u32, k0.throughput_q4);
+    transition rclass == |cm|::REG_CLASS_GPR {
+        true -> {
+            let gpr: u16 = |cm|::sethi_ullman_regs3(1u8, k0.gpr_regs_needed, 0u16, 0u16);
+            finish_class_cost(cyc, tput, gpr, k0.vec_regs_needed, gpr, nid, tr, model)
+        },
+        _ -> {
+            let vec: u16 = |cm|::sethi_ullman_regs3(1u8, k0.vec_regs_needed, 0u16, 0u16);
+            finish_class_cost(cyc, tput, k0.gpr_regs_needed, vec, vec, nid, tr, model)
+        }
+    }
+}
+
+machine combine_2_children(
+    k0: ClassCost,
+    k1: ClassCost,
+    op_c: |cm|::OpCost,
+    rclass: u8,
+    nid: u32,
+    tr: u8,
+    model: |cm|::TargetCostModel
+) -> ClassCost {
+    let cyc: u32 = |cm|::sat_add_u32(|cm|::sat_add_u32(op_c.latency, k0.cycle_cost), k1.cycle_cost);
+    let tput: u32 = |cm|::sat_add_u32(|cm|::sat_add_u32(op_c.recip_throughput_q4 as u32, k0.throughput_q4), k1.throughput_q4);
+    let max_gpr: u16 = |cm|::max_u16(k0.gpr_regs_needed, k1.gpr_regs_needed);
+    let max_vec: u16 = |cm|::max_u16(k0.vec_regs_needed, k1.vec_regs_needed);
+    transition rclass == |cm|::REG_CLASS_GPR {
+        true -> {
+            let gpr: u16 = |cm|::sethi_ullman_regs3(2u8, k0.gpr_regs_needed, k1.gpr_regs_needed, 0u16);
+            finish_class_cost(cyc, tput, gpr, max_vec, gpr, nid, tr, model)
+        },
+        _ -> {
+            let vec: u16 = |cm|::sethi_ullman_regs3(2u8, k0.vec_regs_needed, k1.vec_regs_needed, 0u16);
+            finish_class_cost(cyc, tput, max_gpr, vec, vec, nid, tr, model)
+        }
+    }
+}
+
+machine combine_3_children(
+    node: ENodeRecord,
+    k0: ClassCost,
+    k1: ClassCost,
+    k2: ClassCost,
+    op_c: |cm|::OpCost,
+    rclass: u8,
+    nid: u32,
+    tr: u8,
+    model: |cm|::TargetCostModel
+) -> ClassCost {
+    transition node.c0 == node.c1 {
+        true -> {
+            transition node.c0 == node.c2 {
+                true -> combine_1_child(k0, op_c, rclass, nid, tr, model),
+                _ -> combine_2_children(k0, k2, op_c, rclass, nid, tr, model)
+            }
+        },
+        _ -> {
+            transition node.c2 == node.c0 || node.c2 == node.c1 {
+                true -> combine_2_children(k0, k1, op_c, rclass, nid, tr, model),
+                _ -> {
+                    let cyc: u32 = |cm|::sat_add_u32(|cm|::sat_add_u32(|cm|::sat_add_u32(op_c.latency, k0.cycle_cost), k1.cycle_cost), k2.cycle_cost);
+                    let tput: u32 = |cm|::sat_add_u32(
+                        |cm|::sat_add_u32(|cm|::sat_add_u32(op_c.recip_throughput_q4 as u32, k0.throughput_q4), k1.throughput_q4),
+                        k2.throughput_q4
+                    );
+                    let max_gpr: u16 = |cm|::max_u16(|cm|::max_u16(k0.gpr_regs_needed, k1.gpr_regs_needed), k2.gpr_regs_needed);
+                    let max_vec: u16 = |cm|::max_u16(|cm|::max_u16(k0.vec_regs_needed, k1.vec_regs_needed), k2.vec_regs_needed);
+                    transition rclass == |cm|::REG_CLASS_GPR {
+                        true -> {
+                            let gpr: u16 = |cm|::sethi_ullman_regs3(3u8, k0.gpr_regs_needed, k1.gpr_regs_needed, k2.gpr_regs_needed);
+                            finish_class_cost(cyc, tput, gpr, max_vec, gpr, nid, tr, model)
+                        },
+                        _ -> {
+                            let vec: u16 = |cm|::sethi_ullman_regs3(3u8, k0.vec_regs_needed, k1.vec_regs_needed, k2.vec_regs_needed);
+                            finish_class_cost(cyc, tput, max_gpr, vec, vec, nid, tr, model)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine solve_class_nodes(
+    nodes: @[ENodeRecord],
+    n_idx: u64,
+    n_end: u64,
+    costs: @[ClassCost],
+    model: |cm|::TargetCostModel,
+    best: ClassCost
+) -> ClassCost
+    requires n_idx <= n_end
+    requires n_end <= nodes.length
+    requires n_end <= 4294967295u64
+    terminates?
+{
+    transition n_idx >= n_end {
+        true -> best,
+        _ -> {
+            let node: ENodeRecord = nodes[n_idx];
+            let cand: ClassCost = eval_node_cost(node, n_idx as u32, costs, model);
+            transition !cand.ready {
+                true -> solve_class_nodes(nodes, n_idx + 1u64, n_end, costs, model, best),
+                _ -> {
+                    let next_best: ClassCost = pick_best(cand, best);
+                    // External leaf global-optimum early exit (0 cycles, 0 tput, 1 reg, tie_rank 0).
+                    let is_global_opt: bool = next_best.total_cost == 0u32 && next_best.cycle_cost == 0u32 && next_best.throughput_q4 == 0u32
+                        && next_best.regs_needed == 1u16 && next_best.tie_rank == 0u8;
+                    transition is_global_opt {
+                        true -> next_best,
+                        _ -> solve_class_nodes(nodes, n_idx + 1u64, n_end, costs, model, next_best)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pick_best(
+    cand: ClassCost,
+    best: ClassCost
+) -> ClassCost {
+    transition candidate_beats(cand, best) {
+        true -> cand,
+        _ -> best
+    }
+}
+
+machine solve_topo_loop(
+    topo_order: @[u32],
+    classes: @[EClassSpan],
+    nodes: @[ENodeRecord],
+    model: |cm|::TargetCostModel,
+    t_idx: u64,
+    costs: @mutable [ClassCost]
+) -> bool
+    terminates?
+{
+    transition t_idx >= topo_order.length {
+        true -> true,
+        _ -> {
+            let cid: u64 = topo_order[t_idx] as u64;
+            transition cid >= classes.length || cid >= costs.length {
+                true -> false,
+                _ -> {
+                    let sp: EClassSpan = classes[cid];
+                    let s: u64 = sp.nodes_start as u64;
+                    let e: u64 = s + (sp.nodes_len as u64);
+                    transition s > nodes.length || e > nodes.length || e > 4294967295u64 {
+                        true -> false,
+                        _ -> {
+                            let empty: ClassCost = ClassCost {
+                                ready: false,
+                                cycle_cost: 0u32,
+                                throughput_q4: 0u32,
+                                regs_needed: 0u16,
+                                gpr_regs_needed: 0u16,
+                                vec_regs_needed: 0u16,
+                                total_cost: 0u32,
+                                best_node: 0u32,
+                                tie_rank: 255u8
+                            };
+                            let chosen: ClassCost = solve_class_nodes(nodes, s, e, costs, model, empty);
+                            transition chosen.ready {
+                                true -> {
+                                    costs[cid] = chosen;
+                                    solve_topo_loop(topo_order, classes, nodes, model, t_idx + 1u64, costs)
+                                },
+                                _ -> solve_topo_loop(topo_order, classes, nodes, model, t_idx + 1u64, costs)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine solve_dp_extraction(
+    topo_order: @[u32],
+    classes: @[EClassSpan],
+    nodes: @[ENodeRecord],
+    model: |cm|::TargetCostModel,
+    costs: @mutable [ClassCost]
+) -> bool
+    terminates?
+{
+    solve_topo_loop(topo_order, classes, nodes, model, 0u64, costs)
+}
+
+// Iterative Sethi-Ullman schedule reconstruction (descending `regs_needed` child order).
+public data StackFrame [copy] {
+    class_id: u32;
+    expanded: bool;
+}
+
+machine child_reg_need(
+    costs: @[ClassCost],
+    cid: u32,
+    parent_rclass: u8
+) -> u16 {
+    let idx: u64 = cid as u64;
+    transition idx >= costs.length || !costs[idx].ready {
+        true -> 1u16,
+        _ -> {
+            transition parent_rclass == |cm|::REG_CLASS_GPR {
+                true -> costs[idx].gpr_regs_needed,
+                _ -> costs[idx].vec_regs_needed
+            }
+        }
+    }
+}
+
+machine push_frame(
+    stack: @mutable [StackFrame],
+    sp: u64,
+    cid: u32,
+    expanded: bool
+) -> u64 {
+    transition sp >= stack.length {
+        true -> sp,
+        _ -> {
+            stack[sp] = StackFrame { class_id: cid, expanded: expanded };
+            sp + 1u64
+        }
+    }
+}
+
+// Push children onto LIFO stack in ASCENDING order of regs_needed so heaviest pops & executes FIRST!
+machine push_ordered_children(
+    node: ENodeRecord,
+    costs: @[ClassCost],
+    stack: @mutable [StackFrame],
+    sp: u64
+) -> u64 {
+    let prc: u8 = |cm|::node_reg_class(node.op_tag);
+    transition node.arity == 0u8 {
+        true -> sp,
+        _ -> {
+            transition node.arity == 1u8 {
+                true -> push_frame(stack, sp, node.c0, false),
+                _ -> {
+                    transition node.arity == 2u8 {
+                        true -> {
+                            transition node.c0 == node.c1 {
+                                true -> push_frame(stack, sp, node.c0, false),
+                                _ -> {
+                                    let r0: u16 = child_reg_need(costs, node.c0, prc);
+                                    let r1: u16 = child_reg_need(costs, node.c1, prc);
+                                    // LIFO: push lighter first, heavier second (so heavier pops first).
+                                    transition r0 >= r1 {
+                                        true -> {
+                                            let sp1: u64 = push_frame(stack, sp, node.c1, false);
+                                            push_frame(stack, sp1, node.c0, false)
+                                        },
+                                        _ -> {
+                                            let sp1: u64 = push_frame(stack, sp, node.c0, false);
+                                            push_frame(stack, sp1, node.c1, false)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            // 3-ary: push unique children
+                            let sp1: u64 = push_frame(stack, sp, node.c2, false);
+                            let sp2: u64 = push_frame(stack, sp1, node.c1, false);
+                            push_frame(stack, sp2, node.c0, false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine schedule_dfs_loop(
+    nodes: @[ENodeRecord],
+    costs: @[ClassCost],
+    emitted: @mutable [bool],
+    stack: @mutable [StackFrame],
+    sp: u64,
+    out_sched: @mutable [u32],
+    out_len: u64
+) -> u64
+    requires sp <= stack.length
+    terminates?
+{
+    transition sp == 0u64 {
+        true -> out_len,
+        _ -> {
+            let next_sp: u64 = sp - 1u64;
+            let frame: StackFrame = stack[next_sp];
+            let cid: u64 = frame.class_id as u64;
+            transition cid >= emitted.length || cid >= costs.length {
+                true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len),
+                _ -> {
+                    transition emitted[cid] {
+                        true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len),
+                        _ -> {
+                            transition frame.expanded {
+                                true -> {
+                                    emitted[cid] = true;
+                                    transition out_len < out_sched.length {
+                                        true -> {
+                                            out_sched[out_len] = frame.class_id;
+                                            schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len + 1u64)
+                                        },
+                                        _ -> out_len
+                                    }
+                                },
+                                _ -> {
+                                    let cc: ClassCost = costs[cid];
+                                    let nid: u64 = cc.best_node as u64;
+                                    transition !cc.ready || nid >= nodes.length {
+                                        true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len),
+                                        _ -> {
+                                            let sp1: u64 = push_frame(stack, next_sp, frame.class_id, true);
+                                            let sp2: u64 = push_ordered_children(nodes[nid], costs, stack, sp1);
+                                            transition sp2 > stack.length {
+                                                true -> out_len,
+                                                _ -> schedule_dfs_loop(nodes, costs, emitted, stack, sp2, out_sched, out_len)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine schedule_root(
+    nodes: @[ENodeRecord],
+    costs: @[ClassCost],
+    root_class: u32,
+    emitted: @mutable [bool],
+    stack: @mutable [StackFrame],
+    out_sched: @mutable [u32]
+) -> u64
+    terminates?
+{
+    transition stack.length == 0u64 {
+        true -> 0u64,
+        _ -> {
+            stack[0u64] = StackFrame { class_id: root_class, expanded: false };
+            schedule_dfs_loop(nodes, costs, emitted, stack, 1u64, out_sched, 0u64)
+        }
+    }
+}
