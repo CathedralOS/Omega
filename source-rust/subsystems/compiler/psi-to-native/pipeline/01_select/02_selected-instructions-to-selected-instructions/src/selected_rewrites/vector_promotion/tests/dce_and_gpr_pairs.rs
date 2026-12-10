@@ -457,7 +457,7 @@ fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
     assert!(super::cleanup::fold_boolean_branches(
         &mut func_swap,
         &env,
-        &std::collections::HashSet::new()
+        |_| false
     ));
     assert_eq!(func_swap.blocks[0].instructions.len(), 1);
     assert_eq!(
@@ -557,7 +557,7 @@ fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
     assert!(super::cleanup::fold_boolean_branches(
         &mut func_bump,
         &env,
-        &std::collections::HashSet::new()
+        |_| false
     ));
     assert_eq!(func_bump.blocks[0].instructions.len(), 1);
     assert_eq!(
@@ -818,8 +818,8 @@ fn dce_preserves_scalar_float_compare_flags_before_conditional_branches() {
         &std::collections::HashMap::new(),
         &std::collections::HashSet::new(),
         &std::collections::HashMap::new(),
-        &std::collections::HashSet::new(),
-        &std::collections::HashSet::new(),
+        |_| false,
+        |_| false,
     );
 
     // Block 0 must keep `hi = pi * k` and `fcmp(k, 1.0)`, while dropping `dead = x * pi`.
@@ -1115,8 +1115,8 @@ fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to
         &std::collections::HashMap::new(),
         &std::collections::HashSet::new(),
         &std::collections::HashMap::new(),
-        &std::collections::HashSet::new(),
-        &std::collections::HashSet::new(),
+        |_| false,
+        |_| false,
     );
 
     assert!(
@@ -3777,8 +3777,8 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
         &HashMap::new(),
         &HashSet::new(),
         &HashMap::new(),
-        &multi_def,
-        &HashSet::new(),
+        |v| multi_def.contains(&v),
+        |_| false,
         false,
     );
 

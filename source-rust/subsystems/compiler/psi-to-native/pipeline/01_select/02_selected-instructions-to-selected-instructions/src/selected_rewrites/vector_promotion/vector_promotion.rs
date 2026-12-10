@@ -1345,7 +1345,7 @@ fn promote_function(
     cleanup::fold_scalar_immediates(function, environment, keys, |v| {
         multi_def_vregs_pre.contains(&v)
     });
-    if cleanup::fold_boolean_branches(function, environment, &multi_def_vregs_pre) {
+    if cleanup::fold_boolean_branches(function, environment, |v| multi_def_vregs_pre.contains(&v)) {
         cleanup::fold_scalar_immediates(function, environment, keys, |v| {
             multi_def_vregs_pre.contains(&v)
         });
@@ -1376,7 +1376,7 @@ fn promote_function(
             copy_128,
             copy_256,
         };
-        reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+        reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
         renumber_function(function);
         crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
@@ -1386,7 +1386,7 @@ fn promote_function(
         )?;
         crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
         crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
-        reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+        reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
         renumber_function(function);
         multi_def_vregs_pre = collect_multi_def_vregs(function);
@@ -1397,14 +1397,13 @@ fn promote_function(
         .map(|slot| (slot.id, slot.byte_size as usize))
         .collect();
     let pre_slot_analysis = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs_pre);
-    let empty_folded = HashSet::new();
     dce_and_copy_prop(
         function,
         &slot_sizes,
         &pre_slot_analysis.non_escaping_slots,
         &pre_slot_analysis.structural_edge_read_slots,
-        &multi_def_vregs_pre,
-        &empty_folded,
+        |v| multi_def_vregs_pre.contains(&v),
+        |_| false,
     );
 
     let mut multi_def_vregs = collect_multi_def_vregs(function);
@@ -2151,8 +2150,8 @@ fn promote_function(
         &slot_sizes,
         &all_non_escaping,
         &all_edge_reads,
-        &multi_def_vregs,
-        &folded_ext_load_ids,
+        |v| multi_def_vregs.contains(&v),
+        |id| folded_ext_load_ids.contains(&id),
     );
 
     // Hoist loop-invariant constants, bit-transfers, and immutable vector/scalar loads
@@ -2169,8 +2168,8 @@ fn promote_function(
             &slot_sizes,
             &all_non_escaping,
             &all_edge_reads,
-            &multi_def_vregs,
-            &folded_ext_load_ids,
+            |v| multi_def_vregs.contains(&v),
+            |id| folded_ext_load_ids.contains(&id),
         );
     }
 
@@ -2184,8 +2183,8 @@ fn promote_function(
             &slot_sizes,
             &all_non_escaping,
             &all_edge_reads,
-            &multi_def_vregs,
-            &folded_ext_load_ids,
+            |v| multi_def_vregs.contains(&v),
+            |id| folded_ext_load_ids.contains(&id),
         );
     }
 
@@ -2200,7 +2199,7 @@ fn promote_function(
         &mut next_vreg_id,
     );
     cleanup::fold_scalar_immediates(function, environment, keys, |v| post_multi_def.contains(&v));
-    cleanup::fold_boolean_branches(function, environment, &post_multi_def);
+    cleanup::fold_boolean_branches(function, environment, |v| post_multi_def.contains(&v));
     cleanup::fold_constant_branches(
         function,
         environment,
@@ -2213,8 +2212,8 @@ fn promote_function(
         &slot_sizes,
         &all_non_escaping,
         &all_edge_reads,
-        &post_multi_def,
-        &folded_ext_load_ids,
+        |v| post_multi_def.contains(&v),
+        |id| folded_ext_load_ids.contains(&id),
     );
     if fuse_movemask_bitwise_ops(
         function,
@@ -2228,8 +2227,8 @@ fn promote_function(
             &slot_sizes,
             &all_non_escaping,
             &all_edge_reads,
-            &post_multi_def,
-            &folded_ext_load_ids,
+            |v| post_multi_def.contains(&v),
+            |id| folded_ext_load_ids.contains(&id),
         );
     }
 
@@ -2267,7 +2266,11 @@ fn promote_function(
     }
 
     // Reconcile memory_accesses after rewrites/deletions before contraction/renumbering.
-    reconcile_memory_accesses(function, &mem_remap, &mem_delete);
+    reconcile_memory_accesses_with(
+        function,
+        |id| mem_remap.get(&id).map(Vec::as_slice),
+        |id| mem_delete.contains(&id),
+    );
     prune_dead_metadata(function);
     renumber_function(function);
 
@@ -2303,39 +2306,41 @@ fn promote_function(
         cleanup::fold_scalar_immediates(function, environment, keys, |v| {
             post_contract_multi_def.contains(&v)
         });
-        cleanup::fold_boolean_branches(function, environment, &post_contract_multi_def);
+        cleanup::fold_boolean_branches(function, environment, |v| {
+            post_contract_multi_def.contains(&v)
+        });
         dce_and_copy_prop(
             function,
             &slot_sizes,
             &all_non_escaping,
             &all_edge_reads,
-            &post_contract_multi_def,
-            &folded_ext_load_ids,
+            |v| post_contract_multi_def.contains(&v),
+            |id| folded_ext_load_ids.contains(&id),
         );
         cleanup::fold_scalar_immediates(function, environment, keys, |v| {
             post_contract_multi_def.contains(&v)
         });
-        if cleanup::fold_boolean_branches(function, environment, &post_contract_multi_def)
-            | cleanup::fold_constant_branches(
-                function,
-                environment,
-                keys,
-                |v| post_contract_multi_def.contains(&v),
-                true,
-            )
-        {
+        if cleanup::fold_boolean_branches(function, environment, |v| {
+            post_contract_multi_def.contains(&v)
+        }) | cleanup::fold_constant_branches(
+            function,
+            environment,
+            keys,
+            |v| post_contract_multi_def.contains(&v),
+            true,
+        ) {
             dce_and_copy_prop(
                 function,
                 &slot_sizes,
                 &all_non_escaping,
                 &all_edge_reads,
-                &post_contract_multi_def,
-                &folded_ext_load_ids,
+                |v| post_contract_multi_def.contains(&v),
+                |id| folded_ext_load_ids.contains(&id),
             );
         }
         crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
         crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
-        reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+        reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
         renumber_function(function);
     } else {
@@ -2352,12 +2357,12 @@ fn promote_function(
                 &slot_sizes,
                 &all_non_escaping,
                 &all_edge_reads,
-                &post_contract_multi_def,
-                &folded_ext_load_ids,
+                |v| post_contract_multi_def.contains(&v),
+                |id| folded_ext_load_ids.contains(&id),
             );
             crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
             crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
-            reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+            reconcile_memory_accesses_with(function, |_| None, |_| false);
             prune_dead_metadata(function);
             renumber_function(function);
         }
@@ -2392,10 +2397,10 @@ fn promote_function(
             &slot_sizes,
             &post_if_slots.non_escaping_slots,
             &post_if_slots.structural_edge_read_slots,
-            &post_if_multi_def,
-            &folded_ext_load_ids,
+            |v| post_if_multi_def.contains(&v),
+            |id| folded_ext_load_ids.contains(&id),
         );
-        reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+        reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
         renumber_function(function);
     }
@@ -2477,10 +2482,14 @@ fn promote_function(
             &slot_sizes,
             &empty_non_escaping,
             &empty_edge_reads,
-            &post_fold_multi_def,
-            &folded_ext_load_ids,
+            |v| post_fold_multi_def.contains(&v),
+            |id| folded_ext_load_ids.contains(&id),
         );
-        reconcile_memory_accesses(function, &post_addr_mem_remap, &HashSet::new());
+        reconcile_memory_accesses_with(
+            function,
+            |id| post_addr_mem_remap.get(&id).map(Vec::as_slice),
+            |_| false,
+        );
         prune_dead_metadata(function);
         if folded_addr {
             let mut post_addr_if_converted = false;
@@ -2506,10 +2515,10 @@ fn promote_function(
                     &slot_sizes,
                     &post_if_slots.non_escaping_slots,
                     &post_if_slots.structural_edge_read_slots,
-                    &post_if_multi_def,
-                    &folded_ext_load_ids,
+                    |v| post_if_multi_def.contains(&v),
+                    |id| folded_ext_load_ids.contains(&id),
                 );
-                reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+                reconcile_memory_accesses_with(function, |_| None, |_| false);
                 prune_dead_metadata(function);
             }
         }
@@ -2561,15 +2570,14 @@ fn run_baseline_dce(function: &mut SelectedFunction) {
         .collect();
     let empty_non_escaping = HashSet::new();
     let empty_edge_reads = HashMap::new();
-    let empty_folded_ext = HashSet::new();
     let post_multi_def = collect_multi_def_vregs(function);
     cleanup::dce_and_copy_prop_with_policy(
         function,
         &slot_sizes,
         &empty_non_escaping,
         &empty_edge_reads,
-        &post_multi_def,
-        &empty_folded_ext,
+        |v| post_multi_def.contains(&v),
+        |_| false,
         false,
     );
 }
@@ -2646,7 +2654,11 @@ pub(crate) fn normalize_baseline_addressing(
         if changed {
             any_changed = true;
             run_baseline_dce(function);
-            reconcile_memory_accesses(function, &mem_remap, &HashSet::new());
+            reconcile_memory_accesses_with(
+                function,
+                |id| mem_remap.get(&id).map(Vec::as_slice),
+                |_| false,
+            );
             prune_dead_metadata(function);
             renumber_function(function);
         }
@@ -2667,7 +2679,7 @@ pub(crate) fn normalize_baseline_addressing(
                     if_convert::fold_select_flag_reuse(function, environment, &keys);
                 }
                 run_baseline_dce(function);
-                reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+                reconcile_memory_accesses_with(function, |_| None, |_| false);
                 prune_dead_metadata(function);
                 cleanup::fuse_compare_zero_branches(function, environment, &keys);
                 renumber_function(function);
@@ -2693,7 +2705,7 @@ pub(crate) fn normalize_baseline_addressing(
                 ) | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
             if strength_reduced {
                 run_baseline_dce(function);
-                reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+                reconcile_memory_accesses_with(function, |_| None, |_| false);
                 prune_dead_metadata(function);
                 renumber_function(function);
                 any_changed = true;
@@ -2712,7 +2724,7 @@ pub(crate) fn normalize_baseline_addressing(
                 proved_value_ranges.machine(function.machine),
             ) {
                 run_baseline_dce(function);
-                reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+                reconcile_memory_accesses_with(function, |_| None, |_| false);
                 prune_dead_metadata(function);
                 renumber_function(function);
                 any_changed = true;
@@ -3068,7 +3080,7 @@ use block_state::{BlockCtx, SavedBlockCtxState};
 use cleanup::{
     const_bytes_u64, dce_and_copy_prop, extract_const_pair, integer_value_to_u64,
     is_pure_provenance, make_operands, match_gpr_bytes, match_vec_half_bytes, match_vec_lanes,
-    reconcile_memory_accesses,
+    reconcile_memory_accesses_with,
 };
 use external_coalescing::{
     coalesce_external_stores, coalesce_packed_dest_copies, collect_block_local_ptrs,

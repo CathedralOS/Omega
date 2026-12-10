@@ -2617,10 +2617,10 @@ fn x86_baseline_addressing_and_mem_alu_fold_preserves_soundness_boundaries() {
             },
         )
     );
-    crate::selected_rewrites::vector_promotion::cleanup::reconcile_memory_accesses(
+    crate::selected_rewrites::vector_promotion::cleanup::reconcile_memory_accesses_with(
         &mut func,
-        &mem_remap,
-        &HashSet::new(),
+        |id| mem_remap.get(&id).map(Vec::as_slice),
+        |_| false,
     );
 
     let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();

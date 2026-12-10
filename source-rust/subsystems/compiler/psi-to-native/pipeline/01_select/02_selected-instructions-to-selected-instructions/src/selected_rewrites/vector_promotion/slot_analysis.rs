@@ -1,4 +1,5 @@
 use super::*;
+use selected_instructions::scratch::StampMap;
 
 pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> HashSet<VirtualRegisterId> {
     let mut def_counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
@@ -397,7 +398,7 @@ pub(super) fn analyze_non_escaping_slots(
 pub(super) fn clear_dead_edge_transfer_structural_bindings(
     function: &mut SelectedFunction,
     non_escaping_slots: &HashSet<LocalStorageSlotId>,
-    frame_slot_ptr: &HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)>,
+    frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
 ) -> bool {
     let mut accessed_slots: HashSet<LocalStorageSlotId> = HashSet::new();
     for record in &function.normalized_foreign_calls {
@@ -424,7 +425,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
                     },
                 )) => {
                     if inst.operands.len() != 1
-                        || !frame_slot_ptr.contains_key(&inst.operands[0].virtual_register)
+                        || !frame_slot_ptr.contains_key(inst.operands[0].virtual_register.0)
                     {
                         accessed_slots.insert(s);
                     }
@@ -457,8 +458,8 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
                     ) {
                         if inst.operands.len() == 2
                             && let Some(&(FrameStorageSlotId::Local(s), _)) =
-                                frame_slot_ptr.get(&inst.operands[0].virtual_register)
-                            && !frame_slot_ptr.contains_key(&inst.operands[1].virtual_register)
+                                frame_slot_ptr.get(inst.operands[0].virtual_register.0)
+                            && !frame_slot_ptr.contains_key(inst.operands[1].virtual_register.0)
                         {
                             accessed_slots.insert(s);
                         }
@@ -466,7 +467,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
                         for op in &inst.operands {
                             if !matches!(op.access, RegisterOperandAccess::Def)
                                 && let Some(&(FrameStorageSlotId::Local(s), _)) =
-                                    frame_slot_ptr.get(&op.virtual_register)
+                                    frame_slot_ptr.get(op.virtual_register.0)
                             {
                                 accessed_slots.insert(s);
                             }
@@ -481,7 +482,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
         }
         for op in &term.operands {
             if let Some(&(FrameStorageSlotId::Local(s), _)) =
-                frame_slot_ptr.get(&op.virtual_register)
+                frame_slot_ptr.get(op.virtual_register.0)
             {
                 accessed_slots.insert(s);
             }
@@ -489,7 +490,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
                 if matches!(role, EdgeRegister::Argument)
-                    && let Some(&(FrameStorageSlotId::Local(s), _)) = frame_slot_ptr.get(&reg)
+                    && let Some(&(FrameStorageSlotId::Local(s), _)) = frame_slot_ptr.get(reg.0)
                 {
                     accessed_slots.insert(s);
                 }
