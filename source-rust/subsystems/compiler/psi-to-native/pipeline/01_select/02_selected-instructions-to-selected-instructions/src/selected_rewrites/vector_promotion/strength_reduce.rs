@@ -2567,7 +2567,10 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                 && inst.operands[1].access == RegisterOperandAccess::Def
                                 && inst.operands[1].virtual_register == sh_reg
                             {
-                                if let SelectedInstructionKind::ShiftRightU64Immediate { shift } =
+                                // The field ends at or below bit 63 of the input, so
+                                // an arithmetic shift contributes no sign-fill bits.
+                                if let SelectedInstructionKind::ShiftRightU64Immediate { shift }
+                                | SelectedInstructionKind::ShiftRightI64Immediate { shift } =
                                     inst.kind
                                     && shift >= 1
                                     && u16::from(shift) + u16::from(width) <= 64
