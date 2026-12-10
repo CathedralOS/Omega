@@ -10,6 +10,7 @@ mod matrix_tests;
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod cold_call_split;
 pub(crate) mod runtime_rematerialization;
 
 #[path = "runtime_spill/runtime_spill.rs"]

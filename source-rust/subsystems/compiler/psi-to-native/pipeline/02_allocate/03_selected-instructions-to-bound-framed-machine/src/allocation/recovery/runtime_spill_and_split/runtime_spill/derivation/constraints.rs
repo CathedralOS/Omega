@@ -94,7 +94,7 @@ impl SpillTransferKind {
     }
 }
 
-pub(super) struct SpillAccessConstraints<'source> {
+pub(crate) struct SpillAccessConstraints<'source> {
     pub transfer_kind: SpillTransferKind,
     pub address: &'source RegisterInstructionConstraint,
     pub load: &'source RegisterInstructionConstraint,
@@ -110,7 +110,7 @@ pub(super) struct SpillAccessConstraints<'source> {
     pub has_access_clobbers: bool,
 }
 
-pub(super) fn verify_spill_constraints<'source>(
+pub(crate) fn verify_spill_constraints<'source>(
     environment: &'source ValidatedTargetRegisterEnvironment,
     victim: &VirtualRegister,
     width: SpillWidth,

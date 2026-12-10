@@ -19,6 +19,29 @@ pub(crate) fn compute_function(
     ranges: &FunctionLiveRanges,
     selected: Option<&SelectedFunction>,
     physical: &ValidatedPhysicalRegisterModel,
+    pressure: Option<&mut Vec<RegisterHomeError>>,
+) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    compute_function_with_avoided_views(
+        function,
+        legality,
+        ranges,
+        selected,
+        physical,
+        0,
+        &[],
+        pressure,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_function_with_avoided_views(
+    function: usize,
+    legality: &FunctionAllocationLegality,
+    ranges: &FunctionLiveRanges,
+    selected: Option<&SelectedFunction>,
+    physical: &ValidatedPhysicalRegisterModel,
+    avoid_mask: u128,
+    avoid_views: &[bool],
     mut pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     if legality.virtual_registers.len() != ranges.virtual_registers.len() {
@@ -56,7 +79,8 @@ pub(crate) fn compute_function(
         selected,
         &conflicts,
     );
-    let preference = PreservationPreference::new(physical);
+    let preference =
+        PreservationPreference::with_avoided_views(physical, avoid_mask, avoid_views);
     if conflicts.uses_bitmasks() {
         return compute_function_bitmask(
             function,

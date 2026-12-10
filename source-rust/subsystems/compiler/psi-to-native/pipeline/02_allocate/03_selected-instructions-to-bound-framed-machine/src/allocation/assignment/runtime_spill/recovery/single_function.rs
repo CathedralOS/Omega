@@ -543,7 +543,45 @@ fn recover_single_function_pass(
         } else {
             None
         };
-        if (batch.is_some() || split.is_some() || before_use.is_some() || remat.is_some())
+        let cold_split = if batch.is_none()
+            && split.is_none()
+            && before_use.is_none()
+            && remat.is_none()
+            && let Some(dom) = domain.as_ref()
+            && let Some(func_ranges) = current_facts.range_functions().get(pressured)
+            && let Some(batch_index) = batch_indices.get(&pressured)
+        {
+            let mut cold_candidates: Vec<VirtualRegisterId> = dom.members.clone();
+            for &(reg, _) in &dom.direct_pressure {
+                if !cold_candidates.contains(&reg) {
+                    cold_candidates.push(reg);
+                }
+            }
+            // Prefer splitting the hottest loop-carried registers around the
+            // cold call so they stay in caller-saved registers on the hot path.
+            cold_candidates.sort_by(|&a, &b| {
+                let la = batch_index.loop_uses_of(func_ranges, a);
+                let lb = batch_index.loop_uses_of(func_ranges, b);
+                lb.cmp(&la).then_with(|| a.cmp(&b))
+            });
+            let step_dom = step_dominance(&mut dominance, &selected, pressured)?;
+            crate::allocation::runtime_spill_and_split::cold_call_split::try_split_cold_call_register(
+                &selected,
+                pressured,
+                func_ranges,
+                &cold_candidates,
+                &batch_index.components,
+                environment,
+                step_dom,
+            )
+        } else {
+            None
+        };
+        if (batch.is_some()
+            || split.is_some()
+            || before_use.is_some()
+            || remat.is_some()
+            || cold_split.is_some())
             && !pending_spills.is_empty()
         {
             drop(domain);
@@ -605,6 +643,13 @@ fn recover_single_function_pass(
             (
                 RuntimeSpillStepRewrite::Rematerialization(remat),
                 PostAllocationSelectedTransformation::RuntimeRematerialization,
+            )
+        } else if let Some((reg, rewritten)) = cold_split {
+            rewritten_candidate = (pressured, reg);
+            pending_pressure.clear();
+            (
+                RuntimeSpillStepRewrite::Merged(rewritten),
+                PostAllocationSelectedTransformation::RuntimeSplit,
             )
         } else {
             let Some((function, register)) =
