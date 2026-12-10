@@ -398,7 +398,7 @@ fn match_header_branch(
 }
 
 /// Verify Stage-03 non-aliasing / disjointness between `dst_place` and all `src_places`.
-fn proves_stage03_disjointness(
+pub(super) fn proves_stage03_disjointness(
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     dst_place: PlaceId,
     src_places: &[PlaceId],
