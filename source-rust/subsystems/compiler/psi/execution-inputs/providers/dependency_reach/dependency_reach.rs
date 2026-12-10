@@ -4,7 +4,7 @@ use semantic_vocabulary::TargetMachineCallable as Callable;
 use semantic_vocabulary::dependency_reach::{
     DependencyCallOrigin, DependencyCallOrigins, ExecutionReachPolicy, UnsafeAtom, UnsafeServices,
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use terminal_psi::{ProofCallableHeader, TerminalModule};
 use terminal_semantics::callable_values::{
     CallableBoundaryImplementation, reachable_callable_invocations,
@@ -29,8 +29,62 @@ fn name<'a>(
         .ok_or_else(|| error("dependency reach lost the callable's canonical identity"))
 }
 
-type CallGraph<'source> =
-    BTreeMap<Callable, BTreeMap<Callable, BTreeSet<Option<&'source DependencyCallOrigin>>>>;
+pub(super) fn header_for<'a>(
+    headers: &[(Callable, &'a ProofCallableHeader)],
+    callable: Callable,
+) -> &'a ProofCallableHeader {
+    let slot = headers
+        .binary_search_by_key(&callable, |&(key, _)| key)
+        .expect("callable has a resolved proof header");
+    headers[slot].1
+}
+
+type CallTargets<'source> = Vec<(Callable, Vec<Option<&'source DependencyCallOrigin>>)>;
+
+pub(super) struct CallGraph<'source> {
+    callers: Vec<(Callable, CallTargets<'source>)>,
+}
+
+impl<'source> CallGraph<'source> {
+    fn new() -> Self {
+        Self {
+            callers: Vec::new(),
+        }
+    }
+
+    fn ensure_caller(&mut self, caller: Callable) -> &mut CallTargets<'source> {
+        match self.callers.binary_search_by_key(&caller, |(key, _)| *key) {
+            Ok(slot) => &mut self.callers[slot].1,
+            Err(slot) => {
+                self.callers.insert(slot, (caller, Vec::new()));
+                &mut self.callers[slot].1
+            }
+        }
+    }
+
+    pub(super) fn targets(
+        &self,
+        caller: Callable,
+    ) -> Option<&[(Callable, Vec<Option<&'source DependencyCallOrigin>>)]> {
+        self.callers
+            .binary_search_by_key(&caller, |(key, _)| *key)
+            .ok()
+            .map(|slot| self.callers[slot].1.as_slice())
+    }
+
+    fn iter(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            Callable,
+            &[(Callable, Vec<Option<&'source DependencyCallOrigin>>)],
+        ),
+    > {
+        self.callers
+            .iter()
+            .map(|(caller, targets)| (*caller, targets.as_slice()))
+    }
+}
 
 fn collect_generated_accessor_boundaries(
     module: &TerminalModule,
@@ -53,18 +107,37 @@ fn collect_generated_accessor_boundaries(
     boundaries
 }
 
+fn insert_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
+    match values.binary_search(&value) {
+        Ok(_) => false,
+        Err(slot) => {
+            values.insert(slot, value);
+            true
+        }
+    }
+}
+
 fn record_call<'source>(
     calls: &mut CallGraph<'source>,
     caller: Callable,
     target: Callable,
-    origin: Option<&'source BTreeSet<DependencyCallOrigin>>,
+    origins: impl IntoIterator<Item = &'source DependencyCallOrigin>,
 ) {
-    let uses = calls.entry(caller).or_default().entry(target).or_default();
-    match origin {
-        Some(choices) if !choices.is_empty() => uses.extend(choices.iter().map(Some)),
-        _ => {
-            uses.insert(None);
+    let targets = calls.ensure_caller(caller);
+    let uses = match targets.binary_search_by_key(&target, |(key, _)| *key) {
+        Ok(slot) => &mut targets[slot].1,
+        Err(slot) => {
+            targets.insert(slot, (target, Vec::new()));
+            &mut targets[slot].1
         }
+    };
+    let mut added_any = false;
+    for choice in origins {
+        insert_sorted(uses, Some(choice));
+        added_any = true;
+    }
+    if !added_any {
+        insert_sorted(uses, None);
     }
 }
 
@@ -87,7 +160,7 @@ impl UnmetService<'_> {
 
 mod call_paths;
 pub use call_paths::{AdmittedUnsafeCall, AdmittingDependency};
-use call_paths::{Paths, Via, call_path, complete_paths, path_notes};
+use call_paths::{Predecessors, Via, call_path, complete_paths, path_notes};
 
 #[derive(Clone, Copy)]
 pub struct SourceReach<'a> {
@@ -173,15 +246,20 @@ pub fn check_provider_reach(
         )
         .map_err(error)?;
     let mut calls = CallGraph::new();
-    calls.entry(entry).or_default();
+    calls.ensure_caller(entry);
     if entry != Callable::Machine(root) {
-        record_call(&mut calls, entry, Callable::Machine(root), None);
+        record_call(
+            &mut calls,
+            entry,
+            Callable::Machine(root),
+            std::iter::empty(),
+        );
     }
     let program = analyses
         .bound_callable_values(implementations)
         .map_err(error)?;
-    let mut roots = BTreeSet::from([root]);
-    let mut traversed = BTreeSet::new();
+    let mut roots = vec![root];
+    let mut traversed = Vec::new();
     let reached = loop {
         let reached =
             reachable_callable_invocations(&program, roots.iter().copied()).map_err(error)?;
@@ -189,7 +267,7 @@ pub fn check_provider_reach(
             .reached_machines
             .iter()
             .copied()
-            .filter(|machine| traversed.insert(*machine))
+            .filter(|&machine| insert_sorted(&mut traversed, machine))
             .collect::<Vec<_>>();
         if new.is_empty()
             || graph
@@ -207,18 +285,28 @@ pub fn check_provider_reach(
                 .scalar_evaluation_roots(&[requester], target)
                 .map_err(error)?
             {
-                record_call(&mut calls, Callable::Machine(requester), scalar, None);
+                record_call(
+                    &mut calls,
+                    Callable::Machine(requester),
+                    scalar,
+                    std::iter::empty(),
+                );
                 match scalar {
                     Callable::Machine(machine) => {
-                        roots.insert(machine);
+                        insert_sorted(&mut roots, machine);
                     }
                     Callable::Boundary(boundary) => {
                         if let Some(body) = implementations
                             .iter()
                             .find(|body| body.boundary == boundary)
                         {
-                            roots.insert(body.machine);
-                            record_call(&mut calls, scalar, Callable::Machine(body.machine), None);
+                            insert_sorted(&mut roots, body.machine);
+                            record_call(
+                                &mut calls,
+                                scalar,
+                                Callable::Machine(body.machine),
+                                std::iter::empty(),
+                            );
                         }
                     }
                 }
@@ -246,7 +334,7 @@ pub fn check_provider_reach(
                 continue;
             }
             let boundary = Callable::Boundary(id);
-            record_call(&mut calls, caller, boundary, site);
+            record_call(&mut calls, caller, boundary, site.into_iter().flatten());
             boundary
         } else {
             caller
@@ -258,7 +346,9 @@ pub fn check_provider_reach(
                 &mut calls,
                 source,
                 target,
-                if source == caller { site } else { None },
+                if source == caller { site } else { None }
+                    .into_iter()
+                    .flatten(),
             );
         }
     }
@@ -274,33 +364,46 @@ pub fn check_provider_reach(
     if !declarations.is_sorted_by_key(|&(decl, _)| decl) {
         declarations.sort_unstable_by_key(|&(decl, _)| decl);
     }
-    let mut headers = BTreeMap::new();
-    for &callable in calls.keys().chain(calls.values().flat_map(BTreeMap::keys)) {
-        if let std::collections::btree_map::Entry::Vacant(slot) = headers.entry(callable) {
-            let header = scope
-                .callable_declaration(callable)
-                .and_then(|symbol| {
-                    declarations
-                        .binary_search_by_key(&symbol, |&(decl, _)| decl)
-                        .ok()
-                        .map(|index| declarations[index].1)
-                })
-                .ok_or_else(|| error("dependency reach lost a callable's checked package"))?;
-            slot.insert(header);
+    let mut headers: Vec<(Callable, &ProofCallableHeader)> = Vec::new();
+    for (caller, targets) in calls.iter() {
+        for callable in std::iter::once(caller).chain(targets.iter().map(|&(callee, _)| callee)) {
+            if let Err(slot) = headers.binary_search_by_key(&callable, |&(key, _)| key) {
+                let header = scope
+                    .callable_declaration(callable)
+                    .and_then(|symbol| {
+                        declarations
+                            .binary_search_by_key(&symbol, |&(decl, _)| decl)
+                            .ok()
+                            .map(|index| declarations[index].1)
+                    })
+                    .ok_or_else(|| error("dependency reach lost a callable's checked package"))?;
+                headers.insert(slot, (callable, header));
+            }
         }
     }
-    let mut registered = BTreeMap::new();
+    let mut registered: Vec<(
+        (
+            Option<semantic_vocabulary::PackageKeyIdentity>,
+            semantic_vocabulary::PackageKeyIdentity,
+        ),
+        Vec<&str>,
+    )> = Vec::new();
     for edge in &policy.edges {
-        registered
-            .entry((edge.requester, edge.package))
-            .or_insert_with(BTreeSet::new)
-            .insert(edge.alias.as_str());
+        let key = (edge.requester, edge.package);
+        let aliases = match registered.binary_search_by_key(&key, |&(k, _)| k) {
+            Ok(slot) => &mut registered[slot].1,
+            Err(slot) => {
+                registered.insert(slot, (key, Vec::new()));
+                &mut registered[slot].1
+            }
+        };
+        insert_sorted(aliases, edge.alias.as_str());
     }
     // The Product itself must opt in even when no package edge is crossed.
     // Each actual dependency use must satisfy its edge and that package's own Build.
-    let mut root_paths = Paths::new();
+    let mut root_paths = Predecessors::new();
     if check_unsafe {
-        root_paths.insert(entry, Via::Import(None));
+        root_paths.upsert(entry, Via::Import(None));
         complete_paths(&calls, &mut root_paths, VecDeque::from([entry]));
     }
     let gates = std::iter::once(None)
@@ -308,19 +411,20 @@ pub fn check_provider_reach(
         .chain(policy.edges.iter().map(Some));
     for gate in gates {
         let mut pending = VecDeque::new();
-        let mut paths = BTreeMap::new();
+        let mut paths = Predecessors::new();
         if let Some(edge) = gate {
-            if headers[&entry].package == Some(edge.package) {
-                paths.insert(entry, Via::Import(None));
+            if header_for(&headers, entry).package == Some(edge.package) {
+                paths.upsert(entry, Via::Import(None));
                 pending.push_back(entry);
             }
-            for (&requester, callees) in &calls {
-                let owner = headers[&requester].package;
+            for (requester, callees) in calls.iter() {
+                let owner = header_for(&headers, requester).package;
                 if owner == Some(edge.package) {
                     continue;
                 }
-                for (&callee, uses) in callees {
-                    if headers[&callee].package != Some(edge.package) {
+                for (callee, uses) in callees {
+                    let callee = *callee;
+                    if header_for(&headers, callee).package != Some(edge.package) {
                         continue;
                     }
                     // A toolchain-owned boundary (such as ProcessExit) has no package owner of
@@ -340,11 +444,14 @@ pub fn check_provider_reach(
                     }
                     // A forwarded descriptor can enter here through another requester even
                     // if the current machine happens to import the very same package itself.
-                    if let Some(aliases) = registered.get(&(owner, edge.package)) {
+                    if let Ok(slot) =
+                        registered.binary_search_by_key(&(owner, edge.package), |&(k, _)| k)
+                    {
+                        let aliases = &registered[slot].1;
                         let exact = uses.iter().all(|choice| {
                             choice.is_some_and(|choice| {
                                 choice.package == edge.package
-                                    && aliases.contains(choice.alias.as_str())
+                                    && aliases.binary_search(&choice.alias.as_str()).is_ok()
                             })
                         });
                         let selected = uses
@@ -355,14 +462,13 @@ pub fn check_provider_reach(
                             continue;
                         }
                     }
-                    if let std::collections::btree_map::Entry::Vacant(slot) = paths.entry(callee) {
-                        slot.insert(Via::Import(Some(requester)));
+                    if paths.insert_if_vacant(callee, Via::Import(Some(requester))) {
                         pending.push_back(callee);
                     }
                 }
             }
         } else {
-            paths.insert(entry, Via::Import(None));
+            paths.upsert(entry, Via::Import(None));
             pending.push_back(entry);
         }
         let reached = complete_paths(&calls, &mut paths, pending);
@@ -496,7 +602,7 @@ pub fn check_provider_reach(
                     diagnostics.push(Diagnostic::note(format!("operation: |unsafe|::{name}")));
                 } else if let Callable::Boundary(_) = failure.callable {
                     let boundary = application_identity::type_identity::callable_display_path(
-                        name(module, headers[&failure.callable])?,
+                        name(module, header_for(&headers, failure.callable))?,
                     );
                     diagnostics.push(Diagnostic::note(format!("operation: {boundary}")));
                 }
@@ -518,15 +624,18 @@ pub fn check_provider_reach(
 
 fn toolchain_boundary_invoked_by_requester(
     calls: &CallGraph<'_>,
-    headers: &BTreeMap<Callable, &ProofCallableHeader>,
+    headers: &[(Callable, &ProofCallableHeader)],
     boundary: Callable,
     edge_requester: Option<semantic_vocabulary::PackageKeyIdentity>,
 ) -> bool {
     let mut has_caller = false;
-    for (&caller, targets) in calls {
-        if targets.contains_key(&boundary) {
+    for (caller, targets) in calls.iter() {
+        if targets
+            .binary_search_by_key(&boundary, |(key, _)| *key)
+            .is_ok()
+        {
             has_caller = true;
-            let caller_owner = headers[&caller].package;
+            let caller_owner = header_for(headers, caller).package;
             if caller_owner == edge_requester || caller_owner.is_none() {
                 return true;
             }
@@ -565,14 +674,15 @@ mod tests {
         let root_header = header(1, Some(root_pkg));
         let child_header = header(2, Some(child_pkg));
         let boundary_header = header(3, None);
-        let headers = BTreeMap::from([
+        let mut headers = vec![
             (root_machine, &root_header),
             (child_machine, &child_header),
             (process_exit, &boundary_header),
-        ]);
+        ];
+        headers.sort_unstable_by_key(|&(callable, _)| callable);
 
-        let mut calls: CallGraph<'_> = BTreeMap::new();
-        record_call(&mut calls, root_machine, process_exit, None);
+        let mut calls = CallGraph::new();
+        record_call(&mut calls, root_machine, process_exit, std::iter::empty());
 
         assert!(toolchain_boundary_invoked_by_requester(
             &calls,
@@ -589,7 +699,7 @@ mod tests {
 
         // Negative twin: once the child package also invokes the toolchain boundary,
         // the child's edge must check it against the child's reach ceiling.
-        record_call(&mut calls, child_machine, process_exit, None);
+        record_call(&mut calls, child_machine, process_exit, std::iter::empty());
         assert!(toolchain_boundary_invoked_by_requester(
             &calls,
             &headers,
