@@ -1554,14 +1554,16 @@ fn encoded_effects(
         | S::PackedAddU32x4Reg
         | S::PackedUdotU8x16ToU32x4Reg
         | S::PackedBitXorU64x2Reg
-        | S::PackedAddF32x4Reg
-        | S::PackedSubF32x4Reg
-        | S::PackedMulF32x4Reg
         | S::PackedCmpGeU16x8Reg
         | S::PackedCmpGtU16x8Reg
         | S::PackedSubHalvingU16x8Reg
         | S::PackedShiftLanesI16x8Reg
         | S::PackedShiftLanesU16x8Reg => plain(vec![0, 1], vec![2]),
+        S::PackedAddF32x4Reg | S::PackedSubF32x4Reg | S::PackedMulF32x4Reg => {
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_uses = units("fpcr")?;
+            effects
+        }
         S::ScalarFloatBinaryReg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_uses = units("fpcr")?;
