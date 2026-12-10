@@ -1,0 +1,295 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/packages/{subjects.rs, requirements.rs}`.
+
+public data ObservationPoint [copy] {
+    home_id: u64;
+    pos_id: u64;
+    unchanged_with_same_home: bool;
+}
+
+public data ClauseFieldRef [copy] {
+    root_place: u64;
+    first_field_id: u64;
+    clause_body_tag: u64;
+}
+
+// 1:1 with `subjects::StorageHistory::same_value` fast-path + fallback.
+public machine observations_same_value(
+    a: ObservationPoint,
+    b: ObservationPoint
+) -> bool
+    terminates?
+{
+    transition a.home_id != b.home_id {
+        true -> false,
+        false -> {
+            transition a.pos_id == b.pos_id {
+                true -> true,
+                false -> {
+                    a.unchanged_with_same_home && b.unchanged_with_same_home
+                }
+            }
+        }
+    }
+}
+
+machine right_matches_left_loop(
+    left_item: ObservationPoint,
+    right: @[ObservationPoint],
+    ridx: u64
+) -> bool
+    requires ridx <= right.length
+    terminates?
+{
+    transition ridx < right.length {
+        true -> {
+            transition observations_same_value(left_item, right[ridx]) {
+                true -> true,
+                false -> right_matches_left_loop(left_item, right, ridx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine related_pairs_loop(
+    left: @[ObservationPoint],
+    lidx: u64,
+    right: @[ObservationPoint]
+) -> bool
+    requires lidx <= left.length
+    terminates?
+{
+    transition lidx < left.length {
+        true -> {
+            transition right_matches_left_loop(left[lidx], right, 0u64) {
+                true -> true,
+                false -> related_pairs_loop(left, lidx + 1u64, right)
+            }
+        },
+        false -> false
+    }
+}
+
+// 1:1 with `subjects::StorageHistory::related`.
+public machine observations_related(
+    left: @[ObservationPoint],
+    right: @[ObservationPoint],
+    requires_copy: bool
+) -> bool
+    terminates?
+{
+    transition left.length == 0u64 || right.length == 0u64 {
+        true -> false,
+        false -> {
+            transition requires_copy && left[0u64].home_id == right[0u64].home_id {
+                true -> false,
+                false -> related_pairs_loop(left, 0u64, right)
+            }
+        }
+    }
+}
+
+machine field_ids_identical_loop(
+    fields: @[u64],
+    supplied: @[u64],
+    idx: u64
+) -> bool
+    requires fields.length == supplied.length
+    requires idx <= fields.length
+    terminates?
+{
+    transition idx < fields.length {
+        true -> {
+            transition fields[idx] == supplied[idx] {
+                true -> field_ids_identical_loop(fields, supplied, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine clauses_equal_direct_loop(
+    public_clauses: @[ClauseFieldRef],
+    actual_clauses: @[ClauseFieldRef],
+    idx: u64
+) -> bool
+    requires public_clauses.length == actual_clauses.length
+    requires idx <= public_clauses.length
+    terminates?
+{
+    transition idx < public_clauses.length {
+        true -> {
+            let p: ClauseFieldRef = public_clauses[idx];
+            let a: ClauseFieldRef = actual_clauses[idx];
+            transition p.root_place == a.root_place && p.first_field_id == a.first_field_id && p.clause_body_tag == a.clause_body_tag {
+                true -> clauses_equal_direct_loop(public_clauses, actual_clauses, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine find_field_index_loop(
+    fields: @[u64],
+    target: u64,
+    idx: u64
+) -> u64
+    requires idx <= fields.length
+    ensures result <= fields.length
+    terminates?
+{
+    transition idx < fields.length {
+        true -> {
+            transition fields[idx] == target {
+                true -> idx,
+                false -> find_field_index_loop(fields, target, idx + 1u64)
+            }
+        },
+        false -> fields.length
+    }
+}
+
+data MappedClauseResult [copy] {
+    ok: bool;
+    clause: ClauseFieldRef;
+}
+
+// 1:1 with `requirements::MemberFields::path`: only root PlaceId(1) rebinds its
+// leading field segment by positional correspondence.
+machine rebind_clause(
+    c: ClauseFieldRef,
+    fields: @[u64],
+    supplied: @[u64]
+) -> MappedClauseResult
+    terminates?
+{
+    transition c.root_place == 1u64 {
+        false -> MappedClauseResult { ok: true, clause: c },
+        true -> {
+            let pos: u64 = find_field_index_loop(fields, c.first_field_id, 0u64);
+            transition pos < fields.length {
+                false -> MappedClauseResult { ok: false, clause: c },
+                true -> {
+                    transition pos < supplied.length {
+                        false -> MappedClauseResult { ok: false, clause: c },
+                        true ->
+                            MappedClauseResult {
+                                ok: true,
+                                clause: ClauseFieldRef {
+                                    root_place: c.root_place,
+                                    first_field_id: supplied[pos],
+                                    clause_body_tag: c.clause_body_tag
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_used_loop(
+    used: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= used.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            used[idx] = false;
+            clear_used_loop(used, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine consume_matching_actual_loop(
+    actual: @[ClauseFieldRef],
+    used: @mutable [bool],
+    idx: u64,
+    target: ClauseFieldRef
+) -> bool
+    requires actual.length <= used.length
+    requires idx <= actual.length
+    terminates?
+{
+    transition idx < actual.length {
+        true -> {
+            let a: ClauseFieldRef = actual[idx];
+            transition !used[idx] && a.root_place == target.root_place && a.first_field_id == target.first_field_id && a.clause_body_tag == target.clause_body_tag {
+                true -> {
+                    used[idx] = true;
+                    true
+                },
+                false -> consume_matching_actual_loop(actual, used, idx + 1u64, target)
+            }
+        },
+        false -> false
+    }
+}
+
+machine match_rebound_clauses_loop(
+    public_clauses: @[ClauseFieldRef],
+    idx: u64,
+    actual_clauses: @[ClauseFieldRef],
+    fields: @[u64],
+    supplied: @[u64],
+    used: @mutable [bool]
+) -> bool
+    requires idx <= public_clauses.length
+    requires actual_clauses.length <= used.length
+    terminates?
+{
+    transition idx < public_clauses.length {
+        true -> {
+            let mapped: MappedClauseResult = rebind_clause(public_clauses[idx], fields, supplied);
+            transition mapped.ok {
+                false -> false,
+                true -> {
+                    transition consume_matching_actual_loop(actual_clauses, used, 0u64, mapped.clause) {
+                        true -> match_rebound_clauses_loop(public_clauses, idx + 1u64, actual_clauses, fields, supplied, used),
+                        false -> false
+                    }
+                }
+            }
+        },
+        false -> true
+    }
+}
+
+// 1:1 with `requirements::same`.
+public machine requirements_same_with_rebind(
+    public_clauses: @[ClauseFieldRef],
+    actual_clauses: @[ClauseFieldRef],
+    fields: @[u64],
+    supplied: @[u64],
+    used_scratch: @mutable [bool]
+) -> bool
+    requires actual_clauses.length <= used_scratch.length
+    terminates?
+{
+    transition public_clauses.length != actual_clauses.length {
+        true -> false,
+        false -> {
+            transition public_clauses.length == 0u64 {
+                true -> true,
+                false -> {
+                    let same_field_ids: bool = fields.length == supplied.length && field_ids_identical_loop(fields, supplied, 0u64);
+                    transition same_field_ids {
+                        true -> clauses_equal_direct_loop(public_clauses, actual_clauses, 0u64),
+                        false -> {
+                            clear_used_loop(used_scratch, actual_clauses.length, 0u64);
+                            match_rebound_clauses_loop(public_clauses, 0u64, actual_clauses, fields, supplied, used_scratch)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,114 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/packages/versions.rs`.
+
+public const BETWEEN_TRIVIAL_READ_OR_CONST: u8 = 0u8;
+public const BETWEEN_CALL_MACHINE: u8 = 1u8;
+public const BETWEEN_OTHER: u8 = 2u8;
+
+public const SHAPE_BYTE_SEQ: u8 = 0u8;
+public const SHAPE_ELEM_VIEW: u8 = 1u8;
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 2u8;
+public const SHAPE_FIXED_ARRAY: u8 = 3u8;
+public const SHAPE_OTHER: u8 = 4u8;
+
+public const LEAF_BOOL: u8 = 0u8;
+public const LEAF_FLOAT: u8 = 1u8;
+public const LEAF_INT_PLAIN: u8 = 2u8;
+public const LEAF_INT_ADDRESS: u8 = 3u8;
+public const LEAF_CALLABLE: u8 = 4u8;
+public const LEAF_NONE: u8 = 5u8;
+
+public data BetweenOpRow [copy] {
+    kind: u8;
+    envelope_pure_sync: bool;
+    arity_matches: bool;
+    same_opening: bool;
+    has_witness_formal: bool;
+    all_args_safe: bool;
+}
+
+public data WitnessPreserveOp [copy] {
+    is_field_store_op: bool;
+    subject_path_static: bool;
+    in_package_sites: bool;
+    site_is_matching_store: bool;
+    is_scalar_field_store: bool;
+    dest_matches_subject: bool;
+    field_is_ordinary_scalar: bool;
+    field_needs_opening: bool;
+}
+
+machine between_ops_safe_loop(
+    ops: @[BetweenOpRow],
+    idx: u64
+) -> bool
+    requires idx <= ops.length
+    terminates?
+{
+    transition idx < ops.length {
+        true -> {
+            let op: BetweenOpRow = ops[idx];
+            transition op.kind == BETWEEN_TRIVIAL_READ_OR_CONST {
+                true -> between_ops_safe_loop(ops, idx + 1u64),
+                false -> {
+                    transition op.kind == BETWEEN_CALL_MACHINE && op.envelope_pure_sync && op.arity_matches && op.same_opening && op.has_witness_formal
+                            && op.all_args_safe {
+                        true -> between_ops_safe_loop(ops, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        },
+        false -> true
+    }
+}
+
+// 1:1 with `versions::same_storage_version` same-block fast path.
+public machine same_block_between_preserves_version(
+    same_block: bool,
+    read_ordinal: u32,
+    use_ordinal: u32,
+    between: @[BetweenOpRow]
+) -> bool
+    terminates?
+{
+    same_block && read_ordinal < use_ordinal && between_ops_safe_loop(between, 0u64)
+}
+
+// 1:1 with `versions::preserves_package_witness`.
+public machine preserves_package_witness_op(
+    op: WitnessPreserveOp
+) -> bool
+    terminates?
+{
+    transition op.is_field_store_op && op.subject_path_static {
+        false -> false,
+        true -> {
+            transition op.in_package_sites {
+                true -> op.site_is_matching_store,
+                false -> {
+                    op.is_scalar_field_store && op.dest_matches_subject && op.field_is_ordinary_scalar && !op.field_needs_opening
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `versions::primitive_output_storage`.
+public machine primitive_output_storage_ok(
+    outer_shape: u8,
+    leaf_kind: u8
+) -> bool
+    terminates?
+{
+    transition outer_shape == SHAPE_BYTE_SEQ {
+        true -> true,
+        false -> {
+            transition leaf_kind {
+                0u8 -> true,
+                1u8 -> true,
+                2u8 -> true,
+                _ -> false
+            }
+        }
+    }
+}

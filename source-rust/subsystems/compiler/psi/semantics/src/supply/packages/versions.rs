@@ -64,6 +64,18 @@ pub(super) fn same_storage_version(
                 .callables
                 .contract(*contract)
                 .is_some_and(|contract| {
+                    if !contract.envelope.service_reach.is_empty()
+                        || !contract.envelope.invocations.is_empty()
+                        || contract.envelope.suspends
+                        || contract.envelope.blocks
+                        || structural_arguments.len() != contract.structural_parameters.len()
+                        || !contract
+                            .structural_parameters
+                            .iter()
+                            .any(|formal| opened.witnesses.contains(&formal.structural_type))
+                    {
+                        return false;
+                    }
                     let sites = &module.execution.packages.sites;
                     let same_opening = sites
                         .binary_search_by_key(&(machine.id, operation.id), |s| {
@@ -78,15 +90,6 @@ pub(super) fn same_storage_version(
                         })
                         == Some(opened);
                     same_opening
-                        && contract
-                            .structural_parameters
-                            .iter()
-                            .any(|formal| opened.witnesses.contains(&formal.structural_type))
-                        && contract.envelope.service_reach.is_empty()
-                        && contract.envelope.invocations.is_empty()
-                        && !contract.envelope.suspends
-                        && !contract.envelope.blocks
-                        && structural_arguments.len() == contract.structural_parameters.len()
                         && structural_arguments
                             .iter()
                             .zip(&contract.structural_parameters)
@@ -251,12 +254,12 @@ fn primitive_output_storage(
     let Some(declared) = type_index.find(formal) else {
         return false;
     };
-    let element = match declared.shape {
+    let (element, target_decl) = match declared.shape {
         StructuralTypeShape::ByteSequence(_) => return true,
-        StructuralTypeShape::ElementView { element, .. } => element,
-        _ => formal,
+        StructuralTypeShape::ElementView { element, .. } => (element, type_index.find(element)),
+        _ => (formal, Some(declared)),
     };
-    let scalar = match type_index.find(element).map(|ty| &ty.shape) {
+    let scalar = match target_decl.map(|ty| &ty.shape) {
         Some(StructuralTypeShape::PrimitiveScalar(scalar)) => Some(*scalar),
         Some(StructuralTypeShape::FixedArray { .. }) => {
             crate::scalars::scalar_array::scalar_array_leaf_shape_indexed(type_index, element)

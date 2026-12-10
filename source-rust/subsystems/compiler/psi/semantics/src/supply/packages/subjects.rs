@@ -194,6 +194,9 @@ impl StorageHistory<'_> {
         if a.home != b.home {
             return false;
         }
+        if a.at == b.at {
+            return true;
+        }
         let target = DescriptorPayloadTarget::current(a.home.clone());
         let mut unchanged = |from, to| {
             require_unchanged_between_inputs(
@@ -207,7 +210,7 @@ impl StorageHistory<'_> {
             )
             .is_ok()
         };
-        if a.at == b.at || unchanged(a.at, b.at) || unchanged(b.at, a.at) {
+        if unchanged(a.at, b.at) || unchanged(b.at, a.at) {
             return true;
         }
         // Neither branch-local read need dominate the other. Both must still

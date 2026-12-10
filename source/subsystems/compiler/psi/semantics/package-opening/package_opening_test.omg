@@ -1,0 +1,210 @@
+// Tests for `opening.omg`, `versions.omg`, and `subjects_requirements.omg`.
+
+use opening.omg as op;
+use subjects_requirements.omg as sr;
+use versions.omg as ver;
+
+public trait PsiSemanticsPackageOpeningTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine package_opening_projection_and_invocation_test()
+    satisfies PsiSemanticsPackageOpeningTests::run
+    crashes? Trap
+    terminates?
+{
+    // Callable scalar read produces Descriptor; leaf copy requires shared ref; move requires witness-indexed carrier.
+    let desc_in: |op|::ProjectionCheckInput = |op|::ProjectionCheckInput {
+        op_kind: |op|::PROJ_OP_SCALAR_READ,
+        move_source_is_owned: false,
+        tail_identity_matches: true,
+        same_storage_at_parent: true,
+        result_is_callable_scalar: true,
+        result_is_shared_ref: false,
+        public_uses_witness: false,
+        has_structural_result: false,
+        substitution_admits: true
+    };
+    let r_desc: |op|::ProjectionCheckResult = |op|::validate_package_projection(desc_in);
+    assert_true(r_desc.ok && r_desc.projected_kind == |op|::PROJ_KIND_DESCRIPTOR);
+
+    let copy_mut_ref: |op|::ProjectionCheckInput = |op|::ProjectionCheckInput {
+        op_kind: |op|::PROJ_OP_LEAF_COPY,
+        move_source_is_owned: false,
+        tail_identity_matches: true,
+        same_storage_at_parent: true,
+        result_is_callable_scalar: false,
+        result_is_shared_ref: false,
+        public_uses_witness: false,
+        has_structural_result: true,
+        substitution_admits: true
+    };
+    assert_true(!|op|::validate_package_projection(copy_mut_ref).ok);
+
+    // Subject reference matching: StoredReference requires same_storage; Witness accepts shared copy.
+    assert_true(!|op|::subject_reference_prefix_matches(|op|::FIELD_MATCH_STORED_REF, |op|::ACCESS_SHARED_BORROW, false, true));
+    assert_true(|op|::subject_reference_prefix_matches(|op|::FIELD_MATCH_WITNESS, |op|::ACCESS_SHARED_BORROW, false, true));
+
+    // Opened invocation argument: direct witness ref covered by MutableBorrow for SharedBorrow formal.
+    let wit_arg: |op|::OpenedInvocationArg = |op|::OpenedInvocationArg {
+        formal_nominal_uses_witness: false,
+        formal_is_direct_witness: true,
+        formal_access: |op|::ACCESS_SHARED_BORROW,
+        arg_access: |op|::ACCESS_SHARED_BORROW,
+        arg_path_empty: false,
+        arg_place_type_matches: false,
+        owner_origin_matches: false,
+        parent_same_storage: false,
+        field_substitution_admits: false,
+        subject_ref_found: true,
+        subject_ref_matches_witness: true,
+        subject_ref_access: |op|::ACCESS_MUTABLE_BORROW
+    };
+    let ra: |op|::InvocationArgResult = |op|::validate_opened_invocation_arg(wit_arg);
+    assert_true(ra.ok && ra.role == |op|::ARG_ROLE_WITNESS_REF);
+}
+
+machine package_storage_version_and_witness_preservation_test()
+    satisfies PsiSemanticsPackageOpeningTests::run
+    crashes? Trap
+    terminates?
+{
+    let between_ok: [|ver|::BetweenOpRow; 2] = [
+        |ver|::BetweenOpRow {
+            kind: |ver|::BETWEEN_TRIVIAL_READ_OR_CONST,
+            envelope_pure_sync: false,
+            arity_matches: false,
+            same_opening: false,
+            has_witness_formal: false,
+            all_args_safe: false
+        },
+        |ver|::BetweenOpRow {
+            kind: |ver|::BETWEEN_CALL_MACHINE,
+            envelope_pure_sync: true,
+            arity_matches: true,
+            same_opening: true,
+            has_witness_formal: true,
+            all_args_safe: true
+        }
+    ];
+    assert_true(|ver|::same_block_between_preserves_version(true, 1u32, 4u32, @between_ok[..]));
+    assert_true(!|ver|::same_block_between_preserves_version(false, 1u32, 4u32, @between_ok[..]));
+
+    // Primitive output storage permits ByteSequence, Bool, Float, plain Int; rejects Address & Callable.
+    assert_true(|ver|::primitive_output_storage_ok(|ver|::SHAPE_BYTE_SEQ, |ver|::LEAF_NONE));
+    assert_true(|ver|::primitive_output_storage_ok(|ver|::SHAPE_PRIMITIVE_SCALAR, |ver|::LEAF_INT_PLAIN));
+    assert_true(!|ver|::primitive_output_storage_ok(|ver|::SHAPE_PRIMITIVE_SCALAR, |ver|::LEAF_INT_ADDRESS));
+    assert_true(!|ver|::primitive_output_storage_ok(|ver|::SHAPE_ELEM_VIEW, |ver|::LEAF_CALLABLE));
+
+    // Preserves package witness: checked store site matching opening or unguarded ordinary scalar member.
+    let ordinary_scalar: |ver|::WitnessPreserveOp = |ver|::WitnessPreserveOp {
+        is_field_store_op: true,
+        subject_path_static: true,
+        in_package_sites: false,
+        site_is_matching_store: false,
+        is_scalar_field_store: true,
+        dest_matches_subject: true,
+        field_is_ordinary_scalar: true,
+        field_needs_opening: false
+    };
+    assert_true(|ver|::preserves_package_witness_op(ordinary_scalar));
+
+    let dynamic_subject: |ver|::WitnessPreserveOp = |ver|::WitnessPreserveOp {
+        is_field_store_op: true,
+        subject_path_static: false,
+        in_package_sites: true,
+        site_is_matching_store: true,
+        is_scalar_field_store: false,
+        dest_matches_subject: true,
+        field_is_ordinary_scalar: false,
+        field_needs_opening: false
+    };
+    assert_true(!|ver|::preserves_package_witness_op(dynamic_subject));
+}
+
+machine package_subjects_and_requirements_rebind_test()
+    satisfies PsiSemanticsPackageOpeningTests::run
+    crashes? Trap
+    terminates?
+{
+    // Two distinct copy homes sharing common ancestor home 100 at same pos_id 5 relate cleanly.
+    let left_chain: [|sr|::ObservationPoint; 2] = [
+        |sr|::ObservationPoint {
+            home_id: 200u64,
+            pos_id: 9u64,
+            unchanged_with_same_home: false
+        },
+        |sr|::ObservationPoint {
+            home_id: 100u64,
+            pos_id: 5u64,
+            unchanged_with_same_home: false
+        }
+    ];
+    let right_chain: [|sr|::ObservationPoint; 2] = [
+        |sr|::ObservationPoint {
+            home_id: 300u64,
+            pos_id: 12u64,
+            unchanged_with_same_home: false
+        },
+        |sr|::ObservationPoint {
+            home_id: 100u64,
+            pos_id: 5u64,
+            unchanged_with_same_home: false
+        }
+    ];
+    assert_true(|sr|::observations_related(@left_chain[..], @right_chain[..], true));
+    // requires_copy rejects identical initial home (200 == 200).
+    assert_true(!|sr|::observations_related(@left_chain[..], @left_chain[..], true));
+    assert_true(|sr|::observations_related(@left_chain[..], @left_chain[..], false));
+
+    // Requirements rebinding maps PlaceId(1) field IDs [10, 20] -> [100, 200] independent of clause order.
+    let pub_c: [|sr|::ClauseFieldRef; 2] = [
+        |sr|::ClauseFieldRef {
+            root_place: 1u64,
+            first_field_id: 10u64,
+            clause_body_tag: 7u64
+        },
+        |sr|::ClauseFieldRef {
+            root_place: 1u64,
+            first_field_id: 20u64,
+            clause_body_tag: 8u64
+        }
+    ];
+    let act_c: [|sr|::ClauseFieldRef; 2] = [
+        |sr|::ClauseFieldRef {
+            root_place: 1u64,
+            first_field_id: 200u64,
+            clause_body_tag: 8u64
+        },
+        |sr|::ClauseFieldRef {
+            root_place: 1u64,
+            first_field_id: 100u64,
+            clause_body_tag: 7u64
+        }
+    ];
+    let fields: [u64; 2] = [10u64, 20u64];
+    let supplied: [u64; 2] = [100u64, 200u64];
+    mutable used: [bool; 4] = [false, false, false, false];
+    assert_true(|sr|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fields[..], @supplied[..], @mutable used[..]));
+
+    // Mismatched supplied field rejects rebinding.
+    let bad_supplied: [u64; 2] = [100u64, 999u64];
+    assert_true(!|sr|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fields[..], @bad_supplied[..], @mutable used[..]));
+}
