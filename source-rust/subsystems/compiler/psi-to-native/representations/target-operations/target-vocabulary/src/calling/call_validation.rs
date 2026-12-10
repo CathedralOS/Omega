@@ -3,7 +3,6 @@
 use crate::{LegalizedScalarArgument, LegalizedScalarCall, NativeCallOrigin};
 use calling_conventions::{EntryControl, ValueLocation, ValuePlacement, ValueShape};
 use operation_evidence::provenance::OwnershipEvent;
-use terminal_psi::ClaimTransfer;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LegalizedCallSourceError {
@@ -81,45 +80,47 @@ impl LegalizedScalarCall {
                 return Err(Error::ArgumentPlacement { argument: index });
             }
         }
-        let structural = self
-            .arguments
-            .iter()
-            .filter_map(|argument| match argument {
-                crate::LegalizedScalarArgument::Structural { target, .. } => Some(target),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let mut previous = None;
-        for (index, binding) in self.access_bindings.iter().enumerate() {
-            let position = usize::try_from(binding.argument_index)
-                .map_err(|_| Error::AccessBinding { binding: index })?;
-            let Some(argument) = structural.get(position) else {
-                return Err(Error::AccessBinding { binding: index });
-            };
-            if previous.is_some_and(|previous| previous >= binding.argument_index)
-                || binding.argument_index != binding.input.runtime_position
-                || self.target != crate::NativeCallTarget::Machine(binding.input.machine)
-                || argument.access != binding.input.access
-                || argument.access == terminal_psi::StructuralAccess::Owned
-                || match &binding.association {
-                    crate::TargetAccessCallAssociation::Captured { carrier, .. } => {
-                        *carrier != argument.structural_type
+        if !self.access_bindings.is_empty() {
+            let structural = self
+                .arguments
+                .iter()
+                .filter_map(|argument| match argument {
+                    crate::LegalizedScalarArgument::Structural { target, .. } => Some(target),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let mut previous = None;
+            for (index, binding) in self.access_bindings.iter().enumerate() {
+                let position = usize::try_from(binding.argument_index)
+                    .map_err(|_| Error::AccessBinding { binding: index })?;
+                let Some(argument) = structural.get(position) else {
+                    return Err(Error::AccessBinding { binding: index });
+                };
+                if previous.is_some_and(|previous| previous >= binding.argument_index)
+                    || binding.argument_index != binding.input.runtime_position
+                    || self.target != crate::NativeCallTarget::Machine(binding.input.machine)
+                    || argument.access != binding.input.access
+                    || argument.access == terminal_psi::StructuralAccess::Owned
+                    || match &binding.association {
+                        crate::TargetAccessCallAssociation::Captured { carrier, .. } => {
+                            *carrier != argument.structural_type
+                        }
+                        crate::TargetAccessCallAssociation::CallerFormal(input) => {
+                            input.carrier_identity != binding.input.carrier_identity
+                                || input.view_identity != binding.input.view_identity
+                                || input.policy_identity != binding.input.policy_identity
+                                || input.policy_plan_machine_identity
+                                    != binding.input.policy_plan_machine_identity
+                                || input.schema_identity != binding.input.schema_identity
+                                || input.placement_commitment != binding.input.placement_commitment
+                                || !binding.input.access.admits(input.access)
+                        }
                     }
-                    crate::TargetAccessCallAssociation::CallerFormal(input) => {
-                        input.carrier_identity != binding.input.carrier_identity
-                            || input.view_identity != binding.input.view_identity
-                            || input.policy_identity != binding.input.policy_identity
-                            || input.policy_plan_machine_identity
-                                != binding.input.policy_plan_machine_identity
-                            || input.schema_identity != binding.input.schema_identity
-                            || input.placement_commitment != binding.input.placement_commitment
-                            || !binding.input.access.admits(input.access)
-                    }
+                {
+                    return Err(Error::AccessBinding { binding: index });
                 }
-            {
-                return Err(Error::AccessBinding { binding: index });
+                previous = Some(binding.argument_index);
             }
-            previous = Some(binding.argument_index);
         }
         if self.result_placement != self.call_plan.result
             || self.result_placement.as_ref().is_some_and(|placement| {
@@ -163,15 +164,24 @@ fn validate_call_source(
             validate_completion(call, ownership, claim_sources, receipts)
         }
         NativeCallOrigin::Authored => {
-            let claims = call
-                .claim_transfers
-                .iter()
-                .map(|transfer| transfer.claim)
-                .collect::<Vec<_>>();
-            ((claims.is_empty() && ownership.is_empty())
-                || ownership == [OwnershipEvent::ClaimTransfer(claims)])
-            .then_some(())
-            .ok_or(LegalizedCallSourceError::OwnershipMismatch)
+            if call.claim_transfers.is_empty() {
+                return ownership
+                    .is_empty()
+                    .then_some(())
+                    .ok_or(LegalizedCallSourceError::OwnershipMismatch);
+            }
+            match ownership {
+                [OwnershipEvent::ClaimTransfer(claims)]
+                    if claims.len() == call.claim_transfers.len()
+                        && claims
+                            .iter()
+                            .zip(&call.claim_transfers)
+                            .all(|(claim, transfer)| *claim == transfer.claim) =>
+                {
+                    Ok(())
+                }
+                _ => Err(LegalizedCallSourceError::OwnershipMismatch),
+            }
         }
         NativeCallOrigin::InstalledProvider {
             boundary,
@@ -182,40 +192,55 @@ fn validate_call_source(
             if provider.boundary != *boundary || call.target.machine() != Some(provider.candidate) {
                 return Err(LegalizedCallSourceError::ProviderIdentityMismatch);
             }
-            let structural_arguments = call
+            let first_structural = call
                 .arguments
                 .iter()
-                .filter_map(|argument| match argument {
-                    LegalizedScalarArgument::Structural {
-                        semantic, target, ..
-                    } => Some((semantic, target)),
-                    LegalizedScalarArgument::Scalar { .. } => None,
-                })
-                .collect::<Vec<_>>();
-            if provider.signature.parameters.len() != structural_arguments.len()
-                || call
-                    .arguments
-                    .iter()
-                    .skip_while(|argument| {
-                        matches!(argument, LegalizedScalarArgument::Scalar { .. })
-                    })
-                    .any(|argument| matches!(argument, LegalizedScalarArgument::Scalar { .. }))
-                || structural_arguments
-                    .iter()
-                    .zip(&provider.signature.parameters)
-                    .any(|((semantic, target), parameter)| {
-                        semantic.access != parameter.access
-                            || target.place != semantic.place
-                            || target.path != semantic.path
-                            || target.access != parameter.access
-                            || target.structural_type != parameter.structural_type
-                    })
+                .position(|argument| !matches!(argument, LegalizedScalarArgument::Scalar { .. }))
+                .unwrap_or(call.arguments.len());
+            let trailing = &call.arguments[first_structural..];
+            if trailing.len() != provider.signature.parameters.len()
+                || trailing.iter().zip(&provider.signature.parameters).any(
+                    |(argument, parameter)| match argument {
+                        LegalizedScalarArgument::Structural {
+                            semantic, target, ..
+                        } => {
+                            semantic.access != parameter.access
+                                || target.place != semantic.place
+                                || target.path != semantic.path
+                                || target.access != parameter.access
+                                || target.structural_type != parameter.structural_type
+                        }
+                        LegalizedScalarArgument::Scalar { .. } => true,
+                    },
+                )
             {
                 return Err(LegalizedCallSourceError::ArgumentSignatureMismatch);
             }
             validate_completion(call, ownership, claim_sources, receipts)
         }
     }
+}
+
+fn source_claims_unique(
+    claim_sources: &[operation_evidence::completion_claims::CompletionClaimSource],
+) -> bool {
+    if claim_sources.len() <= 1 {
+        return true;
+    }
+    if claim_sources.len() <= 8 {
+        for i in 0..claim_sources.len() {
+            let claim = claim_sources[i].claim;
+            if claim_sources[i + 1..]
+                .iter()
+                .any(|other| other.claim == claim)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    claim_sources.iter().all(|source| seen.insert(source.claim))
 }
 
 fn validate_completion(
@@ -229,20 +254,17 @@ fn validate_completion(
         .iter()
         .filter(|argument| matches!(argument, LegalizedScalarArgument::Structural { .. }))
         .count();
-    let transfers = receipts
-        .iter()
-        .map(|receipt| ClaimTransfer {
-            claim: receipt.claim,
-            argument_index: receipt.argument_index,
-            path: receipt.path.clone(),
-        })
-        .collect::<Vec<_>>();
-    let unique_source_claims = claim_sources
-        .iter()
-        .map(|source| source.claim)
-        .collect::<std::collections::BTreeSet<_>>();
-    if unique_source_claims.len() != claim_sources.len()
-        || transfers != call.claim_transfers
+    let transfers_match = receipts.len() == call.claim_transfers.len()
+        && receipts
+            .iter()
+            .zip(&call.claim_transfers)
+            .all(|(receipt, transfer)| {
+                receipt.claim == transfer.claim
+                    && receipt.argument_index == transfer.argument_index
+                    && receipt.path == transfer.path
+            });
+    if !source_claims_unique(claim_sources)
+        || !transfers_match
         || receipts.windows(2).any(|pair| pair[0] >= pair[1])
         || receipts
             .iter()
@@ -250,11 +272,16 @@ fn validate_completion(
     {
         return Err(LegalizedCallSourceError::CompletionEvidenceMismatch);
     }
-    let completed = receipts.to_vec();
-    ((completed.is_empty() && ownership.is_empty())
-        || ownership == [OwnershipEvent::ClaimCompletion(completed)])
-    .then_some(())
-    .ok_or(LegalizedCallSourceError::OwnershipMismatch)
+    if receipts.is_empty() {
+        return ownership
+            .is_empty()
+            .then_some(())
+            .ok_or(LegalizedCallSourceError::OwnershipMismatch);
+    }
+    match ownership {
+        [OwnershipEvent::ClaimCompletion(completed)] if completed.as_slice() == receipts => Ok(()),
+        _ => Err(LegalizedCallSourceError::OwnershipMismatch),
+    }
 }
 
 fn direct_aggregate_registers(placement: &ValuePlacement) -> bool {
@@ -281,7 +308,7 @@ fn direct_aggregate_registers(placement: &ValuePlacement) -> bool {
         return false;
     }
     let mut offset = 0;
-    let mut registers = Vec::new();
+    let mut first_register = None;
     for location in &placement.locations {
         let ValueLocation::Register {
             register,
@@ -294,7 +321,7 @@ fn direct_aggregate_registers(placement: &ValuePlacement) -> bool {
         if *value_byte_offset != offset
             || *byte_size == 0
             || *byte_size > 8
-            || registers.contains(register)
+            || first_register == Some(*register)
         {
             return false;
         }
@@ -302,7 +329,7 @@ fn direct_aggregate_registers(placement: &ValuePlacement) -> bool {
             return false;
         };
         offset = end;
-        registers.push(*register);
+        first_register = Some(*register);
     }
     offset == placement.shape.byte_size
 }
