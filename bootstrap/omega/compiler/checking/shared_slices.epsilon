@@ -739,6 +739,28 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         transition self.value_kinds[right] {
             OmegaCheckedValueKind::WideLiteral -> literal_ceiling(self.value_payloads[right], self.wide_literal_highs[right])
             OmegaCheckedValueKind::Literal -> literal_ceiling(self.value_payloads[right], 0)
+            _ -> direct_left(self.ordered_scalar_cell(source, state_index, before, left, 1, 1),
+                self.ordered_scalar_cell(source, state_index, before, right, 1, 1))
+        }
+    }
+    machine direct_left(left_cell: i32, right_cell: i32) {
+        let a_slot: i32 = self.checked_slice_length_slot(left);
+        let b_slot: i32 = self.checked_slice_length_slot(right);
+        transition left_cell >= 0 {
+            true -> direct_right(left_cell, 0, right_cell, b_slot)
+            _ -> direct_right(a_slot, 8, right_cell, b_slot)
+        }
+    }
+    machine direct_right(lcell: i32, loff: i32, right_cell: i32, b_slot: i32) {
+        transition right_cell >= 0 {
+            true -> direct_check(lcell, loff, right_cell, 0)
+            _ -> direct_check(lcell, loff, b_slot, 8)
+        }
+    }
+    machine direct_check(lcell: i32, loff: i32, rcell: i32, roff: i32) {
+        transition (lcell >= 0) && (rcell >= 0) &&
+            (self.parameter_order(source, state_index, before, lcell, loff, rcell, roff, guard, truth, strict) == 1) {
+            true -> return 1
             _ -> bases(self.shifted_order_base(left), self.shifted_order_base(right))
         }
     }
@@ -774,8 +796,9 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         }
     }
     machine prove_ordered(a: i32, b: i32, lcell: i32, loff: i32, rcell: i32, roff: i32, need_strict: i32) {
-        return self.parameter_order(source, state_index, before,
-                lcell, loff, rcell, roff, guard, truth, need_strict) ||
+        return (((a != left) || (b != right)) &&
+            (self.parameter_order(source, state_index, before,
+                lcell, loff, rcell, roff, guard, truth, need_strict) == 1)) ||
             (self.checked_field_upper(source, state_index, before, left, right, guard, truth, strict) == 1) ||
             (self.checked_place_order(a, b, guard, truth, need_strict) == 1) ||
             (self.sum_implies_scalar_order(state_index, left, right, strict, guard, truth) == 1) ||
@@ -794,11 +817,44 @@ machine OmegaScalarCompiler::derived_scalar_order(
             return self.match_meets_bound(source, state_index, before,
                 self.parser.expressions[origin], OmegaMatchBound::ScalarUpper(right, strict))
         OmegaCheckedValueKind::ExactSubtraction -> sub(self.parser.binary_expressions[self.value_payloads[origin]])
+        OmegaCheckedValueKind::WordOperation -> word_op(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         _ -> right_sum(self.immutable_value_source(right))
     }
     machine sub(row: OmegaBinaryExpressionSyntax) {
         transition self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, strict) {
             1 -> return 1
+            _ -> right_sum(self.immutable_value_source(right))
+        }
+    }
+    // Checked unsigned `a % b` already proved `b > 0`, so `a % b < b` and `a % b <= a`.
+    // When `left` is an immutable snapshot of `a % b`, require the referenced
+    // operand to be immutable or a literal so intervening writes cannot invalidate it.
+    machine word_op(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition omega_unsigned_width(self.cell_types[49152 + origin]) > 0 {
+            true -> word_op_kind(origin, row)
+            _ -> right_sum(self.immutable_value_source(right))
+        }
+    }
+    machine word_op_kind(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Modulo -> modulo_divisor(origin, row)
+            _ -> right_sum(self.immutable_value_source(right))
+        }
+    }
+    machine modulo_divisor(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((origin == left) || (self.immutable_integer_place(state_index, row.right) == 1) ||
+            (self.interval_literal(row.right) >= 0)) &&
+            ((self.same_unsigned_value(row.right, right) == 1) ||
+            (self.prove_actual_scalar_order(source, state_index, before, row.right, right, guard, truth, 0) == 1)) {
+            true -> return 1
+            _ -> modulo_dividend(origin, row)
+        }
+    }
+    machine modulo_dividend(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((origin == left) || (self.immutable_integer_place(state_index, row.left) == 1) ||
+            (self.interval_literal(row.left) >= 0)) &&
+            (self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, strict) == 1) {
+            true -> return 1
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
@@ -1125,11 +1181,18 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     let literal: i32 = self.slice_range_bound(source, 1, index, 0);
     transition (literal >= 0) && (literal <= 2147483647 - strict) {
         true -> return self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, literal + strict, -1, guard, truth)
-        _ -> base(self.order_base(index))
+        _ -> direct()
+    }
+    machine direct() {
+        transition self.parameter_order(source, state_index, before,
+            self.ordered_scalar_cell(source, state_index, before, index, 1, 1), 0, slot, 8, guard, truth, strict) {
+            1 -> return 1
+            _ -> base(self.order_base(index))
+        }
     }
     machine base(value: i32) {
         let needed: i32 = strict + (value != index);
-        transition (needed <= 1) &&
+        transition (value != index) && (needed <= 1) &&
             (self.parameter_order(source, state_index, before,
                 self.ordered_scalar_cell(source, state_index, before, value, 1, 1), 0, slot, 8, guard, truth, needed) == 1) {
             true -> return 1
@@ -1157,6 +1220,14 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine subtraction(expr: i32) {
         transition self.value_kinds[expr] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[expr]])
+            OmegaCheckedValueKind::MatchExpr -> match_length(expr)
+            _ -> entry_minimum()
+        }
+    }
+    machine match_length(expr: i32) {
+        transition self.match_meets_bound(source, state_index, before,
+            self.parser.expressions[expr], OmegaMatchBound::SliceLength(slot, strict)) {
+            1 -> return 1
             _ -> entry_minimum()
         }
     }

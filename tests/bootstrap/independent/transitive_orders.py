@@ -3589,6 +3589,162 @@ machine main() -> u8 terminates? {
     )
 
 
+def modulo_order_and_field_bounds_cases():
+    pos_src = rb"""
+data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine pad_to_align(header: u64, align: u64) -> u64
+    requires align > 0
+{
+    let rem: u64 = header % align;
+    match rem == 0 {
+        true -> 0u64,
+        _ -> align - rem
+    }
+}
+
+machine bounded_lookup(base: u16, limit: u16, code: u64) -> u64
+    requires code >= 1
+{
+    let cnt: u64 = limit as u64;
+    match code <= cnt {
+        true -> (base as u64) + (code - 1),
+        _ -> 0u64
+    }
+}
+
+machine span_first(src: @[u8], span: Span) -> u8
+    terminates?
+{
+    match span.start <= span.end && span.end <= src.length {
+        true -> read_span(src, span.start, span.end),
+        _ -> 0u8
+    }
+
+    machine read_span(s: @[u8], i: u64, end: u64) -> u8
+        requires i <= end && end <= s.length
+    {
+        match i < end {
+            true -> s[i],
+            _ -> 0u8
+        }
+    }
+}
+
+machine clamped_len(src: @[u8], off: u64) -> u64
+    terminates?
+{
+    let lim: u64 = match off <= src.length {
+        true -> off,
+        _ -> src.length
+    };
+    accept_limit(src, lim)
+
+    machine accept_limit(s: @[u8], n: u64) -> u64
+        requires n <= s.length
+    {
+        n
+    }
+}
+
+machine main() -> u8 terminates? {
+    let p: u64 = pad_to_align(18u64, 8u64);
+    let idx: u64 = bounded_lookup(10u16, 20u16, 5u64);
+    mutable buf: [u8; 4];
+    buf[0] = 65u8; buf[1] = 66u8; buf[2] = 67u8; buf[3] = 68u8;
+    let sp: Span = Span { start: 1, end: 3 };
+    let ch: u8 = span_first(@buf[0..4], sp);
+    let c1: u64 = clamped_len(@buf[0..4], 10u64);
+    let c2: u64 = clamped_len(@buf[0..4], 2u64);
+    match p == 6u64 && idx == 14u64 && ch == 66u8 && c1 == 4u64 && c2 == 2u64 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_mut_mod = rb"""
+machine bad(h: u64) -> u64 {
+    mutable d: u64 = 8u64;
+    let r: u64 = h % d;
+    d = 2u64;
+    d - r
+}
+machine main() -> u8 { let _: u64 = bad(7u64); 0 }
+"""
+    neg_mut_upper = rb"""
+machine bad(code: u64) -> u64 {
+    mutable m: u64 = 10u64;
+    match code <= m {
+        true -> code + 1,
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { let _: u64 = bad(5u64); 0 }
+"""
+    neg_mut_field = rb"""
+data Span [copy] {
+    start: u64;
+    end: u64;
+}
+machine bad(src: @[u8]) -> u8 {
+    mutable sp: Span = Span { start: 0, end: 1 };
+    match sp.end < src.length {
+        true -> {
+            sp.end = 999;
+            src[sp.end]
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 {
+    mutable buf: [u8; 2];
+    buf[0] = 1u8; buf[1] = 2u8;
+    bad(@buf[0..2])
+}
+"""
+    neg_bad_clamp = rb"""
+machine bad(src: @[u8], off: u64) -> u64
+    terminates?
+{
+    let lim: u64 = match off <= src.length {
+        true -> off,
+        _ -> off
+    };
+    accept_limit(src, lim)
+
+    machine accept_limit(s: @[u8], n: u64) -> u64
+        requires n <= s.length
+    {
+        n
+    }
+}
+machine main() -> u8 terminates? {
+    mutable buf: [u8; 2];
+    let _: u64 = bad(@buf[0..2], 5u64);
+    0
+}
+"""
+    return (
+        [
+            ("modulo-order-and-field-bounds",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("modulo-mutable-divisor-refused",
+             encode([("app", 0)], [], [(0, neg_mut_mod)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("compare-word-upper-mutable-rhs-refused",
+             encode([("app", 0)], [], [(0, neg_mut_upper)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("same-unsigned-atom-mutable-field-refused",
+             encode([("app", 0)], [], [(0, neg_mut_field)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("match-slice-clamp-unbounded-else-refused",
+             encode([("app", 0)], [], [(0, neg_bad_clamp)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -3700,4 +3856,7 @@ if __name__ == "__main__":
     nm_pos, nm_neg = nested_block_match_and_suffixed_pattern_cases()
     programs.extend(nm_pos)
     refusals.extend(nm_neg)
+    mo_pos, mo_neg = modulo_order_and_field_bounds_cases()
+    programs.extend(mo_pos)
+    refusals.extend(mo_neg)
     run_cases(__doc__, programs, refusals)
