@@ -6,7 +6,9 @@ mod reload_spans;
 mod structural_uses;
 mod uses;
 
-pub(crate) use constraints::SpillTransferKind;
+pub(crate) use constraints::{
+    SpillAccessConstraints, SpillTransferKind, verify_spill_constraints,
+};
 pub(crate) use uses::is_foreign_call_return_transport;
 
 use super::{

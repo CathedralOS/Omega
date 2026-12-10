@@ -10,7 +10,7 @@ pub(crate) struct FailedDomain<'ranges> {
     components: Option<crate::allocation::assignment::same_home::SameHomeComponents>,
     loop_uses: Option<Vec<u64>>,
     pressure: Vec<(VirtualRegisterId, usize)>,
-    direct_pressure: Vec<(VirtualRegisterId, usize)>,
+    pub(super) direct_pressure: Vec<(VirtualRegisterId, usize)>,
     pub(super) intrinsic: bool,
 }
 

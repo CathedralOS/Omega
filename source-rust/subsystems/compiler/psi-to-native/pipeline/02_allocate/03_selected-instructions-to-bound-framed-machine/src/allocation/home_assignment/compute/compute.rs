@@ -20,7 +20,7 @@ use register_homes::{FunctionAllocationLegality, FunctionRegisterHomes};
 use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRanges};
 use selected_instructions::{FunctionLiveRanges, SelectedFunction, SelectedInstructionPlan};
 
-pub(crate) use placement::compute_function;
+pub(crate) use placement::{compute_function, compute_function_with_avoided_views};
 
 #[derive(Default)]
 pub(crate) struct FunctionHomeReuse {
@@ -159,6 +159,8 @@ impl FunctionHomeReuse {
             ranges,
             selected,
             physical,
+            0,
+            &[],
         )
     }
 
@@ -172,6 +174,8 @@ impl FunctionHomeReuse {
         ranges: &Arc<FunctionLiveRanges>,
         selected: Option<&SelectedFunction>,
         physical: &ValidatedPhysicalRegisterModel,
+        avoid_mask: u128,
+        avoid_views: &[bool],
     ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
         if self.register_environment != Some(register_environment) {
             self.register_environment = Some(register_environment);
@@ -195,12 +199,14 @@ impl FunctionHomeReuse {
         }
         let mut local_pressure = Vec::new();
         let effective_legality = refined_legality.unwrap_or(legality.as_ref());
-        let homes = match compute_function(
+        let homes = match compute_function_with_avoided_views(
             index,
             effective_legality,
             ranges,
             selected,
             physical,
+            avoid_mask,
+            avoid_views,
             Some(&mut local_pressure),
         ) {
             Ok(homes) => homes,
@@ -329,13 +335,28 @@ pub(crate) fn compute_terminal_register_homes(
         ipra::CallGraphOrder::compute(selected_plan)
     } else {
         ipra::CallGraphOrder {
-            entries: (0..count).map(|idx| (idx, false)).collect(),
+            entries: (0..count)
+                .map(|index| ipra::CallGraphOrderEntry {
+                    index,
+                    ipra_eligible: false,
+                    preserve_arg_regs: false,
+                })
+                .collect(),
         }
     };
     let mut local_ipra = ipra::IpraClobberTable::default();
     let mut allocated: Vec<Option<FunctionRegisterHomes>> = vec![None; count];
 
-    for (index, ipra_eligible) in order.entries {
+    for entry in order.entries {
+        let index = entry.index;
+        let ipra_eligible = entry.ipra_eligible;
+        let (avoid_mask, avoid_views) = if entry.preserve_arg_regs
+            && let Some(ctx) = &ipra_ctx
+        {
+            (ctx.arg_views_mask(), ctx.arg_views())
+        } else {
+            (0, &[][..])
+        };
         let fn_legality = &legality.plan().functions[index];
         let fn_ranges = &ranges.plan().functions[index];
         let selected = selected_plan.functions.get(index);
@@ -359,6 +380,8 @@ pub(crate) fn compute_terminal_register_homes(
                     fn_ranges,
                     selected,
                     environment.physical(),
+                    avoid_mask,
+                    avoid_views,
                 )?;
                 if ipra_eligible
                     && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected)
@@ -381,12 +404,14 @@ pub(crate) fn compute_terminal_register_homes(
                     )
                 });
                 let effective = refined.as_deref().unwrap_or(fn_legality.as_ref());
-                let homes = compute_function(
+                let homes = compute_function_with_avoided_views(
                     index,
                     effective,
                     fn_ranges,
                     selected,
                     environment.physical(),
+                    avoid_mask,
+                    avoid_views,
                     None,
                 )?;
                 if ipra_eligible

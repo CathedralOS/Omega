@@ -237,12 +237,29 @@ fn recover_over_unsealed(
             )
         } else {
             crate::allocation::assignment::home_assignment::compute::ipra::CallGraphOrder {
-                entries: (0..count).map(|idx| (idx, false)).collect(),
+                entries: (0..count)
+                    .map(|index| {
+                        crate::allocation::assignment::home_assignment::compute::ipra::CallGraphOrderEntry {
+                            index,
+                            ipra_eligible: false,
+                            preserve_arg_regs: false,
+                        }
+                    })
+                    .collect(),
             }
         };
         let env_id = environment.identity();
         let mut failing = Vec::new();
-        for (index, ipra_eligible) in call_order.entries {
+        for entry in call_order.entries {
+            let index = entry.index;
+            let ipra_eligible = entry.ipra_eligible;
+            let (avoid_mask, avoid_views) = if entry.preserve_arg_regs
+                && let Some(ctx) = &ipra_ctx
+            {
+                (ctx.arg_views_mask(), ctx.arg_views())
+            } else {
+                (0, &[][..])
+            };
             let legality = &legality_functions[index];
             let ranges = &range_functions[index];
             if legality.machine != ranges.machine {
@@ -278,12 +295,14 @@ fn recover_over_unsealed(
             });
             let effective_legality = refined.as_deref().unwrap_or(legality.as_ref());
             let mut local_pressure = Vec::new();
-            match crate::allocation::assignment::home_assignment::compute::compute_function(
+            match crate::allocation::assignment::home_assignment::compute::compute_function_with_avoided_views(
                 0,
                 effective_legality,
                 ranges,
                 selected,
                 physical,
+                avoid_mask,
+                avoid_views,
                 Some(&mut local_pressure),
             ) {
                 Ok(homes) => {

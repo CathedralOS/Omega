@@ -37,10 +37,20 @@ use target::Architecture;
 /// Bottom-up (callee-before-caller) allocation order over `SelectedInstructionPlan`.
 #[derive(Debug, Clone)]
 pub(crate) struct CallGraphOrder {
-    /// `(function_index, ipra_eligible)` in reverse topological order.
-    /// `ipra_eligible` is true iff the function is in a singleton acyclic SCC
-    /// (no self-recursion, no mutual recursion) and is not a hardware entry.
-    pub(crate) entries: Vec<(usize, bool)>,
+    /// Functions in reverse topological order (leaves first, callers after callees).
+    pub(crate) entries: Vec<CallGraphOrderEntry>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CallGraphOrderEntry {
+    pub(crate) index: usize,
+    /// True iff the function is in a singleton acyclic SCC (no self-recursion,
+    /// no mutual recursion) and is not a hardware entry.
+    pub(crate) ipra_eligible: bool,
+    /// True iff the function is `ipra_eligible` and has at least one direct
+    /// internal caller (`SelectedCallTarget::Machine`), so avoiding argument
+    /// register clobbers lets callers keep arguments resident across calls.
+    pub(crate) preserve_arg_regs: bool,
 }
 
 impl CallGraphOrder {
@@ -60,6 +70,7 @@ impl CallGraphOrder {
         machine_to_index.sort_unstable_by_key(|&(machine, _)| machine);
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); count];
         let mut has_self_loop = vec![false; count];
+        let mut has_direct_internal_caller = vec![false; count];
         for (u, func) in plan.functions.iter().enumerate() {
             for block in &func.blocks {
                 let term = terminator_instruction(&block.terminator);
@@ -73,6 +84,7 @@ impl CallGraphOrder {
                             has_self_loop[u] = true;
                         } else {
                             adj[u].push(v);
+                            has_direct_internal_caller[v] = true;
                         }
                     }
                 }
@@ -138,11 +150,19 @@ impl CallGraphOrder {
                                 .function_abi(plan.functions[node].machine)
                                 .is_some_and(|abi| abi.assembly_hardware_entry.is_some());
                             let eligible = !has_self_loop[node] && !is_hw_entry;
-                            entries.push((node, eligible));
+                            entries.push(CallGraphOrderEntry {
+                                index: node,
+                                ipra_eligible: eligible,
+                                preserve_arg_regs: eligible && has_direct_internal_caller[node],
+                            });
                         } else {
                             scc.sort_unstable();
                             for node in scc {
-                                entries.push((node, false));
+                                entries.push(CallGraphOrderEntry {
+                                    index: node,
+                                    ipra_eligible: false,
+                                    preserve_arg_regs: false,
+                                });
                             }
                         }
                     }
@@ -161,6 +181,8 @@ pub(crate) struct IpraContext {
     allocatable_units: BTreeSet<RegisterUnitId>,
     frame_scratch_units: Vec<RegisterUnitId>,
     available_by_class: Vec<Vec<RegisterViewId>>,
+    arg_views_mask: u128,
+    arg_views: Vec<bool>,
 }
 
 impl IpraContext {
@@ -263,17 +285,151 @@ impl IpraContext {
             available_by_class[class_idx] = base_views;
         }
 
+        let mut arg_views_mask = 0u128;
+        let mut arg_views = vec![false; model.views.len()];
+        for (index, view) in model.views.iter().enumerate() {
+            if is_abi_argument_view_name(environment.target(), view.name.as_str()) {
+                arg_views[index] = true;
+                if index < 128 {
+                    arg_views_mask |= 1u128 << index;
+                }
+            }
+        }
+
         Some(Self {
             callee_saved,
             allocatable_units,
             frame_scratch_units,
             available_by_class,
+            arg_views_mask,
+            arg_views,
         })
+    }
+
+    #[inline]
+    pub(crate) fn arg_views_mask(&self) -> u128 {
+        self.arg_views_mask
+    }
+
+    #[inline]
+    pub(crate) fn arg_views(&self) -> &[bool] {
+        &self.arg_views
     }
 
     #[inline]
     fn is_allocatable_unit(&self, unit: RegisterUnitId) -> bool {
         self.allocatable_units.contains(&unit)
+    }
+}
+
+fn is_abi_argument_view_name(target: target::NativeTarget, name: &str) -> bool {
+    match target.architecture {
+        Architecture::Aarch64 => matches!(
+            name,
+            "x0" | "x1"
+                | "x2"
+                | "x3"
+                | "x4"
+                | "x5"
+                | "x6"
+                | "x7"
+                | "w0"
+                | "w1"
+                | "w2"
+                | "w3"
+                | "w4"
+                | "w5"
+                | "w6"
+                | "w7"
+                | "v0"
+                | "v1"
+                | "v2"
+                | "v3"
+                | "v4"
+                | "v5"
+                | "v6"
+                | "v7"
+                | "q0"
+                | "q1"
+                | "q2"
+                | "q3"
+                | "q4"
+                | "q5"
+                | "q6"
+                | "q7"
+                | "d0"
+                | "d1"
+                | "d2"
+                | "d3"
+                | "d4"
+                | "d5"
+                | "d6"
+                | "d7"
+                | "s0"
+                | "s1"
+                | "s2"
+                | "s3"
+                | "s4"
+                | "s5"
+                | "s6"
+                | "s7"
+        ),
+        Architecture::X86_64 => {
+            if target.object_format == target::ObjectFormat::Coff {
+                matches!(
+                    name,
+                    "rcx"
+                        | "ecx"
+                        | "rdx"
+                        | "edx"
+                        | "r8"
+                        | "r8d"
+                        | "r9"
+                        | "r9d"
+                        | "xmm0"
+                        | "xmm1"
+                        | "xmm2"
+                        | "xmm3"
+                        | "ymm0"
+                        | "ymm1"
+                        | "ymm2"
+                        | "ymm3"
+                )
+            } else {
+                matches!(
+                    name,
+                    "rdi"
+                        | "edi"
+                        | "rsi"
+                        | "esi"
+                        | "rdx"
+                        | "edx"
+                        | "rcx"
+                        | "ecx"
+                        | "r8"
+                        | "r8d"
+                        | "r9"
+                        | "r9d"
+                        | "xmm0"
+                        | "xmm1"
+                        | "xmm2"
+                        | "xmm3"
+                        | "xmm4"
+                        | "xmm5"
+                        | "xmm6"
+                        | "xmm7"
+                        | "ymm0"
+                        | "ymm1"
+                        | "ymm2"
+                        | "ymm3"
+                        | "ymm4"
+                        | "ymm5"
+                        | "ymm6"
+                        | "ymm7"
+                )
+            }
+        }
+        Architecture::Wasm32 | Architecture::Wasm64 => false,
     }
 }
 
@@ -922,10 +1078,10 @@ mod tests {
                 ],
             );
             let order = CallGraphOrder::compute(&rec_program.plan);
-            for &(idx, eligible) in &order.entries {
-                if idx == 1 || idx == 2 {
+            for entry in &order.entries {
+                if entry.index == 1 || entry.index == 2 {
                     assert!(
-                        !eligible,
+                        !entry.ipra_eligible,
                         "{target:?}: recursive cycle member must not be IPRA-eligible"
                     );
                 }
@@ -1036,6 +1192,309 @@ mod tests {
                     "AArch64 IPRA must always keep frame/veneer scratch {scratch_name} clobbered"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn private_internal_callee_preserves_arg_registers_and_eliminates_caller_shuffles_on_arm64_and_x86_64()
+    {
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            let env = baseline_target_register_environment(target).unwrap();
+            let keys = env.selected_keys();
+            let mat_key = keys.materialize_i64;
+            let add_key = keys.add_i64;
+            let call_unit_2_key = keys.call_unit[2];
+            let call_row = env.constraint(call_unit_2_key).unwrap();
+            let arg0_view = call_row.operands[0].fixed_view.unwrap();
+            let arg1_view = call_row.operands[1].fixed_view.unwrap();
+            let gpr_class = env.constraint(mat_key).unwrap().operands[0].class;
+
+            let caller_id = MachineId::new(1).unwrap();
+            let callee_id = MachineId::new(2).unwrap();
+
+            // Callee receives (p0 in arg0, p1 in arg1) and computes two local
+            // scratch temporaries (t0, t1). Without argument-register
+            // preservation, `t0`/`t1` would clobber `arg0`/`arg1` (or `x2`/`rdx`).
+            let p0 = VirtualRegister {
+                id: VirtualRegisterId(0),
+                class: gpr_class,
+                scalar_type: unsigned64(),
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: Some(arg0_view),
+            };
+            let p1 = VirtualRegister {
+                id: VirtualRegisterId(1),
+                class: gpr_class,
+                scalar_type: unsigned64(),
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: semantic_vocabulary::ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: Some(arg1_view),
+            };
+            let t0 = make_vreg(2, gpr_class, 0);
+            let t1 = make_vreg(3, gpr_class, 1);
+            let callee_inst0 = make_inst(
+                0,
+                &env,
+                add_key,
+                SelectedInstructionKind::WrappingAddI64,
+                &[t0.id, p0.id, p1.id],
+            );
+            let callee_inst1 = make_inst(
+                1,
+                &env,
+                add_key,
+                SelectedInstructionKind::WrappingAddI64,
+                &[t1.id, t0.id, p1.id],
+            );
+            let callee_ret = make_inst(
+                2,
+                &env,
+                keys.return_unit,
+                SelectedInstructionKind::ReturnUnit,
+                &[],
+            );
+            let callee = make_function(
+                callee_id,
+                vec![p0, p1, t0, t1],
+                vec![callee_inst0, callee_inst1],
+                SelectedTerminator::Return {
+                    instruction: callee_ret,
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            );
+
+            // Caller materializes a0 and a1, passes them directly to
+            // `callee(a0, a1)` TWICE while keeping both live across the first
+            // call. With callee argument-register preservation + IPRA, `callee`
+            // does not clobber arg0/arg1, so `a0` and `a1` stay pinned in
+            // `arg0_view` and `arg1_view` across both calls with zero shuffles!
+            let a0 = make_vreg(0, gpr_class, 0);
+            let a1 = make_vreg(1, gpr_class, 1);
+            let inst0 = make_inst(
+                0,
+                &env,
+                mat_key,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::for_sign(IntegerSign::Unsigned, 10).unwrap(),
+                },
+                &[a0.id],
+            );
+            let inst1 = make_inst(
+                1,
+                &env,
+                mat_key,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::for_sign(IntegerSign::Unsigned, 20).unwrap(),
+                },
+                &[a1.id],
+            );
+            let call1 = make_inst(
+                2,
+                &env,
+                call_unit_2_key,
+                SelectedInstructionKind::CallUnit {
+                    target: SelectedCallTarget::Machine(callee_id),
+                },
+                &[a0.id, a1.id],
+            );
+            let call2 = make_inst(
+                3,
+                &env,
+                call_unit_2_key,
+                SelectedInstructionKind::CallUnit {
+                    target: SelectedCallTarget::Machine(callee_id),
+                },
+                &[a0.id, a1.id],
+            );
+            let caller_ret = make_inst(
+                4,
+                &env,
+                keys.return_unit,
+                SelectedInstructionKind::ReturnUnit,
+                &[],
+            );
+            let caller = make_function(
+                caller_id,
+                vec![a0, a1],
+                vec![inst0, inst1, call1, call2],
+                SelectedTerminator::Return {
+                    instruction: caller_ret,
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            );
+
+            let program = make_program(target, vec![caller, callee]);
+            let homes = run_alloc(&env, &program);
+            let caller_homes = &homes.plan().functions[0];
+            let callee_homes = &homes.plan().functions[1];
+
+            // 1. Callee scratch temporaries t0/t1 must NOT clobber arg0/arg1.
+            for scratch_id in [VirtualRegisterId(2), VirtualRegisterId(3)] {
+                let view = callee_homes
+                    .assignments
+                    .iter()
+                    .find(|a| a.virtual_register == scratch_id)
+                    .unwrap()
+                    .view;
+                let name = &env.physical().model().views[usize::from(view.0)].name;
+                assert!(
+                    !is_abi_argument_view_name(target, name),
+                    "{target:?}: private internal callee scratch {scratch_id:?} should use non-argument scratch reg, got {name}"
+                );
+            }
+
+            // 2. Caller's a0 and a1 stay pinned directly in arg0_view and arg1_view
+            //    across call1 so both call sites execute with zero shuffles!
+            let a0_view = caller_homes
+                .assignments
+                .iter()
+                .find(|a| a.virtual_register == VirtualRegisterId(0))
+                .unwrap()
+                .view;
+            let a1_view = caller_homes
+                .assignments
+                .iter()
+                .find(|a| a.virtual_register == VirtualRegisterId(1))
+                .unwrap()
+                .view;
+            assert_eq!(
+                a0_view, arg0_view,
+                "{target:?}: caller a0 should coalesce directly into arg0 register with zero shuffle"
+            );
+            assert_eq!(
+                a1_view, arg1_view,
+                "{target:?}: caller a1 should coalesce directly into arg1 register with zero shuffle"
+            );
+        }
+    }
+
+    #[test]
+    fn indirect_call_does_not_receive_internal_arg_passthrough_on_arm64_and_x86_64() {
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            let env = baseline_target_register_environment(target).unwrap();
+            let keys = env.selected_keys();
+            let mat_key = keys.materialize_i64;
+            let copy_key = keys.copy_i64;
+            let call_unit_2_key = keys.call_unit[2];
+            let call_row = env.constraint(call_unit_2_key).unwrap();
+            let arg1_view = call_row.operands[1].fixed_view.unwrap();
+            let gpr_class = env.constraint(mat_key).unwrap().operands[0].class;
+
+            let caller_id = MachineId::new(1).unwrap();
+            let a0 = make_vreg(0, gpr_class, 0);
+            let a1 = make_vreg(1, gpr_class, 1);
+            let c1_arg0 = make_vreg(2, gpr_class, 2);
+            let c1_arg1 = make_vreg(3, gpr_class, 3);
+            let c2_arg0 = make_vreg(4, gpr_class, 5);
+            let c2_arg1 = make_vreg(5, gpr_class, 6);
+            let inst0 = make_inst(
+                0,
+                &env,
+                mat_key,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::for_sign(IntegerSign::Unsigned, 10).unwrap(),
+                },
+                &[a0.id],
+            );
+            let inst1 = make_inst(
+                1,
+                &env,
+                mat_key,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::for_sign(IntegerSign::Unsigned, 20).unwrap(),
+                },
+                &[a1.id],
+            );
+            let copy1_0 = make_inst(
+                2,
+                &env,
+                copy_key,
+                SelectedInstructionKind::CopyI64,
+                &[a0.id, c1_arg0.id],
+            );
+            let copy1_1 = make_inst(
+                3,
+                &env,
+                copy_key,
+                SelectedInstructionKind::CopyI64,
+                &[a1.id, c1_arg1.id],
+            );
+            let call1 = make_inst(
+                4,
+                &env,
+                call_unit_2_key,
+                SelectedInstructionKind::CallUnit {
+                    target: SelectedCallTarget::Callable {
+                        contract: CallableContractId::new(1).unwrap(),
+                    },
+                },
+                &[c1_arg0.id, c1_arg1.id],
+            );
+            let copy2_0 = make_inst(
+                5,
+                &env,
+                copy_key,
+                SelectedInstructionKind::CopyI64,
+                &[a0.id, c2_arg0.id],
+            );
+            let copy2_1 = make_inst(
+                6,
+                &env,
+                copy_key,
+                SelectedInstructionKind::CopyI64,
+                &[a1.id, c2_arg1.id],
+            );
+            let call2 = make_inst(
+                7,
+                &env,
+                call_unit_2_key,
+                SelectedInstructionKind::CallUnit {
+                    target: SelectedCallTarget::Callable {
+                        contract: CallableContractId::new(1).unwrap(),
+                    },
+                },
+                &[c2_arg0.id, c2_arg1.id],
+            );
+            let caller_ret = make_inst(
+                8,
+                &env,
+                keys.return_unit,
+                SelectedInstructionKind::ReturnUnit,
+                &[],
+            );
+            let caller = make_function(
+                caller_id,
+                vec![a0, a1, c1_arg0, c1_arg1, c2_arg0, c2_arg1],
+                vec![inst0, inst1, copy1_0, copy1_1, call1, copy2_0, copy2_1, call2],
+                SelectedTerminator::Return {
+                    instruction: caller_ret,
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            );
+            let dummy_leaf = make_leaf_fn(MachineId::new(2).unwrap(), &env);
+            let program = make_program(target, vec![caller, dummy_leaf]);
+            let homes = run_alloc(&env, &program);
+            let a1_view = homes.plan().functions[0]
+                .assignments
+                .iter()
+                .find(|a| a.virtual_register == VirtualRegisterId(1))
+                .unwrap()
+                .view;
+            assert_ne!(
+                a1_view, arg1_view,
+                "{target:?}: indirect call must NOT keep live value in caller-saved arg1 register"
+            );
+            assert!(
+                is_callee_saved_view(&env, a1_view),
+                "{target:?}: indirect call must conservatively place live value in callee-saved register"
+            );
         }
     }
 }

@@ -36,6 +36,7 @@ pub(crate) static NEUTRAL: PreservationPreference = PreservationPreference {
     preserved_somewhere_mask: 0,
     preserved_everywhere_mask: 0,
     preserved_aliases: Vec::new(),
+    avoid_mask: 0,
     static_cost: Vec::new(),
     write_units: Vec::new(),
 };
@@ -77,14 +78,22 @@ pub(crate) struct PreservationPreference {
     /// For each view below 128, the callee-saved views whose written units
     /// overlap it, so assigning one marks every alias as already saved.
     preserved_aliases: Vec<u128>,
-    /// Per-view static cost (`0`, `2` or `3`) for views outside the mask range.
+    /// Caller-saved views (below 128) to avoid clobbering when non-argument
+    /// scratch registers are available (used for private internal callees so
+    /// direct callers can keep arguments live across calls without shuffles).
+    avoid_mask: u128,
+    /// Per-view static cost (`0`, `1`, `3` or `4`) for views outside the mask range.
     static_cost: Vec<u8>,
     /// Per-view written units, for alias marking outside the mask range.
     write_units: Vec<Vec<register_model::RegisterUnitId>>,
 }
 
 impl PreservationPreference {
-    pub(crate) fn new(physical: &ValidatedPhysicalRegisterModel) -> Self {
+    pub(crate) fn with_avoided_views(
+        physical: &ValidatedPhysicalRegisterModel,
+        avoid_mask: u128,
+        avoid_views: &[bool],
+    ) -> Self {
         let model = physical.model();
         let conventions = &model.conventions;
         let mut static_cost = Vec::with_capacity(model.views.len());
@@ -100,16 +109,21 @@ impl PreservationPreference {
                         .any(|unit| convention.callee_saved.contains(unit))
                 })
                 .count();
-            let cost = if preserving == 0 {
-                0
-            } else if preserving == conventions.len() {
-                3
+            let avoided = if index < 128 {
+                (avoid_mask & (1u128 << index)) != 0
             } else {
-                2
+                avoid_views.get(index).copied().unwrap_or(false)
             };
-            if index < 128 && cost != 0 {
+            let cost = if preserving == 0 {
+                if avoided { 1 } else { 0 }
+            } else if preserving == conventions.len() {
+                4
+            } else {
+                3
+            };
+            if index < 128 && preserving != 0 {
                 preserved_somewhere_mask |= 1u128 << index;
-                if cost == 3 {
+                if preserving == conventions.len() {
                     preserved_everywhere_mask |= 1u128 << index;
                 }
             }
@@ -136,6 +150,7 @@ impl PreservationPreference {
             preserved_somewhere_mask,
             preserved_everywhere_mask,
             preserved_aliases,
+            avoid_mask,
             static_cost,
             write_units,
         }
@@ -145,6 +160,19 @@ impl PreservationPreference {
     /// `used_mask` already marked saved by earlier assignments.
     pub(crate) fn pick(&self, mask: u128, used_mask: u128) -> RegisterViewId {
         debug_assert!(mask != 0);
+        if self.avoid_mask != 0 {
+            let unpreserved = mask & !self.preserved_somewhere_mask;
+            let scratch = unpreserved & !self.avoid_mask;
+            if scratch != 0 {
+                return RegisterViewId(scratch.trailing_zeros() as u16);
+            }
+            if unpreserved != 0 {
+                // When forced to spill into argument registers, consume higher
+                // argument slots first (e.g., x7..x0 / r9..rdi) so low argument
+                // registers stay un-clobbered for direct callers.
+                return RegisterViewId((127 - unpreserved.leading_zeros()) as u16);
+            }
+        }
         let tiers = [
             mask & !self.preserved_somewhere_mask,
             mask & used_mask,
@@ -167,8 +195,8 @@ impl PreservationPreference {
     pub(crate) fn slice_cost(&self, view: RegisterViewId, used: &[bool]) -> u8 {
         let index = usize::from(view.0);
         let cost = self.static_cost.get(index).copied().unwrap_or(0);
-        if cost != 0 && used.get(index).copied().unwrap_or(false) {
-            1
+        if cost >= 3 && used.get(index).copied().unwrap_or(false) {
+            2
         } else {
             cost
         }
@@ -182,7 +210,7 @@ impl PreservationPreference {
             return;
         };
         for (other, other_units) in self.write_units.iter().enumerate() {
-            if self.static_cost[other] != 0
+            if self.static_cost[other] >= 3
                 && other_units
                     .iter()
                     .any(|unit| units.binary_search(unit).is_ok())
