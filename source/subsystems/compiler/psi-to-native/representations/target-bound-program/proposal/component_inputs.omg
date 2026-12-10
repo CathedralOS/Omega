@@ -1,0 +1,629 @@
+// Component export selection, ComponentImport admission, Independent provider roster validation,
+// and cross-artifact native component call admission.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/proposal/src/component_inputs/{selected_exports.rs,component_inputs.rs}` 1:1.
+
+public const COMP_OK: u32 = 0u32;
+public const COMP_ERR_EMPTY_PROVIDER_TYPE: u32 = 1u32;
+public const COMP_ERR_INVALID_PLAN: u32 = 2u32;
+public const COMP_ERR_UNCHECKED_ROW: u32 = 3u32;
+public const COMP_ERR_MISSING_REALIZATION: u32 = 4u32;
+public const COMP_ERR_MISSING_EXPORT: u32 = 5u32;
+public const COMP_ERR_UNRESOLVED_INSTALLATION_ROWS: u32 = 6u32;
+public const COMP_ERR_INDEPENDENT_IMPORT_MISSING: u32 = 7u32;
+public const COMP_ERR_IMPORT_ROSTER_DRIFT: u32 = 8u32;
+public const COMP_ERR_EXPORT_INDEX_ABSENT: u32 = 9u32;
+public const COMP_ERR_PRODUCER_MISMATCH: u32 = 10u32;
+public const COMP_ERR_CALLING_APP_MISSING: u32 = 11u32;
+public const COMP_ERR_CALLING_APP_COMPETING: u32 = 12u32;
+public const COMP_ERR_STALE_REPORT_FINGERPRINT: u32 = 13u32;
+public const COMP_ERR_CALLING_APPS_DIFFER: u32 = 14u32;
+public const COMP_ERR_CAPACITY: u32 = 15u32;
+
+public const COMP_MODE_LOCAL: u8 = 0u8;
+public const COMP_MODE_INDEPENDENT: u8 = 1u8;
+
+public data PlanExportRow [copy] {
+    is_checked_adapter: bool;
+    candidate_count: u64;
+    first_candidate_pos: u64;
+}
+
+public data ComponentCandidateExport [copy] {
+    position: u64;
+    exported: bool;
+    boundary_id: u64;
+    requirement_hash: u64;
+    abi_hash: u64;
+    provider_identity_hash: u64;
+    provider_decl_hash: u64;
+    candidate_machine: u64;
+}
+
+public data SelectedExportPositionsOutcome [copy] {
+    status: u32;
+    len: u64;
+}
+
+public data ProviderSelectionChoice [copy] {
+    target_id: u32;
+    composition_mode: u8;
+    schema_hash: u64;
+    provider_package_hash: u64;
+    provider_identity_hash: u64;
+    provider_decl_hash: u64;
+    provider_app_hash: u64;
+}
+
+public data SelectedPlanDescriptor [copy] {
+    target_id: u32;
+    schema_hash: u64;
+    provider_package_hash: u64;
+    provider_identity_hash: u64;
+    provider_decl_hash: u64;
+    provider_app_hash: u64;
+    plan_digest: u64;
+}
+
+public data ComponentImportHeader [copy] {
+    receiver_psi: u64;
+    plan_digest: u64;
+    component_artifact: u64;
+    call_count: u64;
+}
+
+public data ComponentExportCallEntry [copy] {
+    export_id: u64;
+    abi_hash: u64;
+}
+
+public data LocalAdaptersCheckOutcome [copy] {
+    status: u32;
+    imported_len: u64;
+}
+
+public data ComponentCallingApp [copy] {
+    abi_hash: u64;
+    target_id: u32;
+    is_native_policy: bool;
+    commitment: u64;
+    recomputed_commitment: u64;
+    report_fingerprint: u64;
+    dispatch_only_formal: bool;
+}
+
+public data ComponentCallAdmissionResult [copy] {
+    status: u32;
+    export_id: u64;
+    plan_digest: u64;
+    application_index: u64;
+}
+
+machine collect_row_candidates_loop(
+    candidates: @[ComponentCandidateExport],
+    cand_count: u64,
+    base: u64,
+    count: u64,
+    offset: u64,
+    out_len: u64,
+    out: @mutable [u64]
+) -> SelectedExportPositionsOutcome
+    requires cand_count <= candidates.length && base < cand_count && count <= cand_count - base && offset <= count && out_len <= out.length
+    terminates?
+{
+    transition (offset >= count) {
+        true -> SelectedExportPositionsOutcome { status: COMP_OK, len: out_len },
+        false -> {
+            let cand: ComponentCandidateExport = candidates[base + offset];
+            transition (!cand.exported) {
+                true -> SelectedExportPositionsOutcome { status: COMP_ERR_MISSING_EXPORT, len: out_len },
+                false -> {
+                    transition (out_len >= out.length) {
+                        true -> SelectedExportPositionsOutcome { status: COMP_ERR_CAPACITY, len: out_len },
+                        false -> {
+                            out[out_len] = cand.position;
+                            collect_row_candidates_loop(candidates, cand_count, base, count, offset + 1u64, out_len + 1u64, out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_plan_rows_loop(
+    rows: @[PlanExportRow],
+    row_count: u64,
+    candidates: @[ComponentCandidateExport],
+    cand_count: u64,
+    idx: u64,
+    out_len: u64,
+    out: @mutable [u64]
+) -> SelectedExportPositionsOutcome
+    requires row_count <= rows.length && cand_count <= candidates.length && idx <= row_count && out_len <= out.length
+    terminates?
+{
+    transition (idx >= row_count) {
+        true -> SelectedExportPositionsOutcome { status: COMP_OK, len: out_len },
+        false -> {
+            let row: PlanExportRow = rows[idx];
+            transition (!row.is_checked_adapter) {
+                true -> SelectedExportPositionsOutcome { status: COMP_ERR_UNCHECKED_ROW, len: out_len },
+                false -> {
+                    transition (row.candidate_count == 0u64) {
+                        true -> SelectedExportPositionsOutcome { status: COMP_ERR_MISSING_REALIZATION, len: out_len },
+                        false -> {
+                            transition (row.first_candidate_pos >= cand_count || row.candidate_count > cand_count - row.first_candidate_pos) {
+                                true -> SelectedExportPositionsOutcome { status: COMP_ERR_INVALID_PLAN, len: out_len },
+                                false -> {
+                                    let step: SelectedExportPositionsOutcome = collect_row_candidates_loop(
+                                        candidates,
+                                        cand_count,
+                                        row.first_candidate_pos,
+                                        row.candidate_count,
+                                        0u64,
+                                        out_len,
+                                        out
+                                    );
+                                    transition (step.status != COMP_OK || step.len > out.length) {
+                                        true -> step,
+                                        false -> validate_plan_rows_loop(rows, row_count, candidates, cand_count, idx + 1u64, step.len, out)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine selected_plan_export_positions(
+    has_provider_type: bool,
+    schema_valid: bool,
+    rows: @[PlanExportRow],
+    row_count: u64,
+    candidates: @[ComponentCandidateExport],
+    cand_count: u64,
+    unresolved_install_dep_count: u64,
+    out: @mutable [u64]
+) -> SelectedExportPositionsOutcome
+    requires row_count <= rows.length && cand_count <= candidates.length
+    terminates?
+{
+    transition (!has_provider_type) {
+        true -> SelectedExportPositionsOutcome { status: COMP_ERR_EMPTY_PROVIDER_TYPE, len: 0u64 },
+        false -> {
+            transition (row_count == 0u64 || !schema_valid) {
+                true -> SelectedExportPositionsOutcome { status: COMP_ERR_INVALID_PLAN, len: 0u64 },
+                false -> {
+                    let res: SelectedExportPositionsOutcome = validate_plan_rows_loop(rows, row_count, candidates, cand_count, 0u64, 0u64, out);
+                    transition (res.status != COMP_OK) {
+                        true -> res,
+                        false -> {
+                            transition (unresolved_install_dep_count > 0u64) {
+                                true -> SelectedExportPositionsOutcome { status: COMP_ERR_UNRESOLVED_INSTALLATION_ROWS, len: res.len },
+                                false -> res
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine component_import_matches(
+    imp: ComponentImportHeader,
+    receiver_psi: u64,
+    plan_digest: u64
+) -> bool {
+    imp.receiver_psi == receiver_psi && imp.plan_digest == plan_digest
+}
+
+machine count_matching_imports_loop(
+    imports: @[ComponentImportHeader],
+    import_count: u64,
+    receiver_psi: u64,
+    plan_digest: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires import_count <= imports.length && idx <= import_count && acc <= idx
+    terminates?
+{
+    transition (idx >= import_count) {
+        true -> acc,
+        false -> {
+            let matched: bool = component_import_matches(imports[idx], receiver_psi, plan_digest);
+            let next_acc: u64 = match matched {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_matching_imports_loop(imports, import_count, receiver_psi, plan_digest, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine contains_digest_loop(
+    digests: @[u64],
+    len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires len <= digests.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> false,
+        false -> {
+            transition (digests[idx] == target) {
+                true -> true,
+                false -> contains_digest_loop(digests, len, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_all_imports_required_loop(
+    imports: @[ComponentImportHeader],
+    import_count: u64,
+    required: @[u64],
+    req_len: u64,
+    idx: u64
+) -> bool
+    requires import_count <= imports.length && req_len <= required.length && idx <= import_count
+    terminates?
+{
+    transition (idx >= import_count) {
+        true -> true,
+        false -> {
+            transition (!contains_digest_loop(required, req_len, imports[idx].plan_digest, 0u64)) {
+                true -> false,
+                false -> check_all_imports_required_loop(imports, import_count, required, req_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine match_choice_plans_loop(
+    receiver_psi: u64,
+    choice: ProviderSelectionChoice,
+    plans: @[SelectedPlanDescriptor],
+    plan_count: u64,
+    imports: @[ComponentImportHeader],
+    import_count: u64,
+    plan_idx: u64,
+    req_len: u64,
+    required: @mutable [u64]
+) -> LocalAdaptersCheckOutcome
+    requires plan_count <= plans.length && import_count <= imports.length && plan_idx <= plan_count && req_len <= required.length
+    terminates?
+{
+    transition (plan_idx >= plan_count) {
+        true -> LocalAdaptersCheckOutcome { status: COMP_OK, imported_len: req_len },
+        false -> {
+            let plan: SelectedPlanDescriptor = plans[plan_idx];
+            let matched: bool = plan.target_id == choice.target_id && plan.provider_package_hash == choice.provider_package_hash && plan.provider_identity_hash == choice.provider_identity_hash
+                && plan.provider_decl_hash == choice.provider_decl_hash && plan.provider_app_hash == choice.provider_app_hash && plan.schema_hash == choice.schema_hash;
+            transition (!matched) {
+                true -> match_choice_plans_loop(receiver_psi, choice, plans, plan_count, imports, import_count, plan_idx + 1u64, req_len, required),
+                false -> {
+                    let count: u64 = count_matching_imports_loop(imports, import_count, receiver_psi, plan.plan_digest, 0u64, 0u64);
+                    transition (count != 1u64) {
+                        true -> LocalAdaptersCheckOutcome {
+                                status: COMP_ERR_INDEPENDENT_IMPORT_MISSING,
+                                imported_len: req_len
+                            },
+                        false -> {
+                            transition (req_len >= required.length) {
+                                true -> LocalAdaptersCheckOutcome { status: COMP_ERR_CAPACITY, imported_len: req_len },
+                                false -> {
+                                    required[req_len] = plan.plan_digest;
+                                    match_choice_plans_loop(
+                                        receiver_psi,
+                                        choice,
+                                        plans,
+                                        plan_count,
+                                        imports,
+                                        import_count,
+                                        plan_idx + 1u64,
+                                        req_len + 1u64,
+                                        required
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_independent_imports_loop(
+    receiver_psi: u64,
+    target_id: u32,
+    choices: @[ProviderSelectionChoice],
+    choice_count: u64,
+    plans: @[SelectedPlanDescriptor],
+    plan_count: u64,
+    imports: @[ComponentImportHeader],
+    import_count: u64,
+    choice_idx: u64,
+    req_len: u64,
+    required: @mutable [u64]
+) -> LocalAdaptersCheckOutcome
+    requires choice_count <= choices.length
+        && plan_count <= plans.length
+        && import_count <= imports.length
+        && choice_idx <= choice_count
+        && req_len <= required.length
+    terminates?
+{
+    transition (choice_idx >= choice_count) {
+        true -> {
+            transition (req_len != import_count || !check_all_imports_required_loop(imports, import_count, required, req_len, 0u64)) {
+                true -> LocalAdaptersCheckOutcome { status: COMP_ERR_IMPORT_ROSTER_DRIFT, imported_len: req_len },
+                false -> LocalAdaptersCheckOutcome { status: COMP_OK, imported_len: req_len }
+            }
+        },
+        false -> {
+            let choice: ProviderSelectionChoice = choices[choice_idx];
+            transition (choice.target_id != target_id || choice.composition_mode != COMP_MODE_INDEPENDENT) {
+                true ->
+                    collect_independent_imports_loop(
+                        receiver_psi,
+                        target_id,
+                        choices,
+                        choice_count,
+                        plans,
+                        plan_count,
+                        imports,
+                        import_count,
+                        choice_idx + 1u64,
+                        req_len,
+                        required
+                    ),
+                false -> {
+                    let step: LocalAdaptersCheckOutcome = match_choice_plans_loop(
+                        receiver_psi,
+                        choice,
+                        plans,
+                        plan_count,
+                        imports,
+                        import_count,
+                        0u64,
+                        req_len,
+                        required
+                    );
+                    transition (step.status != COMP_OK || step.imported_len > required.length) {
+                        true -> step,
+                        false ->
+                            collect_independent_imports_loop(
+                                receiver_psi,
+                                target_id,
+                                choices,
+                                choice_count,
+                                plans,
+                                plan_count,
+                                imports,
+                                import_count,
+                                choice_idx + 1u64,
+                                step.imported_len,
+                                required
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_local_adapters_roster(
+    receiver_psi: u64,
+    target_id: u32,
+    choices: @[ProviderSelectionChoice],
+    choice_count: u64,
+    plans: @[SelectedPlanDescriptor],
+    plan_count: u64,
+    imports: @[ComponentImportHeader],
+    import_count: u64,
+    out_imported_digests: @mutable [u64]
+) -> LocalAdaptersCheckOutcome
+    requires choice_count <= choices.length && plan_count <= plans.length && import_count <= imports.length
+    terminates?
+{
+    collect_independent_imports_loop(receiver_psi, target_id, choices, choice_count, plans, plan_count, imports, import_count, 0u64, 0u64, out_imported_digests)
+}
+
+machine find_one_component_app_loop(
+    apps: @[ComponentCallingApp],
+    app_count: u64,
+    abi_hash: u64,
+    target_id: u32,
+    has_expected: bool,
+    expected_commitment: u64,
+    expected_fingerprint: u64,
+    idx: u64,
+    found_count: u64,
+    found_idx: u64
+) -> ComponentCallAdmissionResult
+    requires app_count <= apps.length && idx <= app_count && found_count <= idx && found_idx <= app_count
+    terminates?
+{
+    transition (idx >= app_count) {
+        true -> {
+            transition (found_count == 0u64) {
+                true -> ComponentCallAdmissionResult {
+                        status: COMP_ERR_CALLING_APP_MISSING,
+                        export_id: 0u64,
+                        plan_digest: 0u64,
+                        application_index: app_count
+                    },
+                false -> {
+                    transition (found_count > 1u64 || found_idx >= app_count) {
+                        true ->
+                            ComponentCallAdmissionResult {
+                                status: COMP_ERR_CALLING_APP_COMPETING,
+                                export_id: 0u64,
+                                plan_digest: 0u64,
+                                application_index: app_count
+                            },
+                        false -> {
+                            transition (has_expected && apps[found_idx].report_fingerprint != expected_fingerprint) {
+                                true ->
+                                    ComponentCallAdmissionResult {
+                                        status: COMP_ERR_STALE_REPORT_FINGERPRINT,
+                                        export_id: 0u64,
+                                        plan_digest: 0u64,
+                                        application_index: app_count
+                                    },
+                                false -> ComponentCallAdmissionResult {
+                                        status: COMP_OK,
+                                        export_id: 0u64,
+                                        plan_digest: 0u64,
+                                        application_index: found_idx
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let row: ComponentCallingApp = apps[idx];
+            let policy_ok: bool = match has_expected {
+                true -> row.commitment == expected_commitment,
+                false -> row.is_native_policy
+            };
+            let matched: bool = row.abi_hash == abi_hash && row.target_id == target_id && policy_ok;
+            transition (matched) {
+                true ->
+                    find_one_component_app_loop(
+                        apps,
+                        app_count,
+                        abi_hash,
+                        target_id,
+                        has_expected,
+                        expected_commitment,
+                        expected_fingerprint,
+                        idx + 1u64,
+                        found_count + 1u64,
+                        idx
+                    ),
+                false ->
+                    find_one_component_app_loop(
+                        apps,
+                        app_count,
+                        abi_hash,
+                        target_id,
+                        has_expected,
+                        expected_commitment,
+                        expected_fingerprint,
+                        idx + 1u64,
+                        found_count,
+                        found_idx
+                    )
+            }
+        }
+    }
+}
+
+public machine admit_native_component_call(
+    imp: ComponentImportHeader,
+    imp_calls: @[ComponentExportCallEntry],
+    export_index: u64,
+    producer_artifact: u64,
+    producer_target_id: u32,
+    producer_root_is_component: bool,
+    producer_root_export_id: u64,
+    plan_digest: u64,
+    plan_target_id: u32,
+    has_expected_calling: bool,
+    expected_commitment: u64,
+    expected_fingerprint: u64,
+    producer_apps: @[ComponentCallingApp],
+    producer_app_count: u64,
+    receiver_apps: @[ComponentCallingApp],
+    receiver_app_count: u64
+) -> ComponentCallAdmissionResult
+    requires imp.call_count <= imp_calls.length && producer_app_count <= producer_apps.length && receiver_app_count <= receiver_apps.length
+    terminates?
+{
+    transition (export_index >= imp.call_count) {
+        true -> ComponentCallAdmissionResult {
+                status: COMP_ERR_EXPORT_INDEX_ABSENT,
+                export_id: 0u64,
+                plan_digest: 0u64,
+                application_index: 0u64
+            },
+        false -> {
+            let entry: ComponentExportCallEntry = imp_calls[export_index];
+            transition (imp.plan_digest != plan_digest || imp.component_artifact != producer_artifact || producer_target_id != plan_target_id
+                    || !producer_root_is_component || producer_root_export_id != entry.export_id) {
+                true -> ComponentCallAdmissionResult {
+                        status: COMP_ERR_PRODUCER_MISMATCH,
+                        export_id: 0u64,
+                        plan_digest: 0u64,
+                        application_index: 0u64
+                    },
+                false -> {
+                    let prod_res: ComponentCallAdmissionResult = find_one_component_app_loop(
+                        producer_apps,
+                        producer_app_count,
+                        entry.abi_hash,
+                        producer_target_id,
+                        has_expected_calling,
+                        expected_commitment,
+                        expected_fingerprint,
+                        0u64,
+                        0u64,
+                        producer_app_count
+                    );
+                    transition (prod_res.status != COMP_OK || prod_res.application_index >= producer_app_count) {
+                        true -> prod_res,
+                        false -> {
+                            let recv_res: ComponentCallAdmissionResult = find_one_component_app_loop(
+                                receiver_apps,
+                                receiver_app_count,
+                                entry.abi_hash,
+                                producer_target_id,
+                                has_expected_calling,
+                                expected_commitment,
+                                expected_fingerprint,
+                                0u64,
+                                0u64,
+                                receiver_app_count
+                            );
+                            transition (recv_res.status != COMP_OK || recv_res.application_index >= receiver_app_count) {
+                                true -> recv_res,
+                                false -> {
+                                    let p: ComponentCallingApp = producer_apps[prod_res.application_index];
+                                    let r: ComponentCallingApp = receiver_apps[recv_res.application_index];
+                                    transition (p.abi_hash != r.abi_hash || p.target_id != r.target_id || p.commitment != r.commitment || p.report_fingerprint != r.report_fingerprint
+                                            || p.dispatch_only_formal || p.recomputed_commitment != p.commitment) {
+                                        true ->
+                                            ComponentCallAdmissionResult {
+                                                status: COMP_ERR_CALLING_APPS_DIFFER,
+                                                export_id: 0u64,
+                                                plan_digest: 0u64,
+                                                application_index: 0u64
+                                            },
+                                        false ->
+                                            ComponentCallAdmissionResult {
+                                                status: COMP_OK,
+                                                export_id: entry.export_id,
+                                                plan_digest: imp.plan_digest,
+                                                application_index: prod_res.application_index
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

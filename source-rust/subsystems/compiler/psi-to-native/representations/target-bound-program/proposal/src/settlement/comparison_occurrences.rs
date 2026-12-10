@@ -76,7 +76,12 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
                 "Terminal proposal must retain every IEEE comparison occurrence exactly once",
             );
         }
-        comparisons.sort_unstable_by_key(|(machine, operation)| (machine.id, operation.id));
+        if occurrences.is_empty() {
+            return Ok(());
+        }
+        if comparisons.len() > 1 {
+            comparisons.sort_unstable_by_key(|(machine, operation)| (machine.id, operation.id));
+        }
         let mut computed_digests: Vec<
             Option<semantic_vocabulary::provider_identity::ProviderPlanDigest>,
         > = if plan_digests.is_some_and(|digests| digests.len() == plans.len()) {
@@ -213,7 +218,9 @@ impl TerminalIntegerComparisonOccurrenceProposal {
             .iter()
             .map(|machine| (machine.id, machine))
             .collect::<Vec<_>>();
-        machines_by_id.sort_unstable_by_key(|(id, _)| *id);
+        if machines_by_id.len() > 1 {
+            machines_by_id.sort_unstable_by_key(|(id, _)| *id);
+        }
         let mut computed_digests: Vec<
             Option<semantic_vocabulary::provider_identity::ProviderPlanDigest>,
         > = if plan_digests.is_some_and(|digests| digests.len() == plans.len()) {
@@ -388,7 +395,9 @@ fn sorted_scalar_declarations(
         )
         .map(|declaration| (declaration.id, declaration.scalar_type))
         .collect::<Vec<_>>();
-    scalars.sort_unstable_by_key(|(id, _)| *id);
+    if scalars.len() > 1 {
+        scalars.sort_unstable_by_key(|(id, _)| *id);
+    }
     scalars
 }
 
@@ -422,20 +431,38 @@ impl<'a> IndexedComparisonMachine<'a> {
     fn new(machine: &'a terminal_psi::TerminalMachine) -> Self {
         let mut operations = Vec::new();
         let mut boolean_nots = Vec::new();
+        let mut scalars: Vec<(semantic_vocabulary::ValueId, ScalarType)> = machine
+            .parameters
+            .iter()
+            .map(|declaration| (declaration.id, declaration.scalar_type))
+            .collect();
         for block in &machine.blocks {
+            for parameter in &block.parameters {
+                scalars.push((parameter.id, parameter.scalar_type));
+            }
             for operation in &block.operations {
                 operations.push((operation.id, operation));
+                if let Some(result) = operation.result.scalar() {
+                    scalars.push((result.id, result.scalar_type));
+                }
                 if let terminal_psi::OperationKind::BooleanNot { operand } = operation.kind {
                     boolean_nots.push(operand);
                 }
             }
         }
-        operations.sort_unstable_by_key(|(id, _)| *id);
-        boolean_nots.sort_unstable();
+        if operations.len() > 1 {
+            operations.sort_unstable_by_key(|(id, _)| *id);
+        }
+        if boolean_nots.len() > 1 {
+            boolean_nots.sort_unstable();
+        }
+        if scalars.len() > 1 {
+            scalars.sort_unstable_by_key(|(id, _)| *id);
+        }
         Self {
             machine_ptr: machine as *const terminal_psi::TerminalMachine,
             operations,
-            scalars: sorted_scalar_declarations(machine),
+            scalars,
             boolean_nots,
         }
     }
@@ -482,15 +509,34 @@ fn validate_comparison_scope(
     if remaining == 0 {
         return Ok(());
     }
-    let mut matched = vec![false; remaining];
+    if remaining <= 256 {
+        let mut matched = [0u64; 4];
+        for machine in &module.machines {
+            if let Ok(position) = execution_machines.binary_search(&machine.id) {
+                let bit = 1u64 << (position & 63);
+                let word = &mut matched[position >> 6];
+                if (*word & bit) == 0 {
+                    *word |= bit;
+                    remaining -= 1;
+                    if remaining == 0 {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        return Err(invalid_scope);
+    }
+    let mut matched = vec![0u64; remaining.div_ceil(64)];
     for machine in &module.machines {
-        if let Ok(position) = execution_machines.binary_search(&machine.id)
-            && !matched[position]
-        {
-            matched[position] = true;
-            remaining -= 1;
-            if remaining == 0 {
-                return Ok(());
+        if let Ok(position) = execution_machines.binary_search(&machine.id) {
+            let bit = 1u64 << (position & 63);
+            let word = &mut matched[position >> 6];
+            if (*word & bit) == 0 {
+                *word |= bit;
+                remaining -= 1;
+                if remaining == 0 {
+                    return Ok(());
+                }
             }
         }
     }

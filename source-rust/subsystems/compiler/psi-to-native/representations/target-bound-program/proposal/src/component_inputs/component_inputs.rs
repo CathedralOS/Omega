@@ -75,7 +75,7 @@ impl ComponentImport {
         })
     }
 
-    pub fn plan(&self) -> build_providers::plans::ProviderPlanDigest {
+    pub const fn plan(&self) -> build_providers::plans::ProviderPlanDigest {
         self.plan
     }
     pub fn matches(
@@ -85,7 +85,7 @@ impl ComponentImport {
     ) -> bool {
         self.receiver == receiver && self.plan == plan.identity_digest()
     }
-    pub fn component(&self) -> &Arc<VerifiedComponent> {
+    pub const fn component(&self) -> &Arc<VerifiedComponent> {
         &self.component
     }
     pub fn calls(&self) -> &[psi_provider_selections::AdmittedComponentProvider] {
@@ -111,18 +111,18 @@ pub(super) fn local_adapters(
             continue;
         }
         let schema = module.service_schema(choice.schema_declaration, choice.schema_application)?;
+        let provider_identity = module.identities.text(choice.provider_identity);
+        let provider_declaration = module.identities.text(choice.provider_declaration);
+        let provider_application = choice
+            .provider_application
+            .and_then(|index| module.identities.text(index));
         for plan in selected.plans() {
             if plan.target != choice.target
-                || plan.schema.declaration.as_ref() != schema.surface.as_ref()
                 || plan.provider_type_package_identity != choice.provider_package
-                || Some(plan.provider_type.as_str())
-                    != module.identities.text(choice.provider_identity)
-                || plan.provider_declaration.as_deref()
-                    != module.identities.text(choice.provider_declaration)
-                || plan.application_identity()
-                    != choice
-                        .provider_application
-                        .and_then(|index| module.identities.text(index))
+                || Some(plan.provider_type.as_str()) != provider_identity
+                || plan.provider_declaration.as_deref() != provider_declaration
+                || plan.application_identity() != provider_application
+                || plan.schema.declaration.as_ref() != schema.surface.as_ref()
             {
                 continue;
             }
