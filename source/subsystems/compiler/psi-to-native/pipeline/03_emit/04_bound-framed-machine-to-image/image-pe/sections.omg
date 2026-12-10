@@ -1,0 +1,505 @@
+// Single-pass PE32+ section layout planner and 4 KiB-paged IMAGE_REL_BASED_DIR64
+// base relocation table emitter.
+// Mirrors `sections/sections.rs` and `sections/relocations.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use headers.omg as hdr;
+
+public const REL_BASED_ABSOLUTE: u16 = 0u16;
+public const REL_BASED_DIR64: u16 = 10u16;
+
+public data OptU32 [copy] {
+    some: bool;
+    value: u32;
+}
+
+public data OptU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+public data FinalImageLayout [copy] {
+    text_address: u64;
+    data_address: u64;
+    bss_address: u64;
+}
+
+public data PeSectionsPlan [copy] {
+    ok: bool;
+    text_virtual_size: u64;
+    rdata_virtual_size: u64;
+    has_rdata: bool;
+    has_data: bool;
+    has_reloc: bool;
+    has_bss: bool;
+    section_count: u64;
+    headers_size: u64;
+    text_raw_size: u64;
+    rdata_raw_size: u64;
+    data_raw_size: u64;
+    reloc_raw_size: u64;
+    text_raw: u64;
+    rdata_raw: u64;
+    data_raw: u64;
+    reloc_raw: u64;
+    rdata_rva: u32;
+    data_rva: u32;
+    reloc_rva: u32;
+    bss_rva: u32;
+    size_of_image: u32;
+}
+
+public data RelocEmitResult [copy] {
+    ok: bool;
+    written: u64;
+}
+
+public machine align_to_u64(
+    value: u64,
+    alignment: u64
+) -> OptU64 {
+    transition alignment == 0u64 {
+        true -> OptU64 { some: false, value: 0u64 },
+        _ -> {
+            let rem: u64 = value % alignment;
+            transition rem == 0u64 {
+                true -> OptU64 { some: true, value: value },
+                _ -> {
+                    let pad: u64 = alignment - rem;
+                    transition value > 18446744073709551615u64 - pad {
+                        true -> OptU64 { some: false, value: 0u64 },
+                        _ -> OptU64 { some: true, value: value + pad }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `next_section_rva`: refuses any section whose aligned end overflows u32.
+public machine next_section_rva(
+    start: u32,
+    size: u64
+) -> OptU32 {
+    transition size > 4294967295u64 {
+        true -> OptU32 { some: false, value: 0u32 },
+        _ -> {
+            let sz32: u32 = size as u32;
+            transition start > 4294967295u32 - sz32 {
+                true -> OptU32 { some: false, value: 0u32 },
+                _ -> {
+                    let end: u32 = start + sz32;
+                    let align32: u32 = |hdr|::SECTION_ALIGNMENT as u32;
+                    let rem: u32 = end % align32;
+                    transition rem == 0u32 {
+                        true -> OptU32 { some: true, value: end },
+                        _ -> {
+                            let pad: u32 = align32 - rem;
+                            transition end > 4294967295u32 - pad {
+                                true -> OptU32 { some: false, value: 0u32 },
+                                _ -> OptU32 { some: true, value: end + pad }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine final_image_layout(
+    plan: PeSectionsPlan
+) -> FinalImageLayout {
+    FinalImageLayout {
+        text_address: |hdr|::IMAGE_BASE + (|hdr|::TEXT_RVA as u64),
+        data_address: |hdr|::IMAGE_BASE + (plan.data_rva as u64),
+        bss_address: |hdr|::IMAGE_BASE + (plan.bss_rva as u64)
+    }
+}
+
+// Mirrors `plan_pe_sections` in `sections/sections.rs`.
+public machine plan_pe_sections(
+    text_len: u64,
+    rdata_virtual_size: u64,
+    data_len: u64,
+    reloc_len: u64,
+    bss_size: u64
+) -> PeSectionsPlan {
+    let fail_plan: PeSectionsPlan = PeSectionsPlan {
+        ok: false,
+        text_virtual_size: 0u64,
+        rdata_virtual_size: 0u64,
+        has_rdata: false,
+        has_data: false,
+        has_reloc: false,
+        has_bss: false,
+        section_count: 0u64,
+        headers_size: 0u64,
+        text_raw_size: 0u64,
+        rdata_raw_size: 0u64,
+        data_raw_size: 0u64,
+        reloc_raw_size: 0u64,
+        text_raw: 0u64,
+        rdata_raw: 0u64,
+        data_raw: 0u64,
+        reloc_raw: 0u64,
+        rdata_rva: 0u32,
+        data_rva: 0u32,
+        reloc_rva: 0u32,
+        bss_rva: 0u32,
+        size_of_image: 0u32
+    };
+    let rdata_rva: OptU32 = next_section_rva(|hdr|::TEXT_RVA, text_len);
+    transition rdata_rva.some {
+        false -> fail_plan,
+        _ -> {
+            let data_rva: OptU32 = next_section_rva(rdata_rva.value, rdata_virtual_size);
+            transition data_rva.some {
+                false -> fail_plan,
+                _ -> {
+                    let reloc_rva: OptU32 = next_section_rva(data_rva.value, data_len);
+                    transition reloc_rva.some {
+                        false -> fail_plan,
+                        _ -> {
+                            let bss_rva: OptU32 = next_section_rva(reloc_rva.value, reloc_len);
+                            transition bss_rva.some {
+                                false -> fail_plan,
+                                _ -> {
+                                    let size_of_image: OptU32 = next_section_rva(bss_rva.value, bss_size);
+                                    transition size_of_image.some {
+                                        false -> fail_plan,
+                                        _ ->
+                                            finish_plan(
+                                                text_len,
+                                                rdata_virtual_size,
+                                                data_len,
+                                                reloc_len,
+                                                bss_size,
+                                                rdata_rva.value,
+                                                data_rva.value,
+                                                reloc_rva.value,
+                                                bss_rva.value,
+                                                size_of_image.value,
+                                                fail_plan
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_plan(
+        text_len: u64,
+        rdata_virtual_size: u64,
+        data_len: u64,
+        reloc_len: u64,
+        bss_size: u64,
+        rdata_rva: u32,
+        data_rva: u32,
+        reloc_rva: u32,
+        bss_rva: u32,
+        size_of_image: u32,
+        fail_plan: PeSectionsPlan
+    ) -> PeSectionsPlan {
+        let has_rdata: bool = rdata_virtual_size > 0u64;
+        let has_data: bool = data_len > 0u64;
+        let has_reloc: bool = reloc_len > 0u64;
+        let has_bss: bool = bss_size > 0u64;
+        let c_rdata: u64 = match has_rdata {
+            true -> 1u64,
+            _ -> 0u64
+        };
+        let c_data: u64 = match has_data {
+            true -> 1u64,
+            _ -> 0u64
+        };
+        let c_reloc: u64 = match has_reloc {
+            true -> 1u64,
+            _ -> 0u64
+        };
+        let c_bss: u64 = match has_bss {
+            true -> 1u64,
+            _ -> 0u64
+        };
+        let section_count: u64 = 1u64 + c_rdata + c_data + c_reloc + c_bss;
+        let sec_hdr_bytes: u64 = match section_count {
+            1u64 -> 40u64,
+            2u64 -> 80u64,
+            3u64 -> 120u64,
+            4u64 -> 160u64,
+            _ -> 200u64
+        };
+        let raw_hdr_bytes: u64 = |hdr|::DOS_HEADER_SIZE + 4u64 + |hdr|::COFF_HEADER_SIZE + |hdr|::OPTIONAL_HEADER_SIZE + sec_hdr_bytes;
+        let headers_size: OptU64 = align_to_u64(raw_hdr_bytes, |hdr|::FILE_ALIGNMENT);
+        let text_raw_size: OptU64 = align_to_u64(text_len, |hdr|::FILE_ALIGNMENT);
+        let rdata_raw_size: OptU64 = align_to_u64(rdata_virtual_size, |hdr|::FILE_ALIGNMENT);
+        let data_raw_size: OptU64 = align_to_u64(data_len, |hdr|::FILE_ALIGNMENT);
+        let reloc_raw_size: OptU64 = align_to_u64(reloc_len, |hdr|::FILE_ALIGNMENT);
+        transition !headers_size.some || !text_raw_size.some || !rdata_raw_size.some || !data_raw_size.some || !reloc_raw_size.some {
+            true -> fail_plan,
+            _ -> {
+                let text_raw: u64 = headers_size.value;
+                transition text_raw_size.value > 18446744073709551615u64 - text_raw {
+                    true -> fail_plan,
+                    _ -> {
+                        let rdata_raw: u64 = text_raw + text_raw_size.value;
+                        transition rdata_raw_size.value > 18446744073709551615u64 - rdata_raw {
+                            true -> fail_plan,
+                            _ -> {
+                                let data_raw: u64 = rdata_raw + rdata_raw_size.value;
+                                transition data_raw_size.value > 18446744073709551615u64 - data_raw {
+                                    true -> fail_plan,
+                                    _ -> {
+                                        let reloc_raw: u64 = data_raw + data_raw_size.value;
+                                        PeSectionsPlan {
+                                            ok: true,
+                                            text_virtual_size: text_len,
+                                            rdata_virtual_size: rdata_virtual_size,
+                                            has_rdata: has_rdata,
+                                            has_data: has_data,
+                                            has_reloc: has_reloc,
+                                            has_bss: has_bss,
+                                            section_count: section_count,
+                                            headers_size: headers_size.value,
+                                            text_raw_size: text_raw_size.value,
+                                            rdata_raw_size: rdata_raw_size.value,
+                                            data_raw_size: data_raw_size.value,
+                                            reloc_raw_size: reloc_raw_size.value,
+                                            text_raw: text_raw,
+                                            rdata_raw: rdata_raw,
+                                            data_raw: data_raw,
+                                            reloc_raw: reloc_raw,
+                                            rdata_rva: rdata_rva,
+                                            data_rva: data_rva,
+                                            reloc_rva: reloc_rva,
+                                            bss_rva: bss_rva,
+                                            size_of_image: size_of_image
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `build_base_relocations`: sorts `rvas[0..count]` ascending and writes
+// 4 KiB-paged DIR64 blocks with even entry padding directly into `out`.
+public machine build_base_relocations(
+    rvas: @mutable [u32],
+    count: u64,
+    out: @mutable [u8]
+) -> RelocEmitResult
+    requires count <= rvas.length
+    terminates?
+{
+    transition count == 0u64 {
+        true -> RelocEmitResult { ok: true, written: 0u64 },
+        _ -> {
+            sort_rvas(rvas, 1u64, count);
+            emit_pages(rvas, count, 0u64, out, 0u64)
+        }
+    }
+
+    machine sort_rvas(
+        rvas: @mutable [u32],
+        i: u64,
+        len: u64
+    )
+        requires i <= len && len <= rvas.length
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let key: u32 = rvas[i];
+                insert_key(rvas, i, key);
+                sort_rvas(rvas, i + 1u64, len)
+            },
+            _ -> done()
+        }
+    }
+
+    machine insert_key(
+        rvas: @mutable [u32],
+        j: u64,
+        key: u32
+    )
+        requires j < rvas.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u32 = rvas[j - 1u64];
+                transition prev > key {
+                    true -> {
+                        rvas[j] = prev;
+                        insert_key(rvas, j - 1u64, key)
+                    },
+                    _ -> {
+                        rvas[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                rvas[0u64] = key;
+            }
+        }
+    }
+
+    machine page_of(
+        rva: u32
+    ) -> u32 {
+        rva & 4294963200u32 // !0xFFF
+    }
+
+    machine find_page_end(
+        rvas: @[u32],
+        idx: u64,
+        len: u64,
+        page: u32
+    ) -> u64
+        requires idx <= len && len <= rvas.length
+        terminates?
+    {
+        transition idx < len {
+            true -> {
+                transition page_of(rvas[idx]) == page {
+                    true -> find_page_end(rvas, idx + 1u64, len, page),
+                    _ -> idx
+                }
+            },
+            _ -> idx
+        }
+    }
+
+    machine emit_entries(
+        rvas: @[u32],
+        i: u64,
+        end: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> RelocEmitResult
+        requires i <= end && end <= rvas.length
+        terminates?
+    {
+        transition i < end {
+            true -> {
+                let off12: u16 = (rvas[i] & 4095u32) as u16;
+                let word: u16 = (REL_BASED_DIR64 << 12u16) | off12;
+                let r: |cb|::WriteResult = |cb|::write_u16(out, pos, word);
+                transition r.ok {
+                    true -> emit_entries(rvas, i + 1u64, end, out, r.next_pos),
+                    _ -> RelocEmitResult { ok: false, written: pos }
+                }
+            },
+            _ -> RelocEmitResult { ok: true, written: pos }
+        }
+    }
+
+    machine emit_pages(
+        rvas: @[u32],
+        len: u64,
+        idx: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> RelocEmitResult
+        requires idx <= len && len <= rvas.length
+        terminates?
+    {
+        transition idx < len {
+            true -> {
+                let page: u32 = page_of(rvas[idx]);
+                let block_end: u64 = find_page_end(rvas, idx, len, page);
+                transition block_end <= idx {
+                    true -> RelocEmitResult { ok: false, written: pos },
+                    _ -> {
+                        transition block_end > len {
+                            true -> RelocEmitResult { ok: false, written: pos },
+                            _ -> {
+                                let entry_count: u64 = block_end - idx;
+                                let odd: bool = (entry_count & 1u64) != 0u64;
+                                transition entry_count <= 1073741820u64 {
+                                    true -> emit_one_page(rvas, len, idx, block_end, page, entry_count, odd, out, pos),
+                                    _ -> RelocEmitResult { ok: false, written: pos }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> RelocEmitResult { ok: true, written: pos }
+        }
+    }
+
+    machine emit_one_page(
+        rvas: @[u32],
+        len: u64,
+        idx: u64,
+        block_end: u64,
+        page: u32,
+        entry_count: u64,
+        odd: bool,
+        out: @mutable [u8],
+        pos: u64
+    ) -> RelocEmitResult
+        requires idx <= block_end && block_end <= len && len <= rvas.length && entry_count <= 1073741820u64
+        terminates?
+    {
+        let entry_plus_one: u64 = entry_count + 1u64;
+        let word_count: u64 = match odd {
+            true -> entry_plus_one,
+            _ -> entry_count
+        };
+        let word_bytes: u64 = word_count + word_count;
+        let block_size: u64 = 8u64 + word_bytes;
+        let r1: |cb|::WriteResult = |cb|::write_u32(out, pos, page);
+        transition r1.ok {
+            false -> RelocEmitResult { ok: false, written: pos },
+            _ -> {
+                let r2: |cb|::WriteResult = |cb|::write_u32(out, r1.next_pos, block_size as u32);
+                transition r2.ok {
+                    false -> RelocEmitResult { ok: false, written: pos },
+                    _ -> {
+                        let e_res: RelocEmitResult = emit_entries(rvas, idx, block_end, out, r2.next_pos);
+                        transition e_res.ok {
+                            false -> e_res,
+                            _ -> {
+                                let pad_res: RelocEmitResult = write_pad(out, e_res.written, odd);
+                                transition pad_res.ok {
+                                    false -> pad_res,
+                                    _ -> emit_pages(rvas, len, block_end, out, pad_res.written)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_pad(
+        out: @mutable [u8],
+        pos: u64,
+        odd: bool
+    ) -> RelocEmitResult
+        terminates?
+    {
+        transition odd {
+            true -> {
+                let r: |cb|::WriteResult = |cb|::write_u16(out, pos, REL_BASED_ABSOLUTE << 12u16);
+                RelocEmitResult { ok: r.ok, written: r.next_pos }
+            },
+            _ -> RelocEmitResult { ok: true, written: pos }
+        }
+    }
+
+    machine done() {
+    }
+}

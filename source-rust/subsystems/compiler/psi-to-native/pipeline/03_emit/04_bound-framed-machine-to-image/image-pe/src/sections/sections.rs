@@ -39,11 +39,11 @@ pub(crate) struct PeSections {
 }
 
 impl PeSections {
-    pub(crate) fn final_image_layout(&self) -> FinalImageLayout {
+    pub(crate) const fn final_image_layout(&self) -> FinalImageLayout {
         FinalImageLayout {
-            text_address: IMAGE_BASE + u64::from(TEXT_RVA),
-            data_address: IMAGE_BASE + u64::from(self.data_rva),
-            bss_address: IMAGE_BASE + u64::from(self.bss_rva),
+            text_address: IMAGE_BASE + TEXT_RVA as u64,
+            data_address: IMAGE_BASE + self.data_rva as u64,
+            bss_address: IMAGE_BASE + self.bss_rva as u64,
         }
     }
 }

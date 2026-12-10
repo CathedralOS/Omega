@@ -246,10 +246,11 @@ pub(crate) fn emit_pe(
         (0, 0)
     };
 
-    let mut header = Vec::with_capacity(sections.text_raw);
-    write_dos_header(&mut header);
+    let file_size = sections.reloc_raw + sections.reloc_raw_size;
+    let mut bytes = Vec::with_capacity(file_size);
+    write_dos_header(&mut bytes);
     write_pe_headers(
-        &mut header,
+        &mut bytes,
         PeHeaderInput {
             isa,
             section_count: sections.section_count,
@@ -280,7 +281,7 @@ pub(crate) fn emit_pe(
         },
     );
     write_section_header(
-        &mut header,
+        &mut bytes,
         ".text",
         sections.text_virtual_size,
         TEXT_RVA,
@@ -290,7 +291,7 @@ pub(crate) fn emit_pe(
     );
     if sections.has_rdata {
         write_section_header(
-            &mut header,
+            &mut bytes,
             ".rdata",
             sections.rdata_virtual_size,
             sections.rdata_rva,
@@ -301,7 +302,7 @@ pub(crate) fn emit_pe(
     }
     if sections.has_data {
         write_section_header(
-            &mut header,
+            &mut bytes,
             ".data",
             image.memory.data.len(),
             sections.data_rva,
@@ -312,7 +313,7 @@ pub(crate) fn emit_pe(
     }
     if sections.has_reloc {
         write_section_header(
-            &mut header,
+            &mut bytes,
             ".reloc",
             sections.reloc.bytes.len(),
             sections.reloc_rva,
@@ -323,7 +324,7 @@ pub(crate) fn emit_pe(
     }
     if sections.has_bss {
         write_section_header(
-            &mut header,
+            &mut bytes,
             ".bss",
             image.memory.bss_size,
             sections.bss_rva,
@@ -333,27 +334,24 @@ pub(crate) fn emit_pe(
         );
     }
 
-    header.resize(sections.text_raw, 0);
+    bytes.resize(sections.text_raw, 0);
     let text = sections.text_raw..sections.text_raw + image.memory.text.len();
     let data = sections.data_raw..sections.data_raw + image.memory.data.len();
-    let file_size = sections.reloc_raw + sections.reloc_raw_size;
-    let mut bytes = image.memory.text;
-    bytes.reserve_exact(file_size - bytes.len());
-    bytes.splice(..0, header);
+    bytes.extend_from_slice(&image.memory.text);
     bytes.resize(sections.text_raw + sections.text_raw_size, 0);
     if sections.has_rdata {
         bytes.resize(sections.rdata_raw, 0);
-        bytes.extend(&rdata_bytes);
+        bytes.extend_from_slice(&rdata_bytes);
         bytes.resize(sections.rdata_raw + sections.rdata_raw_size, 0);
     }
     if sections.has_data {
         bytes.resize(sections.data_raw, 0);
-        bytes.extend(&image.memory.data);
+        bytes.extend_from_slice(&image.memory.data);
         bytes.resize(sections.data_raw + sections.data_raw_size, 0);
     }
     if sections.has_reloc {
         bytes.resize(sections.reloc_raw, 0);
-        bytes.extend(&sections.reloc.bytes);
+        bytes.extend_from_slice(&sections.reloc.bytes);
         bytes.resize(sections.reloc_raw + sections.reloc_raw_size, 0);
     }
 
