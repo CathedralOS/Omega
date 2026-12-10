@@ -12,6 +12,10 @@ fn invalid(reason: &str) -> Diagnostic {
         .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
 }
 
+fn uleb128_len(value: u64) -> usize {
+    ((64 - value.leading_zeros()).max(1) as usize).div_ceil(7)
+}
+
 pub(super) fn encode(exports: &[(Vec<u8>, u64)]) -> Result<Vec<u8>, Diagnostic> {
     let mut nodes = vec![Node::default()];
     for (name, address) in exports {
@@ -39,42 +43,58 @@ pub(super) fn encode(exports: &[(Vec<u8>, u64)]) -> Result<Vec<u8>, Diagnostic> 
         }
     }
     for node in &mut nodes {
+        if node.children.len() > usize::from(u8::MAX) {
+            return Err(invalid("node child count overflows"));
+        }
         node.children.sort_unstable_by_key(|(byte, _)| *byte);
     }
-    let encode_node = |node: &Node, offsets: &[usize]| -> Result<Vec<u8>, Diagnostic> {
-        let mut terminal = Vec::new();
-        if let Some(address) = node.address {
-            write_uleb128(&mut terminal, 0); // Regular symbol, no reexport/resolver flags.
-            write_uleb128(&mut terminal, address);
-        }
-        let mut bytes = Vec::new();
-        write_uleb128(&mut bytes, terminal.len() as u64);
-        bytes.extend(terminal);
-        bytes.push(
-            u8::try_from(node.children.len()).map_err(|_| invalid("node child count overflows"))?,
-        );
-        for (edge, child) in &node.children {
-            bytes.extend([*edge, 0]);
-            write_uleb128(&mut bytes, offsets[*child] as u64);
-        }
-        Ok(bytes)
-    };
-    let mut offsets = vec![0; nodes.len()];
+
+    let mut offsets = vec![0usize; nodes.len()];
+    let mut next = vec![0usize; nodes.len()];
+    let mut total_bytes = 0usize;
+    let mut converged = false;
     for _ in 0..nodes.len().saturating_mul(10).saturating_add(1) {
-        let mut next = Vec::with_capacity(nodes.len());
-        let mut bytes = Vec::new();
-        for node in &nodes {
-            next.push(bytes.len());
-            bytes.extend(encode_node(node, &offsets)?);
+        let mut cursor = 0usize;
+        for (slot, node) in next.iter_mut().zip(&nodes) {
+            *slot = cursor;
+            let terminal_len = node.address.map_or(0, |addr| 1 + uleb128_len(addr));
+            cursor += uleb128_len(terminal_len as u64) + terminal_len + 1;
+            for &(_, child) in &node.children {
+                cursor += 2 + uleb128_len(offsets[child] as u64);
+            }
         }
         if next == offsets {
-            return Ok(bytes);
+            total_bytes = cursor;
+            converged = true;
+            break;
         }
-        offsets = next;
+        std::mem::swap(&mut offsets, &mut next);
     }
-    Err(invalid(
-        "child-offset layout did not reach its finite fixed point",
-    ))
+    if !converged {
+        return Err(invalid(
+            "child-offset layout did not reach its finite fixed point",
+        ));
+    }
+
+    let mut bytes = Vec::with_capacity(total_bytes);
+    for node in &nodes {
+        if let Some(address) = node.address {
+            let terminal_len = 1 + uleb128_len(address);
+            write_uleb128(&mut bytes, terminal_len as u64);
+            write_uleb128(&mut bytes, 0); // Regular symbol, no reexport/resolver flags.
+            write_uleb128(&mut bytes, address);
+        } else {
+            bytes.push(0);
+        }
+        bytes.push(node.children.len() as u8);
+        for &(edge, child) in &node.children {
+            bytes.push(edge);
+            bytes.push(0);
+            write_uleb128(&mut bytes, offsets[child] as u64);
+        }
+    }
+    debug_assert_eq!(bytes.len(), total_bytes);
+    Ok(bytes)
 }
 
 fn unsigned(bytes: &[u8], cursor: &mut usize) -> Result<u64, Diagnostic> {

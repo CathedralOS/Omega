@@ -8,6 +8,8 @@ use isa.omg as misa;
 use code_signature.omg as cs;
 use plan.omg as mplan;
 use rebases.omg as mreb;
+use load_commands.omg as mlc;
+use exports.omg as mexp;
 
 public data MachoTestBufs {
     sha_state: |sha|::Sha256;
@@ -18,6 +20,12 @@ public data MachoTestBufs {
     sites: [|mreb|::MachoRebaseSite; 4];
     rebase_bytes: [u8; 64];
     data_bytes: [u8; 16];
+    cmd_buf: [u8; 1024];
+    trie_buf: [u8; 512];
+    export_pool: [u8; 128];
+    export_entries: [|mexp|::ExportEntry; 4];
+    trie_scratch: |mexp|::ExportTrieScratch;
+    val_scratch: |mexp|::ExportValidateScratch;
 }
 
 public data MachoTestFn = machine(bufs: @mutable MachoTestBufs) crashes? Trap terminates?;
@@ -338,4 +346,115 @@ public machine test_macho_rebase_encoding_and_pointer_validation(
 
     bufs.data_bytes[0] = bufs.data_bytes[0] ^ 1u8;
     assert_true(|mreb|::validate_patched_preferred_pointers(@bufs.sites[0..1], @bufs.data_bytes[0..8], 0x100001000u64, 0x100004000u64, 0x100005000u64) == |mreb|::REBASE_ERR_POINTER_MISMATCH);
+}
+
+machine read_le_u32_test(
+    bytes: @[u8],
+    off: u64
+) -> u32
+    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
+    reaches none
+{
+    |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
+}
+
+public machine test_macho_load_commands(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|mlc|::alignment_power(1u64) == 0u32 && |mlc|::alignment_power(8u64) == 3u32 && |mlc|::alignment_power(4096u64) == 12u32);
+
+    // Mirrors Rust `dylib_command_is_self_describing_and_8_byte_aligned`.
+    let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
+    let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(libsys);
+    assert_true(meta.current_version == (1351u32 << 16u32));
+    let dylib_end: u64 = |mlc|::write_macho_load_dylib_command(@mutable bufs.cmd_buf[..], 0u64, libsys, meta);
+    assert_true(dylib_end == 56u64 && dylib_end % 8u64 == 0u64);
+    assert_true(read_le_u32_test(@bufs.cmd_buf[..], 0u64) == |mlc|::LC_LOAD_DYLIB);
+    assert_true(read_le_u32_test(@bufs.cmd_buf[..], 4u64) == 56u32);
+    assert_true(bytes_eq(@bufs.cmd_buf[24..50], libsys) && bufs.cmd_buf[50] == 0u8);
+
+    // Mirrors Rust `dyld_info_retains_rebase_and_bind_ranges_independently`.
+    let dyld_end: u64 = |mlc|::write_macho_dyld_info_command(@mutable bufs.cmd_buf[..], 0u64, 0x8000u32, 5u32, 0x8005u32, 0u32);
+    assert_true(dyld_end == 48u64);
+    assert_true(read_le_u32_test(@bufs.cmd_buf[..], 0u64) == |mlc|::LC_DYLD_INFO_ONLY);
+    assert_true(read_le_u32_test(@bufs.cmd_buf[..], 8u64) == 0x8000u32);
+    assert_true(read_le_u32_test(@bufs.cmd_buf[..], 12u64) == 5u32);
+    assert_true(read_le_u32_test(@bufs.cmd_buf[..], 16u64) == 0x8005u32);
+    assert_true(read_le_u32_test(@bufs.cmd_buf[..], 20u64) == 0u32);
+
+    // Emit full Mach-O header + segments + dynamic + LINKEDIT sequence cleanly.
+    let p0: u64 = |mlc|::write_macho_executable_header(@mutable bufs.cmd_buf[..], 0u64, 10u32, 600u32, |misa|::MACHO_ISA_AARCH64);
+    let p1: u64 = |mlc|::write_macho_pagezero_segment(@mutable bufs.cmd_buf[..], p0);
+    let p2: u64 = |mlc|::write_macho_executable_text_segment(@mutable bufs.cmd_buf[..], p1, 0x400u64, 0x100u64, 0x4000u64, 0x4000u64);
+    let p3: u64 = |mlc|::write_macho_executable_data_segment(@mutable bufs.cmd_buf[..], p2, 0x4000u64, 16u64, 0x100004010u64, 8u64, 0x4000u64, 8u64);
+    assert_true(p3 == 488u64);
+    let p4: u64 = |mlc|::write_macho_linkedit_segment(@mutable bufs.cmd_buf[..], p3, 0x100008000u64, 0x8000u64, 0x4000u64, 0x4000u64);
+    let p5: u64 = |mlc|::write_macho_uuid_command(@mutable bufs.cmd_buf[..], p4);
+    let p6: u64 = |mlc|::write_macho_load_dylinker_command(@mutable bufs.cmd_buf[..], p5);
+    let p7: u64 = |mlc|::write_macho_main_command(@mutable bufs.cmd_buf[..], p6, 0x400u64);
+    let p8: u64 = |mlc|::write_macho_executable_build_version_command(@mutable bufs.cmd_buf[..], p7);
+    let p9: u64 = |mlc|::write_macho_symtab_command(@mutable bufs.cmd_buf[..], p8, 0u32, 0u32, 0u32, 0u32);
+    let p10: u64 = |mlc|::write_macho_dysymtab_command(@mutable bufs.cmd_buf[..], p9, 0u32);
+    let p11: u64 = |mlc|::write_macho_exports_trie_command(@mutable bufs.cmd_buf[..], p10, 0x8000u32, 32u32);
+    let p12: u64 = |mlc|::write_macho_code_signature_command(@mutable bufs.cmd_buf[..], p11, 0xc000u32, 256u32);
+    assert_true(p12 == 808u64);
+    assert_true(read_le_u32_test(@bufs.cmd_buf[..], 0u64) == |mlc|::MH_MAGIC_64);
+    assert_true(read_le_u32_test(@bufs.cmd_buf[..], 12u64) == |mlc|::MH_EXECUTE);
+}
+
+public machine test_macho_export_trie_encode_and_validate(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|mexp|::uleb128_encoded_len(0u64) == 1u64 && |mexp|::uleb128_encoded_len(127u64) == 1u64 && |mexp|::uleb128_encoded_len(128u64) == 2u64
+        && |mexp|::uleb128_encoded_len(16384u64) == 3u64);
+
+    // Encode 3 exports with shared prefixes ("_get_factory", "_get_data", "_cb").
+    copy_slice("_get_factory", @mutable bufs.export_pool[..], 0u64);
+    copy_slice("_get_data", @mutable bufs.export_pool[..], 16u64);
+    copy_slice("_cb", @mutable bufs.export_pool[..], 32u64);
+    bufs.export_entries[0] = |mexp|::ExportEntry { name_start: 0u64, name_len: 12u64, address: 0x4008u64 };
+    bufs.export_entries[1] = |mexp|::ExportEntry { name_start: 16u64, name_len: 9u64, address: 0x4010u64 };
+    bufs.export_entries[2] = |mexp|::ExportEntry { name_start: 32u64, name_len: 3u64, address: 0x4000u64 };
+
+    let enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
+        @bufs.export_pool[..],
+        @bufs.export_entries[0..3],
+        @mutable bufs.trie_scratch,
+        @mutable bufs.trie_buf[..]
+    );
+    assert_true(enc.status == |mexp|::EXPORT_OK && enc.bytes_written > 0u64 && enc.bytes_written < 512u64);
+
+    let val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@bufs.trie_buf[0..enc.bytes_written], @mutable bufs.val_scratch);
+    assert_true(val.status == |mexp|::EXPORT_OK && val.terminal_count == 3u64);
+
+    // Trailing unreachable byte must be rejected.
+    bufs.trie_buf[enc.bytes_written] = 0u8;
+    let trailing: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@bufs.trie_buf[0..enc.bytes_written + 1u64], @mutable bufs.val_scratch);
+    assert_true(trailing.status == |mexp|::EXPORT_ERR_BAD_COVERAGE);
+
+    // Duplicate exported name must be rejected by encoder.
+    bufs.export_entries[3] = bufs.export_entries[2];
+    let dup_enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
+        @bufs.export_pool[..],
+        @bufs.export_entries[0..4],
+        @mutable bufs.trie_scratch,
+        @mutable bufs.trie_buf[..]
+    );
+    assert_true(dup_enc.status == |mexp|::EXPORT_ERR_DUPLICATE_NAME);
+
+    // Self-referential cycle trie [0x00, 0x01, 'a', 0x00, 0x00] must be rejected.
+    let cycle_trie: [u8; 5] = [0x00u8, 0x01u8, 0x61u8, 0x00u8, 0x00u8];
+    assert_true(|mexp|::validate_export_trie_structure(@cycle_trie[..], @mutable bufs.val_scratch).status == |mexp|::EXPORT_ERR_CYCLE_OR_SHARED);
+
+    // Noncanonical ULEB128 [0x80, 0x00] must be rejected.
+    let bad_uleb: [u8; 2] = [0x80u8, 0x00u8];
+    assert_true(!|mexp|::read_canonical_uleb128(@bad_uleb[..], 0u64).ok);
 }
