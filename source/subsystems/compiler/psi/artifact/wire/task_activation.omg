@@ -1,0 +1,726 @@
+/*
+Psi/artifact/wire/task_activation.omg:
+1:1 Omega port of task activation demand validation from
+`source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/calls/task_activation.rs`.
+Replaces BTreeMap/BTreeSet with flat sorted arrays for preparation uniqueness,
+frame roster lookups, state sets, unresolved call coordinates, and live carry places.
+*/
+
+public const TA_OK: u8 = 0u8;
+public const TA_ERR_DUP_PREPARATION: u8 = 1u8;
+public const TA_ERR_ABSENT_COMMITMENT: u8 = 2u8;
+public const TA_ERR_FRAME_ROSTER: u8 = 3u8;
+public const TA_ERR_ROOT_FRAME: u8 = 4u8;
+public const TA_ERR_EMPTY_STATES: u8 = 5u8;
+public const TA_ERR_DUP_STATE: u8 = 6u8;
+public const TA_ERR_MISSING_ENTRY_STATE: u8 = 7u8;
+public const TA_ERR_UNKNOWN_CALLEE: u8 = 8u8;
+public const TA_ERR_SUSPEND_VIOLATION: u8 = 9u8;
+public const TA_ERR_UNRESOLVED_COORD: u8 = 10u8;
+public const TA_ERR_CROSSING_IDENTITY: u8 = 11u8;
+public const TA_ERR_LIVE_CARRY: u8 = 12u8;
+public const TA_ERR_OVERFLOW: u8 = 13u8;
+
+public const TA_MAX_ITEMS: u64 = 32u64;
+
+public data ActivationFrameSpec [copy] {
+    identity: u64;
+    machine_callable_identity: u32;
+    entry: u32;
+    may_suspend: bool;
+    states_start: u32;
+    states_len: u32;
+    calls_start: u32;
+    calls_len: u32;
+    unresolved_start: u32;
+    unresolved_len: u32;
+}
+
+public data ActivationUnresolvedCall [copy] {
+    state: u32;
+    statement_index: u32;
+    call_ordinal: u32;
+}
+
+public data ActivationLiveCarry [copy] {
+    place: u32;
+    value_type: u32;
+    has_zero_claim: bool;
+}
+
+public data ActivationCrossingSpec [copy] {
+    identity: u64;
+    live_start: u32;
+    live_len: u32;
+}
+
+public data ActivationDemandSpec [copy] {
+    is_caller_origin: bool;
+    preparation: u32;
+    machine_callable_identity: u32;
+    entry: u32;
+    may_suspend: bool;
+    root_frame: u64;
+    report_fingerprint: u64;
+    entry_report_fingerprint: u64;
+    contract_report_fingerprint: u64;
+    specialization_report_fingerprint: u64;
+    commitment_nonzero: bool;
+    frames_start: u32;
+    frames_len: u32;
+    crossings_start: u32;
+    crossings_len: u32;
+}
+
+public data TaskActivationModule [copy] {
+    demands: [ActivationDemandSpec; 8];
+    demands_len: u64;
+    frames: [ActivationFrameSpec; 32];
+    frames_len: u64;
+    states: [u32; 32];
+    states_len: u64;
+    calls: [u64; 32];
+    calls_len: u64;
+    unresolved: [ActivationUnresolvedCall; 32];
+    unresolved_len: u64;
+    crossings: [ActivationCrossingSpec; 16];
+    crossings_len: u64;
+    live_carry: [ActivationLiveCarry; 32];
+    live_carry_len: u64;
+}
+
+data FrameKeyEntry [copy] {
+    identity: u64;
+    may_suspend: bool;
+}
+
+public data TaskActivationScratch [copy] {
+    owned_preps: [u32; 32];
+    owned_preps_len: u64;
+    frame_keys: [FrameKeyEntry; 32];
+    frame_keys_len: u64;
+    frame_states: [u32; 32];
+    frame_states_len: u64;
+    coords: [ActivationUnresolvedCall; 32];
+    coords_len: u64;
+    places: [u32; 32];
+    places_len: u64;
+}
+
+machine ta_u32_lb(
+    arr: @[u32],
+    lo: u64,
+    hi: u64,
+    target: u32
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition arr[mid] < target {
+                true -> ta_u32_lb(arr, mid + 1u64, hi, target),
+                _ -> ta_u32_lb(arr, lo, mid, target)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine ta_u32_shift(
+    arr: @mutable [u32],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < arr.length
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            arr[cur] = arr[cur - 1u64];
+            ta_u32_shift(arr, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Insert unique u32 into sorted `arr[0..len]`; returns 0=inserted, 1=duplicate, 2=overflow.
+machine ta_u32_insert_unique(
+    arr: @mutable [u32],
+    len: u64,
+    val: u32
+) -> u8
+    requires len <= arr.length
+    reaches none
+    terminates?
+{
+    let pos: u64 = ta_u32_lb(arr, 0u64, len, val);
+    transition pos < len {
+        true -> {
+            transition arr[pos] == val {
+                true -> 1u8,
+                _ -> {
+                    transition len < arr.length {
+                        true -> {
+                            ta_u32_shift(arr, pos, len);
+                            arr[pos] = val;
+                            0u8
+                        },
+                        _ -> 2u8
+                    }
+                }
+            }
+        },
+        _ -> {
+            transition len < arr.length && pos <= len {
+                true -> {
+                    ta_u32_shift(arr, pos, len);
+                    arr[pos] = val;
+                    0u8
+                },
+                _ -> 2u8
+            }
+        }
+    }
+}
+
+machine ta_u32_contains(
+    arr: @[u32],
+    len: u64,
+    val: u32
+) -> bool
+    requires len <= arr.length
+    reaches none
+    terminates?
+{
+    let pos: u64 = ta_u32_lb(arr, 0u64, len, val);
+    transition pos < len {
+        true -> {
+            arr[pos] == val
+        },
+        _ -> false
+    }
+}
+
+machine ta_frame_lb(
+    scratch: @TaskActivationScratch,
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi && hi <= TA_MAX_ITEMS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition scratch.frame_keys[mid].identity < target {
+                true -> ta_frame_lb(scratch, mid + 1u64, hi, target),
+                _ -> ta_frame_lb(scratch, lo, mid, target)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine ta_frame_shift(
+    scratch: @mutable TaskActivationScratch,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < TA_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            scratch.frame_keys[cur] = scratch.frame_keys[cur - 1u64];
+            ta_frame_shift(scratch, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine ta_build_frame_roster(
+    m: @TaskActivationModule,
+    scratch: @mutable TaskActivationScratch,
+    i: u64,
+    end: u64
+) -> u8
+    requires i <= end && end <= TA_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let f: ActivationFrameSpec = m.frames[i];
+            transition f.identity == 0u64 {
+                true -> TA_ERR_FRAME_ROSTER,
+                _ -> {
+                    let flen: u64 = scratch.frame_keys_len;
+                    transition flen <= TA_MAX_ITEMS {
+                        true -> {
+                            let pos: u64 = ta_frame_lb(scratch, 0u64, flen, f.identity);
+                            let dup: bool = match pos < flen {
+                                true -> scratch.frame_keys[pos].identity == f.identity,
+                                _ -> false
+                            };
+                            transition dup {
+                                true -> TA_ERR_FRAME_ROSTER,
+                                _ -> {
+                                    transition flen < TA_MAX_ITEMS && pos <= flen {
+                                        true -> {
+                                            ta_frame_shift(scratch, pos, flen);
+                                            scratch.frame_keys[pos] = FrameKeyEntry { identity: f.identity, may_suspend: f.may_suspend };
+                                            scratch.frame_keys_len = flen + 1u64;
+                                            ta_build_frame_roster(m, scratch, i + 1u64, end)
+                                        },
+                                        _ -> TA_ERR_OVERFLOW
+                                    }
+                                }
+                            }
+                        },
+                        _ -> TA_ERR_OVERFLOW
+                    }
+                }
+            }
+        },
+        _ -> TA_OK
+    }
+}
+
+machine ta_find_root_frame(
+    m: @TaskActivationModule,
+    root_id: u64,
+    i: u64,
+    end: u64
+) -> u64
+    requires i <= end && end <= TA_MAX_ITEMS
+    ensures result >= i, result <= end
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            transition m.frames[i].identity == root_id {
+                true -> i,
+                _ -> ta_find_root_frame(m, root_id, i + 1u64, end)
+            }
+        },
+        _ -> end
+    }
+}
+
+machine ta_collect_states(
+    m: @TaskActivationModule,
+    scratch: @mutable TaskActivationScratch,
+    i: u64,
+    end: u64
+) -> u8
+    requires i <= end && end <= TA_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let st_id: u32 = m.states[i];
+            let slen: u64 = scratch.frame_states_len;
+            transition slen <= TA_MAX_ITEMS {
+                true -> {
+                    let res: u8 = ta_u32_insert_unique(@mutable scratch.frame_states[..], slen, st_id);
+                    transition res == 0u8 {
+                        true -> {
+                            scratch.frame_states_len = slen + 1u64;
+                            ta_collect_states(m, scratch, i + 1u64, end)
+                        },
+                        _ -> {
+                            transition res == 1u8 {
+                                true -> TA_ERR_DUP_STATE,
+                                _ -> TA_ERR_OVERFLOW
+                            }
+                        }
+                    }
+                },
+                _ -> TA_ERR_OVERFLOW
+            }
+        },
+        _ -> TA_OK
+    }
+}
+
+machine ta_check_calls(
+    m: @TaskActivationModule,
+    scratch: @TaskActivationScratch,
+    caller_may_suspend: bool,
+    i: u64,
+    end: u64
+) -> u8
+    requires i <= end && end <= TA_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let callee_id: u64 = m.calls[i];
+            let flen: u64 = scratch.frame_keys_len;
+            transition flen <= TA_MAX_ITEMS {
+                true -> {
+                    let pos: u64 = ta_frame_lb(scratch, 0u64, flen, callee_id);
+                    transition pos < flen {
+                        true -> {
+                            let fk: FrameKeyEntry = scratch.frame_keys[pos];
+                            transition fk.identity == callee_id {
+                                true -> {
+                                    transition !caller_may_suspend && fk.may_suspend {
+                                        true -> TA_ERR_SUSPEND_VIOLATION,
+                                        _ -> ta_check_calls(m, scratch, caller_may_suspend, i + 1u64, end)
+                                    }
+                                },
+                                _ -> TA_ERR_UNKNOWN_CALLEE
+                            }
+                        },
+                        _ -> TA_ERR_UNKNOWN_CALLEE
+                    }
+                },
+                _ -> TA_ERR_OVERFLOW
+            }
+        },
+        _ -> TA_OK
+    }
+}
+
+machine ta_coord_eq(
+    a: ActivationUnresolvedCall,
+    b: ActivationUnresolvedCall
+) -> bool
+    reaches none
+    terminates?
+{
+    a.state == b.state && a.statement_index == b.statement_index && a.call_ordinal == b.call_ordinal
+}
+
+machine ta_coord_exists(
+    scratch: @TaskActivationScratch,
+    target: ActivationUnresolvedCall,
+    i: u64,
+    n: u64
+) -> bool
+    requires n <= TA_MAX_ITEMS && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            transition ta_coord_eq(scratch.coords[i], target) {
+                true -> true,
+                _ -> ta_coord_exists(scratch, target, i + 1u64, n)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine ta_check_unresolved(
+    m: @TaskActivationModule,
+    scratch: @mutable TaskActivationScratch,
+    i: u64,
+    end: u64
+) -> u8
+    requires i <= end && end <= TA_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let u: ActivationUnresolvedCall = m.unresolved[i];
+            let slen: u64 = scratch.frame_states_len;
+            let clen: u64 = scratch.coords_len;
+            transition slen <= TA_MAX_ITEMS && clen <= TA_MAX_ITEMS {
+                true -> {
+                    transition !ta_u32_contains(@scratch.frame_states[..], slen, u.state) || ta_coord_exists(scratch, u, 0u64, clen) {
+                        true -> TA_ERR_UNRESOLVED_COORD,
+                        _ -> {
+                            transition clen < TA_MAX_ITEMS {
+                                true -> {
+                                    scratch.coords[clen] = u;
+                                    scratch.coords_len = clen + 1u64;
+                                    ta_check_unresolved(m, scratch, i + 1u64, end)
+                                },
+                                _ -> TA_ERR_OVERFLOW
+                            }
+                        }
+                    }
+                },
+                _ -> TA_ERR_OVERFLOW
+            }
+        },
+        _ -> TA_OK
+    }
+}
+
+machine ta_check_frames(
+    m: @TaskActivationModule,
+    scratch: @mutable TaskActivationScratch,
+    i: u64,
+    end: u64
+) -> u8
+    requires i <= end && end <= TA_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let f: ActivationFrameSpec = m.frames[i];
+            transition f.states_len == 0u32 {
+                true -> TA_ERR_EMPTY_STATES,
+                _ -> {
+                    let s_start: u64 = f.states_start as u64;
+                    let s_end: u64 = s_start + (f.states_len as u64);
+                    let c_start: u64 = f.calls_start as u64;
+                    let c_end: u64 = c_start + (f.calls_len as u64);
+                    let u_start: u64 = f.unresolved_start as u64;
+                    let u_end: u64 = u_start + (f.unresolved_len as u64);
+                    transition s_start <= s_end && s_end <= m.states_len && m.states_len <= TA_MAX_ITEMS && c_start <= c_end && c_end <= m.calls_len
+                            && m.calls_len <= TA_MAX_ITEMS && u_start <= u_end && u_end <= m.unresolved_len && m.unresolved_len <= TA_MAX_ITEMS {
+                        true -> {
+                            scratch.frame_states_len = 0u64;
+                            let st1: u8 = ta_collect_states(m, scratch, s_start, s_end);
+                            transition st1 != TA_OK {
+                                true -> st1,
+                                _ -> {
+                                    let slen: u64 = scratch.frame_states_len;
+                                    transition slen <= TA_MAX_ITEMS {
+                                        true -> {
+                                            transition !ta_u32_contains(@scratch.frame_states[..], slen, f.entry) {
+                                                true -> TA_ERR_MISSING_ENTRY_STATE,
+                                                _ -> {
+                                                    let st2: u8 = ta_check_calls(m, scratch, f.may_suspend, c_start, c_end);
+                                                    transition st2 != TA_OK {
+                                                        true -> st2,
+                                                        _ -> {
+                                                            scratch.coords_len = 0u64;
+                                                            let st3: u8 = ta_check_unresolved(m, scratch, u_start, u_end);
+                                                            transition st3 != TA_OK {
+                                                                true -> st3,
+                                                                _ -> ta_check_frames(m, scratch, i + 1u64, end)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> TA_ERR_OVERFLOW
+                                    }
+                                }
+                            }
+                        },
+                        _ -> TA_ERR_OVERFLOW
+                    }
+                }
+            }
+        },
+        _ -> TA_OK
+    }
+}
+
+machine ta_check_live_carry(
+    m: @TaskActivationModule,
+    scratch: @mutable TaskActivationScratch,
+    i: u64,
+    end: u64
+) -> u8
+    requires i <= end && end <= TA_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let live: ActivationLiveCarry = m.live_carry[i];
+            transition live.place == 0u32 || live.value_type == 0u32 || live.has_zero_claim {
+                true -> TA_ERR_LIVE_CARRY,
+                _ -> {
+                    let plen: u64 = scratch.places_len;
+                    transition plen <= TA_MAX_ITEMS {
+                        true -> {
+                            let res: u8 = ta_u32_insert_unique(@mutable scratch.places[..], plen, live.place);
+                            transition res == 0u8 {
+                                true -> {
+                                    scratch.places_len = plen + 1u64;
+                                    ta_check_live_carry(m, scratch, i + 1u64, end)
+                                },
+                                _ -> {
+                                    transition res == 1u8 {
+                                        true -> TA_ERR_LIVE_CARRY,
+                                        _ -> TA_ERR_OVERFLOW
+                                    }
+                                }
+                            }
+                        },
+                        _ -> TA_ERR_OVERFLOW
+                    }
+                }
+            }
+        },
+        _ -> TA_OK
+    }
+}
+
+machine ta_check_crossings(
+    m: @TaskActivationModule,
+    scratch: @mutable TaskActivationScratch,
+    i: u64,
+    end: u64
+) -> u8
+    requires i <= end && end <= 16u64
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let cr: ActivationCrossingSpec = m.crossings[i];
+            transition cr.identity == 0u64 {
+                true -> TA_ERR_CROSSING_IDENTITY,
+                _ -> {
+                    let l_start: u64 = cr.live_start as u64;
+                    let l_end: u64 = l_start + (cr.live_len as u64);
+                    transition l_start <= l_end && l_end <= m.live_carry_len && m.live_carry_len <= TA_MAX_ITEMS {
+                        true -> {
+                            scratch.places_len = 0u64;
+                            let st: u8 = ta_check_live_carry(m, scratch, l_start, l_end);
+                            transition st != TA_OK {
+                                true -> st,
+                                _ -> ta_check_crossings(m, scratch, i + 1u64, end)
+                            }
+                        },
+                        _ -> TA_ERR_OVERFLOW
+                    }
+                }
+            }
+        },
+        _ -> TA_OK
+    }
+}
+
+machine ta_validate_demands(
+    m: @TaskActivationModule,
+    scratch: @mutable TaskActivationScratch,
+    i: u64,
+    n: u64
+) -> u8
+    requires n <= 8u64 && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            let d: ActivationDemandSpec = m.demands[i];
+            let prep_st: u8 = match d.is_caller_origin {
+                true -> {
+                    let plen: u64 = scratch.owned_preps_len;
+                    match plen <= TA_MAX_ITEMS {
+                        true -> {
+                            let res: u8 = ta_u32_insert_unique(@mutable scratch.owned_preps[..], plen, d.preparation);
+                            match res == 0u8 {
+                                true -> {
+                                    scratch.owned_preps_len = plen + 1u64;
+                                    TA_OK
+                                },
+                                _ -> {
+                                    match res == 1u8 {
+                                        true -> TA_ERR_DUP_PREPARATION,
+                                        _ -> TA_ERR_OVERFLOW
+                                    }
+                                }
+                            }
+                        },
+                        _ -> TA_ERR_OVERFLOW
+                    }
+                },
+                _ -> TA_OK
+            };
+            transition prep_st != TA_OK {
+                true -> prep_st,
+                _ -> {
+                    transition d.report_fingerprint == 0u64 || d.entry_report_fingerprint == 0u64 || d.contract_report_fingerprint == 0u64 || d.specialization_report_fingerprint == 0u64
+                            || !d.commitment_nonzero {
+                        true -> TA_ERR_ABSENT_COMMITMENT,
+                        _ -> {
+                            let f_start: u64 = d.frames_start as u64;
+                            let f_end: u64 = f_start + (d.frames_len as u64);
+                            let cr_start: u64 = d.crossings_start as u64;
+                            let cr_end: u64 = cr_start + (d.crossings_len as u64);
+                            transition f_start <= f_end && f_end <= m.frames_len && m.frames_len <= TA_MAX_ITEMS && cr_start <= cr_end && cr_end <= m.crossings_len
+                                    && m.crossings_len <= 16u64 {
+                                true -> {
+                                    scratch.frame_keys_len = 0u64;
+                                    let st_roster: u8 = ta_build_frame_roster(m, scratch, f_start, f_end);
+                                    transition st_roster != TA_OK {
+                                        true -> st_roster,
+                                        _ -> {
+                                            let r_idx: u64 = ta_find_root_frame(m, d.root_frame, f_start, f_end);
+                                            transition r_idx < f_end && r_idx < TA_MAX_ITEMS {
+                                                true -> {
+                                                    let root: ActivationFrameSpec = m.frames[r_idx];
+                                                    transition root.machine_callable_identity != d.machine_callable_identity || root.entry != d.entry
+                                                            || root.may_suspend != d.may_suspend {
+                                                        true -> TA_ERR_ROOT_FRAME,
+                                                        _ -> {
+                                                            let st_frames: u8 = ta_check_frames(m, scratch, f_start, f_end);
+                                                            transition st_frames != TA_OK {
+                                                                true -> st_frames,
+                                                                _ -> {
+                                                                    let st_cr: u8 = ta_check_crossings(m, scratch, cr_start, cr_end);
+                                                                    transition st_cr != TA_OK {
+                                                                        true -> st_cr,
+                                                                        _ -> ta_validate_demands(m, scratch, i + 1u64, n)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> TA_ERR_ROOT_FRAME
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> TA_ERR_OVERFLOW
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> TA_OK
+    }
+}
+
+public machine ta_validate_module(
+    m: @TaskActivationModule,
+    scratch: @mutable TaskActivationScratch
+) -> u8
+    reaches none
+    terminates?
+{
+    let n: u64 = m.demands_len;
+    transition n == 0u64 {
+        true -> TA_OK,
+        _ -> {
+            transition n <= 8u64 {
+                true -> {
+                    scratch.owned_preps_len = 0u64;
+                    ta_validate_demands(m, scratch, 0u64, n)
+                },
+                _ -> TA_ERR_OVERFLOW
+            }
+        }
+    }
+}

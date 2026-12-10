@@ -114,12 +114,28 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
             return malformed("named callable envelope has no exact checked machine declaration");
         }
     }
-    let boundaries: std::collections::BTreeMap<_, _> = module
+    let mut boundaries: Vec<_> = module
         .interfaces
         .boundary_machines
         .iter()
         .map(|boundary| (boundary.id, boundary))
         .collect();
+    if !boundaries.is_sorted_by_key(|&(id, _)| id) {
+        boundaries.sort_by_key(|&(id, _)| id);
+    }
+    // Preserve last-wins semantics if duplicate IDs appear in an untrusted wire module.
+    if boundaries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        let mut write = 0usize;
+        for read in 0..boundaries.len() {
+            if write > 0 && boundaries[write - 1].0 == boundaries[read].0 {
+                boundaries[write - 1] = boundaries[read];
+            } else {
+                boundaries[write] = boundaries[read];
+                write += 1;
+            }
+        }
+        boundaries.truncate(write);
+    }
     for (ordinal, row) in module
         .execution
         .callables
@@ -133,13 +149,14 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
         if usize::try_from(row.boundary.get() - 1).ok() != Some(ordinal) {
             return malformed("boundary callable envelope has a stale catalog coordinate");
         }
-        let Some(boundary) = boundaries.get(&row.boundary) else {
+        let Ok(slot) = boundaries.binary_search_by_key(&row.boundary, |&(id, _)| id) else {
             return malformed("boundary callable envelope has no exact boundary declaration");
         };
+        let boundary = boundaries[slot].1;
         let Some(declaration) = boundary.declaration.as_ref() else {
             return malformed("boundary callable envelope has no checked source declaration");
         };
-        let entries: Vec<_> = row
+        let entries_match = row
             .envelope
             .invocations
             .iter()
@@ -148,13 +165,13 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
                 terminal_psi::TerminalCallableInvocation::Parameter(_)
                 | terminal_psi::TerminalCallableInvocation::ProjectedParameter { .. } => None,
             })
-            .collect();
+            .eq(boundary.published_synchronous_entries.iter().copied());
         let unconditional_termination = matches!(
             &row.envelope.termination,
             terminal_psi::TerminalCallableTermination::Terminates { premises } if premises.is_empty()
         );
         if row.envelope.service_reach != boundary.published_service_ceiling
-            || entries != boundary.published_synchronous_entries
+            || !entries_match
             || row.envelope.suspends != declaration.source.published_may_suspend
             || row.envelope.blocks != declaration.source.published_may_block
             || unconditional_termination != boundary.unconditional_termination
@@ -162,7 +179,7 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
             return malformed("boundary callable envelope differs from its checked publication");
         }
     }
-    for boundary in boundaries.values() {
+    for &(_, boundary) in &boundaries {
         if boundary.declaration.is_some()
             && module
                 .execution

@@ -1,0 +1,238 @@
+// Unit & parity tests for `task_activation.omg` and `installed_interrupts.omg`.
+
+use task_activation.omg as ta;
+use installed_interrupts.omg as ii;
+
+public data CallValidationTestBufs {
+    ta_mod: |ta|::TaskActivationModule;
+    ta_scratch: |ta|::TaskActivationScratch;
+    ii_calls: [|ii|::InterruptInstallCall; 4];
+    ii_existing_cbs: [u32; 4];
+    ii_regs: [|ii|::InterruptRegistrationSpec; 4];
+    ii_cbs: [|ii|::InterruptCallbackSpec; 4];
+    ii_scratch: |ii|::InstalledInterruptsScratch;
+}
+
+public trait CallValidationTests {
+    machine run(
+        bufs: @mutable CallValidationTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data CallValidationTestFn = machine(bufs: @mutable CallValidationTestBufs) crashes? Trap terminates?;
+
+public machine with_call_validation_bufs<const Test: CallValidationTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: CallValidationTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_ok(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_task_activation_validation_and_refusals(
+    bufs: @mutable CallValidationTestBufs
+)
+    satisfies CallValidationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Empty demands fast path.
+    bufs.ta_mod.demands_len = 0u64;
+    assert_ok(|ta|::ta_validate_module(@bufs.ta_mod, @mutable bufs.ta_scratch) == |ta|::TA_OK);
+
+    // Valid demand: root frame (id=100, may_suspend=true, states=[10, 11], calls=[200], unresolved=[(10, 0, 0)]),
+    // helper frame (id=200, may_suspend=false, states=[20]), crossing (id=55, live_carry=[place=1, place=2]).
+    bufs.ta_mod.states[0u64] = 10u32;
+    bufs.ta_mod.states[1u64] = 11u32;
+    bufs.ta_mod.states[2u64] = 20u32;
+    bufs.ta_mod.states_len = 3u64;
+
+    bufs.ta_mod.calls[0u64] = 200u64;
+    bufs.ta_mod.calls_len = 1u64;
+
+    bufs.ta_mod.unresolved[0u64] = |ta|::ActivationUnresolvedCall { state: 10u32, statement_index: 0u32, call_ordinal: 0u32 };
+    bufs.ta_mod.unresolved_len = 1u64;
+
+    bufs.ta_mod.frames[0u64] = |ta|::ActivationFrameSpec {
+        identity: 100u64,
+        machine_callable_identity: 1u32,
+        entry: 10u32,
+        may_suspend: true,
+        states_start: 0u32,
+        states_len: 2u32,
+        calls_start: 0u32,
+        calls_len: 1u32,
+        unresolved_start: 0u32,
+        unresolved_len: 1u32
+    };
+    bufs.ta_mod.frames[1u64] = |ta|::ActivationFrameSpec {
+        identity: 200u64,
+        machine_callable_identity: 2u32,
+        entry: 20u32,
+        may_suspend: false,
+        states_start: 2u32,
+        states_len: 1u32,
+        calls_start: 0u32,
+        calls_len: 0u32,
+        unresolved_start: 0u32,
+        unresolved_len: 0u32
+    };
+    bufs.ta_mod.frames_len = 2u64;
+
+    bufs.ta_mod.live_carry[0u64] = |ta|::ActivationLiveCarry { place: 1u32, value_type: 5u32, has_zero_claim: false };
+    bufs.ta_mod.live_carry[1u64] = |ta|::ActivationLiveCarry { place: 2u32, value_type: 6u32, has_zero_claim: false };
+    bufs.ta_mod.live_carry_len = 2u64;
+
+    bufs.ta_mod.crossings[0u64] = |ta|::ActivationCrossingSpec { identity: 55u64, live_start: 0u32, live_len: 2u32 };
+    bufs.ta_mod.crossings_len = 1u64;
+
+    bufs.ta_mod.demands[0u64] = |ta|::ActivationDemandSpec {
+        is_caller_origin: true,
+        preparation: 7u32,
+        machine_callable_identity: 1u32,
+        entry: 10u32,
+        may_suspend: true,
+        root_frame: 100u64,
+        report_fingerprint: 1u64,
+        entry_report_fingerprint: 2u64,
+        contract_report_fingerprint: 3u64,
+        specialization_report_fingerprint: 4u64,
+        commitment_nonzero: true,
+        frames_start: 0u32,
+        frames_len: 2u32,
+        crossings_start: 0u32,
+        crossings_len: 1u32
+    };
+    bufs.ta_mod.demands_len = 1u64;
+
+    // Positive twin: complete valid task activation passes.
+    assert_ok(|ta|::ta_validate_module(@bufs.ta_mod, @mutable bufs.ta_scratch) == |ta|::TA_OK);
+
+    // Negative twin 1: duplicate caller preparation refused.
+    bufs.ta_mod.demands[1u64] = bufs.ta_mod.demands[0u64];
+    bufs.ta_mod.demands_len = 2u64;
+    assert_ok(|ta|::ta_validate_module(@bufs.ta_mod, @mutable bufs.ta_scratch) == |ta|::TA_ERR_DUP_PREPARATION);
+    bufs.ta_mod.demands_len = 1u64;
+
+    // Negative twin 2: non-suspending frame calling suspending frame refused.
+    bufs.ta_mod.demands[0u64].may_suspend = false;
+    bufs.ta_mod.frames[0u64].may_suspend = false;
+    bufs.ta_mod.frames[1u64].may_suspend = true;
+    assert_ok(|ta|::ta_validate_module(@bufs.ta_mod, @mutable bufs.ta_scratch) == |ta|::TA_ERR_SUSPEND_VIOLATION);
+    bufs.ta_mod.demands[0u64].may_suspend = true;
+    bufs.ta_mod.frames[0u64].may_suspend = true;
+    bufs.ta_mod.frames[1u64].may_suspend = false;
+
+    // Negative twin 3: duplicate live_carry place refused.
+    bufs.ta_mod.live_carry[1u64].place = 1u32;
+    assert_ok(|ta|::ta_validate_module(@bufs.ta_mod, @mutable bufs.ta_scratch) == |ta|::TA_ERR_LIVE_CARRY);
+}
+
+public machine test_installed_interrupts_validation_and_refusals(
+    bufs: @mutable CallValidationTestBufs
+)
+    satisfies CallValidationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Fast path: 0 calls and 0 registrations passes immediately.
+    assert_ok(|ii|::ii_validate_installed_interrupts(
+        @bufs.ii_calls[0u64..0u64],
+        @bufs.ii_existing_cbs[0u64..0u64],
+        @bufs.ii_regs[0u64..0u64],
+        @bufs.ii_cbs[0u64..0u64],
+        @mutable bufs.ii_scratch
+    ) == |ii|::II_OK);
+
+    // Two install calls inserted out of order: (2, 5) -> boundary 10, (1, 3) -> boundary 9.
+    bufs.ii_calls[0u64] = |ii|::InterruptInstallCall {
+        machine_id: 2u32,
+        operation_id: 5u32,
+        installer_boundary: 10u32
+    };
+    bufs.ii_calls[1u64] = |ii|::InterruptInstallCall {
+        machine_id: 1u32,
+        operation_id: 3u32,
+        installer_boundary: 9u32
+    };
+    bufs.ii_existing_cbs[0u64] = 100u32;
+
+    // Matching strictly-increasing registrations with disjoint callbacks 101, 102, 103.
+    bufs.ii_cbs[0u64] = |ii|::InterruptCallbackSpec {
+        registrar_machine: 1u32,
+        registrar_operation: 3u32,
+        application_index: 101u32,
+        entry_admitted: true
+    };
+    bufs.ii_cbs[1u64] = |ii|::InterruptCallbackSpec {
+        registrar_machine: 1u32,
+        registrar_operation: 3u32,
+        application_index: 102u32,
+        entry_admitted: true
+    };
+    bufs.ii_cbs[2u64] = |ii|::InterruptCallbackSpec {
+        registrar_machine: 2u32,
+        registrar_operation: 5u32,
+        application_index: 103u32,
+        entry_admitted: true
+    };
+    bufs.ii_regs[0u64] = |ii|::InterruptRegistrationSpec {
+        machine_id: 1u32,
+        operation_id: 3u32,
+        installer_boundary: 9u32,
+        callbacks_start: 0u32,
+        callbacks_len: 2u32
+    };
+    bufs.ii_regs[1u64] = |ii|::InterruptRegistrationSpec {
+        machine_id: 2u32,
+        operation_id: 5u32,
+        installer_boundary: 10u32,
+        callbacks_start: 2u32,
+        callbacks_len: 1u32
+    };
+
+    // Positive twin: exact 1:1 call matching and disjoint callbacks pass.
+    assert_ok(|ii|::ii_validate_installed_interrupts(
+        @bufs.ii_calls[0u64..2u64],
+        @bufs.ii_existing_cbs[0u64..1u64],
+        @bufs.ii_regs[0u64..2u64],
+        @bufs.ii_cbs[0u64..3u64],
+        @mutable bufs.ii_scratch
+    ) == |ii|::II_OK);
+
+    // Negative twin 1: leftover unmatched install call refused.
+    assert_ok(|ii|::ii_validate_installed_interrupts(
+        @bufs.ii_calls[0u64..2u64],
+        @bufs.ii_existing_cbs[0u64..1u64],
+        @bufs.ii_regs[0u64..1u64],
+        @bufs.ii_cbs[0u64..2u64],
+        @mutable bufs.ii_scratch
+    ) == |ii|::II_ERR_UNMATCHED_INSTALL_CALL);
+
+    // Negative twin 2: callback colliding with existing callback application 100 refused.
+    bufs.ii_cbs[0u64].application_index = 100u32;
+    assert_ok(|ii|::ii_validate_installed_interrupts(
+        @bufs.ii_calls[0u64..2u64],
+        @bufs.ii_existing_cbs[0u64..1u64],
+        @bufs.ii_regs[0u64..2u64],
+        @bufs.ii_cbs[0u64..3u64],
+        @mutable bufs.ii_scratch
+    ) == |ii|::II_ERR_BAD_CALLBACK);
+}

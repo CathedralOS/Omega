@@ -1,6 +1,5 @@
 //! Validate the storage, frames and suspension crossings of recorded task activations.
 use crate::codec_error::{CodecError, malformed};
-use std::collections::BTreeSet;
 use terminal_psi::*;
 
 pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
@@ -24,7 +23,11 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         identity(row.normalized_identity)?;
         value(row.value_type)
     };
-    let mut owned_preparations = BTreeSet::new();
+    let mut owned_preparations = Vec::new();
+    let mut frames: Vec<(u64, bool)> = Vec::new();
+    let mut states = Vec::new();
+    let mut coordinates = Vec::new();
+    let mut places = Vec::new();
     for demand in demands {
         match &demand.origin {
             TerminalActivationOrigin::TaskRuntime(runtime) => {
@@ -37,8 +40,13 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                 }
             }
             TerminalActivationOrigin::Caller(selection) => {
-                if !owned_preparations.insert(selection.preparation) {
-                    return malformed("one prepare application has more than one activation plan");
+                match owned_preparations.binary_search(&selection.preparation) {
+                    Ok(_) => {
+                        return malformed(
+                            "one prepare application has more than one activation plan",
+                        );
+                    }
+                    Err(slot) => owned_preparations.insert(slot, selection.preparation),
                 }
                 // The caller reserves backing from this report. Checking just its
                 // signature would allow an image to omit a live value at a park.
@@ -70,12 +78,17 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             identity(argument.normalized_identity)?;
             value(argument.value_type)?;
         }
-        let frames = demand
-            .frames
-            .iter()
-            .map(|frame| (frame.identity, frame.may_suspend))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        if frames.len() != demand.frames.len() || frames.contains_key(&0) {
+        frames.clear();
+        frames.extend(
+            demand
+                .frames
+                .iter()
+                .map(|frame| (frame.identity, frame.may_suspend)),
+        );
+        frames.sort_unstable_by_key(|&(id, _)| id);
+        if frames.first().is_some_and(|&(id, _)| id == 0)
+            || frames.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        {
             return malformed("task activation frame roster repeats an identity");
         }
         let root = demand
@@ -108,14 +121,15 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                     "task activation frame identity differs from its callable and entry",
                 );
             }
-            let mut states = BTreeSet::new();
             if frame.states.is_empty() {
                 return malformed("task activation frame has no resident states");
             }
+            states.clear();
             for state in &frame.states {
                 identity(state.state)?;
-                if !states.insert(state.state) {
-                    return malformed("task activation frame repeats a state");
+                match states.binary_search(&state.state) {
+                    Ok(_) => return malformed("task activation frame repeats a state"),
+                    Err(slot) => states.insert(slot, state.state),
                 }
                 for row in state
                     .resident
@@ -125,27 +139,35 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                     resident(row)?;
                 }
             }
-            if !states.contains(&frame.entry) {
+            if states.binary_search(&frame.entry).is_err() {
                 return malformed("task activation frame omits its entry state");
             }
             for call in &frame.calls {
-                let Some(&callee_may_suspend) = frames.get(&call.callee) else {
+                let Ok(slot) = frames.binary_search_by_key(&call.callee, |&(id, _)| id) else {
                     return malformed("task activation call has no callee frame");
                 };
+                let callee_may_suspend = frames[slot].1;
                 if !frame.may_suspend && callee_may_suspend {
                     return malformed(
                         "non-suspending task activation frame cannot call a suspending frame",
                     );
                 }
             }
-            let mut coordinates = BTreeSet::new();
+            coordinates.clear();
             for call in &frame.unresolved_calls {
-                if !states.contains(&call.state)
-                    || !coordinates.insert((call.state, call.statement_index, call.call_ordinal))
-                {
+                if states.binary_search(&call.state).is_err() {
                     return malformed(
                         "task activation unresolved call has no unique state coordinate",
                     );
+                }
+                let coord = (call.state, call.statement_index, call.call_ordinal);
+                match coordinates.binary_search(&coord) {
+                    Ok(_) => {
+                        return malformed(
+                            "task activation unresolved call has no unique state coordinate",
+                        );
+                    }
+                    Err(slot) => coordinates.insert(slot, coord),
                 }
             }
         }
@@ -153,14 +175,16 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             if crossing.identity == 0 {
                 return malformed("task activation has a zero crossing identity");
             }
-            let mut places = BTreeSet::new();
+            places.clear();
             for live in &crossing.live_carry {
-                if live.place == 0
-                    || live.value_type == 0
-                    || !places.insert(live.place)
-                    || live.claims.contains(&0)
-                {
+                if live.place == 0 || live.value_type == 0 || live.claims.contains(&0) {
                     return malformed("task activation carry has an invalid live identity");
+                }
+                match places.binary_search(&live.place) {
+                    Ok(_) => {
+                        return malformed("task activation carry has an invalid live identity");
+                    }
+                    Err(slot) => places.insert(slot, live.place),
                 }
             }
         }

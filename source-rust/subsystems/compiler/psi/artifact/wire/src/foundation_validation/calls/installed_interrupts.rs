@@ -2,7 +2,7 @@ use super::super::*;
 use terminal_psi::{CheckedBoundaryExecution, OperationKind};
 
 pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
-    let mut calls = std::collections::BTreeMap::new();
+    let mut calls = Vec::new();
     for (machine, operation) in module.machines.iter().flat_map(|machine| {
         machine
             .operations()
@@ -21,25 +21,43 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                 )
             })
         {
-            calls.insert((machine, operation.id), boundary);
+            let key = (machine, operation.id);
+            match calls.binary_search_by_key(&key, |&(existing, _, _)| existing) {
+                Ok(slot) => calls[slot].1 = boundary,
+                Err(slot) => calls.insert(slot, (key, boundary, false)),
+            }
         }
     }
+    if calls.is_empty()
+        && module
+            .interfaces
+            .installed_interrupt_registrations
+            .is_empty()
+    {
+        return Ok(());
+    }
     let mut previous = None;
-    let mut callback_ids = module
+    let mut callback_ids: Vec<u32> = module
         .interfaces
         .callback_applications
         .iter()
         .map(|row| row.application_index)
-        .collect::<std::collections::BTreeSet<_>>();
+        .collect();
+    callback_ids.sort_unstable();
+    callback_ids.dedup();
     for registration in &module.interfaces.installed_interrupt_registrations {
-        if previous
-            .is_some_and(|previous| previous >= (registration.machine, registration.operation))
-            || calls.remove(&(registration.machine, registration.operation))
-                != Some(registration.installer)
-        {
+        let key = (registration.machine, registration.operation);
+        if previous.is_some_and(|previous| previous >= key) {
             return malformed("interrupt installation has no unique exact core operation");
         }
-        previous = Some((registration.machine, registration.operation));
+        let Ok(slot) = calls.binary_search_by_key(&key, |&(existing, _, _)| existing) else {
+            return malformed("interrupt installation has no unique exact core operation");
+        };
+        if calls[slot].2 || calls[slot].1 != registration.installer {
+            return malformed("interrupt installation has no unique exact core operation");
+        }
+        calls[slot].2 = true;
+        previous = Some(key);
         let installer = module.boundary_machine(registration.installer).ok_or(
             CodecError::MalformedStructuralFoundation("interrupt installation lost its boundary"),
         )?;
@@ -99,15 +117,22 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             if callback.registrar_machine != registration.machine
                 || callback.registrar != registration.operation
                 || !callback.entry_admitted
-                || !callback_ids.insert(callback.application_index)
                 || previous_callback.is_some_and(|previous| previous >= callback.application_index)
             {
                 return malformed("interrupt callback does not belong to its exact installation");
             }
+            match callback_ids.binary_search(&callback.application_index) {
+                Ok(_) => {
+                    return malformed(
+                        "interrupt callback does not belong to its exact installation",
+                    );
+                }
+                Err(slot) => callback_ids.insert(slot, callback.application_index),
+            }
             previous_callback = Some(callback.application_index);
         }
     }
-    if !calls.is_empty() {
+    if calls.iter().any(|&(_, _, matched)| !matched) {
         return malformed("interrupt installation call has no checked registrar and slot record");
     }
     Ok(())
