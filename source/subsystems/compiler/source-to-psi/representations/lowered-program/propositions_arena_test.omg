@@ -1,0 +1,144 @@
+// Unit & parity tests for `propositions_arena.omg`.
+
+use propositions_arena.omg as pa;
+
+public data PropositionsArenaTestBufs {
+    rows: |pa|::ArenaRows;
+    slices: |pa|::ArenaSlices;
+    col: |pa|::ArenaSharedColumn;
+    po_graph: |pa|::PostorderGraph;
+    po_scratch: |pa|::PostorderScratch;
+    elem_a: [u32; 4];
+    elem_b: [u32; 4];
+}
+
+public trait PropositionsArenaTests {
+    machine run(
+        bufs: @mutable PropositionsArenaTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data PropositionsArenaTestFn = machine(bufs: @mutable PropositionsArenaTestBufs) crashes? Trap terminates?;
+
+public machine with_propositions_arena_bufs<const Test: PropositionsArenaTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PropositionsArenaTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_ok(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_rows_collisions_body_phase_sharing_and_columns(
+    bufs: @mutable PropositionsArenaTestBufs
+)
+    satisfies PropositionsArenaTests::run
+    crashes? Trap
+    terminates?
+{
+    |pa|::pa_rows_reset(@mutable bufs.rows);
+
+    // Force identical hash 0x1234 for two distinct values to verify bucket chaining + exact equality.
+    let id0: u32 = |pa|::pa_rows_intern_with_hash(@mutable bufs.rows, 100u64, 4660u64);
+    let id1: u32 = |pa|::pa_rows_intern_with_hash(@mutable bufs.rows, 200u64, 4660u64);
+    let id0_again: u32 = |pa|::pa_rows_intern_with_hash(@mutable bufs.rows, 100u64, 4660u64);
+    let id1_again: u32 = |pa|::pa_rows_intern_with_hash(@mutable bufs.rows, 200u64, 4660u64);
+    assert_ok(id0 == 0u32 && id1 == 1u32 && id0_again == 0u32 && id1_again == 1u32);
+
+    // Freeze body prefix; sharing twice must fail closed (returns false).
+    assert_ok(|pa|::pa_rows_share_body(@mutable bufs.rows));
+    assert_ok(|pa|::pa_rows_intern_with_hash(@mutable bufs.rows, 300u64, 4660u64) == 2u32);
+    assert_ok(!|pa|::pa_rows_share_body(@mutable bufs.rows));
+
+    // Re-interning body value with same colliding hash returns original body ID 0;
+    // re-interning phase value returns phase ID 2.
+    assert_ok(|pa|::pa_rows_intern_with_hash(@mutable bufs.rows, 100u64, 4660u64) == 0u32);
+    assert_ok(|pa|::pa_rows_intern_with_hash(@mutable bufs.rows, 300u64, 4660u64) == 2u32);
+
+    let g0: |pa|::ArenaRowLookup = |pa|::pa_rows_get(@bufs.rows, 0u32);
+    let g2: |pa|::ArenaRowLookup = |pa|::pa_rows_get(@bufs.rows, 2u32);
+    let g_oob: |pa|::ArenaRowLookup = |pa|::pa_rows_get(@bufs.rows, 9u32);
+    assert_ok(g0.found && g0.value == 100u64);
+    assert_ok(g2.found && g2.value == 300u64);
+    assert_ok(!g_oob.found);
+
+    // SharedColumn two-tier body/phase parity.
+    |pa|::pa_col_reset(@mutable bufs.col);
+    assert_ok(|pa|::pa_col_push(@mutable bufs.col, 11u32));
+    assert_ok(|pa|::pa_col_push(@mutable bufs.col, 22u32));
+    assert_ok(|pa|::pa_col_share_body(@mutable bufs.col));
+    assert_ok(|pa|::pa_col_push(@mutable bufs.col, 33u32));
+    let c0: |pa|::ArenaColLookup = |pa|::pa_col_get(@bufs.col, 0u32);
+    let c2: |pa|::ArenaColLookup = |pa|::pa_col_get(@bufs.col, 2u32);
+    let c_miss: |pa|::ArenaColLookup = |pa|::pa_col_get(@bufs.col, 3u32);
+    assert_ok(c0.found && c0.value == 11u32);
+    assert_ok(c2.found && c2.value == 33u32);
+    assert_ok(!c_miss.found);
+}
+
+public machine test_slices_interning_and_iterative_postorder(
+    bufs: @mutable PropositionsArenaTestBufs
+)
+    satisfies PropositionsArenaTests::run
+    crashes? Trap
+    terminates?
+{
+    |pa|::pa_slices_reset(@mutable bufs.slices);
+
+    bufs.elem_a[0u64] = 7u32;
+    bufs.elem_a[1u64] = 8u32;
+    bufs.elem_b[0u64] = 9u32;
+    bufs.elem_b[1u64] = 10u32;
+    bufs.elem_b[2u64] = 11u32;
+
+    // Empty slice fast path.
+    let sp_empty: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @bufs.elem_a[0u64..0u64]);
+    assert_ok(sp_empty.start == 0u32 && sp_empty.len == 0u32);
+
+    let sp_a1: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @bufs.elem_a[0u64..2u64]);
+    let sp_a2: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @bufs.elem_a[0u64..2u64]);
+    assert_ok(sp_a1.start == 0u32 && sp_a1.len == 2u32 && sp_a2.start == 0u32 && sp_a2.len == 2u32);
+
+    assert_ok(|pa|::pa_slices_share_body(@mutable bufs.slices));
+    // Re-interning body slice returns original body span; new slice appends at offset 2.
+    let sp_a3: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @bufs.elem_a[0u64..2u64]);
+    let sp_b1: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @bufs.elem_b[0u64..3u64]);
+    let sp_b2: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @bufs.elem_b[0u64..3u64]);
+    assert_ok(sp_a3.start == 0u32 && sp_a3.len == 2u32);
+    assert_ok(sp_b1.start == 2u32 && sp_b1.len == 3u32 && sp_b2.start == 2u32 && sp_b2.len == 3u32);
+
+    // Iterative postorder tree: root(0, weight=10) -> [1(weight=20) -> [3(weight=3), 4(weight=4)], 2(weight=5)].
+    // Total postorder sum = 10 + (20 + 3 + 4) + 5 = 42.
+    bufs.po_graph.children[0u64] = 1u32;
+    bufs.po_graph.children[1u64] = 2u32;
+    bufs.po_graph.children[2u64] = 3u32;
+    bufs.po_graph.children[3u64] = 4u32;
+    bufs.po_graph.children_len = 4u64;
+    bufs.po_graph.nodes[0u64] = |pa|::PostorderNode { weight: 10u64, children_start: 0u32, children_len: 2u32 };
+    bufs.po_graph.nodes[1u64] = |pa|::PostorderNode { weight: 20u64, children_start: 2u32, children_len: 2u32 };
+    bufs.po_graph.nodes[2u64] = |pa|::PostorderNode { weight: 5u64, children_start: 0u32, children_len: 0u32 };
+    bufs.po_graph.nodes[3u64] = |pa|::PostorderNode { weight: 3u64, children_start: 0u32, children_len: 0u32 };
+    bufs.po_graph.nodes[4u64] = |pa|::PostorderNode { weight: 4u64, children_start: 0u32, children_len: 0u32 };
+    bufs.po_graph.nodes_len = 5u64;
+
+    assert_ok(|pa|::pa_postorder_sum(@bufs.po_graph, @mutable bufs.po_scratch, 0u32) == 42u64);
+    assert_ok(|pa|::pa_postorder_sum(@bufs.po_graph, @mutable bufs.po_scratch, 2u32) == 5u64);
+    // Negative twin: out-of-range root fails closed with 0.
+    assert_ok(|pa|::pa_postorder_sum(@bufs.po_graph, @mutable bufs.po_scratch, 99u32) == 0u64);
+}

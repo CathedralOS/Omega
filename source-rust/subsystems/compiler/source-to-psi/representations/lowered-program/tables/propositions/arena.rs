@@ -1,31 +1,73 @@
 //! Node numbers and slice offsets belong to one machine. An interner compares
 //! the complete row after a hash match, including when two hashes collide.
-use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash};
+
+const EMPTY_SLOT: u32 = u32::MAX;
+const INITIAL_BUCKETS: usize = 16;
 
 #[derive(Debug, Clone, Default)]
 struct Index {
-    heads: HashMap<u64, u32, arena::BuildIndexHasher>,
-    previous: Vec<Option<u32>>,
+    buckets: Vec<u32>,
+    previous: Vec<u32>,
+    hashes: Vec<u64>,
 }
 
 impl Index {
     fn find(&self, hash: u64, equal: impl Fn(u32) -> bool) -> Option<u32> {
-        let mut next = self.heads.get(&hash).copied();
-        while let Some(id) = next {
-            if equal(id) {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut id = self.buckets[(hash as usize) & mask];
+        while id != EMPTY_SLOT {
+            let slot = id as usize;
+            if self.hashes[slot] == hash && equal(id) {
                 return Some(id);
             }
-            next = self.previous[id as usize];
+            id = self.previous[slot];
         }
         None
     }
 
+    fn ensure_capacity_for_insert(&mut self) {
+        let next_len = self.previous.len() + 1;
+        let target_buckets = if self.buckets.is_empty() {
+            INITIAL_BUCKETS
+        } else if next_len * 4 > self.buckets.len() * 3 {
+            self.buckets
+                .len()
+                .checked_mul(2)
+                .expect("machine proof arena bucket table overflow")
+        } else {
+            return;
+        };
+        let mask = target_buckets - 1;
+        self.buckets.clear();
+        self.buckets.resize(target_buckets, EMPTY_SLOT);
+        for (slot, &hash) in self.hashes.iter().enumerate() {
+            let bucket = (hash as usize) & mask;
+            self.previous[slot] = self.buckets[bucket];
+            self.buckets[bucket] = slot as u32;
+        }
+    }
+
     fn append(&mut self, hash: u64) -> u32 {
         let id = u32::try_from(self.previous.len())
+            .ok()
+            .filter(|&id| id < EMPTY_SLOT)
             .expect("machine proof arena exceeds 32-bit addressing");
-        self.previous.push(self.heads.insert(hash, id));
+        self.ensure_capacity_for_insert();
+        let bucket = (hash as usize) & (self.buckets.len() - 1);
+        self.previous.push(self.buckets[bucket]);
+        self.hashes.push(hash);
+        self.buckets[bucket] = id;
         id
+    }
+
+    fn shrink_to_fit(&mut self) {
+        self.buckets.shrink_to_fit();
+        self.previous.shrink_to_fit();
+        self.hashes.shrink_to_fit();
     }
 }
 
@@ -68,7 +110,7 @@ impl<T: Eq + Hash> Rows<T> {
         assert!(self.body.is_none(), "body rows already shared");
         let mut block = std::mem::take(&mut self.phase);
         block.values.shrink_to_fit();
-        block.index.previous.shrink_to_fit();
+        block.index.shrink_to_fit();
         self.body = Some(std::sync::Arc::new(block));
     }
     pub fn intern(&mut self, value: T) -> u32 {
@@ -216,7 +258,7 @@ impl<T: Eq + Hash + Clone> Slices<T> {
         let mut block = std::mem::take(&mut self.phase);
         block.elements.shrink_to_fit();
         block.spans.shrink_to_fit();
-        block.index.previous.shrink_to_fit();
+        block.index.shrink_to_fit();
         self.body = Some(std::sync::Arc::new(block));
     }
     pub fn get(&self, span: Span) -> &[T] {
@@ -304,4 +346,65 @@ pub(super) fn postorder<T: Copy, R>(
         }
     }
     result.pop().expect("a root always contributes one row")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flat_bucket_index_handles_hash_collisions_and_growth() {
+        let mut index = Index::default();
+        let mut values = Vec::new();
+        // Force both exact hash collisions and bucket-mask collisions across multiple rehashes.
+        for item in 0u32..48 {
+            let hash = if item % 4 == 0 {
+                0xdead_beef
+            } else {
+                u64::from(item) * 16 + 3
+            };
+            assert!(index.find(hash, |id| values[id as usize] == item).is_none());
+            values.push(item);
+            let id = index.append(hash);
+            assert_eq!(id, item);
+        }
+        assert!(index.buckets.len() >= 64);
+        for item in 0u32..48 {
+            let hash = if item % 4 == 0 {
+                0xdead_beef
+            } else {
+                u64::from(item) * 16 + 3
+            };
+            assert_eq!(
+                index.find(hash, |id| values[id as usize] == item),
+                Some(item)
+            );
+            assert_eq!(index.find(hash, |id| values[id as usize] == 999), None);
+        }
+    }
+
+    #[test]
+    fn rows_and_slices_share_body_and_deduplicate_across_boundary() {
+        let mut rows = Rows::default();
+        let a = rows.intern("alpha");
+        let b = rows.intern("beta");
+        assert_eq!(rows.intern("alpha"), a);
+        rows.share_body();
+        let c = rows.intern("gamma");
+        assert_eq!(rows.intern("alpha"), a);
+        assert_eq!(rows.intern("beta"), b);
+        assert_eq!(rows.intern("gamma"), c);
+        assert_eq!(*rows.get(a), "alpha");
+        assert_eq!(*rows.get(c), "gamma");
+
+        let mut slices = Slices::default();
+        assert_eq!(slices.intern(&[] as &[u32]), Span::EMPTY);
+        let s1 = slices.intern(&[1u32, 2, 3]);
+        slices.share_body();
+        assert_eq!(slices.intern(&[1u32, 2, 3]), s1);
+        let s2 = slices.intern(&[4u32, 5]);
+        assert_eq!(slices.intern(&[4u32, 5]), s2);
+        assert_eq!(slices.get(s1), &[1, 2, 3]);
+        assert_eq!(slices.get(s2), &[4, 5]);
+    }
 }

@@ -3,6 +3,7 @@ use machine_values_test.omg as mvtest;
 use tables_test.omg as ttest;
 use propositions_edges_test.omg as petest;
 use obligations_values_test.omg as ovtest;
+use propositions_arena_test.omg as patest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -13,4 +14,5 @@ machine build(
     _ = builder.tests.group::<|ttest|::TablesTests::run, |ttest|::with_tables_bufs>();
     _ = builder.tests.group::<|petest|::PropositionsEdgesTests::run, |petest|::with_prop_edge_bufs>();
     _ = builder.tests.group::<|ovtest|::ObligationsValuesTests::run, |ovtest|::with_obligations_values_bufs>();
+    _ = builder.tests.group::<|patest|::PropositionsArenaTests::run, |patest|::with_propositions_arena_bufs>();
 }
