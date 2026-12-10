@@ -11,7 +11,6 @@ use crate::types::references::{
     parse_type_reference_handle, parse_type_reference_handle_allowing_borrow,
 };
 use arena::HandleSpan;
-use std::collections::HashSet;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
@@ -516,17 +515,20 @@ fn validate_identity_scope(
         )));
     }
 
-    let mut seen = HashSet::new();
+    let mut seen: Vec<u64> = Vec::new();
     for identity in identities
         .iter()
         .flatten()
         .copied()
         .chain(retired.iter().copied())
     {
-        if !seen.insert(identity) {
-            return Err(input.error_here(format!(
-                "stable identity #{identity} is declared more than once among {scope} and their retired identities"
-            )));
+        match seen.binary_search(&identity) {
+            Ok(_) => {
+                return Err(input.error_here(format!(
+                    "stable identity #{identity} is declared more than once among {scope} and their retired identities"
+                )));
+            }
+            Err(slot) => seen.insert(slot, identity),
         }
     }
     Ok(())

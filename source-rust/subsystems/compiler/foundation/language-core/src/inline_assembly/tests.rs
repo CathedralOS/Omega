@@ -1200,10 +1200,12 @@ fn comparison_and_arm_local_edges_retain_catalog_target_demands() {
 #[test]
 fn fence_event_identity_keeps_target_mask_and_authority_separate() {
     use super::AsmRegisterOperation;
-    let mut tags = std::collections::BTreeSet::new();
+    let mut tags = Vec::new();
     for kind in AsmFenceKind::ALL {
         let operation = AsmRegisterOperation::MemoryFence(kind);
-        assert!(tags.insert(operation.catalog_tag()));
+        let tag = operation.catalog_tag();
+        assert!(!tags.contains(&tag));
+        tags.push(tag);
         assert_eq!(
             AsmRegisterOperation::from_catalog_tag(operation.catalog_tag()),
             Some(operation)
