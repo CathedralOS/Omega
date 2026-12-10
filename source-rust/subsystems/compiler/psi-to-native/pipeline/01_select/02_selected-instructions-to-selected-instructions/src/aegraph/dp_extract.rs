@@ -352,10 +352,86 @@ pub(crate) struct DpExtraction {
 impl DpExtraction {
     /// Runs bottom-up Sethi-Ullman register-pressure-aware DP over `eg`.
     pub(crate) fn solve(eg: &AeGraph, model: &TargetCostModel) -> Self {
-        let mut costs: Vec<Option<ClassCost>> = vec![None; eg.class_count()];
-        let order = eg.topological_order();
+        Self::solve_ordered(eg, model, &eg.topological_order(), &[])
+    }
 
-        for class in order {
+    /// Compare complete multi-root DAGs. The second DP proposes alternatives
+    /// assuming that values available to distinct consumers have already been
+    /// materialized. Only the score of the actual reachable schedule can win.
+    pub(crate) fn solve_roots(eg: &AeGraph, model: &TargetCostModel, roots: &[EClassId]) -> Self {
+        if roots.len() < 2 {
+            return Self::solve(eg, model);
+        }
+        let order = eg.topological_order();
+        let tree = Self::solve_ordered(eg, model, &order, &[]);
+        let mut reachable = vec![false; eg.class_count()];
+        let mut shared = vec![false; eg.class_count()];
+        let mut last_parent = vec![None; eg.class_count()];
+        for &root in roots {
+            reachable[eg.find_const(root).0 as usize] = true;
+        }
+        // Visit all alternatives, including unfused operands absent from the
+        // tree winner. Alternatives of the same parent represent one consumer.
+        for &class in order.iter().rev() {
+            if !reachable[class.0 as usize] {
+                continue;
+            }
+            for &id in eg.class_nodes(class) {
+                let (children, arity) = eg.node(id).children();
+                for &child in &children[..arity] {
+                    let i = eg.find_const(child).0 as usize;
+                    if last_parent[i] != Some(class) {
+                        shared[i] |= reachable[i];
+                        reachable[i] = true;
+                        last_parent[i] = Some(class);
+                    }
+                }
+            }
+        }
+        if !shared
+            .iter()
+            .enumerate()
+            .any(|(i, &share)| share && tree.costs[i].is_some_and(|c| c.cycle_cost > 0))
+        {
+            return tree;
+        }
+        let proposal = Self::solve_ordered(eg, model, &order, &shared);
+        if proposal.forest_score(eg, model, roots) < tree.forest_score(eg, model, roots) {
+            proposal
+        } else {
+            tree
+        }
+    }
+
+    // schedule_roots visits each canonical class once, irrespective of how
+    // many roots use it. Preserve the register-budget penalty in this comparison.
+    fn forest_score(
+        &self,
+        eg: &AeGraph,
+        model: &TargetCostModel,
+        roots: &[EClassId],
+    ) -> (u64, u64, u64) {
+        let mut cycles = 0u64;
+        let mut throughput = 0u64;
+        let mut spill = 0u32;
+        for class in self.schedule_roots(eg, roots) {
+            let cost = self.costs[class.0 as usize].expect("scheduled class has a selected node");
+            let op = model.node_cost(eg.node(cost.best_node));
+            cycles += u64::from(op.latency);
+            throughput += u64::from(op.recip_throughput_q4);
+            spill = spill.max(cost.total_cost - cost.cycle_cost);
+        }
+        (cycles + u64::from(spill), cycles, throughput)
+    }
+
+    fn solve_ordered(
+        eg: &AeGraph,
+        model: &TargetCostModel,
+        order: &[EClassId],
+        shared: &[bool],
+    ) -> Self {
+        let mut costs: Vec<Option<ClassCost>> = vec![None; eg.class_count()];
+        for &class in order {
             let mut best: Option<(u32, u32, u32, u16, u8, ClassCost)> = None;
             for &nid in eg.class_nodes(class) {
                 let node = eg.node(nid);
@@ -389,8 +465,14 @@ impl DpExtraction {
                 let mut max_child_vec = 0u16;
                 for i in 0..uniq_len {
                     let cc = costs[uniq_children[i].0 as usize].expect("checked ready");
-                    cycle_cost = cycle_cost.saturating_add(cc.cycle_cost);
-                    throughput_q4 = throughput_q4.saturating_add(cc.throughput_q4);
+                    if !shared
+                        .get(uniq_children[i].0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+                    {
+                        cycle_cost = cycle_cost.saturating_add(cc.cycle_cost);
+                        throughput_q4 = throughput_q4.saturating_add(cc.throughput_q4);
+                    }
                     child_gpr_regs[i] = cc.gpr_regs_needed;
                     child_vec_regs[i] = cc.vec_regs_needed;
                     max_child_gpr = max_child_gpr.max(cc.gpr_regs_needed);
@@ -460,7 +542,7 @@ impl DpExtraction {
         self.costs.get(root.0 as usize).copied().flatten()
     }
 
-    /// Reconstructs an optimal bottom-up evaluation schedule for `roots`,
+    /// Reconstructs a bottom-up evaluation schedule for `roots`,
     /// ordering children of each node by descending `regs_needed` (classic
     /// Sethi-Ullman ordering) and sharing DAG nodes across roots.
     pub(crate) fn schedule_roots(&self, eg: &AeGraph, roots: &[EClassId]) -> Vec<EClassId> {
