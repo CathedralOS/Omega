@@ -1,0 +1,598 @@
+// AArch64 common-base factoring over one selected-instruction block.
+// Mirrors fold_aarch64_common_base in the Rust address-mode fold.
+
+use address_mode_fold.omg as amf;
+
+public const OTHER: u8 = 0u8;
+public const INDEX_ADD: u8 = 1u8;
+public const LOAD_INDEXED: u8 = 2u8;
+public const STORE_INDEXED: u8 = 3u8;
+public const LOAD_IMMEDIATE: u8 = 4u8;
+public const STORE_IMMEDIATE: u8 = 5u8;
+public const ADD: u8 = 6u8;
+public const ADD_SHIFTED: u8 = 7u8;
+
+// INDEX_ADD normalizes AddressOffset and exact/wrapping immediate ADDs.
+// LOAD_INDEXED normalizes the specialized unsigned scalar loads too. The
+// constraint admission flags come from the selected environment and protection
+// checks (foreign/address provenance, structural observations, and ABI operands).
+public data Instruction [copy] {
+    id: u32;
+    kind: u8;
+    operand_count: u8;
+    base: u32;
+    index: u32;
+    value: u32;
+    width: u8;
+    scale: u8;
+    offset: i64;
+    signed: bool;
+    constraint: u32;
+    can_fold: bool;
+    immediate_admitted: bool;
+    immediate_constraint: u32;
+}
+
+public data RegisterFacts [copy] {
+    multi_def: bool;
+    uses: u64;
+}
+
+public data Candidate [copy] {
+    valid: bool;
+    base: u32;
+    index: u32;
+    scale: u8;
+    offset: u32;
+    shared: u32;
+    add_id: u32;
+    insert: bool;
+    folded: bool;
+}
+
+public data IndexOffset [copy] {
+    known: bool;
+    index: u32;
+    offset: u32;
+}
+
+public data Result [copy] {
+    groups: u64;
+    length: u64;
+}
+
+machine single_def(
+    facts: @[RegisterFacts],
+    reg: u32
+) -> bool {
+    let i: u64 = reg as u64;
+    transition i < facts.length {
+        true -> !facts[i].multi_def,
+        _ -> false
+    }
+}
+
+machine empty_candidate(
+) -> Candidate {
+    Candidate {
+        valid: false,
+        base: 0u32,
+        index: 0u32,
+        scale: 0u8,
+        offset: 0u32,
+        shared: 0u32,
+        add_id: 0u32,
+        insert: false,
+        folded: false
+    }
+}
+
+machine make_candidate(
+    inst: Instruction,
+    facts: @[RegisterFacts],
+    offsets: @[IndexOffset]
+) -> Candidate {
+    let i: u64 = inst.index as u64;
+    let scalar: bool = inst.width == 1u8 || inst.width == 2u8 || inst.width == 4u8 || inst.width == 8u8;
+    transition inst.can_fold && inst.immediate_admitted && inst.operand_count == 3u8 && (inst.kind == LOAD_INDEXED || inst.kind == STORE_INDEXED)
+            && !inst.signed && inst.offset == 0i64 && scalar && (inst.scale == 1u8 || inst.scale == inst.width) && single_def(facts, inst.base)
+            && single_def(facts, inst.index) && i < offsets.length {
+        true -> {
+            let entry: IndexOffset = offsets[i];
+            let original: IndexOffset = match entry.known {
+                true -> entry,
+                _ -> IndexOffset { known: false, index: inst.index, offset: 0u32 }
+            };
+            let bytes: u64 = (original.offset as u64) * (inst.scale as u64);
+            let width: u32 = inst.width as u32;
+            transition bytes <= 4294967295u64 && width > 0u32 {
+                true -> {
+                    let offset: u32 = bytes as u32;
+                    Candidate {
+                        valid: |amf|::offset_admitted(|amf|::ARCH_AARCH64, offset, width, false),
+                        base: inst.base,
+                        index: original.index,
+                        scale: inst.scale,
+                        offset: offset,
+                        shared: 0u32,
+                        add_id: 0u32,
+                        insert: false,
+                        folded: false
+                    }
+                },
+                _ -> empty_candidate()
+            }
+        },
+        _ -> empty_candidate()
+    }
+}
+
+// Reset only register entries addressed by this block.
+machine clear_block_scratch(
+    rows: @[Instruction],
+    offsets: @mutable [IndexOffset],
+    uses: @mutable [u64],
+    pos: u64
+)
+    terminates?
+{
+    transition pos < rows.length {
+        true -> {
+            let reg: u64 = rows[pos].index as u64;
+            match reg < offsets.length && reg < uses.length {
+                true -> {
+                    offsets[reg] = IndexOffset { known: false, index: 0u32, offset: 0u32 };
+                    uses[reg] = 0u64;
+                },
+                _ -> {
+                }
+            };
+            clear_block_scratch(rows, offsets, uses, pos + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine collect(
+    rows: @[Instruction],
+    facts: @[RegisterFacts],
+    offsets: @mutable [IndexOffset],
+    candidates: @mutable [Candidate],
+    order: @mutable [u64],
+    pos: u64,
+    len: u64
+) -> u64
+    terminates?
+{
+    transition pos < rows.length && pos < candidates.length && len < order.length {
+        true -> {
+            let inst: Instruction = rows[pos];
+            let dst: u64 = inst.index as u64;
+            match inst.can_fold && inst.kind == INDEX_ADD && inst.operand_count == 2u8 && inst.base != inst.index && inst.offset >= 0i64 && inst.offset <= 4294967295i64
+                    && single_def(facts, inst.base) && single_def(facts, inst.index) && dst < offsets.length {
+                true -> {
+                    offsets[dst] = IndexOffset { known: true, index: inst.base, offset: inst.offset as u32 };
+                },
+                _ -> {
+                }
+            };
+            let candidate: Candidate = make_candidate(inst, facts, offsets);
+            candidates[pos] = candidate;
+            let next: u64 = match candidate.valid {
+                true -> {
+                    order[len] = pos;
+                    len + 1u64
+                },
+                _ -> len
+            };
+            collect(rows, facts, offsets, candidates, order, pos + 1u64, next)
+        },
+        _ -> len
+    }
+}
+
+machine same_address(
+    first: Candidate,
+    other: Candidate
+) -> bool {
+    other.valid && first.base == other.base && first.index == other.index && first.scale == other.scale
+}
+
+// Keep the original positions in a separate order table so writes and
+// insertions can be streamed in original program order after grouping.
+machine position_before(
+    candidates: @[Candidate],
+    lhs: u64,
+    rhs: u64
+) -> bool {
+    transition lhs < candidates.length && rhs < candidates.length {
+        true -> {
+            let a: Candidate = candidates[lhs];
+            let b: Candidate = candidates[rhs];
+            a.base < b.base || (a.base == b.base && a.index < b.index) || (a.base == b.base && a.index == b.index && a.scale < b.scale) || (a.base == b.base
+                && a.index == b.index && a.scale == b.scale && lhs < rhs)
+        },
+        _ -> false
+    }
+}
+
+machine sift_down(
+    candidates: @[Candidate],
+    order: @mutable [u64],
+    root: u64,
+    end: u64
+)
+    terminates?
+{
+    transition end <= order.length && root < end / 2u64 && root < order.length && root <= 2147483647u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            transition left < end && left < order.length {
+                true -> {
+                    let child: u64 = match right < end && right < order.length {
+                        true ->
+                            match position_before(candidates, order[left], order[right]) {
+                                true -> right,
+                                _ -> left
+                            },
+                        _ -> left
+                    };
+                    transition child < end && child < order.length && position_before(candidates, order[root], order[child]) {
+                        true -> {
+                            let saved: u64 = order[root];
+                            order[root] = order[child];
+                            order[child] = saved;
+                            sift_down(candidates, order, child, end)
+                        },
+                        _ -> {
+                        }
+                    }
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine heapify(
+    candidates: @[Candidate],
+    order: @mutable [u64],
+    parents: u64
+)
+    terminates?
+{
+    transition parents > 0u64 {
+        true -> {
+            let root: u64 = parents - 1u64;
+            let end: u64 = order.length;
+            sift_down(candidates, order, root, end);
+            heapify(candidates, order, root)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine sort_order(
+    candidates: @[Candidate],
+    order: @mutable [u64],
+    end: u64
+)
+    terminates?
+{
+    transition end > 1u64 && end <= order.length {
+        true -> {
+            let last: u64 = end - 1u64;
+            let saved: u64 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = saved;
+            sift_down(candidates, order, 0u64, last);
+            sort_order(candidates, order, last)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine count_group(
+    rows: @[Instruction],
+    candidates: @[Candidate],
+    order: @[u64],
+    uses: @mutable [u64],
+    first: Candidate,
+    pos: u64
+) -> u64
+    terminates?
+{
+    transition pos < order.length {
+        true -> {
+            let at: u64 = order[pos];
+            transition at < rows.length && at < candidates.length && same_address(first, candidates[at]) {
+                true -> {
+                    let old: u32 = rows[at].index;
+                    let reg: u64 = old as u64;
+                    match old != first.index && reg < uses.length {
+                        true -> {
+                            uses[reg] = uses[reg] +% 1u64;
+                        },
+                        _ -> {
+                        }
+                    };
+                    count_group(rows, candidates, order, uses, first, pos + 1u64)
+                },
+                _ -> pos
+            }
+        },
+        _ -> pos
+    }
+}
+
+machine pays_for_add(
+    rows: @[Instruction],
+    order: @[u64],
+    facts: @[RegisterFacts],
+    uses: @[u64],
+    index: u32,
+    pos: u64,
+    end: u64
+) -> bool
+    terminates?
+{
+    transition pos < end && pos < order.length {
+        true -> {
+            let at: u64 = order[pos];
+            transition at < rows.length {
+                true -> {
+                    let old: u32 = rows[at].index;
+                    let reg: u64 = old as u64;
+                    transition old != index && reg < facts.length && reg < uses.length && facts[reg].uses == uses[reg] {
+                        true -> true,
+                        _ -> pays_for_add(rows, order, facts, uses, index, pos + 1u64, end)
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine finish_group(
+    rows: @[Instruction],
+    candidates: @mutable [Candidate],
+    order: @[u64],
+    uses: @mutable [u64],
+    first: Candidate,
+    pos: u64,
+    end: u64
+)
+    terminates?
+{
+    transition pos < end && pos < order.length {
+        true -> {
+            let at: u64 = order[pos];
+            match at < rows.length && at < candidates.length {
+                true -> {
+                    let candidate: Candidate = candidates[at];
+                    let reg: u64 = rows[at].index as u64;
+                    match reg < uses.length {
+                        true -> {
+                            uses[reg] = 0u64;
+                        },
+                        _ -> {
+                        }
+                    };
+                    candidates[at] = Candidate {
+                        valid: candidate.valid,
+                        base: candidate.base,
+                        index: candidate.index,
+                        scale: candidate.scale,
+                        offset: candidate.offset,
+                        shared: first.shared,
+                        add_id: first.add_id,
+                        insert: first.insert,
+                        folded: first.folded
+                    };
+                },
+                _ -> {
+                }
+            };
+            let later: Candidate = Candidate {
+                valid: first.valid,
+                base: first.base,
+                index: first.index,
+                scale: first.scale,
+                offset: first.offset,
+                shared: first.shared,
+                add_id: first.add_id,
+                insert: false,
+                folded: first.folded
+            };
+            finish_group(rows, candidates, order, uses, later, pos + 1u64, end)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine group_accesses(
+    rows: @[Instruction],
+    facts: @[RegisterFacts],
+    candidates: @mutable [Candidate],
+    order: @[u64],
+    uses: @mutable [u64],
+    next_register: u32,
+    next_instruction: u32,
+    pos: u64,
+    groups: u64
+) -> u64
+    terminates?
+{
+    transition pos < order.length {
+        true -> {
+            let at: u64 = order[pos];
+            transition at < candidates.length && candidates[at].valid && groups <= 4294967295u64 - (next_register as u64) && groups <= 4294967295u64 - (next_instruction as u64) {
+                true -> {
+                    let candidate: Candidate = candidates[at];
+                    let end: u64 = count_group(rows, candidates, order, uses, candidate, pos);
+                    let fold: bool = end > pos + 1u64 && pays_for_add(rows, order, facts, uses, candidate.index, pos, end);
+                    let first: Candidate = Candidate {
+                        valid: true,
+                        base: candidate.base,
+                        index: candidate.index,
+                        scale: candidate.scale,
+                        offset: candidate.offset,
+                        shared: ((next_register as u64) + groups) as u32,
+                        add_id: ((next_instruction as u64) + groups) as u32,
+                        insert: fold,
+                        folded: fold
+                    };
+                    finish_group(rows, candidates, order, uses, first, pos, end);
+                    let added: u64 = match fold {
+                        true -> 1u64,
+                        _ -> 0u64
+                    };
+                    transition end > pos {
+                        true -> group_accesses(rows, facts, candidates, order, uses, next_register, next_instruction, end, groups +% added),
+                        _ -> groups
+                    }
+                },
+                _ -> groups
+            }
+        },
+        _ -> groups
+    }
+}
+
+machine emit_rows(
+    rows: @[Instruction],
+    candidates: @[Candidate],
+    output: @mutable [Instruction],
+    add_constraint: u32,
+    pos: u64,
+    out: u64
+) -> u64
+    terminates?
+{
+    transition pos < rows.length && pos < candidates.length && out < output.length {
+        true -> {
+            let original: Instruction = rows[pos];
+            let candidate: Candidate = candidates[pos];
+            let access_position: u64 = match candidate.insert {
+                true -> {
+                    let shift: i64 = match candidate.scale {
+                        2u8 -> 1i64,
+                        4u8 -> 2i64,
+                        8u8 -> 3i64,
+                        _ -> 0i64
+                    };
+                    output[out] = Instruction {
+                        id: candidate.add_id,
+                        kind: match shift == 0i64 {
+                            true -> ADD,
+                            _ -> ADD_SHIFTED
+                        },
+                        operand_count: 3u8,
+                        base: candidate.base,
+                        index: candidate.index,
+                        value: candidate.shared,
+                        width: 0u8,
+                        scale: 0u8,
+                        offset: shift,
+                        signed: false,
+                        constraint: add_constraint,
+                        can_fold: false,
+                        immediate_admitted: false,
+                        immediate_constraint: 0u32
+                    };
+                    out + 1u64
+                },
+                _ -> out
+            };
+            transition access_position < output.length {
+                true -> {
+                    output[access_position] = match candidate.folded {
+                        true ->
+                            Instruction {
+                                id: original.id,
+                                kind: match original.kind == STORE_INDEXED {
+                                    true -> STORE_IMMEDIATE,
+                                    _ -> LOAD_IMMEDIATE
+                                },
+                                operand_count: 2u8,
+                                base: candidate.shared,
+                                index: 0u32,
+                                value: original.value,
+                                width: original.width,
+                                scale: 0u8,
+                                offset: candidate.offset as i64,
+                                signed: false,
+                                constraint: original.immediate_constraint,
+                                can_fold: original.can_fold,
+                                immediate_admitted: false,
+                                immediate_constraint: 0u32
+                            },
+                        _ -> original
+                    };
+                    emit_rows(rows, candidates, output, add_constraint, pos + 1u64, access_position + 1u64)
+                },
+                _ -> out
+            }
+        },
+        _ -> out
+    }
+}
+
+// Supply whole-function use counts, including terminator and outgoing-edge
+// operands, and the next unused register and instruction IDs. The caller can
+// remove dead index adds after the rewrite. The ADD row must have three plain
+// operands and no implicit effects. Each immediate access row must have two
+// operands and the same implicit uses, defs, and clobbers as the indexed row.
+// A zero length means the input is unchanged and no output should be read.
+public machine fold_aarch64_common_base(
+    rows: @[Instruction],
+    facts: @[RegisterFacts],
+    settled: bool,
+    add_admitted: bool,
+    add_constraint: u32,
+    next_register: u32,
+    next_instruction: u32,
+    offsets: @mutable [IndexOffset],
+    candidates: @mutable [Candidate],
+    order: @mutable [u64],
+    uses: @mutable [u64],
+    output: @mutable [Instruction]
+) -> Result
+    terminates?
+{
+    let count: u64 = rows.length;
+    transition !settled && add_admitted && count >= 2u64 && count <= candidates.length && count <= order.length && offsets.length >= facts.length
+            && uses.length >= facts.length && count <= 4294967295u64 - (next_register as u64) && count <= 4294967295u64 - (next_instruction as u64)
+            && count <= output.length && count / 2u64 <= output.length - count && (next_register as u64) >= facts.length {
+        true -> {
+            clear_block_scratch(rows, offsets, uses, 0u64);
+            let len: u64 = collect(rows, facts, offsets, candidates, order, 0u64, 0u64);
+            transition len >= 2u64 && len <= order.length {
+                true -> {
+                    heapify(candidates, @mutable order[0u64..len], len / 2u64);
+                    sort_order(candidates, @mutable order[0u64..len], len);
+                    let groups: u64 = group_accesses(rows, facts, candidates, @order[0u64..len], uses, next_register, next_instruction, 0u64, 0u64);
+                    transition groups > 0u64 {
+                        true -> Result {
+                                groups: groups,
+                                length: emit_rows(rows, candidates, output, add_constraint, 0u64, 0u64)
+                            },
+                        _ -> Result { groups: 0u64, length: 0u64 }
+                    }
+                },
+                _ -> Result { groups: 0u64, length: 0u64 }
+            }
+        },
+        _ -> Result { groups: 0u64, length: 0u64 }
+    }
+}
