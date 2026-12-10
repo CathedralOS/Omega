@@ -1,0 +1,169 @@
+use copies_and_result.omg as cr;
+use zeroed_subtree.omg as zs;
+
+public trait PsiSemanticsReplayCaseFlowTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_copies_partition_and_meet()
+    satisfies PsiSemanticsReplayCaseFlowTests::run
+    crashes? Trap
+    terminates?
+{
+    // Left groups: {1, 2, 3, 4}, {5, 6}
+    let left: |cr|::Copies = |cr|::Copies {
+        len: 6u64,
+        groups: 2u64,
+        locs: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 0u64, 0u64],
+        labels: [0u64, 0u64, 0u64, 0u64, 1u64, 1u64, 0u64, 0u64]
+    };
+    // Right groups: {1, 2, 5}, {3, 4, 6}
+    let right: |cr|::Copies = |cr|::Copies {
+        len: 6u64,
+        groups: 2u64,
+        locs: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 0u64, 0u64],
+        labels: [0u64, 0u64, 1u64, 1u64, 0u64, 1u64, 0u64, 0u64]
+    };
+
+    // Meet keeps only {1, 2} and {3, 4} (5 and 6 become singletons and drop)
+    let joined: |cr|::Copies = |cr|::copies_meet(left, right);
+    let expected: |cr|::Copies = |cr|::Copies {
+        len: 4u64,
+        groups: 2u64,
+        locs: [1u64, 2u64, 3u64, 4u64, 0u64, 0u64, 0u64, 0u64],
+        labels: [1u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(joined.len == 4u64);
+    assert_true(joined.groups == 2u64);
+    // Partition isomorphism ignores label numbering (0/1 vs 1/0)
+    assert_true(|cr|::copies_equal(joined, expected));
+    assert_true(|cr|::copies_equal(joined, |cr|::copies_meet(right, left)));
+
+    // Empty meet short-circuit
+    let empty: |cr|::Copies = |cr|::copies_empty();
+    let m_empty: |cr|::Copies = |cr|::copies_meet(left, empty);
+    assert_true(m_empty.len == 0u64);
+}
+
+public machine test_path_overwrites_tag_and_result_cases()
+    satisfies PsiSemanticsReplayCaseFlowTests::run
+    crashes? Trap
+    terminates?
+{
+    let z: |cr|::PathSeg = |cr|::seg_field(0u64);
+    let elem3_f2: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_fixed_index(3u64), |cr|::seg_field(2u64), z, z]
+    };
+    let payload_write: |cr|::CompactPath = |cr|::CompactPath {
+        len: 4u64,
+        segs: [
+            |cr|::seg_fixed_index(3u64),
+            |cr|::seg_field(2u64),
+            |cr|::seg_case(1u64),
+            |cr|::seg_field(10u64)
+        ]
+    };
+    let direct_write: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_fixed_index(3u64), |cr|::seg_field(2u64), z, z]
+    };
+    let sibling_write: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_fixed_index(3u64), |cr|::seg_field(1u64), z, z]
+    };
+
+    // Writing a payload field inside Case(1) preserves the sum tag at elem[3].f2
+    assert_true(!|cr|::path_overwrites_tag(payload_write, elem3_f2));
+    // Overwriting elem[3].f2 directly overwrites its tag
+    assert_true(|cr|::path_overwrites_tag(direct_write, elem3_f2));
+    // Writing sibling field f1 does not overwrite f2's tag
+    assert_true(!|cr|::path_overwrites_tag(sibling_write, elem3_f2));
+
+    // ResultCases join and payload exclusion
+    let rc_left: |cr|::ResultCasesSummary = |cr|::ResultCasesSummary { root_type: 7u64, active_case_mask: 1u64, has_zeroed: true };
+    let rc_right: |cr|::ResultCasesSummary = |cr|::ResultCasesSummary { root_type: 7u64, active_case_mask: 4u64, has_zeroed: false };
+    let rc_joined: |cr|::ResultCasesSummary = |cr|::result_cases_join(rc_left, rc_right);
+    assert_true(rc_joined.root_type == 7u64);
+    assert_true(rc_joined.active_case_mask == 5u64);
+    assert_true(!rc_joined.has_zeroed);
+    assert_true(!|cr|::result_cases_excludes_case(rc_joined, 7u64, 1u64));
+    assert_true(|cr|::result_cases_excludes_case(rc_joined, 7u64, 2u64));
+
+    // Mismatched root type clears facts
+    let rc_other: |cr|::ResultCasesSummary = |cr|::ResultCasesSummary { root_type: 8u64, active_case_mask: 1u64, has_zeroed: true };
+    let rc_mismatch: |cr|::ResultCasesSummary = |cr|::result_cases_join(rc_left, rc_other);
+    assert_true(rc_mismatch.root_type == 0u64);
+    assert_true(rc_mismatch.active_case_mask == 0u64);
+}
+
+public machine test_zeroed_subtree_exclusions_and_intersect()
+    satisfies PsiSemanticsReplayCaseFlowTests::run
+    crashes? Trap
+    terminates?
+{
+    let z: |cr|::PathSeg = |cr|::seg_field(0u64);
+    let elem3_f1: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_fixed_index(3u64), |cr|::seg_field(1u64), z, z]
+    };
+    let elem3_f2: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_fixed_index(3u64), |cr|::seg_field(2u64), z, z]
+    };
+    let elem4_f1: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_fixed_index(4u64), |cr|::seg_field(1u64), z, z]
+    };
+    let dyn_f1: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_any_element(), |cr|::seg_field(1u64), z, z]
+    };
+    let whole_dyn: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_any_element(), z, z, z] };
+
+    let root: |zs|::ZeroedSubtree = |zs|::zeroed_fresh(4u64);
+    assert_true(!|zs|::zeroed_excludes_tag(root, elem3_f1));
+    assert_true(!|zs|::zeroed_write_is_noop(root, elem3_f1));
+
+    // Exclude elem[3].f1: excludes elem[3].f1, keeps elem[3].f2 and elem[4].f1
+    let after_f1: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(root, elem3_f1);
+    assert_true(after_f1.valid && after_f1.len == 1u64);
+    assert_true(|zs|::zeroed_excludes_tag(after_f1, elem3_f1));
+    assert_true(!|zs|::zeroed_excludes_tag(after_f1, elem3_f2));
+    assert_true(!|zs|::zeroed_excludes_tag(after_f1, elem4_f1));
+    assert_true(|zs|::zeroed_write_is_noop(after_f1, elem3_f1));
+
+    // Dynamic [AnyElement].f1 subsumes elem[3].f1 so len stays 1, retires elem[4].f1, keeps f2
+    let after_dyn: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(after_f1, dyn_f1);
+    assert_true(after_dyn.valid && after_dyn.len == 1u64);
+    assert_true(|zs|::zeroed_excludes_tag(after_dyn, elem4_f1));
+    assert_true(!|zs|::zeroed_excludes_tag(after_dyn, elem3_f2));
+
+    // Whole-array [AnyElement] write invalidates the entire zeroed root
+    let retired: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(after_dyn, whole_dyn);
+    assert_true(!retired.valid);
+
+    // Branch intersect combines disjoint exclusions cleanly
+    let right_branch: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(root, elem3_f2);
+    let joined: |zs|::ZeroedSubtree = |zs|::zeroed_intersect(after_f1, right_branch);
+    assert_true(joined.valid && joined.len == 2u64);
+    assert_true(|zs|::zeroed_excludes_tag(joined, elem3_f1));
+    assert_true(|zs|::zeroed_excludes_tag(joined, elem3_f2));
+    assert_true(!|zs|::zeroed_excludes_tag(joined, elem4_f1));
+}

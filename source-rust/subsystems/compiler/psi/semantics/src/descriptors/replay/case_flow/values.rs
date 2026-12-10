@@ -75,14 +75,18 @@ impl Copies {
         let mut pending = vec![subject.clone()];
         let mut applied = BTreeSet::new();
         while let Some(location) = pending.pop() {
+            let root_members = self.members_for_root(location.root);
+            if root_members.is_empty() {
+                continue;
+            }
             for length in 0..=location.path.len() {
-                let prefix = DescriptorLocation {
-                    root: location.root,
-                    path: location.path[..length].to_vec(),
-                };
-                let Some(index) = self.label(&prefix) else {
+                let prefix_path = &location.path[..length];
+                let Ok(member_idx) = root_members
+                    .binary_search_by(|(member, _)| member.path.as_slice().cmp(prefix_path))
+                else {
                     continue;
                 };
+                let index = root_members[member_idx].1;
                 let suffix = &location.path[length..];
                 if suffix
                     .iter()
@@ -95,17 +99,23 @@ impl Copies {
                     return None;
                 }
                 for (member, _) in self.members.iter().filter(|(_, group)| *group == index) {
-                    let mut target = member.clone();
-                    target.path.extend_from_slice(suffix);
-                    if found.insert(target.clone()) {
-                        if found.len() > limit {
+                    let mut path = Vec::with_capacity(member.path.len() + suffix.len());
+                    path.extend_from_slice(&member.path);
+                    path.extend_from_slice(suffix);
+                    let target = DescriptorLocation {
+                        root: member.root,
+                        path,
+                    };
+                    if !found.contains(&target) {
+                        if found.len() + 1 > limit {
                             return None;
                         }
                         // A whole place has only this class as a prefix. Its
                         // empty suffix was already visited in this iteration.
                         if !target.path.is_empty() {
-                            pending.push(target);
+                            pending.push(target.clone());
                         }
+                        found.insert(target);
                     }
                 }
             }
@@ -121,11 +131,22 @@ impl Copies {
         if members.len() < 2 {
             return Some(());
         }
-        let affected = members
-            .iter()
-            .filter_map(|member| self.label(member))
-            .collect::<BTreeSet<_>>();
-        let group = affected.first().copied().unwrap_or(self.groups);
+        if self.members.is_empty() {
+            self.members.reserve(members.len());
+            self.members
+                .extend(members.into_iter().map(|member| (member, 0)));
+            self.groups = 1;
+            return (self.members.len() <= limit).then_some(());
+        }
+        let mut affected = Vec::new();
+        for member in &members {
+            if let Some(label) = self.label(member)
+                && !affected.contains(&label)
+            {
+                affected.push(label);
+            }
+        }
+        let group = affected.iter().copied().min().unwrap_or(self.groups);
         if group == self.groups {
             self.groups += 1;
         }
@@ -184,12 +205,24 @@ impl Copies {
         }
         let mut result = Self::default();
         let mut pairs = BTreeMap::new();
-        for (member, left) in &self.members {
-            if let Some(right) = other.label(member) {
-                let next = pairs.len();
-                let group = *pairs.entry((*left, right)).or_insert(next);
-                result.members.push((member.clone(), group));
+        let (mut i, mut j) = (0usize, 0usize);
+        while i < self.members.len() && j < other.members.len() {
+            match self.members[i].0.cmp(&other.members[j].0) {
+                std::cmp::Ordering::Less => i += 1,
+                std::cmp::Ordering::Greater => j += 1,
+                std::cmp::Ordering::Equal => {
+                    let next = pairs.len();
+                    let group = *pairs
+                        .entry((self.members[i].1, other.members[j].1))
+                        .or_insert(next);
+                    result.members.push((self.members[i].0.clone(), group));
+                    i += 1;
+                    j += 1;
+                }
             }
+        }
+        if result.members.len() < 2 {
+            return Self::default();
         }
         result.groups = pairs.len();
         result.normalize();
@@ -333,7 +366,9 @@ impl Storage {
                 &mut active,
             );
         }
-        roots.sort_unstable_by_key(|(place, _)| *place);
+        if roots.len() > 1 && !roots.is_sorted_by_key(|(place, _)| *place) {
+            roots.sort_unstable_by_key(|(place, _)| *place);
+        }
         Self {
             roots,
             typed_callees: Self::typed_callees(replay, machine),
@@ -400,8 +435,13 @@ impl Storage {
                 }
             })
             .collect();
-        callees.sort_unstable();
-        callees.dedup();
+        if callees.is_empty() {
+            return callees;
+        }
+        if callees.len() > 1 {
+            callees.sort_unstable();
+            callees.dedup();
+        }
         callees.retain(|&callee| {
             let mut pending = vec![callee];
             let mut seen = Vec::new();
@@ -543,7 +583,9 @@ fn owned_local_roots(machine: &DescriptorMachine) -> Vec<PlaceId> {
                     )
                 }),
         );
-        bindings.sort_unstable();
+        if bindings.len() > 1 {
+            bindings.sort_unstable();
+        }
         for parameter in edge
             .parameters
             .iter()
@@ -559,15 +601,19 @@ fn owned_local_roots(machine: &DescriptorMachine) -> Vec<PlaceId> {
     }
     // False sorts first, so a missing, shared or repeated binding on any
     // contributing edge disqualifies that arrival root.
-    arrivals.sort_unstable();
-    arrivals.dedup_by_key(|(root, _)| *root);
+    if arrivals.len() > 1 {
+        arrivals.sort_unstable();
+        arrivals.dedup_by_key(|(root, _)| *root);
+    }
     let mut roots: Vec<_> = arrivals
         .into_iter()
         .filter_map(|(root, owned)| owned.then_some(root))
         .chain(machine.payload_producers.values().copied())
         .collect();
-    roots.sort_unstable();
-    roots.dedup();
+    if roots.len() > 1 {
+        roots.sort_unstable();
+        roots.dedup();
+    }
     roots
 }
 

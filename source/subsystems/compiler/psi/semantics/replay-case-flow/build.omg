@@ -1,0 +1,8 @@
+use replay_case_flow_test.omg as rcftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_replay_case_flow" };
+    _ = builder.tests.group::<|rcftest|::PsiSemanticsReplayCaseFlowTests::run>();
+}
