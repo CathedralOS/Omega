@@ -58,7 +58,7 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             if ptr > 15 {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(7);
             mov_reg(&mut bytes, ptr, 10, true);
             bytes.extend([
                 0x41,
@@ -79,7 +79,7 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             if ptr > 15 {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(7);
             mov_reg(&mut bytes, ptr, 10, true);
             // `fxsave64 [r10]` = `49 0F AE 02` (`REX.W+B 0F AE /0`);
             // `fxrstor64 [r10]` = `49 0F AE 0A` (`REX.W+B 0F AE /1`).
@@ -105,7 +105,7 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(12);
             // Hardware `iretq` pops RIP, CS, RFLAGS, RSP, SS in order; push in reverse.
             for reg in [ss, rsp_val, rflags, cs, rip] {
                 if reg >= 8 {
@@ -174,7 +174,7 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             if rip > 15 || rflags > 15 {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(12);
             // Hardware `sysretq` loads RIP <- RCX (1), RFLAGS <- R11 (11).
             if rflags == 1 && rip != 1 {
                 if rip == 11 {
@@ -266,7 +266,7 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
                 ControlRegister::Cr3 => 3,
                 ControlRegister::Cr4 => 4,
             };
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(10);
             if op.produces_value() {
                 bytes.extend([0x41, 0x0f, 0x20, 0xc2 | (sel << 3)]);
                 mov_reg(&mut bytes, 10, 15, true);
@@ -312,7 +312,8 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             if dst > 15 || dst == 4 {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut bytes = vec![0x9c, 0x41, 0x5a];
+            let mut bytes = Vec::with_capacity(9);
+            bytes.extend([0x9c, 0x41, 0x5a]);
             mov_reg(&mut bytes, 10, 15, true);
             mov_reg(&mut bytes, 15, dst, true);
             Ok(bytes)
@@ -324,7 +325,7 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             if src > 15 || src == 4 {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(9);
             mov_reg(&mut bytes, src, 10, true);
             mov_reg(&mut bytes, 10, 15, true);
             bytes.extend([0x41, 0x57, 0x9d]);
@@ -337,7 +338,7 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             if dst > 15 || dst == 4 {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(11);
             bytes.extend([0x0f, 0x31]);
             bswap(&mut bytes, 2, false);
             bswap(&mut bytes, 2, true);
@@ -363,7 +364,7 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             if first > 15 || second > 15 || (op.produces_value() && second == 4) {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(24);
             if !op.produces_value() && second == 10 && first != 10 {
                 if first == 11 {
                     mov_reg(&mut bytes, 11, 0, true);
@@ -479,9 +480,15 @@ pub(crate) fn validate(
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let kind = SelectedInstructionKind::RegisterAccess { operation: op };
     super::super::request_validation::validate_request(physical, kind, alternative, operands)?;
-    let regs =
-        super::super::request_validation::resolve_scalar_registers(physical, kind, operands)?;
-    if bytes != encode(op, &regs)? {
+    let mut regs = [0u8; 6];
+    let count = operands.len();
+    if count > regs.len() {
+        return Err(Error::OperandCountMismatch);
+    }
+    for (slot, &id) in regs[..count].iter_mut().zip(operands) {
+        *slot = super::super::request_validation::resolve_gpr64_code(physical, id)?;
+    }
+    if bytes != encode(op, &regs[..count])? {
         return Err(Error::EncodedFormMismatch);
     }
     Ok(ValidatedX86_64SelectedFormEncoding {

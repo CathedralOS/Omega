@@ -15,6 +15,7 @@ use selected_form_encoding.omg as sfe;
 use memory_and_byte_loops.omg as mbl;
 use scalar_and_float_forms.omg as sff;
 use ieee_float_arithmetic_and_calls.omg as ifac;
+use system_registers.omg as sr;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
@@ -772,4 +773,91 @@ machine test_scalar_calls_and_ieee_float_arithmetic(
         @mutable bufs.scan_buf[..]
     );
     assert_true(tr_trap_u64.ok && tr_trap_u64.next_len == 241u64);
+}
+
+machine test_system_registers_and_installed_tables(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Immediate port write (PIC EOI 0x20 -> 0x20, 27B) + validation.
+    let pw: [u8; 27] = |sr|::encode_immediate_port_write(32u16, 32u8);
+    assert_true(pw[0u64] == 73u8 && pw[1u64] == 186u8 && pw[2u64] == 32u8 && pw[15u64] == 32u8 && pw[26u64] == 238u8);
+    assert_true(|sr|::validate_immediate_port_write(32u16, 32u8, @pw[..]));
+    assert_true(!|sr|::validate_immediate_port_write(32u16, 33u8, @pw[..]));
+
+    // GDT, FXSAVE/FXRSTOR, CR3 read/write, CLI/STI/HLT/SWAPGS/INT, RFLAGS, RDTSC.
+    let r_rdi: [u8; 1] = [7u8];
+    let r_rax: [u8; 1] = [0u8];
+    let r_empty: [u8; 0] = [];
+    let gdt_l: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_GDT_LOAD, 0u8, @r_rdi[..], @mutable bufs.sel_buf[..]);
+    assert_true(gdt_l.ok && gdt_l.next_len == 7u64 && bufs.sel_buf[3u64] == 65u8 && bufs.sel_buf[6u64] == 18u8);
+    let fxs: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_FXSAVE, 0u8, @r_rdi[..], @mutable bufs.sel_buf[..]);
+    assert_true(fxs.ok && fxs.next_len == 7u64 && bufs.sel_buf[3u64] == 73u8 && bufs.sel_buf[5u64] == 174u8 && bufs.sel_buf[6u64] == 2u8);
+    let cr3_r: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_CR_READ, 3u8, @r_rax[..], @mutable bufs.sel_buf[..]);
+    assert_true(cr3_r.ok && cr3_r.next_len == 10u64 && bufs.sel_buf[0u64] == 65u8 && bufs.sel_buf[2u64] == 32u8 && bufs.sel_buf[3u64] == 218u8);
+    let cr3_w: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_CR_WRITE, 3u8, @r_rdi[..], @mutable bufs.sel_buf[..]);
+    assert_true(cr3_w.ok && cr3_w.next_len == 7u64 && bufs.sel_buf[5u64] == 34u8 && bufs.sel_buf[6u64] == 218u8);
+    assert_true(!|sr|::encode_register_access(|sr|::REGOP_CR_READ, 1u8, @r_rax[..], @mutable bufs.sel_buf[..]).ok);
+
+    let cli: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_CLI, 0u8, @r_empty[..], @mutable bufs.sel_buf[..]);
+    assert_true(cli.ok && cli.next_len == 1u64 && bufs.sel_buf[0u64] == 250u8);
+    let sg: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_SWAPGS, 0u8, @r_empty[..], @mutable bufs.sel_buf[..]);
+    assert_true(sg.ok && sg.next_len == 3u64 && bufs.sel_buf[2u64] == 248u8);
+    let int80: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_INT, 128u8, @r_empty[..], @mutable bufs.sel_buf[..]);
+    assert_true(int80.ok && int80.next_len == 2u64 && bufs.sel_buf[0u64] == 205u8 && bufs.sel_buf[1u64] == 128u8);
+    let rf_r: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_RFLAGS_READ, 0u8, @r_rax[..], @mutable bufs.sel_buf[..]);
+    assert_true(rf_r.ok && rf_r.next_len == 9u64 && bufs.sel_buf[0u64] == 156u8);
+    let tsc: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_RDTSC, 0u8, @r_rax[..], @mutable bufs.sel_buf[..]);
+    assert_true(tsc.ok && tsc.next_len == 11u64 && bufs.sel_buf[0u64] == 15u8 && bufs.sel_buf[1u64] == 49u8);
+
+    // Privilege exits: IRETQ (5 regs), IRETQ_FULL (6 regs), SYSRETQ swap cycle (r11, rcx), SYSRETQ_FULL.
+    let ir5: [u8; 5] = [7u8, 6u8, 2u8, 1u8, 8u8];
+    let iret: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_IRETQ, 0u8, @ir5[..], @mutable bufs.sel_buf[..]);
+    assert_true(iret.ok && iret.next_len == 8u64 && bufs.sel_buf[0u64] == 65u8 && bufs.sel_buf[6u64] == 72u8 && bufs.sel_buf[7u64] == 207u8);
+    let ir6: [u8; 6] = [7u8, 6u8, 2u8, 1u8, 8u8, 9u8];
+    let iret_f: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_IRETQ_FULL, 0u8, @ir6[..], @mutable bufs.sel_buf[..]);
+    assert_true(iret_f.ok && iret_f.next_len == 70u64 && bufs.sel_buf[68u64] == 72u8 && bufs.sel_buf[69u64] == 207u8);
+    let sr_swap: [u8; 2] = [11u8, 1u8];
+    let sysr: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_SYSRETQ, 0u8, @sr_swap[..], @mutable bufs.sel_buf[..]);
+    assert_true(sysr.ok && sysr.next_len == 12u64 && bufs.sel_buf[9u64] == 72u8 && bufs.sel_buf[10u64] == 15u8 && bufs.sel_buf[11u64] == 7u8);
+    let sr4: [u8; 4] = [7u8, 6u8, 2u8, 9u8];
+    let sysr_f: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_SYSRETQ_FULL, 0u8, @sr4[..], @mutable bufs.sel_buf[..]);
+    assert_true(sysr_f.ok && sysr_f.next_len == 68u64 && bufs.sel_buf[65u64] == 72u8 && bufs.sel_buf[67u64] == 7u8);
+
+    // Port I/O & MSR (including r11/r10 swap cycle), segment read/reload, TR read/activate.
+    let p_swap: [u8; 2] = [11u8, 10u8];
+    let pw8: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_PORT_WRITE8, 0u8, @p_swap[..], @mutable bufs.sel_buf[..]);
+    assert_true(pw8.ok && pw8.next_len == 16u64 && bufs.sel_buf[15u64] == 238u8);
+    let p_io: [u8; 2] = [7u8, 0u8];
+    let rdmsr: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_RDMSR, 0u8, @p_io[..], @mutable bufs.sel_buf[..]);
+    assert_true(rdmsr.ok && rdmsr.next_len == 17u64 && bufs.sel_buf[6u64] == 15u8 && bufs.sel_buf[7u64] == 50u8);
+    let wrmsr: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_WRMSR, 0u8, @p_io[..], @mutable bufs.sel_buf[..]);
+    assert_true(wrmsr.ok && wrmsr.next_len == 22u64 && bufs.sel_buf[20u64] == 15u8 && bufs.sel_buf[21u64] == 48u8);
+
+    let seg_r: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_SEG_READ, |sr|::SEG_CS, @r_rax[..], @mutable bufs.sel_buf[..]);
+    assert_true(seg_r.ok && seg_r.next_len == 7u64 && bufs.sel_buf[1u64] == 140u8);
+    let tr_r: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_TR_READ, 0u8, @r_rax[..], @mutable bufs.sel_buf[..]);
+    assert_true(tr_r.ok && tr_r.next_len == 8u64 && bufs.sel_buf[1u64] == 15u8 && bufs.sel_buf[2u64] == 0u8);
+
+    let sr_fixed: [u8; 5] = [7u8, 2u8, 1u8, 8u8, 0u8];
+    let rel_c: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_SEG_RELOAD_CODE, 0u8, @sr_fixed[..], @mutable bufs.scan_buf[..]);
+    assert_true(rel_c.ok && rel_c.next_len > 200u64 && bufs.scan_buf[0u64] == 140u8 && bufs.scan_buf[1u64] == 200u8);
+    let rel_d: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_SEG_RELOAD_DATA, 0u8, @sr_fixed[..], @mutable bufs.scan_buf[..]);
+    assert_true(rel_d.ok && rel_d.next_len > 250u64);
+    let tr_fixed: [u8; 6] = [7u8, 6u8, 2u8, 1u8, 8u8, 0u8];
+    let tr_act: |sfe|::AppendResult = |sr|::encode_register_access(|sr|::REGOP_TR_ACTIVATE, 0u8, @tr_fixed[..], @mutable bufs.scan_buf[..]);
+    assert_true(tr_act.ok && tr_act.next_len > 250u64);
+
+    // Installed-interrupt CPU state check, task commit, and IDT publication + geometry rejections.
+    let cpu_chk: |sfe|::AppendResult = |sr|::encode_installed_cpu_state_check(56u32, @mutable bufs.scan_buf[..]);
+    assert_true(cpu_chk.ok && cpu_chk.next_len > 250u64);
+    assert_true(!|sr|::encode_installed_cpu_state_check(7u32, @mutable bufs.scan_buf[..]).ok);
+    let task_c: |sfe|::AppendResult = |sr|::encode_installed_task_commit(56u32, @mutable bufs.scan_buf[..]);
+    assert_true(task_c.ok && task_c.next_len > 500u64);
+    let idt_pub: |sfe|::AppendResult = |sr|::encode_installed_table_publication(4096u32, @mutable bufs.sel_buf[..]);
+    assert_true(idt_pub.ok && idt_pub.next_len == 16u64 && bufs.sel_buf[13u64] == 15u8 && bufs.sel_buf[14u64] == 1u8 && bufs.sel_buf[15u64] == 25u8);
+    assert_true(!|sr|::encode_installed_table_publication(24u32, @mutable bufs.sel_buf[..]).ok);
 }

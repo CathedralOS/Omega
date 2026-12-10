@@ -19,10 +19,15 @@ fn request(
 ) -> Result<Form, Error> {
     let form = Form::from_kind(kind).ok_or(Error::AlternativeMismatch)?;
     super::super::request_validation::validate_request(physical, kind, alternative, operands)?;
-    let regs =
-        super::super::request_validation::resolve_scalar_registers(physical, kind, operands)?;
-    if regs != form.registers() {
+    let expected = form.registers();
+    if operands.len() != expected.len() {
         return Err(Error::EncodedFormMismatch);
+    }
+    for (&id, &want) in operands.iter().zip(expected) {
+        let code = super::super::request_validation::resolve_gpr64_code(physical, id)?;
+        if code != want {
+            return Err(Error::EncodedFormMismatch);
+        }
     }
     Ok(form)
 }

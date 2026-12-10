@@ -456,7 +456,7 @@ pub(super) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             assemble_labeled_stream(&reload(kind), emit)
         }
         (Operation::SegmentRead(seg), [dst]) if *dst < 16 && *dst != 4 => {
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(7);
             emit(&mut bytes, Step::ReadSeg(seg, *dst), &mut Vec::new());
             Ok(bytes)
         }
@@ -464,7 +464,7 @@ pub(super) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             assemble_labeled_stream(&activation(), emit)
         }
         (Operation::TaskRegisterRead, [dst]) if *dst < 16 && *dst != 4 => {
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(8);
             emit(&mut bytes, Step::Str(*dst), &mut Vec::new());
             Ok(bytes)
         }

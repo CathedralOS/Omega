@@ -1,0 +1,1760 @@
+// Selected-form x86-64 system register, privileged exit, descriptor/segment reload,
+// immediate port-write, and installed-interrupt table encoders.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/isa-x86_64/src/selected_form_encoding/system/{installed_interrupt.rs,port_write.rs,register_access/{register_access.rs,descriptor.rs,installed_table.rs}}`.
+
+use {wire}/codec_bytes.omg as cb;
+use selected_form_encoding.omg as sfe;
+
+public const IMMEDIATE_PORT_WRITE_WIDTH: u64 = 27u64;
+
+// Register-access operation tags (`RegisterOperation`).
+public const REGOP_GDT_LOAD: u8 = 0u8;
+public const REGOP_GDT_STORE: u8 = 1u8;
+public const REGOP_FXSAVE: u8 = 2u8;
+public const REGOP_FXRSTOR: u8 = 3u8;
+public const REGOP_IRETQ: u8 = 4u8;
+public const REGOP_IRETQ_FULL: u8 = 5u8;
+public const REGOP_SYSRETQ: u8 = 6u8;
+public const REGOP_SYSRETQ_FULL: u8 = 7u8;
+public const REGOP_CR_READ: u8 = 8u8;
+public const REGOP_CR_WRITE: u8 = 9u8;
+public const REGOP_CLI: u8 = 10u8;
+public const REGOP_STI: u8 = 11u8;
+public const REGOP_HLT: u8 = 12u8;
+public const REGOP_SWAPGS: u8 = 13u8;
+public const REGOP_INT: u8 = 14u8;
+public const REGOP_RFLAGS_READ: u8 = 15u8;
+public const REGOP_RFLAGS_WRITE: u8 = 16u8;
+public const REGOP_RDTSC: u8 = 17u8;
+public const REGOP_PORT_READ8: u8 = 18u8;
+public const REGOP_PORT_WRITE8: u8 = 19u8;
+public const REGOP_PORT_READ16: u8 = 20u8;
+public const REGOP_PORT_WRITE16: u8 = 21u8;
+public const REGOP_PORT_READ32: u8 = 22u8;
+public const REGOP_PORT_WRITE32: u8 = 23u8;
+public const REGOP_RDMSR: u8 = 24u8;
+public const REGOP_WRMSR: u8 = 25u8;
+public const REGOP_SEG_READ: u8 = 26u8;
+public const REGOP_TR_READ: u8 = 27u8;
+public const REGOP_SEG_RELOAD_CODE: u8 = 28u8;
+public const REGOP_SEG_RELOAD_DATA: u8 = 29u8;
+public const REGOP_TR_ACTIVATE: u8 = 30u8;
+
+// Segment register codes (`SegmentRegister`).
+public const SEG_ES: u8 = 0u8;
+public const SEG_CS: u8 = 1u8;
+public const SEG_SS: u8 = 2u8;
+public const SEG_DS: u8 = 3u8;
+public const SEG_FS: u8 = 4u8;
+public const SEG_GS: u8 = 5u8;
+
+// Descriptor labeled-stream labels (`descriptor.rs::Label`).
+const LBL_NONE: u8 = 0u8;
+const LBL_REFUSED: u8 = 1u8;
+const LBL_RESUMED: u8 = 2u8;
+const LBL_ACT_REFUSED: u8 = 3u8;
+const LBL_ACT_DONE: u8 = 4u8;
+const LBL_DONE: u8 = 5u8;
+
+// Descriptor stream step tags (`descriptor.rs::Step`).
+const DSTEP_END: u8 = 0u8;
+const DSTEP_CS: u8 = 1u8;
+const DSTEP_FLAGS: u8 = 2u8;
+const DSTEP_SGDT: u8 = 3u8;
+const DSTEP_WRITE_LIMIT: u8 = 4u8;
+const DSTEP_WRITE_BASE: u8 = 5u8;
+const DSTEP_LIDT: u8 = 6u8;
+const DSTEP_CLEAR_BUSY: u8 = 7u8;
+const DSTEP_STOP: u8 = 8u8;
+const DSTEP_SELECTOR: u8 = 9u8;
+const DSTEP_LOAD: u8 = 10u8;
+const DSTEP_MOV: u8 = 11u8;
+const DSTEP_IMM: u8 = 12u8;
+const DSTEP_BIN: u8 = 13u8;
+const DSTEP_IMM_OP: u8 = 14u8;
+const DSTEP_SHIFT: u8 = 15u8;
+const DSTEP_READ_CR4: u8 = 16u8;
+const DSTEP_RDMSR: u8 = 17u8;
+const DSTEP_WRMSR: u8 = 18u8;
+const DSTEP_LOAD_SEG: u8 = 19u8;
+const DSTEP_READ_SEG: u8 = 20u8;
+const DSTEP_PUSH: u8 = 21u8;
+const DSTEP_CONT: u8 = 22u8;
+const DSTEP_RETF: u8 = 23u8;
+const DSTEP_NOP: u8 = 24u8;
+const DSTEP_LTR: u8 = 25u8;
+const DSTEP_STR: u8 = 26u8;
+const DSTEP_BR: u8 = 27u8;
+
+data DescStep [copy] {
+    label: u8;
+    kind: u8;
+    a: u8;
+    b: u8;
+    c: u8;
+    d: u8;
+    imm32: u32;
+}
+
+// ---- Low-level byte append helpers ----
+
+machine p1(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match pos < out.length {
+        true -> {
+            out[pos] = b0;
+            |sfe|::AppendResult { ok: true, next_len: pos + 1u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p2(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match out.length >= 2u64 && pos <= out.length - 2u64 {
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            |sfe|::AppendResult { ok: true, next_len: pos + 2u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p3(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match out.length >= 3u64 && pos <= out.length - 3u64 {
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            out[pos + 2u64] = b2;
+            |sfe|::AppendResult { ok: true, next_len: pos + 3u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p4(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match out.length >= 4u64 && pos <= out.length - 4u64 {
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            out[pos + 2u64] = b2;
+            out[pos + 3u64] = b3;
+            |sfe|::AppendResult { ok: true, next_len: pos + 4u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p5(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match out.length >= 5u64 && pos <= out.length - 5u64 {
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            out[pos + 2u64] = b2;
+            out[pos + 3u64] = b3;
+            out[pos + 4u64] = b4;
+            |sfe|::AppendResult { ok: true, next_len: pos + 5u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p_u32(
+    out: @mutable [u8],
+    pos: u64,
+    v: u32
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
+    p4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64])
+}
+
+machine p_i32(
+    out: @mutable [u8],
+    pos: u64,
+    v: i32
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    let raw: u32 = match v >= 0i32 {
+        true -> v as u32,
+        _ -> (4294967296i64 + (v as i64)) as u32
+    };
+    p_u32(out, pos, raw)
+}
+
+machine mov_reg(
+    out: @mutable [u8],
+    pos: u64,
+    src: u8,
+    dst: u8,
+    wide: bool
+) -> |sfe|::AppendResult
+    requires pos <= out.length && src < 16u8 && dst < 16u8
+    ensures result.next_len <= out.length
+{
+    p3(out, pos, |sfe|::rex(wide, src, 0u8, dst), 137u8, |sfe|::modrm(3u8, src, dst))
+}
+
+machine push_gpr(
+    out: @mutable [u8],
+    pos: u64,
+    reg: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && reg < 16u8
+    ensures result.next_len <= out.length
+{
+    match reg >= 8u8 {
+        true -> p2(out, pos, 65u8, 80u8 | (reg & 7u8)),
+        _ -> p1(out, pos, 80u8 | (reg & 7u8))
+    }
+}
+
+machine pop_gpr(
+    out: @mutable [u8],
+    pos: u64,
+    reg: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && reg < 16u8
+    ensures result.next_len <= out.length
+{
+    match reg >= 8u8 {
+        true -> p2(out, pos, 65u8, 88u8 | (reg & 7u8)),
+        _ -> p1(out, pos, 88u8 | (reg & 7u8))
+    }
+}
+
+machine bswap_reg(
+    out: @mutable [u8],
+    pos: u64,
+    reg: u8,
+    wide: bool
+) -> |sfe|::AppendResult
+    requires pos <= out.length && reg < 16u8
+    ensures result.next_len <= out.length
+{
+    let prefix: u8 = |sfe|::rex(wide, 0u8, 0u8, reg);
+    match prefix != 64u8 {
+        true -> p3(out, pos, prefix, 15u8, 200u8 | (reg & 7u8)),
+        _ -> p2(out, pos, 15u8, 200u8 | (reg & 7u8))
+    }
+}
+
+machine load_slot_from_rax(
+    out: @mutable [u8],
+    pos: u64,
+    dst: u8,
+    slot: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && dst < 16u8 && slot <= 15u8
+    ensures result.next_len <= out.length
+{
+    p4(out, pos, |sfe|::rex(true, dst, 0u8, 0u8), 139u8, |sfe|::modrm(1u8, dst, 0u8), slot * 8u8)
+}
+
+// ---- Immediate port write (`port_write.rs` / `x86_64-encoding`) ----
+
+public machine encode_immediate_port_write(
+    port: u16,
+    value: u8
+) -> [u8; 27] {
+    let p0: u8 = (port & 255u16) as u8;
+    let p1b: u8 = ((port >> 8u16) & 255u16) as u8;
+    [
+        73u8,
+        186u8,
+        p0,
+        p1b,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        68u8,
+        137u8,
+        210u8,
+        73u8,
+        187u8,
+        value,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        68u8,
+        137u8,
+        216u8,
+        238u8
+    ]
+}
+
+machine bytes_eq_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length && idx <= a.length
+    terminates by a.length - idx
+{
+    transition idx == a.length {
+        true -> true,
+        _ -> {
+            transition a[idx] == b[idx] {
+                true -> bytes_eq_loop(a, b, idx + 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine validate_immediate_port_write(
+    port: u16,
+    value: u8,
+    bytes: @[u8]
+) -> bool {
+    let expected: [u8; 27] = encode_immediate_port_write(port, value);
+    transition bytes.length == 27u64 {
+        true -> bytes_eq_loop(bytes, @expected[..], 0u64),
+        _ -> false
+    }
+}
+
+// ---- Descriptor & installed-table labeled stream (`descriptor.rs`, `installed_table.rs`) ----
+
+machine dstep(
+    kind: u8,
+    a: u8,
+    b: u8,
+    c: u8,
+    d: u8,
+    imm32: u32
+) -> DescStep {
+    DescStep {
+        label: LBL_NONE,
+        kind: kind,
+        a: a,
+        b: b,
+        c: c,
+        d: d,
+        imm32: imm32
+    }
+}
+
+machine dstep_lbl(
+    lbl: u8,
+    kind: u8,
+    a: u8,
+    b: u8,
+    c: u8,
+    d: u8,
+    imm32: u32
+) -> DescStep {
+    DescStep { label: lbl, kind: kind, a: a, b: b, c: c, d: d, imm32: imm32 }
+}
+
+machine desc_step_len(
+    s: DescStep
+) -> u64
+    ensures result <= 11u64
+{
+    let k: u8 = s.kind;
+    transition {
+        k == DSTEP_END -> 0u64,
+        k == DSTEP_NOP -> 1u64,
+        k == DSTEP_PUSH -> {
+            match s.a >= 8u8 {
+                true -> 2u64,
+                _ -> 1u64
+            }
+        },
+        k == DSTEP_CS -> 2u64,
+        k == DSTEP_FLAGS -> 2u64,
+        k == DSTEP_RETF -> 2u64,
+        k == DSTEP_RDMSR -> 2u64,
+        k == DSTEP_WRMSR -> 2u64,
+        k == DSTEP_SGDT -> 3u64,
+        k == DSTEP_WRITE_LIMIT -> 3u64,
+        k == DSTEP_LIDT -> 3u64,
+        k == DSTEP_READ_CR4 -> 3u64,
+        k == DSTEP_LTR -> 3u64,
+        k == DSTEP_LOAD_SEG -> 3u64,
+        k == DSTEP_MOV -> 3u64,
+        k == DSTEP_BIN -> 3u64,
+        k == DSTEP_WRITE_BASE -> 4u64,
+        k == DSTEP_STOP -> 4u64,
+        k == DSTEP_SELECTOR -> 4u64,
+        k == DSTEP_SHIFT -> 4u64,
+        k == DSTEP_CLEAR_BUSY -> 5u64,
+        k == DSTEP_LOAD -> {
+            match s.a == 8u8 || s.a == 16u8 {
+                true -> 5u64,
+                _ -> 4u64
+            }
+        },
+        k == DSTEP_IMM -> 6u64,
+        k == DSTEP_BR -> {
+            match s.a == 233u8 {
+                true -> 5u64,
+                _ -> 6u64
+            }
+        },
+        k == DSTEP_IMM_OP -> 7u64,
+        k == DSTEP_READ_SEG -> 7u64,
+        k == DSTEP_CONT -> 7u64,
+        k == DSTEP_STR -> 8u64,
+        _ -> 0u64
+    }
+}
+
+machine collect_desc_labels(
+    steps: @[DescStep],
+    idx: u64,
+    count: u64,
+    byte_off: u64,
+    lbl_offs: @mutable [u64; 6]
+) -> u64
+    requires idx <= count && count <= 128u64 && count <= steps.length && byte_off <= idx * 11u64
+    ensures result <= count * 11u64
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> byte_off,
+        _ -> {
+            let st: DescStep = steps[idx];
+            let next_off: u64 = byte_off + desc_step_len(st);
+            transition st.label >= 1u8 && st.label <= 5u8 {
+                true -> {
+                    lbl_offs[st.label as u64] = byte_off;
+                    collect_desc_labels(steps, idx + 1u64, count, next_off, lbl_offs)
+                },
+                _ -> collect_desc_labels(steps, idx + 1u64, count, next_off, lbl_offs)
+            }
+        }
+    }
+}
+
+machine emit_desc_step(
+    out: @mutable [u8],
+    pos: u64,
+    st: DescStep,
+    next_byte_off: u64,
+    lbl_offs: @[u64; 6]
+) -> |sfe|::AppendResult
+    requires pos <= out.length && next_byte_off <= 2048u64
+    ensures result.next_len <= out.length
+{
+    let k: u8 = st.kind;
+    transition {
+        k == DSTEP_END -> |sfe|::AppendResult { ok: true, next_len: pos },
+        k == DSTEP_READ_CR4 -> p3(out, pos, 15u8, 32u8, 224u8),
+        k == DSTEP_RDMSR -> p2(out, pos, 15u8, 50u8),
+        k == DSTEP_WRMSR -> p2(out, pos, 15u8, 48u8),
+        k == DSTEP_NOP -> p1(out, pos, 144u8),
+        k == DSTEP_RETF -> p2(out, pos, 72u8, 203u8),
+        k == DSTEP_PUSH -> {
+            transition st.a < 16u8 {
+                true -> push_gpr(out, pos, st.a),
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        k == DSTEP_CONT -> {
+            transition st.a < 16u8 && st.b >= 1u8 && st.b <= 5u8 {
+                true -> {
+                    let target: u64 = lbl_offs[st.b as u64];
+                    transition target <= 1408u64 {
+                        true -> {
+                            let disp: i32 = ((target as i64) - (next_byte_off as i64)) as i32;
+                            let r0: |sfe|::AppendResult = p3(out, pos, |sfe|::rex(true, st.a, 0u8, 0u8), 141u8, ((st.a & 7u8) << 3u8) | 5u8);
+                            transition !r0.ok {
+                                true -> r0,
+                                _ -> p_i32(out, r0.next_len, disp)
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        k == DSTEP_LOAD_SEG -> {
+            transition st.a <= 5u8 && st.b < 16u8 {
+                true -> p3(out, pos, |sfe|::rex(false, 0u8, 0u8, st.b), 142u8, |sfe|::modrm(3u8, st.a, st.b)),
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        k == DSTEP_READ_SEG -> {
+            transition st.a <= 5u8 && st.b < 16u8 {
+                true -> {
+                    let r0: |sfe|::AppendResult = p3(out, pos, |sfe|::rex(false, 0u8, 0u8, st.b), 140u8, |sfe|::modrm(3u8, st.a, st.b));
+                    transition !r0.ok {
+                        true -> r0,
+                        _ -> p4(out, r0.next_len, |sfe|::rex(false, st.b, 0u8, st.b), 15u8, 183u8, |sfe|::modrm(3u8, st.b, st.b))
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        k == DSTEP_CS -> p2(out, pos, 140u8, 200u8),
+        k == DSTEP_FLAGS -> p2(out, pos, 156u8, 88u8),
+        k == DSTEP_SGDT -> p3(out, pos, 15u8, 1u8, 1u8),
+        k == DSTEP_WRITE_LIMIT -> p3(out, pos, 102u8, 137u8, 1u8),
+        k == DSTEP_WRITE_BASE -> p4(out, pos, 72u8, 137u8, 121u8, 2u8),
+        k == DSTEP_LIDT -> p3(out, pos, 15u8, 1u8, 25u8),
+        k == DSTEP_CLEAR_BUSY -> p5(out, pos, 65u8, 128u8, 97u8, 5u8, 253u8),
+        k == DSTEP_STOP -> p4(out, pos, 250u8, 244u8, 235u8, 253u8),
+        k == DSTEP_SELECTOR -> {
+            transition st.a < 16u8 {
+                true -> p4(out, pos, |sfe|::rex(false, st.a, 0u8, 2u8), 15u8, 183u8, |sfe|::modrm(3u8, st.a, 2u8)),
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        k == DSTEP_LOAD -> {
+            // a=bits, b=base, c=off, d=dst
+            transition st.b < 16u8 && st.d < 16u8 {
+                true -> {
+                    let rb: u8 = |sfe|::rex(st.a == 64u8, st.d, 0u8, st.b);
+                    let m: u8 = |sfe|::modrm(1u8, st.d, st.b);
+                    transition {
+                        st.a == 8u8 -> p5(out, pos, rb, 15u8, 182u8, m, st.c),
+                        st.a == 16u8 -> p5(out, pos, rb, 15u8, 183u8, m, st.c),
+                        _ -> p4(out, pos, rb, 139u8, m, st.c)
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        k == DSTEP_MOV -> {
+            transition st.a < 16u8 && st.b < 16u8 {
+                true -> p3(out, pos, |sfe|::rex(true, st.a, 0u8, st.b), 137u8, |sfe|::modrm(3u8, st.a, st.b)),
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        k == DSTEP_IMM -> {
+            transition st.a < 16u8 {
+                true -> {
+                    let r0: |sfe|::AppendResult = p2(out, pos, |sfe|::rex(false, 0u8, 0u8, st.a), 184u8 | (st.a & 7u8));
+                    transition !r0.ok {
+                        true -> r0,
+                        _ -> p_u32(out, r0.next_len, st.imm32)
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        k == DSTEP_BIN -> {
+            transition st.b < 16u8 && st.c < 16u8 {
+                true -> p3(out, pos, |sfe|::rex(true, st.b, 0u8, st.c), st.a, |sfe|::modrm(3u8, st.b, st.c)),
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        k == DSTEP_IMM_OP -> {
+            transition st.a < 8u8 && st.b < 16u8 {
+                true -> {
+                    let r0: |sfe|::AppendResult = p3(out, pos, |sfe|::rex(true, 0u8, 0u8, st.b), 129u8, |sfe|::modrm(3u8, st.a, st.b));
+                    transition !r0.ok {
+                        true -> r0,
+                        _ -> p_u32(out, r0.next_len, st.imm32)
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        k == DSTEP_SHIFT -> {
+            transition st.a < 8u8 && st.b < 16u8 {
+                true -> p4(out, pos, |sfe|::rex(true, 0u8, 0u8, st.b), 193u8, |sfe|::modrm(3u8, st.a, st.b), st.c),
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        k == DSTEP_LTR -> p3(out, pos, 15u8, 0u8, 218u8),
+        k == DSTEP_STR -> {
+            transition st.a < 16u8 {
+                true -> {
+                    let r0: |sfe|::AppendResult = p4(out, pos, |sfe|::rex(false, 0u8, 0u8, st.a), 15u8, 0u8, |sfe|::modrm(3u8, 1u8, st.a));
+                    transition !r0.ok {
+                        true -> r0,
+                        _ -> p4(out, r0.next_len, |sfe|::rex(false, st.a, 0u8, st.a), 15u8, 183u8, |sfe|::modrm(3u8, st.a, st.a))
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        k == DSTEP_BR -> {
+            transition st.b >= 1u8 && st.b <= 5u8 {
+                true -> {
+                    let target: u64 = lbl_offs[st.b as u64];
+                    transition target <= 1408u64 {
+                        true -> {
+                            let disp: i32 = ((target as i64) - (next_byte_off as i64)) as i32;
+                            let r0: |sfe|::AppendResult = match st.a == 233u8 {
+                                true -> p1(out, pos, 233u8),
+                                _ -> p2(out, pos, 15u8, st.a)
+                            };
+                            transition !r0.ok {
+                                true -> r0,
+                                _ -> p_i32(out, r0.next_len, disp)
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine emit_desc_loop(
+    out: @mutable [u8],
+    pos: u64,
+    steps: @[DescStep],
+    idx: u64,
+    count: u64,
+    byte_off: u64,
+    lbl_offs: @[u64; 6]
+) -> |sfe|::AppendResult
+    requires pos <= out.length && idx <= count && count <= 128u64 && count <= steps.length && byte_off <= idx * 11u64 && byte_off <= 1408u64
+    ensures result.next_len <= out.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> |sfe|::AppendResult { ok: true, next_len: pos },
+        _ -> {
+            let st: DescStep = steps[idx];
+            let next_off: u64 = byte_off + desc_step_len(st);
+            let r: |sfe|::AppendResult = emit_desc_step(out, pos, st, next_off, lbl_offs);
+            transition !r.ok {
+                true -> r,
+                _ -> emit_desc_loop(out, r.next_len, steps, idx + 1u64, count, next_off, lbl_offs)
+            }
+        }
+    }
+}
+
+machine assemble_desc_stream(
+    steps: @[DescStep],
+    count: u64,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires count <= 128u64 && count <= steps.length
+    ensures result.next_len <= out.length
+{
+    mutable lbl_offs: [u64; 6];
+    _ = collect_desc_labels(steps, 0u64, count, 0u64, @mutable lbl_offs);
+    emit_desc_loop(out, 0u64, steps, 0u64, count, 0u64, @lbl_offs)
+}
+
+machine push_step(
+    buf: @mutable [DescStep; 128],
+    len: u64,
+    st: DescStep
+) -> u64
+    requires len < 128u64
+    ensures result == len + 1u64
+{
+    buf[len] = st;
+    len + 1u64
+}
+
+machine append_tss_base_check(
+    buf: @mutable [DescStep; 128],
+    len: u64,
+    has_access_mask: bool,
+    access_mask: u32,
+    access_val: u32,
+    has_flags_mask: bool,
+    flags_mask: u32,
+    fail_lbl: u8
+) -> u64
+    requires len <= 100u64
+    ensures result <= len + 25u64
+{
+    let fail: DescStep = dstep(DSTEP_BR, 133u8, fail_lbl, 0u8, 0u8, 0u32);
+    let n0: u64 = push_step(buf, len, dstep(DSTEP_LOAD, 8u8, 9u8, 5u8, 0u8, 0u32));
+    let n1: u64 = match has_access_mask {
+        true -> push_step(buf, n0, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, access_mask)),
+        _ -> n0
+    };
+    let n2: u64 = push_step(buf, n1, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, access_val));
+    let n3: u64 = push_step(buf, n2, fail);
+    let n4: u64 = push_step(buf, n3, dstep(DSTEP_LOAD, 8u8, 9u8, 6u8, 0u8, 0u32));
+    let n5: u64 = match has_flags_mask {
+        true -> push_step(buf, n4, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, flags_mask)),
+        _ -> n4
+    };
+    let n6: u64 = push_step(buf, n5, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let n7: u64 = push_step(buf, n6, fail);
+    let n8: u64 = push_step(buf, n7, dstep(DSTEP_LOAD, 16u8, 9u8, 0u8, 0u8, 0u32));
+    let n9: u64 = push_step(buf, n8, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 103u32));
+    let n10: u64 = push_step(buf, n9, fail);
+    let n11: u64 = push_step(buf, n10, dstep(DSTEP_LOAD, 32u8, 9u8, 12u8, 0u8, 0u32));
+    let n12: u64 = push_step(buf, n11, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let n13: u64 = push_step(buf, n12, fail);
+    let n14: u64 = push_step(buf, n13, dstep(DSTEP_LOAD, 32u8, 9u8, 2u8, 10u8, 0u32));
+    let n15: u64 = push_step(buf, n14, dstep(DSTEP_IMM_OP, 4u8, 10u8, 0u8, 0u8, 16777215u32));
+    let n16: u64 = push_step(buf, n15, dstep(DSTEP_LOAD, 8u8, 9u8, 7u8, 11u8, 0u32));
+    let n17: u64 = push_step(buf, n16, dstep(DSTEP_SHIFT, 4u8, 11u8, 24u8, 0u8, 0u32));
+    let n18: u64 = push_step(buf, n17, dstep(DSTEP_BIN, 9u8, 11u8, 10u8, 0u8, 0u32));
+    let n19: u64 = push_step(buf, n18, dstep(DSTEP_LOAD, 32u8, 9u8, 8u8, 11u8, 0u32));
+    let n20: u64 = push_step(buf, n19, dstep(DSTEP_SHIFT, 4u8, 11u8, 32u8, 0u8, 0u32));
+    let n21: u64 = push_step(buf, n20, dstep(DSTEP_BIN, 9u8, 11u8, 10u8, 0u8, 0u32));
+    let n22: u64 = push_step(buf, n21, dstep(DSTEP_BIN, 57u8, 6u8, 10u8, 0u8, 0u32));
+    push_step(buf, n22, fail)
+}
+
+machine append_preflight(
+    buf: @mutable [DescStep; 128],
+    len: u64,
+    desc_bytes: u32,
+    canonical_sel: bool,
+    reject_cet: bool,
+    fail_lbl: u8
+) -> u64
+    requires len <= 70u64
+    ensures result <= len + 34u64
+{
+    let fail: DescStep = dstep(DSTEP_BR, 133u8, fail_lbl, 0u8, 0u8, 0u32);
+    let n0: u64 = push_step(buf, len, dstep(DSTEP_CS, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let n1: u64 = push_step(buf, n0, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 3u32));
+    let n2: u64 = push_step(buf, n1, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let n3: u64 = push_step(buf, n2, fail);
+    let n4: u64 = push_step(buf, n3, dstep(DSTEP_FLAGS, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let n5: u64 = push_step(buf, n4, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 512u32));
+    let n6: u64 = push_step(buf, n5, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let n7: u64 = push_step(buf, n6, fail);
+    let n8: u64 = match reject_cet {
+        true -> {
+            let c0: u64 = push_step(buf, n7, dstep(DSTEP_READ_CR4, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let c1: u64 = push_step(buf, c0, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 8388608u32));
+            let c2: u64 = push_step(buf, c1, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+            push_step(buf, c2, fail)
+        },
+        _ -> n7
+    };
+    let sel_mask: u32 = match canonical_sel {
+        true -> 7u32,
+        _ -> 4u32
+    };
+    let n9: u64 = push_step(buf, n8, dstep(DSTEP_SGDT, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let n10: u64 = push_step(buf, n9, dstep(DSTEP_LOAD, 16u8, 1u8, 0u8, 0u8, 0u32));
+    let n11: u64 = push_step(buf, n10, dstep(DSTEP_IMM_OP, 0u8, 0u8, 0u8, 0u8, 1u32));
+    let n12: u64 = push_step(buf, n11, dstep(DSTEP_BIN, 57u8, 8u8, 0u8, 0u8, 0u32));
+    let n13: u64 = push_step(buf, n12, fail);
+    let n14: u64 = push_step(buf, n13, dstep(DSTEP_LOAD, 64u8, 1u8, 2u8, 0u8, 0u32));
+    let n15: u64 = push_step(buf, n14, dstep(DSTEP_BIN, 57u8, 7u8, 0u8, 0u8, 0u32));
+    let n16: u64 = push_step(buf, n15, fail);
+    let n17: u64 = push_step(buf, n16, dstep(DSTEP_SELECTOR, 9u8, 0u8, 0u8, 0u8, 0u32));
+    let n18: u64 = push_step(buf, n17, dstep(DSTEP_MOV, 9u8, 0u8, 0u8, 0u8, 0u32));
+    let n19: u64 = push_step(buf, n18, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, sel_mask));
+    let n20: u64 = push_step(buf, n19, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let n21: u64 = push_step(buf, n20, fail);
+    let n22: u64 = push_step(buf, n21, dstep(DSTEP_IMM_OP, 4u8, 9u8, 0u8, 0u8, 4294967288u32));
+    let n23: u64 = push_step(buf, n22, dstep(DSTEP_IMM_OP, 7u8, 9u8, 0u8, 0u8, 0u32));
+    let n24: u64 = push_step(buf, n23, dstep(DSTEP_BR, 132u8, fail_lbl, 0u8, 0u8, 0u32));
+    let n25: u64 = push_step(buf, n24, dstep(DSTEP_MOV, 9u8, 0u8, 0u8, 0u8, 0u32));
+    let n26: u64 = push_step(buf, n25, dstep(DSTEP_IMM_OP, 0u8, 0u8, 0u8, 0u8, desc_bytes));
+    let n27: u64 = push_step(buf, n26, dstep(DSTEP_BIN, 57u8, 8u8, 0u8, 0u8, 0u32));
+    let n28: u64 = push_step(buf, n27, dstep(DSTEP_BR, 135u8, fail_lbl, 0u8, 0u8, 0u32));
+    push_step(buf, n28, dstep(DSTEP_BIN, 1u8, 7u8, 9u8, 0u8, 0u32))
+}
+
+machine append_activation_steps(
+    buf: @mutable [DescStep; 128],
+    len: u64,
+    fail_lbl: u8,
+    done_lbl: u8
+) -> u64
+    requires len <= 62u64
+    ensures result <= len + 64u64
+{
+    let n0: u64 = append_preflight(buf, len, 16u32, false, false, fail_lbl);
+    let n1: u64 = append_tss_base_check(buf, n0, true, 159u32, 137u32, true, 239u32, fail_lbl);
+    let n2: u64 = push_step(buf, n1, dstep(DSTEP_LTR, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let n3: u64 = push_step(buf, n2, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
+    let n4: u64 = push_step(buf, n3, dstep(DSTEP_BR, 233u8, done_lbl, 0u8, 0u8, 0u32));
+    let n5: u64 = push_step(buf, n4, dstep_lbl(fail_lbl, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
+    push_step(buf, n5, dstep_lbl(done_lbl, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32))
+}
+
+machine append_cpu_state_prefix(
+    buf: @mutable [DescStep; 128],
+    gdt_bytes: u32,
+    preserve_sel: bool
+) -> u64
+    requires gdt_bytes >= 8u32 && gdt_bytes <= 65536u32
+    ensures result <= 56u64
+{
+    let fail: DescStep = dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32);
+    let n0: u64 = push_step(buf, 0u64, dstep(DSTEP_CS, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let n1: u64 = push_step(buf, n0, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 3u32));
+    let n2: u64 = push_step(buf, n1, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let n3: u64 = push_step(buf, n2, fail);
+    let n4: u64 = push_step(buf, n3, dstep(DSTEP_FLAGS, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let n5: u64 = push_step(buf, n4, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 512u32));
+    let n6: u64 = push_step(buf, n5, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let n7: u64 = push_step(buf, n6, fail);
+    let n8: u64 = push_step(buf, n7, dstep(DSTEP_SGDT, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let n9: u64 = push_step(buf, n8, dstep(DSTEP_LOAD, 16u8, 1u8, 0u8, 0u8, 0u32));
+    let n10: u64 = push_step(buf, n9, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, gdt_bytes - 1u32));
+    let n11: u64 = push_step(buf, n10, fail);
+    let n12: u64 = push_step(buf, n11, dstep(DSTEP_LOAD, 64u8, 1u8, 2u8, 0u8, 0u32));
+    let n13: u64 = push_step(buf, n12, dstep(DSTEP_BIN, 57u8, 7u8, 0u8, 0u8, 0u32));
+    let n14: u64 = push_step(buf, n13, fail);
+    let n15: u64 = push_step(buf, n14, dstep(DSTEP_STR, 9u8, 0u8, 0u8, 0u8, 0u32));
+    let n16: u64 = push_step(buf, n15, dstep(DSTEP_MOV, 9u8, 0u8, 0u8, 0u8, 0u32));
+    let n17: u64 = push_step(buf, n16, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 7u32));
+    let n18: u64 = push_step(buf, n17, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let n19: u64 = push_step(buf, n18, fail);
+    let n20: u64 = push_step(buf, n19, dstep(DSTEP_IMM_OP, 7u8, 9u8, 0u8, 0u8, 0u32));
+    let n21: u64 = push_step(buf, n20, dstep(DSTEP_BR, 132u8, LBL_REFUSED, 0u8, 0u8, 0u32));
+    let n22: u64 = push_step(buf, n21, dstep(DSTEP_MOV, 9u8, 0u8, 0u8, 0u8, 0u32));
+    let n23: u64 = push_step(buf, n22, dstep(DSTEP_IMM_OP, 0u8, 0u8, 0u8, 0u8, 16u32));
+    let n24: u64 = push_step(buf, n23, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, gdt_bytes));
+    let n25: u64 = push_step(buf, n24, dstep(DSTEP_BR, 135u8, LBL_REFUSED, 0u8, 0u8, 0u32));
+    let n26: u64 = match preserve_sel {
+        true -> push_step(buf, n25, dstep(DSTEP_MOV, 9u8, 2u8, 0u8, 0u8, 0u32)),
+        _ -> n25
+    };
+    let n27: u64 = push_step(buf, n26, dstep(DSTEP_BIN, 1u8, 7u8, 9u8, 0u8, 0u32));
+    append_tss_base_check(buf, n27, false, 0u32, 139u32, false, 0u32, LBL_REFUSED)
+}
+
+machine encode_segment_reload(
+    is_code: bool,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length
+{
+    mutable buf: [DescStep; 128];
+    let n0: u64 = append_preflight(@mutable buf, 0u64, 8u32, true, is_code, LBL_REFUSED);
+    let m5: u32 = match is_code {
+        true -> 248u32,
+        _ -> 250u32
+    };
+    let v5: u32 = match is_code {
+        true -> 152u32,
+        _ -> 146u32
+    };
+    let m6: u32 = match is_code {
+        true -> 96u32,
+        _ -> 32u32
+    };
+    let v6: u32 = match is_code {
+        true -> 32u32,
+        _ -> 0u32
+    };
+    let n1: u64 = push_step(@mutable buf, n0, dstep(DSTEP_LOAD, 8u8, 9u8, 5u8, 0u8, 0u32));
+    let n2: u64 = push_step(@mutable buf, n1, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, m5));
+    let n3: u64 = push_step(@mutable buf, n2, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, v5));
+    let n4: u64 = push_step(@mutable buf, n3, dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32));
+    let n5: u64 = push_step(@mutable buf, n4, dstep(DSTEP_LOAD, 8u8, 9u8, 6u8, 0u8, 0u32));
+    let n6: u64 = push_step(@mutable buf, n5, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, m6));
+    let n7: u64 = push_step(@mutable buf, n6, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, v6));
+    let n8: u64 = push_step(@mutable buf, n7, dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32));
+    let n_mid: u64 = match is_code {
+        true -> {
+            let c0: u64 = push_step(@mutable buf, n8, dstep(DSTEP_SELECTOR, 10u8, 0u8, 0u8, 0u8, 0u32));
+            let c1: u64 = push_step(@mutable buf, c0, dstep(DSTEP_PUSH, 10u8, 0u8, 0u8, 0u8, 0u32));
+            let c2: u64 = push_step(@mutable buf, c1, dstep(DSTEP_CONT, 10u8, LBL_RESUMED, 0u8, 0u8, 0u32));
+            let c3: u64 = push_step(@mutable buf, c2, dstep(DSTEP_PUSH, 10u8, 0u8, 0u8, 0u8, 0u32));
+            push_step(@mutable buf, c3, dstep(DSTEP_RETF, 0u8, 0u8, 0u8, 0u8, 0u32))
+        },
+        _ -> {
+            let d0: u64 = push_step(@mutable buf, n8, dstep(DSTEP_MOV, 2u8, 8u8, 0u8, 0u8, 0u32));
+            // Save FS_BASE (0xc000_0100 = 3221225728) -> r10, GS_BASE (0xc000_0101 = 3221225729) -> r11.
+            let d1: u64 = push_step(@mutable buf, d0, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225728u32));
+            let d2: u64 = push_step(@mutable buf, d1, dstep(DSTEP_RDMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let d3: u64 = push_step(@mutable buf, d2, dstep(DSTEP_MOV, 0u8, 10u8, 0u8, 0u8, 0u32));
+            let d4: u64 = push_step(@mutable buf, d3, dstep(DSTEP_SHIFT, 4u8, 2u8, 32u8, 0u8, 0u32));
+            let d5: u64 = push_step(@mutable buf, d4, dstep(DSTEP_BIN, 9u8, 2u8, 10u8, 0u8, 0u32));
+            let d6: u64 = push_step(@mutable buf, d5, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225729u32));
+            let d7: u64 = push_step(@mutable buf, d6, dstep(DSTEP_RDMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let d8: u64 = push_step(@mutable buf, d7, dstep(DSTEP_MOV, 0u8, 11u8, 0u8, 0u8, 0u32));
+            let d9: u64 = push_step(@mutable buf, d8, dstep(DSTEP_SHIFT, 4u8, 2u8, 32u8, 0u8, 0u32));
+            let d10: u64 = push_step(@mutable buf, d9, dstep(DSTEP_BIN, 9u8, 2u8, 11u8, 0u8, 0u32));
+            let d11: u64 = push_step(@mutable buf, d10, dstep(DSTEP_LOAD_SEG, SEG_DS, 8u8, 0u8, 0u8, 0u32));
+            let d12: u64 = push_step(@mutable buf, d11, dstep(DSTEP_LOAD_SEG, SEG_ES, 8u8, 0u8, 0u8, 0u32));
+            let d13: u64 = push_step(@mutable buf, d12, dstep(DSTEP_LOAD_SEG, SEG_SS, 8u8, 0u8, 0u8, 0u32));
+            let d14: u64 = push_step(@mutable buf, d13, dstep(DSTEP_NOP, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let d15: u64 = push_step(@mutable buf, d14, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let d16: u64 = push_step(@mutable buf, d15, dstep(DSTEP_LOAD_SEG, SEG_FS, 0u8, 0u8, 0u8, 0u32));
+            let d17: u64 = push_step(@mutable buf, d16, dstep(DSTEP_LOAD_SEG, SEG_GS, 0u8, 0u8, 0u8, 0u32));
+            let d18: u64 = push_step(@mutable buf, d17, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225728u32));
+            let d19: u64 = push_step(@mutable buf, d18, dstep(DSTEP_MOV, 10u8, 0u8, 0u8, 0u8, 0u32));
+            let d20: u64 = push_step(@mutable buf, d19, dstep(DSTEP_MOV, 10u8, 2u8, 0u8, 0u8, 0u32));
+            let d21: u64 = push_step(@mutable buf, d20, dstep(DSTEP_SHIFT, 5u8, 2u8, 32u8, 0u8, 0u32));
+            let d22: u64 = push_step(@mutable buf, d21, dstep(DSTEP_WRMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let d23: u64 = push_step(@mutable buf, d22, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225729u32));
+            let d24: u64 = push_step(@mutable buf, d23, dstep(DSTEP_MOV, 11u8, 0u8, 0u8, 0u8, 0u32));
+            let d25: u64 = push_step(@mutable buf, d24, dstep(DSTEP_MOV, 11u8, 2u8, 0u8, 0u8, 0u32));
+            let d26: u64 = push_step(@mutable buf, d25, dstep(DSTEP_SHIFT, 5u8, 2u8, 32u8, 0u8, 0u32));
+            push_step(@mutable buf, d26, dstep(DSTEP_WRMSR, 0u8, 0u8, 0u8, 0u8, 0u32))
+        }
+    };
+    let e0: u64 = push_step(@mutable buf, n_mid, dstep_lbl(LBL_RESUMED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
+    let e1: u64 = push_step(@mutable buf, e0, dstep(DSTEP_BR, 233u8, LBL_DONE, 0u8, 0u8, 0u32));
+    let e2: u64 = push_step(@mutable buf, e1, dstep_lbl(LBL_REFUSED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let e3: u64 = push_step(@mutable buf, e2, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
+    assemble_desc_stream(@buf[..], e3, out)
+}
+
+public machine encode_installed_cpu_state_check(
+    gdt_bytes: u32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length
+{
+    transition gdt_bytes >= 8u32 && gdt_bytes <= 65536u32 && (gdt_bytes & 7u32) == 0u32 {
+        true -> {
+            mutable buf: [DescStep; 128];
+            let n0: u64 = append_cpu_state_prefix(@mutable buf, gdt_bytes, false);
+            let n1: u64 = push_step(@mutable buf, n0, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
+            let n2: u64 = push_step(@mutable buf, n1, dstep(DSTEP_BR, 233u8, LBL_DONE, 0u8, 0u8, 0u32));
+            let n3: u64 = push_step(@mutable buf, n2, dstep_lbl(LBL_REFUSED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n4: u64 = push_step(@mutable buf, n3, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
+            assemble_desc_stream(@buf[..], n4, out)
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
+
+public machine encode_installed_task_commit(
+    gdt_bytes: u32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length
+{
+    transition gdt_bytes >= 8u32 && gdt_bytes <= 65536u32 && (gdt_bytes & 7u32) == 0u32 {
+        true -> {
+            mutable buf: [DescStep; 128];
+            let n0: u64 = append_cpu_state_prefix(@mutable buf, gdt_bytes, true);
+            let n1: u64 = push_step(@mutable buf, n0, dstep(DSTEP_CLEAR_BUSY, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n2: u64 = push_step(@mutable buf, n1, dstep(DSTEP_IMM, 8u8, 0u8, 0u8, 0u8, gdt_bytes));
+            let n3: u64 = append_activation_steps(@mutable buf, n2, LBL_ACT_REFUSED, LBL_ACT_DONE);
+            let n4: u64 = push_step(@mutable buf, n3, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+            let n5: u64 = push_step(@mutable buf, n4, dstep(DSTEP_BR, 133u8, LBL_DONE, 0u8, 0u8, 0u32));
+            let n6: u64 = push_step(@mutable buf, n5, dstep(DSTEP_STOP, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n7: u64 = push_step(@mutable buf, n6, dstep_lbl(LBL_REFUSED, DSTEP_STOP, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n8: u64 = push_step(@mutable buf, n7, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
+            assemble_desc_stream(@buf[..], n8, out)
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
+
+public machine encode_installed_table_publication(
+    table_bytes: u32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length
+{
+    transition table_bytes >= 16u32 && table_bytes <= 4096u32 && (table_bytes & 15u32) == 0u32 {
+        true -> {
+            mutable buf: [DescStep; 128];
+            let n0: u64 = push_step(@mutable buf, 0u64, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, table_bytes - 1u32));
+            let n1: u64 = push_step(@mutable buf, n0, dstep(DSTEP_WRITE_LIMIT, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n2: u64 = push_step(@mutable buf, n1, dstep(DSTEP_WRITE_BASE, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n3: u64 = push_step(@mutable buf, n2, dstep(DSTEP_LIDT, 0u8, 0u8, 0u8, 0u8, 0u32));
+            assemble_desc_stream(@buf[..], n3, out)
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
+
+// ---- Register access (`register_access.rs`) ----
+
+machine emit_slot_loads_loop(
+    out: @mutable [u8],
+    pos: u64,
+    regs: @[u8],
+    slots: @[u8],
+    idx: u64,
+    count: u64
+) -> |sfe|::AppendResult
+    requires pos <= out.length && idx <= count && count <= regs.length && count <= slots.length
+    ensures result.next_len <= out.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> |sfe|::AppendResult { ok: true, next_len: pos },
+        _ -> {
+            let dst: u8 = regs[idx];
+            let slot: u8 = slots[idx];
+            transition dst < 16u8 && slot <= 15u8 {
+                true -> {
+                    let r: |sfe|::AppendResult = load_slot_from_rax(out, pos, dst, slot);
+                    transition !r.ok {
+                        true -> r,
+                        _ -> emit_slot_loads_loop(out, r.next_len, regs, slots, idx + 1u64, count)
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        }
+    }
+}
+
+machine emit_push_list_loop(
+    out: @mutable [u8],
+    pos: u64,
+    regs: @[u8],
+    idx: u64,
+    count: u64
+) -> |sfe|::AppendResult
+    requires pos <= out.length && idx <= count && count <= regs.length
+    ensures result.next_len <= out.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> |sfe|::AppendResult { ok: true, next_len: pos },
+        _ -> {
+            let reg: u8 = regs[idx];
+            transition reg < 16u8 && reg != 4u8 {
+                true -> {
+                    let r: |sfe|::AppendResult = push_gpr(out, pos, reg);
+                    transition !r.ok {
+                        true -> r,
+                        _ -> emit_push_list_loop(out, r.next_len, regs, idx + 1u64, count)
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+            }
+        }
+    }
+}
+
+machine encode_port_or_msr(
+    op: u8,
+    first: u8,
+    second: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires first < 16u8 && second < 16u8
+    ensures result.next_len <= out.length
+{
+    let produces: bool = op == REGOP_PORT_READ8 || op == REGOP_PORT_READ16 || op == REGOP_PORT_READ32 || op == REGOP_RDMSR;
+    transition produces && second == 4u8 {
+        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        _ -> {
+            let r0: |sfe|::AppendResult = match !produces && second == 10u8 && first != 10u8 {
+                true -> {
+                    match first == 11u8 {
+                        true -> {
+                            let s0: |sfe|::AppendResult = mov_reg(out, 0u64, 11u8, 0u8, true);
+                            match !s0.ok {
+                                true -> s0,
+                                _ -> {
+                                    let s1: |sfe|::AppendResult = mov_reg(out, s0.next_len, 10u8, 11u8, true);
+                                    match !s1.ok {
+                                        true -> s1,
+                                        _ -> mov_reg(out, s1.next_len, 0u8, 10u8, true)
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let s0: |sfe|::AppendResult = mov_reg(out, 0u64, 10u8, 11u8, true);
+                            match !s0.ok {
+                                true -> s0,
+                                _ -> mov_reg(out, s0.next_len, first, 10u8, true)
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let s0: |sfe|::AppendResult = mov_reg(out, 0u64, first, 10u8, true);
+                    match !s0.ok {
+                        true -> s0,
+                        _ -> {
+                            match !produces {
+                                true -> mov_reg(out, s0.next_len, second, 11u8, true),
+                                _ -> s0
+                            }
+                        }
+                    }
+                }
+            };
+            transition !r0.ok {
+                true -> r0,
+                _ -> {
+                    transition {
+                        op == REGOP_PORT_READ8 -> {
+                            let r1: |sfe|::AppendResult = mov_reg(out, r0.next_len, 10u8, 2u8, false);
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> p5(out, r1.next_len, 236u8, 72u8 | ((second >> 3u8) << 2u8), 15u8, 182u8, 192u8 | ((second & 7u8) << 3u8))
+                            }
+                        },
+                        op == REGOP_PORT_WRITE8 -> {
+                            let r1: |sfe|::AppendResult = mov_reg(out, r0.next_len, 10u8, 2u8, false);
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> {
+                                    let r2: |sfe|::AppendResult = mov_reg(out, r1.next_len, 11u8, 0u8, false);
+                                    transition !r2.ok {
+                                        true -> r2,
+                                        _ -> p1(out, r2.next_len, 238u8)
+                                    }
+                                }
+                            }
+                        },
+                        op == REGOP_PORT_READ16 -> {
+                            let r1: |sfe|::AppendResult = mov_reg(out, r0.next_len, 10u8, 2u8, false);
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> {
+                                    let r2: |sfe|::AppendResult = p2(out, r1.next_len, 102u8, 237u8);
+                                    transition !r2.ok {
+                                        true -> r2,
+                                        _ -> p4(out, r2.next_len, 72u8 | ((second >> 3u8) << 2u8), 15u8, 183u8, 192u8 | ((second & 7u8) << 3u8))
+                                    }
+                                }
+                            }
+                        },
+                        op == REGOP_PORT_WRITE16 -> {
+                            let r1: |sfe|::AppendResult = mov_reg(out, r0.next_len, 10u8, 2u8, false);
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> {
+                                    let r2: |sfe|::AppendResult = mov_reg(out, r1.next_len, 11u8, 0u8, false);
+                                    transition !r2.ok {
+                                        true -> r2,
+                                        _ -> p2(out, r2.next_len, 102u8, 239u8)
+                                    }
+                                }
+                            }
+                        },
+                        op == REGOP_PORT_READ32 -> {
+                            let r1: |sfe|::AppendResult = mov_reg(out, r0.next_len, 10u8, 2u8, false);
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> {
+                                    let r2: |sfe|::AppendResult = p1(out, r1.next_len, 237u8);
+                                    transition !r2.ok {
+                                        true -> r2,
+                                        _ -> mov_reg(out, r2.next_len, 0u8, second, false)
+                                    }
+                                }
+                            }
+                        },
+                        op == REGOP_PORT_WRITE32 -> {
+                            let r1: |sfe|::AppendResult = mov_reg(out, r0.next_len, 10u8, 2u8, false);
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> {
+                                    let r2: |sfe|::AppendResult = mov_reg(out, r1.next_len, 11u8, 0u8, false);
+                                    transition !r2.ok {
+                                        true -> r2,
+                                        _ -> p1(out, r2.next_len, 239u8)
+                                    }
+                                }
+                            }
+                        },
+                        op == REGOP_RDMSR -> {
+                            let r1: |sfe|::AppendResult = mov_reg(out, r0.next_len, 10u8, 1u8, false);
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> {
+                                    let r2: |sfe|::AppendResult = p2(out, r1.next_len, 15u8, 50u8);
+                                    transition !r2.ok {
+                                        true -> r2,
+                                        _ -> {
+                                            let r3: |sfe|::AppendResult = bswap_reg(out, r2.next_len, 2u8, false);
+                                            transition !r3.ok {
+                                                true -> r3,
+                                                _ -> {
+                                                    let r4: |sfe|::AppendResult = bswap_reg(out, r3.next_len, 2u8, true);
+                                                    transition !r4.ok {
+                                                        true -> r4,
+                                                        _ -> p4(out, r4.next_len, 72u8 | ((second >> 3u8) << 2u8), 141u8, 4u8 | ((second & 7u8) << 3u8), 16u8)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let r1: |sfe|::AppendResult = mov_reg(out, r0.next_len, 10u8, 1u8, false);
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> {
+                                    let r2: |sfe|::AppendResult = mov_reg(out, r1.next_len, 11u8, 2u8, true);
+                                    transition !r2.ok {
+                                        true -> r2,
+                                        _ -> {
+                                            let r3: |sfe|::AppendResult = bswap_reg(out, r2.next_len, 2u8, true);
+                                            transition !r3.ok {
+                                                true -> r3,
+                                                _ -> {
+                                                    let r4: |sfe|::AppendResult = bswap_reg(out, r3.next_len, 2u8, false);
+                                                    transition !r4.ok {
+                                                        true -> r4,
+                                                        _ -> {
+                                                            let r5: |sfe|::AppendResult = mov_reg(out, r4.next_len, 11u8, 0u8, false);
+                                                            transition !r5.ok {
+                                                                true -> r5,
+                                                                _ -> p2(out, r5.next_len, 15u8, 48u8)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine encode_sysretq_moves(
+    rip: u8,
+    rflags: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires rip < 16u8 && rflags < 16u8
+    ensures result.next_len <= out.length
+{
+    transition rflags == 1u8 && rip != 1u8 {
+        true -> {
+            transition rip == 11u8 {
+                true -> {
+                    let s0: |sfe|::AppendResult = mov_reg(out, 0u64, 11u8, 10u8, true);
+                    transition !s0.ok {
+                        true -> s0,
+                        _ -> {
+                            let s1: |sfe|::AppendResult = mov_reg(out, s0.next_len, 1u8, 11u8, true);
+                            transition !s1.ok {
+                                true -> s1,
+                                _ -> mov_reg(out, s1.next_len, 10u8, 1u8, true)
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let s0: |sfe|::AppendResult = mov_reg(out, 0u64, 1u8, 11u8, true);
+                    transition !s0.ok {
+                        true -> s0,
+                        _ -> mov_reg(out, s0.next_len, rip, 1u8, true)
+                    }
+                }
+            }
+        },
+        _ -> {
+            let s0: |sfe|::AppendResult = match rip != 1u8 {
+                true -> mov_reg(out, 0u64, rip, 1u8, true),
+                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+            };
+            transition !s0.ok || s0.next_len > out.length {
+                true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+                _ -> {
+                    transition rflags != 11u8 {
+                        true -> mov_reg(out, s0.next_len, rflags, 11u8, true),
+                        _ -> s0
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_register_access(
+    op: u8,
+    param: u8,
+    regs: @[u8],
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length
+{
+    transition {
+        op == REGOP_GDT_LOAD || op == REGOP_GDT_STORE -> {
+            transition regs.length == 1u64 {
+                true -> {
+                    let ptr: u8 = regs[0u64];
+                    transition ptr < 16u8 {
+                        true -> {
+                            let modb: u8 = match op == REGOP_GDT_STORE {
+                                true -> 2u8,
+                                _ -> 18u8
+                            };
+                            let r0: |sfe|::AppendResult = mov_reg(out, 0u64, ptr, 10u8, true);
+                            transition !r0.ok {
+                                true -> r0,
+                                _ -> p4(out, r0.next_len, 65u8, 15u8, 1u8, modb)
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_FXSAVE || op == REGOP_FXRSTOR -> {
+            transition regs.length == 1u64 {
+                true -> {
+                    let ptr: u8 = regs[0u64];
+                    transition ptr < 16u8 {
+                        true -> {
+                            let modb: u8 = match op == REGOP_FXSAVE {
+                                true -> 2u8,
+                                _ -> 10u8
+                            };
+                            let r0: |sfe|::AppendResult = mov_reg(out, 0u64, ptr, 10u8, true);
+                            transition !r0.ok {
+                                true -> r0,
+                                _ -> p4(out, r0.next_len, 73u8, 15u8, 174u8, modb)
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_IRETQ -> {
+            transition regs.length == 5u64 {
+                true -> {
+                    let push_ord: [u8; 5] = [regs[4u64], regs[3u64], regs[2u64], regs[1u64], regs[0u64]];
+                    let r0: |sfe|::AppendResult = emit_push_list_loop(out, 0u64, @push_ord[..], 0u64, 5u64);
+                    transition !r0.ok {
+                        true -> r0,
+                        _ -> p2(out, r0.next_len, 72u8, 207u8)
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_IRETQ_FULL -> {
+            transition regs.length == 6u64 {
+                true -> {
+                    let regs_ptr: u8 = regs[5u64];
+                    transition regs_ptr < 16u8 && regs_ptr != 4u8 {
+                        true -> {
+                            let push_ord: [u8; 5] = [regs[4u64], regs[3u64], regs[2u64], regs[1u64], regs[0u64]];
+                            let r0: |sfe|::AppendResult = emit_push_list_loop(out, 0u64, @push_ord[..], 0u64, 5u64);
+                            transition !r0.ok {
+                                true -> r0,
+                                _ -> {
+                                    let r1: |sfe|::AppendResult = match regs_ptr != 0u8 {
+                                        true -> mov_reg(out, r0.next_len, regs_ptr, 0u8, true),
+                                        _ -> r0
+                                    };
+                                    transition !r1.ok || r1.next_len > out.length {
+                                        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+                                        _ -> {
+                                            let dsts: [u8; 14] = [
+                                                3u8,
+                                                1u8,
+                                                2u8,
+                                                6u8,
+                                                7u8,
+                                                5u8,
+                                                8u8,
+                                                9u8,
+                                                10u8,
+                                                11u8,
+                                                12u8,
+                                                13u8,
+                                                14u8,
+                                                15u8
+                                            ];
+                                            let slots: [u8; 14] = [
+                                                1u8,
+                                                2u8,
+                                                3u8,
+                                                4u8,
+                                                5u8,
+                                                6u8,
+                                                7u8,
+                                                8u8,
+                                                9u8,
+                                                10u8,
+                                                11u8,
+                                                12u8,
+                                                13u8,
+                                                14u8
+                                            ];
+                                            let r2: |sfe|::AppendResult = emit_slot_loads_loop(out, r1.next_len, @dsts[..], @slots[..], 0u64, 14u64);
+                                            transition !r2.ok {
+                                                true -> r2,
+                                                _ -> p5(out, r2.next_len, 72u8, 139u8, 0u8, 72u8, 207u8)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_SYSRETQ -> {
+            transition regs.length == 2u64 {
+                true -> {
+                    let rip: u8 = regs[0u64];
+                    let rflags: u8 = regs[1u64];
+                    transition rip < 16u8 && rflags < 16u8 {
+                        true -> {
+                            let r0: |sfe|::AppendResult = encode_sysretq_moves(rip, rflags, out);
+                            transition !r0.ok {
+                                true -> r0,
+                                _ -> p3(out, r0.next_len, 72u8, 15u8, 7u8)
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_SYSRETQ_FULL -> {
+            transition regs.length == 4u64 {
+                true -> {
+                    let push_ord: [u8; 4] = [regs[3u64], regs[2u64], regs[1u64], regs[0u64]];
+                    let r0: |sfe|::AppendResult = emit_push_list_loop(out, 0u64, @push_ord[..], 0u64, 4u64);
+                    transition !r0.ok {
+                        true -> r0,
+                        _ -> {
+                            let r1: |sfe|::AppendResult = pop_gpr(out, r0.next_len, 1u8);
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> {
+                                    let r2: |sfe|::AppendResult = pop_gpr(out, r1.next_len, 11u8);
+                                    transition !r2.ok {
+                                        true -> r2,
+                                        _ -> {
+                                            let r3: |sfe|::AppendResult = pop_gpr(out, r2.next_len, 10u8);
+                                            transition !r3.ok {
+                                                true -> r3,
+                                                _ -> {
+                                                    let r4: |sfe|::AppendResult = pop_gpr(out, r3.next_len, 0u8);
+                                                    transition !r4.ok {
+                                                        true -> r4,
+                                                        _ -> {
+                                                            let dsts: [u8; 11] = [3u8, 2u8, 6u8, 7u8, 5u8, 8u8, 9u8, 12u8, 13u8, 14u8, 15u8];
+                                                            let slots: [u8; 11] = [1u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 11u8, 12u8, 13u8, 14u8];
+                                                            let r5: |sfe|::AppendResult = emit_slot_loads_loop(
+                                                                out,
+                                                                r4.next_len,
+                                                                @dsts[..],
+                                                                @slots[..],
+                                                                0u64,
+                                                                11u64
+                                                            );
+                                                            transition !r5.ok {
+                                                                true -> r5,
+                                                                _ -> {
+                                                                    let r6: |sfe|::AppendResult = mov_reg(out, r5.next_len, 10u8, 4u8, true);
+                                                                    transition !r6.ok {
+                                                                        true -> r6,
+                                                                        _ -> {
+                                                                            let r7: |sfe|::AppendResult = load_slot_from_rax(out, r6.next_len, 10u8, 9u8);
+                                                                            transition !r7.ok {
+                                                                                true -> r7,
+                                                                                _ -> {
+                                                                                    let r8: |sfe|::AppendResult = p3(out, r7.next_len, 72u8, 139u8, 0u8);
+                                                                                    transition !r8.ok {
+                                                                                        true -> r8,
+                                                                                        _ -> p3(out, r8.next_len, 72u8, 15u8, 7u8)
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_CR_READ || op == REGOP_CR_WRITE -> {
+            let is_read: bool = op == REGOP_CR_READ;
+            transition regs.length == 1u64 && param <= 4u8 && param != 1u8 {
+                true -> {
+                    let operand: u8 = regs[0u64];
+                    transition operand < 16u8 && (!is_read || operand != 4u8) {
+                        true -> {
+                            let modrm_cr: u8 = 194u8 | (param << 3u8);
+                            transition is_read {
+                                true -> {
+                                    let r0: |sfe|::AppendResult = p4(out, 0u64, 65u8, 15u8, 32u8, modrm_cr);
+                                    transition !r0.ok {
+                                        true -> r0,
+                                        _ -> {
+                                            let r1: |sfe|::AppendResult = mov_reg(out, r0.next_len, 10u8, 15u8, true);
+                                            transition !r1.ok {
+                                                true -> r1,
+                                                _ -> mov_reg(out, r1.next_len, 15u8, operand, true)
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    let r0: |sfe|::AppendResult = mov_reg(out, 0u64, operand, 10u8, true);
+                                    transition !r0.ok {
+                                        true -> r0,
+                                        _ -> p4(out, r0.next_len, 65u8, 15u8, 34u8, modrm_cr)
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_CLI -> {
+            transition regs.length == 0u64 {
+                true -> p1(out, 0u64, 250u8),
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_STI -> {
+            transition regs.length == 0u64 {
+                true -> p1(out, 0u64, 251u8),
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_HLT -> {
+            transition regs.length == 0u64 {
+                true -> p1(out, 0u64, 244u8),
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_SWAPGS -> {
+            transition regs.length == 0u64 {
+                true -> p3(out, 0u64, 15u8, 1u8, 248u8),
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_INT -> {
+            transition regs.length == 0u64 {
+                true -> p2(out, 0u64, 205u8, param),
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_RFLAGS_READ -> {
+            transition regs.length == 1u64 {
+                true -> {
+                    let dst: u8 = regs[0u64];
+                    transition dst < 16u8 && dst != 4u8 {
+                        true -> {
+                            let r0: |sfe|::AppendResult = p3(out, 0u64, 156u8, 65u8, 90u8);
+                            transition !r0.ok {
+                                true -> r0,
+                                _ -> {
+                                    let r1: |sfe|::AppendResult = mov_reg(out, r0.next_len, 10u8, 15u8, true);
+                                    transition !r1.ok {
+                                        true -> r1,
+                                        _ -> mov_reg(out, r1.next_len, 15u8, dst, true)
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_RFLAGS_WRITE -> {
+            transition regs.length == 1u64 {
+                true -> {
+                    let src: u8 = regs[0u64];
+                    transition src < 16u8 && src != 4u8 {
+                        true -> {
+                            let r0: |sfe|::AppendResult = mov_reg(out, 0u64, src, 10u8, true);
+                            transition !r0.ok {
+                                true -> r0,
+                                _ -> {
+                                    let r1: |sfe|::AppendResult = mov_reg(out, r0.next_len, 10u8, 15u8, true);
+                                    transition !r1.ok {
+                                        true -> r1,
+                                        _ -> p3(out, r1.next_len, 65u8, 87u8, 157u8)
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_RDTSC -> {
+            transition regs.length == 1u64 {
+                true -> {
+                    let dst: u8 = regs[0u64];
+                    transition dst < 16u8 && dst != 4u8 {
+                        true -> {
+                            let r0: |sfe|::AppendResult = p2(out, 0u64, 15u8, 49u8);
+                            transition !r0.ok {
+                                true -> r0,
+                                _ -> {
+                                    let r1: |sfe|::AppendResult = bswap_reg(out, r0.next_len, 2u8, false);
+                                    transition !r1.ok {
+                                        true -> r1,
+                                        _ -> {
+                                            let r2: |sfe|::AppendResult = bswap_reg(out, r1.next_len, 2u8, true);
+                                            transition !r2.ok {
+                                                true -> r2,
+                                                _ -> p4(out, r2.next_len, 72u8 | ((dst >> 3u8) << 2u8), 141u8, 4u8 | ((dst & 7u8) << 3u8), 16u8)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op >= REGOP_PORT_READ8 && op <= REGOP_WRMSR -> {
+            transition regs.length == 2u64 {
+                true -> {
+                    let first: u8 = regs[0u64];
+                    let second: u8 = regs[1u64];
+                    transition first < 16u8 && second < 16u8 {
+                        true -> encode_port_or_msr(op, first, second, out),
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_SEG_READ -> {
+            transition regs.length == 1u64 && param <= 5u8 {
+                true -> {
+                    let dst: u8 = regs[0u64];
+                    transition dst < 16u8 && dst != 4u8 {
+                        true -> {
+                            let r0: |sfe|::AppendResult = p3(out, 0u64, |sfe|::rex(false, 0u8, 0u8, dst), 140u8, |sfe|::modrm(3u8, param, dst));
+                            transition !r0.ok {
+                                true -> r0,
+                                _ -> p4(out, r0.next_len, |sfe|::rex(false, dst, 0u8, dst), 15u8, 183u8, |sfe|::modrm(3u8, dst, dst))
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_TR_READ -> {
+            transition regs.length == 1u64 {
+                true -> {
+                    let dst: u8 = regs[0u64];
+                    transition dst < 16u8 && dst != 4u8 {
+                        true -> {
+                            let r0: |sfe|::AppendResult = p4(out, 0u64, |sfe|::rex(false, 0u8, 0u8, dst), 15u8, 0u8, |sfe|::modrm(3u8, 1u8, dst));
+                            transition !r0.ok {
+                                true -> r0,
+                                _ -> p4(out, r0.next_len, |sfe|::rex(false, dst, 0u8, dst), 15u8, 183u8, |sfe|::modrm(3u8, dst, dst))
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_SEG_RELOAD_CODE || op == REGOP_SEG_RELOAD_DATA -> {
+            transition regs.length == 5u64 {
+                true -> {
+                    transition regs[0u64] == 7u8 && regs[1u64] == 2u8 && regs[2u64] == 1u8 && regs[3u64] == 8u8 && regs[4u64] == 0u8 {
+                        true -> encode_segment_reload(op == REGOP_SEG_RELOAD_CODE, out),
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        op == REGOP_TR_ACTIVATE -> {
+            transition regs.length == 6u64 {
+                true -> {
+                    transition regs[0u64] == 7u8 && regs[1u64] == 6u8 && regs[2u64] == 2u8 && regs[3u64] == 1u8 && regs[4u64] == 8u8 && regs[5u64] == 0u8 {
+                        true -> {
+                            mutable buf: [DescStep; 128];
+                            let n: u64 = append_activation_steps(@mutable buf, 0u64, LBL_REFUSED, LBL_DONE);
+                            assemble_desc_stream(@buf[..], n, out)
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
