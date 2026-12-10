@@ -1,0 +1,1255 @@
+// Representation target geometry, boundary shape DAG validation (with stack-only
+// cycle detection and record-field disjointness), calling telescope/callback
+// interval disjointness, and representation policy association checks.
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/{representation/{target/validation.rs,policy/validation.rs},calling/application/validation{,.rs,/shapes.rs}}` 1:1.
+
+use baseline_validation.omg as bv;
+
+public const MAX_BOUNDARY_SHAPES: u64 = 256u64;
+
+// Representation target profiles (`PackageReviewRepresentationTargetProfile`).
+public const REPR_PROFILE_CROSS_PLATFORM_CLI: u8 = 0u8;
+public const REPR_PROFILE_LOCAL_UNCHECKED: u8 = 1u8;
+public const REPR_PROFILE_LINUX_X64: u8 = 2u8;
+public const REPR_PROFILE_LINUX_ARM64: u8 = 3u8;
+public const REPR_PROFILE_MACOS_X64: u8 = 4u8;
+public const REPR_PROFILE_MACOS_ARM64: u8 = 5u8;
+public const REPR_PROFILE_WINDOWS_X64: u8 = 6u8;
+public const REPR_PROFILE_WINDOWS_ARM64: u8 = 7u8;
+public const REPR_PROFILE_WASM32: u8 = 8u8;
+public const REPR_PROFILE_WASM64: u8 = 9u8;
+
+// Representation architectures (`PackageReviewRepresentationArchitecture`).
+public const REPR_ARCH_AARCH64: u8 = 0u8;
+public const REPR_ARCH_X86_64: u8 = 1u8;
+public const REPR_ARCH_WASM32: u8 = 2u8;
+public const REPR_ARCH_WASM64: u8 = 3u8;
+
+// Representation object formats (`PackageReviewRepresentationObjectFormat`).
+public const REPR_FMT_ELF: u8 = 0u8;
+public const REPR_FMT_MACHO: u8 = 1u8;
+public const REPR_FMT_COFF: u8 = 2u8;
+public const REPR_FMT_WASM_MODULE: u8 = 3u8;
+public const REPR_FMT_WASM_COMPONENT: u8 = 4u8;
+
+// Boundary shape classes (`PackageReviewBoundaryShapeClass`).
+public const SHAPE_INTEGER: u8 = 0u8;
+public const SHAPE_FLOAT: u8 = 1u8;
+public const SHAPE_REFERENCE: u8 = 2u8;
+public const SHAPE_FIXED_ARRAY: u8 = 3u8;
+public const SHAPE_RECORD: u8 = 4u8;
+
+// Opaque path elements (`PackageReviewOpaqueRepresentationPathElement`).
+public const OPAQUE_PATH_ARRAY_ELEM: u8 = 0u8;
+public const OPAQUE_PATH_RECORD_FIELD: u8 = 1u8;
+
+// Native parameter origins (`PackagePolicyNativeParameterOrigin`).
+public const NATIVE_ORIGIN_SEMANTIC_FORMAL: u8 = 0u8;
+public const NATIVE_ORIGIN_PRIVATE_CALLBACK: u8 = 1u8;
+
+// Validation status codes.
+public const CALL_OK: u8 = 0u8;
+public const CALL_ERR_HOST_POINTER_GEOMETRY: u8 = 1u8;
+public const CALL_ERR_TARGET_COORDINATES: u8 = 2u8;
+public const CALL_ERR_SHAPE_CAPACITY: u8 = 3u8;
+public const CALL_ERR_SHAPE_OOB: u8 = 4u8;
+public const CALL_ERR_SHAPE_CYCLE: u8 = 5u8;
+public const CALL_ERR_SHAPE_ALIGNMENT: u8 = 6u8;
+public const CALL_ERR_ARRAY_GEOMETRY: u8 = 7u8;
+public const CALL_ERR_RECORD_FIELD_SPAN: u8 = 8u8;
+public const CALL_ERR_RECORD_FIELD_EXTENT: u8 = 9u8;
+public const CALL_ERR_RECORD_FIELD_OVERLAP: u8 = 10u8;
+public const CALL_ERR_OPAQUE_PATH_INVALID: u8 = 11u8;
+public const CALL_ERR_TELESCOPE_MISMATCH: u8 = 12u8;
+public const CALL_ERR_NATIVE_PLACEMENT: u8 = 13u8;
+public const CALL_ERR_CALLBACK_OVERLAP: u8 = 14u8;
+public const CALL_ERR_REPR_UNORDERED: u8 = 15u8;
+public const CALL_ERR_REPR_OWNER: u8 = 16u8;
+public const CALL_ERR_REPR_MISSING_OPAQUE: u8 = 17u8;
+public const CALL_ERR_REPR_PRODUCER_SURFACE: u8 = 18u8;
+public const CALL_ERR_REPR_SELECTION_MISMATCH: u8 = 19u8;
+public const CALL_ERR_REPR_DEMAND_COVERAGE: u8 = 20u8;
+
+public data RepresentationTarget [copy] {
+    profile: u8;
+    architecture: u8;
+    object_format: u8;
+    pointer_size: u16;
+    pointer_alignment: u16;
+}
+
+public data BoundaryShape [copy] {
+    class: u8;
+    byte_size: u16;
+    alignment: u16;
+    child_or_first_field: u16;
+    length_or_field_count: u16;
+}
+
+public data BoundaryShapeField [copy] {
+    shape: u16;
+    byte_offset: u16;
+}
+
+public data ByteSpan [copy] {
+    start: u32;
+    end: u32;
+}
+
+public data CallbackRange [copy] {
+    native_ordinal: u32;
+    start: u64;
+    end: u64;
+}
+
+public data OpaquePathStep [copy] {
+    kind: u8;
+    field_ordinal: u16;
+}
+
+public data SemanticFormalSummary [copy] {
+    shape_root: u16;
+    name_hash: u64;
+}
+
+public data NativeParamSummary [copy] {
+    origin_kind: u8;
+    formal_or_binder_index: u32;
+    shape_root: u16;
+    name_hash: u64;
+    byte_size: u16;
+    alignment: u16;
+    physical_byte_size: u32;
+    physical_alignment: u16;
+}
+
+public data ReprProducerSummary [copy] {
+    conformance_id: u64;
+    conformance_owner_kind: u8;
+    conformance_owner_pkg: u64;
+    opaque_owner_kind: u8;
+    opaque_owner_pkg: u64;
+    opaque_id: u64;
+    carrier_id: u64;
+    trait_id: u64;
+    arg_count: u32;
+    lifetime_arg_count: u32;
+    req_count: u32;
+    args_hash: u64;
+}
+
+public data ReprSelectionSummary [copy] {
+    opaque_owner_kind: u8;
+    opaque_owner_pkg: u64;
+    opaque_id: u64;
+    carrier_id: u64;
+    selection_owner_kind: u8;
+    selection_owner_pkg: u64;
+    decl_id: u64;
+    trait_id: u64;
+    trait_arg_count: u32;
+    lifetime_arg_count: u32;
+    trait_lifetime_arg_count: u32;
+    row_count: u32;
+    args_hash: u64;
+    meaning_hash: u64;
+}
+
+public data ReprDemandSummary [copy] {
+    calling_group_id: u64;
+    calling_opaque_use_count: u64;
+    opaque_id: u64;
+    meaning_hash: u64;
+}
+
+public data ShapeGraphWorkspace {
+    colors: [u8; 256];
+    occupied: [ByteSpan; 256];
+    stack_node: [u16; 256];
+    stack_child: [u16; 256];
+}
+
+public machine is_power_of_two_u64(
+    x: u64
+) -> bool
+    reaches none
+{
+    x > 0u64 && (x & (x - 1u64)) == 0u64
+}
+
+// Mirrors `calling/application/validation.rs::contained`.
+public machine contained(
+    offset: u64,
+    extent: u64,
+    alignment: u64,
+    parent: u64
+) -> bool
+    reaches none
+{
+    match alignment > 0u64 && (alignment & (alignment - 1u64)) == 0u64 {
+        false -> false,
+        true ->
+            match (offset & (alignment - 1u64)) == 0u64 && extent <= 18446744073709551615u64 - offset {
+                false -> false,
+                true -> offset + extent <= parent
+            }
+    }
+}
+
+// Mirrors `representation/target/validation.rs::validate_canonical_structure`.
+public machine validate_representation_target(
+    t: RepresentationTarget
+) -> u8
+    reaches none
+{
+    let is_host: bool = t.profile == REPR_PROFILE_CROSS_PLATFORM_CLI || t.profile == REPR_PROFILE_LOCAL_UNCHECKED;
+    match is_host {
+        true -> {
+            let align: u64 = t.pointer_alignment as u64;
+            let size: u64 = t.pointer_size as u64;
+            match align > 0u64 && (align & (align - 1u64)) == 0u64 && size > 0u64 && (size & (align - 1u64)) == 0u64 {
+                true -> CALL_OK,
+                false -> CALL_ERR_HOST_POINTER_GEOMETRY
+            }
+        },
+        false -> {
+            let ok: bool = match t.profile {
+                2u8 -> t.architecture == REPR_ARCH_X86_64 && t.object_format == REPR_FMT_ELF && t.pointer_size == 8u16 && t.pointer_alignment == 8u16,
+                3u8 -> t.architecture == REPR_ARCH_AARCH64 && t.object_format == REPR_FMT_ELF && t.pointer_size == 8u16 && t.pointer_alignment == 8u16,
+                4u8 -> t.architecture == REPR_ARCH_X86_64 && t.object_format == REPR_FMT_MACHO && t.pointer_size == 8u16 && t.pointer_alignment == 8u16,
+                5u8 -> t.architecture == REPR_ARCH_AARCH64 && t.object_format == REPR_FMT_MACHO && t.pointer_size == 8u16 && t.pointer_alignment == 8u16,
+                6u8 -> t.architecture == REPR_ARCH_X86_64 && t.object_format == REPR_FMT_COFF && t.pointer_size == 8u16 && t.pointer_alignment == 8u16,
+                7u8 -> t.architecture == REPR_ARCH_AARCH64 && t.object_format == REPR_FMT_COFF && t.pointer_size == 8u16 && t.pointer_alignment == 8u16,
+                8u8 ->
+                    t.architecture == REPR_ARCH_WASM32 && (t.object_format == REPR_FMT_WASM_MODULE || t.object_format == REPR_FMT_WASM_COMPONENT)
+                        && t.pointer_size == 4u16 && t.pointer_alignment == 4u16,
+                9u8 ->
+                    t.architecture == REPR_ARCH_WASM64 && (t.object_format == REPR_FMT_WASM_MODULE || t.object_format == REPR_FMT_WASM_COMPONENT)
+                        && t.pointer_size == 8u16 && t.pointer_alignment == 8u16,
+                _ -> false
+            };
+            match ok {
+                true -> CALL_OK,
+                false -> CALL_ERR_TARGET_COORDINATES
+            }
+        }
+    }
+}
+
+// Mirrors `calling/application/validation/shapes.rs::validate` with zero-allocation
+// stack scratch `[u8; 256]` colors and `[ByteSpan; 256]` record-field intervals.
+public machine validate_shape_graph(
+    shapes: @[BoundaryShape],
+    fields: @[BoundaryShapeField],
+    param_roots: @[u16],
+    has_result: bool,
+    result_root: u16,
+    ws: @mutable ShapeGraphWorkspace
+) -> u8
+    reaches none
+{
+    match shapes.length > MAX_BOUNDARY_SHAPES || fields.length > MAX_BOUNDARY_SHAPES {
+        true -> CALL_ERR_SHAPE_CAPACITY,
+        false -> {
+            let _z: u64 = clear_colors(ws, 0u64, shapes.length);
+            let v_err: u8 = visit_all(shapes, fields, ws, 0u64);
+            match v_err != CALL_OK {
+                true -> v_err,
+                false -> {
+                    let r_err: u8 = check_param_roots(param_roots, shapes.length, 0u64);
+                    match r_err != CALL_OK {
+                        true -> r_err,
+                        false ->
+                            match has_result && (result_root as u64) >= shapes.length {
+                                true -> CALL_ERR_SHAPE_OOB,
+                                false -> CALL_OK
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine clear_colors(
+        ws: @mutable ShapeGraphWorkspace,
+        idx: u64,
+        n: u64
+    ) -> u64
+        requires n <= MAX_BOUNDARY_SHAPES && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> idx,
+            true -> {
+                ws.colors[idx] = 0u8;
+                clear_colors(ws, idx + 1u64, n)
+            }
+        }
+    }
+
+    machine check_param_roots(
+        roots: @[u16],
+        shape_count: u64,
+        idx: u64
+    ) -> u8
+        requires idx <= roots.length
+        terminates by roots.length - idx
+    {
+        transition idx < roots.length {
+            false -> CALL_OK,
+            true ->
+                match (roots[idx] as u64) >= shape_count {
+                    true -> CALL_ERR_SHAPE_OOB,
+                    false -> check_param_roots(roots, shape_count, idx + 1u64)
+                }
+        }
+    }
+
+    machine sort_spans(
+        ws: @mutable ShapeGraphWorkspace,
+        n: u64,
+        i: u64
+    ) -> u64
+        requires n <= MAX_BOUNDARY_SHAPES && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            false -> i,
+            true -> {
+                let key: ByteSpan = ws.occupied[i];
+                let _s: u64 = insert_span(ws, i, key);
+                sort_spans(ws, n, i + 1u64)
+            }
+        }
+    }
+
+    machine insert_span(
+        ws: @mutable ShapeGraphWorkspace,
+        pos: u64,
+        key: ByteSpan
+    ) -> u64
+        requires pos < MAX_BOUNDARY_SHAPES
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            false -> {
+                ws.occupied[0] = key;
+                0u64
+            },
+            true -> {
+                let prev: ByteSpan = ws.occupied[pos - 1u64];
+                let prev_gt: bool = prev.start > key.start || (prev.start == key.start && prev.end > key.end);
+                match prev_gt {
+                    false -> {
+                        ws.occupied[pos] = key;
+                        pos
+                    },
+                    true -> {
+                        ws.occupied[pos] = prev;
+                        insert_span(ws, pos - 1u64, key)
+                    }
+                }
+            }
+        }
+    }
+
+    machine spans_disjoint(
+        ws: @mutable ShapeGraphWorkspace,
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= MAX_BOUNDARY_SHAPES && idx >= 1u64 && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> true,
+            true ->
+                match ws.occupied[idx].start < ws.occupied[idx - 1u64].end {
+                    true -> false,
+                    false -> spans_disjoint(ws, n, idx + 1u64)
+                }
+        }
+    }
+
+    machine collect_record_spans(
+        shapes: @[BoundaryShape],
+        fields: @[BoundaryShapeField],
+        ws: @mutable ShapeGraphWorkspace,
+        parent_size: u32,
+        first_field: u64,
+        field_count: u64,
+        idx: u64,
+        occ_len: u64
+    ) -> u64
+        requires shapes.length <= MAX_BOUNDARY_SHAPES
+            && first_field <= fields.length
+            && field_count <= fields.length - first_field
+            && idx <= field_count
+            && occ_len <= MAX_BOUNDARY_SHAPES
+        terminates by field_count - idx
+    {
+        transition idx < field_count {
+            false -> occ_len,
+            true -> {
+                let f: BoundaryShapeField = fields[first_field + idx];
+                let ci: u64 = f.shape as u64;
+                match ci >= shapes.length {
+                    true -> 999u64,
+                    false -> {
+                        let start: u32 = f.byte_offset as u32;
+                        let end: u32 = start + (shapes[ci].byte_size as u32);
+                        match end > parent_size {
+                            true -> 999u64,
+                            false ->
+                                match start < end && occ_len < MAX_BOUNDARY_SHAPES {
+                                    true -> {
+                                        ws.occupied[occ_len] = ByteSpan { start: start, end: end };
+                                        collect_record_spans(shapes, fields, ws, parent_size, first_field, field_count, idx + 1u64, occ_len + 1u64)
+                                    },
+                                    false -> collect_record_spans(shapes, fields, ws, parent_size, first_field, field_count, idx + 1u64, occ_len)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_node(
+        shapes: @[BoundaryShape],
+        fields: @[BoundaryShapeField],
+        ws: @mutable ShapeGraphWorkspace,
+        node: u64
+    ) -> u8
+        requires shapes.length <= MAX_BOUNDARY_SHAPES && node < shapes.length
+        reaches none
+    {
+        let s: BoundaryShape = shapes[node];
+        match s.class {
+            3u8 -> {
+                let elem_idx: u64 = s.child_or_first_field as u64;
+                match elem_idx >= shapes.length {
+                    true -> CALL_ERR_SHAPE_OOB,
+                    false -> {
+                        let child: BoundaryShape = shapes[elem_idx];
+                        let expected: u32 = (child.byte_size as u32) * (s.length_or_field_count as u32);
+                        match expected != (s.byte_size as u32) || child.alignment != s.alignment {
+                            true -> CALL_ERR_ARRAY_GEOMETRY,
+                            false -> {
+                                ws.colors[node] = 2u8;
+                                CALL_OK
+                            }
+                        }
+                    }
+                }
+            },
+            4u8 -> {
+                let ff: u64 = s.child_or_first_field as u64;
+                let fc: u64 = s.length_or_field_count as u64;
+                match ff > fields.length || fc > fields.length - ff {
+                    true -> CALL_ERR_RECORD_FIELD_SPAN,
+                    false -> {
+                        let occ_len: u64 = collect_record_spans(shapes, fields, ws, s.byte_size as u32, ff, fc, 0u64, 0u64);
+                        match occ_len > MAX_BOUNDARY_SHAPES {
+                            true -> CALL_ERR_RECORD_FIELD_EXTENT,
+                            false ->
+                                match occ_len <= 1u64 {
+                                    true -> {
+                                        ws.colors[node] = 2u8;
+                                        CALL_OK
+                                    },
+                                    false -> {
+                                        let _sr: u64 = sort_spans(ws, occ_len, 1u64);
+                                        match spans_disjoint(ws, occ_len, 1u64) {
+                                            false -> CALL_ERR_RECORD_FIELD_OVERLAP,
+                                            true -> {
+                                                ws.colors[node] = 2u8;
+                                                CALL_OK
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                ws.colors[node] = 2u8;
+                CALL_OK
+            }
+        }
+    }
+
+    machine dfs_run(
+        shapes: @[BoundaryShape],
+        fields: @[BoundaryShapeField],
+        ws: @mutable ShapeGraphWorkspace,
+        sp: u64,
+        budget: u64
+    ) -> u8
+        requires shapes.length <= MAX_BOUNDARY_SHAPES && sp <= MAX_BOUNDARY_SHAPES
+        terminates by budget
+    {
+        transition sp > 0u64 && budget > 0u64 {
+            false ->
+                match sp == 0u64 {
+                    true -> CALL_OK,
+                    false -> CALL_ERR_SHAPE_CYCLE
+                },
+            true -> {
+                let top: u64 = sp - 1u64;
+                let node: u64 = ws.stack_node[top] as u64;
+                let ci: u64 = ws.stack_child[top] as u64;
+                match node >= shapes.length {
+                    true -> CALL_ERR_SHAPE_OOB,
+                    false -> {
+                        let s: BoundaryShape = shapes[node];
+                        let has_child: bool = match s.class {
+                            3u8 -> ci == 0u64,
+                            4u8 -> ci < (s.length_or_field_count as u64),
+                            _ -> false
+                        };
+                        match !has_child {
+                            true -> {
+                                let ferr: u8 = finish_node(shapes, fields, ws, node);
+                                match ferr != CALL_OK {
+                                    true -> ferr,
+                                    false -> dfs_run(shapes, fields, ws, top, budget - 1u64)
+                                }
+                            },
+                            false -> {
+                                let child_idx: u64 = match s.class == SHAPE_FIXED_ARRAY {
+                                    true -> s.child_or_first_field as u64,
+                                    false -> {
+                                        let ff: u64 = s.child_or_first_field as u64;
+                                        let fc: u64 = s.length_or_field_count as u64;
+                                        match ff > fields.length || fc > fields.length - ff || ci >= fc || ci > 18446744073709551615u64 - ff {
+                                            true -> 999u64,
+                                            false -> {
+                                                let fslot: u64 = ff + ci;
+                                                match fslot < fields.length {
+                                                    false -> 999u64,
+                                                    true -> fields[fslot].shape as u64
+                                                }
+                                            }
+                                        }
+                                    }
+                                };
+                                match child_idx == 999u64 {
+                                    true -> CALL_ERR_RECORD_FIELD_SPAN,
+                                    false ->
+                                        match child_idx >= shapes.length {
+                                            true -> CALL_ERR_SHAPE_OOB,
+                                            false -> {
+                                                let next_ci: u16 = match ci < 65535u64 {
+                                                    true -> (ci + 1u64) as u16,
+                                                    false -> 65535u16
+                                                };
+                                                ws.stack_child[top] = next_ci;
+                                                let ccol: u8 = ws.colors[child_idx];
+                                                match ccol == 2u8 {
+                                                    true -> dfs_run(shapes, fields, ws, sp, budget - 1u64),
+                                                    false ->
+                                                        match ccol == 1u8 {
+                                                            true -> CALL_ERR_SHAPE_CYCLE,
+                                                            false ->
+                                                                match !is_power_of_two_u64(shapes[child_idx].alignment as u64) {
+                                                                    true -> CALL_ERR_SHAPE_ALIGNMENT,
+                                                                    false ->
+                                                                        match sp >= MAX_BOUNDARY_SHAPES {
+                                                                            true -> CALL_ERR_SHAPE_CYCLE,
+                                                                            false -> {
+                                                                                ws.colors[child_idx] = 1u8;
+                                                                                ws.stack_node[sp] = child_idx as u16;
+                                                                                ws.stack_child[sp] = 0u16;
+                                                                                dfs_run(shapes, fields, ws, sp + 1u64, budget - 1u64)
+                                                                            }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine visit_all(
+        shapes: @[BoundaryShape],
+        fields: @[BoundaryShapeField],
+        ws: @mutable ShapeGraphWorkspace,
+        idx: u64
+    ) -> u8
+        requires shapes.length <= MAX_BOUNDARY_SHAPES && idx <= shapes.length
+        terminates by shapes.length - idx
+    {
+        transition idx < shapes.length {
+            false -> CALL_OK,
+            true ->
+                match ws.colors[idx] == 2u8 {
+                    true -> visit_all(shapes, fields, ws, idx + 1u64),
+                    false ->
+                        match !is_power_of_two_u64(shapes[idx].alignment as u64) {
+                            true -> CALL_ERR_SHAPE_ALIGNMENT,
+                            false -> {
+                                ws.colors[idx] = 1u8;
+                                ws.stack_node[0] = idx as u16;
+                                ws.stack_child[0] = 0u16;
+                                let err: u8 = dfs_run(shapes, fields, ws, 1u64, 2048u64);
+                                match err != CALL_OK {
+                                    true -> err,
+                                    false -> visit_all(shapes, fields, ws, idx + 1u64)
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+// Mirrors opaque occurrence shape-path walk in `shapes.rs:179-199`.
+public machine verify_opaque_shape_path(
+    shapes: @[BoundaryShape],
+    fields: @[BoundaryShapeField],
+    start_root: u16,
+    steps: @[OpaquePathStep],
+    expected_carrier_root: u16
+) -> u8
+    reaches none
+{
+    walk(shapes, fields, start_root, steps, expected_carrier_root, 0u64)
+
+    machine walk(
+        shapes: @[BoundaryShape],
+        fields: @[BoundaryShapeField],
+        root: u16,
+        steps: @[OpaquePathStep],
+        expected: u16,
+        idx: u64
+    ) -> u8
+        requires idx <= steps.length
+        terminates by steps.length - idx
+    {
+        transition idx < steps.length {
+            false ->
+                match root == expected {
+                    true -> CALL_OK,
+                    false -> CALL_ERR_OPAQUE_PATH_INVALID
+                },
+            true -> {
+                let ri: u64 = root as u64;
+                match ri >= shapes.length {
+                    true -> CALL_ERR_OPAQUE_PATH_INVALID,
+                    false -> {
+                        let s: BoundaryShape = shapes[ri];
+                        let st: OpaquePathStep = steps[idx];
+                        match st.kind == OPAQUE_PATH_ARRAY_ELEM && s.class == SHAPE_FIXED_ARRAY {
+                            true -> walk(shapes, fields, s.child_or_first_field, steps, expected, idx + 1u64),
+                            false ->
+                                match st.kind == OPAQUE_PATH_RECORD_FIELD && s.class == SHAPE_RECORD && st.field_ordinal < s.length_or_field_count {
+                                    false -> CALL_ERR_OPAQUE_PATH_INVALID,
+                                    true -> {
+                                        let fi: u64 = (s.child_or_first_field as u64) + (st.field_ordinal as u64);
+                                        match fi >= fields.length {
+                                            true -> CALL_ERR_OPAQUE_PATH_INVALID,
+                                            false -> walk(shapes, fields, fields[fi].shape, steps, expected, idx + 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `calling/application/validation.rs:174-245` using a single-pass stack
+// `[u16; 256]` formal count table (`O(S + N)` instead of `O(S * N)`).
+public machine validate_calling_native_formal_correspondence(
+    target: RepresentationTarget,
+    shapes: @[BoundaryShape],
+    semantic_formals: @[SemanticFormalSummary],
+    native_params: @[NativeParamSummary],
+    callback_binder_count: u64,
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32
+) -> u8
+    reaches none
+{
+    match semantic_formals.length > MAX_BOUNDARY_SHAPES || native_params.length > MAX_BOUNDARY_SHAPES {
+        true -> CALL_ERR_SHAPE_CAPACITY,
+        false ->
+            match has_dispatch_only && (dispatch_only_formal as u64) >= semantic_formals.length {
+                true -> CALL_ERR_TELESCOPE_MISMATCH,
+                false -> {
+                    mutable counts: [u16; 256];
+                    let n_err: u8 = scan_native(target, shapes, semantic_formals, native_params, callback_binder_count, @mutable counts[..], 0u64);
+                    match n_err != CALL_OK {
+                        true -> n_err,
+                        false -> check_counts(semantic_formals.length, has_dispatch_only, dispatch_only_formal, @counts[..], 0u64)
+                    }
+                }
+            }
+    }
+
+    machine scan_native(
+        target: RepresentationTarget,
+        shapes: @[BoundaryShape],
+        semantic_formals: @[SemanticFormalSummary],
+        native_params: @[NativeParamSummary],
+        callback_binder_count: u64,
+        counts: @mutable [u16],
+        idx: u64
+    ) -> u8
+        requires semantic_formals.length <= counts.length && idx <= native_params.length
+        terminates by native_params.length - idx
+    {
+        transition idx < native_params.length {
+            false -> CALL_OK,
+            true -> {
+                let np: NativeParamSummary = native_params[idx];
+                match np.origin_kind == NATIVE_ORIGIN_SEMANTIC_FORMAL {
+                    true -> {
+                        let fo: u64 = np.formal_or_binder_index as u64;
+                        match fo >= semantic_formals.length {
+                            true -> CALL_ERR_TELESCOPE_MISMATCH,
+                            false -> {
+                                let sf: SemanticFormalSummary = semantic_formals[fo];
+                                let sr: u64 = np.shape_root as u64;
+                                match sf.shape_root != np.shape_root || sf.name_hash != np.name_hash || sr >= shapes.length {
+                                    true -> CALL_ERR_TELESCOPE_MISMATCH,
+                                    false -> {
+                                        let sh: BoundaryShape = shapes[sr];
+                                        match np.physical_byte_size != (sh.byte_size as u32) || np.physical_alignment != sh.alignment {
+                                            true -> CALL_ERR_NATIVE_PLACEMENT,
+                                            false -> {
+                                                match counts[fo] < 65535u16 {
+                                                    true -> {
+                                                        counts[fo] = counts[fo] + 1u16;
+                                                        scan_native(target, shapes, semantic_formals, native_params, callback_binder_count, counts, idx + 1u64)
+                                                    },
+                                                    false -> CALL_ERR_TELESCOPE_MISMATCH
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        let bi: u64 = np.formal_or_binder_index as u64;
+                        let ok: bool = bi < callback_binder_count && np.byte_size == target.pointer_size && np.alignment == target.pointer_alignment
+                            && np.physical_byte_size == (np.byte_size as u32) && np.physical_alignment == np.alignment;
+                        match !ok {
+                            true -> CALL_ERR_NATIVE_PLACEMENT,
+                            false -> scan_native(target, shapes, semantic_formals, native_params, callback_binder_count, counts, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_counts(
+        n: u64,
+        has_dispatch_only: bool,
+        dispatch_only_formal: u32,
+        counts: @[u16],
+        idx: u64
+    ) -> u8
+        requires n <= counts.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> CALL_OK,
+            true -> {
+                let expected: u16 = match has_dispatch_only && idx == (dispatch_only_formal as u64) {
+                    true -> 0u16,
+                    false -> 1u16
+                };
+                match counts[idx] != expected {
+                    true -> CALL_ERR_TELESCOPE_MISMATCH,
+                    false -> check_counts(n, has_dispatch_only, dispatch_only_formal, counts, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_disjoint_layouts`: sorts non-empty `(native_ordinal, start, end)`
+// callback ranges once in place and checks adjacent same-ordinal overlaps.
+public machine validate_disjoint_callback_ranges(
+    ranges: @mutable [CallbackRange],
+    count: u64
+) -> u8
+    requires count <= ranges.length
+    reaches none
+{
+    match count <= 1u64 {
+        true -> CALL_OK,
+        false -> {
+            let _s: u64 = sort_ranges(ranges, count, 1u64);
+            check_adj(ranges, count, 1u64)
+        }
+    }
+
+    machine insert_range(
+        ranges: @mutable [CallbackRange],
+        pos: u64,
+        key: CallbackRange
+    ) -> u64
+        requires pos < ranges.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            false -> {
+                ranges[0] = key;
+                0u64
+            },
+            true -> {
+                let p: CallbackRange = ranges[pos - 1u64];
+                let gt: bool = p.native_ordinal > key.native_ordinal || (p.native_ordinal == key.native_ordinal && p.start > key.start) || (p.native_ordinal == key.native_ordinal
+                    && p.start == key.start && p.end > key.end);
+                match gt {
+                    false -> {
+                        ranges[pos] = key;
+                        pos
+                    },
+                    true -> {
+                        ranges[pos] = p;
+                        insert_range(ranges, pos - 1u64, key)
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_ranges(
+        ranges: @mutable [CallbackRange],
+        count: u64,
+        i: u64
+    ) -> u64
+        requires count <= ranges.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            false -> i,
+            true -> {
+                let key: CallbackRange = ranges[i];
+                let _r: u64 = insert_range(ranges, i, key);
+                sort_ranges(ranges, count, i + 1u64)
+            }
+        }
+    }
+
+    machine check_adj(
+        ranges: @[CallbackRange],
+        count: u64,
+        idx: u64
+    ) -> u8
+        requires count <= ranges.length && idx >= 1u64 && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> CALL_OK,
+            true -> {
+                let a: CallbackRange = ranges[idx - 1u64];
+                let b: CallbackRange = ranges[idx];
+                match a.native_ordinal == b.native_ordinal && b.start < a.end {
+                    true -> CALL_ERR_CALLBACK_OVERLAP,
+                    false -> check_adj(ranges, count, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PackagePolicyRepresentation::validate_canonical_structure` across
+// declarations, producer availability, selections, and grouped demands.
+public machine validate_representation_policy(
+    package_id: u64,
+    target: RepresentationTarget,
+    declarations: @[u64],
+    producers: @[ReprProducerSummary],
+    selections: @[ReprSelectionSummary],
+    demands: @[ReprDemandSummary]
+) -> u8
+    reaches none
+{
+    let t_err: u8 = validate_representation_target(target);
+    match t_err != CALL_OK {
+        true -> t_err,
+        false -> {
+            let d_ord: bool = match declarations.length <= 1u64 {
+                true -> true,
+                false -> decls_ordered(declarations, 1u64)
+            };
+            match !d_ord {
+                true -> CALL_ERR_REPR_UNORDERED,
+                false -> {
+                    let a_err: u8 = validate_availability(package_id, declarations, producers);
+                    match a_err != CALL_OK {
+                        true -> a_err,
+                        false -> {
+                            let s_err: u8 = validate_selections(package_id, declarations, producers, selections);
+                            match s_err != CALL_OK {
+                                true -> s_err,
+                                false -> validate_demands(selections, demands, 0u64, demands.length)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decls_ordered(
+        decls: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= decls.length
+        terminates by decls.length - idx
+    {
+        transition idx < decls.length {
+            false -> true,
+            true ->
+                match decls[idx - 1u64] < decls[idx] {
+                    false -> false,
+                    true -> decls_ordered(decls, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_owned_opaque(
+        package_id: u64,
+        declarations: @[u64],
+        owner_kind: u8,
+        owner_pkg: u64,
+        opaque_id: u64
+    ) -> u8
+        reaches none
+    {
+        match owner_kind == |bv|::OWNER_KIND_PACKAGE && owner_pkg == package_id {
+            false -> CALL_OK,
+            true ->
+                match |bv|::binary_search_u64_slice(declarations, 0u64, declarations.length, opaque_id) {
+                    true -> CALL_OK,
+                    false -> CALL_ERR_REPR_MISSING_OPAQUE
+                }
+        }
+    }
+
+    machine find_producer(
+        producers: @[ReprProducerSummary],
+        conformance_id: u64
+    ) -> u64
+        reaches none
+    {
+        search(producers, conformance_id, 0u64, producers.length)
+
+        machine search(
+            producers: @[ReprProducerSummary],
+            conformance_id: u64,
+            lo: u64,
+            span: u64
+        ) -> u64
+            terminates by span
+        {
+            transition span > 0u64 {
+                false -> producers.length,
+                true -> {
+                    let half: u64 = span / 2u64;
+                    match half < span && half <= 18446744073709551615u64 - lo {
+                        false -> producers.length,
+                        true -> {
+                            let mid: u64 = lo + half;
+                            let rem: u64 = span - half;
+                            match mid < producers.length {
+                                false -> producers.length,
+                                true -> {
+                                    let v: u64 = producers[mid].conformance_id;
+                                    match v == conformance_id {
+                                        true -> mid,
+                                        false ->
+                                            match v < conformance_id {
+                                                true ->
+                                                    match rem >= 1u64 {
+                                                        false -> producers.length,
+                                                        true -> search(producers, conformance_id, mid + 1u64, rem - 1u64)
+                                                    },
+                                                false -> search(producers, conformance_id, lo, half)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_selection(
+        selections: @[ReprSelectionSummary],
+        opaque_id: u64
+    ) -> u64
+        reaches none
+    {
+        search(selections, opaque_id, 0u64, selections.length)
+
+        machine search(
+            selections: @[ReprSelectionSummary],
+            opaque_id: u64,
+            lo: u64,
+            span: u64
+        ) -> u64
+            terminates by span
+        {
+            transition span > 0u64 {
+                false -> selections.length,
+                true -> {
+                    let half: u64 = span / 2u64;
+                    match half < span && half <= 18446744073709551615u64 - lo {
+                        false -> selections.length,
+                        true -> {
+                            let mid: u64 = lo + half;
+                            let rem: u64 = span - half;
+                            match mid < selections.length {
+                                false -> selections.length,
+                                true -> {
+                                    let v: u64 = selections[mid].opaque_id;
+                                    match v == opaque_id {
+                                        true -> mid,
+                                        false ->
+                                            match v < opaque_id {
+                                                true ->
+                                                    match rem >= 1u64 {
+                                                        false -> selections.length,
+                                                        true -> search(selections, opaque_id, mid + 1u64, rem - 1u64)
+                                                    },
+                                                false -> search(selections, opaque_id, lo, half)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_availability(
+        package_id: u64,
+        declarations: @[u64],
+        producers: @[ReprProducerSummary]
+    ) -> u8
+        reaches none
+    {
+        let p_ord: bool = match producers.length <= 1u64 {
+            true -> true,
+            false -> ordered_p(producers, 1u64)
+        };
+        match !p_ord {
+            true -> CALL_ERR_REPR_UNORDERED,
+            false -> check_p(package_id, declarations, producers, 0u64)
+        }
+
+        machine ordered_p(
+            producers: @[ReprProducerSummary],
+            idx: u64
+        ) -> bool
+            requires idx >= 1u64 && idx <= producers.length
+            terminates by producers.length - idx
+        {
+            transition idx < producers.length {
+                false -> true,
+                true ->
+                    match producers[idx - 1u64].conformance_id < producers[idx].conformance_id {
+                        false -> false,
+                        true -> ordered_p(producers, idx + 1u64)
+                    }
+            }
+        }
+
+        machine check_p(
+            package_id: u64,
+            declarations: @[u64],
+            producers: @[ReprProducerSummary],
+            idx: u64
+        ) -> u8
+            requires idx <= producers.length
+            terminates by producers.length - idx
+        {
+            transition idx < producers.length {
+                false -> CALL_OK,
+                true -> {
+                    let p: ReprProducerSummary = producers[idx];
+                    let o_err: u8 = check_owned_opaque(package_id, declarations, p.opaque_owner_kind, p.opaque_owner_pkg, p.opaque_id);
+                    match o_err != CALL_OK {
+                        true -> o_err,
+                        false ->
+                            match p.conformance_owner_kind != |bv|::OWNER_KIND_PACKAGE || p.conformance_owner_pkg != package_id || p.arg_count != 2u32
+                                    || p.lifetime_arg_count != 0u32 || p.req_count != 0u32 {
+                                true -> CALL_ERR_REPR_PRODUCER_SURFACE,
+                                false -> check_p(package_id, declarations, producers, idx + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_selections(
+        package_id: u64,
+        declarations: @[u64],
+        producers: @[ReprProducerSummary],
+        selections: @[ReprSelectionSummary]
+    ) -> u8
+        reaches none
+    {
+        let s_ord: bool = match selections.length <= 1u64 {
+            true -> true,
+            false -> ordered_s(selections, 1u64)
+        };
+        match !s_ord {
+            true -> CALL_ERR_REPR_UNORDERED,
+            false -> check_s(package_id, declarations, producers, selections, 0u64)
+        }
+
+        machine ordered_s(
+            selections: @[ReprSelectionSummary],
+            idx: u64
+        ) -> bool
+            requires idx >= 1u64 && idx <= selections.length
+            terminates by selections.length - idx
+        {
+            transition idx < selections.length {
+                false -> true,
+                true ->
+                    match selections[idx - 1u64].opaque_id < selections[idx].opaque_id {
+                        false -> false,
+                        true -> ordered_s(selections, idx + 1u64)
+                    }
+            }
+        }
+
+        machine check_s(
+            package_id: u64,
+            declarations: @[u64],
+            producers: @[ReprProducerSummary],
+            selections: @[ReprSelectionSummary],
+            idx: u64
+        ) -> u8
+            requires idx <= selections.length
+            terminates by selections.length - idx
+        {
+            transition idx < selections.length {
+                false -> CALL_OK,
+                true -> {
+                    let s: ReprSelectionSummary = selections[idx];
+                    let o_err: u8 = check_owned_opaque(package_id, declarations, s.opaque_owner_kind, s.opaque_owner_pkg, s.opaque_id);
+                    match o_err != CALL_OK {
+                        true -> o_err,
+                        false ->
+                            match s.selection_owner_kind != |bv|::OWNER_KIND_PACKAGE || s.selection_owner_pkg != package_id || s.lifetime_arg_count != 0u32
+                                    || s.trait_lifetime_arg_count != 0u32 || s.trait_arg_count != 2u32 || s.row_count != 0u32 {
+                                true -> CALL_ERR_REPR_OWNER,
+                                false -> {
+                                    let pi: u64 = find_producer(producers, s.decl_id);
+                                    let mismatch: bool = pi < producers.length && (producers[pi].opaque_id != s.opaque_id || producers[pi].carrier_id != s.carrier_id
+                                        || producers[pi].trait_id != s.trait_id || producers[pi].args_hash != s.args_hash);
+                                    match mismatch {
+                                        true -> CALL_ERR_REPR_SELECTION_MISMATCH,
+                                        false -> check_s(package_id, declarations, producers, selections, idx + 1u64)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine group_end(
+        demands: @[ReprDemandSummary],
+        group_id: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= demands.length
+        ensures result >= idx && result <= demands.length
+        terminates by demands.length - idx
+    {
+        transition idx < demands.length {
+            false -> idx,
+            true ->
+                match demands[idx].calling_group_id == group_id {
+                    false -> idx,
+                    true -> group_end(demands, group_id, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_group_items(
+        selections: @[ReprSelectionSummary],
+        demands: @[ReprDemandSummary],
+        idx: u64,
+        end: u64
+    ) -> u8
+        requires idx <= end && end <= demands.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            false -> CALL_OK,
+            true -> {
+                let d: ReprDemandSummary = demands[idx];
+                let si: u64 = find_selection(selections, d.opaque_id);
+                match si >= selections.length || selections[si].meaning_hash != d.meaning_hash {
+                    true -> CALL_ERR_REPR_SELECTION_MISMATCH,
+                    false -> check_group_items(selections, demands, idx + 1u64, end)
+                }
+            }
+        }
+    }
+
+    machine validate_demands(
+        selections: @[ReprSelectionSummary],
+        demands: @[ReprDemandSummary],
+        idx: u64,
+        remaining: u64
+    ) -> u8
+        requires idx <= demands.length
+        terminates by remaining
+    {
+        transition idx < demands.length && remaining > 0u64 {
+            false -> CALL_OK,
+            true -> {
+                let first: ReprDemandSummary = demands[idx];
+                let end: u64 = group_end(demands, first.calling_group_id, idx + 1u64);
+                match end > idx && end <= demands.length {
+                    false -> CALL_ERR_REPR_DEMAND_COVERAGE,
+                    true -> {
+                        let count: u64 = end - idx;
+                        match count != first.calling_opaque_use_count || count > remaining {
+                            true -> CALL_ERR_REPR_DEMAND_COVERAGE,
+                            false -> {
+                                let g_err: u8 = check_group_items(selections, demands, idx, end);
+                                match g_err != CALL_OK {
+                                    true -> g_err,
+                                    false -> validate_demands(selections, demands, end, remaining - count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
