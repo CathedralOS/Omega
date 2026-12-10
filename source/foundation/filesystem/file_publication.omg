@@ -1,0 +1,284 @@
+// Exact-byte file publication staging, batch install/rollback planning, and
+// Darwin extended ACL classification.
+// Mirrors `source-rust/foundation/filesystem/{file_publication.rs, filesystem.rs}` 1:1.
+
+use record_file.omg as rf;
+
+public const PUB_OK: u8 = 0u8;
+public const PUB_ERR_INVALID_NAME: u8 = 1u8;
+public const PUB_ERR_INSTALL_FAILED: u8 = 2u8;
+public const PUB_ERR_REPLAY_FAILED: u8 = 3u8;
+public const PUB_ERR_CAPACITY: u8 = 4u8;
+
+public const ACL_NO_ALLOW: u8 = 0u8;
+public const ACL_HAS_ALLOW: u8 = 1u8;
+public const ACL_ERR_UNKNOWN_TAG: u8 = 2u8;
+public const ACL_ERR_MISSING_PATH: u8 = 3u8;
+
+public const ACL_TAG_EXTENDED_ALLOW: i32 = 1i32;
+public const ACL_TAG_EXTENDED_DENY: i32 = 2i32;
+
+public data StagedInstallMember [copy] {
+    destination_id: u64;
+    install_succeeds: bool;
+    replay_succeeds: bool;
+}
+
+public data BatchInstallOutcome [copy] {
+    status: u8;
+    installed_count: u64;
+    rolled_back_count: u64;
+    failed_index: u64;
+}
+
+machine copy_bytes_loop(
+    dst: @mutable [u8],
+    src: @[u8],
+    idx: u64
+)
+    requires dst.length == src.length
+    terminates?
+{
+    match idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_bytes_loop(dst, src, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine count_digits_loop(
+    n: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    match n >= 10u64 {
+        true ->
+            match acc < 20u64 {
+                true -> count_digits_loop(n / 10u64, acc + 1u64),
+                false -> acc
+            },
+        false -> acc
+    }
+}
+
+machine write_digits_rev(
+    out: @mutable [u8],
+    n: u64,
+    pos: u64
+)
+    requires pos < out.length
+    terminates?
+{
+    let d: u64 = n % 10u64;
+    out[pos] = (48u64 + d) as u8;
+    let next: u64 = n / 10u64;
+    match next > 0u64 {
+        true ->
+            match pos > 0u64 {
+                true -> write_digits_rev(out, next, pos - 1u64),
+                false -> {
+                }
+            },
+        false -> {
+        }
+    }
+}
+
+machine write_staged_name_checked(
+    file_name: @[u8],
+    pid: u64,
+    digits: u64,
+    out: @mutable [u8]
+) -> |rf|::FormatNameResult
+    requires file_name.length <= 1048576u64
+    requires digits >= 1u64
+    requires digits <= 20u64
+    terminates?
+{
+    let after_name: u64 = 1u64 + file_name.length;
+    let pid_start: u64 = after_name + 1u64;
+    let pid_end: u64 = pid_start + digits;
+    let needed: u64 = pid_end + 4u64;
+    match needed <= out.length {
+        false -> |rf|::FormatNameResult { status: PUB_ERR_CAPACITY, len: 0u64 },
+        true -> {
+            out[0u64] = 46u8;
+            copy_bytes_loop(@mutable out[1u64..after_name], file_name, 0u64);
+            let dot: [u8; 1] = ".";
+            copy_bytes_loop(@mutable out[after_name..pid_start], @dot[..], 0u64);
+            write_digits_rev(@mutable out[pid_start..pid_end], pid, digits - 1u64);
+            let suffix: [u8; 4] = ".tmp";
+            copy_bytes_loop(@mutable out[pid_end..needed], @suffix[..], 0u64);
+            |rf|::FormatNameResult { status: PUB_OK, len: needed }
+        }
+    }
+}
+
+// Format `.<file_name>.<pid>.tmp` matching `file_publication::stage_exact_bytes`.
+public machine format_staged_publication_name(
+    file_name: @[u8],
+    pid: u64,
+    out: @mutable [u8]
+) -> |rf|::FormatNameResult
+    terminates?
+{
+    match |rf|::is_single_file_name(file_name) {
+        false -> |rf|::FormatNameResult { status: PUB_ERR_INVALID_NAME, len: 0u64 },
+        true -> {
+            let digits: u64 = count_digits_loop(pid, 1u64);
+            match file_name.length <= 1048576u64 {
+                false -> |rf|::FormatNameResult { status: PUB_ERR_CAPACITY, len: 0u64 },
+                true ->
+                    match digits >= 1u64 {
+                        false -> |rf|::FormatNameResult { status: PUB_ERR_CAPACITY, len: 0u64 },
+                        true ->
+                            match digits <= 20u64 {
+                                false -> |rf|::FormatNameResult { status: PUB_ERR_CAPACITY, len: 0u64 },
+                                true -> write_staged_name_checked(file_name, pid, digits, out)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine mark_rollback_loop(
+    members: @[StagedInstallMember],
+    installed_count: u64,
+    out_rolled_back: @mutable [u64],
+    idx: u64
+) -> u64
+    requires installed_count <= members.length
+    terminates?
+{
+    match idx < installed_count {
+        true ->
+            match idx < out_rolled_back.length {
+                true -> {
+                    out_rolled_back[idx] = members[idx].destination_id;
+                    mark_rollback_loop(members, installed_count, out_rolled_back, idx + 1u64)
+                },
+                false -> idx
+            },
+        false -> idx
+    }
+}
+
+machine install_batch_loop(
+    members: @[StagedInstallMember],
+    count: u64,
+    out_rolled_back: @mutable [u64],
+    idx: u64
+) -> BatchInstallOutcome
+    requires count <= members.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let m: StagedInstallMember = members[idx];
+            match m.install_succeeds {
+                false -> {
+                    let rb: u64 = mark_rollback_loop(members, idx, out_rolled_back, 0u64);
+                    BatchInstallOutcome {
+                        status: PUB_ERR_INSTALL_FAILED,
+                        installed_count: idx,
+                        rolled_back_count: rb,
+                        failed_index: idx
+                    }
+                },
+                true ->
+                    match m.replay_succeeds {
+                        false -> {
+                            let installed: u64 = idx + 1u64;
+                            let rb: u64 = mark_rollback_loop(members, installed, out_rolled_back, 0u64);
+                            BatchInstallOutcome {
+                                status: PUB_ERR_REPLAY_FAILED,
+                                installed_count: installed,
+                                rolled_back_count: rb,
+                                failed_index: idx
+                            }
+                        },
+                        true -> install_batch_loop(members, count, out_rolled_back, idx + 1u64)
+                    }
+            }
+        },
+        false -> BatchInstallOutcome {
+                status: PUB_OK,
+                installed_count: count,
+                rolled_back_count: 0u64,
+                failed_index: 0u64
+            }
+    }
+}
+
+// Mirrors `file_publication::install_staged_files` rollback contract: on any
+// install or post-install replay failure, unlink ONLY the members already
+// installed by this attempt (`0..installed_count`).
+public machine evaluate_staged_batch_install(
+    members: @[StagedInstallMember],
+    count: u64,
+    out_rolled_back: @mutable [u64]
+) -> BatchInstallOutcome
+    terminates?
+{
+    match count <= members.length {
+        true -> install_batch_loop(members, count, out_rolled_back, 0u64),
+        false -> BatchInstallOutcome {
+                status: PUB_ERR_CAPACITY,
+                installed_count: 0u64,
+                rolled_back_count: 0u64,
+                failed_index: 0u64
+            }
+    }
+}
+
+machine scan_acl_tags_loop(
+    tags: @[i32],
+    count: u64,
+    idx: u64
+) -> u8
+    requires count <= tags.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let t: i32 = tags[idx];
+            match t == ACL_TAG_EXTENDED_ALLOW {
+                true -> ACL_HAS_ALLOW,
+                false ->
+                    match t == ACL_TAG_EXTENDED_DENY {
+                        true -> scan_acl_tags_loop(tags, count, idx + 1u64),
+                        false -> ACL_ERR_UNKNOWN_TAG
+                    }
+            }
+        },
+        false -> ACL_NO_ALLOW
+    }
+}
+
+// Mirrors Darwin `extended_acl_has_allow_entry` disambiguation and entry-tag scan.
+public machine classify_extended_acl(
+    acl_present: bool,
+    path_exists: bool,
+    tags: @[i32],
+    tag_count: u64
+) -> u8
+    terminates?
+{
+    match acl_present {
+        false ->
+            match path_exists {
+                true -> ACL_NO_ALLOW,
+                false -> ACL_ERR_MISSING_PATH
+            },
+        true ->
+            match tag_count <= tags.length {
+                true -> scan_acl_tags_loop(tags, tag_count, 0u64),
+                false -> ACL_ERR_UNKNOWN_TAG
+            }
+    }
+}

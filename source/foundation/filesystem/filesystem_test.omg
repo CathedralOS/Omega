@@ -2,6 +2,8 @@
 // `source-rust/foundation/filesystem/directory_mappings.rs::tests`.
 
 use directory_mappings.omg as dm;
+use record_file.omg as rf;
+use file_publication.omg as fp;
 
 public trait FilesystemTests {
     machine run()
@@ -74,4 +76,73 @@ public machine test_remount_attenuation_and_shadowing()
     require_true(|dm|::valid_components("a/b/c", true));
     require_true(!|dm|::valid_components("a/C:foo", true));
     require_true(!|dm|::valid_components("a\\b", false));
+}
+
+public machine test_record_file_and_publication_custody()
+    satisfies FilesystemTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|rf|::is_single_file_name("lockfile.rec"));
+    require_true(!|rf|::is_single_file_name(""));
+    require_true(!|rf|::is_single_file_name("."));
+    require_true(!|rf|::is_single_file_name(".."));
+    require_true(!|rf|::is_single_file_name("dir/file"));
+    require_true(!|rf|::is_single_file_name("dir\\file"));
+
+    let limits: |rf|::RecordFileLimits = |rf|::RecordFileLimits { maximum_bytes: 8u64 };
+    let hint_ok: |rf|::BoundedReserveResult = |rf|::bounded_read_reserve_hint(5u64, limits);
+    require_true(hint_ok.status == |rf|::REC_FILE_OK && hint_ok.reserve_bytes == 5u64);
+    let hint_big: |rf|::BoundedReserveResult = |rf|::bounded_read_reserve_hint(9u64, limits);
+    require_true(hint_big.status == |rf|::REC_FILE_ERR_BYTE_LIMIT);
+
+    let id1: |rf|::FileIdentity = |rf|::FileIdentity { volume: 1u64, object: 42u64 };
+    let id2: |rf|::FileIdentity = |rf|::FileIdentity { volume: 1u64, object: 43u64 };
+    require_true(|rf|::verify_regular_file_identity(false, true, true, id1, id1) == |rf|::REC_FILE_OK);
+    require_true(|rf|::verify_regular_file_identity(true, true, true, id1, id1) == |rf|::REC_FILE_ERR_NOT_REGULAR);
+    require_true(|rf|::verify_regular_file_identity(false, true, true, id1, id2) == |rf|::REC_FILE_ERR_NOT_REGULAR);
+
+    require_true(|rf|::verify_exact_replay_bytes("hello", "hello", limits) == |rf|::REC_FILE_OK);
+    require_true(|rf|::verify_exact_replay_bytes("hello", "hell!", limits) == |rf|::REC_FILE_ERR_CONTENTS_CHANGED);
+    require_true(|rf|::verify_exact_replay_bytes("123456789", "123456789", limits) == |rf|::REC_FILE_ERR_BYTE_LIMIT);
+
+    mutable stage_buf: [u8; 64];
+    let stage_r: |rf|::FormatNameResult = |rf|::format_record_stage_name(1234u64, 7u64, @mutable stage_buf[..]);
+    require_true(stage_r.status == |rf|::REC_FILE_OK && stage_r.len == 26u64);
+    require_true(stage_buf[20u64] == 49u8 && stage_buf[23u64] == 52u8 && stage_buf[24u64] == 45u8 && stage_buf[25u64] == 55u8);
+
+    mutable pub_buf: [u8; 64];
+    let pub_r: |rf|::FormatNameResult = |fp|::format_staged_publication_name("app", 99u64, @mutable pub_buf[..]);
+    require_true(pub_r.status == |fp|::PUB_OK && pub_r.len == 11u64);
+    require_true(pub_buf[0u64] == 46u8 && pub_buf[1u64] == 97u8 && pub_buf[4u64] == 46u8 && pub_buf[5u64] == 57u8 && pub_buf[10u64] == 112u8);
+
+    let batch: [|fp|::StagedInstallMember; 3] = [
+        |fp|::StagedInstallMember {
+            destination_id: 10u64,
+            install_succeeds: true,
+            replay_succeeds: true
+        },
+        |fp|::StagedInstallMember {
+            destination_id: 20u64,
+            install_succeeds: true,
+            replay_succeeds: false
+        },
+        |fp|::StagedInstallMember {
+            destination_id: 30u64,
+            install_succeeds: true,
+            replay_succeeds: true
+        }
+    ];
+    mutable rolled_back: [u64; 4];
+    let outcome: |fp|::BatchInstallOutcome = |fp|::evaluate_staged_batch_install(@batch[..], 3u64, @mutable rolled_back[..]);
+    require_true(outcome.status == |fp|::PUB_ERR_REPLAY_FAILED);
+    require_true(outcome.installed_count == 2u64 && outcome.rolled_back_count == 2u64 && outcome.failed_index == 1u64);
+    require_true(rolled_back[0u64] == 10u64 && rolled_back[1u64] == 20u64);
+
+    let deny_tags: [i32; 2] = [|fp|::ACL_TAG_EXTENDED_DENY, |fp|::ACL_TAG_EXTENDED_DENY];
+    let allow_tags: [i32; 2] = [|fp|::ACL_TAG_EXTENDED_DENY, |fp|::ACL_TAG_EXTENDED_ALLOW];
+    require_true(|fp|::classify_extended_acl(false, true, @deny_tags[..], 0u64) == |fp|::ACL_NO_ALLOW);
+    require_true(|fp|::classify_extended_acl(false, false, @deny_tags[..], 0u64) == |fp|::ACL_ERR_MISSING_PATH);
+    require_true(|fp|::classify_extended_acl(true, true, @deny_tags[..], 2u64) == |fp|::ACL_NO_ALLOW);
+    require_true(|fp|::classify_extended_acl(true, true, @allow_tags[..], 2u64) == |fp|::ACL_HAS_ALLOW);
 }

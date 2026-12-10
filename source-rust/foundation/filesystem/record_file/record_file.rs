@@ -146,7 +146,10 @@ impl RecordFileRoot {
                 maximum: limits.maximum_bytes,
             });
         }
-        let bytes = read_bytes_bounded(&file, &display_path, limits)?;
+        let reserve_hint = usize::try_from(metadata.len())
+            .unwrap_or(limits.maximum_bytes)
+            .min(limits.maximum_bytes);
+        let bytes = read_bytes_bounded(&file, &display_path, limits, reserve_hint)?;
         let mut read = RootRecordRead {
             bytes,
             permissions: metadata.permissions(),
@@ -366,8 +369,14 @@ fn read_bytes_bounded(
     mut reader: impl Read,
     path: &Path,
     limits: RecordFileLimits,
+    reserve_hint: usize,
 ) -> Result<Vec<u8>, RecordFileError> {
     let mut bytes = Vec::new();
+    if reserve_hint > 0 {
+        bytes
+            .try_reserve_exact(reserve_hint.min(limits.maximum_bytes))
+            .map_err(|_| RecordFileError::AllocationFailed)?;
+    }
     let mut chunk = [0_u8; 8192];
     loop {
         let count = io_at(reader.read(&mut chunk), path)?;
