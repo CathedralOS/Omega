@@ -1,0 +1,163 @@
+// Core integer policy operator signatures (`ScalarBinaryOperation`, `CoreIntegerOperatorSignature`).
+// Mirrors `source-rust/subsystems/compiler/foundation/numerics/src/intrinsics/core_integer_operators.rs` 1:1.
+
+use numerics/arithmetic.omg as arith;
+use numerics/integer_carrier.omg as ic;
+
+public const SCALAR_BIN_ADD: u8 = 0u8;
+public const SCALAR_BIN_SUBTRACT: u8 = 1u8;
+public const SCALAR_BIN_MULTIPLY: u8 = 2u8;
+public const SCALAR_BIN_DIVIDE: u8 = 3u8;
+public const SCALAR_BIN_REMAINDER: u8 = 4u8;
+public const SCALAR_BIN_SHIFT_LEFT: u8 = 5u8;
+public const SCALAR_BIN_SHIFT_RIGHT: u8 = 6u8;
+public const SCALAR_BIN_BITWISE_AND: u8 = 7u8;
+public const SCALAR_BIN_BITWISE_OR: u8 = 8u8;
+public const SCALAR_BIN_BITWISE_XOR: u8 = 9u8;
+public const SCALAR_BIN_EQUAL: u8 = 10u8;
+public const SCALAR_BIN_NOT_EQUAL: u8 = 11u8;
+public const SCALAR_BIN_LESS: u8 = 12u8;
+public const SCALAR_BIN_LESS_OR_EQUAL: u8 = 13u8;
+public const SCALAR_BIN_GREATER: u8 = 14u8;
+public const SCALAR_BIN_GREATER_OR_EQUAL: u8 = 15u8;
+
+public const CORE_INT_RESULT_NONE: u8 = 0u8;
+public const CORE_INT_RESULT_BOOLEAN: u8 = 1u8;
+public const CORE_INT_RESULT_INTEGER: u8 = 2u8;
+
+public data CoreIntegerOperand [copy] {
+    carrier: |ic|::FixedInteger;
+    policy: u8;
+}
+
+public data CoreIntegerResult [copy] {
+    kind: u8;
+    operand: CoreIntegerOperand;
+}
+
+public data CoreIntegerOperatorSignature [copy] {
+    operation: u8;
+    left: CoreIntegerOperand;
+    right: CoreIntegerOperand;
+}
+
+public data OptCoreIntegerOperatorSignature [copy] {
+    some: bool;
+    signature: CoreIntegerOperatorSignature;
+}
+
+public machine scalar_bin_is_valid(
+    op: u8
+) -> bool {
+    op <= SCALAR_BIN_GREATER_OR_EQUAL
+}
+
+public machine scalar_bin_is_shift(
+    op: u8
+) -> bool {
+    op == SCALAR_BIN_SHIFT_LEFT || op == SCALAR_BIN_SHIFT_RIGHT
+}
+
+public machine scalar_bin_is_comparison(
+    op: u8
+) -> bool {
+    op >= SCALAR_BIN_EQUAL && op <= SCALAR_BIN_GREATER_OR_EQUAL
+}
+
+// A shift's count keeps its own policy; the value selects the operation.
+// Returns `ARITH_NONE` when left and right policies conflict.
+public machine scalar_bin_selected_policy(
+    op: u8,
+    left: u8,
+    right: u8
+) -> u8 {
+    match scalar_bin_is_shift(op) || right == |arith|::ARITH_EXACT || right == left {
+        true -> left,
+        _ ->
+            match left == |arith|::ARITH_EXACT {
+                true -> right,
+                _ -> |arith|::ARITH_NONE
+            }
+    }
+}
+
+public machine core_int_operand_eq(
+    a: CoreIntegerOperand,
+    b: CoreIntegerOperand
+) -> bool {
+    |ic|::fixed_int_eq(a.carrier, b.carrier) && a.policy == b.policy
+}
+
+machine empty_operand(
+) -> CoreIntegerOperand {
+    CoreIntegerOperand {
+        carrier: |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 0u64 },
+        policy: |arith|::ARITH_NONE
+    }
+}
+
+machine empty_opt_sig(
+) -> OptCoreIntegerOperatorSignature {
+    let z: CoreIntegerOperand = empty_operand();
+    OptCoreIntegerOperatorSignature {
+        some: false,
+        signature: CoreIntegerOperatorSignature { operation: 0u8, left: z, right: z }
+    }
+}
+
+public machine core_int_op_select(
+    operation: u8,
+    left: CoreIntegerOperand,
+    right: CoreIntegerOperand
+) -> OptCoreIntegerOperatorSignature {
+    match scalar_bin_is_valid(operation) {
+        false -> empty_opt_sig(),
+        true ->
+            match left.policy == |arith|::ARITH_EXACT && right.policy == |arith|::ARITH_EXACT {
+                true -> empty_opt_sig(),
+                _ ->
+                    match !scalar_bin_is_shift(operation) && !|ic|::fixed_int_eq(left.carrier, right.carrier) {
+                        true -> empty_opt_sig(),
+                        _ ->
+                            match scalar_bin_selected_policy(operation, left.policy, right.policy) == |arith|::ARITH_NONE {
+                                true -> empty_opt_sig(),
+                                _ ->
+                                    OptCoreIntegerOperatorSignature {
+                                        some: true,
+                                        signature: CoreIntegerOperatorSignature { operation: operation, left: left, right: right }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine core_int_op_is_valid(
+    sig: CoreIntegerOperatorSignature
+) -> bool {
+    let sel: OptCoreIntegerOperatorSignature = core_int_op_select(sig.operation, sig.left, sig.right);
+    sel.some && sel.signature.operation == sig.operation && core_int_operand_eq(sel.signature.left, sig.left) && core_int_operand_eq(
+        sel.signature.right,
+        sig.right
+    )
+}
+
+public machine core_int_op_result(
+    sig: CoreIntegerOperatorSignature
+) -> CoreIntegerResult {
+    match core_int_op_is_valid(sig) {
+        false -> CoreIntegerResult { kind: CORE_INT_RESULT_NONE, operand: empty_operand() },
+        true ->
+            match scalar_bin_is_comparison(sig.operation) {
+                true -> CoreIntegerResult { kind: CORE_INT_RESULT_BOOLEAN, operand: empty_operand() },
+                _ ->
+                    CoreIntegerResult {
+                        kind: CORE_INT_RESULT_INTEGER,
+                        operand: CoreIntegerOperand {
+                            carrier: sig.left.carrier,
+                            policy: scalar_bin_selected_policy(sig.operation, sig.left.policy, sig.right.policy)
+                        }
+                    }
+            }
+    }
+}

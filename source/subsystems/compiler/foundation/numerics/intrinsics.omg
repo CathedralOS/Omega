@@ -1,0 +1,1289 @@
+// Numeric operations retained by Psi, checked signatures, and canonical wire identities.
+// Mirrors `source-rust/subsystems/compiler/foundation/numerics/src/intrinsics/intrinsics.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use numerics/arithmetic.omg as arith;
+use numerics/integer_carrier.omg as ic;
+
+// NumericType kinds.
+public const NUMERIC_TYPE_INTEGER: u8 = 0u8;
+public const NUMERIC_TYPE_F32: u8 = 1u8;
+public const NUMERIC_TYPE_F64: u8 = 2u8;
+public const NUMERIC_TYPE_ENCODED_SIZE: u64 = 10u64;
+
+// FloatFormat tags.
+public const FLOAT_FORMAT_F32: u8 = 0u8;
+public const FLOAT_FORMAT_F64: u8 = 1u8;
+
+// PrimitiveFloatBinaryOperation canonical tags.
+public const PFLOAT_ADD: u8 = 0u8;
+public const PFLOAT_SUBTRACT: u8 = 1u8;
+public const PFLOAT_MULTIPLY: u8 = 2u8;
+public const PFLOAT_DIVIDE: u8 = 3u8;
+public const PFLOAT_EQUAL: u8 = 4u8;
+public const PFLOAT_NOT_EQUAL: u8 = 5u8;
+public const PFLOAT_LESS: u8 = 6u8;
+public const PFLOAT_LESS_OR_EQUAL: u8 = 7u8;
+public const PFLOAT_GREATER: u8 = 8u8;
+public const PFLOAT_GREATER_OR_EQUAL: u8 = 9u8;
+public const PFLOAT_COUNT: u8 = 10u8;
+
+// PrimitiveIntegerComparisonOperation canonical tags.
+public const PINT_CMP_EQUAL: u8 = 0u8;
+public const PINT_CMP_NOT_EQUAL: u8 = 1u8;
+public const PINT_CMP_LESS: u8 = 2u8;
+public const PINT_CMP_LESS_OR_EQUAL: u8 = 3u8;
+public const PINT_CMP_GREATER: u8 = 4u8;
+public const PINT_CMP_GREATER_OR_EQUAL: u8 = 5u8;
+public const PINT_CMP_COUNT: u8 = 6u8;
+
+// NumericIntrinsic kinds.
+public const INTRINSIC_BUILTIN: u8 = 0u8;
+public const INTRINSIC_FLOAT_BINARY: u8 = 1u8;
+public const INTRINSIC_INTEGER_COMPARISON: u8 = 2u8;
+public const INTRINSIC_NEGATION: u8 = 3u8;
+public const INTRINSIC_CONVERSION: u8 = 4u8;
+public const INTRINSIC_ENCODED_SIZE: u64 = 24u64;
+
+// FloatResult / NumericResult kinds.
+public const FLOAT_RES_FLOAT: u8 = 0u8;
+public const FLOAT_RES_BOOLEAN: u8 = 1u8;
+public const FLOAT_RES_CLASS: u8 = 2u8;
+
+public const NUMERIC_RES_PRIMITIVE: u8 = 0u8;
+public const NUMERIC_RES_BOOLEAN: u8 = 1u8;
+public const NUMERIC_RES_FLOAT_CLASS: u8 = 2u8;
+
+// FloatBuiltin canonical wire tags (0..28).
+public const FLOAT_BUILTIN_MINIMUM: u8 = 0u8;
+public const FLOAT_BUILTIN_MAXIMUM: u8 = 1u8;
+public const FLOAT_BUILTIN_SQUARE_ROOT: u8 = 2u8;
+public const FLOAT_BUILTIN_MULTIPLY_THEN_ADD: u8 = 3u8;
+public const FLOAT_BUILTIN_FUSED_MULTIPLY_ADD: u8 = 4u8;
+public const FLOAT_BUILTIN_IS_NAN: u8 = 5u8;
+public const FLOAT_BUILTIN_IS_FINITE: u8 = 6u8;
+public const FLOAT_BUILTIN_IS_INFINITE: u8 = 7u8;
+public const FLOAT_BUILTIN_IS_NORMAL: u8 = 8u8;
+public const FLOAT_BUILTIN_IS_SUBNORMAL: u8 = 9u8;
+public const FLOAT_BUILTIN_CLASSIFY: u8 = 10u8;
+public const FLOAT_BUILTIN_ADD_TOWARD_ZERO: u8 = 11u8;
+public const FLOAT_BUILTIN_ADD_TOWARD_POSITIVE: u8 = 12u8;
+public const FLOAT_BUILTIN_ADD_TOWARD_NEGATIVE: u8 = 13u8;
+public const FLOAT_BUILTIN_SUBTRACT_TOWARD_ZERO: u8 = 14u8;
+public const FLOAT_BUILTIN_SUBTRACT_TOWARD_POSITIVE: u8 = 15u8;
+public const FLOAT_BUILTIN_SUBTRACT_TOWARD_NEGATIVE: u8 = 16u8;
+public const FLOAT_BUILTIN_MULTIPLY_TOWARD_ZERO: u8 = 17u8;
+public const FLOAT_BUILTIN_MULTIPLY_TOWARD_POSITIVE: u8 = 18u8;
+public const FLOAT_BUILTIN_MULTIPLY_TOWARD_NEGATIVE: u8 = 19u8;
+public const FLOAT_BUILTIN_DIVIDE_TOWARD_ZERO: u8 = 20u8;
+public const FLOAT_BUILTIN_DIVIDE_TOWARD_POSITIVE: u8 = 21u8;
+public const FLOAT_BUILTIN_DIVIDE_TOWARD_NEGATIVE: u8 = 22u8;
+public const FLOAT_BUILTIN_SQRT_TOWARD_ZERO: u8 = 23u8;
+public const FLOAT_BUILTIN_SQRT_TOWARD_POSITIVE: u8 = 24u8;
+public const FLOAT_BUILTIN_SQRT_TOWARD_NEGATIVE: u8 = 25u8;
+public const FLOAT_BUILTIN_FMA_TOWARD_ZERO: u8 = 26u8;
+public const FLOAT_BUILTIN_FMA_TOWARD_POSITIVE: u8 = 27u8;
+public const FLOAT_BUILTIN_FMA_TOWARD_NEGATIVE: u8 = 28u8;
+public const FLOAT_BUILTIN_COUNT: u8 = 29u8;
+public const FLOAT_BUILTIN_NONE: u8 = 255u8;
+
+const BUILTIN_NAME_POOL_LEN: u64 = 541u64;
+const BUILTIN_NAME_POOL: [u8; 541] = "minimummaximumsquare_rootmultiply_then_addfused_multiply_addis_nanis_finiteis_infiniteis_normalis_subnormalclassifyadd_toward_zeroadd_toward_positiveadd_toward_negativesubtract_toward_zerosubtract_toward_positivesubtract_toward_negativemultiply_toward_zeromultiply_toward_positivemultiply_toward_negativedivide_toward_zerodivide_toward_positivedivide_toward_negativesquare_root_toward_zerosquare_root_toward_positivesquare_root_toward_negativefused_multiply_add_toward_zerofused_multiply_add_toward_positivefused_multiply_add_toward_negative";
+
+const BUILTIN_NAME_START: [u64; 29] = [
+    0u64,
+    7u64,
+    14u64,
+    25u64,
+    42u64,
+    60u64,
+    66u64,
+    75u64,
+    86u64,
+    95u64,
+    107u64,
+    115u64,
+    130u64,
+    149u64,
+    168u64,
+    188u64,
+    212u64,
+    236u64,
+    256u64,
+    280u64,
+    304u64,
+    322u64,
+    344u64,
+    366u64,
+    389u64,
+    416u64,
+    443u64,
+    473u64,
+    507u64
+];
+
+const BUILTIN_NAME_LEN: [u64; 29] = [
+    7u64,
+    7u64,
+    11u64,
+    17u64,
+    18u64,
+    6u64,
+    9u64,
+    11u64,
+    9u64,
+    12u64,
+    8u64,
+    15u64,
+    19u64,
+    19u64,
+    20u64,
+    24u64,
+    24u64,
+    20u64,
+    24u64,
+    24u64,
+    18u64,
+    22u64,
+    22u64,
+    23u64,
+    27u64,
+    27u64,
+    30u64,
+    34u64,
+    34u64
+];
+
+const OP_NAME_POOL_LEN: u64 = 85u64;
+const OP_NAME_POOL: [u8; 85] = "addsubtractmultiplydivideequalnot_equallessless_or_equalgreatergreater_or_equalnegate";
+const OP_NAME_START: [u64; 11] = [
+    0u64,
+    3u64,
+    11u64,
+    19u64,
+    25u64,
+    30u64,
+    39u64,
+    43u64,
+    56u64,
+    63u64,
+    79u64
+];
+const OP_NAME_LEN: [u64; 11] = [
+    3u64,
+    8u64,
+    8u64,
+    6u64,
+    5u64,
+    9u64,
+    4u64,
+    13u64,
+    7u64,
+    16u64,
+    6u64
+];
+
+public data NumericType [copy] {
+    kind: u8;
+    carrier: |ic|::FixedInteger;
+}
+
+public data OptNumericType [copy] {
+    some: bool;
+    value: NumericType;
+}
+
+public data NumericResult [copy] {
+    kind: u8;
+    primitive: NumericType;
+}
+
+public data FloatBuiltinRow [copy] {
+    valid: bool;
+    tag: u8;
+    arity: u64;
+    result_kind: u8;
+}
+
+public data NumericIntrinsic [copy] {
+    kind: u8;
+    op_tag: u8;
+    format: u8;
+    source: NumericType;
+    target: NumericType;
+}
+
+public data OptNumericIntrinsic [copy] {
+    some: bool;
+    value: NumericIntrinsic;
+}
+
+public data NumericSignature [copy] {
+    valid: bool;
+    operand: NumericType;
+    operand_count: u64;
+    result: NumericResult;
+    execution: NumericIntrinsic;
+}
+
+public data EncodedNumericIntrinsic [copy] {
+    ok: bool;
+    bytes: [u8; 24];
+}
+
+public machine numeric_type_integer(
+    carrier: |ic|::FixedInteger
+) -> NumericType {
+    NumericType { kind: NUMERIC_TYPE_INTEGER, carrier: carrier }
+}
+
+public machine numeric_type_f32(
+) -> NumericType {
+    NumericType {
+        kind: NUMERIC_TYPE_F32,
+        carrier: |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 0u64 }
+    }
+}
+
+public machine numeric_type_f64(
+) -> NumericType {
+    NumericType {
+        kind: NUMERIC_TYPE_F64,
+        carrier: |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 0u64 }
+    }
+}
+
+public machine numeric_type_is_float(
+    t: NumericType
+) -> bool {
+    t.kind == NUMERIC_TYPE_F32 || t.kind == NUMERIC_TYPE_F64
+}
+
+public machine numeric_type_eq(
+    a: NumericType,
+    b: NumericType
+) -> bool {
+    match a.kind == b.kind {
+        false -> false,
+        true ->
+            match a.kind == NUMERIC_TYPE_INTEGER {
+                true -> |ic|::fixed_int_eq(a.carrier, b.carrier),
+                _ -> true
+            }
+    }
+}
+
+public machine numeric_result_eq(
+    a: NumericResult,
+    b: NumericResult
+) -> bool {
+    match a.kind == b.kind {
+        false -> false,
+        true ->
+            match a.kind == NUMERIC_RES_PRIMITIVE {
+                true -> numeric_type_eq(a.primitive, b.primitive),
+                _ -> true
+            }
+    }
+}
+
+public machine numeric_type_canonical_encoding(
+    t: NumericType
+) -> [u8; 10] {
+    mutable out: [u8; 10];
+    match t.kind {
+        0u8 -> encode_int(t.carrier, @mutable out),
+        1u8 -> encode_tag(1u8, @mutable out),
+        _ -> encode_tag(2u8, @mutable out)
+    };
+    out
+
+    machine encode_tag(
+        tag: u8,
+        buf: @mutable [u8; 10]
+    ) {
+        buf[0u64] = tag;
+    }
+
+    machine encode_int(
+        carrier: |ic|::FixedInteger,
+        buf: @mutable [u8; 10]
+    ) {
+        buf[0u64] = 0u8;
+        buf[1u64] = match |ic|::fixed_int_is_signed(carrier) {
+            true -> 1u8,
+            _ -> 0u8
+        };
+        let w: [u8; 8] = |cb|::u64_to_le_bytes(carrier.width);
+        buf[2u64] = w[0u64];
+        buf[3u64] = w[1u64];
+        buf[4u64] = w[2u64];
+        buf[5u64] = w[3u64];
+        buf[6u64] = w[4u64];
+        buf[7u64] = w[5u64];
+        buf[8u64] = w[6u64];
+        buf[9u64] = w[7u64];
+    }
+}
+
+machine tail_zero_10(
+    bytes: @[u8],
+    start: u64
+) -> bool
+    requires bytes.length == 10u64 && start <= 10u64
+    terminates?
+{
+    loop_z(bytes, start)
+
+    machine loop_z(
+        bytes: @[u8],
+        i: u64
+    ) -> bool
+        requires bytes.length == 10u64 && i <= 10u64
+        terminates?
+    {
+        transition i < 10u64 {
+            true ->
+                match bytes[i] == 0u8 {
+                    true -> loop_z(bytes, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine numeric_type_from_canonical_encoding(
+    bytes: [u8; 10]
+) -> OptNumericType
+    terminates?
+{
+    match bytes[0u64] {
+        0u8 -> decode_int(bytes),
+        1u8 ->
+            match tail_zero_10(@bytes[..], 1u64) {
+                true -> OptNumericType { some: true, value: numeric_type_f32() },
+                _ -> OptNumericType { some: false, value: numeric_type_f32() }
+            },
+        2u8 ->
+            match tail_zero_10(@bytes[..], 1u64) {
+                true -> OptNumericType { some: true, value: numeric_type_f64() },
+                _ -> OptNumericType { some: false, value: numeric_type_f32() }
+            },
+        _ -> OptNumericType { some: false, value: numeric_type_f32() }
+    }
+
+    machine decode_int(
+        bytes: [u8; 10]
+    ) -> OptNumericType {
+        match bytes[1u64] {
+            0u8 -> finish_int(|ic|::SIGN_UNSIGNED, bytes),
+            1u8 -> finish_int(|ic|::SIGN_SIGNED, bytes),
+            _ -> OptNumericType { some: false, value: numeric_type_f32() }
+        }
+    }
+
+    machine finish_int(
+        sign: u8,
+        bytes: [u8; 10]
+    ) -> OptNumericType {
+        let width: u64 = |cb|::u64_from_le_bytes(bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64], bytes[8u64], bytes[9u64]);
+        let c: |ic|::OptFixedInteger = |ic|::fixed_int_new(sign, width);
+        match c.some {
+            true -> OptNumericType { some: true, value: numeric_type_integer(c.carrier) },
+            _ -> OptNumericType { some: false, value: numeric_type_f32() }
+        }
+    }
+}
+
+public machine float_builtin_row(
+    tag: u8
+) -> FloatBuiltinRow {
+    match tag {
+        0u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 0u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        1u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 1u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        2u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 2u8,
+                arity: 1u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        3u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 3u8,
+                arity: 3u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        4u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 4u8,
+                arity: 3u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        5u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 5u8,
+                arity: 1u64,
+                result_kind: FLOAT_RES_BOOLEAN
+            },
+        6u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 6u8,
+                arity: 1u64,
+                result_kind: FLOAT_RES_BOOLEAN
+            },
+        7u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 7u8,
+                arity: 1u64,
+                result_kind: FLOAT_RES_BOOLEAN
+            },
+        8u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 8u8,
+                arity: 1u64,
+                result_kind: FLOAT_RES_BOOLEAN
+            },
+        9u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 9u8,
+                arity: 1u64,
+                result_kind: FLOAT_RES_BOOLEAN
+            },
+        10u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 10u8,
+                arity: 1u64,
+                result_kind: FLOAT_RES_CLASS
+            },
+        11u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 11u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        12u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 12u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        13u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 13u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        14u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 14u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        15u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 15u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        16u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 16u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        17u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 17u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        18u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 18u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        19u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 19u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        20u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 20u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        21u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 21u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        22u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 22u8,
+                arity: 2u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        23u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 23u8,
+                arity: 1u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        24u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 24u8,
+                arity: 1u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        25u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 25u8,
+                arity: 1u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        26u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 26u8,
+                arity: 3u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        27u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 27u8,
+                arity: 3u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        28u8 -> FloatBuiltinRow {
+                valid: true,
+                tag: 28u8,
+                arity: 3u64,
+                result_kind: FLOAT_RES_FLOAT
+            },
+        _ -> FloatBuiltinRow {
+                valid: false,
+                tag: FLOAT_BUILTIN_NONE,
+                arity: 0u64,
+                result_kind: 0u8
+            }
+    }
+}
+
+machine pool_eq(
+    pool: @[u8],
+    start: u64,
+    len: u64,
+    name: @[u8]
+) -> bool
+    requires start <= pool.length && len <= pool.length - start
+    terminates?
+{
+    match name.length == len {
+        true -> loop_cmp(pool, start, name, 0u64),
+        _ -> false
+    }
+
+    machine loop_cmp(
+        pool: @[u8],
+        start: u64,
+        name: @[u8],
+        i: u64
+    ) -> bool
+        requires start <= pool.length && name.length <= pool.length - start && i <= name.length
+        terminates?
+    {
+        transition i < name.length {
+            true ->
+                match pool[start + i] == name[i] {
+                    true -> loop_cmp(pool, start, name, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Returns canonical wire tag (0..28) or `FLOAT_BUILTIN_NONE` (255).
+public machine float_builtin_from_name(
+    name: @[u8]
+) -> u8
+    terminates?
+{
+    scan(name, 0u64)
+
+    machine scan(
+        name: @[u8],
+        idx: u64
+    ) -> u8
+        requires idx <= 29u64
+        terminates?
+    {
+        transition idx < 29u64 {
+            true -> check_row(name, idx),
+            _ -> FLOAT_BUILTIN_NONE
+        }
+    }
+
+    machine check_row(
+        name: @[u8],
+        idx: u64
+    ) -> u8
+        requires idx < 29u64
+        terminates?
+    {
+        let start: u64 = BUILTIN_NAME_START[idx];
+        let len: u64 = BUILTIN_NAME_LEN[idx];
+        match start <= BUILTIN_NAME_POOL_LEN && len <= BUILTIN_NAME_POOL_LEN && start + len <= BUILTIN_NAME_POOL_LEN {
+            true ->
+                match pool_eq(@BUILTIN_NAME_POOL[..], start, len, name) {
+                    true -> idx as u8,
+                    _ -> scan(name, idx + 1u64)
+                },
+            _ -> scan(name, idx + 1u64)
+        }
+    }
+}
+
+// Writes the canonical name of a `FloatBuiltin` tag into `out`.
+public machine float_builtin_write_name(
+    tag: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    let idx: u64 = tag as u64;
+    match idx < 29u64 {
+        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+        true -> write_slice(idx, out, pos)
+    }
+
+    machine write_slice(
+        idx: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires idx < 29u64 && pos <= out.length
+        terminates?
+    {
+        let start: u64 = BUILTIN_NAME_START[idx];
+        let len: u64 = BUILTIN_NAME_LEN[idx];
+        match start <= BUILTIN_NAME_POOL_LEN && len <= BUILTIN_NAME_POOL_LEN && start + len <= BUILTIN_NAME_POOL_LEN {
+            true -> |cb|::write_bytes(out, pos, @BUILTIN_NAME_POOL[start..(start + len)]),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        }
+    }
+}
+
+public machine primitive_float_op_write_name(
+    op_tag: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    let idx: u64 = op_tag as u64;
+    match idx < 10u64 {
+        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+        true -> write_op_name(idx, out, pos)
+    }
+}
+
+public machine primitive_int_cmp_write_name(
+    op_tag: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    let idx: u64 = op_tag as u64;
+    match idx < 6u64 {
+        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+        true -> write_op_name(idx + 4u64, out, pos)
+    }
+}
+
+machine write_op_name(
+    idx: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires idx < 11u64 && pos <= out.length
+    terminates?
+{
+    let start: u64 = OP_NAME_START[idx];
+    let len: u64 = OP_NAME_LEN[idx];
+    match start <= OP_NAME_POOL_LEN && len <= OP_NAME_POOL_LEN && start + len <= OP_NAME_POOL_LEN {
+        true -> |cb|::write_bytes(out, pos, @OP_NAME_POOL[start..(start + len)]),
+        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+    }
+}
+
+public machine numeric_intrinsic_write_float_op_name(
+    intrinsic: NumericIntrinsic,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    match intrinsic.kind {
+        0u8 -> float_builtin_write_name(intrinsic.op_tag, out, pos),
+        1u8 -> primitive_float_op_write_name(intrinsic.op_tag, out, pos),
+        3u8 -> write_op_name(10u64, out, pos),
+        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+    }
+}
+
+public machine numeric_intrinsic_builtin(
+    builtin_tag: u8,
+    format: u8
+) -> NumericIntrinsic {
+    NumericIntrinsic {
+        kind: INTRINSIC_BUILTIN,
+        op_tag: builtin_tag,
+        format: format,
+        source: numeric_type_f32(),
+        target: numeric_type_f32()
+    }
+}
+
+public machine numeric_intrinsic_float_binary(
+    op_tag: u8,
+    format: u8
+) -> NumericIntrinsic {
+    NumericIntrinsic {
+        kind: INTRINSIC_FLOAT_BINARY,
+        op_tag: op_tag,
+        format: format,
+        source: numeric_type_f32(),
+        target: numeric_type_f32()
+    }
+}
+
+public machine numeric_intrinsic_int_cmp(
+    op_tag: u8,
+    integer_type: NumericType
+) -> NumericIntrinsic {
+    NumericIntrinsic {
+        kind: INTRINSIC_INTEGER_COMPARISON,
+        op_tag: op_tag,
+        format: 0u8,
+        source: integer_type,
+        target: numeric_type_f32()
+    }
+}
+
+public machine numeric_intrinsic_negation(
+    format: u8
+) -> NumericIntrinsic {
+    NumericIntrinsic {
+        kind: INTRINSIC_NEGATION,
+        op_tag: 0u8,
+        format: format,
+        source: numeric_type_f32(),
+        target: numeric_type_f32()
+    }
+}
+
+public machine numeric_intrinsic_conversion(
+    source: NumericType,
+    target: NumericType,
+    domain: u8
+) -> NumericIntrinsic {
+    NumericIntrinsic {
+        kind: INTRINSIC_CONVERSION,
+        op_tag: domain,
+        format: 0u8,
+        source: source,
+        target: target
+    }
+}
+
+public machine numeric_intrinsic_eq(
+    a: NumericIntrinsic,
+    b: NumericIntrinsic
+) -> bool {
+    match a.kind == b.kind && a.op_tag == b.op_tag && a.format == b.format {
+        false -> false,
+        true ->
+            match a.kind {
+                2u8 -> numeric_type_eq(a.source, b.source),
+                4u8 -> numeric_type_eq(a.source, b.source) && numeric_type_eq(a.target, b.target),
+                _ -> true
+            }
+    }
+}
+
+machine float_type_for_format(
+    format: u8
+) -> NumericType {
+    match format {
+        0u8 -> numeric_type_f32(),
+        _ -> numeric_type_f64()
+    }
+}
+
+machine invalid_signature(
+    intrinsic: NumericIntrinsic
+) -> NumericSignature {
+    NumericSignature {
+        valid: false,
+        operand: numeric_type_f32(),
+        operand_count: 0u64,
+        result: NumericResult { kind: NUMERIC_RES_BOOLEAN, primitive: numeric_type_f32() },
+        execution: intrinsic
+    }
+}
+
+public machine numeric_intrinsic_signature(
+    intrinsic: NumericIntrinsic
+) -> NumericSignature {
+    match intrinsic.kind {
+        0u8 -> sig_builtin(intrinsic),
+        1u8 -> sig_float_bin(intrinsic),
+        2u8 -> sig_int_cmp(intrinsic),
+        3u8 -> sig_negation(intrinsic),
+        4u8 -> sig_conversion(intrinsic),
+        _ -> invalid_signature(intrinsic)
+    }
+
+    machine sig_builtin(
+        intrinsic: NumericIntrinsic
+    ) -> NumericSignature {
+        match intrinsic.format <= FLOAT_FORMAT_F64 {
+            false -> invalid_signature(intrinsic),
+            true -> finish_builtin(intrinsic, float_builtin_row(intrinsic.op_tag))
+        }
+    }
+
+    machine finish_builtin(
+        intrinsic: NumericIntrinsic,
+        row: FloatBuiltinRow
+    ) -> NumericSignature {
+        match row.valid {
+            false -> invalid_signature(intrinsic),
+            true -> make_builtin_sig(intrinsic, row, float_type_for_format(intrinsic.format))
+        }
+    }
+
+    machine make_builtin_sig(
+        intrinsic: NumericIntrinsic,
+        row: FloatBuiltinRow,
+        operand: NumericType
+    ) -> NumericSignature {
+        let res_kind: u8 = match row.result_kind {
+            0u8 -> NUMERIC_RES_PRIMITIVE,
+            1u8 -> NUMERIC_RES_BOOLEAN,
+            _ -> NUMERIC_RES_FLOAT_CLASS
+        };
+        NumericSignature {
+            valid: true,
+            operand: operand,
+            operand_count: row.arity,
+            result: NumericResult { kind: res_kind, primitive: operand },
+            execution: intrinsic
+        }
+    }
+
+    machine sig_float_bin(
+        intrinsic: NumericIntrinsic
+    ) -> NumericSignature {
+        match intrinsic.op_tag < PFLOAT_COUNT && intrinsic.format <= FLOAT_FORMAT_F64 {
+            false -> invalid_signature(intrinsic),
+            true -> make_float_bin_sig(intrinsic, float_type_for_format(intrinsic.format))
+        }
+    }
+
+    machine make_float_bin_sig(
+        intrinsic: NumericIntrinsic,
+        operand: NumericType
+    ) -> NumericSignature {
+        let res_kind: u8 = match intrinsic.op_tag <= PFLOAT_DIVIDE {
+            true -> NUMERIC_RES_PRIMITIVE,
+            _ -> NUMERIC_RES_BOOLEAN
+        };
+        NumericSignature {
+            valid: true,
+            operand: operand,
+            operand_count: 2u64,
+            result: NumericResult { kind: res_kind, primitive: operand },
+            execution: intrinsic
+        }
+    }
+
+    machine sig_int_cmp(
+        intrinsic: NumericIntrinsic
+    ) -> NumericSignature {
+        match intrinsic.op_tag < PINT_CMP_COUNT && !numeric_type_is_float(intrinsic.source) && intrinsic.source.carrier.width > 0u64 {
+            false -> invalid_signature(intrinsic),
+            true ->
+                NumericSignature {
+                    valid: true,
+                    operand: intrinsic.source,
+                    operand_count: 2u64,
+                    result: NumericResult { kind: NUMERIC_RES_BOOLEAN, primitive: numeric_type_f32() },
+                    execution: intrinsic
+                }
+        }
+    }
+
+    machine sig_negation(
+        intrinsic: NumericIntrinsic
+    ) -> NumericSignature {
+        match intrinsic.format <= FLOAT_FORMAT_F64 {
+            false -> invalid_signature(intrinsic),
+            true -> make_neg_sig(intrinsic, float_type_for_format(intrinsic.format))
+        }
+    }
+
+    machine make_neg_sig(
+        intrinsic: NumericIntrinsic,
+        operand: NumericType
+    ) -> NumericSignature {
+        NumericSignature {
+            valid: true,
+            operand: operand,
+            operand_count: 1u64,
+            result: NumericResult { kind: NUMERIC_RES_PRIMITIVE, primitive: operand },
+            execution: intrinsic
+        }
+    }
+
+    machine sig_conversion(
+        intrinsic: NumericIntrinsic
+    ) -> NumericSignature {
+        let src_ok: bool = numeric_type_is_float(intrinsic.source) || intrinsic.source.carrier.width > 0u64;
+        let dst_ok: bool = numeric_type_is_float(intrinsic.target) || intrinsic.target.carrier.width > 0u64;
+        let dom_ok: bool = intrinsic.op_tag == |arith|::ARITH_EXACT || intrinsic.op_tag == |arith|::ARITH_SATURATING || intrinsic.op_tag == |arith|::ARITH_TRAPPING;
+        let invalid: bool = !src_ok || !dst_ok || !dom_ok || numeric_type_eq(intrinsic.source, intrinsic.target) || (!numeric_type_is_float(intrinsic.source)
+            && !numeric_type_is_float(intrinsic.target)) || (numeric_type_is_float(intrinsic.target) && intrinsic.op_tag != |arith|::ARITH_EXACT);
+        match invalid {
+            true -> invalid_signature(intrinsic),
+            _ ->
+                NumericSignature {
+                    valid: true,
+                    operand: intrinsic.source,
+                    operand_count: 1u64,
+                    result: NumericResult { kind: NUMERIC_RES_PRIMITIVE, primitive: intrinsic.target },
+                    execution: intrinsic
+                }
+        }
+    }
+}
+
+public machine numeric_signature_accepts(
+    sig: NumericSignature,
+    parameters: @[OptNumericType],
+    result_some: bool,
+    result: NumericResult
+) -> bool
+    terminates?
+{
+    match sig.valid && parameters.length == sig.operand_count && result_some && numeric_result_eq(result, sig.result) {
+        false -> false,
+        true -> check_params(sig.operand, parameters, 0u64)
+    }
+
+    machine check_params(
+        expected: NumericType,
+        parameters: @[OptNumericType],
+        i: u64
+    ) -> bool
+        requires i <= parameters.length
+        terminates?
+    {
+        transition i < parameters.length {
+            true ->
+                match parameters[i].some && numeric_type_eq(parameters[i].value, expected) {
+                    true -> check_params(expected, parameters, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine domain_to_wire_tag(
+    domain: u8
+) -> u8 {
+    match domain {
+        1u8 -> 0u8, // ARITH_EXACT
+        2u8 -> 1u8, // ARITH_WRAPPING
+        3u8 -> 2u8, // ARITH_SATURATING
+        4u8 -> 3u8, // ARITH_TRAPPING
+        _ -> 255u8
+    }
+}
+
+machine wire_tag_to_domain(
+    tag: u8
+) -> u8 {
+    match tag {
+        0u8 -> |arith|::ARITH_EXACT,
+        1u8 -> |arith|::ARITH_WRAPPING,
+        2u8 -> |arith|::ARITH_SATURATING,
+        3u8 -> |arith|::ARITH_TRAPPING,
+        _ -> |arith|::ARITH_NONE
+    }
+}
+
+public machine numeric_intrinsic_canonical_encoding(
+    intrinsic: NumericIntrinsic
+) -> EncodedNumericIntrinsic
+    terminates?
+{
+    mutable out: [u8; 24];
+    let sig: NumericSignature = numeric_intrinsic_signature(intrinsic);
+    match sig.valid {
+        false -> EncodedNumericIntrinsic { ok: false, bytes: out },
+        true -> finish_valid(intrinsic, @mutable out)
+    }
+
+    machine finish_valid(
+        intrinsic: NumericIntrinsic,
+        buf: @mutable [u8; 24]
+    ) -> EncodedNumericIntrinsic
+        terminates?
+    {
+        match intrinsic.kind {
+            0u8 -> write_hdr_3(0u8, intrinsic.op_tag, intrinsic.format, buf),
+            1u8 -> write_hdr_3(1u8, intrinsic.op_tag, intrinsic.format, buf),
+            2u8 -> write_int_cmp(intrinsic, buf),
+            3u8 -> write_hdr_3(3u8, intrinsic.format, 0u8, buf),
+            _ -> write_conv(intrinsic, buf)
+        };
+        mutable copy_out: [u8; 24];
+        let _c: |cb|::WriteResult = |cb|::write_bytes(@mutable copy_out[..], 0u64, @buf[..]);
+        EncodedNumericIntrinsic { ok: true, bytes: copy_out }
+    }
+
+    machine write_hdr_3(
+        b0: u8,
+        b1: u8,
+        b2: u8,
+        buf: @mutable [u8; 24]
+    ) {
+        buf[0u64] = b0;
+        buf[1u64] = b1;
+        buf[2u64] = b2;
+        buf[3u64] = 0u8;
+    }
+
+    machine write_int_cmp(
+        intrinsic: NumericIntrinsic,
+        buf: @mutable [u8; 24]
+    )
+        terminates?
+    {
+        buf[0u64] = 2u8;
+        buf[1u64] = intrinsic.op_tag;
+        buf[2u64] = 0u8;
+        buf[3u64] = 0u8;
+        let enc: [u8; 10] = numeric_type_canonical_encoding(intrinsic.source);
+        let _w: |cb|::WriteResult = |cb|::write_bytes(@mutable buf[..], 4u64, @enc[..]);
+    }
+
+    machine write_conv(
+        intrinsic: NumericIntrinsic,
+        buf: @mutable [u8; 24]
+    )
+        terminates?
+    {
+        buf[0u64] = 4u8;
+        buf[1u64] = domain_to_wire_tag(intrinsic.op_tag);
+        buf[2u64] = 0u8;
+        buf[3u64] = 0u8;
+        let enc_s: [u8; 10] = numeric_type_canonical_encoding(intrinsic.source);
+        let enc_t: [u8; 10] = numeric_type_canonical_encoding(intrinsic.target);
+        let _w1: |cb|::WriteResult = |cb|::write_bytes(@mutable buf[..], 4u64, @enc_s[..]);
+        let _w2: |cb|::WriteResult = |cb|::write_bytes(@mutable buf[..], 14u64, @enc_t[..]);
+    }
+}
+
+machine tail_zero_24(
+    bytes: @[u8],
+    start: u64
+) -> bool
+    requires bytes.length == 24u64 && start <= 24u64
+    terminates?
+{
+    loop_z(bytes, start)
+
+    machine loop_z(
+        bytes: @[u8],
+        i: u64
+    ) -> bool
+        requires bytes.length == 24u64 && i <= 24u64
+        terminates?
+    {
+        transition i < 24u64 {
+            true ->
+                match bytes[i] == 0u8 {
+                    true -> loop_z(bytes, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine slice_10(
+    bytes: [u8; 24],
+    offset: u64
+) -> [u8; 10]
+    requires offset <= 14u64
+    terminates?
+{
+    mutable out: [u8; 10];
+    let _w: |cb|::WriteResult = |cb|::write_bytes(@mutable out[..], 0u64, @bytes[offset..(offset + 10u64)]);
+    out
+}
+
+machine none_intrinsic(
+) -> OptNumericIntrinsic {
+    OptNumericIntrinsic {
+        some: false,
+        value: numeric_intrinsic_negation(FLOAT_FORMAT_F32)
+    }
+}
+
+public machine numeric_intrinsic_from_canonical_encoding(
+    bytes: [u8; 24]
+) -> OptNumericIntrinsic
+    terminates?
+{
+    match bytes[3u64] == 0u8 {
+        false -> none_intrinsic(),
+        true -> decode_kind(bytes)
+    }
+
+    machine decode_kind(
+        bytes: [u8; 24]
+    ) -> OptNumericIntrinsic
+        terminates?
+    {
+        match bytes[0u64] {
+            0u8 -> decode_builtin(bytes),
+            1u8 -> decode_float_bin(bytes),
+            2u8 -> decode_int_cmp(bytes),
+            3u8 -> decode_negation(bytes),
+            4u8 -> decode_conversion(bytes),
+            _ -> none_intrinsic()
+        }
+    }
+
+    machine decode_builtin(
+        bytes: [u8; 24]
+    ) -> OptNumericIntrinsic
+        terminates?
+    {
+        let tag: u8 = bytes[1u64];
+        let fmt: u8 = bytes[2u64];
+        match tag < FLOAT_BUILTIN_COUNT && fmt <= FLOAT_FORMAT_F64 && tail_zero_24(@bytes[..], 4u64) {
+            true -> OptNumericIntrinsic { some: true, value: numeric_intrinsic_builtin(tag, fmt) },
+            _ -> none_intrinsic()
+        }
+    }
+
+    machine decode_float_bin(
+        bytes: [u8; 24]
+    ) -> OptNumericIntrinsic
+        terminates?
+    {
+        let op: u8 = bytes[1u64];
+        let fmt: u8 = bytes[2u64];
+        match op < PFLOAT_COUNT && fmt <= FLOAT_FORMAT_F64 && tail_zero_24(@bytes[..], 4u64) {
+            true -> OptNumericIntrinsic { some: true, value: numeric_intrinsic_float_binary(op, fmt) },
+            _ -> none_intrinsic()
+        }
+    }
+
+    machine decode_int_cmp(
+        bytes: [u8; 24]
+    ) -> OptNumericIntrinsic
+        terminates?
+    {
+        let op: u8 = bytes[1u64];
+        match op < PINT_CMP_COUNT && bytes[2u64] == 0u8 && tail_zero_24(@bytes[..], 14u64) {
+            false -> none_intrinsic(),
+            true -> finish_int_cmp(op, numeric_type_from_canonical_encoding(slice_10(bytes, 4u64)))
+        }
+    }
+
+    machine finish_int_cmp(
+        op: u8,
+        t: OptNumericType
+    ) -> OptNumericIntrinsic {
+        match t.some && !numeric_type_is_float(t.value) {
+            true -> OptNumericIntrinsic { some: true, value: numeric_intrinsic_int_cmp(op, t.value) },
+            _ -> none_intrinsic()
+        }
+    }
+
+    machine decode_negation(
+        bytes: [u8; 24]
+    ) -> OptNumericIntrinsic
+        terminates?
+    {
+        let fmt: u8 = bytes[1u64];
+        match fmt <= FLOAT_FORMAT_F64 && bytes[2u64] == 0u8 && tail_zero_24(@bytes[..], 4u64) {
+            true -> OptNumericIntrinsic { some: true, value: numeric_intrinsic_negation(fmt) },
+            _ -> none_intrinsic()
+        }
+    }
+
+    machine decode_conversion(
+        bytes: [u8; 24]
+    ) -> OptNumericIntrinsic
+        terminates?
+    {
+        let dom: u8 = wire_tag_to_domain(bytes[1u64]);
+        match dom != |arith|::ARITH_NONE && bytes[2u64] == 0u8 {
+            false -> none_intrinsic(),
+            true ->
+                finish_conversion(
+                    dom,
+                    numeric_type_from_canonical_encoding(slice_10(bytes, 4u64)),
+                    numeric_type_from_canonical_encoding(slice_10(bytes, 14u64))
+                )
+        }
+    }
+
+    machine finish_conversion(
+        dom: u8,
+        src: OptNumericType,
+        dst: OptNumericType
+    ) -> OptNumericIntrinsic {
+        match src.some && dst.some {
+            false -> none_intrinsic(),
+            true -> check_conv_sig(numeric_intrinsic_conversion(src.value, dst.value, dom))
+        }
+    }
+
+    machine check_conv_sig(
+        val: NumericIntrinsic
+    ) -> OptNumericIntrinsic {
+        match numeric_intrinsic_signature(val).valid {
+            true -> OptNumericIntrinsic { some: true, value: val },
+            _ -> none_intrinsic()
+        }
+    }
+}

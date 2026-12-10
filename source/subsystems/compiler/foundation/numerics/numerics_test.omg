@@ -8,10 +8,12 @@ use numerics/integer_policy.omg as ip;
 use numerics/integer_bounds.omg as ib;
 use numerics/scalar_predicates.omg as sp;
 use numerics/float_projection.omg as fp;
+use numerics/core_integer_operators.omg as cio;
+use numerics/intrinsics.omg as intr;
 
 public data NumericsTestBufs {
     dde: |dde|::DomainDigestEncoder;
-    fmt_buf: [u8; 32];
+    fmt_buf: [u8; 64];
 }
 
 public trait NumericsTests {
@@ -313,4 +315,144 @@ public machine test_integer_bounds_and_scalar_predicates(
 
     // Silence unused bufs.
     let _id: |fp|::FloatProjectionContractIdentity = |fp|::float_proj_contract_identity(@mutable bufs.dde, |fp|::FLOAT_PROJ_MEANING32);
+}
+
+public machine test_intrinsics_and_core_integer_operators(
+    bufs: @mutable NumericsTestBufs
+)
+    satisfies NumericsTests::run
+    crashes? Trap
+    terminates?
+{
+    // CoreIntegerOperatorSignature selection & result rules.
+    let u32c: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 32u64 };
+    let u8c: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 8u64 };
+    let op_u32_wrap: |cio|::CoreIntegerOperand = |cio|::CoreIntegerOperand { carrier: u32c, policy: |arith|::ARITH_WRAPPING };
+    let op_u32_exact: |cio|::CoreIntegerOperand = |cio|::CoreIntegerOperand { carrier: u32c, policy: |arith|::ARITH_EXACT };
+    let op_u32_sat: |cio|::CoreIntegerOperand = |cio|::CoreIntegerOperand { carrier: u32c, policy: |arith|::ARITH_SATURATING };
+    let op_u8_exact: |cio|::CoreIntegerOperand = |cio|::CoreIntegerOperand { carrier: u8c, policy: |arith|::ARITH_EXACT };
+
+    // Exact + Exact rejected; Wrapping + Saturating rejected; differing widths on Add rejected.
+    require_true(!|cio|::core_int_op_select(|cio|::SCALAR_BIN_ADD, op_u32_exact, op_u32_exact).some);
+    require_true(!|cio|::core_int_op_select(|cio|::SCALAR_BIN_ADD, op_u32_wrap, op_u32_sat).some);
+    require_true(!|cio|::core_int_op_select(|cio|::SCALAR_BIN_ADD, op_u32_wrap, op_u8_exact).some);
+
+    // Shift allows differing width and count policy; value selects operation policy.
+    let shl_sel: |cio|::OptCoreIntegerOperatorSignature = |cio|::core_int_op_select(|cio|::SCALAR_BIN_SHIFT_LEFT, op_u32_wrap, op_u8_exact);
+    require_true(shl_sel.some && |cio|::core_int_op_is_valid(shl_sel.signature));
+    let shl_res: |cio|::CoreIntegerResult = |cio|::core_int_op_result(shl_sel.signature);
+    require_true(shl_res.kind == |cio|::CORE_INT_RESULT_INTEGER && shl_res.operand.policy == |arith|::ARITH_WRAPPING && shl_res.operand.carrier.width == 32u64);
+
+    // Comparison returns Boolean.
+    let lt_sel: |cio|::OptCoreIntegerOperatorSignature = |cio|::core_int_op_select(|cio|::SCALAR_BIN_LESS, op_u32_exact, op_u32_sat);
+    require_true(lt_sel.some);
+    require_true(|cio|::core_int_op_result(lt_sel.signature).kind == |cio|::CORE_INT_RESULT_BOOLEAN);
+
+    // NumericType canonical encoding round-trip (widths 1, 257, u64::MAX, F32, F64) & malformed rejection.
+    let i257: |intr|::NumericType = |intr|::numeric_type_integer(|ic|::FixedInteger { sign: |ic|::SIGN_SIGNED, width: 257u64 });
+    let umax: |intr|::NumericType = |intr|::numeric_type_integer(|ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 18446744073709551615u64 });
+    let e_i257: [u8; 10] = |intr|::numeric_type_canonical_encoding(i257);
+    let d_i257: |intr|::OptNumericType = |intr|::numeric_type_from_canonical_encoding(e_i257);
+    require_true(d_i257.some && |intr|::numeric_type_eq(d_i257.value, i257));
+    let e_umax: [u8; 10] = |intr|::numeric_type_canonical_encoding(umax);
+    let d_umax: |intr|::OptNumericType = |intr|::numeric_type_from_canonical_encoding(e_umax);
+    require_true(d_umax.some && |intr|::numeric_type_eq(d_umax.value, umax));
+
+    mutable bad_sign: [u8; 10] = e_i257;
+    bad_sign[1u64] = 2u8;
+    require_true(!|intr|::numeric_type_from_canonical_encoding(bad_sign).some);
+
+    mutable bad_pad_f32: [u8; 10] = |intr|::numeric_type_canonical_encoding(|intr|::numeric_type_f32());
+    require_true(|intr|::numeric_type_from_canonical_encoding(bad_pad_f32).some);
+    bad_pad_f32[9u64] = 1u8;
+    require_true(!|intr|::numeric_type_from_canonical_encoding(bad_pad_f32).some);
+
+    // All 29 FloatBuiltin rows round-trip wire encoding & name lookup for F32 and F64.
+    verify_all_float_builtins(0u8, bufs);
+
+    // Check `is_nan` exact wire header [0, 5, 1, 0].
+    let s_is_nan: [u8; 6] = "is_nan";
+    let is_nan_tag: u8 = |intr|::float_builtin_from_name(@s_is_nan[..]);
+    require_true(is_nan_tag == |intr|::FLOAT_BUILTIN_IS_NAN);
+    let is_nan_enc: |intr|::EncodedNumericIntrinsic = |intr|::numeric_intrinsic_canonical_encoding(|intr|::numeric_intrinsic_builtin(
+        is_nan_tag,
+        |intr|::FLOAT_FORMAT_F64
+    ));
+    require_true(is_nan_enc.ok && is_nan_enc.bytes[0u64] == 0u8 && is_nan_enc.bytes[1u64] == 5u8 && is_nan_enc.bytes[2u64] == 1u8 && is_nan_enc.bytes[3u64] == 0u8);
+
+    // IntegerComparison round-trip and float rejection.
+    let ic_intr: |intr|::NumericIntrinsic = |intr|::numeric_intrinsic_int_cmp(|intr|::PINT_CMP_LESS, i257);
+    let ic_enc: |intr|::EncodedNumericIntrinsic = |intr|::numeric_intrinsic_canonical_encoding(ic_intr);
+    require_true(ic_enc.ok);
+    let ic_dec: |intr|::OptNumericIntrinsic = |intr|::numeric_intrinsic_from_canonical_encoding(ic_enc.bytes);
+    require_true(ic_dec.some && |intr|::numeric_intrinsic_eq(ic_dec.value, ic_intr));
+    require_true(!|intr|::numeric_intrinsic_signature(|intr|::numeric_intrinsic_int_cmp(|intr|::PINT_CMP_EQUAL, |intr|::numeric_type_f32())).valid);
+
+    // Conversion rules & signature acceptance.
+    let conv_ok: |intr|::NumericIntrinsic = |intr|::numeric_intrinsic_conversion(|intr|::numeric_type_f64(), i257, |arith|::ARITH_SATURATING);
+    let conv_enc: |intr|::EncodedNumericIntrinsic = |intr|::numeric_intrinsic_canonical_encoding(conv_ok);
+    require_true(conv_enc.ok);
+    let conv_dec: |intr|::OptNumericIntrinsic = |intr|::numeric_intrinsic_from_canonical_encoding(conv_enc.bytes);
+    require_true(conv_dec.some && |intr|::numeric_intrinsic_eq(conv_dec.value, conv_ok));
+
+    // Reject Wrapping conversion, int->int conversion, and non-Exact to-float conversion.
+    require_true(!|intr|::numeric_intrinsic_signature(|intr|::numeric_intrinsic_conversion(|intr|::numeric_type_f64(), i257, |arith|::ARITH_WRAPPING)).valid);
+    require_true(!|intr|::numeric_intrinsic_signature(|intr|::numeric_intrinsic_conversion(i257, umax, |arith|::ARITH_EXACT)).valid);
+    require_true(!|intr|::numeric_intrinsic_signature(|intr|::numeric_intrinsic_conversion(i257, |intr|::numeric_type_f64(), |arith|::ARITH_SATURATING)).valid);
+
+    let conv_sig: |intr|::NumericSignature = |intr|::numeric_intrinsic_signature(conv_ok);
+    let params_ok: [|intr|::OptNumericType; 1] = [|intr|::OptNumericType { some: true, value: |intr|::numeric_type_f64() }];
+    let res_ok: |intr|::NumericResult = |intr|::NumericResult { kind: |intr|::NUMERIC_RES_PRIMITIVE, primitive: i257 };
+    require_true(|intr|::numeric_signature_accepts(conv_sig, @params_ok[..], true, res_ok));
+    require_true(!|intr|::numeric_signature_accepts(conv_sig, @params_ok[..], false, res_ok));
+
+    machine verify_all_float_builtins(
+        tag: u8,
+        bufs: @mutable NumericsTestBufs
+    )
+        requires tag <= 29u8
+        crashes? Trap
+        terminates?
+    {
+        transition tag < 29u8 {
+            true -> check_one(tag, bufs),
+            _ -> done()
+        }
+    }
+
+    machine check_one(
+        tag: u8,
+        bufs: @mutable NumericsTestBufs
+    )
+        requires tag < 29u8
+        crashes? Trap
+        terminates?
+    {
+        let wr: |cb|::WriteResult = |intr|::float_builtin_write_name(tag, @mutable bufs.fmt_buf[..], 0u64);
+        match wr.ok && wr.next_pos > 0u64 && wr.next_pos <= 64u64 {
+            true -> require_true(|intr|::float_builtin_from_name(@bufs.fmt_buf[..wr.next_pos]) == tag),
+            _ -> require_true(false)
+        };
+
+        let b32: |intr|::NumericIntrinsic = |intr|::numeric_intrinsic_builtin(tag, |intr|::FLOAT_FORMAT_F32);
+        let e32: |intr|::EncodedNumericIntrinsic = |intr|::numeric_intrinsic_canonical_encoding(b32);
+        require_true(e32.ok && e32.bytes[0u64] == 0u8 && e32.bytes[1u64] == tag && e32.bytes[2u64] == 0u8 && e32.bytes[3u64] == 0u8);
+        let d32: |intr|::OptNumericIntrinsic = |intr|::numeric_intrinsic_from_canonical_encoding(e32.bytes);
+        require_true(d32.some && |intr|::numeric_intrinsic_eq(d32.value, b32));
+
+        mutable bad32: [u8; 24] = e32.bytes;
+        bad32[3u64] = 1u8;
+        require_true(!|intr|::numeric_intrinsic_from_canonical_encoding(bad32).some);
+
+        let b64: |intr|::NumericIntrinsic = |intr|::numeric_intrinsic_builtin(tag, |intr|::FLOAT_FORMAT_F64);
+        let e64: |intr|::EncodedNumericIntrinsic = |intr|::numeric_intrinsic_canonical_encoding(b64);
+        require_true(e64.ok && e64.bytes[0u64] == 0u8 && e64.bytes[1u64] == tag && e64.bytes[2u64] == 1u8 && e64.bytes[3u64] == 0u8);
+        let d64: |intr|::OptNumericIntrinsic = |intr|::numeric_intrinsic_from_canonical_encoding(e64.bytes);
+        require_true(d64.some && |intr|::numeric_intrinsic_eq(d64.value, b64));
+
+        verify_all_float_builtins(tag + 1u8, bufs);
+    }
+
+    machine done() {
+    }
 }
