@@ -44,18 +44,27 @@ impl SlotThunkIsa {
         }
     }
 
-    fn operands(self) -> Vec<ImportOperand> {
-        let slot = |offset, kind| ImportOperand {
-            offset,
-            kind,
+    const fn operands(self) -> &'static [ImportOperand] {
+        const X86_64_OPERANDS: &[ImportOperand] = &[ImportOperand {
+            offset: 2,
+            kind: Kind::X86Relative32,
             target: Target::BindingSlot,
-        };
+        }];
+        const AARCH64_OPERANDS: &[ImportOperand] = &[
+            ImportOperand {
+                offset: 0,
+                kind: Kind::Aarch64Page21,
+                target: Target::BindingSlot,
+            },
+            ImportOperand {
+                offset: 4,
+                kind: Kind::Aarch64PageOffset12 { scale: 3 },
+                target: Target::BindingSlot,
+            },
+        ];
         match self {
-            Self::X86_64 => vec![slot(2, Kind::X86Relative32)],
-            Self::Aarch64 => vec![
-                slot(0, Kind::Aarch64Page21),
-                slot(4, Kind::Aarch64PageOffset12 { scale: 3 }),
-            ],
+            Self::X86_64 => X86_64_OPERANDS,
+            Self::Aarch64 => AARCH64_OPERANDS,
         }
     }
 
@@ -140,21 +149,25 @@ impl FinalImage {
                 "is not instruction-aligned in .text",
             ));
         }
+        let byte_count = isa.byte_count();
         let body = self.encoded_import_body(symbol_handle)?;
-        if body.bytes.len() != isa.byte_count() || body.operands != isa.operands() {
+        if body.bytes.len() != byte_count || body.operands.as_slice() != isa.operands() {
             return Err(Diagnostic::error(format!(
                 "{format} import body has a different encoded operand contract"
             ))
             .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         let footprint = body.resources.effects.footprint().clone();
-        let bytes = body.bytes.clone();
-        self.memory.text.extend(bytes);
+        let mut stack_bytes = [0u8; 16];
+        stack_bytes[..byte_count].copy_from_slice(&body.bytes);
+        self.memory
+            .text
+            .extend_from_slice(&stack_bytes[..byte_count]);
 
         let symbol = self.symbol_table.symbols.get_mut(symbol_handle);
         symbol.section = FinalImageSection::Text;
         symbol.offset = text_offset;
-        symbol.size = isa.byte_count();
+        symbol.size = byte_count;
         let symbol = symbol.name.clone();
 
         self.executable_regions.push(FinalExecutableRegion {

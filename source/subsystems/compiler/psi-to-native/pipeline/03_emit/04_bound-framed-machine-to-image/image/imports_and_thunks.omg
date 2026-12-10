@@ -1,0 +1,491 @@
+// Native import program validation and slot-branch import thunk patching/checking.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image/src/imports/{import_code.rs,slot_thunk.rs}` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+
+public const THUNK_OK: u8 = 0u8;
+public const THUNK_ERR_UNSUPPORTED_ARCH: u8 = 1u8;
+public const THUNK_ERR_ALIGNMENT: u8 = 2u8;
+public const THUNK_ERR_BOUNDS: u8 = 3u8;
+public const THUNK_ERR_RANGE: u8 = 4u8;
+public const THUNK_ERR_NOT_CANONICAL: u8 = 5u8;
+public const THUNK_ERR_MISSING_REGION: u8 = 6u8;
+public const THUNK_ERR_FOOTPRINT_MISMATCH: u8 = 7u8;
+
+public const PROG_OK: u8 = 0u8;
+public const PROG_ERR_TARGET_MISMATCH: u8 = 1u8;
+public const PROG_ERR_ROSTER_COUNT: u8 = 2u8;
+public const PROG_ERR_INVALID_SYMBOL: u8 = 3u8;
+public const PROG_ERR_DUPLICATE_IMPORT: u8 = 4u8;
+public const PROG_ERR_MISSING_PLAN: u8 = 5u8;
+public const PROG_ERR_MISSING_BODY: u8 = 6u8;
+public const PROG_ERR_RESOLVER_MISMATCH: u8 = 7u8;
+public const PROG_ERR_CAPACITY: u8 = 8u8;
+
+public const OBJ_FMT_ELF: u8 = 1u8;
+public const OBJ_FMT_MACHO: u8 = 2u8;
+public const OBJ_FMT_COFF: u8 = 3u8;
+
+public const EXEC_ORIGIN_COMPILER_FN: u8 = 1u8;
+public const EXEC_ORIGIN_IMPORT_THUNK: u8 = 2u8;
+
+public const X86_64_SLOT_THUNK_BYTES: u64 = 6u64;
+public const AARCH64_SLOT_THUNK_BYTES: u64 = 12u64;
+
+public data ThunkRegionRecord [copy] {
+    origin: u8;
+    section_offset: u64;
+    byte_count: u64;
+    symbol_id: u32;
+    footprint_hash: u64;
+    has_footprint: bool;
+}
+
+public data ImportSymbolHandle [copy] {
+    valid: bool;
+    slot: u32;
+    generation: u32;
+}
+
+public data ImportSymbolEntry [copy] {
+    alive: bool;
+    generation: u32;
+}
+
+public data ImageImportRecord [copy] {
+    symbol_handle: ImportSymbolHandle;
+    has_plan: bool;
+    locator_id: u64;
+}
+
+public machine slot_thunk_byte_count(
+    arch: u8
+) -> u64
+    reaches none
+{
+    match arch == |tp|::ARCH_X86_64 {
+        true -> X86_64_SLOT_THUNK_BYTES,
+        false ->
+            match arch == |tp|::ARCH_AARCH64 {
+                true -> AARCH64_SLOT_THUNK_BYTES,
+                false -> 0u64
+            }
+    }
+}
+
+public machine slot_thunk_alignment(
+    arch: u8
+) -> u64
+    reaches none
+{
+    match arch == |tp|::ARCH_X86_64 {
+        true -> 1u64,
+        false ->
+            match arch == |tp|::ARCH_AARCH64 {
+                true -> 4u64,
+                false -> 0u64
+            }
+    }
+}
+
+public machine slot_thunk_range_ok(
+    arch: u8,
+    text_offset: u64,
+    text_len: u64
+) -> u8
+    reaches none
+{
+    let width: u64 = slot_thunk_byte_count(arch);
+    let align: u64 = slot_thunk_alignment(arch);
+    match width == 0u64 || align == 0u64 {
+        true -> THUNK_ERR_UNSUPPORTED_ARCH,
+        false ->
+            match text_offset % align != 0u64 {
+                true -> THUNK_ERR_ALIGNMENT,
+                false ->
+                    match text_len >= width && text_offset <= text_len - width {
+                        true -> THUNK_OK,
+                        false -> THUNK_ERR_BOUNDS
+                    }
+            }
+    }
+}
+
+// Checks whether `text[text_offset..text_offset + width]` holds a canonical
+// slot-branch thunk for `arch` (`ff 25 <disp32>` on x86-64, or
+// `ADRP x16, #page; LDR x16, [x16, #off]; BR x16` on AArch64).
+public machine is_canonical_slot_thunk(
+    arch: u8,
+    text: @[u8],
+    text_offset: u64
+) -> bool
+    reaches none
+{
+    match arch == |tp|::ARCH_X86_64 {
+        true ->
+            match text.length >= 6u64 && text_offset <= text.length - 6u64 {
+                false -> false,
+                true -> text[text_offset] == 0xffu8 && text[text_offset + 1u64] == 0x25u8
+            },
+        false ->
+            match arch == |tp|::ARCH_AARCH64 {
+                true ->
+                    match text.length >= 12u64 && text_offset <= text.length - 12u64 && text_offset % 4u64 == 0u64 {
+                        false -> false,
+                        true -> {
+                            let adrp: u32 = |cb|::u32_from_le_bytes(
+                                text[text_offset],
+                                text[text_offset + 1u64],
+                                text[text_offset + 2u64],
+                                text[text_offset + 3u64]
+                            );
+                            let ldr: u32 = |cb|::u32_from_le_bytes(
+                                text[text_offset + 4u64],
+                                text[text_offset + 5u64],
+                                text[text_offset + 6u64],
+                                text[text_offset + 7u64]
+                            );
+                            let br: u32 = |cb|::u32_from_le_bytes(
+                                text[text_offset + 8u64],
+                                text[text_offset + 9u64],
+                                text[text_offset + 10u64],
+                                text[text_offset + 11u64]
+                            );
+                            (adrp & 0x9f00001fu32) == 0x90000010u32 && (ldr & 0xffc003ffu32) == 0xf9400210u32 && br == 0xd61f0200u32
+                        }
+                    },
+                false -> false
+            }
+    }
+}
+
+// Patches an installed slot thunk at `text_offset` so it branches through
+// `slot_address` (mirrors `FinalImage::patch_slot_thunk`).
+public machine patch_slot_thunk(
+    arch: u8,
+    text: @mutable [u8],
+    text_offset: u64,
+    thunk_address: u64,
+    slot_address: u64
+) -> u8
+    reaches none
+{
+    let rng: u8 = slot_thunk_range_ok(arch, text_offset, text.length);
+    match rng != THUNK_OK {
+        true -> rng,
+        false ->
+            match arch == |tp|::ARCH_X86_64 {
+                true -> patch_x64(text, text_offset, thunk_address, slot_address),
+                false ->
+                    match arch == |tp|::ARCH_AARCH64 {
+                        true -> patch_a64(text, text_offset, thunk_address, slot_address),
+                        false -> THUNK_ERR_UNSUPPORTED_ARCH
+                    }
+            }
+    }
+
+    machine patch_x64(
+        buf: @mutable [u8],
+        off: u64,
+        thunk_addr: u64,
+        slot_addr: u64
+    ) -> u8
+        reaches none
+    {
+        match buf.length >= 6u64 && off <= buf.length - 6u64 && thunk_addr <= 18446744073709551609u64 {
+            false -> THUNK_ERR_BOUNDS,
+            true ->
+                match buf[off] != 0xffu8 || buf[off + 1u64] != 0x25u8 {
+                    true -> THUNK_ERR_NOT_CANONICAL,
+                    false -> {
+                        let next_rip: u64 = thunk_addr + 6u64;
+                        match slot_addr >= next_rip {
+                            true -> {
+                                let diff: u64 = slot_addr - next_rip;
+                                match diff > 2147483647u64 {
+                                    true -> THUNK_ERR_RANGE,
+                                    false -> {
+                                        let disp: [u8; 4] = |cb|::u32_to_le_bytes(diff as u32);
+                                        buf[off + 2u64] = disp[0];
+                                        buf[off + 3u64] = disp[1];
+                                        buf[off + 4u64] = disp[2];
+                                        buf[off + 5u64] = disp[3];
+                                        THUNK_OK
+                                    }
+                                }
+                            },
+                            false -> {
+                                let back: u64 = next_rip - slot_addr;
+                                match back == 0u64 || back > 2147483648u64 {
+                                    true -> THUNK_ERR_RANGE,
+                                    false -> {
+                                        let raw: u32 = (4294967296u64 - back) as u32;
+                                        let disp: [u8; 4] = |cb|::u32_to_le_bytes(raw);
+                                        buf[off + 2u64] = disp[0];
+                                        buf[off + 3u64] = disp[1];
+                                        buf[off + 4u64] = disp[2];
+                                        buf[off + 5u64] = disp[3];
+                                        THUNK_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine patch_a64(
+        buf: @mutable [u8],
+        off: u64,
+        thunk_addr: u64,
+        slot_addr: u64
+    ) -> u8
+        reaches none
+    {
+        match buf.length >= 12u64 && off <= buf.length - 12u64 && slot_addr % 8u64 == 0u64 {
+            false -> THUNK_ERR_ALIGNMENT,
+            true -> {
+                let adrp_in: u32 = |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64]);
+                let ldr_in: u32 = |cb|::u32_from_le_bytes(buf[off + 4u64], buf[off + 5u64], buf[off + 6u64], buf[off + 7u64]);
+                let br_in: u32 = |cb|::u32_from_le_bytes(buf[off + 8u64], buf[off + 9u64], buf[off + 10u64], buf[off + 11u64]);
+                match (adrp_in & 0x9f00001fu32) != 0x90000010u32 || (ldr_in & 0xffc003ffu32) != 0xf9400210u32 || br_in != 0xd61f0200u32 {
+                    true -> THUNK_ERR_NOT_CANONICAL,
+                    false -> {
+                        let src_page: u64 = thunk_addr >> 12u64;
+                        let dst_page: u64 = slot_addr >> 12u64;
+                        let page_off: u64 = (slot_addr & 4095u64) >> 3u64;
+                        match page_off >= 512u64 {
+                            true -> THUNK_ERR_RANGE,
+                            false -> {
+                                let ldr_out: u32 = (ldr_in & 0xffc003ffu32) | ((page_off as u32) << 10u32);
+                                match dst_page >= src_page {
+                                    true -> {
+                                        let delta: u64 = dst_page - src_page;
+                                        match delta > 1048575u64 {
+                                            true -> THUNK_ERR_RANGE,
+                                            false -> write_a64(buf, off, adrp_in, delta as u32, ldr_out)
+                                        }
+                                    },
+                                    false -> {
+                                        let back: u64 = src_page - dst_page;
+                                        match back > 1048576u64 {
+                                            true -> THUNK_ERR_RANGE,
+                                            false -> {
+                                                let imm21: u32 = (2097152u64 - back) as u32;
+                                                write_a64(buf, off, adrp_in, imm21, ldr_out)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_a64(
+        buf: @mutable [u8],
+        off: u64,
+        adrp_in: u32,
+        imm21: u32,
+        ldr_out: u32
+    ) -> u8
+        requires buf.length >= 12u64 && off <= buf.length - 12u64
+        reaches none
+    {
+        let immlo: u32 = (imm21 & 3u32) << 29u32;
+        let immhi: u32 = ((imm21 >> 2u32) & 0x7ffffu32) << 5u32;
+        let adrp_out: u32 = (adrp_in & 0x9f00001fu32) | immlo | immhi;
+        let ab: [u8; 4] = |cb|::u32_to_le_bytes(adrp_out);
+        let lb: [u8; 4] = |cb|::u32_to_le_bytes(ldr_out);
+        buf[off] = ab[0];
+        buf[off + 1u64] = ab[1];
+        buf[off + 2u64] = ab[2];
+        buf[off + 3u64] = ab[3];
+        buf[off + 4u64] = lb[0];
+        buf[off + 5u64] = lb[1];
+        buf[off + 6u64] = lb[2];
+        buf[off + 7u64] = lb[3];
+        THUNK_OK
+    }
+}
+
+// Validates that an installed slot thunk kept its canonical branch bytes and
+// executable-region footprint record (mirrors `FinalImage::validate_slot_thunk`).
+public machine validate_slot_thunk(
+    arch: u8,
+    text: @[u8],
+    text_offset: u64,
+    symbol_id: u32,
+    expected_footprint_hash: u64,
+    regions: @[ThunkRegionRecord]
+) -> u8
+    reaches none
+{
+    let rng: u8 = slot_thunk_range_ok(arch, text_offset, text.length);
+    match rng != THUNK_OK {
+        true -> rng,
+        false ->
+            match !is_canonical_slot_thunk(arch, text, text_offset) {
+                true -> THUNK_ERR_NOT_CANONICAL,
+                false -> find_region(regions, text_offset, slot_thunk_byte_count(arch), symbol_id, expected_footprint_hash, 0u64)
+            }
+    }
+
+    machine find_region(
+        regs: @[ThunkRegionRecord],
+        off: u64,
+        width: u64,
+        sym_id: u32,
+        exp_fp: u64,
+        idx: u64
+    ) -> u8
+        requires idx <= regs.length
+        reaches none
+        terminates by regs.length - idx
+    {
+        transition idx < regs.length {
+            false -> THUNK_ERR_MISSING_REGION,
+            true -> {
+                let r: ThunkRegionRecord = regs[idx];
+                match r.origin == EXEC_ORIGIN_IMPORT_THUNK && r.section_offset == off && r.byte_count == width && r.symbol_id == sym_id {
+                    false -> find_region(regs, off, width, sym_id, exp_fp, idx + 1u64),
+                    true ->
+                        match r.has_footprint && r.footprint_hash == exp_fp {
+                            true -> THUNK_OK,
+                            false -> THUNK_ERR_FOOTPRINT_MISMATCH
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Validates that the image's import rows form a 1:1 bijection with the closed
+// encoded import program (mirrors `FinalImage::validate_import_program` using
+// O(1) dense symbol-slot duplicate detection instead of O(I^2) linear rescans).
+public machine validate_import_program(
+    image_arch: u8,
+    image_format: u8,
+    prog_arch: u8,
+    prog_format: u8,
+    prog_has_resolver: bool,
+    symbols: @[ImportSymbolEntry],
+    imports: @[ImageImportRecord],
+    prog_locators: @[u64],
+    seen_slot: @mutable [u8]
+) -> u8
+    reaches none
+{
+    match prog_arch != image_arch || prog_format != image_format {
+        true -> PROG_ERR_TARGET_MISMATCH,
+        false ->
+            match prog_locators.length != imports.length {
+                true -> PROG_ERR_ROSTER_COUNT,
+                false ->
+                    match seen_slot.length < symbols.length {
+                        true -> PROG_ERR_CAPACITY,
+                        false -> {
+                            let _z: u64 = zero_seen(seen_slot, 0u64, symbols.length);
+                            let check: u8 = check_rows(symbols, imports, prog_locators, seen_slot, 0u64);
+                            match check != PROG_OK {
+                                true -> check,
+                                false -> {
+                                    let resolver_required: bool = image_format == OBJ_FMT_ELF && prog_locators.length > 0u64;
+                                    match prog_has_resolver == resolver_required {
+                                        true -> PROG_OK,
+                                        false -> PROG_ERR_RESOLVER_MISMATCH
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine zero_seen(
+        buf: @mutable [u8],
+        idx: u64,
+        count: u64
+    ) -> u64
+        requires count <= buf.length && idx <= count
+        reaches none
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> idx,
+            true -> {
+                buf[idx] = 0u8;
+                zero_seen(buf, idx + 1u64, count)
+            }
+        }
+    }
+
+    machine has_body(
+        locs: @[u64],
+        target_loc: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= locs.length
+        reaches none
+        terminates by locs.length - idx
+    {
+        transition idx < locs.length {
+            false -> false,
+            true ->
+                match locs[idx] == target_loc {
+                    true -> true,
+                    false -> has_body(locs, target_loc, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_rows(
+        syms: @[ImportSymbolEntry],
+        imps: @[ImageImportRecord],
+        locs: @[u64],
+        seen: @mutable [u8],
+        idx: u64
+    ) -> u8
+        requires seen.length >= syms.length && idx <= imps.length
+        reaches none
+        terminates by imps.length - idx
+    {
+        transition idx < imps.length {
+            false -> PROG_OK,
+            true -> {
+                let row: ImageImportRecord = imps[idx];
+                let slot: u64 = row.symbol_handle.slot as u64;
+                match row.symbol_handle.valid && slot < syms.length {
+                    false -> PROG_ERR_INVALID_SYMBOL,
+                    true -> {
+                        let sym: ImportSymbolEntry = syms[slot];
+                        match sym.alive && sym.generation == row.symbol_handle.generation {
+                            false -> PROG_ERR_INVALID_SYMBOL,
+                            true ->
+                                match seen[slot] != 0u8 {
+                                    true -> PROG_ERR_DUPLICATE_IMPORT,
+                                    false ->
+                                        match !row.has_plan {
+                                            true -> PROG_ERR_MISSING_PLAN,
+                                            false ->
+                                                match !has_body(locs, row.locator_id, 0u64) {
+                                                    true -> PROG_ERR_MISSING_BODY,
+                                                    false -> {
+                                                        seen[slot] = 1u8;
+                                                        check_rows(syms, imps, locs, seen, idx + 1u64)
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

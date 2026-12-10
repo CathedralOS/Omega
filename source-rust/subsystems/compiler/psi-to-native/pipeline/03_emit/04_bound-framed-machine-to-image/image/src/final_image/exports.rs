@@ -25,16 +25,19 @@ pub fn validate_shared_library_exports(
     if exports.is_empty() {
         return Err("shared library has no selected exports");
     }
-    for (position, export) in exports.iter().enumerate() {
+    let check_duplicates = exports.len() > 1;
+    let mut ordinals: Vec<u16> = Vec::new();
+    let mut names: Vec<&[u8]> = Vec::new();
+    if check_duplicates {
+        names.reserve(exports.len());
+    }
+    for export in exports {
         if let Some(ordinal) = export.ordinal {
             if !allow_ordinals || ordinal == 0 {
                 return Err("shared library has unsupported or zero export ordinal");
             }
-            if exports[..position]
-                .iter()
-                .any(|prior| prior.ordinal == Some(ordinal))
-            {
-                return Err("shared library has duplicate export ordinal");
+            if check_duplicates {
+                ordinals.push(ordinal);
             }
         }
         if export.name.is_empty() {
@@ -45,11 +48,8 @@ pub fn validate_shared_library_exports(
             if export.name.contains(&0) {
                 return Err("shared library export name contains a NUL byte");
             }
-            if exports[..position]
-                .iter()
-                .any(|prior| prior.name == export.name)
-            {
-                return Err("shared library has duplicate export name");
+            if check_duplicates {
+                names.push(export.name.as_slice());
             }
         }
         if !image.symbol_table.symbols.is_valid(export.symbol) {
@@ -77,6 +77,18 @@ pub fn validate_shared_library_exports(
             return Err(
                 "shared library export is not a complete emitted text function or initialized data object",
             );
+        }
+    }
+    if ordinals.len() > 1 {
+        ordinals.sort_unstable();
+        if ordinals.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("shared library has duplicate export ordinal");
+        }
+    }
+    if names.len() > 1 {
+        names.sort_unstable();
+        if names.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("shared library has duplicate export name");
         }
     }
     Ok(())

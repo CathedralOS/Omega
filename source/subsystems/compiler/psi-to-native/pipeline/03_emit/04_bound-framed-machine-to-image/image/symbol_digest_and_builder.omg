@@ -1,0 +1,339 @@
+// Strong BLAKE3 symbol-table digest and dense FinalImage builder passes.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image/src/{final_image/symbols.rs,builder/{builder.rs,copies.rs,sections.rs}}` 1:1.
+
+use {wire}/digest_encoder.omg as de;
+use imports_and_thunks.omg as it;
+
+public const BUILD_SEC_NONE: u8 = 0u8;
+public const BUILD_SEC_TEXT: u8 = 1u8;
+public const BUILD_SEC_DATA: u8 = 2u8;
+public const BUILD_SEC_BSS: u8 = 3u8;
+
+public const BUILD_SYM_FUNCTION: u8 = 1u8;
+public const BUILD_SYM_IMPORT: u8 = 2u8;
+public const BUILD_SYM_OBJECT: u8 = 3u8;
+
+public const NORM_UNSET: u32 = 4294967295u32;
+
+public data DigestSymbolRow [copy] {
+    handle: |it|::ImportSymbolHandle;
+    name_start: u64;
+    name_len: u64;
+    section: u8;
+    offset: u64;
+    size: u64;
+    kind: u8;
+}
+
+public data ObjectSectionRow [copy] {
+    kind: u8;
+    size: u64;
+    alignment: u64;
+}
+
+public data SectionStats [copy] {
+    size: u64;
+    alignment: u64;
+}
+
+public data NormalizedImportEntry [copy] {
+    symbol_handle: |it|::ImportSymbolHandle;
+    locator_id: u64;
+}
+
+public data ObjectRelocInput [copy] {
+    section: u8;
+    offset: u64;
+    byte_width: u64;
+    symbol_handle: |it|::ImportSymbolHandle;
+    addend: i64;
+    kind: u8;
+}
+
+// Computes the exact domain-separated BLAKE3 digest for a FinalImage symbol
+// table (`omega.final-image-symbol-table.blake3.v1\0`), mirroring
+// `final_image_symbol_digest` in `final_image/symbols.rs` byte-for-byte.
+public machine final_image_symbol_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    arch_tag: u8,
+    object_format_tag: u8,
+    pointer_size: u64,
+    pointer_alignment: u64,
+    entry_symbol: |it|::ImportSymbolHandle,
+    symbols: @[DigestSymbolRow],
+    name_pool: @[u8],
+    out_digest: @mutable [u8]
+) -> bool
+    requires out_digest.length >= 32u64
+    reaches none
+    terminates?
+{
+    let domain: [u8; 41] = "omega.final-image-symbol-table.blake3.v1\0";
+    |de|::dde_init(enc, @domain[..]);
+    |de|::dde_byte(enc, arch_tag);
+    |de|::dde_byte(enc, object_format_tag);
+    |de|::dde_u64(enc, pointer_size);
+    |de|::dde_u64(enc, pointer_alignment);
+    digest_handle(enc, entry_symbol);
+    |de|::dde_u64(enc, symbols.length);
+    match feed_symbols(enc, symbols, name_pool, 0u64) {
+        false -> false,
+        true -> {
+            let d: [u8; 32] = |de|::dde_finish(enc);
+            let _c: u64 = copy32(@d[..], out_digest, 0u64);
+            true
+        }
+    }
+
+    machine digest_handle(
+        e: @mutable |de|::DomainDigestEncoder,
+        h: |it|::ImportSymbolHandle
+    )
+        reaches none
+        terminates?
+    {
+        let valid_b: u8 = match h.valid {
+            true -> 1u8,
+            false -> 0u8
+        };
+        |de|::dde_byte(e, valid_b);
+        |de|::dde_u64(e, h.slot as u64);
+        |de|::dde_u64(e, h.generation as u64);
+    }
+
+    machine feed_symbols(
+        e: @mutable |de|::DomainDigestEncoder,
+        syms: @[DigestSymbolRow],
+        pool: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= syms.length
+        reaches none
+        terminates?
+    {
+        transition idx < syms.length {
+            false -> true,
+            true -> {
+                let s: DigestSymbolRow = syms[idx];
+                match s.name_len <= pool.length && s.name_start <= pool.length - s.name_len {
+                    false -> false,
+                    true -> {
+                        digest_handle(e, s.handle);
+                        |de|::dde_u64(e, s.name_len);
+                        |de|::dde_raw(e, @pool[s.name_start..s.name_start + s.name_len]);
+                        |de|::dde_byte(e, s.section);
+                        |de|::dde_u64(e, s.offset);
+                        |de|::dde_u64(e, s.size);
+                        |de|::dde_byte(e, s.kind);
+                        feed_symbols(e, syms, pool, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy32(
+        src: @[u8],
+        dst: @mutable [u8],
+        i: u64
+    ) -> u64
+        requires src.length == 32u64 && dst.length >= 32u64 && i <= 32u64
+        reaches none
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            false -> i,
+            true -> {
+                dst[i] = src[i];
+                copy32(src, dst, i + 1u64)
+            }
+        }
+    }
+}
+
+// Queries a section's size and alignment (defaulting to size=0, alignment=1),
+// mirroring `builder/sections.rs`.
+public machine section_size_and_alignment(
+    sections: @[ObjectSectionRow],
+    kind: u8
+) -> SectionStats
+    reaches none
+{
+    scan(sections, kind, 0u64)
+
+    machine scan(
+        secs: @[ObjectSectionRow],
+        k: u8,
+        idx: u64
+    ) -> SectionStats
+        requires idx <= secs.length
+        reaches none
+        terminates by secs.length - idx
+    {
+        transition idx < secs.length {
+            false -> SectionStats { size: 0u64, alignment: 1u64 },
+            true ->
+                match secs[idx].kind == k {
+                    true -> SectionStats { size: secs[idx].size, alignment: secs[idx].alignment },
+                    false -> scan(secs, k, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Copies import symbols into `out_imports` while joining them with
+// `normalized_imports` via an O(S + I) dense slot table instead of O(I^2)
+// linear scans (mirrors `builder/copies.rs::copy_object_imports`).
+public machine copy_object_imports_dense(
+    symbols: @[DigestSymbolRow],
+    normalized_imports: @[NormalizedImportEntry],
+    norm_by_slot: @mutable [u32],
+    out_imports: @mutable [|it|::ImageImportRecord]
+) -> u64
+    ensures result <= out_imports.length
+    reaches none
+{
+    match norm_by_slot.length >= symbols.length && normalized_imports.length < 4294967295u64 {
+        false -> 0u64,
+        true -> {
+            let _z: u64 = clear_u32(norm_by_slot, 0u64, symbols.length);
+            let _f: u64 = index_normalized(normalized_imports, norm_by_slot, 0u64);
+            collect(symbols, normalized_imports, @norm_by_slot[0..symbols.length], out_imports, 0u64, 0u64)
+        }
+    }
+
+    machine clear_u32(
+        buf: @mutable [u32],
+        idx: u64,
+        count: u64
+    ) -> u64
+        requires count <= buf.length && idx <= count
+        reaches none
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> idx,
+            true -> {
+                buf[idx] = NORM_UNSET;
+                clear_u32(buf, idx + 1u64, count)
+            }
+        }
+    }
+
+    machine index_normalized(
+        norms: @[NormalizedImportEntry],
+        table: @mutable [u32],
+        idx: u64
+    ) -> u64
+        requires norms.length < 4294967295u64 && idx <= norms.length
+        reaches none
+        terminates by norms.length - idx
+    {
+        transition idx < norms.length {
+            false -> idx,
+            true -> {
+                let n: NormalizedImportEntry = norms[idx];
+                let slot: u64 = n.symbol_handle.slot as u64;
+                match n.symbol_handle.valid && slot < table.length && table[slot] == NORM_UNSET {
+                    true -> {
+                        table[slot] = idx as u32;
+                        index_normalized(norms, table, idx + 1u64)
+                    },
+                    false -> index_normalized(norms, table, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine collect(
+        syms: @[DigestSymbolRow],
+        norms: @[NormalizedImportEntry],
+        table: @[u32],
+        out: @mutable [|it|::ImageImportRecord],
+        idx: u64,
+        out_idx: u64
+    ) -> u64
+        requires table.length == syms.length && idx <= syms.length && out_idx <= out.length
+        ensures result <= out.length
+        reaches none
+        terminates by syms.length - idx
+    {
+        transition idx < syms.length && out_idx < out.length {
+            false -> out_idx,
+            true -> {
+                let s: DigestSymbolRow = syms[idx];
+                match s.kind != BUILD_SYM_IMPORT {
+                    true -> collect(syms, norms, table, out, idx + 1u64, out_idx),
+                    false -> {
+                        let slot: u64 = s.handle.slot as u64;
+                        let matched: bool = s.handle.valid && slot < table.length && table[slot] != NORM_UNSET && (table[slot] as u64) < norms.length
+                            && norms[table[slot] as u64].symbol_handle.valid && norms[table[slot] as u64].symbol_handle.slot == s.handle.slot
+                            && norms[table[slot] as u64].symbol_handle.generation == s.handle.generation;
+                        match matched {
+                            true -> {
+                                let ni: u64 = table[slot] as u64;
+                                out[out_idx] = |it|::ImageImportRecord {
+                                    symbol_handle: s.handle,
+                                    has_plan: true,
+                                    locator_id: norms[ni].locator_id
+                                };
+                                collect(syms, norms, table, out, idx + 1u64, out_idx + 1u64)
+                            },
+                            false -> {
+                                out[out_idx] = |it|::ImageImportRecord { symbol_handle: s.handle, has_plan: false, locator_id: 0u64 };
+                                collect(syms, norms, table, out, idx + 1u64, out_idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Copies object relocations while replacing stale or invalid symbol handles
+// with an invalid handle (mirrors `builder/copies.rs::copy_object_relocations`).
+public machine copy_object_relocations_validated(
+    symbols: @[|it|::ImportSymbolEntry],
+    relocations: @[ObjectRelocInput],
+    out_relocs: @mutable [ObjectRelocInput]
+) -> u64
+    ensures result <= out_relocs.length
+    reaches none
+{
+    loop (symbols, relocations, out_relocs, 0u64)
+
+    machine loop(
+        syms: @[|it|::ImportSymbolEntry],
+        rels: @[ObjectRelocInput],
+        out: @mutable [ObjectRelocInput],
+        idx: u64
+    ) -> u64
+        requires idx <= rels.length && idx <= out.length
+        ensures result <= out.length
+        reaches none
+        terminates by rels.length - idx
+    {
+        transition idx < rels.length && idx < out.length {
+            false -> idx,
+            true -> {
+                let r: ObjectRelocInput = rels[idx];
+                let slot: u64 = r.symbol_handle.slot as u64;
+                let live: bool = r.symbol_handle.valid && slot < syms.length && syms[slot].alive && syms[slot].generation == r.symbol_handle.generation;
+                let clean_handle: |it|::ImportSymbolHandle = match live {
+                    true -> r.symbol_handle,
+                    false -> |it|::ImportSymbolHandle { valid: false, slot: 0u32, generation: 0u32 }
+                };
+                out[idx] = ObjectRelocInput {
+                    section: r.section,
+                    offset: r.offset,
+                    byte_width: r.byte_width,
+                    symbol_handle: clean_handle,
+                    addend: r.addend,
+                    kind: r.kind
+                };
+                loop (syms, rels, out, idx + 1u64)
+            }
+        }
+    }
+}
