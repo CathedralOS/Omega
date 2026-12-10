@@ -85,6 +85,15 @@ machine Main::namespace_fits(@mutable self, source: @[u8], path: OmegaRelativeSp
     }
 }
 
+// The remaining sealed input contains the row tables followed by one borrowed
+// arena. Subtract the bounded table size so a near-maximum declared arena
+// cannot overflow an addition. Only a byte-matched v2 deployment can exceed
+// the guest input budget, and its approved frame bounds the complete arena.
+machine Main::source_payload_fits(@mutable self, remaining: @[u8], table_bytes: i32, deployment: @[u8]) -> i32 {
+    return (table_bytes <= remaining.len) && (remaining.len - table_bytes == self.length) &&
+        ((self.length <= 8388608) || ((self.has_builds == 1) && (self.length <= deployment.len)));
+}
+
 machine Main::main(@mutable self) {
     self.construct_standalone("");
 }
@@ -146,7 +155,7 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
         self.length = self.word();
         transition (packages > 0) && (packages <= 64) &&
             (self.compiler.parser.sources.dependency_count <= 256) &&
-            (self.compiler.parser.sources.unit_count <= 512) && (self.length <= 8388608) {
+            (self.compiler.parser.sources.unit_count <= 512) {
             true -> build_layout()
             _ -> self.console.exit_process(3)
         }
@@ -154,13 +163,21 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
     machine build_layout() {
         transition self.has_builds {
             1 -> build_count(self.word())
-            _ -> package(0)
+            _ -> rows(0)
         }
     }
     machine build_count(count: i32) {
         self.build_count = count;
         transition (count > 0) && (count <= 512) && (self.entry_unit < self.compiler.parser.sources.unit_count) {
-            true -> package(0)
+            true -> rows(self.compiler.parser.sources.package_count * 8 + count * 20)
+            _ -> self.console.exit_process(3)
+        }
+    }
+    machine rows(build_bytes: i32) {
+        let table_bytes: i32 = self.compiler.parser.sources.package_count * 12 +
+            self.compiler.parser.sources.dependency_count * 16 + self.compiler.parser.sources.unit_count * 20 + build_bytes;
+        transition self.source_payload_fits(self.console.remaining_input, table_bytes, deployment) {
+            1 -> package(0)
             _ -> self.console.exit_process(3)
         }
     }

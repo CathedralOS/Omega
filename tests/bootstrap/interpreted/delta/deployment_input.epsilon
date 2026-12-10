@@ -4,7 +4,7 @@ boundary trait Console {
     machine read_byte() -> i32;
     machine write_line(text: @[u8]);
 }
-data Main { console: Console; }
+data Main { console: Console; length: i32; has_builds: i32; }
 
 machine Main::main(@mutable self) {
     let input: @[u8] = self.console.remaining_input;
@@ -16,5 +16,35 @@ machine Main::main(@mutable self) {
     self.console.write_byte(input[4]);
     self.console.write_byte(self.console.read_byte());
     self.console.write_byte(input[length - 1]);
+    // Observe the constructor's payload gate separately from Build evaluation.
+    let tables: i32 = 20 * self.word_at(input, 8) + 16 * self.word_at(input, 12)
+        + 20 * self.word_at(input, 16) + 20 * self.word_at(input, 36);
+    let remaining: @[u8] = input[40..length];
+    self.length = self.word_at(input, 32);
+    self.has_builds = 1;
+    self.console.write_byte(self.source_payload_fits(remaining, tables, input));
+    self.console.write_byte(self.source_payload_fits(remaining, tables, ""));
+    self.console.write_byte(self.source_payload_fits(remaining, tables, input[0..self.length - 1]));
+    self.has_builds = 0;
+    self.console.write_byte(self.source_payload_fits(remaining, tables, input));
+    self.has_builds = 1;
+    self.console.write_byte(self.source_payload_fits(input[40..length - 1], tables, input));
+    self.console.write_byte(self.source_payload_fits(input[39..length], tables, input));
+    self.console.write_byte(self.source_payload_fits(remaining, remaining.len + 1, input));
+    transition self.length > 8388608 { true -> self.limits(input) _ -> self.finish() }
+}
+machine Main::limits(@mutable self, input: @[u8]) {
+    self.length = 8388608;
+    self.console.write_byte(self.source_payload_fits(input[0..8388608], 0, ""));
+    self.length = 8388609;
+    self.console.write_byte(self.source_payload_fits(input[0..8388609], 0, ""));
+    self.console.write_byte(self.source_payload_fits(input[0..8388609], 0, input));
+    self.finish();
+}
+machine Main::finish(@mutable self) {
     self.console.exit_process(42);
+}
+
+machine Main::word_at(@mutable self, input: @[u8], at: i32) -> i32 {
+    return input[at] + input[at + 1] * 256 + input[at + 2] * 65536 + input[at + 3] * 16777216;
 }

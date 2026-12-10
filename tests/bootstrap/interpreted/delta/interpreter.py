@@ -13,6 +13,7 @@ from compiled import (
     ROOT, add_invocation_budget, execute, gamma_program, gamma_request as frame, pack, reconstruct, shell,
 )
 from conformance.vectors import epsilon_observations, epsilon_request, epsilon_syntax_controls
+from independent.product_wire import declarations
 from interpreted.delta.character_literals import character_programs, invalid_characters
 
 HERE = Path(__file__).resolve().parent
@@ -141,6 +142,22 @@ def epsilon_cases(work):
         yield name, frame(evaluator, payload), expected
 
 
+def source_payload_case(closure, product):
+    if len(product) < 40 or product[:8] != struct.pack("<II", 0, 2):
+        raise ValueError("expected a complete version-two deployment header")
+    _, _, packages, edges, units, _, _, _, arena_size, builds = struct.unpack_from("<10I", product)
+    if arena_size == 0 or len(product) != 40 + 20 * (packages + units + builds) + 16 * edges + arena_size:
+        raise ValueError("expected complete row tables and a nonempty deployment arena")
+    admission, = declarations(ROOT / "bootstrap/omega/construct_omega.epsilon", ["machine Main::source_payload_fits("])
+    probe = (HERE / "deployment_input.epsilon").read_bytes() + admission + b"\n"
+    small = int(arena_size <= 8 * 1024 * 1024)
+    expected = struct.pack("<BiI", 0, 42, len(product)) + bytes([product[4], product[0], product[-1]])
+    expected += bytes([1, small, small, small, 0, 0, 0])
+    if not small:
+        expected += bytes([1, 0, 1])
+    return "deployment stdin view, read and constructor arena admission", epsilon_request(closure, probe, product), (0, expected)
+
+
 def evaluator_deployment_cases(closure, prepared):
     # Bind the controls to the checked interpreter and a whole_request.py deployment.
     if (prepared / "evaluator.delta").read_bytes() != closure:
@@ -150,9 +167,7 @@ def evaluator_deployment_cases(closure, prepared):
     request = (prepared / "whole.eereq").read_bytes()
     if product[:8] != struct.pack("<II", 0, 2) or request != epsilon_request(closure, source, product):
         raise ValueError("expected a matching version-two deployment and Epsilon evaluator request")
-    probe = (HERE / "deployment_input.epsilon").read_bytes()
-    expected = struct.pack("<BiI", 0, 42, len(product)) + bytes([product[4], product[0], product[-1]])
-    yield "deployment stdin view and read", epsilon_request(closure, probe, product), (0, expected)
+    yield source_payload_case(closure, product)
 
     altered = bytearray(request)
     altered[20] ^= 1
