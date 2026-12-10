@@ -1,0 +1,488 @@
+// Read final x86-64 instruction bytes and check selected operand contracts.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-x86_64/src/inspection.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {backend_target}/target_profile.omg as tp;
+use hosted_kernel.omg as hk;
+
+public const IMMEDIATE_PORT_READ_U8_WIDTH: u64 = 16u64;
+
+public data OptU32 [copy] {
+    some: bool;
+    value: u32;
+}
+
+public data OptU16 [copy] {
+    some: bool;
+    value: u16;
+}
+
+public data OptU8 [copy] {
+    some: bool;
+    value: u8;
+}
+
+public data PortWriteDecode [copy] {
+    some: bool;
+    port: u16;
+    value: u8;
+}
+
+public data FloatingControlSlots [copy] {
+    some: bool;
+    save_slot: u32;
+    restore_slot: u32;
+}
+
+public data OptMachineRegister [copy] {
+    some: bool;
+    register: |na|::MachineRegister;
+}
+
+public data WriteByteRegDecode [copy] {
+    some: bool;
+    register: u8;
+    displacement: u32;
+}
+
+public data WriteByteMachineDecode [copy] {
+    some: bool;
+    register: |na|::MachineRegister;
+    displacement: u32;
+}
+
+machine gpr_from_code(
+    code: u8
+) -> |na|::MachineRegister {
+    |na|::reg_x86_gpr(code & 15u8)
+}
+
+machine slice_eq_bytes(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> walk(a, b, 0u64)
+    }
+
+    machine walk(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length && i <= a.length
+        terminates?
+    {
+        transition i < a.length {
+            true -> {
+                transition a[i] == b[i] {
+                    true -> walk(a, b, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine decode_read_byte_prefix(
+    bytes: @[u8]
+) -> OptU32
+    requires bytes.length >= 26u64
+    terminates?
+{
+    let home: u32 = |cb|::u32_from_le_bytes(bytes[5u64], bytes[6u64], bytes[7u64], bytes[8u64]);
+    transition home > 4294967291u32 {
+        true -> OptU32 { some: false, value: 0u32 },
+        _ -> {
+            let payload: u32 = home + 4u32;
+            let p0: [u8; 5] = [49u8, 192u8, 137u8, 132u8, 36u8];
+            let p1: [u8; 3] = [137u8, 132u8, 36u8];
+            let p2: [u8; 6] = [49u8, 255u8, 72u8, 141u8, 180u8, 36u8];
+            let w12: u32 = |cb|::u32_from_le_bytes(bytes[12u64], bytes[13u64], bytes[14u64], bytes[15u64]);
+            let w22: u32 = |cb|::u32_from_le_bytes(bytes[22u64], bytes[23u64], bytes[24u64], bytes[25u64]);
+            let ok: bool = slice_eq_bytes(bytes[0u64..5u64], @p0[..]) && slice_eq_bytes(bytes[9u64..12u64], @p1[..]) && w12 == payload && slice_eq_bytes(
+                bytes[16u64..22u64],
+                @p2[..]
+            ) && w22 == payload;
+            OptU32 { some: ok, value: home }
+        }
+    }
+}
+
+machine decode_darwin_read_byte(
+    bytes: @[u8]
+) -> OptU32
+    terminates?
+{
+    transition bytes.length != |hk|::DARWIN_READ_BYTE_LEAF_BYTES {
+        true -> OptU32 { some: false, value: 0u32 },
+        _ -> {
+            let pre: OptU32 = decode_read_byte_prefix(bytes);
+            transition !pre.some {
+                true -> pre,
+                _ -> {
+                    let mid: [u8; 29] = [
+                        186u8,
+                        1u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        184u8,
+                        3u8,
+                        0u8,
+                        0u8,
+                        2u8,
+                        15u8,
+                        5u8,
+                        114u8,
+                        25u8,
+                        72u8,
+                        131u8,
+                        248u8,
+                        0u8,
+                        116u8,
+                        21u8,
+                        72u8,
+                        131u8,
+                        248u8,
+                        1u8,
+                        117u8,
+                        13u8,
+                        199u8,
+                        132u8,
+                        36u8
+                    ];
+                    let tail: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 235u8, 2u8, 15u8, 11u8];
+                    let w55: u32 = |cb|::u32_from_le_bytes(bytes[55u64], bytes[56u64], bytes[57u64], bytes[58u64]);
+                    let ok: bool = slice_eq_bytes(bytes[26u64..55u64], @mid[..]) && w55 == pre.value && slice_eq_bytes(bytes[59u64..67u64], @tail[..]);
+                    OptU32 { some: ok, value: pre.value }
+                }
+            }
+        }
+    }
+}
+
+machine decode_linux_read_byte(
+    bytes: @[u8]
+) -> OptU32
+    terminates?
+{
+    transition bytes.length != 62u64 {
+        true -> OptU32 { some: false, value: 0u32 },
+        _ -> {
+            let pre: OptU32 = decode_read_byte_prefix(bytes);
+            transition !pre.some {
+                true -> pre,
+                _ -> {
+                    let mid: [u8; 24] = [
+                        186u8,
+                        1u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        49u8,
+                        192u8,
+                        15u8,
+                        5u8,
+                        72u8,
+                        131u8,
+                        248u8,
+                        0u8,
+                        116u8,
+                        21u8,
+                        72u8,
+                        131u8,
+                        248u8,
+                        1u8,
+                        117u8,
+                        13u8,
+                        199u8,
+                        132u8,
+                        36u8
+                    ];
+                    let tail: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 235u8, 2u8, 15u8, 11u8];
+                    let w50: u32 = |cb|::u32_from_le_bytes(bytes[50u64], bytes[51u64], bytes[52u64], bytes[53u64]);
+                    let ok: bool = slice_eq_bytes(bytes[26u64..50u64], @mid[..]) && w50 == pre.value && slice_eq_bytes(bytes[54u64..62u64], @tail[..]);
+                    OptU32 { some: ok, value: pre.value }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_hosted_read_byte_operand(
+    target: |tp|::NativeTarget,
+    bytes: @[u8]
+) -> OptU32
+    terminates?
+{
+    transition |tp|::native_target_eq(target, |tp|::target_macos_x64()) {
+        true -> decode_darwin_read_byte(bytes),
+        _ -> {
+            transition |tp|::native_target_eq(target, |tp|::target_linux_x64()) {
+                true -> decode_linux_read_byte(bytes),
+                _ -> OptU32 { some: false, value: 0u32 }
+            }
+        }
+    }
+}
+
+public machine decode_x86_64_selected_hosted_read_byte(
+    target: |tp|::NativeTarget,
+    bytes: @[u8]
+) -> OptU32
+    terminates?
+{
+    let r: OptU32 = decode_hosted_read_byte_operand(target, bytes);
+    transition r.some && (r.value % 4u32) == 0u32 && r.value <= 2147483640u32 {
+        true -> r,
+        _ -> OptU32 { some: false, value: 0u32 }
+    }
+}
+
+machine decode_port_prefix(
+    bytes: @[u8]
+) -> OptU16
+    requires bytes.length >= 13u64
+{
+    let ok: bool = bytes[0u64] == 73u8 && bytes[1u64] == 186u8 && bytes[4u64] == 0u8 && bytes[5u64] == 0u8 && bytes[6u64] == 0u8 && bytes[7u64] == 0u8
+        && bytes[8u64] == 0u8 && bytes[9u64] == 0u8 && bytes[10u64] == 68u8 && bytes[11u64] == 137u8 && bytes[12u64] == 210u8;
+    let port: u16 = |cb|::u16_from_le_bytes(bytes[2u64], bytes[3u64]);
+    OptU16 { some: ok, value: port }
+}
+
+public machine decode_immediate_port_write(
+    bytes: @[u8]
+) -> PortWriteDecode {
+    transition bytes.length != 27u64 {
+        true -> PortWriteDecode { some: false, port: 0u16, value: 0u8 },
+        _ -> {
+            let pre: OptU16 = decode_port_prefix(bytes);
+            let ok: bool = pre.some && bytes[13u64] == 73u8 && bytes[14u64] == 187u8 && bytes[16u64] == 0u8 && bytes[17u64] == 0u8 && bytes[18u64] == 0u8
+                && bytes[19u64] == 0u8 && bytes[20u64] == 0u8 && bytes[21u64] == 0u8 && bytes[22u64] == 0u8 && bytes[23u64] == 68u8 && bytes[24u64] == 137u8
+                && bytes[25u64] == 216u8 && bytes[26u64] == 238u8;
+            PortWriteDecode { some: ok, port: pre.value, value: bytes[15u64] }
+        }
+    }
+}
+
+public machine decode_immediate_port_read_u8(
+    bytes: @[u8]
+) -> OptU16 {
+    transition bytes.length != IMMEDIATE_PORT_READ_U8_WIDTH {
+        true -> OptU16 { some: false, value: 0u16 },
+        _ -> {
+            let pre: OptU16 = decode_port_prefix(bytes);
+            let ok: bool = pre.some && bytes[13u64] == 49u8 && bytes[14u64] == 192u8 && bytes[15u64] == 236u8;
+            OptU16 { some: ok, value: pre.value }
+        }
+    }
+}
+
+machine mxcsr_stack_slot(
+    bytes: @[u8],
+    register_field: u8
+) -> OptU32
+    requires register_field <= 7u8
+{
+    transition bytes.length < 4u64 {
+        true -> OptU32 { some: false, value: 0u32 },
+        _ -> {
+            let expected_low: u8 = (register_field << 3u8) | 4u8;
+            transition bytes[0u64] != 15u8 || bytes[1u64] != 174u8 || bytes[3u64] != 36u8 || (bytes[2u64] & 63u8) != expected_low {
+                true -> OptU32 { some: false, value: 0u32 },
+                _ -> {
+                    let mode: u8 = bytes[2u64] >> 6u8;
+                    transition mode == 0u8 && bytes.length == 4u64 {
+                        true -> OptU32 { some: true, value: 0u32 },
+                        _ -> {
+                            transition mode == 1u8 && bytes.length == 5u64 {
+                                true -> {
+                                    let b: u8 = bytes[4u64];
+                                    transition b >= 1u8 && b <= 127u8 {
+                                        true -> OptU32 { some: true, value: b as u32 },
+                                        _ -> OptU32 { some: false, value: 0u32 }
+                                    }
+                                },
+                                _ -> {
+                                    transition mode == 2u8 && bytes.length == 8u64 {
+                                        true -> {
+                                            let slot: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
+                                            transition slot >= 128u32 && slot <= 2147483647u32 {
+                                                true -> OptU32 { some: true, value: slot },
+                                                _ -> OptU32 { some: false, value: 0u32 }
+                                            }
+                                        },
+                                        _ -> OptU32 { some: false, value: 0u32 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine floating_control_slots(
+    save: @[u8],
+    restore: @[u8]
+) -> FloatingControlSlots {
+    let s: OptU32 = mxcsr_stack_slot(save, 3u8);
+    let r: OptU32 = mxcsr_stack_slot(restore, 2u8);
+    transition s.some && r.some {
+        true -> FloatingControlSlots { some: true, save_slot: s.value, restore_slot: r.value },
+        _ -> FloatingControlSlots { some: false, save_slot: 0u32, restore_slot: 0u32 }
+    }
+}
+
+public machine decode_hosted_exit_process_register(
+    target: |tp|::NativeTarget,
+    bytes: @[u8]
+) -> OptU8 {
+    let sys: |hk|::OptU32 = |hk|::hosted_exit_syscall_number(target);
+    transition !sys.some || bytes.length != 12u64 {
+        true -> OptU8 { some: false, value: 0u8 },
+        _ -> {
+            let reg: u8 = ((bytes[2u64] >> 3u8) & 7u8) | ((bytes[0u64] & 4u8) << 1u8);
+            let imm: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
+            let ok: bool = (bytes[0u64] & 251u8) == 64u8 && bytes[1u64] == 137u8 && (bytes[2u64] & 199u8) == 199u8 && reg != 4u8 && bytes[3u64] == 184u8
+                && imm == sys.value && bytes[8u64] == 15u8 && bytes[9u64] == 5u8 && bytes[10u64] == 15u8 && bytes[11u64] == 11u8;
+            OptU8 { some: ok, value: reg }
+        }
+    }
+}
+
+public machine decode_x86_64_selected_hosted_exit_process_i32(
+    target: |tp|::NativeTarget,
+    bytes: @[u8]
+) -> OptMachineRegister {
+    let r: OptU8 = decode_hosted_exit_process_register(target, bytes);
+    transition r.some {
+        true -> OptMachineRegister { some: true, register: gpr_from_code(r.value) },
+        _ -> OptMachineRegister { some: false, register: |na|::reg_x86_gpr(0u8) }
+    }
+}
+
+public machine decode_hosted_write_byte_register(
+    target: |tp|::NativeTarget,
+    bytes: @[u8]
+) -> WriteByteRegDecode
+    terminates?
+{
+    let is_linux: bool = |tp|::native_target_eq(target, |tp|::target_linux_x64());
+    let is_macos: bool = |tp|::native_target_eq(target, |tp|::target_macos_x64());
+    transition !is_linux && !is_macos {
+        true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
+        _ -> {
+            let expected_len: u64 = match is_linux {
+                true -> 40u64,
+                _ -> 42u64
+            };
+            transition bytes.length != expected_len {
+                true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
+                _ -> {
+                    let stored_off: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
+                    let addr_off: u32 = |cb|::u32_from_le_bytes(bytes[17u64], bytes[18u64], bytes[19u64], bytes[20u64]);
+                    let reg: u8 = ((bytes[2u64] >> 3u8) & 7u8) | ((bytes[0u64] & 4u8) << 1u8);
+                    let mid: [u8; 9] = [191u8, 1u8, 0u8, 0u8, 0u8, 72u8, 141u8, 180u8, 36u8];
+                    let head_ok: bool = (bytes[0u64] & 251u8) == 64u8 && bytes[1u64] == 136u8 && (bytes[2u64] & 199u8) == 132u8 && bytes[3u64] == 36u8
+                        && reg != 4u8 && stored_off <= 2147483647u32 && addr_off == stored_off && slice_eq_bytes(bytes[8u64..17u64], @mid[..]);
+                    let tail_ok: bool = check_tail(is_linux, bytes[21u64..bytes.length]);
+                    WriteByteRegDecode {
+                        some: head_ok && tail_ok,
+                        register: reg,
+                        displacement: stored_off
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_tail(
+        is_linux: bool,
+        tail: @[u8]
+    ) -> bool
+        terminates?
+    {
+        transition is_linux {
+            true -> {
+                let lt: [u8; 19] = [
+                    186u8,
+                    1u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    184u8,
+                    1u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    15u8,
+                    5u8,
+                    72u8,
+                    133u8,
+                    192u8,
+                    127u8,
+                    2u8,
+                    15u8,
+                    11u8
+                ];
+                slice_eq_bytes(tail, @lt[..])
+            },
+            _ -> {
+                let mt: [u8; 21] = [
+                    186u8,
+                    1u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    184u8,
+                    4u8,
+                    0u8,
+                    0u8,
+                    2u8,
+                    15u8,
+                    5u8,
+                    114u8,
+                    5u8,
+                    72u8,
+                    133u8,
+                    192u8,
+                    127u8,
+                    2u8,
+                    15u8,
+                    11u8
+                ];
+                slice_eq_bytes(tail, @mt[..])
+            }
+        }
+    }
+}
+
+public machine decode_x86_64_selected_hosted_write_byte_i32(
+    target: |tp|::NativeTarget,
+    bytes: @[u8]
+) -> WriteByteMachineDecode
+    terminates?
+{
+    let r: WriteByteRegDecode = decode_hosted_write_byte_register(target, bytes);
+    transition r.some {
+        true -> WriteByteMachineDecode {
+                some: true,
+                register: gpr_from_code(r.register),
+                displacement: r.displacement
+            },
+        _ -> WriteByteMachineDecode {
+                some: false,
+                register: |na|::reg_x86_gpr(0u8),
+                displacement: 0u32
+            }
+    }
+}

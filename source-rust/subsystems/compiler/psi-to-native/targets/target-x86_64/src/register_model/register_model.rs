@@ -32,9 +32,12 @@ pub(super) fn early_clobber(operand: RegisterOperandConstraint) -> RegisterOpera
 }
 
 pub fn view_of(name: &str) -> &'static RegisterView {
-    physical_model::x86_64_physical_register_model_ref()
-        .view_named(name)
-        .unwrap_or_else(|| panic!("canonical x86-64 model declares {name}"))
+    let model = physical_model::x86_64_physical_register_model_ref();
+    let id = physical_model::canonical_view_id_named(name)
+        .unwrap_or_else(|| panic!("canonical x86-64 model declares {name}"));
+    let view = &model.views[usize::from(id.0)];
+    debug_assert_eq!(view.name, name);
+    view
 }
 
 pub fn units(name: &str) -> Vec<RegisterUnitId> {
@@ -50,10 +53,10 @@ pub fn units_of(names: &[&str]) -> Vec<RegisterUnitId> {
 }
 
 pub fn ymm_high_units() -> Vec<RegisterUnitId> {
-    sorted_units((0..16).map(|index| {
-        let name = format!("ymm{index}");
-        view_of(&name).units[1]
-    }))
+    let views = &physical_model::x86_64_physical_register_model_ref().views;
+    (0..16u16)
+        .map(|index| views[usize::from(physical_model::VIEW_YMM0_BASE + index)].units[1])
+        .collect()
 }
 
 use register_model::{

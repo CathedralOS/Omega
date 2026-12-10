@@ -3,9 +3,8 @@ use register_model::{
     PhysicalModelBuilder, PhysicalRegisterModel, PhysicalRegisterModelIdentity,
     PreservationConvention, RegisterClassId, RegisterUnitId, RegisterUnitKind, RegisterViewId,
     RegisterWriteSemantics, ReservationReason, ValidatedPhysicalRegisterModel, complement,
-    reservation_overlay, sorted_units, units_for, validate_physical_register_model, view_ids,
+    reservation_overlay, validate_physical_register_model,
 };
-use std::collections::BTreeMap;
 use target::Architecture;
 
 pub(crate) const GPR64: RegisterClassId = RegisterClassId(0);
@@ -43,6 +42,111 @@ pub(crate) const VIEW_R13: RegisterViewId = RegisterViewId(56);
 pub(crate) const VIEW_R14: RegisterViewId = RegisterViewId(60);
 pub(crate) const VIEW_R15: RegisterViewId = RegisterViewId(64);
 pub(crate) const VIEW_XMM0_BASE: u16 = 68;
+pub(crate) const VIEW_RFLAGS: RegisterViewId = RegisterViewId(84);
+pub(crate) const VIEW_CONDITION_FLAGS: RegisterViewId = RegisterViewId(85);
+pub(crate) const VIEW_CONTROL_FLAGS: RegisterViewId = RegisterViewId(86);
+pub(crate) const VIEW_RIP: RegisterViewId = RegisterViewId(87);
+pub(crate) const VIEW_MXCSR: RegisterViewId = RegisterViewId(88);
+pub(crate) const VIEW_YMM0_BASE: u16 = 89;
+
+const GPR_RBX: usize = 1;
+const GPR_RSI: usize = 4;
+const GPR_RDI: usize = 5;
+const GPR_RBP: usize = 6;
+const GPR_RSP: usize = 7;
+const GPR_R12: usize = 12;
+const GPR_R13: usize = 13;
+const GPR_R14: usize = 14;
+const GPR_R15: usize = 15;
+
+pub(crate) fn canonical_view_id_named(name: &str) -> Option<RegisterViewId> {
+    Some(match name {
+        "rax" => VIEW_RAX,
+        "eax" => RegisterViewId(1),
+        "ax" => RegisterViewId(2),
+        "al" => RegisterViewId(3),
+        "ah" => RegisterViewId(4),
+        "rbx" => VIEW_RBX,
+        "ebx" => RegisterViewId(6),
+        "bx" => RegisterViewId(7),
+        "bl" => RegisterViewId(8),
+        "bh" => RegisterViewId(9),
+        "rcx" => VIEW_RCX,
+        "ecx" => RegisterViewId(11),
+        "cx" => RegisterViewId(12),
+        "cl" => RegisterViewId(13),
+        "ch" => RegisterViewId(14),
+        "rdx" => VIEW_RDX,
+        "edx" => RegisterViewId(16),
+        "dx" => RegisterViewId(17),
+        "dl" => RegisterViewId(18),
+        "dh" => RegisterViewId(19),
+        "rsi" => VIEW_RSI,
+        "esi" => RegisterViewId(21),
+        "si" => RegisterViewId(22),
+        "sil" => RegisterViewId(23),
+        "rdi" => VIEW_RDI,
+        "edi" => RegisterViewId(25),
+        "di" => RegisterViewId(26),
+        "dil" => RegisterViewId(27),
+        "rbp" => VIEW_RBP,
+        "ebp" => RegisterViewId(29),
+        "bp" => RegisterViewId(30),
+        "bpl" => RegisterViewId(31),
+        "rsp" => VIEW_RSP,
+        "esp" => RegisterViewId(33),
+        "sp" => RegisterViewId(34),
+        "spl" => RegisterViewId(35),
+        "r8" => VIEW_R8,
+        "r8d" => RegisterViewId(37),
+        "r8w" => RegisterViewId(38),
+        "r8b" => RegisterViewId(39),
+        "r9" => VIEW_R9,
+        "r9d" => RegisterViewId(41),
+        "r9w" => RegisterViewId(42),
+        "r9b" => RegisterViewId(43),
+        "r10" => VIEW_R10,
+        "r10d" => RegisterViewId(45),
+        "r10w" => RegisterViewId(46),
+        "r10b" => RegisterViewId(47),
+        "r11" => VIEW_R11,
+        "r11d" => RegisterViewId(49),
+        "r11w" => RegisterViewId(50),
+        "r11b" => RegisterViewId(51),
+        "r12" => VIEW_R12,
+        "r12d" => RegisterViewId(53),
+        "r12w" => RegisterViewId(54),
+        "r12b" => RegisterViewId(55),
+        "r13" => VIEW_R13,
+        "r13d" => RegisterViewId(57),
+        "r13w" => RegisterViewId(58),
+        "r13b" => RegisterViewId(59),
+        "r14" => VIEW_R14,
+        "r14d" => RegisterViewId(61),
+        "r14w" => RegisterViewId(62),
+        "r14b" => RegisterViewId(63),
+        "r15" => VIEW_R15,
+        "r15d" => RegisterViewId(65),
+        "r15w" => RegisterViewId(66),
+        "r15b" => RegisterViewId(67),
+        "rflags" => VIEW_RFLAGS,
+        "condition_flags" => VIEW_CONDITION_FLAGS,
+        "control_flags" => VIEW_CONTROL_FLAGS,
+        "rip" => VIEW_RIP,
+        "mxcsr" => VIEW_MXCSR,
+        other => {
+            if let Some(rest) = other.strip_prefix("xmm") {
+                let index = rest.parse::<u16>().ok()?;
+                return (index < 16).then_some(RegisterViewId(VIEW_XMM0_BASE + index));
+            }
+            if let Some(rest) = other.strip_prefix("ymm") {
+                let index = rest.parse::<u16>().ok()?;
+                return (index < 16).then_some(RegisterViewId(VIEW_YMM0_BASE + index));
+            }
+            return None;
+        }
+    })
+}
 
 pub fn x86_64_fixed_register_view(
     model: &ValidatedPhysicalRegisterModel,
@@ -107,7 +211,7 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         "x86.floating-control",
         "x86.vector256",
     ]);
-    let registers = [
+    const REGISTERS: [(&str, &str, &str, &str, Option<&str>); 16] = [
         ("rax", "eax", "ax", "al", Some("ah")),
         ("rbx", "ebx", "bx", "bl", Some("bh")),
         ("rcx", "ecx", "cx", "cl", Some("ch")),
@@ -125,40 +229,39 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         ("r14", "r14d", "r14w", "r14b", None),
         ("r15", "r15d", "r15w", "r15b", None),
     ];
-    let mut gpr_units = BTreeMap::<String, Vec<RegisterUnitId>>::new();
-    let mut named_views = BTreeMap::<String, RegisterViewId>::new();
-    for (full, dword, word, low, high) in registers {
-        let kind = if full == "rsp" {
+    let mut gpr_units = [[RegisterUnitId(0); 4]; 16];
+    for (slot, (full, dword, word, low, high)) in REGISTERS.into_iter().enumerate() {
+        let kind = if slot == GPR_RSP {
             RegisterUnitKind::StackPointer
         } else {
             RegisterUnitKind::IntegerLane
         };
-        let lanes = vec![
+        let lanes = [
             builder.unit(format!("{full}.bits0_7"), 8, kind),
             builder.unit(format!("{full}.bits8_15"), 8, kind),
             builder.unit(format!("{full}.bits16_31"), 16, kind),
             builder.unit(format!("{full}.bits32_63"), 32, kind),
         ];
-        let allocatable = full != "rsp";
-        let full_view = builder.view(
+        let allocatable = slot != GPR_RSP;
+        builder.view(
             full.into(),
             GPR64,
-            lanes.clone(),
-            lanes.clone(),
+            lanes.to_vec(),
+            lanes.to_vec(),
             64,
             RegisterWriteSemantics::ExactView,
             allocatable,
         );
-        let dword_view = builder.view(
+        builder.view(
             dword.into(),
             GPR32,
             lanes[..3].to_vec(),
-            lanes.clone(),
+            lanes.to_vec(),
             32,
             RegisterWriteSemantics::ZeroExtendsParent,
             allocatable,
         );
-        let word_view = builder.view(
+        builder.view(
             word.into(),
             GPR16,
             lanes[..2].to_vec(),
@@ -167,7 +270,7 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
             RegisterWriteSemantics::PreservesUnwritten,
             allocatable,
         );
-        let low_view = builder.view(
+        builder.view(
             low.into(),
             GPR8_LOW,
             lanes[..1].to_vec(),
@@ -176,14 +279,8 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
             RegisterWriteSemantics::PreservesUnwritten,
             allocatable,
         );
-        named_views.extend([
-            (full.into(), full_view),
-            (dword.into(), dword_view),
-            (word.into(), word_view),
-            (low.into(), low_view),
-        ]);
         if let Some(high) = high {
-            let high_view = builder.view(
+            builder.view(
                 high.into(),
                 GPR8_HIGH,
                 lanes[1..2].to_vec(),
@@ -192,12 +289,11 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
                 RegisterWriteSemantics::PreservesUnwritten,
                 false,
             );
-            named_views.insert(high.into(), high_view);
         }
-        gpr_units.insert(full.into(), lanes);
+        gpr_units[slot] = lanes;
     }
-    let mut vector_units = Vec::new();
-    let mut vector_high_units = Vec::new();
+    let mut vector_units = [RegisterUnitId(0); 16];
+    let mut vector_high_units = [RegisterUnitId(0); 16];
     for index in 0..16 {
         let name = format!("xmm{index}");
         let low = builder.unit(
@@ -210,8 +306,8 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
             128,
             RegisterUnitKind::VectorLane,
         );
-        let view = builder.view(
-            name.clone(),
+        builder.view(
+            name,
             VECTOR128,
             vec![low],
             vec![low],
@@ -219,9 +315,8 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
             RegisterWriteSemantics::ExactView,
             true,
         );
-        named_views.insert(name, view);
-        vector_units.push(low);
-        vector_high_units.push(high);
+        vector_units[index] = low;
+        vector_high_units[index] = high;
     }
     let condition_flags = builder.unit("rflags.condition".into(), 6, RegisterUnitKind::Flags);
     let control_flags = builder.unit("rflags.control".into(), 58, RegisterUnitKind::Flags);
@@ -230,7 +325,7 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         ("condition_flags", vec![condition_flags], 6),
         ("control_flags", vec![control_flags], 58),
     ] {
-        let flags_view = builder.view(
+        builder.view(
             name.into(),
             FLAGS,
             units.clone(),
@@ -239,14 +334,13 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
             RegisterWriteSemantics::InstructionDefined,
             false,
         );
-        named_views.insert(name.into(), flags_view);
     }
     let rip_unit = builder.unit(
         "rip.storage".into(),
         64,
         RegisterUnitKind::InstructionPointer,
     );
-    let rip_view = builder.view(
+    builder.view(
         "rip".into(),
         INSTRUCTION_POINTER,
         vec![rip_unit],
@@ -255,13 +349,12 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         RegisterWriteSemantics::InstructionDefined,
         false,
     );
-    named_views.insert("rip".into(), rip_view);
     let mxcsr_unit = builder.unit(
         "mxcsr.storage".into(),
         32,
         RegisterUnitKind::FloatingControl,
     );
-    let mxcsr_view = builder.view(
+    builder.view(
         "mxcsr".into(),
         FLOAT_CONTROL,
         vec![mxcsr_unit],
@@ -270,13 +363,11 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         RegisterWriteSemantics::InstructionDefined,
         false,
     );
-    named_views.insert("mxcsr".into(), mxcsr_view);
     for index in 0..16 {
-        let name = format!("ymm{index}");
         let low = vector_units[index];
         let high = vector_high_units[index];
-        let view = builder.view(
-            name.clone(),
+        builder.view(
+            format!("ymm{index}"),
             VECTOR256,
             vec![low, high],
             vec![low, high],
@@ -284,29 +375,36 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
             RegisterWriteSemantics::ExactView,
             true,
         );
-        named_views.insert(name, view);
     }
 
     let all_units = builder.unit_ids();
-    let rsp = gpr_units["rsp"].clone();
-    let fixed = sorted_units(rsp.iter().copied().chain([rip_unit, mxcsr_unit]));
-    let sysv_callee = units_for(&gpr_units, &["rbx", "rbp", "r12", "r13", "r14", "r15"]);
+    let rsp = gpr_units[GPR_RSP].to_vec();
+    let mut fixed = Vec::with_capacity(6);
+    fixed.extend_from_slice(&gpr_units[GPR_RSP]);
+    fixed.push(rip_unit);
+    fixed.push(mxcsr_unit);
+
+    let mut sysv_callee = Vec::with_capacity(24);
+    for slot in [GPR_RBX, GPR_RBP, GPR_R12, GPR_R13, GPR_R14, GPR_R15] {
+        sysv_callee.extend_from_slice(&gpr_units[slot]);
+    }
     let sysv_caller = complement(&all_units, &fixed, &sysv_callee);
-    let microsoft_callee = sorted_units(
-        units_for(
-            &gpr_units,
-            &["rbx", "rbp", "rdi", "rsi", "r12", "r13", "r14", "r15"],
-        )
-        .into_iter()
-        .chain(vector_units[6..].iter().copied()),
-    );
+
+    let mut microsoft_callee = Vec::with_capacity(42);
+    for slot in [
+        GPR_RBX, GPR_RSI, GPR_RDI, GPR_RBP, GPR_R12, GPR_R13, GPR_R14, GPR_R15,
+    ] {
+        microsoft_callee.extend_from_slice(&gpr_units[slot]);
+    }
+    microsoft_callee.extend_from_slice(&vector_units[6..]);
     let microsoft_caller = complement(&all_units, &fixed, &microsoft_callee);
+
     let conventions = vec![
         PreservationConvention {
             name: "system-v-amd64".into(),
-            argument_views: view_ids(&named_views, &["rdi", "rsi", "rdx", "rcx", "r8", "r9"]),
-            result_views: view_ids(&named_views, &["rax"]),
-            caller_saved: sysv_caller.clone(),
+            argument_views: vec![VIEW_RDI, VIEW_RSI, VIEW_RDX, VIEW_RCX, VIEW_R8, VIEW_R9],
+            result_views: vec![VIEW_RAX],
+            caller_saved: sysv_caller,
             callee_saved: sysv_callee,
             fixed: fixed.clone(),
             stack_alignment: 16,
@@ -314,11 +412,11 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         },
         PreservationConvention {
             name: "microsoft-x64".into(),
-            argument_views: view_ids(&named_views, &["rcx", "rdx", "r8", "r9"]),
-            result_views: view_ids(&named_views, &["rax"]),
+            argument_views: vec![VIEW_RCX, VIEW_RDX, VIEW_R8, VIEW_R9],
+            result_views: vec![VIEW_RAX],
             caller_saved: microsoft_caller,
             callee_saved: microsoft_callee,
-            fixed: fixed.clone(),
+            fixed,
             stack_alignment: 16,
             red_zone_bytes: 0,
         },
@@ -338,17 +436,17 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         reservation_overlay(
             "x86.frame-pointer",
             ReservationReason::FramePointer,
-            gpr_units["rbp"].clone(),
+            gpr_units[GPR_RBP].to_vec(),
         ),
         reservation_overlay(
             "omega.x86.dispatch",
             ReservationReason::Dispatch,
-            gpr_units["r14"].clone(),
+            gpr_units[GPR_R14].to_vec(),
         ),
         reservation_overlay(
             "omega.x86.metering",
             ReservationReason::Metering,
-            gpr_units["r15"].clone(),
+            gpr_units[GPR_R15].to_vec(),
         ),
     ];
     builder.finish(Architecture::X86_64, conventions, reservations)
