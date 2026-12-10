@@ -309,7 +309,7 @@ machine count_data_leaves_rec(src: @[u8], prog: @|pops|::ProgramArena, did: u64,
                         true -> |fir|::TY_SLICE,
                         _ -> match prog.types[tid].kind == |arena|::TYK_ATOMIC {
                             true -> (|fir|::TY_ATOMIC_BASE + (tid as u16)),
-                            _ -> match prog.types[tid].kind == |arena|::TYK_QUAL {
+                            _ -> match prog.types[tid].kind == |arena|::TYK_QUAL || prog.types[tid].kind == |arena|::TYK_BORROW {
                                 true -> |lcor|::resolve_type_entry_to_fir(prog, tid),
                                 _ -> |fir|::TY_NONE
                             }
@@ -539,7 +539,7 @@ public machine find_data_field(src: @[u8], prog: @|pops|::ProgramArena, data_dec
                         true -> (|fir|::TY_LAYOUT_BASE + (tid as u16)),
                         _ -> match prog.types[tid].kind == |arena|::TYK_ATOMIC {
                             true -> (|fir|::TY_ATOMIC_BASE + (tid as u16)),
-                            _ -> match prog.types[tid].kind == |arena|::TYK_QUAL {
+                            _ -> match prog.types[tid].kind == |arena|::TYK_QUAL || prog.types[tid].kind == |arena|::TYK_BORROW {
                                 true -> |lcor|::resolve_type_entry_to_fir(prog, tid),
                                 _ -> |fir|::TY_NONE
                             }

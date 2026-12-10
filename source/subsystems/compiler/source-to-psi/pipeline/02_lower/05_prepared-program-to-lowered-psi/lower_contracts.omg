@@ -1488,11 +1488,19 @@ machine emit_domain_conjuncts(
     }
 }
 
-machine find_amp2_from(src: @[u8], cur: u64, e: u64) -> u64 terminates? {
+// Find first top-level (paren-depth 0) two-byte operator `(b0, b1)` at or after `min_pos`.
+machine find_top_op2_from(src: @[u8], cur: u64, min_pos: u64, e: u64, dep: u64, b0: u8, b1: u8) -> u64 terminates? {
     transition cur < 1000000000 && cur + 1 < e && cur + 1 < src.length {
-        true -> match src[cur] == 38 && src[cur + 1] == 38 {
-            true -> cur,
-            _ -> find_amp2_from(src, cur + 1, e)
+        true -> {
+            let ch: u8 = src[cur];
+            let nd: u64 = match ch == 40 && dep < 64 {
+                true -> dep + 1,
+                _ -> match ch == 41 && dep > 0 { true -> dep - 1, _ -> dep }
+            };
+            transition dep == 0 && cur >= min_pos && ch == b0 && src[cur + 1] == b1 {
+                true -> cur,
+                _ -> find_top_op2_from(src, cur + 1, min_pos, e, nd, b0, b1)
+            }
         },
         _ -> 0
     }
@@ -1503,7 +1511,7 @@ machine emit_one_contract_chunks(
     subst_did: u64, subst_ca: u64, res_vid: u64, rval_sub: @|mcor|::TypeSubst, err_pos: u64, ir: @mutable |fir|::FlatIR
 ) -> bool terminates? {
     let ok_rng: bool = s < 1000000000 && l < 1000000000 && s + l <= src.length && l > 256;
-    let mid: u64 = match ok_rng { true -> find_amp2_from(src, s + 200, s + l), _ -> 0 };
+    let mid: u64 = match ok_rng { true -> find_top_op2_from(src, s, s + 200, s + l, 0, 38, 38), _ -> 0 };
     let split: bool = ok_rng && mid > s && mid < 1000000000 && mid + 2 < s + l;
     let seg_l: u64 = match split { true -> mid - s, _ -> l };
     let ok: bool = emit_one_contract_imm(src, prog, |ptab|::ContractSpan { kind: kind, start: s, len: seg_l }, emit_op, assert_imm, mode, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir);
@@ -1533,12 +1541,73 @@ machine emit_one_contract_imm(
         let old_em: u8 = ir.erased_mode;
         ir.erased_mode = mode;
         let end: u64 = match cts.count < 128 { true -> cts.count + 1, _ -> 0 };
-        let ok: bool = match lex_ok && end > 1 && end <= 128 {
-            true -> emit_terms(src, prog, c, emit_op, assert_imm, subst_did, subst_ca, res_vid, rval_sub, err_pos, @mutable cts, 1, end, @mutable pending, ir),
+        let ok: bool = match {
+            lex_ok && end > 1 && end <= 128 -> emit_terms(src, prog, c, emit_op, assert_imm, subst_did, subst_ca, res_vid, rval_sub, err_pos, @mutable cts, 1, end, @mutable pending, ir),
+            !lex_ok -> emit_long_or(src, prog, c, emit_op, assert_imm, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir),
             _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
         };
         ir.erased_mode = old_em;
         ok
+    }
+
+    // Fallback for long top-level `||` disjunctions exceeding SmallTokenStream's 127-token cap
+    // (e.g. 5-variant enum payload invariants): walk top-level `||` segments and fold with OP_LOG_OR.
+    machine emit_long_or(
+        src: @[u8], prog: @|pops|::ProgramArena, c: |ptab|::ContractSpan, emit_op: u8, assert_imm: u64,
+        subst_did: u64, subst_ca: u64, res_vid: u64, rval_sub: @|mcor|::TypeSubst, err_pos: u64, ir: @mutable |fir|::FlatIR
+    ) -> bool
+    requires c.start <= src.length, c.len <= src.length - c.start terminates? {
+        let ic0: u64 = ir.inst_count;
+        let c_start: u64 = match ic0 < |fir|::MAX_INSTS { true -> ic0 + 1, _ -> 0 };
+        let vid: u64 = lower_or_chain(src, prog, c.start, c.start + c.len, 0, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir);
+        let emitted: bool = match vid > 0 {
+            true -> emit_result(prog, |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: 1 }, 1, c.kind, emit_op, assert_imm, subst_did, subst_ca, err_pos, ir),
+            _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
+        };
+        let ic1: u64 = ir.inst_count;
+        let c_end: u64 = match ic1 < |fir|::MAX_INSTS { true -> ic1 + 1, _ -> 0 };
+        match emitted {
+            true -> { _ = |fir|::push_contract_conjunct(ir, c_start, c_end); },
+            _ -> {}
+        };
+        emitted
+    }
+
+    machine lower_or_chain(
+        src: @[u8], prog: @|pops|::ProgramArena, s: u64, e: u64, acc: u64,
+        subst_did: u64, subst_ca: u64, res_vid: u64, rval_sub: @|mcor|::TypeSubst, err_pos: u64, ir: @mutable |fir|::FlatIR
+    ) -> u64
+    requires e <= src.length terminates? {
+        transition s < e && s < 1000000000 && e < 1000000000 {
+            true -> step_or(src, prog, s, e, acc, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir),
+            _ -> acc
+        }
+        machine step_or(
+            src: @[u8], prog: @|pops|::ProgramArena, s: u64, e: u64, acc: u64,
+            subst_did: u64, subst_ca: u64, res_vid: u64, rval_sub: @|mcor|::TypeSubst, err_pos: u64, ir: @mutable |fir|::FlatIR
+        ) -> u64
+        requires s < e, s < 1000000000, e < 1000000000, e <= src.length terminates? {
+            let mid: u64 = find_top_op2_from(src, s, s, e, 0, 124, 124);
+            let has_or: bool = mid > s && mid < 1000000000 && mid + 2 <= e;
+            let seg_e: u64 = match has_or { true -> mid, _ -> e };
+            let next_s: u64 = match has_or { true -> mid + 2, _ -> e };
+            mutable cts: |lex|::SmallTokenStream;
+            let lex_ok: bool = |lex|::lex_slice_small(@src[s .. seg_e], @mutable cts);
+            let res: |lcor|::ExprResult = match lex_ok && cts.count < 128 {
+                true -> lower_contract_bool_expr_sub(src, prog, @cts, 1, s, subst_did, subst_ca, res_vid, rval_sub, ir),
+                _ -> |lcor|::ExprResult { val_id: 0, type_id: 0, next_tok: 0 }
+            };
+            let seg_v: u64 = match res.val_id > 0 && cts.count < 128 && res.next_tok == cts.count + 1 { true -> res.val_id, _ -> 0 };
+            let next_acc: u64 = match {
+                seg_v == 0 -> 0,
+                acc == 0 -> seg_v,
+                _ -> |lcor|::emit_val_inst_local(|fir|::OP_LOG_OR, |fir|::TY_BOOL, acc, seg_v, 0, err_pos, ir)
+            };
+            transition next_acc > 0 && next_s > s {
+                true -> lower_or_chain(src, prog, next_s, e, next_acc, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir),
+                _ -> next_acc
+            }
+        }
     }
 
     // Split top-level `&&` conjuncts while keeping disjunctions and negations intact.

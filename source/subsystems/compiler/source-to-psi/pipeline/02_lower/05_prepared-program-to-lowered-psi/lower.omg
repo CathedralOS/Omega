@@ -928,7 +928,7 @@ machine lower_machine_core(
         let cur_did: u64 = ir.decl_id;
         let is_thm: bool = cur_did > 0 && cur_did < |arena|::MAX_DECLS && (prog.decl_proof_flags[cur_did] & |arena|::FLAG_IS_THEOREM) != 0;
         let ens_op: u8 = match is_thm { true -> |fir|::OP_PROOF_ASSERT, _ -> |fir|::OP_ASSERT_ENS };
-        let cl_ok: bool = |llfp|::emit_scope_cleanups(prog, pos, ir);
+        let cl_ok: bool = emit_scope_cleanups_checked(src, prog, pos, ir);
         let dom_ok: bool = ty == |fir|::TY_UNIT || |lcor|::ret_borrow_domain_ok(prog, ir, vid, ty);
         match !dom_ok { true -> { _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos); }, _ -> {} };
         let ret_arg: u64 = match ty == |fir|::TY_UNIT { true -> 0, _ -> vid };
@@ -940,6 +940,52 @@ machine lower_machine_core(
             _ -> 0
         };
         iid > 0 && |fir|::close_block(ir, iid, pos)
+    }
+
+    // Emit automatic `dropped by` cleanup calls in reverse declaration order, asserting
+    // each cleanup machine's `requires` contracts on the moved value before `OP_CALL`.
+    machine emit_scope_cleanups_checked(src: @[u8], prog: @|pops|::ProgramArena, pos: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+        let pc: u64 = ir.place_count;
+        transition prog.domain_count <= 3 && prog.has_data_cleanup == 0 {
+            true -> true,
+            _ -> walk_cl(src, prog, pos, pc, ir)
+        }
+        machine walk_cl(src: @[u8], prog: @|pops|::ProgramArena, pos: u64, p: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+            transition p > 0 && p < |fir|::MAX_PLACES {
+                true -> step_cl(src, prog, pos, p, ir),
+                _ -> true
+            }
+        }
+        machine step_cl(src: @[u8], prog: @|pops|::ProgramArena, pos: u64, p: u64, ir: @mutable |fir|::FlatIR) -> bool
+        requires p > 0, p < |fir|::MAX_PLACES terminates? {
+            let pl: |fir|::Place = ir.places[p];
+            let cl_did: u64 = |fir|::type_cleanup_decl(prog, pl.type_id);
+            let need: bool = pl.kind != |fir|::PLACE_NONE
+                && pl.name_len > 0
+                && ir.place_consumed[p] == 0
+                && cl_did > 0
+                && cl_did != ir.decl_id;
+            let ok: bool = match need {
+                true -> do_cl(src, prog, pos, p, pl.type_id, cl_did, ir),
+                _ -> true
+            };
+            transition ok {
+                true -> walk_cl(src, prog, pos, p - 1, ir),
+                _ -> false
+            }
+        }
+        machine do_cl(src: @[u8], prog: @|pops|::ProgramArena, pos: u64, p: u64, ty: u16, cl_did: u64, ir: @mutable |fir|::FlatIR) -> bool
+        requires p < |fir|::MAX_PLACES terminates? {
+            let mv: u64 = |lcor|::emit_val_inst_local(|fir|::OP_MOVE, ty, p, |fir|::FIELD_WHOLE, 0, pos, ir);
+            let ca: u64 = match mv > 0 { true -> |fir|::push_call_arg(ir, mv, pos), _ -> 0 };
+            let req_ok: bool = ca > 0 && |lcst|::emit_decl_contracts(src, prog, cl_did, |arena|::CONTRACT_REQUIRES, |fir|::OP_ASSERT_REQ, cl_did, ca, 0, pos, ir);
+            let cid: u64 = match req_ok {
+                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: cl_did, arg1: ca, imm: 1, src_tok: pos }, pos),
+                _ -> 0
+            };
+            ir.place_consumed[p] = 1;
+            cid > 0
+        }
     }
 }
 

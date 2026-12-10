@@ -295,12 +295,23 @@ data BuildMutScan {
     imm_count: u64;
     imm_ns: [u64; 32];
     imm_nl: [u64; 32];
+    imm_fld_count: u64;
+    imm_fld_ts: [u64; 32];
+    imm_fld_tl: [u64; 32];
+    imm_fld_ns: [u64; 32];
+    imm_fld_nl: [u64; 32];
+    var_count: u64;
+    var_ns: [u64; 32];
+    var_nl: [u64; 32];
+    var_ts: [u64; 32];
+    var_tl: [u64; 32];
     cur_mut_mask: u8;
     err_pos: u64;
 }
 
-// Check `build.omg` machine calls for passing an immutable borrow (`@T` / `@[u8]`)
-// to a local machine parameter that requires `@mutable`.
+// Check `build.omg` machine calls (including `Build::bind` / `Build::select_provider` /
+// `Build::bind_native`) for passing an immutable borrow (`@T`, `@'lt T`, or a record field
+// typed as an immutable borrow) where a `@mutable` borrow is required.
 public machine check_build_source_borrow_mutability(
     bsrc: @[u8],
     ts: @|lex|::TokenStream,
@@ -310,6 +321,8 @@ public machine check_build_source_borrow_mutability(
     mutable st: BuildMutScan;
     st.m_count = 0;
     st.imm_count = 0;
+    st.imm_fld_count = 0;
+    st.var_count = 0;
     st.cur_mut_mask = 0;
     st.err_pos = 0;
     collect_machines(ts, 1, @mutable st);
@@ -317,44 +330,204 @@ public machine check_build_source_borrow_mutability(
     $out_pos = st.err_pos;
     ok
 
+    machine at_type_is_mut(ts: @|lex|::TokenStream, at_k: u64) -> bool
+    requires at_k < 4091 terminates? {
+        let t1: u16 = ts.tokens[at_k + 1].kind;
+        let t2: u16 = ts.tokens[at_k + 2].kind;
+        t1 == |lex|::TOK_MUTABLE || t1 == |lex|::TOK_WRITE
+            || (t1 == |lex|::TOK_TICK_IDENT && (t2 == |lex|::TOK_MUTABLE || t2 == |lex|::TOK_WRITE))
+    }
+
+    machine skip_opt_angles(ts: @|lex|::TokenStream, k: u64) -> u64 terminates? {
+        transition k <= ts.count && k < 4093 && ts.tokens[k].kind == |lex|::TOK_LT {
+            true -> walk_ang(ts, k + 1, 1),
+            _ -> k
+        }
+        machine walk_ang(ts: @|lex|::TokenStream, i: u64, dep: u64) -> u64 terminates? {
+            transition i <= ts.count && i < 4093 && dep > 0 {
+                true -> step_ang(ts, i, dep),
+                _ -> i
+            }
+        }
+        machine step_ang(ts: @|lex|::TokenStream, i: u64, dep: u64) -> u64
+        requires i < 4093, dep > 0 terminates? {
+            let tk: u16 = ts.tokens[i].kind;
+            transition {
+                tk == |lex|::TOK_LT && dep < 16 -> walk_ang(ts, i + 1, dep + 1),
+                tk == |lex|::TOK_GT && dep == 1 -> (i + 1),
+                tk == |lex|::TOK_GT && dep > 1 -> walk_ang(ts, i + 1, dep - 1),
+                tk == |lex|::TOK_SHR && dep <= 2 -> (i + 1),
+                tk == |lex|::TOK_SHR && dep > 2 -> walk_ang(ts, i + 1, dep - 2),
+                tk == |lex|::TOK_SEMI || tk == |lex|::TOK_LBRACE -> i,
+                _ -> walk_ang(ts, i + 1, dep)
+            }
+        }
+    }
+
+    machine extract_type_ident(ts: @|lex|::TokenStream, k0: u64) -> u64 terminates? {
+        let k1: u64 = match k0 <= ts.count && k0 < 4092 && ts.tokens[k0].kind == |lex|::TOK_AT { true -> k0 + 1, _ -> k0 };
+        let k2: u64 = match k1 <= ts.count && k1 < 4092 && ts.tokens[k1].kind == |lex|::TOK_TICK_IDENT { true -> k1 + 1, _ -> k1 };
+        let k3: u64 = match k2 <= ts.count && k2 < 4092 && (ts.tokens[k2].kind == |lex|::TOK_MUTABLE || ts.tokens[k2].kind == |lex|::TOK_WRITE) { true -> k2 + 1, _ -> k2 };
+        match k3 <= ts.count && k3 < 4093 && ts.tokens[k3].kind == |lex|::TOK_IDENT {
+            true -> k3,
+            _ -> 0
+        }
+    }
+
+    machine add_imm_fld(st: @mutable BuildMutScan, ts0: u64, tl0: u64, ns0: u64, nl0: u64) terminates? {
+        let idx: u64 = st.imm_fld_count;
+        match idx < 32 {
+            true -> wr_if(st, idx, ts0, tl0, ns0, nl0),
+            _ -> {}
+        };
+        machine wr_if(st: @mutable BuildMutScan, idx: u64, ts0: u64, tl0: u64, ns0: u64, nl0: u64)
+        requires idx < 32 terminates? {
+            st.imm_fld_ts[idx] = ts0;
+            st.imm_fld_tl[idx] = tl0;
+            st.imm_fld_ns[idx] = ns0;
+            st.imm_fld_nl[idx] = nl0;
+            st.imm_fld_count = idx + 1;
+        }
+    }
+
+    machine add_var_type(st: @mutable BuildMutScan, ns0: u64, nl0: u64, ts0: u64, tl0: u64) terminates? {
+        let idx: u64 = st.var_count;
+        match idx < 32 {
+            true -> wr_vt(st, idx, ns0, nl0, ts0, tl0),
+            _ -> {}
+        };
+        machine wr_vt(st: @mutable BuildMutScan, idx: u64, ns0: u64, nl0: u64, ts0: u64, tl0: u64)
+        requires idx < 32 terminates? {
+            st.var_ns[idx] = ns0;
+            st.var_nl[idx] = nl0;
+            st.var_ts[idx] = ts0;
+            st.var_tl[idx] = tl0;
+            st.var_count = idx + 1;
+        }
+    }
+
+    machine is_imm_fld(bsrc: @[u8], st: @BuildMutScan, ts0: u64, tl0: u64, ns0: u64, nl0: u64, k: u64) -> bool terminates? {
+        transition k < st.imm_fld_count && k < 32 {
+            true -> chk_if(bsrc, st, ts0, tl0, ns0, nl0, k),
+            _ -> false
+        }
+        machine chk_if(bsrc: @[u8], st: @BuildMutScan, ts0: u64, tl0: u64, ns0: u64, nl0: u64, k: u64) -> bool
+        requires k < 32 terminates? {
+            let hit: bool = |sa_cor|::spans_eq2(bsrc, st.imm_fld_ts[k], st.imm_fld_tl[k], bsrc, ts0, tl0)
+                && |sa_cor|::spans_eq2(bsrc, st.imm_fld_ns[k], st.imm_fld_nl[k], bsrc, ns0, nl0);
+            transition hit {
+                true -> true,
+                _ -> is_imm_fld(bsrc, st, ts0, tl0, ns0, nl0, k + 1)
+            }
+        }
+    }
+
+    machine var_field_is_imm(bsrc: @[u8], st: @BuildMutScan, v_s: u64, v_l: u64, f_s: u64, f_l: u64, k: u64) -> bool terminates? {
+        transition k < st.var_count && k < 32 {
+            true -> chk_vf(bsrc, st, v_s, v_l, f_s, f_l, k),
+            _ -> false
+        }
+        machine chk_vf(bsrc: @[u8], st: @BuildMutScan, v_s: u64, v_l: u64, f_s: u64, f_l: u64, k: u64) -> bool
+        requires k < 32 terminates? {
+            let hit: bool = |sa_cor|::spans_eq2(bsrc, st.var_ns[k], st.var_nl[k], bsrc, v_s, v_l);
+            transition hit {
+                true -> is_imm_fld(bsrc, st, st.var_ts[k], st.var_tl[k], f_s, f_l, 0),
+                _ -> var_field_is_imm(bsrc, st, v_s, v_l, f_s, f_l, k + 1)
+            }
+        }
+    }
+
     machine collect_machines(ts: @|lex|::TokenStream, i: u64, st: @mutable BuildMutScan) terminates? {
-        transition i <= ts.count && i < 4093 {
+        transition i <= ts.count && i < 4091 {
             true -> step_cm(ts, i, st),
             _ -> {}
         }
         machine step_cm(ts: @|lex|::TokenStream, i: u64, st: @mutable BuildMutScan)
-        requires i < 4093 terminates? {
-            let is_m: bool = ts.tokens[i].kind == |lex|::TOK_MACHINE
-                && ts.tokens[i + 1].kind == |lex|::TOK_IDENT
-                && ts.tokens[i + 2].kind == |lex|::TOK_LPAREN;
+        requires i < 4091 terminates? {
+            let tk: u16 = ts.tokens[i].kind;
+            let is_m_hdr: bool = tk == |lex|::TOK_MACHINE && ts.tokens[i + 1].kind == |lex|::TOK_IDENT;
+            let lp: u64 = match is_m_hdr { true -> skip_opt_angles(ts, i + 2), _ -> 0 };
+            let is_m: bool = is_m_hdr && lp < 4093 && ts.tokens[lp].kind == |lex|::TOK_LPAREN;
+            let is_d: bool = tk == |lex|::TOK_DATA && ts.tokens[i + 1].kind == |lex|::TOK_IDENT;
             let idx: u64 = st.m_count;
             match is_m && idx < 64 {
-                true -> rec_m(ts, i, idx, st),
+                true -> rec_m(ts, i, lp, idx, st),
                 _ -> {}
             };
-            transition { _ -> collect_machines(ts, i + 1, st) }
+            let next_i: u64 = match is_d {
+                true -> scan_data_fields(ts, i + 2, ts.tokens[i + 1].start, ts.tokens[i + 1].len, st),
+                _ -> i + 1
+            };
+            let adv: u64 = match next_i > i { true -> next_i, _ -> i + 1 };
+            transition { _ -> collect_machines(ts, adv, st) }
         }
-        machine rec_m(ts: @|lex|::TokenStream, i: u64, idx: u64, st: @mutable BuildMutScan)
-        requires i < 4093, idx < 64 terminates? {
+        machine scan_data_fields(ts: @|lex|::TokenStream, k: u64, ds: u64, dl: u64, st: @mutable BuildMutScan) -> u64 terminates? {
+            let lb: u64 = find_data_lbrace(ts, k);
+            match lb > 0 && lb < 4091 {
+                true -> walk_df(ts, lb + 1, 1, ds, dl, st),
+                _ -> k
+            }
+            machine find_data_lbrace(ts: @|lex|::TokenStream, i: u64) -> u64 terminates? {
+                transition i <= ts.count && i < 4091 {
+                    true -> step_flb(ts, i),
+                    _ -> 0
+                }
+            }
+            machine step_flb(ts: @|lex|::TokenStream, i: u64) -> u64
+            requires i < 4091 terminates? {
+                let tk: u16 = ts.tokens[i].kind;
+                transition {
+                    tk == |lex|::TOK_LBRACE -> i,
+                    tk == |lex|::TOK_SEMI || tk == |lex|::TOK_MACHINE || tk == |lex|::TOK_DATA -> 0,
+                    _ -> find_data_lbrace(ts, i + 1)
+                }
+            }
+            machine walk_df(ts: @|lex|::TokenStream, i: u64, dep: u64, ds: u64, dl: u64, st: @mutable BuildMutScan) -> u64 terminates? {
+                transition i <= ts.count && i < 4089 && dep > 0 {
+                    true -> step_df(ts, i, dep, ds, dl, st),
+                    _ -> i
+                }
+            }
+            machine step_df(ts: @|lex|::TokenStream, i: u64, dep: u64, ds: u64, dl: u64, st: @mutable BuildMutScan) -> u64
+            requires i < 4089, dep > 0 terminates? {
+                let tk: u16 = ts.tokens[i].kind;
+                let is_imm_f: bool = dep == 1 && tk == |lex|::TOK_IDENT
+                    && ts.tokens[i + 1].kind == |lex|::TOK_COLON
+                    && ts.tokens[i + 2].kind == |lex|::TOK_AT
+                    && !at_type_is_mut(ts, i + 2);
+                match is_imm_f {
+                    true -> add_imm_fld(st, ds, dl, ts.tokens[i].start, ts.tokens[i].len),
+                    _ -> {}
+                };
+                transition {
+                    tk == |lex|::TOK_LBRACE && dep < 32 -> walk_df(ts, i + 1, dep + 1, ds, dl, st),
+                    tk == |lex|::TOK_RBRACE && dep == 1 -> (i + 1),
+                    tk == |lex|::TOK_RBRACE && dep > 1 -> walk_df(ts, i + 1, dep - 1, ds, dl, st),
+                    _ -> walk_df(ts, i + 1, dep, ds, dl, st)
+                }
+            }
+        }
+        machine rec_m(ts: @|lex|::TokenStream, i: u64, lp: u64, idx: u64, st: @mutable BuildMutScan)
+        requires i < 4091, lp < 4093, idx < 64 terminates? {
             st.m_ns[idx] = ts.tokens[i + 1].start;
             st.m_nl[idx] = ts.tokens[i + 1].len;
-            st.m_mut_mask[idx] = scan_param_mut_mask(ts, i + 3, 0, 0, 0);
+            st.m_mut_mask[idx] = scan_param_mut_mask(ts, lp + 1, 0, 0, 0);
             st.m_count = idx + 1;
         }
         machine scan_param_mut_mask(ts: @|lex|::TokenStream, k: u64, depth: u64, p_idx: u64, mask: u8) -> u8 terminates? {
-            transition k <= ts.count && k < 4093 {
+            transition k <= ts.count && k < 4090 {
                 true -> step_pm(ts, k, depth, p_idx, mask),
                 _ -> mask
             }
         }
         machine step_pm(ts: @|lex|::TokenStream, k: u64, depth: u64, p_idx: u64, mask: u8) -> u8
-        requires k < 4093 terminates? {
+        requires k < 4090 terminates? {
             let tk: u16 = ts.tokens[k].kind;
             let is_open: bool = tk == |lex|::TOK_LPAREN || tk == |lex|::TOK_LBRACKET || tk == |lex|::TOK_LBRACE;
             let is_close: bool = tk == |lex|::TOK_RPAREN || tk == |lex|::TOK_RBRACKET || tk == |lex|::TOK_RBRACE;
             let is_mut_ty: bool = depth == 0 && p_idx < 8 && tk == |lex|::TOK_COLON
                 && ts.tokens[k + 1].kind == |lex|::TOK_AT
-                && ts.tokens[k + 2].kind == |lex|::TOK_MUTABLE;
+                && at_type_is_mut(ts, k + 1);
             let nmask: u8 = match is_mut_ty {
                 true -> mask | (1u8 << (p_idx as u8)),
                 _ -> mask
@@ -413,21 +586,24 @@ public machine check_build_source_borrow_mutability(
     }
 
     machine record_header_imm_params(ts: @|lex|::TokenStream, k: u64, depth: u64, st: @mutable BuildMutScan) -> u64 terminates? {
-        transition k <= ts.count && k < 4092 {
+        transition k <= ts.count && k < 4089 {
             true -> step_hp(ts, k, depth, st),
             _ -> k
         }
         machine step_hp(ts: @|lex|::TokenStream, k: u64, depth: u64, st: @mutable BuildMutScan) -> u64
-        requires k < 4092 terminates? {
+        requires k < 4089 terminates? {
             let tk: u16 = ts.tokens[k].kind;
             let is_open: bool = tk == |lex|::TOK_LPAREN || tk == |lex|::TOK_LBRACKET || tk == |lex|::TOK_LBRACE;
             let is_close: bool = tk == |lex|::TOK_RPAREN || tk == |lex|::TOK_RBRACKET || tk == |lex|::TOK_RBRACE;
-            let is_imm_p: bool = depth == 0 && tk == |lex|::TOK_IDENT
-                && ts.tokens[k + 1].kind == |lex|::TOK_COLON
-                && ts.tokens[k + 2].kind == |lex|::TOK_AT
-                && ts.tokens[k + 3].kind != |lex|::TOK_MUTABLE;
+            let is_param: bool = depth == 0 && tk == |lex|::TOK_IDENT && ts.tokens[k + 1].kind == |lex|::TOK_COLON;
+            let is_imm_p: bool = is_param && ts.tokens[k + 2].kind == |lex|::TOK_AT && !at_type_is_mut(ts, k + 2);
             match is_imm_p {
                 true -> add_imm_var(st, ts.tokens[k].start, ts.tokens[k].len),
+                _ -> {}
+            };
+            let ty_id: u64 = match is_param { true -> extract_type_ident(ts, k + 2), _ -> 0 };
+            match ty_id > 0 && ty_id < 4093 {
+                true -> add_var_type(st, ts.tokens[k].start, ts.tokens[k].len, ts.tokens[ty_id].start, ts.tokens[ty_id].len),
                 _ -> {}
             };
             transition {
@@ -443,20 +619,25 @@ public machine check_build_source_borrow_mutability(
         bsrc: @[u8], ts: @|lex|::TokenStream, k: u64, depth: u64, arg_idx: u64,
         st: @mutable BuildMutScan, at_arg_start: bool
     ) -> bool terminates? {
-        transition k <= ts.count && k < 4094 {
+        transition k <= ts.count && k < 4091 {
             true -> step_ca(bsrc, ts, k, depth, arg_idx, st, at_arg_start),
             _ -> true
         }
         machine arg_is_bad(bsrc: @[u8], ts: @|lex|::TokenStream, k: u64, arg_idx: u64, st: @BuildMutScan) -> bool
-        requires k < 4094 terminates? {
+        requires k < 4091 terminates? {
             let need_mut: bool = arg_idx < 8 && (st.cur_mut_mask & (1u8 << (arg_idx as u8))) != 0;
             let tk: u16 = ts.tokens[k].kind;
             let next_k: u16 = ts.tokens[k + 1].kind;
             let is_single_ident: bool = tk == |lex|::TOK_IDENT && (next_k == |lex|::TOK_COMMA || next_k == |lex|::TOK_RPAREN);
-            let bad_at: bool = need_mut && tk == |lex|::TOK_AT && next_k != |lex|::TOK_MUTABLE;
+            let is_field_acc: bool = tk == |lex|::TOK_IDENT && next_k == |lex|::TOK_DOT
+                && ts.tokens[k + 2].kind == |lex|::TOK_IDENT
+                && (ts.tokens[k + 3].kind == |lex|::TOK_COMMA || ts.tokens[k + 3].kind == |lex|::TOK_RPAREN);
+            let bad_at: bool = need_mut && tk == |lex|::TOK_AT && !at_type_is_mut(ts, k);
             match {
                 bad_at -> true,
                 need_mut && is_single_ident -> is_imm_var(bsrc, st, ts.tokens[k].start, ts.tokens[k].len, 0),
+                need_mut && is_field_acc -> is_imm_var(bsrc, st, ts.tokens[k].start, ts.tokens[k].len, 0)
+                    || var_field_is_imm(bsrc, st, ts.tokens[k].start, ts.tokens[k].len, ts.tokens[k + 2].start, ts.tokens[k + 2].len, 0),
                 _ -> false
             }
         }
@@ -464,7 +645,7 @@ public machine check_build_source_borrow_mutability(
             bsrc: @[u8], ts: @|lex|::TokenStream, k: u64, depth: u64, arg_idx: u64,
             st: @mutable BuildMutScan, at_arg_start: bool
         ) -> bool
-        requires k < 4094 terminates? {
+        requires k < 4091 terminates? {
             let bad: bool = match at_arg_start && depth == 0 {
                 true -> arg_is_bad(bsrc, ts, k, arg_idx, st),
                 _ -> false
@@ -484,38 +665,69 @@ public machine check_build_source_borrow_mutability(
         }
     }
 
+    machine is_build_mut_op(bsrc: @[u8], s: u64, l: u64) -> bool terminates? {
+        |sa_cor|::span_eq(bsrc, s, l, "bind")
+            || |sa_cor|::span_eq(bsrc, s, l, "select_provider")
+            || |sa_cor|::span_eq(bsrc, s, l, "bind_native")
+    }
+
     machine check_calls(
         bsrc: @[u8], ts: @|lex|::TokenStream, i: u64, st: @mutable BuildMutScan
     ) -> bool terminates? {
-        transition i <= ts.count && i < 4091 {
+        transition i <= ts.count && i < 4088 {
             true -> step_cc(bsrc, ts, i, st),
             _ -> true
         }
         machine step_cc(
             bsrc: @[u8], ts: @|lex|::TokenStream, i: u64, st: @mutable BuildMutScan
         ) -> bool
-        requires i < 4091 terminates? {
+        requires i < 4088 terminates? {
             let t0: |lex|::Token = ts.tokens[i];
-            let is_mach: bool = t0.kind == |lex|::TOK_MACHINE
+            let is_mach_hdr: bool = t0.kind == |lex|::TOK_MACHINE && ts.tokens[i + 1].kind == |lex|::TOK_IDENT;
+            let mach_lp: u64 = match is_mach_hdr { true -> skip_opt_angles(ts, i + 2), _ -> 0 };
+            let is_mach: bool = is_mach_hdr && mach_lp < 4092 && ts.tokens[mach_lp].kind == |lex|::TOK_LPAREN;
+            let is_local_bind: bool = (t0.kind == |lex|::TOK_LET || t0.kind == |lex|::TOK_MUTABLE)
                 && ts.tokens[i + 1].kind == |lex|::TOK_IDENT
-                && ts.tokens[i + 2].kind == |lex|::TOK_LPAREN;
-            let is_let_imm: bool = t0.kind == |lex|::TOK_LET
-                && ts.tokens[i + 1].kind == |lex|::TOK_IDENT
-                && ts.tokens[i + 2].kind == |lex|::TOK_COLON
-                && ts.tokens[i + 3].kind == |lex|::TOK_AT
-                && ts.tokens[i + 4].kind != |lex|::TOK_MUTABLE;
+                && ts.tokens[i + 2].kind == |lex|::TOK_COLON;
+            let is_build_call: bool = t0.kind == |lex|::TOK_IDENT
+                && |sa_cor|::span_eq(bsrc, t0.start, t0.len, "Build")
+                && ts.tokens[i + 1].kind == |lex|::TOK_COLON2
+                && ts.tokens[i + 2].kind == |lex|::TOK_IDENT
+                && is_build_mut_op(bsrc, ts.tokens[i + 2].start, ts.tokens[i + 2].len);
+            let bld_after_op: u64 = match is_build_call && ts.tokens[i + 3].kind == |lex|::TOK_COLON2 {
+                true -> skip_opt_angles(ts, i + 4),
+                _ -> i + 3
+            };
+            let is_build_mut: bool = is_build_call && bld_after_op < 4092 && ts.tokens[bld_after_op].kind == |lex|::TOK_LPAREN;
             let prev_qual: bool = i > 1 && (ts.tokens[i - 1].kind == |lex|::TOK_COLON2 || ts.tokens[i - 1].kind == |lex|::TOK_DOT || ts.tokens[i - 1].kind == |lex|::TOK_MACHINE);
-            let is_call: bool = !prev_qual && t0.kind == |lex|::TOK_IDENT && ts.tokens[i + 1].kind == |lex|::TOK_LPAREN;
+            let is_call: bool = !prev_qual && !is_build_mut && t0.kind == |lex|::TOK_IDENT && ts.tokens[i + 1].kind == |lex|::TOK_LPAREN;
             transition {
                 is_mach -> {
                     st.imm_count = 0;
-                    let after_hdr: u64 = record_header_imm_params(ts, i + 3, 0, st);
+                    st.var_count = 0;
+                    let after_hdr: u64 = record_header_imm_params(ts, mach_lp + 1, 0, st);
                     let nxt: u64 = match after_hdr > i { true -> after_hdr, _ -> i + 1 };
                     check_calls(bsrc, ts, nxt, st)
                 },
-                is_let_imm -> {
-                    add_imm_var(st, ts.tokens[i + 1].start, ts.tokens[i + 1].len);
-                    check_calls(bsrc, ts, i + 4, st)
+                is_local_bind -> {
+                    match ts.tokens[i + 3].kind == |lex|::TOK_AT && !at_type_is_mut(ts, i + 3) {
+                        true -> add_imm_var(st, ts.tokens[i + 1].start, ts.tokens[i + 1].len),
+                        _ -> {}
+                    };
+                    let ty_id: u64 = extract_type_ident(ts, i + 3);
+                    match ty_id > 0 && ty_id < 4093 {
+                        true -> add_var_type(st, ts.tokens[i + 1].start, ts.tokens[i + 1].len, ts.tokens[ty_id].start, ts.tokens[ty_id].len),
+                        _ -> {}
+                    };
+                    check_calls(bsrc, ts, i + 3, st)
+                },
+                is_build_mut -> {
+                    st.cur_mut_mask = 1u8;
+                    let ok: bool = check_call_args(bsrc, ts, bld_after_op + 1, 0, 0, st, true);
+                    transition ok {
+                        true -> check_calls(bsrc, ts, bld_after_op + 1, st),
+                        _ -> false
+                    }
                 },
                 is_call -> {
                     let midx: u64 = lookup_m(bsrc, st, t0.start, t0.len, 0);

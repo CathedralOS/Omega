@@ -411,6 +411,37 @@ machine lower_contract_plain_leaf(
             }
         }
     }
+    // Reuse a dominating spilled place for the exact same field/case-payload extraction
+    // `(def_op, def_a0, def_a1, def_imm)` of type `ty`, so chained contract clauses observe
+    // the same slice/record place in the checker.
+    machine find_existing_derived_spill(ir: @|fir|::FlatIR, def_op: u8, def_a0: u64, def_a1: u64, def_imm: u64, ty: u16) -> u64 terminates? {
+        walk_ds(ir, def_op, def_a0, def_a1, def_imm, ty, ir.inst_count, 0)
+        machine walk_ds(ir: @|fir|::FlatIR, def_op: u8, def_a0: u64, def_a1: u64, def_imm: u64, ty: u16, idx: u64, steps: u64) -> u64 terminates? {
+            transition idx > 0 && idx < |fir|::MAX_INSTS && steps < 48 {
+                true -> step_ds(ir, def_op, def_a0, def_a1, def_imm, ty, idx, steps),
+                _ -> 0
+            }
+        }
+        machine step_ds(ir: @|fir|::FlatIR, def_op: u8, def_a0: u64, def_a1: u64, def_imm: u64, ty: u16, idx: u64, steps: u64) -> u64
+        requires idx > 0, idx < |fir|::MAX_INSTS, steps < 48 terminates? {
+            let ins: |fir|::Inst = ir.insts[idx];
+            let stop: bool = ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_CALL_INDIRECT
+                || ins.op == |fir|::OP_JUMP || ins.op == |fir|::OP_RETURN || ins.op == |fir|::OP_UNREACHABLE
+                || ((ins.op == |fir|::OP_STORE || ins.op == |fir|::OP_FIELD_WRITE) && ins.dst == def_a0);
+            let is_st: bool = ins.op == |fir|::OP_STORE && ins.type_id == ty
+                && ins.dst > 0 && ins.dst < |fir|::MAX_PLACES
+                && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS;
+            let di: u64 = match is_st { true -> ir.vals[ins.arg0].def_inst, _ -> 0 };
+            let hit: bool = is_st && di > 0 && di < |fir|::MAX_INSTS
+                && ir.insts[di].op == def_op && ir.insts[di].arg0 == def_a0
+                && ir.insts[di].arg1 == def_a1 && ir.insts[di].imm == def_imm;
+            transition {
+                stop -> 0,
+                hit -> ins.dst,
+                _ -> walk_ds(ir, def_op, def_a0, def_a1, def_imm, ty, idx - 1, steps + 1)
+            }
+        }
+    }
     machine spill_erased_slice(sv: u64, ety: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         let pl: |fir|::Place = |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_SLICE, elem_type: ety, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 2 };
         let use_er: bool = ir.erased_mode != 0 && ir.check_slots <= 124;
@@ -449,10 +480,15 @@ machine lower_contract_plain_leaf(
         machine slice_field_access(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, after_f: u64, pid: u64, leaf: u64, off: u64, is_br: bool, mslot: u64, is_len: bool, exp_ty: u16, pos: u64, base: u64, owner: u64, actuals: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
         requires after_f < 4094 terminates? {
             let op: u8 = match is_br { true -> |fir|::OP_DEREF_FIELD_READ, _ -> |fir|::OP_FIELD_READ };
-            let sv: u64 = |lcor|::emit_val_inst_local(op, |fir|::TY_SLICE, pid, leaf, off, pos, ir);
             let ety0: u16 = slice_member_elem(prog, mslot);
             let ety: u16 = match ety0 != |fir|::TY_NONE { true -> ety0, _ -> |fir|::TY_U8 };
-            let spid: u64 = match sv > 0 { true -> spill_erased_slice(sv, ety, pos, ir), _ -> 0 };
+            let prev_spid: u64 = match ir.erased_mode != 0 { true -> find_existing_derived_spill(ir, op, pid, leaf, off, |fir|::TY_SLICE), _ -> 0 };
+            let sv: u64 = match prev_spid == 0 { true -> |lcor|::emit_val_inst_local(op, |fir|::TY_SLICE, pid, leaf, off, pos, ir), _ -> 0 };
+            let spid: u64 = match {
+                prev_spid > 0 -> prev_spid,
+                sv > 0 -> spill_erased_slice(sv, ety, pos, ir),
+                _ -> 0
+            };
             transition {
                 spid == 0 || spid >= |fir|::MAX_PLACES -> |lcor|::err_expr_d(ir, 112, pos),
                 is_len -> emit_sl_len(prog, after_f + 2, spid, exp_ty, pos, ir),
@@ -517,6 +553,60 @@ machine lower_contract_plain_leaf(
             _ -> try_param_arg(src, prog, i, pos, len, exp_ty, subst_did, subst_ca, rval_sub, ir)
         }
     }
+    // Scan back within the current conjunction for `(place in Sum::Variant)` (`OP_CMP_EQ(OP_GET_TAG(pid), const tag)`)
+    // and return `tag + 1` (0 = none), so payload accesses on multi-variant enums with shared field names
+    // select the active variant tag instead of always defaulting to variant 0.
+    machine recent_tag_hint(ir: @|fir|::FlatIR, pid: u64) -> u64 terminates? {
+        walk_th(ir, pid, ir.inst_count, 0)
+        machine walk_th(ir: @|fir|::FlatIR, pid: u64, idx: u64, steps: u64) -> u64 terminates? {
+            transition idx > 0 && idx < |fir|::MAX_INSTS && steps < 24 {
+                true -> step_th(ir, pid, idx, steps),
+                _ -> 0
+            }
+        }
+        machine step_th(ir: @|fir|::FlatIR, pid: u64, idx: u64, steps: u64) -> u64
+        requires idx > 0, idx < |fir|::MAX_INSTS, steps < 24 terminates? {
+            let ins: |fir|::Inst = ir.insts[idx];
+            let stop: bool = ins.op == |fir|::OP_LOG_OR || ins.op == |fir|::OP_ASSUME
+                || ins.op == |fir|::OP_ASSERT_REQ || ins.op == |fir|::OP_ASSERT_ENS
+                || ins.op == |fir|::OP_JUMP || ins.op == |fir|::OP_BRANCH;
+            let is_eq: bool = ins.op == |fir|::OP_CMP_EQ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS
+                && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS;
+            let d0: u64 = match is_eq { true -> ir.vals[ins.arg0].def_inst, _ -> 0 };
+            let d1: u64 = match is_eq { true -> ir.vals[ins.arg1].def_inst, _ -> 0 };
+            let hit: bool = is_eq && d0 > 0 && d0 < |fir|::MAX_INSTS && d1 > 0 && d1 < |fir|::MAX_INSTS
+                && ir.insts[d0].op == |fir|::OP_GET_TAG && ir.insts[d0].arg0 == pid
+                && ir.insts[d1].op == |fir|::OP_CONST_INT && ir.insts[d1].imm < 64;
+            transition {
+                stop -> 0,
+                hit && d1 < |fir|::MAX_INSTS -> (ir.insts[d1].imm + 1),
+                _ -> walk_th(ir, pid, idx - 1, steps + 1)
+            }
+        }
+    }
+
+    machine variant_has_field(src: @[u8], prog: @|pops|::ProgramArena, fv: u64, vk: u64, fs: u64, fl: u64) -> bool terminates? {
+        transition fv <= |arena|::MAX_VARIANTS && vk < 64 && fv + vk < |arena|::MAX_VARIANTS {
+            true -> {
+                let v: |ptab|::Variant = prog.variants[fv + vk];
+                scan_vf(src, prog, v.first_field, v.field_count, fs, fl, 0)
+            },
+            _ -> false
+        }
+        machine scan_vf(src: @[u8], prog: @|pops|::ProgramArena, ff: u64, fc: u64, fs: u64, fl: u64, pk: u64) -> bool terminates? {
+            transition pk < fc && ff <= |arena|::MAX_MEMBERS && pk < |arena|::MAX_MEMBERS && pk < |arena|::MAX_MEMBERS - ff {
+                true -> {
+                    let m: |ptab|::Member = prog.members[ff + pk];
+                    transition |lcor|::spans_equal(src, m.name_start, m.name_len, fs, fl) {
+                        true -> true,
+                        _ -> scan_vf(src, prog, ff, fc, fs, fl, pk + 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
     machine try_data_field(src: @[u8], prog: @|pops|::ProgramArena, i: u64, pos: u64, len: u64, exp_ty: u16, data_did: u64, pid: u64, res_vid: u64, rval_sub: @|mcor|::TypeSubst, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
     requires i < |lex|::TOK_LAST terminates? {
         let is_sum: bool = data_did > 0 && data_did < |arena|::MAX_DECLS && (prog.decls[data_did].flags & |arena|::FLAG_IS_SUM) != 0;
@@ -531,7 +621,9 @@ machine lower_contract_plain_leaf(
         machine try_sum_df(src: @[u8], prog: @|pops|::ProgramArena, i: u64, pos: u64, len: u64, exp_ty: u16, data_did: u64, pid: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
         requires i < |lex|::TOK_LAST, data_did < |arena|::MAX_DECLS, pid < |fir|::MAX_PLACES terminates? {
             let d: |ptab|::Decl = prog.decls[data_did];
-            walk_sv(src, prog, i, pos, len, exp_ty, pid, d.first_member, d.member_count, ir, 0)
+            let hint: u64 = recent_tag_hint(ir, pid);
+            let start_vk: u64 = match hint > 0 && hint - 1 < d.member_count && variant_has_field(src, prog, d.first_member, hint - 1, pos, len) { true -> hint - 1, _ -> 0 };
+            walk_sv(src, prog, i, pos, len, exp_ty, pid, d.first_member, d.member_count, ir, start_vk)
             machine walk_sv(src: @[u8], prog: @|pops|::ProgramArena, i: u64, pos: u64, len: u64, exp_ty: u16, pid: u64, fv: u64, vc: u64, ir: @mutable |fir|::FlatIR, vk: u64) -> |lcor|::ExprResult
             requires i < |lex|::TOK_LAST, pid < |fir|::MAX_PLACES terminates? {
                 transition vk < vc && fv <= |arena|::MAX_VARIANTS && vk < 64 && fv + vk < |arena|::MAX_VARIANTS {
@@ -817,10 +909,15 @@ machine lower_contract_plain_leaf(
         }
         machine rc_slice_access(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, after_f: u64, cur_pid: u64, nl: u64, noff: u64, mslot: u64, is_len: bool, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
         requires after_f < 4094 terminates? {
-            let sv: u64 = |lcor|::emit_val_inst_local(|fir|::OP_FIELD_READ, |fir|::TY_SLICE, cur_pid, nl, noff, pos, ir);
             let ety0: u16 = slice_member_elem(prog, mslot);
             let ety: u16 = match ety0 != |fir|::TY_NONE { true -> ety0, _ -> |fir|::TY_U8 };
-            let spid: u64 = match sv > 0 { true -> spill_erased_slice(sv, ety, pos, ir), _ -> 0 };
+            let prev_spid: u64 = match ir.erased_mode != 0 { true -> find_existing_derived_spill(ir, |fir|::OP_FIELD_READ, cur_pid, nl, noff, |fir|::TY_SLICE), _ -> 0 };
+            let sv: u64 = match prev_spid == 0 { true -> |lcor|::emit_val_inst_local(|fir|::OP_FIELD_READ, |fir|::TY_SLICE, cur_pid, nl, noff, pos, ir), _ -> 0 };
+            let spid: u64 = match {
+                prev_spid > 0 -> prev_spid,
+                sv > 0 -> spill_erased_slice(sv, ety, pos, ir),
+                _ -> 0
+            };
             transition {
                 spid == 0 || spid >= |fir|::MAX_PLACES -> |lcor|::err_expr_d(ir, 112, pos),
                 is_len -> emit_sl_len(prog, after_f + 2, spid, exp_ty, pos, ir),
@@ -851,7 +948,9 @@ machine lower_contract_plain_leaf(
         machine step_sum_payload(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, cur_pid: u64, did: u64, fs: u64, fl: u64, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
         requires cur_i < 4093, did < |arena|::MAX_DECLS terminates? {
             let d: |ptab|::Decl = prog.decls[did];
-            find_vf(src, prog, ts, cur_i, cur_pid, d.first_member, d.member_count, fs, fl, exp_ty, pos, base, ir, 0)
+            let hint: u64 = recent_tag_hint(ir, cur_pid);
+            let start_vk: u64 = match hint > 0 && hint - 1 < d.member_count && variant_has_field(src, prog, d.first_member, hint - 1, fs, fl) { true -> hint - 1, _ -> 0 };
+            find_vf(src, prog, ts, cur_i, cur_pid, d.first_member, d.member_count, fs, fl, exp_ty, pos, base, ir, start_vk)
         }
         machine find_vf(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, cur_pid: u64, fv: u64, vc: u64, fs: u64, fl: u64, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR, vk: u64) -> |lcor|::ExprResult
         requires cur_i < 4093 terminates? {
@@ -881,6 +980,18 @@ machine lower_contract_plain_leaf(
             }
         }
         machine spill_next(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, fv: u64, fty: u16, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
+        requires cur_i < 4093 terminates? {
+            let fdi: u64 = match fv > 0 && fv < |fir|::MAX_VALS { true -> ir.vals[fv].def_inst, _ -> 0 };
+            let prev_npid: u64 = match ir.erased_mode != 0 && fdi > 0 && fdi < |fir|::MAX_INSTS {
+                true -> find_existing_derived_spill(ir, ir.insts[fdi].op, ir.insts[fdi].arg0, ir.insts[fdi].arg1, ir.insts[fdi].imm, fty),
+                _ -> 0
+            };
+            transition prev_npid > 0 {
+                true -> walk_rc(src, prog, ts, cur_i, prev_npid, fty, 0, 0, exp_ty, pos, base, ir),
+                _ -> alloc_next(src, prog, ts, cur_i, fv, fty, exp_ty, pos, base, ir)
+            }
+        }
+        machine alloc_next(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::SmallTokenStream, cur_i: u64, fv: u64, fty: u16, exp_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
         requires cur_i < 4093 terminates? {
             let fdid: u64 = |fir|::data_decl_id(fty);
             let d: |ptab|::Decl = match fdid > 0 && fdid < |arena|::MAX_DECLS { true -> prog.decls[fdid], _ -> prog.decls[0] };
