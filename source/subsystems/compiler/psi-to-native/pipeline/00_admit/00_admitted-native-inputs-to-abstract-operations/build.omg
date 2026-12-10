@@ -1,0 +1,8 @@
+use admit_lowering_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "admitted_native_inputs_to_abstract_operations" };
+    _ = builder.tests.group::<|test|::AdmitLoweringTests::run>();
+}

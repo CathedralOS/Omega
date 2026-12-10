@@ -89,6 +89,25 @@ impl<K: Ord, V> FlatMap<K, V> {
         }
     }
 
+    fn from_rows(mut rows: Vec<(K, V)>) -> Self {
+        if rows.len() > 1 && !rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            rows.sort_by(|left, right| left.0.cmp(&right.0));
+            let mut write = 0usize;
+            for read in 0..rows.len() {
+                if write > 0 && rows[write - 1].0 == rows[read].0 {
+                    rows.swap(write - 1, read);
+                } else {
+                    if write != read {
+                        rows.swap(write, read);
+                    }
+                    write += 1;
+                }
+            }
+            rows.truncate(write);
+        }
+        Self { rows }
+    }
+
     fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.rows.iter().map(|(k, v)| (k, v))
     }
@@ -100,11 +119,7 @@ impl<K: Ord, V> FlatMap<K, V> {
 
 impl<K: Ord, V> FromIterator<(K, V)> for FlatMap<K, V> {
     fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
-        let mut map = Self::new();
-        for (k, v) in iter {
-            map.insert(k, v);
-        }
-        map
+        Self::from_rows(iter.into_iter().collect())
     }
 }
 
@@ -145,11 +160,12 @@ impl<K: Ord> FlatSet<K> {
 
 impl<K: Ord> FromIterator<K> for FlatSet<K> {
     fn from_iter<T: IntoIterator<Item = K>>(iter: T) -> Self {
-        let mut set = Self::new();
-        for k in iter {
-            set.insert(k);
+        let mut items: Vec<K> = iter.into_iter().collect();
+        if items.len() > 1 && !items.windows(2).all(|pair| pair[0] < pair[1]) {
+            items.sort_unstable();
+            items.dedup();
         }
-        set
+        Self { items }
     }
 }
 
@@ -335,80 +351,90 @@ fn find_fusable_pair(function: &AbstractFunction) -> Option<FusionPlan> {
 }
 
 fn build_predecessor_map(function: &AbstractFunction) -> FlatMap<BlockId, Vec<BlockId>> {
-    let mut preds: FlatMap<BlockId, Vec<BlockId>> = FlatMap::new();
-    for block in &function.blocks {
-        preds.get_or_insert_default(block.block);
-    }
+    let mut preds: FlatMap<BlockId, Vec<BlockId>> = FlatMap::from_rows(
+        function
+            .blocks
+            .iter()
+            .map(|block| (block.block, Vec::new()))
+            .collect(),
+    );
     for block in &function.blocks {
         if let Some(term) = block.operations.last() {
-            for target in terminator_targets(term) {
+            visit_terminator_targets(term, |target| {
                 preds.get_or_insert_default(target).push(block.block);
-            }
+            });
         }
     }
     preds
 }
 
-fn terminator_targets(op: &AbstractOperation) -> Vec<BlockId> {
+fn visit_terminator_targets(op: &AbstractOperation, mut visit: impl FnMut(BlockId)) {
     match op {
-        AbstractOperation::Jump { target, .. } => vec![*target],
+        AbstractOperation::Jump { target, .. } => visit(*target),
         AbstractOperation::Conditional {
             when_true,
             when_false,
             ..
-        } => vec![when_true.target, when_false.target],
-        AbstractOperation::StructuralCase { cases, .. } => cases.iter().map(|c| c.target).collect(),
-        _ => Vec::new(),
+        } => {
+            visit(when_true.target);
+            visit(when_false.target);
+        }
+        AbstractOperation::StructuralCase { cases, .. } => {
+            for case in cases {
+                visit(case.target);
+            }
+        }
+        _ => {}
     }
 }
 
 fn collect_integer_constants(function: &AbstractFunction) -> FlatMap<ValueId, IntegerValue> {
-    let mut map = FlatMap::new();
+    let mut rows = Vec::new();
     for block in &function.blocks {
         for op in &block.operations {
             if let AbstractOperation::IntegerConstant { result, value, .. } = op {
-                map.insert(*result, *value);
+                rows.push((*result, *value));
             }
         }
     }
-    map
+    FlatMap::from_rows(rows)
 }
 
 fn collect_value_definitions(function: &AbstractFunction) -> FlatMap<ValueId, Option<BlockId>> {
-    let mut defs = FlatMap::new();
+    let mut rows = Vec::with_capacity(function.parameters.len());
     for p in &function.parameters {
-        defs.insert(p.value, None);
+        rows.push((p.value, None));
     }
     for block in &function.blocks {
         for p in &block.parameters {
-            defs.insert(p.value, Some(block.block));
+            rows.push((p.value, Some(block.block)));
         }
         for op in &block.operations {
             if let Some(v) = defined_scalar_value(op) {
-                defs.insert(v, Some(block.block));
+                rows.push((v, Some(block.block)));
             }
         }
     }
-    defs
+    FlatMap::from_rows(rows)
 }
 
 fn collect_structural_param_decls(
     function: &AbstractFunction,
 ) -> FlatMap<PlaceId, StructuralParameterDeclaration> {
-    let mut map = FlatMap::new();
+    let mut rows = Vec::with_capacity(function.structural_parameters.len());
     for p in &function.structural_parameters {
-        map.insert(p.place, p.clone());
+        rows.push((p.place, p.clone()));
     }
     for block in &function.blocks {
         for p in &block.structural_parameters {
-            map.insert(p.place, p.clone());
+            rows.push((p.place, p.clone()));
         }
     }
-    map
+    FlatMap::from_rows(rows)
 }
 
 fn collect_length_sources(function: &AbstractFunction) -> FlatMap<ValueId, PlaceId> {
-    let mut map = FlatMap::new();
+    let mut rows = Vec::new();
     for block in &function.blocks {
         for op in &block.operations {
             match op {
@@ -416,13 +442,13 @@ fn collect_length_sources(function: &AbstractFunction) -> FlatMap<ValueId, Place
                 | AbstractOperation::ElementViewLength { result, source, .. }
                     if source.path.is_empty() =>
                 {
-                    map.insert(result.value, source.place);
+                    rows.push((result.value, source.place));
                 }
                 _ => {}
             }
         }
     }
-    map
+    FlatMap::from_rows(rows)
 }
 
 fn is_zero_const(consts: &FlatMap<ValueId, IntegerValue>, v: ValueId) -> bool {

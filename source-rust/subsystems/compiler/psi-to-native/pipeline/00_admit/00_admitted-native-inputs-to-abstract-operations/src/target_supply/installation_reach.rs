@@ -43,17 +43,18 @@ pub(super) fn resolve_installation_reach(
             .boundary_machine(id)
             .ok_or_else(|| fail(format!("installation reach lost exact boundary {id:?}")))
     };
-    let service_name = |id| {
-        module
-            .interfaces
-            .services
-            .binary_search_by_key(&id, |service| service.id)
-            .ok()
-            .and_then(|index| {
-                module
-                    .identities
-                    .text(module.interfaces.services[index].identity)
-            })
+    let service_name = |id: semantic_vocabulary::ServiceId| {
+        let services = &module.interfaces.services;
+        let service_index = (id.get() as usize)
+            .checked_sub(1)
+            .filter(|&index| services.get(index).is_some_and(|service| service.id == id))
+            .or_else(|| {
+                services
+                    .binary_search_by_key(&id, |service| service.id)
+                    .ok()
+            });
+        service_index
+            .and_then(|index| module.identities.text(services[index].identity))
             .filter(|name| !name.is_empty())
             .map(str::to_owned)
             .ok_or_else(|| fail(format!("installation reach lost exact service {id:?}")))

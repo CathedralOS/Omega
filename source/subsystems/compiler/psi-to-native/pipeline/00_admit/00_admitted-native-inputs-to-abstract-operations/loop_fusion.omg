@@ -1,0 +1,174 @@
+// Proof-driven counted-loop fusion legality and cross-loop dependence checks.
+// Mirrors `src/abstract_lowering/operations/loop_fusion.rs` 1:1.
+// IndexKind tags.
+public const INDEX_IV: u8 = 0u8;
+public const INDEX_OTHER: u8 = 1u8;
+
+// AccessKind tags.
+public const ACCESS_READ: u8 = 0u8;
+public const ACCESS_WRITE: u8 = 1u8;
+
+// Fusion legality verdicts.
+public const FUSE_OK: u8 = 0u8;
+public const FUSE_ERR_BOUND_OR_TYPE_MISMATCH: u8 = 1u8;
+public const FUSE_ERR_DISALLOWED_OP: u8 = 2u8;
+public const FUSE_ERR_CROSS_LOOP_DEPENDENCE: u8 = 3u8;
+
+public data FlatMapRow [copy] {
+    key: u64;
+    value: u64;
+}
+
+public data OptU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+public data CountedLoopSummary [copy] {
+    iv_type_tag: u8;
+    iv_bits: u16;
+    bound_value: u64;
+    starts_at_zero: bool;
+    unit_stride_plus_one: bool;
+    strict_less_than: bool;
+    empty_cleanups: bool;
+    all_ops_allowed: bool;
+}
+
+public data LoopMemoryAccess [copy] {
+    root_place: u64;
+    index_kind: u8;
+    access_kind: u8;
+}
+
+// Mirrors `FlatMap::get` via binary search on sorted rows.
+public machine flat_map_get(
+    rows: @[FlatMapRow],
+    key: u64
+) -> OptU64
+    terminates?
+{
+    bsearch(rows, key, 0u64, rows.length)
+
+    machine bsearch(
+        rows: @[FlatMapRow],
+        key: u64,
+        lo: u64,
+        hi: u64
+    ) -> OptU64
+        requires lo <= hi && hi <= rows.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let k: u64 = rows[mid].key;
+                transition k == key {
+                    true -> OptU64 { some: true, value: rows[mid].value },
+                    _ -> {
+                        transition k < key {
+                            true -> bsearch(rows, key, mid + 1u64, hi),
+                            _ -> bsearch(rows, key, lo, mid)
+                        }
+                    }
+                }
+            },
+            _ -> OptU64 { some: false, value: 0u64 }
+        }
+    }
+}
+
+// Checks whether a slice of `FlatMapRow` is already strictly ascending by key (O(N) fast path).
+public machine flat_map_is_strictly_sorted(
+    rows: @[FlatMapRow]
+) -> bool
+    terminates?
+{
+    transition rows.length <= 1u64 {
+        true -> true,
+        _ -> check(rows, 1u64)
+    }
+
+    machine check(
+        rows: @[FlatMapRow],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                transition rows[i - 1u64].key >= rows[i].key {
+                    true -> false,
+                    _ -> check(rows, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `loop_fusion.rs` cross-loop RAW/WAR/WAW dependence legality:
+// Two loops sharing a canonical `root_place` with at least one write across the pair
+// may fuse ONLY if every access to that `root_place` in both loops uses `INDEX_IV`.
+public machine check_loop_fusion_legality(
+    l1: CountedLoopSummary,
+    l2: CountedLoopSummary,
+    l1_accesses: @[LoopMemoryAccess],
+    l2_accesses: @[LoopMemoryAccess]
+) -> u8
+    terminates?
+{
+    transition !l1.starts_at_zero || !l2.starts_at_zero || !l1.unit_stride_plus_one || !l2.unit_stride_plus_one || !l1.strict_less_than || !l2.strict_less_than
+            || !l1.empty_cleanups || !l2.empty_cleanups || l1.iv_type_tag != l2.iv_type_tag || l1.iv_bits != l2.iv_bits || l1.bound_value != l2.bound_value {
+        true -> FUSE_ERR_BOUND_OR_TYPE_MISMATCH,
+        _ -> {
+            transition !l1.all_ops_allowed || !l2.all_ops_allowed {
+                true -> FUSE_ERR_DISALLOWED_OP,
+                _ -> check_pairs(l1_accesses, l2_accesses, 0u64)
+            }
+        }
+    }
+
+    machine check_pairs(
+        a1: @[LoopMemoryAccess],
+        a2: @[LoopMemoryAccess],
+        i: u64
+    ) -> u8
+        requires i <= a1.length
+        terminates?
+    {
+        transition i < a1.length {
+            true -> {
+                transition !check_against_l2(a1[i], a2, 0u64) {
+                    true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
+                    _ -> check_pairs(a1, a2, i + 1u64)
+                }
+            },
+            _ -> FUSE_OK
+        }
+    }
+
+    machine check_against_l2(
+        acc1: LoopMemoryAccess,
+        a2: @[LoopMemoryAccess],
+        j: u64
+    ) -> bool
+        requires j <= a2.length
+        terminates?
+    {
+        transition j < a2.length {
+            true -> {
+                let acc2: LoopMemoryAccess = a2[j];
+                let same_place: bool = acc1.root_place == acc2.root_place;
+                let any_write: bool = acc1.access_kind == ACCESS_WRITE || acc2.access_kind == ACCESS_WRITE;
+                let both_iv: bool = acc1.index_kind == INDEX_IV && acc2.index_kind == INDEX_IV;
+                transition same_place && any_write && !both_iv {
+                    true -> false,
+                    _ -> check_against_l2(acc1, a2, j + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
