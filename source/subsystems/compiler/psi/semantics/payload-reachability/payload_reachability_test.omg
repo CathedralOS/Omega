@@ -1,0 +1,263 @@
+use payload_reachability.omg as pr;
+
+public trait PayloadReachabilityTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_before_edge_bindings_and_definitions()
+    satisfies PayloadReachabilityTests::run
+    crashes? Trap
+{
+    // Simultaneous swap of block parameters v0 <-> v1 on edge 0 -> 1.
+    let positions: [|pr|::PositionDesc; 2] = [
+        |pr|::PositionDesc { param_mask: 0u64, def_mask: 0u64 },
+        |pr|::PositionDesc {
+            param_mask: |pr|::bit_u64(0u64) | |pr|::bit_u64(1u64),
+            def_mask: 0u64
+        }
+    ];
+    let bindings: [|pr|::EdgeBinding; 2] = [
+        |pr|::EdgeBinding {
+            param_bit: 0u64,
+            actual: |pr|::BoolTerm { kind: |pr|::TERM_VAR, const_val: false, var_bit: 1u64 }
+        },
+        |pr|::EdgeBinding {
+            param_bit: 1u64,
+            actual: |pr|::BoolTerm { kind: |pr|::TERM_VAR, const_val: false, var_bit: 0u64 }
+        }
+    ];
+    let edge: |pr|::FlowEdgeDesc = |pr|::FlowEdgeDesc {
+        src: 0u64,
+        dst: 1u64,
+        dst_is_block_entry: true,
+        has_predicate: false,
+        pred_polarity: false,
+        pred_term: |pr|::BoolTerm { kind: |pr|::TERM_UNKNOWN, const_val: false, var_bit: 0u64 },
+        bindings_start: 0u64,
+        bindings_len: 2u64
+    };
+
+    // Demand v0 == true, v1 == false after edge -> before edge must demand v0 == false, v1 == true!
+    let after: |pr|::BoolConds = |pr|::BoolConds {
+        feasible: true,
+        present: |pr|::bit_u64(0u64) | |pr|::bit_u64(1u64),
+        values: |pr|::bit_u64(0u64)
+    };
+    let swapped: |pr|::BoolConds = |pr|::before_edge(@positions[..], edge, @bindings[..], after);
+    require_true(swapped.feasible);
+    require_true(swapped.present == (|pr|::bit_u64(0u64) | |pr|::bit_u64(1u64)));
+    require_true(swapped.values == |pr|::bit_u64(1u64));
+
+    // Missing bindings forget block-parameter demands.
+    let no_bind_edge: |pr|::FlowEdgeDesc = |pr|::FlowEdgeDesc {
+        src: 0u64,
+        dst: 1u64,
+        dst_is_block_entry: true,
+        has_predicate: false,
+        pred_polarity: false,
+        pred_term: |pr|::BoolTerm { kind: |pr|::TERM_UNKNOWN, const_val: false, var_bit: 0u64 },
+        bindings_start: 0u64,
+        bindings_len: 0u64
+    };
+    let forgot: |pr|::BoolConds = |pr|::before_edge(@positions[..], no_bind_edge, @bindings[..], after);
+    require_true(forgot.feasible);
+    require_true(forgot.present == 0u64);
+
+    // Definition at src retires the demand on that variable.
+    let def_positions: [|pr|::PositionDesc; 2] = [
+        |pr|::PositionDesc { param_mask: 0u64, def_mask: |pr|::bit_u64(0u64) },
+        |pr|::PositionDesc { param_mask: 0u64, def_mask: 0u64 }
+    ];
+    let step_edge: |pr|::FlowEdgeDesc = |pr|::FlowEdgeDesc {
+        src: 0u64,
+        dst: 1u64,
+        dst_is_block_entry: false,
+        has_predicate: false,
+        pred_polarity: false,
+        pred_term: |pr|::BoolTerm { kind: |pr|::TERM_UNKNOWN, const_val: false, var_bit: 0u64 },
+        bindings_start: 0u64,
+        bindings_len: 0u64
+    };
+    let retired: |pr|::BoolConds = |pr|::before_edge(@def_positions[..], step_edge, @bindings[..], after);
+    require_true(retired.feasible);
+    require_true(retired.present == |pr|::bit_u64(1u64));
+}
+
+public machine test_predecessors_and_compatible_frontier()
+    satisfies PayloadReachabilityTests::run
+    crashes? Trap
+{
+    // Part A: differently bound edges from pos 0 to pos 1 (edge 0 binds v0=true, edge 1 binds v0=false),
+    // pos 1 branches to pos 2 (v0==true) and pos 3 (v0==false). Querying pos 2 keeps edge 0 and excludes edge 1!
+    let pos_a: [|pr|::PositionDesc; 4] = [
+        |pr|::PositionDesc { param_mask: 0u64, def_mask: 0u64 },
+        |pr|::PositionDesc { param_mask: |pr|::bit_u64(0u64), def_mask: 0u64 },
+        |pr|::PositionDesc { param_mask: 0u64, def_mask: 0u64 },
+        |pr|::PositionDesc { param_mask: 0u64, def_mask: 0u64 }
+    ];
+    let binds_a: [|pr|::EdgeBinding; 2] = [
+        |pr|::EdgeBinding {
+            param_bit: 0u64,
+            actual: |pr|::BoolTerm { kind: |pr|::TERM_CONST, const_val: true, var_bit: 0u64 }
+        },
+        |pr|::EdgeBinding {
+            param_bit: 0u64,
+            actual: |pr|::BoolTerm { kind: |pr|::TERM_CONST, const_val: false, var_bit: 0u64 }
+        }
+    ];
+    let v0_term: |pr|::BoolTerm = |pr|::BoolTerm { kind: |pr|::TERM_VAR, const_val: false, var_bit: 0u64 };
+    let no_term: |pr|::BoolTerm = |pr|::BoolTerm { kind: |pr|::TERM_UNKNOWN, const_val: false, var_bit: 0u64 };
+    let edges_a: [|pr|::FlowEdgeDesc; 4] = [
+        |pr|::FlowEdgeDesc {
+            src: 0u64,
+            dst: 1u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 1u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 0u64,
+            dst: 1u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 1u64,
+            bindings_len: 1u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 1u64,
+            dst: 2u64,
+            dst_is_block_entry: true,
+            has_predicate: true,
+            pred_polarity: true,
+            pred_term: v0_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 1u64,
+            dst: 3u64,
+            dst_is_block_entry: true,
+            has_predicate: true,
+            pred_polarity: false,
+            pred_term: v0_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        }
+    ];
+    let r_a: |pr|::ReachSet = |pr|::predecessors_backward(@pos_a[..], @edges_a[..], @binds_a[..], true, 2u64);
+    require_true((r_a.edges & |pr|::bit_u64(0u64)) != 0u64);
+    require_true((r_a.edges & |pr|::bit_u64(1u64)) == 0u64);
+    require_true((r_a.positions & |pr|::bit_u64(3u64)) == 0u64);
+
+    // Part B: predicate-free diamond 0 -> {1, 2} -> 3 -> 4 and compatible_frontier checks.
+    let pos_b: [|pr|::PositionDesc; 5] = [
+        |pr|::PositionDesc { param_mask: 0u64, def_mask: 0u64 },
+        |pr|::PositionDesc { param_mask: 0u64, def_mask: 0u64 },
+        |pr|::PositionDesc { param_mask: 0u64, def_mask: 0u64 },
+        |pr|::PositionDesc { param_mask: 0u64, def_mask: 0u64 },
+        |pr|::PositionDesc { param_mask: 0u64, def_mask: 0u64 }
+    ];
+    let edges_b: [|pr|::FlowEdgeDesc; 5] = [
+        |pr|::FlowEdgeDesc {
+            src: 0u64,
+            dst: 1u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 0u64,
+            dst: 2u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 1u64,
+            dst: 3u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 2u64,
+            dst: 3u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 3u64,
+            dst: 4u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        }
+    ];
+    let empty_binds: [|pr|::EdgeBinding; 0] = [];
+    let left: |pr|::ReachSet = |pr|::predecessors_backward(@pos_b[..], @edges_b[..], @empty_binds[..], false, 1u64);
+    let right: |pr|::ReachSet = |pr|::predecessors_backward(@pos_b[..], @edges_b[..], @empty_binds[..], false, 2u64);
+    let after: |pr|::ReachSet = |pr|::predecessors_backward(@pos_b[..], @edges_b[..], @empty_binds[..], false, 4u64);
+
+    let f1: |pr|::FrontierResult = |pr|::compatible_frontier(@edges_b[..], right, left);
+    require_true(f1.compatible);
+    require_true(f1.frontier == |pr|::bit_u64(0u64));
+
+    let merged: |pr|::ReachSet = |pr|::ReachSet {
+        positions: left.positions | right.positions,
+        edges: left.edges | right.edges
+    };
+    let f2: |pr|::FrontierResult = |pr|::compatible_frontier(@edges_b[..], after, merged);
+    require_true(f2.compatible);
+    require_true(f2.frontier == (|pr|::bit_u64(1u64) | |pr|::bit_u64(2u64)));
+
+    // Filtered set containing pos 3 with only one of its two incoming edges is incompatible with `after`.
+    let filtered: |pr|::ReachSet = |pr|::ReachSet {
+        positions: |pr|::bit_u64(0u64) | |pr|::bit_u64(1u64) | |pr|::bit_u64(3u64),
+        edges: |pr|::bit_u64(0u64) | |pr|::bit_u64(2u64)
+    };
+    let f3: |pr|::FrontierResult = |pr|::compatible_frontier(@edges_b[..], after, filtered);
+    require_true(!f3.compatible);
+}

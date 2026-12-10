@@ -253,8 +253,10 @@ fn history_extension_requires_identical_incoming_edges_for_every_retained_positi
             .is_empty()
     );
     let filtered = Reachability {
-        positions: BTreeSet::from([position(1), position(2), position(4)]),
-        edges: BTreeSet::from([(position(1), 0), (position(2), 0)]),
+        positions: [position(1), position(2), position(4)]
+            .into_iter()
+            .collect(),
+        edges: [(position(1), 0), (position(2), 0)].into_iter().collect(),
     };
     assert!(after.extension_frontier(&filtered, &graph.flow).is_none());
     assert!(after.compatible_frontier(&filtered, &graph.flow).is_none());

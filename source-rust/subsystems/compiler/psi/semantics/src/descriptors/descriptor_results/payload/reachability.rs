@@ -4,11 +4,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 type Conditions = FlatIdMap<ValueId, bool>;
 type PositionSet = HashSet<DescriptorPosition, arena::BuildIndexHasher>;
+type EdgeSet = HashSet<(DescriptorPosition, usize), arena::BuildIndexHasher>;
 type PositionMap<T> = HashMap<DescriptorPosition, T, arena::BuildIndexHasher>;
 
 pub(crate) struct Reachability {
-    positions: BTreeSet<DescriptorPosition>,
-    edges: BTreeSet<(DescriptorPosition, usize)>,
+    positions: PositionSet,
+    edges: EdgeSet,
 }
 
 impl Reachability {
@@ -28,21 +29,20 @@ impl Reachability {
                 return None;
             }
         }
-        Some(
-            previous
-                .positions
-                .iter()
-                .copied()
-                .filter(|position| {
-                    flow.get(position).is_some_and(|step| {
-                        step.successors.iter().enumerate().any(|(ordinal, edge)| {
-                            self.includes_edge(*position, ordinal)
-                                && !previous.contains(edge.target)
-                        })
+        let mut frontier: Vec<DescriptorPosition> = previous
+            .positions
+            .iter()
+            .copied()
+            .filter(|position| {
+                flow.get(position).is_some_and(|step| {
+                    step.successors.iter().enumerate().any(|(ordinal, edge)| {
+                        self.includes_edge(*position, ordinal) && !previous.contains(edge.target)
                     })
                 })
-                .collect(),
-        )
+            })
+            .collect();
+        frontier.sort_unstable();
+        Some(VecDeque::from(frontier))
     }
 
     pub(crate) fn compatible_frontier(
@@ -62,27 +62,27 @@ impl Reachability {
                 return None;
             }
         }
-        Some(
-            previous
-                .positions
-                .iter()
-                .copied()
-                .filter(|position| {
-                    self.contains(*position)
-                        && flow.get(position).is_some_and(|step| {
-                            step.successors.iter().enumerate().any(|(ordinal, edge)| {
-                                self.includes_edge(*position, ordinal)
-                                    && !previous.contains(edge.target)
-                            })
+        let mut frontier: Vec<DescriptorPosition> = previous
+            .positions
+            .iter()
+            .copied()
+            .filter(|position| {
+                self.contains(*position)
+                    && flow.get(position).is_some_and(|step| {
+                        step.successors.iter().enumerate().any(|(ordinal, edge)| {
+                            self.includes_edge(*position, ordinal)
+                                && !previous.contains(edge.target)
                         })
-                })
-                .collect(),
-        )
+                    })
+            })
+            .collect();
+        frontier.sort_unstable();
+        Some(VecDeque::from(frontier))
     }
 
-    pub(crate) fn merge(&mut self, mut previous: Self) {
-        self.positions.append(&mut previous.positions);
-        self.edges.append(&mut previous.edges);
+    pub(crate) fn merge(&mut self, previous: Self) {
+        self.positions.extend(previous.positions);
+        self.edges.extend(previous.edges);
     }
 
     pub(crate) fn contains(&self, position: DescriptorPosition) -> bool {
@@ -94,12 +94,13 @@ impl Reachability {
     }
 }
 
-pub(crate) type IncomingFlow = BTreeMap<DescriptorPosition, Vec<(DescriptorPosition, usize)>>;
+pub(crate) type IncomingFlow = PositionMap<Vec<(DescriptorPosition, usize)>>;
 
 pub(crate) fn incoming_flow(
     flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
 ) -> Option<IncomingFlow> {
-    let mut incoming = BTreeMap::<_, Vec<_>>::new();
+    let mut incoming: IncomingFlow =
+        PositionMap::with_capacity_and_hasher(flow.len(), arena::BuildIndexHasher);
     for (&position, step) in flow {
         for (ordinal, edge) in step.successors.iter().enumerate() {
             flow.get(&edge.target)?;
@@ -262,11 +263,32 @@ impl QueryFlow<'_> {
         query: DescriptorPosition,
     ) -> Option<Reachability> {
         self.flow.get(&query)?;
-        let mut conditions = BTreeMap::from([(query, Conditions::new())]);
-        let mut edges = BTreeSet::new();
+        if self.predicates.is_empty() {
+            let mut positions = PositionSet::default();
+            positions.insert(query);
+            let mut edges = EdgeSet::default();
+            let mut pending = VecDeque::from([query]);
+            let mut remaining = 65_536usize;
+            while let Some(destination) = pending.pop_front() {
+                remaining = remaining.checked_sub(1)?;
+                for &(position, ordinal) in incoming.get(&destination).into_iter().flatten() {
+                    edges.insert((position, ordinal));
+                    if positions.insert(position) {
+                        pending.push_back(position);
+                    }
+                }
+            }
+            return Some(Reachability { positions, edges });
+        }
+        let mut conditions = PositionMap::default();
+        conditions.insert(query, Conditions::new());
+        let mut edges = EdgeSet::default();
+        let mut in_queue = PositionSet::default();
+        in_queue.insert(query);
         let mut pending = VecDeque::from([query]);
         let mut remaining = 65_536usize;
         while let Some(destination) = pending.pop_front() {
+            in_queue.remove(&destination);
             remaining = remaining.checked_sub(1)?;
             for &(position, ordinal) in incoming.get(&destination).into_iter().flatten() {
                 let Some(arrival) = self.before_edge(
@@ -286,7 +308,7 @@ impl QueryFlow<'_> {
                     conditions.insert(position, arrival);
                     true
                 };
-                if changed && !pending.contains(&position) {
+                if changed && in_queue.insert(position) {
                     pending.push_back(position);
                 }
             }
