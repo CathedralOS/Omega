@@ -1,4 +1,5 @@
 use stream.omg;
+use build_entries.omg as builds_check;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
 
@@ -25,12 +26,20 @@ reaches |process|::StandardInput + |process|::StandardOutput + |process|::Standa
     requires packages <= 64u32, edges <= 256u32, builds <= 512u32, units <= 1024u32 - builds {
         mutable tables: Tables;
         let rows: u32 = units + builds;
-        blocks? |stream|::skip(packages * 12u32 + edges * 16u32);
+        mutable entries: |builds_check|::Entries;
+        entries.cores = 0u32;
+        blocks? |builds_check|::read_packages(@mutable entries, packages, size, 0u32);
+        blocks? |stream|::skip(edges * 16u32);
         blocks? read_rows(@mutable tables, 0u32, units, packages, size);
-        blocks? |stream|::skip(packages * 8u32);
+        blocks? |builds_check|::read_selections(@mutable entries, packages, builds, 0u32);
         blocks? read_rows(@mutable tables, units, rows, packages, size);
-        blocks? |stream|::skip(size);
+        register_paths(@tables, @mutable entries, units, builds, 0u32);
+        blocks? |builds_check|::read_arena(@mutable entries, builds, size, 0u32);
         blocks? |stream|::finish();
+        |builds_check|::mark_local(@mutable entries, builds, 0u32);
+        |builds_check|::check(@entries, packages, 0u32);
+        // Versioned result header: consumers can reject a reader predating Build selection checks.
+        |stream|::emit(0x32575244u32); // DRW2 in little-endian order
         |stream|::emit(packages);
         |stream|::emit(size);
         publish(@tables, rows);
@@ -79,4 +88,20 @@ machine publish(tables: @Tables, end: u32) reaches |process|::StandardOutput {
         transition { _ -> scan(tables, end, index + 1u32, remaining - 1u32) }
     }
     machine done() {}
+}
+
+machine register_paths(tables: @Tables, entries: @mutable |builds_check|::Entries, units: u32, builds: u32, index: u32)
+requires builds <= 512u32, units <= 1024u32 - builds terminates? {
+    transition index < builds && index < 512u32 && (units as u64) + (index as u64) < 1024u64 {
+        true -> row(tables, entries, units, builds, index), _ -> {}
+    }
+    machine row(tables: @Tables, entries: @mutable |builds_check|::Entries, units: u32, builds: u32, index: u32)
+    requires builds <= 512u32, units <= 1024u32 - builds, index < 512u32, (units as u64) + (index as u64) < 1024u64 terminates? {
+        let source: @SourceRow = @tables.rows[(units as u64) + (index as u64)];
+        match source.path_lo <= source.path_hi {
+            true -> { |builds_check|::register(entries, index, source.owner, source.path_lo, source.path_hi); },
+            _ -> {}
+        };
+        transition { _ -> register_paths(tables, entries, units, builds, index + 1u32) }
+    }
 }

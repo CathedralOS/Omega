@@ -11,7 +11,7 @@ reaches |process|::StandardError + |process_exit|::ProcessExit {
     |process_exit|::ProcessExit::exit_process(1)
 }
 
-machine byte() -> u8 blocks? terminates?
+public machine byte() -> u8 blocks? terminates?
 reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
     let next: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition next {

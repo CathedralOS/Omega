@@ -1,0 +1,166 @@
+use stream.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg;
+
+// Match the two selectable Build paths in the original arena. Unrelated bytes,
+// including every Product body, can stream past without occupying this table.
+public data PathRow { owner: u32; lo: u32; hi: u32; kind: u32; }
+public data Entries {
+    paths: [PathRow; 512];
+    selected: [u32; 64];
+    local: [bool; 64];
+    core: u32;
+    cores: u32;
+}
+
+public machine read_packages(entries: @mutable Entries, count: u32, size: u32, index: u32) blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    transition index < count && index < 64u32 {
+        true -> blocks? read(entries, count, size, index),
+        _ -> {}
+    }
+    machine read(entries: @mutable Entries, count: u32, size: u32, index: u32)
+    requires index < 64u32 blocks? terminates? {
+        let lo: u32 = blocks? |stream|::word();
+        let hi: u32 = blocks? |stream|::word();
+        let role: u32 = blocks? |stream|::word();
+        match lo < hi && hi <= size && role <= 2u32 {
+            true -> {},
+            _ -> |stream|::reject("invalid package descriptor")
+        };
+        entries.local[index] = false;
+        match role == 1u32 {
+            true -> { entries.core = index; entries.cores = match entries.cores { 0u32 -> 1u32, _ -> 2u32 }; },
+            _ -> {}
+        };
+        transition { _ -> blocks? read_packages(entries, count, size, index + 1u32) }
+    }
+}
+
+public machine read_selections(entries: @mutable Entries, packages: u32, builds: u32, index: u32) blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    transition index < packages && index < 64u32 {
+        true -> blocks? read(entries, packages, builds, index),
+        _ -> {}
+    }
+    machine read(entries: @mutable Entries, packages: u32, builds: u32, index: u32)
+    requires index < 64u32 blocks? terminates? {
+        let owner: u32 = blocks? |stream|::word();
+        let selected: u32 = blocks? |stream|::word();
+        match owner == index && selected < builds {
+            true -> { entries.selected[index] = selected; },
+            _ -> |stream|::reject("invalid selected Build ordinal")
+        };
+        transition { _ -> blocks? read_selections(entries, packages, builds, index + 1u32) }
+    }
+}
+
+public machine register(entries: @mutable Entries, index: u32, owner: u32, lo: u32, hi: u32)
+requires index < 512u32, lo <= hi {
+    let kind: u32 = match hi - lo { 9u32 -> 1u32, 18u32 -> 2u32, _ -> 0u32 };
+    entries.paths[index] = PathRow { owner: owner, lo: lo, hi: hi, kind: kind };
+}
+
+machine next_byte(entries: @Entries, count: u32, index: u32, cursor: u32, earliest: u32) -> u32 terminates? {
+    transition index < count && index < 512u32 {
+        true -> row(entries, count, index, cursor, earliest),
+        _ -> earliest
+    }
+    machine row(entries: @Entries, count: u32, index: u32, cursor: u32, earliest: u32) -> u32
+    requires index < 512u32 terminates? {
+        let path: @PathRow = @entries.paths[index];
+        let start: u32 = match path.lo > cursor { true -> path.lo, _ -> cursor };
+        let next: u32 = match path.kind != 0u32 && start < path.hi && start < earliest {
+            true -> start, _ -> earliest
+        };
+        transition { _ -> next_byte(entries, count, index + 1u32, cursor, next) }
+    }
+}
+
+machine matches_byte(expected: @[u8], index: u32, value: u8) -> bool {
+    transition (index as u64) < expected.length { true -> at(expected, index, value), _ -> false }
+    machine at(expected: @[u8], index: u32, value: u8) -> bool
+    requires (index as u64) < expected.length { expected[index as u64] == value }
+}
+
+machine compare(entries: @mutable Entries, count: u32, index: u32, offset: u32, value: u8) terminates? {
+    transition index < count && index < 512u32 {
+        true -> row(entries, count, index, offset, value),
+        _ -> {}
+    }
+    machine row(entries: @mutable Entries, count: u32, index: u32, offset: u32, value: u8)
+    requires index < 512u32 terminates? {
+        let lo: u32 = entries.paths[index].lo;
+        let hi: u32 = entries.paths[index].hi;
+        let kind: u32 = entries.paths[index].kind;
+        match kind != 0u32 && lo <= offset && offset < hi {
+            true -> {
+                let same: bool = match kind {
+                    1u32 -> matches_byte("build.omg", offset - lo, value),
+                    _ -> matches_byte("defaults/build.omg", offset - lo, value)
+                };
+                match same { true -> {}, _ -> { entries.paths[index].kind = 0u32; } };
+            },
+            _ -> {}
+        };
+        transition { _ -> compare(entries, count, index + 1u32, offset, value) }
+    }
+}
+
+public machine read_arena(entries: @mutable Entries, count: u32, size: u32, cursor: u32) blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    let next: u32 = next_byte(entries, count, 0u32, cursor, size);
+    transition cursor <= next && next < size {
+        true -> blocks? visit(entries, count, size, cursor, next),
+        _ -> blocks? finish(size, cursor)
+    }
+    machine visit(entries: @mutable Entries, count: u32, size: u32, cursor: u32, next: u32)
+    requires cursor <= next, next < size blocks? terminates? {
+        blocks? |stream|::skip(next - cursor);
+        let value: u8 = blocks? |stream|::byte();
+        compare(entries, count, 0u32, next, value);
+        transition { _ -> blocks? read_arena(entries, count, size, next + 1u32) }
+    }
+    machine finish(size: u32, cursor: u32) blocks? terminates? {
+        match cursor <= size {
+            true -> { blocks? |stream|::skip(size - cursor); },
+            _ -> |stream|::reject("invalid arena cursor")
+        };
+    }
+}
+
+public machine mark_local(entries: @mutable Entries, count: u32, index: u32) terminates? {
+    transition index < count && index < 512u32 {
+        true -> row(entries, count, index),
+        _ -> {}
+    }
+    machine row(entries: @mutable Entries, count: u32, index: u32)
+    requires index < 512u32 terminates? {
+        let owner: u32 = entries.paths[index].owner;
+        match entries.paths[index].kind == 1u32 && owner < 64u32 {
+            true -> { entries.local[owner] = true; }, _ -> {}
+        };
+        transition { _ -> mark_local(entries, count, index + 1u32) }
+    }
+}
+
+public machine check(entries: @Entries, packages: u32, index: u32) terminates?
+reaches |process|::StandardError + |process_exit|::ProcessExit {
+    transition index < packages && index < 64u32 {
+        true -> selection(entries, packages, index),
+        _ -> {}
+    }
+    machine selection(entries: @Entries, packages: u32, index: u32)
+    requires index < 64u32 terminates? {
+        let file: u32 = entries.selected[index];
+        transition file < 512u32 { true -> selected(entries, packages, index, file), _ -> bad() }
+    }
+    machine selected(entries: @Entries, packages: u32, index: u32, file: u32)
+    requires index < 64u32, file < 512u32 terminates? {
+        let row: @PathRow = @entries.paths[file];
+        let own: bool = row.kind == 1u32 && row.owner == index;
+        let fallback: bool = row.kind == 2u32 && entries.cores == 1u32 && row.owner == entries.core && !entries.local[index];
+        transition own || fallback { true -> check(entries, packages, index + 1u32), _ -> bad() }
+    }
+    machine bad() { |stream|::reject("invalid selected Build file") }
+}

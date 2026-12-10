@@ -19,15 +19,18 @@ def read_source_rows(wire, reader):
     if result.returncode:
         raise ValueError(result.stderr.decode('utf-8', 'replace').strip() or
                          f'deployment reader exited {result.returncode}')
-    packages, arena_size = struct.unpack_from('<II', result.stdout)
+    if not result.stdout.startswith(b'DRW2') or len(result.stdout) < 12:
+        raise ValueError('deployment reader lacks the selected Build entry check; rebuild it')
+    packages, arena_size = struct.unpack_from('<II', result.stdout, 4)
     arena = memoryview(wire)[len(wire) - arena_size:]
-    return packages, arena, struct.iter_unpack('<5I', memoryview(result.stdout)[8:])
+    return packages, arena, struct.iter_unpack('<5I', memoryview(result.stdout)[12:])
 
 
 def build_reader(omega, directory):
     project = Path(__file__).with_name('deployment_source_rows') / 'build.omg'
     subprocess.run([omega, 'build', '--build-dir', str(directory), '--build-input', 'build.omg',
-                    '--build-input', 'main.omg', '--build-input', 'stream.omg', str(project)],
+                    '--build-input', 'main.omg', '--build-input', 'stream.omg',
+                    '--build-input', 'build_entries.omg', str(project)],
                    check=True, stdout=subprocess.DEVNULL)
     return directory / ('omega-program.exe' if os.name == 'nt' else 'omega-program')
 
@@ -82,6 +85,12 @@ def package_blobs(snapshot, revision, root):
     return owned
 
 
+def required_build_file(root, path):
+    return (path == b'build.omg'
+            or (root, path) == (b'source/library/core', b'defaults/build.omg')
+            or (root, path) == (b'source/application', b'product.omg'))
+
+
 def verify(snapshot, revision, roots, wire, *, reader=None, omega="omega"):
     """Return the external root table only after checking every supplied source byte."""
     check_revision(snapshot, revision)
@@ -100,10 +109,13 @@ def verify(snapshot, revision, roots, wire, *, reader=None, omega="omega"):
     if package_count != len(roots):
         raise ValueError('package roots differ from the deployment package count')
     supplied = [{} for _ in roots]
-    for owner, lo, hi, path_lo, path_hi in rows:
+    units, = struct.unpack_from('<I', wire, 16)
+    for ordinal, (owner, lo, hi, path_lo, path_hi) in enumerate(rows):
         path = bytes(arena[path_lo:path_hi])
         if not canonical_path(path) or path in supplied[owner]:
             raise ValueError('duplicate or invalid package source path')
+        if ordinal < units and required_build_file(roots[owner], path):
+            raise ValueError('authored Build file appeared among Product sources')
         supplied[owner][path] = arena[lo:hi]
 
     for root, expected in zip(roots, supplied):
