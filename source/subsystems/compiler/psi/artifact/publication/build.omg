@@ -1,0 +1,12 @@
+use {omega}/build/dependency.omg;
+use publication_test.omg as ptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_publication_records" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/record-storage" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|ptest|::PublicationTests::run, |ptest|::with_publication_bufs>();
+}

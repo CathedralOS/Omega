@@ -113,12 +113,18 @@ impl PublishedEntryMetadata {
         mut calling_custody: Result<Vec<DeclarationOwner>, String>,
         mut calling_locations: Vec<CallingLocationRow>,
     ) -> Self {
-        entry_custody.sort_unstable_by_key(|row| row.0);
-        if let Ok(rows) = &mut calling_custody {
+        if entry_custody.len() > 1 {
+            entry_custody.sort_unstable_by_key(|row| row.0);
+        }
+        if let Ok(rows) = &mut calling_custody
+            && rows.len() > 1
+        {
             rows.sort_unstable_by_key(|row| row.0);
         }
-        calling_locations.sort_unstable_by_key(|row| row.0);
-        calling_locations.dedup_by_key(|row| row.0);
+        if calling_locations.len() > 1 {
+            calling_locations.sort_unstable_by_key(|row| row.0);
+            calling_locations.dedup_by_key(|row| row.0);
+        }
         Self {
             provenance,
             has_bound_applications,
@@ -131,13 +137,17 @@ impl PublishedEntryMetadata {
 
     pub fn with_exported_data(mut self, mut exported_data: Vec<ExportedDataObject>) -> Self {
         for object in &mut exported_data {
-            object.relocations.sort_unstable();
+            if object.relocations.len() > 1 {
+                object.relocations.sort_unstable();
+            }
         }
-        exported_data.sort_by(|left, right| {
-            left.target
-                .cmp(&right.target)
-                .then_with(|| left.declaration_path.cmp(&right.declaration_path))
-        });
+        if exported_data.len() > 1 {
+            exported_data.sort_by(|left, right| {
+                left.target
+                    .cmp(&right.target)
+                    .then_with(|| left.declaration_path.cmp(&right.declaration_path))
+            });
+        }
         self.exported_data = exported_data;
         self
     }
@@ -147,23 +157,17 @@ impl PublishedEntryMetadata {
     }
 
     pub fn validate_declarations(&self, module: &terminal_psi::TerminalModule) -> bool {
-        fn matches(
-            rows: &[DeclarationOwner],
-            requested: impl Iterator<Item = terminal_psi::TerminalIdentityIndex>,
-        ) -> bool {
-            let mut expected: Vec<_> = requested.collect();
-            expected.sort_unstable();
-            expected.dedup();
-            rows.iter().map(|row| row.0).eq(expected)
+        let mut calling_declarations =
+            Vec::with_capacity(module.interfaces.calling_policy_requests.len());
+        for request in &module.interfaces.calling_policy_requests {
+            if let Ok(declaration) = request.declaration {
+                calling_declarations.push(declaration);
+            }
         }
-        let mut calling_declarations: Vec<_> = module
-            .interfaces
-            .calling_policy_requests
-            .iter()
-            .filter_map(|request| request.declaration.as_ref().ok().copied())
-            .collect();
-        calling_declarations.sort_unstable();
-        calling_declarations.dedup();
+        if calling_declarations.len() > 1 {
+            calling_declarations.sort_unstable();
+            calling_declarations.dedup();
+        }
         let locations_valid = self
             .calling_locations
             .windows(2)
@@ -205,17 +209,29 @@ impl PublishedEntryMetadata {
             }
             true
         });
-        matches(
-            &self.entry_custody,
-            module
-                .interfaces
-                .program_entry_contracts
+        let entry_contracts = &module.interfaces.program_entry_contracts;
+        let entry_valid = if entry_contracts.is_empty() {
+            self.entry_custody.is_empty()
+        } else {
+            let mut expected = Vec::with_capacity(entry_contracts.len());
+            for entry in entry_contracts {
+                expected.push(entry.schema_declaration);
+            }
+            if expected.len() > 1 {
+                expected.sort_unstable();
+                expected.dedup();
+            }
+            self.entry_custody
                 .iter()
-                .map(|entry| entry.schema_declaration),
-        ) && self
-            .calling_custody
-            .as_ref()
-            .map_or(true, |rows| matches(rows, calling_declarations.into_iter()))
+                .map(|row| row.0)
+                .eq(expected.iter().copied())
+        };
+        entry_valid
+            && self.calling_custody.as_ref().map_or(true, |rows| {
+                rows.iter()
+                    .map(|row| row.0)
+                    .eq(calling_declarations.iter().copied())
+            })
             && locations_valid
             && exported_data_valid
     }

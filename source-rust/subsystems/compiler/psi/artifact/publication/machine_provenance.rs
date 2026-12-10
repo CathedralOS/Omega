@@ -43,22 +43,45 @@ impl TerminalMachineProvenance {
                     .insert(index, (entry, (name.to_owned(), span))),
             }
         }
-        let mut pending = std::collections::VecDeque::from([entry]);
-        let mut visited = vec![entry];
-        while let Some(current) = pending.pop_front() {
-            let Some(body) = module
-                .execution
-                .unoptimized_behavior
+        let behaviors = &module.execution.unoptimized_behavior;
+        let behaviors_sorted = behaviors
+            .windows(2)
+            .all(|pair| pair[0].machine < pair[1].machine);
+        let behavior_index: Vec<(MachineId, usize)> = if behaviors_sorted {
+            Vec::new()
+        } else {
+            let mut index: Vec<_> = behaviors
                 .iter()
-                .find(|body| body.machine == current)
-            else {
+                .enumerate()
+                .map(|(position, body)| (body.machine, position))
+                .collect();
+            index.sort_unstable_by_key(|&(id, _)| id);
+            index
+        };
+        let lookup_body =
+            |machine: MachineId| -> Option<&terminal_psi::UnoptimizedMachineBehavior> {
+                if behaviors_sorted {
+                    behaviors
+                        .binary_search_by_key(&machine, |body| body.machine)
+                        .ok()
+                        .map(|position| &behaviors[position])
+                } else {
+                    behavior_index
+                        .binary_search_by_key(&machine, |&(id, _)| id)
+                        .ok()
+                        .map(|position| &behaviors[behavior_index[position].1])
+                }
+            };
+        let mut pending = std::collections::VecDeque::from([entry]);
+        let mut visited = VisitedMachines::with_entry(entry, behaviors.len());
+        while let Some(current) = pending.pop_front() {
+            let Some(body) = lookup_body(current) else {
                 continue;
             };
             for operation in &body.operations {
                 let mut visit = |callee| {
-                    if let Err(index) = visited.binary_search(&callee) {
-                        visited.insert(index, callee);
-                        provenance.record_caller(callee, current);
+                    if visited.insert(callee) {
+                        provenance.callers.push((callee, current));
                         pending.push_back(callee);
                     }
                 };
@@ -83,6 +106,9 @@ impl TerminalMachineProvenance {
                     _ => {}
                 }
             }
+        }
+        if provenance.callers.len() > 1 {
+            provenance.callers.sort_unstable_by_key(|&(id, _)| id);
         }
         provenance
     }
@@ -132,6 +158,48 @@ impl TerminalMachineProvenance {
     pub fn source_span(&self, machine: MachineId) -> Option<SourceSpan> {
         let (_, (_, span)) = self.named_ancestor(machine)?;
         *span
+    }
+}
+
+struct VisitedMachines {
+    bits: Vec<u64>,
+    overflow: Vec<MachineId>,
+}
+
+impl VisitedMachines {
+    const DENSE_LIMIT: u64 = 65_536;
+
+    fn with_entry(entry: MachineId, hint: usize) -> Self {
+        let initial_words = (hint.saturating_add(64) / 64).max(1);
+        let mut set = Self {
+            bits: vec![0u64; initial_words],
+            overflow: Vec::new(),
+        };
+        set.insert(entry);
+        set
+    }
+
+    fn insert(&mut self, machine: MachineId) -> bool {
+        let raw = machine.get();
+        if raw <= Self::DENSE_LIMIT {
+            let word_index = (raw as usize) >> 6;
+            let mask = 1u64 << (raw & 63);
+            if word_index >= self.bits.len() {
+                self.bits.resize(word_index + 1, 0);
+            }
+            if (self.bits[word_index] & mask) != 0 {
+                return false;
+            }
+            self.bits[word_index] |= mask;
+            return true;
+        }
+        match self.overflow.binary_search(&machine) {
+            Ok(_) => false,
+            Err(index) => {
+                self.overflow.insert(index, machine);
+                true
+            }
+        }
     }
 }
 
