@@ -6,7 +6,9 @@ mod driver;
 mod inferred_frames;
 mod operations;
 
-use super::{Context, CoreError, box_body_type, infer_leaf_type, inferred_sort};
+use super::{
+    Context, CoreError, box_body_type, infer_leaf_type, inferred_sort, inferred_sort_is_strict,
+};
 use crate::conversion::{Budget, weak_head_normalize};
 use crate::substitution::{FastHashMap, shift, substitute};
 use crate::term::{Sort, Term, TermArena, TermHandle};

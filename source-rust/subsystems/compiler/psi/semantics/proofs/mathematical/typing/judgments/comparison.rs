@@ -1,4 +1,4 @@
-use super::super::{Context, CoreError, box_body_type, inferred_sort};
+use super::super::{Context, CoreError, box_body_type, inferred_sort, inferred_sort_is_strict};
 use super::JudgmentValue;
 use crate::conversion::{Budget, weak_head_normalize_retaining};
 use crate::signature::Signature;
@@ -306,8 +306,9 @@ fn try_delta_congruent(
     budget: &mut Budget,
     retained: Retention<'_>,
 ) -> Result<bool, CoreError> {
-    let mut stack = vec![(left, right)];
-    while let Some((l, r)) = stack.pop() {
+    let mut stack: Vec<(TermHandle, TermHandle)> = Vec::new();
+    let mut pair = Some((left, right));
+    while let Some((l, r)) = pair.take().or_else(|| stack.pop()) {
         if l == r || arena.structurally_equal_dag(l, r) {
             continue;
         }
@@ -324,7 +325,7 @@ fn try_delta_congruent(
             ) => {
                 let (lf, la, rf, ra) = (*lf, *la, *rf, *ra);
                 stack.push((la, ra));
-                stack.push((lf, rf));
+                pair = Some((lf, rf));
             }
             (
                 Term::Constant {
@@ -348,18 +349,18 @@ fn try_delta_congruent(
                     (Some((ld, lb)), Some((rd, rb))) => {
                         budget.consume()?;
                         if ld >= rd {
-                            stack.push((lb, r));
+                            pair = Some((lb, r));
                         } else {
-                            stack.push((l, rb));
+                            pair = Some((l, rb));
                         }
                     }
                     (Some((_, lb)), None) if can_align_with(arena, lb, r) => {
                         budget.consume()?;
-                        stack.push((lb, r));
+                        pair = Some((lb, r));
                     }
                     (None, Some((_, rb))) if can_align_with(arena, rb, l) => {
                         budget.consume()?;
-                        stack.push((l, rb));
+                        pair = Some((l, rb));
                     }
                     _ => return Ok(false),
                 }
@@ -429,7 +430,7 @@ fn advance_speculative_spine<'a>(
 ) -> Result<Step<'a>, CoreError> {
     while let Some(arg) = remaining.pop() {
         let pi_type = head(arena, context, head_type, budget, fallback.retained)?;
-        let Term::Pi { domain, codomain } = arena.get(pi_type) else {
+        let &Term::Pi { domain, codomain } = arena.node(pi_type) else {
             return normalize_and_enter(arena, context, fallback, budget);
         };
         if arg.left == arg.right || arena.structurally_equal_dag(arg.left, arg.right) {
@@ -508,13 +509,13 @@ fn enter_heads<'a>(
     if left == right {
         return Ok(Step::Complete(true));
     }
-    Ok(match (arena.get(left), arena.get(right)) {
-        (Term::Sort(left), Term::Sort(right)) => Step::Complete(sorts_equal(&left, &right)),
+    Ok(match (arena.node(left), arena.node(right)) {
+        (Term::Sort(left), Term::Sort(right)) => Step::Complete(sorts_equal(left, right)),
         (Term::Two, Term::Two)
         | (Term::TwoZero, Term::TwoZero)
         | (Term::TwoOne, Term::TwoOne)
         | (Term::Empty, Term::Empty) => Step::Complete(true),
-        (Term::Variable(left), Term::Variable(right)) => Step::Complete(left == right),
+        (&Term::Variable(left), &Term::Variable(right)) => Step::Complete(left == right),
         (
             Term::Constant {
                 declaration: left,
@@ -529,25 +530,25 @@ fn enter_heads<'a>(
                 && ll.len() == rl.len()
                 && ll
                     .iter()
-                    .zip(&rl)
+                    .zip(rl)
                     .all(|(left, right)| levels_equal(left, right)),
         ),
         (
-            Term::Pi {
+            &Term::Pi {
                 domain: ld,
                 codomain: lc,
             },
-            Term::Pi {
+            &Term::Pi {
                 domain: rd,
                 codomain: rc,
             },
         )
         | (
-            Term::Sigma {
+            &Term::Sigma {
                 domain: ld,
                 codomain: lc,
             },
-            Term::Sigma {
+            &Term::Sigma {
                 domain: rd,
                 codomain: rc,
             },
@@ -559,9 +560,9 @@ fn enter_heads<'a>(
             },
             retained,
         ),
-        (Term::Lambda { body: lb, .. }, Term::Lambda { body: rb, .. }) => {
+        (&Term::Lambda { body: lb, .. }, &Term::Lambda { body: rb, .. }) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match arena.get(ty) {
+            match *arena.node(ty) {
                 Term::Pi { domain, codomain } => {
                     context.bindings.push(domain);
                     compare(terms(lb, rb).at(codomain, retained), None)
@@ -570,17 +571,17 @@ fn enter_heads<'a>(
             }
         }
         (
-            Term::Pair {
+            &Term::Pair {
                 first: lf,
                 second: ls,
             },
-            Term::Pair {
+            &Term::Pair {
                 first: rf,
                 second: rs,
             },
         ) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match arena.get(ty) {
+            match *arena.node(ty) {
                 Term::Sigma { domain, codomain } => compare(
                     terms(lf, rf).at(domain, retained),
                     Some(Work::PairFirst {
@@ -595,11 +596,11 @@ fn enter_heads<'a>(
             }
         }
         (
-            Term::Apply {
+            &Term::Apply {
                 function: lf,
                 argument: la,
             },
-            Term::Apply {
+            &Term::Apply {
                 function: rf,
                 argument: ra,
             },
@@ -611,8 +612,8 @@ fn enter_heads<'a>(
                 retained,
             },
         ),
-        (Term::Fst { pair: left }, Term::Fst { pair: right })
-        | (Term::Snd { pair: left }, Term::Snd { pair: right }) => infer(
+        (&Term::Fst { pair: left }, &Term::Fst { pair: right })
+        | (&Term::Snd { pair: left }, &Term::Snd { pair: right }) => infer(
             left,
             Work::ProjectionType {
                 pairs: Terms { left, right },
@@ -620,13 +621,13 @@ fn enter_heads<'a>(
             },
         ),
         (
-            Term::CaseTwo {
+            &Term::CaseTwo {
                 motive: lm,
                 zero_branch: lz,
                 one_branch: lo,
                 scrutinee: ls,
             },
-            Term::CaseTwo {
+            &Term::CaseTwo {
                 motive: rm,
                 zero_branch: rz,
                 one_branch: ro,
@@ -643,12 +644,12 @@ fn enter_heads<'a>(
             retained,
         ),
         (
-            Term::Id {
+            &Term::Id {
                 ty: lt,
                 left: ll,
                 right: lr,
             },
-            Term::Id {
+            &Term::Id {
                 ty: rt,
                 left: rl,
                 right: rr,
@@ -662,21 +663,21 @@ fn enter_heads<'a>(
             },
             retained,
         ),
-        (Term::Refl { value: lv, .. }, Term::Refl { value: rv, .. }) => {
+        (&Term::Refl { value: lv, .. }, &Term::Refl { value: rv, .. }) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match arena.get(ty) {
+            match *arena.node(ty) {
                 Term::Id { ty, .. } => compare(terms(lv, rv).at(ty, retained), None),
                 _ => Step::Complete(false),
             }
         }
         (
-            Term::IdElim {
+            &Term::IdElim {
                 motive: lm,
                 base: lb,
                 endpoint: le,
                 proof: lp,
             },
-            Term::IdElim {
+            &Term::IdElim {
                 motive: rm,
                 base: rb,
                 endpoint: re,
@@ -692,30 +693,30 @@ fn enter_heads<'a>(
             },
             retained,
         ),
-        (Term::Squash { ty: left }, Term::Squash { ty: right })
-        | (Term::Box { ty: left }, Term::Box { ty: right }) => {
+        (&Term::Squash { ty: left }, &Term::Squash { ty: right })
+        | (&Term::Box { ty: left }, &Term::Box { ty: right }) => {
             type_comparison(Terms { left, right }, TypeTail::Return, retained)
         }
-        (Term::SquashIntro { value: lv, .. }, Term::SquashIntro { value: rv, .. }) => {
+        (&Term::SquashIntro { value: lv, .. }, &Term::SquashIntro { value: rv, .. }) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match arena.get(ty) {
+            match *arena.node(ty) {
                 Term::Squash { ty } => compare(terms(lv, rv).at(ty, retained), None),
                 _ => Step::Complete(false),
             }
         }
-        (Term::BoxIntro { value: lv, .. }, Term::BoxIntro { value: rv, .. }) => {
+        (&Term::BoxIntro { value: lv, .. }, &Term::BoxIntro { value: rv, .. }) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match arena.get(ty) {
+            match *arena.node(ty) {
                 Term::Box { ty } => compare(terms(lv, rv).at(ty, retained), None),
                 _ => Step::Complete(false),
             }
         }
         (
-            Term::EmptyElim {
+            &Term::EmptyElim {
                 ty: lt,
                 scrutinee: ls,
             },
-            Term::EmptyElim {
+            &Term::EmptyElim {
                 ty: rt,
                 scrutinee: rs,
             },
@@ -727,12 +728,12 @@ fn enter_heads<'a>(
             retained,
         ),
         (
-            Term::SquashElim {
+            &Term::SquashElim {
                 proposition: lp,
                 function: lf,
                 scrutinee: ls,
             },
-            Term::SquashElim {
+            &Term::SquashElim {
                 proposition: rp,
                 function: rf,
                 scrutinee: rs,
@@ -747,12 +748,12 @@ fn enter_heads<'a>(
             retained,
         ),
         (
-            Term::BoxElim {
+            &Term::BoxElim {
                 motive: lm,
                 body: lb,
                 scrutinee: ls,
             },
-            Term::BoxElim {
+            &Term::BoxElim {
                 motive: rm,
                 body: rb,
                 scrutinee: rs,
@@ -766,9 +767,9 @@ fn enter_heads<'a>(
             },
             retained,
         ),
-        (Term::Pair { first, second }, _) => {
+        (&Term::Pair { first, second }, _) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match arena.get(ty) {
+            match *arena.node(ty) {
                 Term::Sigma { domain, codomain } => {
                     let other_first = arena.insert(Term::Fst { pair: right });
                     compare(
@@ -785,9 +786,9 @@ fn enter_heads<'a>(
                 _ => Step::Complete(false),
             }
         }
-        (_, Term::Pair { first, second }) => {
+        (_, &Term::Pair { first, second }) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match arena.get(ty) {
+            match *arena.node(ty) {
                 Term::Sigma { domain, codomain } => {
                     let other_first = arena.insert(Term::Fst { pair: left });
                     compare(
@@ -804,17 +805,28 @@ fn enter_heads<'a>(
                 _ => Step::Complete(false),
             }
         }
-        (Term::Lambda { .. }, _) | (_, Term::Lambda { .. }) => {
+        (&Term::Lambda { body, .. }, _) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
-            match arena.get(ty) {
+            match *arena.node(ty) {
                 Term::Pi { domain, codomain } => {
-                    let (body, other) = match (arena.get(left), arena.get(right)) {
-                        (Term::Lambda { body, .. }, _) => (body, right),
-                        (_, Term::Lambda { body, .. }) => (body, left),
-                        _ => unreachable!("one lambda is present"),
-                    };
                     context.bindings.push(domain);
-                    let lifted = shift(arena, other, 0, 1);
+                    let lifted = shift(arena, right, 0, 1);
+                    let fresh = arena.insert(Term::Variable(0));
+                    let applied = arena.insert(Term::Apply {
+                        function: lifted,
+                        argument: fresh,
+                    });
+                    compare(terms(body, applied).at(codomain, retained), None)
+                }
+                _ => Step::Complete(false),
+            }
+        }
+        (_, &Term::Lambda { body, .. }) => {
+            let ty = head(arena, context, shared_type, budget, retained)?;
+            match *arena.node(ty) {
+                Term::Pi { domain, codomain } => {
+                    context.bindings.push(domain);
+                    let lifted = shift(arena, left, 0, 1);
                     let fresh = arena.insert(Term::Variable(0));
                     let applied = arena.insert(Term::Apply {
                         function: lifted,
@@ -886,8 +898,7 @@ impl<'a> Work<'a> {
         Ok(match self {
             Self::SharedSort(query) => {
                 let inferred = value.require_inferred();
-                let sort = inferred_sort(arena, context, query.shared_type, inferred, budget)?;
-                if sort.is_strict() {
+                if inferred_sort_is_strict(arena, context, query.shared_type, inferred, budget)? {
                     Step::Complete(true)
                 } else {
                     return Self::start_non_strict(arena, context, query, budget);
@@ -1024,7 +1035,7 @@ impl<'a> Work<'a> {
             } => {
                 let function_type = value.require_inferred();
                 let type_head = head(arena, context, function_type, budget, retained)?;
-                match arena.get(type_head) {
+                match *arena.node(type_head) {
                     Term::Pi { domain, .. } => compare(
                         arguments.at(domain, retained),
                         Some(Self::ThenCompare(functions.at(function_type, retained))),
@@ -1034,7 +1045,7 @@ impl<'a> Work<'a> {
             }
             Self::ProjectionType { pairs, retained } => {
                 let inferred = head(arena, context, value.require_inferred(), budget, retained)?;
-                match arena.get(inferred) {
+                match arena.node(inferred) {
                     Term::Sigma { .. } => compare(pairs.at(inferred, retained), None),
                     _ => Step::Complete(false),
                 }
@@ -1145,7 +1156,7 @@ impl<'a> Work<'a> {
                 retained,
             } => {
                 let proof_type = head(arena, context, value.require_inferred(), budget, retained)?;
-                match arena.get(proof_type) {
+                match *arena.node(proof_type) {
                     Term::Id {
                         ty, left: fixed, ..
                     } => compare(
@@ -1214,7 +1225,7 @@ impl<'a> Work<'a> {
                 retained,
             } => {
                 let inferred = head(arena, context, value.require_inferred(), budget, retained)?;
-                match arena.get(inferred) {
+                match *arena.node(inferred) {
                     Term::Squash { ty: carrier } => compare(
                         scrutinees.at(inferred, retained),
                         Some(Self::SquashScrutinees {
@@ -1250,7 +1261,7 @@ impl<'a> Work<'a> {
                 retained,
             } => {
                 let inferred = head(arena, context, value.require_inferred(), budget, retained)?;
-                match arena.get(inferred) {
+                match *arena.node(inferred) {
                     Term::Box { ty: payload } => compare(
                         scrutinees.at(inferred, retained),
                         Some(Self::BoxScrutinees {

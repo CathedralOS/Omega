@@ -64,7 +64,7 @@ pub(super) fn resume_inferred_frame<'a>(
             inferred = arena.insert(Term::Sort(sort));
         }
         Pending::LambdaDomain { domain, body } => {
-            inferred_sort(arena, context, domain, inferred, budget)?;
+            inferred_sort_is_strict(arena, context, domain, inferred, budget)?;
             let prefix = context.bindings.len();
             context.bindings.push(domain);
             pending.push(Pending::LambdaBody { domain, prefix });
@@ -315,8 +315,7 @@ pub(super) fn resume_inferred_frame<'a>(
             function,
             carrier,
         } => {
-            let sort = inferred_sort(arena, context, proposition, inferred, budget)?;
-            if !sort.is_strict() {
+            if !inferred_sort_is_strict(arena, context, proposition, inferred, budget)? {
                 return Err(CoreError::SquashTargetNotStrict { proposition });
             }
             let codomain = shift(arena, proposition, 0, 1);
@@ -377,7 +376,7 @@ pub(super) fn resume_inferred_frame<'a>(
             }));
         }
         Pending::EmptyTarget { ty, scrutinee } => {
-            inferred_sort(arena, context, ty, inferred, budget)?;
+            inferred_sort_is_strict(arena, context, ty, inferred, budget)?;
             let empty = arena.insert(Term::Empty);
             pending.push(Pending::ReturnType { ty });
             return Ok(StepOutcome::Next(Operation::CheckFormed {

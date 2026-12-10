@@ -3,6 +3,7 @@ use terms_and_whnf.omg as tw;
 use inductive.omg as ind;
 use strict_and_conversion.omg as sc;
 use batch_and_abstraction.omg as ba;
+use typing_and_conversion.omg as tc;
 
 public trait PsiMathematicalKernelTests {
     machine run()
@@ -1152,4 +1153,820 @@ public machine test_batch_sharing_import_and_abstraction()
     let rhs: u64 = abs_arena[body_app].c1 as u64;
     require_true(lhs < 64u64 && abs_arena[lhs].tag == |tw|::TERM_VARIABLE && abs_arena[lhs].payload == 1u32);
     require_true(rhs < 64u64 && abs_arena[rhs].tag == |tw|::TERM_VARIABLE && abs_arena[rhs].payload == 0u32);
+}
+
+public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable terms: [|tw|::TermNode; 256];
+    zero_terms(@mutable terms[..], 0u64);
+    mutable tlen: u32 = 0u32;
+
+    mutable levels: [|lv|::LevelNode; 64];
+    zero_nodes(@mutable levels[..], 0u64);
+    mutable llen: u32 = 0u32;
+
+    let lv0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable levels[..], llen, 0u32);
+    require_true(lv0.status == |lv|::LEVEL_OK);
+    llen = lv0.next_len;
+    let lv1: |lv|::LevelAllocResult = |lv|::level_constant(@mutable levels[..], llen, 1u32);
+    require_true(lv1.status == |lv|::LEVEL_OK);
+    llen = lv1.next_len;
+
+    // Basic constructors: Two, TwoZero, TwoOne, Empty, Type(0), Strict(0), Var(0), Dummy.
+    let r_two: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_two.next_len;
+    let r_z0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ZERO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_z0.next_len;
+    let r_z1: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ONE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_z1.next_len;
+    let r_empty: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_EMPTY,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_empty.next_len;
+    let r_ty0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SORT,
+            payload: 0u32,
+            c0: lv0.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_ty0.next_len;
+    let r_st0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SORT,
+            payload: 1u32,
+            c0: lv0.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_st0.next_len;
+    let r_v0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_v0.next_len;
+    let r_dum: |tw|::TermOpResult = |tw|::term_push(@mutable terms[..], tlen, |tw|::term_node_dummy());
+    tlen = r_dum.next_len;
+
+    // Pi(Two, Two), Pi(Two, Empty), Sigma(Empty, Empty), Sigma(Two, Empty), Sigma(Two, Two).
+    let r_pi_tt: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PI,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_two.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_pi_tt.next_len;
+    let r_pi_te: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PI,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_empty.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_pi_te.next_len;
+    let r_sg_ee: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SIGMA,
+            payload: 0u32,
+            c0: r_empty.handle,
+            c1: r_empty.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_sg_ee.next_len;
+    let r_sg_te: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SIGMA,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_empty.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_sg_te.next_len;
+    let r_sg_tt: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SIGMA,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_two.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_sg_tt.next_len;
+
+    // Squash(Two), Squash(Empty) [invalid], Box(Empty), Box(Two) [invalid], Id(Empty, z0, z0) [invalid].
+    let r_sq_t: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SQUASH,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_sq_t.next_len;
+    let r_sq_e: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SQUASH,
+            payload: 0u32,
+            c0: r_empty.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_sq_e.next_len;
+    let r_bx_e: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_BOX,
+            payload: 0u32,
+            c0: r_empty.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_bx_e.next_len;
+    let r_bx_t: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_BOX,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_bx_t.next_len;
+    let r_id_e: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_ID,
+            payload: 0u32,
+            c0: r_empty.handle,
+            c1: r_z0.handle,
+            c2: r_z0.handle,
+            c3: 0u32
+        }
+    );
+    tlen = r_id_e.next_len;
+
+    // Identity lambda: `lam (x : Two) . x`, application `(lam x. x) z0`, pair `(z0, z1)`.
+    let r_id_lam: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_LAMBDA,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_v0.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_id_lam.next_len;
+    let r_app_id: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: r_id_lam.handle,
+            c1: r_z0.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_app_id.next_len;
+    let r_bad_app: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: r_z0.handle,
+            c1: r_z1.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_bad_app.next_len;
+    let r_sq_i0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SQUASH_INTRO,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_z0.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_sq_i0.next_len;
+    let r_sq_i1: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SQUASH_INTRO,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_z1.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_sq_i1.next_len;
+
+    // Signature declarations:
+    // decl 0: f : Pi(Two, Two) (opaque assumption)
+    // decl 1: p : Sigma(Two, Two) (opaque assumption)
+    // decl 2: base_a : Two (opaque assumption)
+    // decl 3: alias_a : Two := Const(2) (value-shaped definition for delta congruence)
+    let r_c_f: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_c_f.next_len;
+    let r_c_p: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 1u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_c_p.next_len;
+    let r_c_base: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 2u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_c_base.next_len;
+    let r_c_alias: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 3u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_c_alias.next_len;
+
+    let decls: [|tw|::Declaration; 4] = [
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: r_pi_tt.handle,
+            has_body: false,
+            body: 0u32,
+            kind: |tw|::DECL_ORDINARY
+        },
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: r_sg_tt.handle,
+            has_body: false,
+            body: 0u32,
+            kind: |tw|::DECL_ORDINARY
+        },
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: r_two.handle,
+            has_body: false,
+            body: 0u32,
+            kind: |tw|::DECL_ORDINARY
+        },
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: r_two.handle,
+            has_body: true,
+            body: r_c_base.handle,
+            kind: |tw|::DECL_ORDINARY
+        }
+    ];
+    let empty_ctx: [u32; 0] = [];
+
+    // 1. Leaf refusal and universe/formation rules.
+    let dummy_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        r_dum.handle,
+        0u32,
+        0u32,
+        |tw|::budget_default()
+    );
+    require_true(dummy_res.status == |tc|::TYPE_ERR_DUMMY);
+
+    let unbound_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        r_v0.handle,
+        0u32,
+        0u32,
+        |tw|::budget_default()
+    );
+    require_true(unbound_res.status == |tc|::TYPE_ERR_UNBOUND_VAR);
+
+    let pi_te_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        r_pi_te.handle,
+        0u32,
+        0u32,
+        |tw|::budget_default()
+    );
+    require_true(pi_te_res.status == |tc|::TYPE_OK);
+    tlen = pi_te_res.next_term_len;
+    llen = pi_te_res.next_level_len;
+    require_true(|tc|::terms_structurally_equal(@terms[..], tlen, @levels[..], llen, pi_te_res.term, r_st0.handle));
+
+    let sg_ee_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        r_sg_ee.handle,
+        0u32,
+        0u32,
+        |tw|::budget_default()
+    );
+    require_true(sg_ee_res.status == |tc|::TYPE_OK);
+    tlen = sg_ee_res.next_term_len;
+    llen = sg_ee_res.next_level_len;
+    require_true(|tc|::terms_structurally_equal(@terms[..], tlen, @levels[..], llen, sg_ee_res.term, r_st0.handle));
+
+    let sg_te_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        r_sg_te.handle,
+        0u32,
+        0u32,
+        |tw|::budget_default()
+    );
+    require_true(sg_te_res.status == |tc|::TYPE_OK);
+    tlen = sg_te_res.next_term_len;
+    llen = sg_te_res.next_level_len;
+    require_true(|tc|::terms_structurally_equal(@terms[..], tlen, @levels[..], llen, sg_te_res.term, r_ty0.handle));
+
+    // Layer polarity & strict identity refusal.
+    let sq_ok: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        r_sq_t.handle,
+        0u32,
+        0u32,
+        |tw|::budget_default()
+    );
+    require_true(sq_ok.status == |tc|::TYPE_OK);
+    tlen = sq_ok.next_term_len;
+    llen = sq_ok.next_level_len;
+    require_true(|tc|::terms_structurally_equal(@terms[..], tlen, @levels[..], llen, sq_ok.term, r_st0.handle));
+
+    let sq_bad: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        r_sq_e.handle,
+        0u32,
+        0u32,
+        |tw|::budget_default()
+    );
+    require_true(sq_bad.status == |tc|::TYPE_ERR_STRICT_SQUASH_DOMAIN);
+
+    let bx_ok: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        r_bx_e.handle,
+        0u32,
+        0u32,
+        |tw|::budget_default()
+    );
+    require_true(bx_ok.status == |tc|::TYPE_OK);
+    tlen = bx_ok.next_term_len;
+    llen = bx_ok.next_level_len;
+    require_true(|tc|::terms_structurally_equal(@terms[..], tlen, @levels[..], llen, bx_ok.term, r_ty0.handle));
+
+    let bx_bad: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        r_bx_t.handle,
+        0u32,
+        0u32,
+        |tw|::budget_default()
+    );
+    require_true(bx_bad.status == |tc|::TYPE_ERR_NON_STRICT_BOX_DOMAIN);
+
+    let id_bad: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        r_id_e.handle,
+        0u32,
+        0u32,
+        |tw|::budget_default()
+    );
+    require_true(id_bad.status == |tc|::TYPE_ERR_STRICT_ID_DOMAIN);
+
+    // 2. Lambda / Apply inference & non-function refusal.
+    let lam_ty: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        r_id_lam.handle,
+        0u32,
+        0u32,
+        |tw|::budget_default()
+    );
+    require_true(lam_ty.status == |tc|::TYPE_OK);
+    tlen = lam_ty.next_term_len;
+    llen = lam_ty.next_level_len;
+    require_true(|tc|::terms_structurally_equal(@terms[..], tlen, @levels[..], llen, lam_ty.term, r_pi_tt.handle));
+
+    let bad_app_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_INFER,
+        r_bad_app.handle,
+        0u32,
+        0u32,
+        |tw|::budget_default()
+    );
+    require_true(bad_app_res.status == |tc|::TYPE_ERR_NOT_A_FUNCTION);
+
+    // 3. Beta conversion & non-conversion at `Two`.
+    let beta_eq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_CONVERT,
+        r_app_id.handle,
+        r_z0.handle,
+        r_two.handle,
+        |tw|::budget_default()
+    );
+    require_true(beta_eq.status == |tc|::TYPE_OK && beta_eq.converted);
+    tlen = beta_eq.next_term_len;
+    llen = beta_eq.next_level_len;
+
+    let z_neq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_CONVERT,
+        r_z0.handle,
+        r_z1.handle,
+        r_two.handle,
+        |tw|::budget_default()
+    );
+    require_true(z_neq.status == |tc|::TYPE_OK && !z_neq.converted);
+    tlen = z_neq.next_term_len;
+    llen = z_neq.next_level_len;
+
+    // 4. Strict proof irrelevance: `squash_intro(Two, z0) == squash_intro(Two, z1)` at `Squash(Two)`.
+    let strict_eq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_CONVERT,
+        r_sq_i0.handle,
+        r_sq_i1.handle,
+        r_sq_t.handle,
+        |tw|::budget_default()
+    );
+    require_true(strict_eq.status == |tc|::TYPE_OK && strict_eq.converted);
+    tlen = strict_eq.next_term_len;
+    llen = strict_eq.next_level_len;
+
+    // 5. Delta congruence fast-path: `f(alias_a) == f(base_a)` without expanding `f`.
+    let r_f_alias: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: r_c_f.handle,
+            c1: r_c_alias.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_f_alias.next_len;
+    let r_f_base: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: r_c_f.handle,
+            c1: r_c_base.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_f_base.next_len;
+    let delta_eq: |tc|::JudgmentResult = |tc|::try_delta_congruent(
+        @terms[..],
+        tlen,
+        @levels[..],
+        llen,
+        @decls[..],
+        r_f_alias.handle,
+        r_f_base.handle,
+        |tw|::budget_default()
+    );
+    require_true(delta_eq.status == |tc|::TYPE_OK && delta_eq.converted);
+
+    // 6. Lambda eta-conversion: `lam (x : Two) . f x == f` at `Pi(Two, Two)`.
+    let r_f_v0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: r_c_f.handle,
+            c1: r_v0.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_f_v0.next_len;
+    let r_eta_lam: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_LAMBDA,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_f_v0.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_eta_lam.next_len;
+    let eta_lam_eq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_CONVERT,
+        r_eta_lam.handle,
+        r_c_f.handle,
+        r_pi_tt.handle,
+        |tw|::budget_default()
+    );
+    require_true(eta_lam_eq.status == |tc|::TYPE_OK && eta_lam_eq.converted);
+    tlen = eta_lam_eq.next_term_len;
+    llen = eta_lam_eq.next_level_len;
+
+    // 7. Pair eta-conversion: `(fst p, snd p) == p` at `Sigma(Two, Two)`.
+    let r_fst_p: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_FST,
+            payload: 0u32,
+            c0: r_c_p.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_fst_p.next_len;
+    let r_snd_p: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SND,
+            payload: 0u32,
+            c0: r_c_p.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_snd_p.next_len;
+    let r_eta_pair: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: r_fst_p.handle,
+            c1: r_snd_p.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_eta_pair.next_len;
+    let eta_pair_eq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_CONVERT,
+        r_eta_pair.handle,
+        r_c_p.handle,
+        r_sg_tt.handle,
+        |tw|::budget_default()
+    );
+    require_true(eta_pair_eq.status == |tc|::TYPE_OK && eta_pair_eq.converted);
 }
