@@ -2,6 +2,9 @@
 
 use conditions.omg as cond;
 use identity_bytes.omg as idb;
+use abi_storage.omg as abi;
+use scalar_applications.omg as sa;
+use entry_checks.omg as ec;
 
 public trait PsiScalarApplicationsTests {
     machine run()
@@ -160,4 +163,211 @@ public machine test_native_value_identity_encoding_and_discharge()
     let flags_bad: [bool; 3] = [true, true, false];
     require_true(|idb|::all_selected_discharged(@sel[..], @flags_ok[..]));
     require_true(!|idb|::all_selected_discharged(@sel[..], @flags_bad[..]));
+}
+
+public machine test_abi_storage_demand_and_completed_conditions()
+    satisfies PsiScalarApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let sigs: [|abi|::CallingAbiSignatureRow; 2] = [
+        |abi|::CallingAbiSignatureRow {
+            id: 10u64,
+            key_hash: 1001u64,
+            extent_start: 0u64,
+            extent_len: 2u64
+        },
+        |abi|::CallingAbiSignatureRow {
+            id: 20u64,
+            key_hash: 2002u64,
+            extent_start: 2u64,
+            extent_len: 1u64
+        }
+    ];
+    let pool: [u64; 3] = [5u64, 9u64, 14u64];
+    mutable demand: |abi|::CallingAbiStorageDemand;
+
+    // Missing declaration.
+    require_true(|abi|::new_calling_abi_storage_demand(77u64, 88u64, 99u64, 1001u64, @sigs[..], @pool[..], @mutable demand) == |abi|::ABI_ERR_NO_CANONICAL_DECLARATION);
+    // Key mismatch.
+    require_true(|abi|::new_calling_abi_storage_demand(77u64, 88u64, 10u64, 9999u64, @sigs[..], @pool[..], @mutable demand) == |abi|::ABI_ERR_DECLARATION_KEY_MISMATCH);
+    // Valid demand and artifact verification.
+    require_true(|abi|::new_calling_abi_storage_demand(77u64, 88u64, 10u64, 1001u64, @sigs[..], @pool[..], @mutable demand) == |abi|::ABI_OK);
+    require_true(demand.application_count == 2u64 && demand.applications[0u64] == 5u64 && demand.applications[1u64] == 9u64);
+    require_true(|abi|::require_artifact(@demand, 77u64) == |abi|::ABI_OK);
+    require_true(|abi|::require_artifact(@demand, 78u64) == |abi|::ABI_ERR_ARTIFACT_MISMATCH);
+
+    // CompletedScalarConditions sorts unsorted inputs and preserves sorted inputs.
+    let r_in: [u64; 3] = [9u64, 2u64, 5u64];
+    let p_in: [u64; 2] = [1u64, 4u64];
+    let c_in: [u64; 2] = [7u64, 3u64];
+    mutable completed: |sa|::CompletedScalarConditions;
+    require_true(|sa|::build_completed_scalar_conditions(@r_in[..], @p_in[..], @c_in[..], @mutable completed));
+    require_true(completed.range_count == 3u64 && completed.ranges[0u64] == 2u64 && completed.ranges[1u64] == 5u64 && completed.ranges[2u64] == 9u64
+        && completed.predicate_count == 2u64 && completed.predicates[0u64] == 1u64 && completed.predicates[1u64] == 4u64 && completed.completion_count == 2u64
+        && completed.completions[0u64] == 3u64 && completed.completions[1u64] == 7u64);
+
+    // EntryResult lookup.
+    mutable row: |sa|::ApplicationObservationsRow;
+    row.result_count = 1u64;
+    row.results[0u64] = |sa|::EntryResult {
+        observed: true,
+        result_value_id: 42u64,
+        scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT,
+        int_value: -17i64
+    };
+    let hit: |sa|::EntryResult = |sa|::find_entry_result(@row, 42u64);
+    let miss: |sa|::EntryResult = |sa|::find_entry_result(@row, 99u64);
+    require_true(hit.observed && hit.int_value == -17i64 && !miss.observed);
+}
+
+public machine test_entry_prerequisites_admit_and_discharge()
+    satisfies PsiScalarApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Prepare prerequisites filtering by declaration, self-application, evaluate owner, and layout owner.
+    let metas: [|ec|::PrereqConditionMeta; 5] = [
+        |ec|::PrereqConditionMeta {
+            kind: |ec|::COND_RANGE,
+            position: 0u64,
+            role: |ec|::ROLE_PREREQUISITE,
+            subject_kind: |cond|::SUBJECT_DECLARATION,
+            subject_id: 100u64
+        },
+        |ec|::PrereqConditionMeta {
+            kind: |ec|::COND_PREDICATE,
+            position: 1u64,
+            role: |ec|::ROLE_PREREQUISITE,
+            subject_kind: |cond|::SUBJECT_APPLICATION,
+            subject_id: 7u64
+        },
+        |ec|::PrereqConditionMeta {
+            kind: |ec|::COND_RANGE,
+            position: 2u64,
+            role: |ec|::ROLE_PREREQUISITE,
+            subject_kind: |cond|::SUBJECT_APPLICATION,
+            subject_id: 8u64
+        },
+        |ec|::PrereqConditionMeta {
+            kind: |ec|::COND_RANGE,
+            position: 3u64,
+            role: |ec|::ROLE_PREREQUISITE,
+            subject_kind: |cond|::SUBJECT_APPLICATION,
+            subject_id: 9u64
+        },
+        |ec|::PrereqConditionMeta {
+            kind: |ec|::COND_RANGE,
+            position: 4u64,
+            role: |ec|::ROLE_POSTCONDITION,
+            subject_kind: |cond|::SUBJECT_DECLARATION,
+            subject_id: 100u64
+        }
+    ];
+    let deps: [u64; 2] = [100u64, 200u64];
+    let owners: [|ec|::ApplicationOwnerRow; 2] = [
+        |ec|::ApplicationOwnerRow {
+            application_id: 8u64,
+            kind: |ec|::APP_KIND_EVALUATE,
+            entry_declaration_id: 200u64
+        },
+        |ec|::ApplicationOwnerRow {
+            application_id: 9u64,
+            kind: |ec|::APP_KIND_LAYOUT_OBSERVATION,
+            entry_declaration_id: 0u64
+        }
+    ];
+    mutable prepared: [|ec|::ConditionId; 8];
+    let prep: |ec|::PrepareResult = |ec|::prepare_entry_prerequisites(@metas[..], 7u64, @deps[..], @owners[..], @mutable prepared[..]);
+    require_true(prep.status == |ec|::ENTRY_OK && prep.row_count == 3u64 && prepared[0u64].position == 0u64 && prepared[1u64].position == 1u64
+        && prepared[2u64].position == 2u64);
+
+    // 2. Non-local direct check + local entry-result deferred check.
+    let ext_obs: |ec|::ObservationRef = |ec|::ObservationRef {
+        kind: |ec|::OBS_APPLICATION,
+        application_id: 5u64,
+        machine_id: 0u64,
+        result_value_id: 0u64,
+        scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT
+    };
+    let loc_obs: |ec|::ObservationRef = |ec|::ObservationRef {
+        kind: |ec|::OBS_ENTRY_RESULT,
+        application_id: 7u64,
+        machine_id: 11u64,
+        result_value_id: 55u64,
+        scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT
+    };
+    mutable in0: [|ec|::ObservationRef; 4];
+    in0[0u64] = ext_obs;
+    mutable in1: [|ec|::ObservationRef; 4];
+    in1[0u64] = loc_obs;
+    in1[1u64] = ext_obs;
+
+    let specs: [|ec|::ConditionSpec; 2] = [
+        |ec|::ConditionSpec {
+            id: |ec|::ConditionId { kind: |ec|::COND_RANGE, position: 0u64 },
+            input_count: 1u64,
+            inputs: in0,
+            requirement_kind: |ec|::REQ_ADDRESS_MODEL,
+            minimum: 0i64,
+            maximum: 100i64,
+            predicate_op: 0u8,
+            rhs_const: 0i64
+        },
+        |ec|::ConditionSpec {
+            id: |ec|::ConditionId { kind: |ec|::COND_PREDICATE, position: 1u64 },
+            input_count: 2u64,
+            inputs: in1,
+            requirement_kind: |ec|::REQ_FIXED,
+            minimum: 0i64,
+            maximum: 0i64,
+            predicate_op: |ec|::PRED_GT,
+            rhs_const: 0i64
+        }
+    ];
+
+    mutable dep_apps: [u64; 4];
+    let n_apps: u64 = |ec|::collect_prerequisite_applications(@specs[..], 7u64, 11u64, @mutable dep_apps[..]);
+    require_true(n_apps == 1u64 && dep_apps[0u64] == 5u64);
+    let why: |ec|::DependencyReasonResult = |ec|::find_dependency_reason(@specs[..], 7u64, 11u64, 5u64);
+    require_true(why.found && why.row.kind == |ec|::COND_RANGE && why.row.position == 0u64);
+
+    let bad_model: |ec|::AddressModelSpec = |ec|::AddressModelSpec {
+        present: true,
+        target_hash: 999u64,
+        is_address_carrier: true,
+        carrier_bits: 64u16,
+        semantics_version: 1u32
+    };
+    let good_model: |ec|::AddressModelSpec = |ec|::AddressModelSpec {
+        present: true,
+        target_hash: 500u64,
+        is_address_carrier: true,
+        carrier_bits: 64u16,
+        semantics_version: 1u32
+    };
+    let known: [|ec|::KnownObservation; 1] = [|ec|::KnownObservation { obs: ext_obs, scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT, value: 10i64 }];
+    mutable checks: |ec|::ScalarEntryChecks;
+
+    // Wrong target address model is refused.
+    require_true(|ec|::admit_entry_checks(@specs[..], 7u64, 11u64, 500u64, bad_model, @known[..], @mutable checks) == |ec|::ENTRY_ERR_ADDRESS_MODEL_MISMATCH);
+
+    // Valid address model discharges non-local range immediately and queues only the local predicate.
+    require_true(|ec|::admit_entry_checks(@specs[..], 7u64, 11u64, 500u64, good_model, @known[..], @mutable checks) == |ec|::ENTRY_OK);
+    require_true(checks.result_count == 1u64 && checks.results[0u64].result_value_id == 55u64 && checks.pending_count == 1u64);
+    require_true(|ec|::require_entry_checks_complete(@checks) == |ec|::ENTRY_ERR_INCOMPLETE);
+
+    // Negative twin: carrier mismatch is refused.
+    let bad_carrier: [|sa|::EntryResult; 1] = [|sa|::EntryResult { observed: true, result_value_id: 55u64, scalar_type_tag: |sa|::SCALAR_TYPE_UNSIGNED_INT, int_value: 20i64 }];
+    require_true(|ec|::discharge_entry_checks(@mutable checks, @bad_carrier[..]) == |ec|::ENTRY_ERR_CARRIER_MISMATCH);
+
+    // Negative twin: predicate 5 > 10 fails.
+    let failing_obs: [|sa|::EntryResult; 1] = [|sa|::EntryResult { observed: true, result_value_id: 55u64, scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT, int_value: 5i64 }];
+    mutable checks_fail: |ec|::ScalarEntryChecks = checks;
+    require_true(|ec|::discharge_entry_checks(@mutable checks_fail, @failing_obs[..]) == |ec|::ENTRY_ERR_PREDICATE_FALSE);
+
+    // Positive: 20 > 10 discharges and completes all checks.
+    let good_obs: [|sa|::EntryResult; 1] = [|sa|::EntryResult { observed: true, result_value_id: 55u64, scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT, int_value: 20i64 }];
+    require_true(|ec|::discharge_entry_checks(@mutable checks, @good_obs[..]) == |ec|::ENTRY_OK);
+    require_true(|ec|::require_entry_checks_complete(@checks) == |ec|::ENTRY_OK);
 }

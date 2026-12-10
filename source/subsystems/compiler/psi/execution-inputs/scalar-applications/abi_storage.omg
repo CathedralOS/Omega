@@ -1,0 +1,114 @@
+// Canonical ABI storage demand for published Psi scalar applications.
+// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/abi_storage.rs` 1:1.
+
+public const MAX_ABI_APPLICATIONS: u64 = 32u64;
+
+public const ABI_OK: u8 = 0u8;
+public const ABI_ERR_NO_CANONICAL_DECLARATION: u8 = 1u8;
+public const ABI_ERR_DECLARATION_KEY_MISMATCH: u8 = 2u8;
+public const ABI_ERR_EXTENT_CAPACITY_EXCEEDED: u8 = 3u8;
+public const ABI_ERR_ARTIFACT_MISMATCH: u8 = 4u8;
+
+public data CallingAbiSignatureRow [copy] {
+    id: u64;
+    key_hash: u64;
+    extent_start: u64;
+    extent_len: u64;
+}
+
+public data CallingAbiStorageDemand [copy] {
+    terminal_hash: u64;
+    target_hash: u64;
+    declaration_id: u64;
+    declaration_key_hash: u64;
+    application_count: u64;
+    applications: [u64; 32];
+}
+
+// Mirrors `CallingAbiStorageDemand::new`: verifies that the requested calling ABI declaration
+// is retained in the published artifact with its complete canonical key, then records its
+// target-specific storage extent scalar application dependencies.
+public machine new_calling_abi_storage_demand(
+    terminal_hash: u64,
+    target_hash: u64,
+    declaration_id: u64,
+    declaration_key_hash: u64,
+    signatures: @[CallingAbiSignatureRow],
+    extent_pool: @[u64],
+    out: @mutable CallingAbiStorageDemand
+) -> u8
+    terminates?
+{
+    let idx: u64 = find_signature(signatures, declaration_id, 0u64);
+    match idx < signatures.length {
+        false -> ABI_ERR_NO_CANONICAL_DECLARATION,
+        _ -> {
+            let row: CallingAbiSignatureRow = signatures[idx];
+            match row.key_hash != declaration_key_hash {
+                true -> ABI_ERR_DECLARATION_KEY_MISMATCH,
+                _ ->
+                    match row.extent_len > MAX_ABI_APPLICATIONS || row.extent_start > extent_pool.length || row.extent_len > extent_pool.length - row.extent_start {
+                        true -> ABI_ERR_EXTENT_CAPACITY_EXCEEDED,
+                        _ -> {
+                            out.terminal_hash = terminal_hash;
+                            out.target_hash = target_hash;
+                            out.declaration_id = declaration_id;
+                            out.declaration_key_hash = declaration_key_hash;
+                            out.application_count = row.extent_len;
+                            copy_extents(extent_pool, row.extent_start, row.extent_len, @mutable out.applications[..], 0u64);
+                            ABI_OK
+                        }
+                    }
+            }
+        }
+    }
+
+    machine find_signature(
+        signatures: @[CallingAbiSignatureRow],
+        declaration_id: u64,
+        i: u64
+    ) -> u64
+        requires i <= signatures.length
+        terminates?
+    {
+        transition i < signatures.length {
+            true ->
+                match signatures[i].id == declaration_id {
+                    true -> i,
+                    _ -> find_signature(signatures, declaration_id, i + 1u64)
+                },
+            _ -> signatures.length
+        }
+    }
+
+    machine copy_extents(
+        pool: @[u64],
+        start: u64,
+        len: u64,
+        dst: @mutable [u64],
+        i: u64
+    )
+        requires start <= pool.length && len <= pool.length - start && len <= dst.length && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                dst[i] = pool[start + i];
+                copy_extents(pool, start, len, dst, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `CallingAbiStorageDemand::require_artifact`.
+public machine require_artifact(
+    demand: @CallingAbiStorageDemand,
+    artifact_terminal_hash: u64
+) -> u8 {
+    match demand.terminal_hash == artifact_terminal_hash {
+        true -> ABI_OK,
+        _ -> ABI_ERR_ARTIFACT_MISMATCH
+    }
+}
