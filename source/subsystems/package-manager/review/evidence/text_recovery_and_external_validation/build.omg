@@ -1,0 +1,8 @@
+use text_recovery_and_external_validation_test.omg as trevtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "text_recovery_and_external_validation" };
+    _ = builder.tests.group::<|trevtest|::TextRecoveryAndExternalValidationTests::run>();
+}

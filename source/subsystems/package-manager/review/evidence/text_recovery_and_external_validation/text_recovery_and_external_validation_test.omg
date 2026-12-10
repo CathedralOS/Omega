@@ -1,0 +1,213 @@
+use text_framing_scanner.omg as tfs;
+use external_lifetime_partition.omg as elp;
+
+public trait TextRecoveryAndExternalValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine open_many_records(
+    state: @mutable |tfs|::ScopeBitset,
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> 0u8,
+        true -> {
+            let st: u8 = |tfs|::scope_open(state, false);
+            match st != 0u8 {
+                true -> st,
+                false -> open_many_records(state, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine test_quoted_escape_decoding_labels_digest_and_scope_bitset()
+    satisfies TextRecoveryAndExternalValidationTests::run
+    crashes? Trap
+{
+    // 1. Labels: "field_1" valid, "1bad" invalid, "Bad" invalid.
+    let lbl_ok: [u8; 7] = [102u8, 105u8, 101u8, 108u8, 100u8, 95u8, 49u8];
+    let lbl_digit: [u8; 4] = [49u8, 98u8, 97u8, 100u8];
+    let lbl_upper: [u8; 3] = [66u8, 97u8, 100u8];
+    require_true(|tfs|::is_valid_label(@lbl_ok[..], 0u64, 7u64));
+    require_true(!|tfs|::is_valid_label(@lbl_digit[..], 0u64, 4u64));
+    require_true(!|tfs|::is_valid_label(@lbl_upper[..], 0u64, 3u64));
+
+    // 2. Quoted escape decoding: `"a\"\\\x0a"` -> ['a', '"', '\\', 10]
+    let q_ok: [u8; 11] = [
+        34u8,
+        97u8,
+        92u8,
+        34u8,
+        92u8,
+        92u8,
+        92u8,
+        120u8,
+        48u8,
+        97u8,
+        34u8
+    ];
+    mutable decoded: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let res: |tfs|::QuotedScanResult = |tfs|::scan_and_decode_quoted(@q_ok[..], 0u64, @mutable decoded[..], 0u64);
+    require_true(res.status == 0u8 && res.next_pos == 11u64 && res.decoded_len == 4u64);
+    require_true(decoded[0u64] == 97u8 && decoded[1u64] == 34u8 && decoded[2u64] == 92u8 && decoded[3u64] == 10u8);
+
+    // Invalid raw control byte inside quotes fails closed with status 3.
+    let q_ctrl: [u8; 3] = [34u8, 7u8, 34u8];
+    require_true(|tfs|::scan_and_decode_quoted(@q_ctrl[..], 0u64, @mutable decoded[..], 0u64).status == 3u8);
+
+    // 3. 64-hex digest decoding: 32 pairs of "ab" -> 0xab (171u8).
+    let hex_ok: [u8; 64] = [
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8,
+        97u8,
+        98u8
+    ];
+    mutable dig_out: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    require_true(|tfs|::decode_hex_digest(@hex_ok[..], 0u64, @mutable dig_out[..], 0u64));
+    require_true(dig_out[0u64] == 171u8 && dig_out[31u64] == 171u8);
+
+    // 4. Compact 1024-bit ScopeBitset across word boundary (depth 70).
+    mutable scopes: |tfs|::ScopeBitset = |tfs|::scope_bitset_empty();
+    require_true(|tfs|::scope_scalar(@mutable scopes) == 3u8);
+    require_true(open_many_records(@mutable scopes, 69u64) == 0u8);
+    // Record does not permit scalar.
+    require_true(|tfs|::scope_scalar(@mutable scopes) == 4u8);
+    // Open field at depth 69 (word 1, bit 5): first scalar succeeds, second fails.
+    require_true(|tfs|::scope_open(@mutable scopes, true) == 0u8);
+    require_true(scopes.depth == 70u64);
+    require_true(|tfs|::scope_scalar(@mutable scopes) == 0u8);
+    require_true(|tfs|::scope_scalar(@mutable scopes) == 4u8);
+    require_true(|tfs|::scope_close(@mutable scopes) == 0u8);
+    require_true(scopes.depth == 69u64);
+}
+
+public machine test_external_lifetime_partition_validation()
+    satisfies TextRecoveryAndExternalValidationTests::run
+    crashes? Trap
+{
+    let args: [u32; 4] = [2u32, 0u32, 2u32, 1u32];
+    let part_ok: [u32; 4] = [0u32, 1u32, 0u32, 2u32];
+    let part_bad: [u32; 4] = [0u32, 1u32, 1u32, 2u32];
+    let part_short: [u32; 3] = [0u32, 1u32, 0u32];
+    mutable seen: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    require_true(|elp|::validate_external_lifetime_partition(3u64, @args[..], @part_ok[..], @mutable seen[..]) == 0u8);
+    // Lifetime ordinal 2 escapes telescope of size 2 -> status 1.
+    require_true(|elp|::validate_external_lifetime_partition(2u64, @args[..], @part_ok[..], @mutable seen[..]) == 1u8);
+    // Partition mismatch -> status 2.
+    require_true(|elp|::validate_external_lifetime_partition(3u64, @args[..], @part_bad[..], @mutable seen[..]) == 2u8);
+    // Length mismatch -> status 2.
+    require_true(|elp|::validate_external_lifetime_partition(3u64, @args[..], @part_short[..], @mutable seen[..]) == 2u8);
+}

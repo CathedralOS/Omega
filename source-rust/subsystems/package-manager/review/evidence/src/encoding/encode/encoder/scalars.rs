@@ -34,12 +34,12 @@ macro_rules! scalar_field_forms {
     };
 }
 
-macro_rules! scalar_numbers {
+macro_rules! scalar_unsigned_numbers {
     ($($method:ident($value:ty)),+ $(,)?) => {
         $(
             pub(crate) fn $method(&mut self, value: $value) {
                 if let Some(text) = &mut self.text {
-                    text.number(stringify!($method), value);
+                    text.unsigned_number(stringify!($method), u64::from(value));
                 }
                 self.append(&value.to_le_bytes());
             }
@@ -84,7 +84,7 @@ impl Encoder<'_> {
 
     pub(crate) fn byte(&mut self, value: u8) {
         if let Some(text) = &mut self.text {
-            text.number("u8", value);
+            text.unsigned_number("u8", u64::from(value));
         }
         self.append(&[value]);
     }
@@ -103,7 +103,14 @@ impl Encoder<'_> {
         self.append(&[u8::from(value)]);
     }
 
-    scalar_numbers!(u16(u16), u32(u32), u64(u64), i64(i64));
+    scalar_unsigned_numbers!(u16(u16), u32(u32), u64(u64));
+
+    pub(crate) fn i64(&mut self, value: i64) {
+        if let Some(text) = &mut self.text {
+            text.signed_number("i64", value);
+        }
+        self.append(&value.to_le_bytes());
+    }
 
     pub(crate) fn usize(&mut self, value: usize) -> Result<(), PackageReviewEncodingError> {
         self.u64(u64::try_from(value).map_err(|_| {

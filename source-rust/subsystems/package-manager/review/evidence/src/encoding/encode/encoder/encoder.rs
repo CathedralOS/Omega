@@ -170,7 +170,9 @@ impl<'text> Encoder<'text> {
         {
             return;
         }
-        if self.output.try_reserve(bytes.len()).is_err() {
+        if self.output.capacity() - self.output.len() < bytes.len()
+            && self.output.try_reserve(bytes.len()).is_err()
+        {
             self.exceeded = true;
             return;
         }
@@ -200,7 +202,9 @@ impl<'text> Encoder<'text> {
         {
             return;
         }
-        if self.output.try_reserve(total).is_err() {
+        if self.output.capacity() - self.output.len() < total
+            && self.output.try_reserve(total).is_err()
+        {
             self.exceeded = true;
             return;
         }
