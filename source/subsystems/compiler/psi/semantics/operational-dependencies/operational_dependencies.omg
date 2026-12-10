@@ -1,0 +1,1390 @@
+// 1:1 port of `invocations/calls/operational_dependencies.rs` and
+// `invocations/calls/erased_aggregates.rs`.
+
+public const AXIS_SUSPENSION: u64 = 0u64;
+public const AXIS_BLOCKING: u64 = 1u64;
+public const AXIS_TRAP: u64 = 2u64;
+public const AXIS_ABORT: u64 = 3u64;
+public const AXIS_TERMINATION: u64 = 4u64;
+
+public const CEILING_NONE: u64 = 0u64;
+public const CEILING_FALSE: u64 = 1u64;
+public const CEILING_TRUE: u64 = 2u64;
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_ERR_MISSING_CALLER_BINDER: u64 = 1u64;
+public const STATUS_ERR_OUTSIDE_TELESCOPE: u64 = 2u64;
+public const STATUS_ERR_MISSING_WORKER_BINDER: u64 = 3u64;
+public const STATUS_ERR_MISSING_FORWARDED_APP: u64 = 4u64;
+public const STATUS_ERR_MISSING_BOUNDARY_CONTRACT: u64 = 5u64;
+public const STATUS_ERR_OMITTED_EFFECT: u64 = 6u64;
+public const STATUS_ERR_CAPACITY: u64 = 7u64;
+
+public const SHAPE_PRIMITIVE_SCALAR: u64 = 0u64;
+public const SHAPE_FIXED_ARRAY: u64 = 1u64;
+public const SHAPE_RECORD: u64 = 2u64;
+public const SHAPE_OTHER: u64 = 3u64;
+
+public const TERM_INVOCATION_FORMAL: u64 = 0u64;
+public const TERM_ARRAY: u64 = 1u64;
+public const TERM_CONSTRUCTION: u64 = 2u64;
+public const TERM_SCALAR_LITERAL: u64 = 3u64;
+public const TERM_OTHER: u64 = 4u64;
+
+public const FIELD_SCALAR: u64 = 0u64;
+public const FIELD_STRUCTURAL: u64 = 1u64;
+
+public data CeilingPair [copy] {
+    suspension: u64;
+    blocking: u64;
+}
+
+public data AxisFlags [copy] {
+    suspension: bool;
+    blocking: bool;
+    trap: bool;
+    abort: bool;
+    termination: bool;
+}
+
+public data ContractDepSlice [copy] {
+    concrete: bool;
+    start: u64;
+    len: u64;
+}
+
+public data BinderRow [copy] {
+    position: u64;
+    is_machine: bool;
+    upper: AxisFlags;
+    selected: AxisFlags;
+}
+
+public data ForwardedBindingRow [copy] {
+    callee_binder: u64;
+    caller_binder: u64;
+}
+
+public data ForwardedCallRow [copy] {
+    site_kind: u64;
+    site_id: u64;
+    callee: u64;
+    binding_start: u64;
+    binding_len: u64;
+    callee_app_index: u64;
+}
+
+public data CalleeAppRow [copy] {
+    dep_base: u64;
+    binder_start: u64;
+    binder_len: u64;
+}
+
+public data DirectCallRow [copy] {
+    site_kind: u64;
+    site_id: u64;
+    callee: u64;
+    has_static_binding: bool;
+    static_binder: u64;
+    has_required_contract: bool;
+    is_tail: bool;
+    is_self_tail: bool;
+    fixed: AxisFlags;
+}
+
+public data BoundaryCallRow [copy] {
+    has_envelope: bool;
+    is_generated_accessor: bool;
+    flags: AxisFlags;
+}
+
+public data PublishedMachineEffects [copy] {
+    has_declared_crashes: bool;
+    declared_trap: bool;
+    declared_abort: bool;
+    own_trap: bool;
+    own_abort: bool;
+    published_suspend: bool;
+    published_block: bool;
+    published_trap: bool;
+    published_abort: bool;
+}
+
+public data LookupU64 [copy] {
+    found: bool;
+    value: u64;
+}
+
+// 1:1 port of `fixed_ceilings`.
+public machine fixed_ceilings(
+    declared_suspension: u64,
+    declared_blocking: u64,
+    has_application: bool,
+    suspension_has_params: bool,
+    blocking_has_params: bool
+) -> CeilingPair {
+    let susp: u64 = match has_application && declared_suspension == CEILING_TRUE && suspension_has_params {
+        true -> CEILING_NONE,
+        false -> declared_suspension
+    };
+    let block: u64 = match has_application && declared_blocking == CEILING_TRUE && blocking_has_params {
+        true -> CEILING_NONE,
+        false -> declared_blocking
+    };
+    CeilingPair { suspension: susp, blocking: block }
+}
+
+// 1:1 port of `declared_crash_routes_match`.
+public machine declared_crash_routes_match(
+    has_declared: bool,
+    declared_trap_present: bool,
+    declared_trap_hash: u64,
+    declared_abort_present: bool,
+    declared_abort_hash: u64,
+    published_trap_present: bool,
+    published_trap_hash: u64,
+    published_abort_present: bool,
+    published_abort_hash: u64,
+    has_application: bool,
+    trap_dep_has_params: bool,
+    abort_dep_has_params: bool
+) -> bool {
+    match has_declared {
+        false -> true,
+        true -> {
+            let trap_exact: bool = (declared_trap_present == published_trap_present) && (!declared_trap_present || declared_trap_hash == published_trap_hash);
+            let abort_exact: bool = (declared_abort_present == published_abort_present) && (!declared_abort_present || declared_abort_hash == published_abort_hash);
+            match has_application {
+                false -> trap_exact && abort_exact,
+                true -> {
+                    let trap_ok: bool = match declared_trap_present && !published_trap_present {
+                        true -> trap_dep_has_params,
+                        false -> trap_exact
+                    };
+                    let abort_ok: bool = match declared_abort_present && !published_abort_present {
+                        true -> abort_dep_has_params,
+                        false -> abort_exact
+                    };
+                    trap_ok && abort_ok
+                }
+            }
+        }
+    }
+}
+
+public machine axis_flag(
+    flags: AxisFlags,
+    axis: u64
+) -> bool {
+    match axis == AXIS_SUSPENSION {
+        true -> flags.suspension,
+        false ->
+            match axis == AXIS_BLOCKING {
+                true -> flags.blocking,
+                false ->
+                    match axis == AXIS_TRAP {
+                        true -> flags.trap,
+                        false ->
+                            match axis == AXIS_ABORT {
+                                true -> flags.abort,
+                                false -> flags.termination
+                            }
+                    }
+            }
+    }
+}
+
+machine find_binder_loop(
+    binders: @[BinderRow],
+    start: u64,
+    len: u64,
+    position: u64,
+    off: u64
+) -> LookupU64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < binders.length {
+                false -> LookupU64 { found: false, value: 0u64 },
+                true ->
+                    match binders[idx].position == position {
+                        true -> LookupU64 { found: true, value: idx },
+                        false -> find_binder_loop(binders, start, len, position, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_forwarded_call_loop(
+    forwarded: @[ForwardedCallRow],
+    site_kind: u64,
+    site_id: u64,
+    callee: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= forwarded.length
+    terminates by forwarded.length - idx
+{
+    match idx >= forwarded.length {
+        true -> LookupU64 { found: false, value: 0u64 },
+        false -> {
+            let row: ForwardedCallRow = forwarded[idx];
+            match row.site_kind == site_kind && row.site_id == site_id && row.callee == callee {
+                true -> LookupU64 { found: true, value: idx },
+                false -> find_forwarded_call_loop(forwarded, site_kind, site_id, callee, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_forwarded_binding_loop(
+    bindings: @[ForwardedBindingRow],
+    start: u64,
+    len: u64,
+    callee_binder: u64,
+    off: u64
+) -> LookupU64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < bindings.length {
+                false -> LookupU64 { found: false, value: 0u64 },
+                true ->
+                    match bindings[idx].callee_binder == callee_binder {
+                        true -> LookupU64 { found: true, value: bindings[idx].caller_binder },
+                        false -> find_forwarded_binding_loop(bindings, start, len, callee_binder, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine join_forwarded_params_loop(
+    callee_params: @[u64],
+    param_start: u64,
+    param_len: u64,
+    bindings: @[ForwardedBindingRow],
+    binding_start: u64,
+    binding_len: u64,
+    caller_binders: @[BinderRow],
+    callee_binders: @[BinderRow],
+    callee_binder_start: u64,
+    callee_binder_len: u64,
+    axis: u64,
+    off: u64,
+    target_concrete: @mutable [bool],
+    target_params: @mutable [u64],
+    target_len: @mutable [u64]
+) -> u64
+    requires off <= param_len
+    terminates by param_len - off
+{
+    match off < param_len {
+        false -> STATUS_OK,
+        true -> {
+            let idx: u64 = param_start +% off;
+            match idx < callee_params.length {
+                false -> STATUS_OK,
+                true -> {
+                    let callee_binder: u64 = callee_params[idx];
+                    let mapped: LookupU64 = find_forwarded_binding_loop(bindings, binding_start, binding_len, callee_binder, 0u64);
+                    match mapped.found {
+                        true -> {
+                            let caller_binder: u64 = mapped.value;
+                            let hit: LookupU64 = find_binder_loop(caller_binders, 0u64, caller_binders.length, caller_binder, 0u64);
+                            match hit.found && hit.value < caller_binders.length && caller_binders[hit.value].is_machine {
+                                false -> STATUS_ERR_MISSING_CALLER_BINDER,
+                                true -> {
+                                    let may: bool = axis_flag(caller_binders[hit.value].upper, axis);
+                                    match may && target_concrete.length > 0u64 && !target_concrete[0u64] {
+                                        false ->
+                                            join_forwarded_params_loop(
+                                                callee_params,
+                                                param_start,
+                                                param_len,
+                                                bindings,
+                                                binding_start,
+                                                binding_len,
+                                                caller_binders,
+                                                callee_binders,
+                                                callee_binder_start,
+                                                callee_binder_len,
+                                                axis,
+                                                off + 1u64,
+                                                target_concrete,
+                                                target_params,
+                                                target_len
+                                            ),
+                                        true ->
+                                            match target_len.length > 0u64 && target_len[0u64] < target_params.length {
+                                                false -> STATUS_ERR_CAPACITY,
+                                                true -> {
+                                                    let pos: u64 = target_len[0u64];
+                                                    target_params[pos] = caller_binder;
+                                                    target_len[0u64] = pos +% 1u64;
+                                                    join_forwarded_params_loop(
+                                                        callee_params,
+                                                        param_start,
+                                                        param_len,
+                                                        bindings,
+                                                        binding_start,
+                                                        binding_len,
+                                                        caller_binders,
+                                                        callee_binders,
+                                                        callee_binder_start,
+                                                        callee_binder_len,
+                                                        axis,
+                                                        off + 1u64,
+                                                        target_concrete,
+                                                        target_params,
+                                                        target_len
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let chit: LookupU64 = find_binder_loop(callee_binders, callee_binder_start, callee_binder_len, callee_binder, 0u64);
+                            match chit.found && chit.value < callee_binders.length && callee_binders[chit.value].is_machine {
+                                false -> STATUS_ERR_OUTSIDE_TELESCOPE,
+                                true -> {
+                                    let selected: bool = axis_flag(callee_binders[chit.value].selected, axis);
+                                    match selected {
+                                        true -> {
+                                            match target_concrete.length > 0u64 {
+                                                true -> {
+                                                    target_concrete[0u64] = true;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            match target_len.length > 0u64 {
+                                                true -> {
+                                                    target_len[0u64] = 0u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            STATUS_OK
+                                        },
+                                        false ->
+                                            join_forwarded_params_loop(
+                                                callee_params,
+                                                param_start,
+                                                param_len,
+                                                bindings,
+                                                binding_start,
+                                                binding_len,
+                                                caller_binders,
+                                                callee_binders,
+                                                callee_binder_start,
+                                                callee_binder_len,
+                                                axis,
+                                                off + 1u64,
+                                                target_concrete,
+                                                target_params,
+                                                target_len
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Insertion sort + dedup for a normalized parameter slice.
+machine insert_param_shift_loop(
+    buf: @mutable [u64],
+    key: u64,
+    pos: u64
+) -> u64
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> 0u64,
+        false -> {
+            let prev: u64 = pos - 1u64;
+            match prev < buf.length && pos < buf.length && buf[prev] > key {
+                false -> pos,
+                true -> {
+                    buf[pos] = buf[prev];
+                    insert_param_shift_loop(buf, key, prev)
+                }
+            }
+        }
+    }
+}
+
+machine sort_params_loop(
+    buf: @mutable [u64],
+    len: u64,
+    idx: u64
+)
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> {
+        },
+        false ->
+            match idx < buf.length {
+                false -> {
+                },
+                true -> {
+                    let key: u64 = buf[idx];
+                    let slot: u64 = insert_param_shift_loop(buf, key, idx);
+                    match slot < buf.length {
+                        true -> {
+                            buf[slot] = key;
+                        },
+                        false -> {
+                        }
+                    };
+                    sort_params_loop(buf, len, idx + 1u64)
+                }
+            }
+    }
+}
+
+machine dedup_params_loop(
+    buf: @mutable [u64],
+    len: u64,
+    read: u64,
+    write: u64
+) -> u64
+    requires read <= len
+    terminates by len - read
+{
+    match read >= len {
+        true -> write,
+        false ->
+            match read < buf.length && write < buf.length {
+                false -> write,
+                true -> {
+                    let val: u64 = buf[read];
+                    let dup: bool = match write == 0u64 {
+                        true -> false,
+                        false -> buf[write - 1u64] == val
+                    };
+                    match dup {
+                        true -> dedup_params_loop(buf, len, read + 1u64, write),
+                        false -> {
+                            buf[write] = val;
+                            dedup_params_loop(buf, len, read + 1u64, write + 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine normalize_dep(
+    concrete: bool,
+    buf: @mutable [u64],
+    len: u64
+) -> u64 {
+    match concrete || len == 0u64 {
+        true -> 0u64,
+        false -> {
+            sort_params_loop(buf, len, 1u64);
+            dedup_params_loop(buf, len, 0u64, 0u64)
+        }
+    }
+}
+
+// O(R + P) sorted-subset check matching `validate_body`'s subset check.
+machine advance_published_loop(
+    published: @[u64],
+    pub_start: u64,
+    pub_len: u64,
+    target: u64,
+    pub_off: u64
+) -> u64
+    requires pub_off <= pub_len
+    terminates by pub_len - pub_off
+{
+    match pub_off < pub_len {
+        false -> pub_off,
+        true -> {
+            let pi: u64 = pub_start +% pub_off;
+            match pi < published.length && published[pi] < target {
+                true -> advance_published_loop(published, pub_start, pub_len, target, pub_off + 1u64),
+                false -> pub_off
+            }
+        }
+    }
+}
+
+machine is_sorted_subset_loop(
+    required: @[u64],
+    req_len: u64,
+    req_idx: u64,
+    published: @[u64],
+    pub_start: u64,
+    pub_len: u64,
+    pub_off: u64
+) -> bool
+    requires req_idx <= req_len
+    requires pub_off <= pub_len
+    terminates by req_len - req_idx
+{
+    match req_idx >= req_len {
+        true -> true,
+        false ->
+            match req_idx < required.length {
+                false -> false,
+                true -> {
+                    let target: u64 = required[req_idx];
+                    let next_off: u64 = advance_published_loop(published, pub_start, pub_len, target, pub_off);
+                    let pi: u64 = pub_start +% next_off;
+                    match next_off < pub_len && pi < published.length && published[pi] == target {
+                        false -> false,
+                        true -> is_sorted_subset_loop(required, req_len, req_idx + 1u64, published, pub_start, pub_len, next_off + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine is_sorted_subset(
+    required: @[u64],
+    req_len: u64,
+    published: @[u64],
+    pub_start: u64,
+    pub_len: u64
+) -> bool {
+    match req_len > pub_len {
+        true -> false,
+        false -> is_sorted_subset_loop(required, req_len, 0u64, published, pub_start, pub_len, 0u64)
+    }
+}
+
+// Compute a single operational axis's required ContractDependency (1:1 port of
+// `direct_with_forwarded` per axis, avoiding intermediate allocations).
+machine direct_calls_axis_loop(
+    calls: @[DirectCallRow],
+    forwarded: @[ForwardedCallRow],
+    bindings: @[ForwardedBindingRow],
+    callee_apps: @[CalleeAppRow],
+    callee_deps: @[ContractDepSlice],
+    callee_dep_params: @[u64],
+    caller_binders: @[BinderRow],
+    callee_binders: @[BinderRow],
+    axis: u64,
+    idx: u64,
+    fixed_flag: @mutable [bool],
+    target_concrete: @mutable [bool],
+    target_params: @mutable [u64],
+    target_len: @mutable [u64]
+) -> u64
+    requires idx <= calls.length
+    terminates by calls.length - idx
+{
+    match idx >= calls.length {
+        true -> STATUS_OK,
+        false -> {
+            let call: DirectCallRow = calls[idx];
+            match !call.is_tail && call.has_static_binding {
+                true -> {
+                    let hit: LookupU64 = find_binder_loop(caller_binders, 0u64, caller_binders.length, call.static_binder, 0u64);
+                    match hit.found && hit.value < caller_binders.length && caller_binders[hit.value].is_machine {
+                        false -> STATUS_ERR_MISSING_WORKER_BINDER,
+                        true -> {
+                            let may: bool = axis_flag(caller_binders[hit.value].upper, axis);
+                            match may && target_concrete.length > 0u64 && !target_concrete[0u64] {
+                                false ->
+                                    direct_calls_axis_loop(
+                                        calls,
+                                        forwarded,
+                                        bindings,
+                                        callee_apps,
+                                        callee_deps,
+                                        callee_dep_params,
+                                        caller_binders,
+                                        callee_binders,
+                                        axis,
+                                        idx + 1u64,
+                                        fixed_flag,
+                                        target_concrete,
+                                        target_params,
+                                        target_len
+                                    ),
+                                true ->
+                                    match target_len.length > 0u64 && target_len[0u64] < target_params.length {
+                                        false -> STATUS_ERR_CAPACITY,
+                                        true -> {
+                                            let pos: u64 = target_len[0u64];
+                                            target_params[pos] = call.static_binder;
+                                            target_len[0u64] = pos +% 1u64;
+                                            direct_calls_axis_loop(
+                                                calls,
+                                                forwarded,
+                                                bindings,
+                                                callee_apps,
+                                                callee_deps,
+                                                callee_dep_params,
+                                                caller_binders,
+                                                callee_binders,
+                                                axis,
+                                                idx + 1u64,
+                                                fixed_flag,
+                                                target_concrete,
+                                                target_params,
+                                                target_len
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let fwd_hit: LookupU64 = match call.is_tail || !call.has_required_contract {
+                        true -> find_forwarded_call_loop(forwarded, call.site_kind, call.site_id, call.callee, 0u64),
+                        false -> LookupU64 { found: false, value: 0u64 }
+                    };
+                    match fwd_hit.found && fwd_hit.value < forwarded.length {
+                        true -> {
+                            let fwd: ForwardedCallRow = forwarded[fwd_hit.value];
+                            match fwd.callee_app_index < callee_apps.length {
+                                false -> STATUS_ERR_MISSING_FORWARDED_APP,
+                                true -> {
+                                    let capp: CalleeAppRow = callee_apps[fwd.callee_app_index];
+                                    let dep_idx: u64 = capp.dep_base +% axis;
+                                    match dep_idx < callee_deps.length {
+                                        false -> STATUS_ERR_MISSING_FORWARDED_APP,
+                                        true -> {
+                                            let cdep: ContractDepSlice = callee_deps[dep_idx];
+                                            let step_status: u64 = match cdep.concrete {
+                                                true -> {
+                                                    match target_concrete.length > 0u64 {
+                                                        true -> {
+                                                            target_concrete[0u64] = true;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    match target_len.length > 0u64 {
+                                                        true -> {
+                                                            target_len[0u64] = 0u64;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    STATUS_OK
+                                                },
+                                                false ->
+                                                    join_forwarded_params_loop(
+                                                        callee_dep_params,
+                                                        cdep.start,
+                                                        cdep.len,
+                                                        bindings,
+                                                        fwd.binding_start,
+                                                        fwd.binding_len,
+                                                        caller_binders,
+                                                        callee_binders,
+                                                        capp.binder_start,
+                                                        capp.binder_len,
+                                                        axis,
+                                                        0u64,
+                                                        target_concrete,
+                                                        target_params,
+                                                        target_len
+                                                    )
+                                            };
+                                            match step_status == STATUS_OK {
+                                                false -> step_status,
+                                                true ->
+                                                    direct_calls_axis_loop(
+                                                        calls,
+                                                        forwarded,
+                                                        bindings,
+                                                        callee_apps,
+                                                        callee_deps,
+                                                        callee_dep_params,
+                                                        caller_binders,
+                                                        callee_binders,
+                                                        axis,
+                                                        idx + 1u64,
+                                                        fixed_flag,
+                                                        target_concrete,
+                                                        target_params,
+                                                        target_len
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let contrib: bool = match call.is_tail && call.is_self_tail && axis == AXIS_TERMINATION {
+                                true -> false,
+                                false -> axis_flag(call.fixed, axis)
+                            };
+                            match contrib && fixed_flag.length > 0u64 {
+                                true -> {
+                                    fixed_flag[0u64] = true;
+                                },
+                                false -> {
+                                }
+                            };
+                            direct_calls_axis_loop(
+                                calls,
+                                forwarded,
+                                bindings,
+                                callee_apps,
+                                callee_deps,
+                                callee_dep_params,
+                                caller_binders,
+                                callee_binders,
+                                axis,
+                                idx + 1u64,
+                                fixed_flag,
+                                target_concrete,
+                                target_params,
+                                target_len
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine boundary_calls_axis_loop(
+    boundaries: @[BoundaryCallRow],
+    axis: u64,
+    idx: u64,
+    fixed_flag: @mutable [bool]
+) -> u64
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
+{
+    match idx >= boundaries.length {
+        true -> STATUS_OK,
+        false -> {
+            let row: BoundaryCallRow = boundaries[idx];
+            match !row.has_envelope && !row.is_generated_accessor {
+                true -> STATUS_ERR_MISSING_BOUNDARY_CONTRACT,
+                false -> {
+                    let contrib: bool = match !row.has_envelope && (axis == AXIS_SUSPENSION || axis == AXIS_BLOCKING) {
+                        true -> false,
+                        false -> axis_flag(row.flags, axis)
+                    };
+                    match contrib && fixed_flag.length > 0u64 {
+                        true -> {
+                            fixed_flag[0u64] = true;
+                        },
+                        false -> {
+                        }
+                    };
+                    boundary_calls_axis_loop(boundaries, axis, idx + 1u64, fixed_flag)
+                }
+            }
+        }
+    }
+}
+
+machine callable_calls_axis_loop(
+    callables: @[AxisFlags],
+    axis: u64,
+    idx: u64,
+    fixed_flag: @mutable [bool]
+)
+    requires idx <= callables.length
+    terminates by callables.length - idx
+{
+    match idx >= callables.length {
+        true -> {
+        },
+        false -> {
+            match axis_flag(callables[idx], axis) && fixed_flag.length > 0u64 {
+                true -> {
+                    fixed_flag[0u64] = true;
+                },
+                false -> {
+                }
+            };
+            callable_calls_axis_loop(callables, axis, idx + 1u64, fixed_flag)
+        }
+    }
+}
+
+public machine compute_axis_dependency(
+    calls: @[DirectCallRow],
+    boundaries: @[BoundaryCallRow],
+    callables: @[AxisFlags],
+    forwarded: @[ForwardedCallRow],
+    bindings: @[ForwardedBindingRow],
+    callee_apps: @[CalleeAppRow],
+    callee_deps: @[ContractDepSlice],
+    callee_dep_params: @[u64],
+    caller_binders: @[BinderRow],
+    callee_binders: @[BinderRow],
+    effects: PublishedMachineEffects,
+    axis: u64,
+    out_concrete: @mutable [bool],
+    out_params: @mutable [u64],
+    out_len: @mutable [u64]
+) -> u64 {
+    mutable fixed_flag: [bool; 1] = [false];
+    fixed_flag[0u64] = match axis == AXIS_TRAP {
+        true -> effects.own_trap,
+        false ->
+            match axis == AXIS_ABORT {
+                true -> effects.own_abort,
+                false -> false
+            }
+    };
+    match out_concrete.length > 0u64 {
+        true -> {
+            out_concrete[0u64] = false;
+        },
+        false -> {
+        }
+    };
+    match out_len.length > 0u64 {
+        true -> {
+            out_len[0u64] = 0u64;
+        },
+        false -> {
+        }
+    };
+    let s1: u64 = direct_calls_axis_loop(
+        calls,
+        forwarded,
+        bindings,
+        callee_apps,
+        callee_deps,
+        callee_dep_params,
+        caller_binders,
+        callee_binders,
+        axis,
+        0u64,
+        @mutable fixed_flag[..],
+        out_concrete,
+        out_params,
+        out_len
+    );
+    match s1 == STATUS_OK {
+        false -> s1,
+        true -> {
+            let s2: u64 = boundary_calls_axis_loop(boundaries, axis, 0u64, @mutable fixed_flag[..]);
+            match s2 == STATUS_OK {
+                false -> s2,
+                true -> {
+                    callable_calls_axis_loop(callables, axis, 0u64, @mutable fixed_flag[..]);
+                    let suppressed_crash: bool = effects.has_declared_crashes && ((axis == AXIS_TRAP && !effects.declared_trap) || (axis == AXIS_ABORT
+                        && !effects.declared_abort));
+                    let published_axis: bool = match axis == AXIS_SUSPENSION {
+                        true -> effects.published_suspend,
+                        false ->
+                            match axis == AXIS_BLOCKING {
+                                true -> effects.published_block,
+                                false ->
+                                    match axis == AXIS_TRAP {
+                                        true -> effects.published_trap,
+                                        false ->
+                                            match axis == AXIS_ABORT {
+                                                true -> effects.published_abort,
+                                                false -> false
+                                            }
+                                    }
+                            }
+                    };
+                    let cur_concrete: bool = match out_concrete.length > 0u64 {
+                        true -> out_concrete[0u64],
+                        false -> false
+                    };
+                    let cur_len: u64 = match out_len.length > 0u64 {
+                        true -> out_len[0u64],
+                        false -> 0u64
+                    };
+                    let possible: bool = cur_concrete || cur_len > 0u64;
+                    match suppressed_crash {
+                        true -> {
+                            match out_concrete.length > 0u64 {
+                                true -> {
+                                    out_concrete[0u64] = false;
+                                },
+                                false -> {
+                                }
+                            };
+                            match out_len.length > 0u64 {
+                                true -> {
+                                    out_len[0u64] = 0u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            STATUS_OK
+                        },
+                        false ->
+                            match fixed_flag[0u64] || (axis < 4u64 && !possible && published_axis) {
+                                true -> {
+                                    match out_concrete.length > 0u64 {
+                                        true -> {
+                                            out_concrete[0u64] = true;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match out_len.length > 0u64 {
+                                        true -> {
+                                            out_len[0u64] = 0u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    STATUS_OK
+                                },
+                                false -> {
+                                    let norm_len: u64 = normalize_dep(cur_concrete, out_params, cur_len);
+                                    match out_len.length > 0u64 {
+                                        true -> {
+                                            out_len[0u64] = norm_len;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    STATUS_OK
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_axis_against_published(
+    req_concrete: bool,
+    req_params: @[u64],
+    req_len: u64,
+    pub_dep: ContractDepSlice,
+    pub_params: @[u64]
+) -> u64 {
+    match pub_dep.concrete {
+        true -> STATUS_OK,
+        false ->
+            match req_concrete {
+                true -> STATUS_ERR_OMITTED_EFFECT,
+                false ->
+                    match is_sorted_subset(req_params, req_len, pub_params, pub_dep.start, pub_dep.len) {
+                        true -> STATUS_OK,
+                        false -> STATUS_ERR_OMITTED_EFFECT
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// 1:1 port of `invocations/calls/erased_aggregates.rs`
+// =========================================================================
+
+public data ProofFormalRow [copy] {
+    is_value_parameter: bool;
+    type_identity: u64;
+}
+
+public data AggregateTypeRow [copy] {
+    id: u64;
+    identity: u64;
+    has_requires: bool;
+    has_scalar_restriction: bool;
+    owns_linear_claim: bool;
+    has_nominal_cleanup: bool;
+    has_quotient_carrier: bool;
+    primitive_quals: u64;
+    shape: u64;
+    scalar_type: u64;
+    element_type: u64;
+    has_literal_length: bool;
+    array_length: u64;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data AggregateFieldRow [copy] {
+    field_quals: u64;
+    identity: u64;
+    field_kind: u64;
+    type_or_scalar: u64;
+}
+
+public data ProofTermNode [copy] {
+    kind: u64;
+    formal_position: u64;
+    type_identity: u64;
+    has_case_identity: bool;
+    child_start: u64;
+    child_len: u64;
+    scalar_type: u64;
+    scalar_valid: bool;
+}
+
+public data ProofFieldTerm [copy] {
+    field_identity: u64;
+    term_index: u64;
+}
+
+public data AggregateWorkItem [copy] {
+    type_index: u64;
+    term_index: u64;
+}
+
+machine find_unique_type_by_identity_loop(
+    types: @[AggregateTypeRow],
+    identity: u64,
+    idx: u64,
+    found: bool,
+    found_idx: u64
+) -> LookupU64
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx >= types.length {
+        true -> LookupU64 { found: found, value: found_idx },
+        false ->
+            match types[idx].identity == identity {
+                false -> find_unique_type_by_identity_loop(types, identity, idx + 1u64, found, found_idx),
+                true ->
+                    match found {
+                        true -> LookupU64 { found: false, value: 0u64 },
+                        false -> find_unique_type_by_identity_loop(types, identity, idx + 1u64, true, idx)
+                    }
+            }
+    }
+}
+
+machine find_type_by_id_loop(
+    types: @[AggregateTypeRow],
+    id: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx >= types.length {
+        true -> LookupU64 { found: false, value: 0u64 },
+        false ->
+            match types[idx].id == id {
+                true -> LookupU64 { found: true, value: idx },
+                false -> find_type_by_id_loop(types, id, idx + 1u64)
+            }
+    }
+}
+
+machine push_array_elements_loop(
+    elem_terms: @[u64],
+    start: u64,
+    len: u64,
+    elem_type_idx: u64,
+    off: u64,
+    stack: @mutable [AggregateWorkItem],
+    stack_len: @mutable [u64]
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> true,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < elem_terms.length && stack_len.length > 0u64 && stack_len[0u64] < stack.length {
+                false -> false,
+                true -> {
+                    let sp: u64 = stack_len[0u64];
+                    stack[sp] = AggregateWorkItem { type_index: elem_type_idx, term_index: elem_terms[idx] };
+                    stack_len[0u64] = sp +% 1u64;
+                    push_array_elements_loop(elem_terms, start, len, elem_type_idx, off + 1u64, stack, stack_len)
+                }
+            }
+        }
+    }
+}
+
+machine check_record_fields_loop(
+    types: @[AggregateTypeRow],
+    fields: @[AggregateFieldRow],
+    field_start: u64,
+    field_len: u64,
+    supplied_fields: @[ProofFieldTerm],
+    supplied_start: u64,
+    terms: @[ProofTermNode],
+    offset: u64,
+    stack: @mutable [AggregateWorkItem],
+    stack_len: @mutable [u64]
+) -> bool
+    requires offset <= field_len
+    terminates by field_len - offset
+{
+    match offset >= field_len {
+        true -> true,
+        false -> {
+            let fi: u64 = field_start +% offset;
+            let si: u64 = supplied_start +% offset;
+            match fi < fields.length && si < supplied_fields.length {
+                false -> false,
+                true -> {
+                    let field: AggregateFieldRow = fields[fi];
+                    let sup: ProofFieldTerm = supplied_fields[si];
+                    match field.field_quals != 0u64 || field.identity != sup.field_identity {
+                        true -> false,
+                        false ->
+                            match field.field_kind == FIELD_SCALAR {
+                                true ->
+                                    match sup.term_index < terms.length {
+                                        false -> false,
+                                        true -> {
+                                            let t: ProofTermNode = terms[sup.term_index];
+                                            match t.kind == TERM_SCALAR_LITERAL && t.scalar_type == field.type_or_scalar && t.scalar_valid {
+                                                false -> false,
+                                                true ->
+                                                    check_record_fields_loop(
+                                                        types,
+                                                        fields,
+                                                        field_start,
+                                                        field_len,
+                                                        supplied_fields,
+                                                        supplied_start,
+                                                        terms,
+                                                        offset + 1u64,
+                                                        stack,
+                                                        stack_len
+                                                    )
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match field.field_kind == FIELD_STRUCTURAL {
+                                        false -> false,
+                                        true -> {
+                                            let child: LookupU64 = find_type_by_id_loop(types, field.type_or_scalar, 0u64);
+                                            match child.found && stack_len.length > 0u64 && stack_len[0u64] < stack.length {
+                                                false -> false,
+                                                true -> {
+                                                    let sp: u64 = stack_len[0u64];
+                                                    stack[sp] = AggregateWorkItem { type_index: child.value, term_index: sup.term_index };
+                                                    stack_len[0u64] = sp +% 1u64;
+                                                    check_record_fields_loop(
+                                                        types,
+                                                        fields,
+                                                        field_start,
+                                                        field_len,
+                                                        supplied_fields,
+                                                        supplied_start,
+                                                        terms,
+                                                        offset + 1u64,
+                                                        stack,
+                                                        stack_len
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine aggregate_proof_dfs(
+    types: @[AggregateTypeRow],
+    fields: @[AggregateFieldRow],
+    caller_formals: @[ProofFormalRow],
+    terms: @[ProofTermNode],
+    array_elem_terms: @[u64],
+    record_field_terms: @[ProofFieldTerm],
+    stack: @mutable [AggregateWorkItem],
+    stack_len: @mutable [u64],
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match stack_len.length == 0u64 || stack_len[0u64] == 0u64 {
+        true -> true,
+        false ->
+            match fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = stack_len[0u64] - 1u64;
+                    stack_len[0u64] = top_idx;
+                    match top_idx < stack.length {
+                        false -> false,
+                        true -> {
+                            let item: AggregateWorkItem = stack[top_idx];
+                            match item.type_index < types.length && item.term_index < terms.length {
+                                false -> false,
+                                true -> {
+                                    let ty: AggregateTypeRow = types[item.type_index];
+                                    let term: ProofTermNode = terms[item.term_index];
+                                    match term.kind == TERM_INVOCATION_FORMAL {
+                                        true ->
+                                            match term.formal_position < caller_formals.length {
+                                                false -> false,
+                                                true -> {
+                                                    let src: ProofFormalRow = caller_formals[term.formal_position];
+                                                    match src.is_value_parameter && src.type_identity == ty.identity {
+                                                        false -> false,
+                                                        true ->
+                                                            aggregate_proof_dfs(
+                                                                types,
+                                                                fields,
+                                                                caller_formals,
+                                                                terms,
+                                                                array_elem_terms,
+                                                                record_field_terms,
+                                                                stack,
+                                                                stack_len,
+                                                                fuel - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            let ineligible: bool = ty.has_requires || ty.has_scalar_restriction || ty.owns_linear_claim || ty.has_nominal_cleanup
+                                                || ty.has_quotient_carrier || ty.primitive_quals != 0u64;
+                                            match ineligible {
+                                                true -> false,
+                                                false ->
+                                                    match ty.shape == SHAPE_FIXED_ARRAY && term.kind == TERM_ARRAY {
+                                                        true ->
+                                                            match ty.has_literal_length && term.type_identity == ty.identity && ty.array_length == term.child_len {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let child: LookupU64 = find_type_by_id_loop(types, ty.element_type, 0u64);
+                                                                    match child.found {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            match push_array_elements_loop(
+                                                                                    array_elem_terms,
+                                                                                    term.child_start,
+                                                                                    term.child_len,
+                                                                                    child.value,
+                                                                                    0u64,
+                                                                                    stack,
+                                                                                    stack_len
+                                                                                ) {
+                                                                                false -> false,
+                                                                                true ->
+                                                                                    aggregate_proof_dfs(
+                                                                                        types,
+                                                                                        fields,
+                                                                                        caller_formals,
+                                                                                        terms,
+                                                                                        array_elem_terms,
+                                                                                        record_field_terms,
+                                                                                        stack,
+                                                                                        stack_len,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                            }
+                                                                    }
+                                                                }
+                                                            },
+                                                        false ->
+                                                            match ty.shape == SHAPE_RECORD && term.kind == TERM_CONSTRUCTION && !term.has_case_identity {
+                                                                true ->
+                                                                    match term.type_identity == ty.identity && ty.field_len == term.child_len {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            match check_record_fields_loop(
+                                                                                    types,
+                                                                                    fields,
+                                                                                    ty.field_start,
+                                                                                    ty.field_len,
+                                                                                    record_field_terms,
+                                                                                    term.child_start,
+                                                                                    terms,
+                                                                                    0u64,
+                                                                                    stack,
+                                                                                    stack_len
+                                                                                ) {
+                                                                                false -> false,
+                                                                                true ->
+                                                                                    aggregate_proof_dfs(
+                                                                                        types,
+                                                                                        fields,
+                                                                                        caller_formals,
+                                                                                        terms,
+                                                                                        array_elem_terms,
+                                                                                        record_field_terms,
+                                                                                        stack,
+                                                                                        stack_len,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                            }
+                                                                    },
+                                                                false ->
+                                                                    match ty.shape == SHAPE_PRIMITIVE_SCALAR && term.kind == TERM_SCALAR_LITERAL
+                                                                            && term.scalar_type == ty.scalar_type && term.scalar_valid {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            aggregate_proof_dfs(
+                                                                                types,
+                                                                                fields,
+                                                                                caller_formals,
+                                                                                terms,
+                                                                                array_elem_terms,
+                                                                                record_field_terms,
+                                                                                stack,
+                                                                                stack_len,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine aggregate_proof_matches(
+    types: @[AggregateTypeRow],
+    fields: @[AggregateFieldRow],
+    caller_formals: @[ProofFormalRow],
+    formal_type_identity: u64,
+    terms: @[ProofTermNode],
+    array_elem_terms: @[u64],
+    record_field_terms: @[ProofFieldTerm],
+    root_term: u64,
+    stack: @mutable [AggregateWorkItem],
+    fuel: u64
+) -> bool {
+    let root: LookupU64 = find_unique_type_by_identity_loop(types, formal_type_identity, 0u64, false, 0u64);
+    match root.found && stack.length > 0u64 {
+        false -> false,
+        true -> {
+            stack[0u64] = AggregateWorkItem { type_index: root.value, term_index: root_term };
+            mutable stack_len: [u64; 1] = [1u64];
+            aggregate_proof_dfs(types, fields, caller_formals, terms, array_elem_terms, record_field_terms, stack, @mutable stack_len[..], fuel)
+        }
+    }
+}

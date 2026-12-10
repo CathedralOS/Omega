@@ -1,0 +1,8 @@
+use operational_dependencies_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "operational_dependencies" };
+    _ = builder.tests.group::<|test|::OperationalDependenciesTests::run>();
+}

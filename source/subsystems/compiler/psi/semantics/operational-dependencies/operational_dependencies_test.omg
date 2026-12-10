@@ -1,0 +1,392 @@
+use operational_dependencies.omg as od;
+
+public trait OperationalDependenciesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_ceilings_crash_routes_and_forwarded_deps()
+    satisfies OperationalDependenciesTests::run
+    crashes? Trap
+{
+    // fixed_ceilings clears Some(true) when parameter-dependent under an application.
+    let c1: |od|::CeilingPair = |od|::fixed_ceilings(|od|::CEILING_TRUE, |od|::CEILING_TRUE, true, true, false);
+    require_true(c1.suspension == |od|::CEILING_NONE);
+    require_true(c1.blocking == |od|::CEILING_TRUE);
+
+    let c2: |od|::CeilingPair = |od|::fixed_ceilings(|od|::CEILING_TRUE, |od|::CEILING_FALSE, false, true, true);
+    require_true(c2.suspension == |od|::CEILING_TRUE);
+    require_true(c2.blocking == |od|::CEILING_FALSE);
+
+    // declared_crash_routes_match allows omitting authored crash route if dep has params.
+    require_true(|od|::declared_crash_routes_match(true, true, 10u64, true, 20u64, false, 0u64, true, 20u64, true, true, false));
+    require_true(!|od|::declared_crash_routes_match(true, true, 10u64, true, 20u64, false, 0u64, true, 20u64, true, false, false));
+
+    // direct_with_forwarded + validate_axis_against_published:
+    // Worker call binds caller binder 2; forwarded call maps callee binder 0 -> caller binder 1
+    // and callee binder 1 is unbound (selected_may_suspend = false, selected_may_block = true).
+    let no_flags: |od|::AxisFlags = |od|::AxisFlags {
+        suspension: false,
+        blocking: false,
+        trap: false,
+        abort: false,
+        termination: false
+    };
+    let all_flags: |od|::AxisFlags = |od|::AxisFlags {
+        suspension: true,
+        blocking: true,
+        trap: true,
+        abort: false,
+        termination: true
+    };
+    let block_only: |od|::AxisFlags = |od|::AxisFlags {
+        suspension: false,
+        blocking: true,
+        trap: false,
+        abort: false,
+        termination: false
+    };
+
+    let caller_binders: [|od|::BinderRow; 2] = [
+        |od|::BinderRow {
+            position: 1u64,
+            is_machine: true,
+            upper: all_flags,
+            selected: no_flags
+        },
+        |od|::BinderRow {
+            position: 2u64,
+            is_machine: true,
+            upper: all_flags,
+            selected: no_flags
+        }
+    ];
+    let callee_binders: [|od|::BinderRow; 2] = [
+        |od|::BinderRow {
+            position: 0u64,
+            is_machine: true,
+            upper: all_flags,
+            selected: no_flags
+        },
+        |od|::BinderRow {
+            position: 1u64,
+            is_machine: true,
+            upper: all_flags,
+            selected: block_only
+        }
+    ];
+    let forwarded_bindings: [|od|::ForwardedBindingRow; 1] = [|od|::ForwardedBindingRow { callee_binder: 0u64, caller_binder: 1u64 }];
+    let forwarded_calls: [|od|::ForwardedCallRow; 1] = [|od|::ForwardedCallRow { site_kind: 0u64, site_id: 7u64, callee: 50u64, binding_start: 0u64, binding_len: 1u64, callee_app_index: 0u64 }];
+    let callee_apps: [|od|::CalleeAppRow; 1] = [|od|::CalleeAppRow { dep_base: 0u64, binder_start: 0u64, binder_len: 2u64 }];
+    // Callee app deps: axis 0 (suspension) has params [0, 1]; axis 1 (blocking) has params [0, 1].
+    let callee_deps: [|od|::ContractDepSlice; 5] = [
+        |od|::ContractDepSlice { concrete: false, start: 0u64, len: 2u64 },
+        |od|::ContractDepSlice { concrete: false, start: 0u64, len: 2u64 },
+        |od|::ContractDepSlice { concrete: false, start: 0u64, len: 0u64 },
+        |od|::ContractDepSlice { concrete: false, start: 0u64, len: 0u64 },
+        |od|::ContractDepSlice { concrete: false, start: 0u64, len: 0u64 }
+    ];
+    let callee_dep_params: [u64; 2] = [0u64, 1u64];
+    let calls: [|od|::DirectCallRow; 2] = [
+        |od|::DirectCallRow {
+            site_kind: 0u64,
+            site_id: 5u64,
+            callee: 10u64,
+            has_static_binding: true,
+            static_binder: 2u64,
+            has_required_contract: false,
+            is_tail: false,
+            is_self_tail: false,
+            fixed: no_flags
+        },
+        |od|::DirectCallRow {
+            site_kind: 0u64,
+            site_id: 7u64,
+            callee: 50u64,
+            has_static_binding: false,
+            static_binder: 0u64,
+            has_required_contract: false,
+            is_tail: false,
+            is_self_tail: false,
+            fixed: no_flags
+        }
+    ];
+    let empty_boundaries: [|od|::BoundaryCallRow; 0] = [];
+    let empty_callables: [|od|::AxisFlags; 0] = [];
+    let effects: |od|::PublishedMachineEffects = |od|::PublishedMachineEffects {
+        has_declared_crashes: false,
+        declared_trap: false,
+        declared_abort: false,
+        own_trap: false,
+        own_abort: false,
+        published_suspend: false,
+        published_block: false,
+        published_trap: false,
+        published_abort: false
+    };
+
+    // Axis 0 (suspension): should normalize to sorted [1, 2], concrete = false.
+    mutable out_conc: [bool; 1] = [false];
+    mutable out_params: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_len: [u64; 1] = [0u64];
+    let st_susp: u64 = |od|::compute_axis_dependency(
+        @calls[..],
+        @empty_boundaries[..],
+        @empty_callables[..],
+        @forwarded_calls[..],
+        @forwarded_bindings[..],
+        @callee_apps[..],
+        @callee_deps[..],
+        @callee_dep_params[..],
+        @caller_binders[..],
+        @callee_binders[..],
+        effects,
+        |od|::AXIS_SUSPENSION,
+        @mutable out_conc[..],
+        @mutable out_params[..],
+        @mutable out_len[..]
+    );
+    require_true(st_susp == |od|::STATUS_OK);
+    require_true(!out_conc[0u64]);
+    require_true(out_len[0u64] == 2u64);
+    require_true(out_params[0u64] == 1u64);
+    require_true(out_params[1u64] == 2u64);
+
+    // Validate against published [1, 2, 3] passes, while [1] fails.
+    let pub_ok_params: [u64; 3] = [1u64, 2u64, 3u64];
+    let pub_ok_dep: |od|::ContractDepSlice = |od|::ContractDepSlice { concrete: false, start: 0u64, len: 3u64 };
+    require_true(|od|::validate_axis_against_published(out_conc[0u64], @out_params[..], out_len[0u64], pub_ok_dep, @pub_ok_params[..]) == |od|::STATUS_OK);
+
+    let pub_bad_dep: |od|::ContractDepSlice = |od|::ContractDepSlice { concrete: false, start: 0u64, len: 1u64 };
+    require_true(|od|::validate_axis_against_published(out_conc[0u64], @out_params[..], out_len[0u64], pub_bad_dep, @pub_ok_params[..]) == |od|::STATUS_ERR_OMITTED_EFFECT);
+
+    // Axis 1 (blocking): callee binder 1 is unbound with selected_may_block = true -> concrete = true!
+    let st_block: u64 = |od|::compute_axis_dependency(
+        @calls[..],
+        @empty_boundaries[..],
+        @empty_callables[..],
+        @forwarded_calls[..],
+        @forwarded_bindings[..],
+        @callee_apps[..],
+        @callee_deps[..],
+        @callee_dep_params[..],
+        @caller_binders[..],
+        @callee_binders[..],
+        effects,
+        |od|::AXIS_BLOCKING,
+        @mutable out_conc[..],
+        @mutable out_params[..],
+        @mutable out_len[..]
+    );
+    require_true(st_block == |od|::STATUS_OK);
+    require_true(out_conc[0u64]);
+    require_true(out_len[0u64] == 0u64);
+}
+
+public machine test_aggregate_proof_matching()
+    satisfies OperationalDependenciesTests::run
+    crashes? Trap
+{
+    // Types:
+    // 0: Scalar u64 (id 1, identity 100)
+    // 1: FixedArray<Scalar, 2> (id 2, identity 200)
+    // 2: Record Pair { a: Scalar(scalar field), b: FixedArray(structural field) } (id 3, identity 300)
+    let types: [|od|::AggregateTypeRow; 3] = [
+        |od|::AggregateTypeRow {
+            id: 1u64,
+            identity: 100u64,
+            has_requires: false,
+            has_scalar_restriction: false,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            primitive_quals: 0u64,
+            shape: |od|::SHAPE_PRIMITIVE_SCALAR,
+            scalar_type: 7u64,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            field_start: 0u64,
+            field_len: 0u64
+        },
+        |od|::AggregateTypeRow {
+            id: 2u64,
+            identity: 200u64,
+            has_requires: false,
+            has_scalar_restriction: false,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            primitive_quals: 0u64,
+            shape: |od|::SHAPE_FIXED_ARRAY,
+            scalar_type: 0u64,
+            element_type: 1u64,
+            has_literal_length: true,
+            array_length: 2u64,
+            field_start: 0u64,
+            field_len: 0u64
+        },
+        |od|::AggregateTypeRow {
+            id: 3u64,
+            identity: 300u64,
+            has_requires: false,
+            has_scalar_restriction: false,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            primitive_quals: 0u64,
+            shape: |od|::SHAPE_RECORD,
+            scalar_type: 0u64,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            field_start: 0u64,
+            field_len: 2u64
+        }
+    ];
+    let fields: [|od|::AggregateFieldRow; 2] = [
+        |od|::AggregateFieldRow {
+            field_quals: 0u64,
+            identity: 11u64,
+            field_kind: |od|::FIELD_SCALAR,
+            type_or_scalar: 7u64
+        },
+        |od|::AggregateFieldRow {
+            field_quals: 0u64,
+            identity: 12u64,
+            field_kind: |od|::FIELD_STRUCTURAL,
+            type_or_scalar: 2u64
+        }
+    ];
+    let caller_formals: [|od|::ProofFormalRow; 1] = [|od|::ProofFormalRow { is_value_parameter: true, type_identity: 100u64 }];
+    // Terms:
+    // 0: Record construction { 11 -> term 1, 12 -> term 2 }
+    // 1: Scalar literal (type 7, valid)
+    // 2: Array [term 3, term 4]
+    // 3: Scalar literal (type 7, valid)
+    // 4: InvocationFormal(pos 0) matching scalar identity 100
+    // 5: Bad array with wrong length (1)
+    let terms: [|od|::ProofTermNode; 6] = [
+        |od|::ProofTermNode {
+            kind: |od|::TERM_CONSTRUCTION,
+            formal_position: 0u64,
+            type_identity: 300u64,
+            has_case_identity: false,
+            child_start: 0u64,
+            child_len: 2u64,
+            scalar_type: 0u64,
+            scalar_valid: false
+        },
+        |od|::ProofTermNode {
+            kind: |od|::TERM_SCALAR_LITERAL,
+            formal_position: 0u64,
+            type_identity: 0u64,
+            has_case_identity: false,
+            child_start: 0u64,
+            child_len: 0u64,
+            scalar_type: 7u64,
+            scalar_valid: true
+        },
+        |od|::ProofTermNode {
+            kind: |od|::TERM_ARRAY,
+            formal_position: 0u64,
+            type_identity: 200u64,
+            has_case_identity: false,
+            child_start: 0u64,
+            child_len: 2u64,
+            scalar_type: 0u64,
+            scalar_valid: false
+        },
+        |od|::ProofTermNode {
+            kind: |od|::TERM_SCALAR_LITERAL,
+            formal_position: 0u64,
+            type_identity: 0u64,
+            has_case_identity: false,
+            child_start: 0u64,
+            child_len: 0u64,
+            scalar_type: 7u64,
+            scalar_valid: true
+        },
+        |od|::ProofTermNode {
+            kind: |od|::TERM_INVOCATION_FORMAL,
+            formal_position: 0u64,
+            type_identity: 0u64,
+            has_case_identity: false,
+            child_start: 0u64,
+            child_len: 0u64,
+            scalar_type: 0u64,
+            scalar_valid: false
+        },
+        |od|::ProofTermNode {
+            kind: |od|::TERM_ARRAY,
+            formal_position: 0u64,
+            type_identity: 200u64,
+            has_case_identity: false,
+            child_start: 0u64,
+            child_len: 1u64,
+            scalar_type: 0u64,
+            scalar_valid: false
+        }
+    ];
+    let array_elem_terms: [u64; 2] = [3u64, 4u64];
+    let record_field_terms: [|od|::ProofFieldTerm; 2] = [
+        |od|::ProofFieldTerm { field_identity: 11u64, term_index: 1u64 },
+        |od|::ProofFieldTerm { field_identity: 12u64, term_index: 2u64 }
+    ];
+    let zero_work: |od|::AggregateWorkItem = |od|::AggregateWorkItem { type_index: 0u64, term_index: 0u64 };
+    mutable stack: [|od|::AggregateWorkItem; 8] = [
+        zero_work,
+        zero_work,
+        zero_work,
+        zero_work,
+        zero_work,
+        zero_work,
+        zero_work,
+        zero_work
+    ];
+
+    require_true(|od|::aggregate_proof_matches(
+        @types[..],
+        @fields[..],
+        @caller_formals[..],
+        300u64,
+        @terms[..],
+        @array_elem_terms[..],
+        @record_field_terms[..],
+        0u64,
+        @mutable stack[..],
+        32u64
+    ));
+    // Mismatched array length is rejected.
+    require_true(!|od|::aggregate_proof_matches(
+        @types[..],
+        @fields[..],
+        @caller_formals[..],
+        200u64,
+        @terms[..],
+        @array_elem_terms[..],
+        @record_field_terms[..],
+        5u64,
+        @mutable stack[..],
+        32u64
+    ));
+}
