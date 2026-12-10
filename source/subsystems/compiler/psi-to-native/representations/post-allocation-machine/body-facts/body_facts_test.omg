@@ -1,0 +1,171 @@
+use body_facts.omg as bf;
+
+public data BodyFactsTestBufs {
+    stored_refs: [|bf|::MachineFunctionIdentity; 8];
+    actual_refs: [|bf|::MachineFunctionIdentity; 8];
+}
+
+public trait BodyFactsTests {
+    machine run(
+        bufs: @mutable BodyFactsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data BodyFactsTestFn = machine(bufs: @mutable BodyFactsTestBufs) crashes? Trap terminates?;
+
+public machine with_body_facts_bufs<const Test: BodyFactsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: BodyFactsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sample_bound_contracts(
+) -> |bf|::BoundBodyContracts {
+    let sem: |bf|::SemanticEmissionFacts = |bf|::SemanticEmissionFacts {
+        retains_stage_inputs: true,
+        program_psi: 1001u64,
+        program_entry: 7u32,
+        installed_interrupts_digest: 2002u64,
+        native_callbacks_digest: 3003u64
+    };
+    let phys: |bf|::PhysicalEmissionFacts = |bf|::PhysicalEmissionFacts {
+        has_execution_facts: true,
+        roots_psi: 1001u64,
+        roots_entry: 7u32,
+        contracts_identity_digest: 4004u64,
+        calls_psi: 1001u64,
+        calls_target: 1u32,
+        calls_physical_identity: 5005u64,
+        stack_psi: 1001u64,
+        stack_target: 1u32,
+        stack_entry: 7u32,
+        has_ok_foreign_calls: true,
+        foreign_psi: 1001u64,
+        foreign_target: 1u32,
+        foreign_physical_identity: 5005u64
+    };
+    let inst: |bf|::BoundInstallationAuthority = |bf|::BoundInstallationAuthority {
+        entry_psi: 1001u64,
+        entry_target: 1u32,
+        entry_machine: 7u32,
+        admitted_interrupts_digest: 2002u64,
+        admitted_callbacks_digest: 3003u64,
+        bound_physical_identity: 5005u64,
+        bound_frame_digest: 6006u64,
+        has_installed_entry_execution: true,
+        fatal_entries_count: 2u64
+    };
+    |bf|::BoundBodyContracts {
+        facts: |bf|::EmissionFacts { semantic: sem, physical: phys },
+        installations: inst
+    }
+}
+
+public machine test_native_body_facts_private_reference_closure(
+    bufs: @mutable BodyFactsTestBufs
+)
+    satisfies BodyFactsTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.stored_refs[0u64] = |bf|::MachineFunctionIdentity { program_digest: 11u64, kind: 1u8, ordinal: 0u64 };
+    bufs.stored_refs[1u64] = |bf|::MachineFunctionIdentity { program_digest: 11u64, kind: 2u8, ordinal: 1u64 };
+    bufs.actual_refs[0u64] = bufs.stored_refs[0u64];
+    bufs.actual_refs[1u64] = bufs.stored_refs[1u64];
+
+    let sem: |bf|::SemanticEmissionFacts = |bf|::SemanticEmissionFacts {
+        retains_stage_inputs: true,
+        program_psi: 11u64,
+        program_entry: 1u32,
+        installed_interrupts_digest: 0u64,
+        native_callbacks_digest: 0u64
+    };
+    let inst: |bf|::PlannedInstallationResources = |bf|::PlannedInstallationResources {
+        resources_digest: 99u64,
+        has_installed_entry_execution: false,
+        fatal_entries_count: 0u64
+    };
+    let facts: |bf|::NativeBodyFacts = |bf|::retain_selected_body_facts(sem, 0u64, 2u64, inst);
+    require_true(|bf|::native_body_facts_retains_stage_inputs(facts));
+
+    let ok: |bf|::FramedBodyFactsOutcome = |bf|::into_framed_body_facts(facts, @bufs.stored_refs[0u64..2u64], @bufs.actual_refs[0u64..2u64]);
+    require_true(ok.status == |bf|::BODY_FACTS_OK);
+    require_true(ok.installations.resources_digest == 99u64);
+
+    // Mutated private reference rejected.
+    bufs.actual_refs[1u64].ordinal = 2u64;
+    let drift: |bf|::FramedBodyFactsOutcome = |bf|::into_framed_body_facts(facts, @bufs.stored_refs[0u64..2u64], @bufs.actual_refs[0u64..2u64]);
+    require_true(drift.status == |bf|::BODY_FACTS_ERR_PRIVATE_REFS_CHANGED);
+
+    // Different length rejected.
+    let short: |bf|::FramedBodyFactsOutcome = |bf|::into_framed_body_facts(facts, @bufs.stored_refs[0u64..2u64], @bufs.actual_refs[0u64..1u64]);
+    require_true(short.status == |bf|::BODY_FACTS_ERR_PRIVATE_REFS_CHANGED)
+}
+
+public machine test_bound_body_contracts_encoding_subject(
+    bufs: @mutable BodyFactsTestBufs
+)
+    satisfies BodyFactsTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.stored_refs[0u64].ordinal = 0u64;
+    let base: |bf|::BoundBodyContracts = sample_bound_contracts();
+    require_true(|bf|::needs_installed_branch_checks(base));
+
+    let ok: |bf|::EncodingSubjectOutcome = |bf|::encoding_subject(base, 6006u64);
+    require_true(ok.status == |bf|::BODY_FACTS_OK);
+    require_true(ok.subject.contracts_identity_digest == 4004u64);
+    require_true(ok.subject.target == 1u32);
+    require_true(ok.subject.physical_identity == 5005u64);
+    require_true(ok.subject.frame_digest == 6006u64);
+
+    // Missing execution facts rejected.
+    mutable missing_exec: |bf|::BoundBodyContracts = base;
+    missing_exec.facts.physical.has_execution_facts = false;
+    let r_miss: |bf|::EncodingSubjectOutcome = |bf|::encoding_subject(missing_exec, 6006u64);
+    require_true(r_miss.status == |bf|::BODY_FACTS_ERR_MISSING_EXECUTION_FACTS);
+
+    // Foreign calls mismatch rejected when present, ignored when Err/absent.
+    mutable bad_foreign: |bf|::BoundBodyContracts = base;
+    bad_foreign.facts.physical.foreign_target = 2u32;
+    let r_for: |bf|::EncodingSubjectOutcome = |bf|::encoding_subject(bad_foreign, 6006u64);
+    require_true(r_for.status == |bf|::BODY_FACTS_ERR_CONTRACTS_DIFFER);
+
+    bad_foreign.facts.physical.has_ok_foreign_calls = false;
+    let r_for_ignored: |bf|::EncodingSubjectOutcome = |bf|::encoding_subject(bad_foreign, 6006u64);
+    require_true(r_for_ignored.status == |bf|::BODY_FACTS_OK);
+
+    // Frame digest mismatch rejected.
+    let r_frame: |bf|::EncodingSubjectOutcome = |bf|::encoding_subject(base, 9999u64);
+    require_true(r_frame.status == |bf|::BODY_FACTS_ERR_CONTRACTS_DIFFER);
+
+    // Admission digest mismatch rejected.
+    mutable bad_adm: |bf|::BoundBodyContracts = base;
+    bad_adm.facts.semantic.native_callbacks_digest = 1u64;
+    let r_adm: |bf|::EncodingSubjectOutcome = |bf|::encoding_subject(bad_adm, 6006u64);
+    require_true(r_adm.status == |bf|::BODY_FACTS_ERR_CONTRACTS_DIFFER);
+
+    // Zero fatal entries means no installed branch checks needed.
+    mutable no_fatal: |bf|::BoundBodyContracts = base;
+    no_fatal.installations.fatal_entries_count = 0u64;
+    require_true(!|bf|::needs_installed_branch_checks(no_fatal))
+}
