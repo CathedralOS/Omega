@@ -1494,7 +1494,7 @@ machine lower_contract_cmp(
             terminates?
         {
             let r: |lcor|::ExprResult = lower_contract_arith_cmp(src, prog, ts, inner_i, base, subst_did, subst_ca, res_vid, rval_sub, ir);
-            transition r.val_id > 0 {
+            transition r.val_id > 0 && r.type_id == |fir|::TY_BOOL && r.next_tok == rp {
                 true -> |lcor|::ExprResult { val_id: r.val_id, type_id: r.type_id, next_tok: rp + 1 },
                 _ -> |lcor|::err_expr_d(ir, 115, pos0)
             }
