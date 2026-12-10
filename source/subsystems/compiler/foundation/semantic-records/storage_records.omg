@@ -1,0 +1,185 @@
+// Atomic cell legality, structural place kinds, reference origin extents, and target carrier layout.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/storage/{atomic_cell.rs, reference_origins.rs, structural_places.rs, target_carrier_layout.rs}` 1:1.
+
+use semantic-records/scalars.omg as sc;
+
+// AtomicCellType tags matching `storage/atomic_cell.rs`.
+public const ATOMIC_CELL_BOOLEAN: u8 = 0u8;
+public const ATOMIC_CELL_INTEGER: u8 = 1u8;
+public const ATOMIC_CELL_BOUNDED_INTEGER: u8 = 2u8;
+
+public data AtomicCellType [copy] {
+    kind: u8;
+    int_carrier: u8;
+    int_sign: u8;
+    int_bits: u16;
+    bounded_min: i64;
+    bounded_max: i64;
+}
+
+public data OptAtomicCellType [copy] {
+    some: bool;
+    cell: AtomicCellType;
+}
+
+public machine atomic_cell_boolean(
+) -> AtomicCellType {
+    AtomicCellType {
+        kind: ATOMIC_CELL_BOOLEAN,
+        int_carrier: 0u8,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        bounded_min: 0i64,
+        bounded_max: 0i64
+    }
+}
+
+public machine atomic_cell_scalar_type(
+    cell: AtomicCellType
+) -> |sc|::ScalarTypeDesc {
+    match cell.kind {
+        0u8 ->
+            |sc|::ScalarTypeDesc {
+                kind: |sc|::SCALAR_TYPE_BOOLEAN,
+                int_carrier: 0u8,
+                int_sign: 0u8,
+                int_bits: 0u16,
+                float_format: 0u8,
+                callable_contract_id: 0u64
+            },
+        _ ->
+            |sc|::ScalarTypeDesc {
+                kind: |sc|::SCALAR_TYPE_INTEGER,
+                int_carrier: cell.int_carrier,
+                int_sign: cell.int_sign,
+                int_bits: cell.int_bits,
+                float_format: 0u8,
+                callable_contract_id: 0u64
+            }
+    }
+}
+
+public machine atomic_cell_is_supported(
+    cell: AtomicCellType
+) -> bool {
+    |sc|::atomic_cell_scalar_supported(atomic_cell_scalar_type(cell))
+}
+
+public machine atomic_cell_has_bounds(
+    cell: AtomicCellType
+) -> bool {
+    cell.kind == ATOMIC_CELL_BOUNDED_INTEGER
+}
+
+public machine atomic_cell_from_scalar(
+    scalar: |sc|::ScalarTypeDesc
+) -> OptAtomicCellType {
+    match scalar.kind {
+        1u8 -> OptAtomicCellType { some: true, cell: atomic_cell_boolean() },
+        2u8 -> {
+            let candidate: AtomicCellType = AtomicCellType {
+                kind: ATOMIC_CELL_INTEGER,
+                int_carrier: scalar.int_carrier,
+                int_sign: scalar.int_sign,
+                int_bits: scalar.int_bits,
+                bounded_min: 0i64,
+                bounded_max: 0i64
+            };
+            match atomic_cell_is_supported(candidate) {
+                true -> OptAtomicCellType { some: true, cell: candidate },
+                _ -> OptAtomicCellType { some: false, cell: atomic_cell_boolean() }
+            }
+        },
+        _ -> OptAtomicCellType { some: false, cell: atomic_cell_boolean() }
+    }
+}
+
+// ReferenceOriginExtent matching `storage/reference_origins.rs`.
+public const REF_ORIGIN_PROJECTED: u8 = 0u8;
+public const REF_ORIGIN_WITHIN_REGION: u8 = 1u8;
+
+// StructuralPlaceKind tags matching `storage/structural_places.rs`.
+public const STRUCTURAL_PLACE_PARAMETER: u8 = 0u8;
+public const STRUCTURAL_PLACE_BLOCK_PARAMETER: u8 = 1u8;
+public const STRUCTURAL_PLACE_RESULT: u8 = 2u8;
+public const STRUCTURAL_PLACE_OPERATION_RESULT: u8 = 3u8;
+public const STRUCTURAL_PLACE_BYTE_SEQUENCE_LITERAL: u8 = 4u8;
+public const STRUCTURAL_PLACE_PROVIDER_ATTACHMENT: u8 = 5u8;
+public const STRUCTURAL_PLACE_TRIVIAL_AFFINE_LOCAL: u8 = 6u8;
+
+public data AffineConstructionElement [copy] {
+    root_structural_type: u64;
+    index: u64;
+}
+
+public data StructuralPlaceKind [copy] {
+    kind: u8;
+    position: u32;
+    block_id: u64;
+    producer_op: u64;
+    structural_type: u64;
+    declaration_ordinal: u32;
+    attachment: u64;
+    field_id: u64;
+    boundary_id: u64;
+    has_construction: bool;
+    construction: AffineConstructionElement;
+}
+
+public data OptStructuralTypeId [copy] {
+    some: bool;
+    structural_type: u64;
+}
+
+public data OptOperationResultPlace [copy] {
+    some: bool;
+    producer_op: u64;
+    structural_type: u64;
+}
+
+public machine structural_place_produced_type(
+    place: StructuralPlaceKind
+) -> OptStructuralTypeId {
+    match place.kind {
+        3u8 -> OptStructuralTypeId { some: true, structural_type: place.structural_type },
+        4u8 -> OptStructuralTypeId { some: true, structural_type: place.structural_type },
+        6u8 -> OptStructuralTypeId { some: true, structural_type: place.structural_type },
+        _ -> OptStructuralTypeId { some: false, structural_type: 0u64 }
+    }
+}
+
+public machine structural_place_as_operation_result(
+    place: StructuralPlaceKind
+) -> OptOperationResultPlace {
+    match place.kind == STRUCTURAL_PLACE_OPERATION_RESULT {
+        true -> OptOperationResultPlace {
+                some: true,
+                producer_op: place.producer_op,
+                structural_type: place.structural_type
+            },
+        _ -> OptOperationResultPlace { some: false, producer_op: 0u64, structural_type: 0u64 }
+    }
+}
+
+// TargetCarrierLayout matching `storage/target_carrier_layout.rs`.
+public data TargetCarrierLayout [copy] {
+    pointer_byte_size: u64;
+    pointer_byte_alignment: u64;
+    descriptor_byte_size: u64;
+    descriptor_byte_alignment: u64;
+    case_tag_byte_size: u64;
+    case_tag_byte_alignment: u64;
+}
+
+machine is_power_of_two_u64(
+    v: u64
+) -> bool {
+    v > 0u64 && (v & (v - 1u64)) == 0u64
+}
+
+public machine target_carrier_layout_valid(
+    layout: TargetCarrierLayout
+) -> bool {
+    layout.pointer_byte_size > 0u64 && is_power_of_two_u64(layout.pointer_byte_alignment) && layout.descriptor_byte_size > 0u64 && is_power_of_two_u64(layout.descriptor_byte_alignment)
+        && layout.case_tag_byte_size > 0u64 && is_power_of_two_u64(layout.case_tag_byte_alignment)
+}

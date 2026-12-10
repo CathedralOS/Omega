@@ -16,6 +16,8 @@ use semantic-records/content.omg as cnt;
 use semantic-records/float_meaning_clauses.omg as fm;
 use semantic-records/proof_terms.omg as pt;
 use semantic-records/clause_identity.omg as ci;
+use semantic-records/storage_records.omg as str;
+use semantic-records/source_records.omg as src;
 use numerics/integer_carrier.omg as ic;
 
 public data SemanticRecordsTestBufs {
@@ -855,4 +857,260 @@ public machine test_proof_terms_and_clause_identity(
     let nan_cmp: |ci|::RawFloatIdentityResult = |ci|::clause_raw_float_literal_identity(@floats[..], 3u64, 2u32, 2u32);
     require_true(z_cmp.some && !z_cmp.identical);
     require_true(nan_cmp.some && nan_cmp.identical);
+}
+
+machine check_storage_records()
+    crashes? Trap
+    terminates?
+{
+    let bool_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_BOOLEAN,
+        int_carrier: 0u8,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    let u32_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_UNSIGNED,
+        int_bits: 32u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    let u24_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_UNSIGNED,
+        int_bits: 24u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    let addr_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_ADDRESS,
+        int_sign: |ic|::SIGN_UNSIGNED,
+        int_bits: 64u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    let bool_cell: |str|::OptAtomicCellType = |str|::atomic_cell_from_scalar(bool_scalar);
+    require_true(bool_cell.some);
+    require_true(|str|::atomic_cell_is_supported(bool_cell.cell));
+    require_true(!|str|::atomic_cell_has_bounds(bool_cell.cell));
+    let u32_cell: |str|::OptAtomicCellType = |str|::atomic_cell_from_scalar(u32_scalar);
+    require_true(u32_cell.some);
+    require_true(|str|::atomic_cell_scalar_type(u32_cell.cell).int_bits == 32u16);
+    require_true(!|str|::atomic_cell_from_scalar(u24_scalar).some);
+    require_true(!|str|::atomic_cell_from_scalar(addr_scalar).some);
+    let bounded_i16: |str|::AtomicCellType = |str|::AtomicCellType {
+        kind: |str|::ATOMIC_CELL_BOUNDED_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_SIGNED,
+        int_bits: 16u16,
+        bounded_min: -10i64,
+        bounded_max: 10i64
+    };
+    require_true(|str|::atomic_cell_has_bounds(bounded_i16));
+    require_true(|str|::atomic_cell_is_supported(bounded_i16));
+
+    let zero_ctor: |str|::AffineConstructionElement = |str|::AffineConstructionElement { root_structural_type: 0u64, index: 0u64 };
+    let op_place: |str|::StructuralPlaceKind = |str|::StructuralPlaceKind {
+        kind: |str|::STRUCTURAL_PLACE_OPERATION_RESULT,
+        position: 0u32,
+        block_id: 0u64,
+        producer_op: 42u64,
+        structural_type: 77u64,
+        declaration_ordinal: 0u32,
+        attachment: 0u64,
+        field_id: 0u64,
+        boundary_id: 0u64,
+        has_construction: false,
+        construction: zero_ctor
+    };
+    let param_place: |str|::StructuralPlaceKind = |str|::StructuralPlaceKind {
+        kind: |str|::STRUCTURAL_PLACE_PARAMETER,
+        position: 1u32,
+        block_id: 0u64,
+        producer_op: 0u64,
+        structural_type: 0u64,
+        declaration_ordinal: 0u32,
+        attachment: 0u64,
+        field_id: 0u64,
+        boundary_id: 0u64,
+        has_construction: false,
+        construction: zero_ctor
+    };
+    let local_place: |str|::StructuralPlaceKind = |str|::StructuralPlaceKind {
+        kind: |str|::STRUCTURAL_PLACE_TRIVIAL_AFFINE_LOCAL,
+        position: 0u32,
+        block_id: 0u64,
+        producer_op: 0u64,
+        structural_type: 99u64,
+        declaration_ordinal: 3u32,
+        attachment: 0u64,
+        field_id: 0u64,
+        boundary_id: 0u64,
+        has_construction: true,
+        construction: |str|::AffineConstructionElement { root_structural_type: 88u64, index: 2u64 }
+    };
+    let produced_op: |str|::OptStructuralTypeId = |str|::structural_place_produced_type(op_place);
+    require_true(produced_op.some);
+    require_true(produced_op.structural_type == 77u64);
+    let as_op: |str|::OptOperationResultPlace = |str|::structural_place_as_operation_result(op_place);
+    require_true(as_op.some);
+    require_true(as_op.producer_op == 42u64);
+    require_true(as_op.structural_type == 77u64);
+    require_true(!|str|::structural_place_produced_type(param_place).some);
+    require_true(!|str|::structural_place_as_operation_result(local_place).some);
+    let produced_local: |str|::OptStructuralTypeId = |str|::structural_place_produced_type(local_place);
+    require_true(produced_local.some);
+    require_true(produced_local.structural_type == 99u64);
+
+    let layout_ok: |str|::TargetCarrierLayout = |str|::TargetCarrierLayout {
+        pointer_byte_size: 8u64,
+        pointer_byte_alignment: 8u64,
+        descriptor_byte_size: 16u64,
+        descriptor_byte_alignment: 8u64,
+        case_tag_byte_size: 4u64,
+        case_tag_byte_alignment: 4u64
+    };
+    let layout_bad: |str|::TargetCarrierLayout = |str|::TargetCarrierLayout {
+        pointer_byte_size: 8u64,
+        pointer_byte_alignment: 6u64,
+        descriptor_byte_size: 16u64,
+        descriptor_byte_alignment: 8u64,
+        case_tag_byte_size: 4u64,
+        case_tag_byte_alignment: 4u64
+    };
+    require_true(|str|::target_carrier_layout_valid(layout_ok));
+    require_true(!|str|::target_carrier_layout_valid(layout_bad));
+    require_true(|str|::REF_ORIGIN_PROJECTED != |str|::REF_ORIGIN_WITHIN_REGION);
+}
+
+machine check_source_custody()
+    crashes? Trap
+    terminates?
+{
+    mutable key_a: [u8; 32];
+    key_a[0u64] = 1u8;
+    key_a[31u64] = 1u8;
+    mutable key_b: [u8; 32];
+    key_b[0u64] = 2u8;
+    key_b[31u64] = 2u8;
+    let c_pkg_a: |src|::DeclarationCustody = |src|::DeclarationCustody { kind: |src|::CUSTODY_PACKAGE, package_key: key_a };
+    let c_pkg_b: |src|::DeclarationCustody = |src|::DeclarationCustody { kind: |src|::CUSTODY_PACKAGE, package_key: key_b };
+    let c_tc: |src|::DeclarationCustody = |src|::DeclarationCustody { kind: |src|::CUSTODY_TOOLCHAIN, package_key: key_a };
+    let c_unowned: |src|::DeclarationCustody = |src|::DeclarationCustody { kind: |src|::CUSTODY_UNOWNED_USER, package_key: key_a };
+    let c_missing: |src|::DeclarationCustody = |src|::DeclarationCustody { kind: |src|::CUSTODY_MISSING, package_key: key_a };
+    let c_contract: |src|::DeclarationCustody = |src|::DeclarationCustody { kind: |src|::CUSTODY_TOOLCHAIN_CONTRACT, package_key: key_a };
+
+    require_true(|src|::declaration_authority_request(@c_missing, @c_pkg_a).status == |src|::AUTH_DECISION_ERR_MISSING_PROVENANCE);
+    require_true(|src|::declaration_authority_request(@c_pkg_a, @c_unowned).status == |src|::AUTH_DECISION_ERR_UNOWNED_USER);
+    require_true(|src|::declaration_authority_request(@c_contract, @c_pkg_a).status == |src|::AUTH_DECISION_ERR_CLOSED_CONTRACT_CROSSING);
+    require_true(|src|::declaration_authority_request(@c_pkg_a, @c_contract).status == |src|::AUTH_DECISION_ERR_CLOSED_CONTRACT_CROSSING);
+    require_true(|src|::declaration_authority_request(@c_contract, @c_contract).status == |src|::AUTH_DECISION_OK_NONE);
+    require_true(|src|::declaration_authority_request(@c_tc, @c_pkg_a).status == |src|::AUTH_DECISION_OK_NONE);
+    require_true(|src|::declaration_authority_request(@c_pkg_a, @c_tc).status == |src|::AUTH_DECISION_OK_NONE);
+    let edge: |src|::DeclarationAuthorityDecision = |src|::declaration_authority_request(@c_pkg_a, @c_pkg_b);
+    require_true(edge.status == |src|::AUTH_DECISION_OK_REQUEST);
+    require_true(bytes_eq(@edge.requester[..], @key_a[..]));
+    require_true(bytes_eq(@edge.owner[..], @key_b[..]));
+}
+
+machine check_binding_digest_and_review(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    crashes? Trap
+    terminates?
+{
+    let pool: [u8; 16] = "reqappparamtype!";
+    let s_req: |src|::ByteSpan = |src|::ByteSpan { start: 0u64, len: 3u64 };
+    let s_app: |src|::ByteSpan = |src|::ByteSpan { start: 3u64, len: 3u64 };
+    let s_par: |src|::ByteSpan = |src|::ByteSpan { start: 6u64, len: 5u64 };
+    let s_typ: |src|::ByteSpan = |src|::ByteSpan { start: 11u64, len: 4u64 };
+    let s_bad: |src|::ByteSpan = |src|::ByteSpan { start: 14u64, len: 4u64 };
+    let table_desc: |src|::ParameterDescription = |src|::ParameterDescription {
+        requirement_identity: s_req,
+        requirement_application: s_app,
+        parameter_identity: s_par,
+        qualified_type: s_typ,
+        declaration_position: 1u64,
+        source_revision: s_req
+    };
+    let field_a: |src|::FieldInfoDescription = |src|::FieldInfoDescription {
+        member_identity: s_req,
+        case_identity: s_app,
+        owner_identity: s_par,
+        owner_application: s_app,
+        name: s_par,
+        qualified_type: s_typ,
+        declaration_position: 2u64,
+        has_stable_number: true,
+        is_erased: false,
+        stable_number: 7u64,
+        source_revision: s_req
+    };
+    let field_b: |src|::FieldInfoDescription = |src|::FieldInfoDescription {
+        member_identity: s_req,
+        case_identity: s_app,
+        owner_identity: s_par,
+        owner_application: s_app,
+        name: s_par,
+        qualified_type: s_typ,
+        declaration_position: 2u64,
+        has_stable_number: true,
+        is_erased: true,
+        stable_number: 7u64,
+        source_revision: s_req
+    };
+    let field_bad: |src|::FieldInfoDescription = |src|::FieldInfoDescription {
+        member_identity: s_req,
+        case_identity: s_app,
+        owner_identity: s_par,
+        owner_application: s_app,
+        name: s_par,
+        qualified_type: s_typ,
+        declaration_position: 2u64,
+        has_stable_number: true,
+        is_erased: false,
+        stable_number: 7u64,
+        source_revision: s_bad
+    };
+    let bind_a: |src|::FunctionFieldBinding = |src|::FunctionFieldBinding { table: table_desc, field: field_a };
+    let bind_b: |src|::FunctionFieldBinding = |src|::FunctionFieldBinding { table: table_desc, field: field_b };
+    let bind_bad: |src|::FunctionFieldBinding = |src|::FunctionFieldBinding { table: table_desc, field: field_bad };
+    let d1: |src|::BindingDigestResult = |src|::function_field_binding_identity_digest(@mutable bufs.dde, @bind_a, @pool[..]);
+    let d2: |src|::BindingDigestResult = |src|::function_field_binding_identity_digest(@mutable bufs.dde, @bind_a, @pool[..]);
+    let d3: |src|::BindingDigestResult = |src|::function_field_binding_identity_digest(@mutable bufs.dde, @bind_b, @pool[..]);
+    let d4: |src|::BindingDigestResult = |src|::function_field_binding_identity_digest(@mutable bufs.dde, @bind_bad, @pool[..]);
+    require_true(d1.ok);
+    require_true(d2.ok);
+    require_true(d3.ok);
+    require_true(!d4.ok);
+    require_true(bytes_eq(@d1.digest[..], @d2.digest[..]));
+    require_true(!bytes_eq(@d1.digest[..], @d3.digest[..]));
+
+    require_true(|src|::integer_binary_kind_is_valid(|src|::INT_BIN_EXACT_ADD));
+    require_true(|src|::integer_binary_kind_is_valid(|src|::INT_BIN_TRAPPING_REMAINDER));
+    require_true(!|src|::integer_binary_kind_is_valid(|src|::INT_BIN_KIND_COUNT));
+    require_true(|src|::integer_binary_kind_is_exact(|src|::INT_BIN_EXACT_SHIFT_LEFT));
+    require_true(!|src|::integer_binary_kind_is_exact(|src|::INT_BIN_WRAPPING_ADD));
+    require_true(|src|::integer_binary_kind_is_trapping(|src|::INT_BIN_TRAPPING_ADD));
+    require_true(|src|::integer_binary_kind_is_bitwise(|src|::INT_BIN_BITWISE_XOR));
+    require_true(|src|::semantic_dependency_kind_is_valid(|src|::SEMANTIC_DEP_AUTOMATIC_CLEANUP_MACHINE));
+    require_true(!|src|::semantic_dependency_kind_is_valid(|src|::SEMANTIC_DEP_KIND_COUNT));
+}
+
+public machine test_storage_and_source_records(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    check_storage_records();
+    check_source_custody();
+    check_binding_digest_and_review(bufs);
 }

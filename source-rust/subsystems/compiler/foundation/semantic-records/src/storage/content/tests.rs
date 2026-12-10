@@ -168,3 +168,76 @@ fn streaming_content_fingerprints_match_materialized_wire_bytes() {
         content_conservation_report_fingerprint(&cons, |id| places.get(&id).copied()).is_some()
     );
 }
+
+#[test]
+fn content_scalar_leaf_paths_and_projection_visits_preserve_exact_order() {
+    use super::ContentProjectionScalar;
+    use std::cmp::Ordering;
+
+    let leaf = ContentProjectionScalar::SubjectField(vec!["len".into()]);
+    assert_eq!(leaf.clone(), leaf);
+    assert_eq!(leaf.cmp(&leaf), Ordering::Equal);
+
+    let nested = ContentProjectionScalar::Add(
+        Box::new(ContentProjectionScalar::Successor(Box::new(leaf.clone()))),
+        Box::new(ContentProjectionScalar::Natural("3".into())),
+    );
+    let cloned = nested.clone();
+    assert_eq!(nested, cloned);
+    assert_eq!(nested.cmp(&cloned), Ordering::Equal);
+    assert_eq!(leaf.cmp(&nested), Ordering::Less);
+
+    let root = PlaceId::new(1).expect("place");
+    let a = projection(root, ContentPlaceVersion::Entry, "a");
+    let b = projection(root, ContentPlaceVersion::Entry, "b");
+    let c = projection(root, ContentPlaceVersion::Current, "c");
+    let d = projection(root, ContentPlaceVersion::Current, "d");
+    let algebra = ContentAlgebra {
+        kind: ContentAlgebraKind::CountedQuantity,
+        parameter: "Bytes".into(),
+    };
+
+    // ContentConservation::new canonicalizes left <= right, placing Projection before Separate.
+    let flat_sep = ContentTerm::separate([b.clone(), a.clone()]).expect("flat");
+    let flat_cons = ContentConservation::new(algebra.clone(), flat_sep, c.clone());
+    let mut visited = Vec::new();
+    flat_cons
+        .try_for_each_projection::<()>(|_, subject| {
+            visited.push(subject.segments.clone());
+            Ok(())
+        })
+        .expect("visit");
+    assert_eq!(
+        visited,
+        vec![
+            vec![ContentPlaceSegment::Field("c".into())],
+            vec![ContentPlaceSegment::Field("a".into())],
+            vec![ContentPlaceSegment::Field("b".into())],
+        ]
+    );
+
+    // Unvalidated nested Separate still visits left-to-right in depth-first order.
+    let nested_sep = ContentTerm::Separate(vec![a, ContentTerm::Separate(vec![b, c]), d]);
+    let nested_cons = ContentConservation::new(
+        algebra,
+        nested_sep,
+        projection(root, ContentPlaceVersion::Current, "e"),
+    );
+    let mut nested_visited = Vec::new();
+    nested_cons
+        .try_for_each_projection::<()>(|_, subject| {
+            nested_visited.push(subject.segments.clone());
+            Ok(())
+        })
+        .expect("visit nested");
+    assert_eq!(
+        nested_visited,
+        vec![
+            vec![ContentPlaceSegment::Field("e".into())],
+            vec![ContentPlaceSegment::Field("a".into())],
+            vec![ContentPlaceSegment::Field("b".into())],
+            vec![ContentPlaceSegment::Field("c".into())],
+            vec![ContentPlaceSegment::Field("d".into())],
+        ]
+    );
+}

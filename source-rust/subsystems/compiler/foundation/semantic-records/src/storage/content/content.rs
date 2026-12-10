@@ -47,55 +47,76 @@ const fn content_projection_scalar_rank(scalar: &ContentProjectionScalar) -> u8 
     }
 }
 
-impl Clone for ContentProjectionScalar {
-    fn clone(&self) -> Self {
-        use ContentProjectionScalar::*;
-        let mut pending = Vec::new();
-        let mut copies = Vec::new();
-        let mut next = (self, false);
-        loop {
-            let (node, visited) = next;
-            if !visited {
-                match node {
-                    SubjectField(_) | RuntimeScalarEmbedding(_) | Natural(_) => {}
-                    Successor(inner) => {
-                        pending.push((node, true));
-                        next = (inner.as_ref(), false);
-                        continue;
-                    }
-                    Add(left, right) | Subtract(left, right) | Multiply(left, right) => {
-                        pending.push((node, true));
-                        pending.push((left.as_ref(), false));
-                        next = (right.as_ref(), false);
-                        continue;
-                    }
+#[inline]
+const fn is_content_projection_scalar_leaf(scalar: &ContentProjectionScalar) -> bool {
+    matches!(
+        scalar,
+        ContentProjectionScalar::SubjectField(_)
+            | ContentProjectionScalar::RuntimeScalarEmbedding(_)
+            | ContentProjectionScalar::Natural(_)
+    )
+}
+
+#[cold]
+fn clone_nested_content_projection_scalar(
+    root: &ContentProjectionScalar,
+) -> ContentProjectionScalar {
+    use ContentProjectionScalar::*;
+    let mut pending = Vec::new();
+    let mut copies = Vec::new();
+    let mut next = (root, false);
+    loop {
+        let (node, visited) = next;
+        if !visited {
+            match node {
+                SubjectField(_) | RuntimeScalarEmbedding(_) | Natural(_) => {}
+                Successor(inner) => {
+                    pending.push((node, true));
+                    next = (inner.as_ref(), false);
+                    continue;
+                }
+                Add(left, right) | Subtract(left, right) | Multiply(left, right) => {
+                    pending.push((node, true));
+                    pending.push((left.as_ref(), false));
+                    next = (right.as_ref(), false);
+                    continue;
                 }
             }
-            let copy = match node {
-                SubjectField(path) => SubjectField(path.clone()),
-                RuntimeScalarEmbedding(path) => RuntimeScalarEmbedding(path.clone()),
-                Natural(value) => Natural(value.clone()),
-                Successor(_) => {
-                    Successor(Box::new(copies.pop().expect("visited child before parent")))
-                }
-                Add(_, _) => Add(
-                    Box::new(copies.pop().expect("visited left child before parent")),
-                    Box::new(copies.pop().expect("visited right child before parent")),
-                ),
-                Subtract(_, _) => Subtract(
-                    Box::new(copies.pop().expect("visited left child before parent")),
-                    Box::new(copies.pop().expect("visited right child before parent")),
-                ),
-                Multiply(_, _) => Multiply(
-                    Box::new(copies.pop().expect("visited left child before parent")),
-                    Box::new(copies.pop().expect("visited right child before parent")),
-                ),
-            };
-            let Some(item) = pending.pop() else {
-                return copy;
-            };
-            copies.push(copy);
-            next = item;
+        }
+        let copy = match node {
+            SubjectField(path) => SubjectField(path.clone()),
+            RuntimeScalarEmbedding(path) => RuntimeScalarEmbedding(path.clone()),
+            Natural(value) => Natural(value.clone()),
+            Successor(_) => Successor(Box::new(copies.pop().expect("visited child before parent"))),
+            Add(_, _) => Add(
+                Box::new(copies.pop().expect("visited left child before parent")),
+                Box::new(copies.pop().expect("visited right child before parent")),
+            ),
+            Subtract(_, _) => Subtract(
+                Box::new(copies.pop().expect("visited left child before parent")),
+                Box::new(copies.pop().expect("visited right child before parent")),
+            ),
+            Multiply(_, _) => Multiply(
+                Box::new(copies.pop().expect("visited left child before parent")),
+                Box::new(copies.pop().expect("visited right child before parent")),
+            ),
+        };
+        let Some(item) = pending.pop() else {
+            return copy;
+        };
+        copies.push(copy);
+        next = item;
+    }
+}
+
+impl Clone for ContentProjectionScalar {
+    #[inline]
+    fn clone(&self) -> Self {
+        match self {
+            Self::SubjectField(path) => Self::SubjectField(path.clone()),
+            Self::RuntimeScalarEmbedding(path) => Self::RuntimeScalarEmbedding(path.clone()),
+            Self::Natural(value) => Self::Natural(value.clone()),
+            _ => clone_nested_content_projection_scalar(self),
         }
     }
 }
@@ -107,6 +128,15 @@ impl PartialEq for ContentProjectionScalar {
         let mut current = (self, other);
         loop {
             let (left, right) = current;
+            if std::ptr::eq(left, right) {
+                match pending.pop() {
+                    Some(pair) => {
+                        current = pair;
+                        continue;
+                    }
+                    None => return true,
+                }
+            }
             let equal = match (left, right) {
                 (SubjectField(a), SubjectField(b))
                 | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a == b,
@@ -151,6 +181,15 @@ impl Ord for ContentProjectionScalar {
         let mut current = (self, other);
         loop {
             let (left, right) = current;
+            if std::ptr::eq(left, right) {
+                match pending.pop() {
+                    Some(pair) => {
+                        current = pair;
+                        continue;
+                    }
+                    None => return Ordering::Equal,
+                }
+            }
             let rank =
                 content_projection_scalar_rank(left).cmp(&content_projection_scalar_rank(right));
             if rank != Ordering::Equal {
@@ -212,23 +251,45 @@ impl std::hash::Hash for ContentProjectionScalar {
     }
 }
 
-impl Drop for ContentProjectionScalar {
-    fn drop(&mut self) {
-        use ContentProjectionScalar::*;
-        let mut pending = Vec::new();
-        let take_children = |node: &mut Self, pending: &mut Vec<Self>| match node {
+#[cold]
+fn drop_content_projection_scalar_iterative(root: &mut ContentProjectionScalar) {
+    use ContentProjectionScalar::*;
+    let mut pending = Vec::new();
+    let take_children =
+        |node: &mut ContentProjectionScalar, pending: &mut Vec<ContentProjectionScalar>| match node
+        {
             SubjectField(_) | RuntimeScalarEmbedding(_) | Natural(_) => {}
             Successor(inner) => {
-                pending.push(std::mem::replace(inner.as_mut(), Natural(String::new())));
+                if !is_content_projection_scalar_leaf(inner) {
+                    pending.push(std::mem::replace(inner.as_mut(), Natural(String::new())));
+                }
             }
             Add(left, right) | Subtract(left, right) | Multiply(left, right) => {
-                pending.push(std::mem::replace(left.as_mut(), Natural(String::new())));
-                pending.push(std::mem::replace(right.as_mut(), Natural(String::new())));
+                if !is_content_projection_scalar_leaf(left) {
+                    pending.push(std::mem::replace(left.as_mut(), Natural(String::new())));
+                }
+                if !is_content_projection_scalar_leaf(right) {
+                    pending.push(std::mem::replace(right.as_mut(), Natural(String::new())));
+                }
             }
         };
-        take_children(self, &mut pending);
-        while let Some(mut node) = pending.pop() {
-            take_children(&mut node, &mut pending);
+    take_children(root, &mut pending);
+    while let Some(mut node) = pending.pop() {
+        take_children(&mut node, &mut pending);
+    }
+}
+
+impl Drop for ContentProjectionScalar {
+    #[inline]
+    fn drop(&mut self) {
+        use ContentProjectionScalar::*;
+        match self {
+            SubjectField(_) | RuntimeScalarEmbedding(_) | Natural(_) => {}
+            Successor(inner) if is_content_projection_scalar_leaf(inner) => {}
+            Add(left, right) | Subtract(left, right) | Multiply(left, right)
+                if is_content_projection_scalar_leaf(left)
+                    && is_content_projection_scalar_leaf(right) => {}
+            _ => drop_content_projection_scalar_iterative(self),
         }
     }
 }
@@ -423,7 +484,7 @@ impl ContentTerm {
                 other => flattened.push(other),
             }
         }
-        flattened.sort();
+        flattened.sort_unstable();
         if flattened.len() < 2 {
             return Err(PropositionError::NonCanonicalContentSeparationArity(
                 flattened.len(),
@@ -477,17 +538,47 @@ impl ContentConservation {
         &self,
         mut visit: impl FnMut(ContentProjectionIdentity, &ContentStructuralPlace) -> Result<(), E>,
     ) -> Result<(), E> {
-        let mut pending = vec![self.right(), self.left()];
-        while let Some(term) = pending.pop() {
+        fn visit_term<E>(
+            term: &ContentTerm,
+            visit: &mut impl FnMut(ContentProjectionIdentity, &ContentStructuralPlace) -> Result<(), E>,
+        ) -> Result<(), E> {
             match term {
                 ContentTerm::Projection {
                     projection,
                     subject,
-                } => visit(*projection, subject)?,
-                ContentTerm::Separate(terms) => pending.extend(terms.iter().rev()),
+                } => visit(*projection, subject),
+                ContentTerm::Separate(terms) => {
+                    for (index, child) in terms.iter().enumerate() {
+                        match child {
+                            ContentTerm::Projection {
+                                projection,
+                                subject,
+                            } => visit(*projection, subject)?,
+                            ContentTerm::Separate(_) => {
+                                let mut pending: Vec<&ContentTerm> =
+                                    terms[index + 1..].iter().rev().collect();
+                                pending.push(child);
+                                while let Some(next) = pending.pop() {
+                                    match next {
+                                        ContentTerm::Projection {
+                                            projection,
+                                            subject,
+                                        } => visit(*projection, subject)?,
+                                        ContentTerm::Separate(nested) => {
+                                            pending.extend(nested.iter().rev())
+                                        }
+                                    }
+                                }
+                                return Ok(());
+                            }
+                        }
+                    }
+                    Ok(())
+                }
             }
         }
-        Ok(())
+        visit_term(self.left(), &mut visit)?;
+        visit_term(self.right(), &mut visit)
     }
 
     pub fn report_fingerprint(
@@ -625,40 +716,38 @@ fn validate_projection_leaf(
 }
 
 fn validate_term(term: &ContentTerm) -> Result<(), PropositionError> {
-    if let ContentTerm::Projection {
-        projection,
-        subject,
-    } = term
-    {
-        return validate_projection_leaf(*projection, subject);
-    }
-    let mut pending = vec![term];
-    while let Some(term) = pending.pop() {
-        match term {
-            ContentTerm::Projection {
-                projection,
-                subject,
-            } => validate_projection_leaf(*projection, subject)?,
-            ContentTerm::Separate(terms) => {
-                if terms.len() < 2 {
-                    return Err(PropositionError::NonCanonicalContentSeparationArity(
-                        terms.len(),
-                    ));
-                }
-                if terms
-                    .iter()
-                    .any(|term| matches!(term, ContentTerm::Separate(_)))
-                {
-                    return Err(PropositionError::NestedContentSeparation);
-                }
-                if terms.windows(2).any(|pair| pair[0] >= pair[1]) {
-                    return Err(PropositionError::NonCanonicalContentSeparationOrder);
-                }
-                pending.extend(terms.iter().rev());
+    match term {
+        ContentTerm::Projection {
+            projection,
+            subject,
+        } => validate_projection_leaf(*projection, subject),
+        ContentTerm::Separate(terms) => {
+            if terms.len() < 2 {
+                return Err(PropositionError::NonCanonicalContentSeparationArity(
+                    terms.len(),
+                ));
             }
+            if terms
+                .iter()
+                .any(|term| matches!(term, ContentTerm::Separate(_)))
+            {
+                return Err(PropositionError::NestedContentSeparation);
+            }
+            if terms.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return Err(PropositionError::NonCanonicalContentSeparationOrder);
+            }
+            for child in terms {
+                if let ContentTerm::Projection {
+                    projection,
+                    subject,
+                } = child
+                {
+                    validate_projection_leaf(*projection, subject)?;
+                }
+            }
+            Ok(())
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
