@@ -33,7 +33,7 @@ pub(super) struct DataOwner<'a> {
     pub(super) bounds: &'a [GenericConformanceBound],
 }
 
-#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 enum Namespace {
     Static,
     Lifetime,
@@ -66,15 +66,16 @@ impl DataOwner<'_> {
     }
 
     pub(super) fn hidden_parameters(&self, syntax: &SyntaxTrees) -> HiddenParameters {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen: Vec<(Namespace, &str)> = Vec::new();
         let mut names = Vec::new();
         for (scope, binder, namespace) in self.binders(syntax) {
             let spelling = binder.as_str(syntax);
-            if !seen.insert((namespace, spelling)) {
-                names.push(Identifier::new(
+            match seen.binary_search(&(namespace, spelling)) {
+                Ok(_) => names.push(Identifier::new(
                     format!("{}.{spelling}", scope.replace("::", ".")),
                     binder.source_span(),
-                ));
+                )),
+                Err(slot) => seen.insert(slot, (namespace, spelling)),
             }
         }
         HiddenParameters { names }
@@ -105,11 +106,12 @@ impl DataOwner<'_> {
             // Bind a dependent header in its own lexical scope. The nearest
             // original declaration of a name supplies that spelling.
             if !hidden.names.is_empty() {
-                let mut seen = std::collections::HashSet::new();
+                let mut seen: Vec<(Namespace, &str)> = Vec::new();
                 for (_, binder, namespace) in owner.binders(syntax) {
                     let spelling = binder.as_str(syntax);
-                    if !seen.insert((namespace, spelling)) {
-                        continue;
+                    match seen.binary_search(&(namespace, spelling)) {
+                        Ok(_) => continue,
+                        Err(slot) => seen.insert(slot, (namespace, spelling)),
                     }
                     let selected = hidden.selected(binder);
                     if selected.as_str(syntax) == spelling {

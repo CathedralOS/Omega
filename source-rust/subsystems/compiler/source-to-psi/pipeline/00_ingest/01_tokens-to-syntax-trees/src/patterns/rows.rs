@@ -71,10 +71,17 @@ impl Decomposition {
                     }
                 }
             } else {
-                let mut names = std::collections::HashSet::with_capacity(fields.len());
+                let mut names: Vec<&str> = Vec::with_capacity(fields.len());
                 for field in fields {
                     let name = field.binding.as_str(trees);
-                    if !names.insert(name)
+                    let duplicate = match names.binary_search(&name) {
+                        Ok(_) => true,
+                        Err(slot) => {
+                            names.insert(slot, name);
+                            false
+                        }
+                    };
+                    if duplicate
                         || selectors
                             .iter()
                             .any(|selector| selector.binding.as_str(trees) == name)
@@ -244,17 +251,18 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
         )));
     }
 
-    let mut binding_subjects = std::collections::HashMap::new();
+    let mut binding_subjects: Vec<(&str, usize)> = Vec::new();
     for (subject, bindings) in all_bindings.iter().enumerate() {
         for field in &bindings.fields {
             let name = field.binding.as_str(syntax_trees);
-            if binding_subjects
-                .insert(name, subject)
-                .is_some_and(|prior| prior != subject)
-            {
-                return Err(input.error_here(format!(
-                    "tuple destructure binding `{name}` is introduced by more than one subject; rename one binding with `as`"
-                )));
+            match binding_subjects.binary_search_by_key(&name, |&(existing, _)| existing) {
+                Ok(slot) if binding_subjects[slot].1 != subject => {
+                    return Err(input.error_here(format!(
+                        "tuple destructure binding `{name}` is introduced by more than one subject; rename one binding with `as`"
+                    )));
+                }
+                Ok(_) => {}
+                Err(slot) => binding_subjects.insert(slot, (name, subject)),
             }
         }
     }

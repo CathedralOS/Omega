@@ -2,7 +2,6 @@
 
 use language_core::build_operations::BuildOperation;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{GenericConformanceBound, Item, TypeParameter, TypeParameterKind};
@@ -12,7 +11,8 @@ use syntax_trees::{ParsedRootItems, SyntaxTrees};
 #[derive(Default)]
 pub(crate) struct FileQualifiers<'source> {
     // Parsing can visit a name more than once. Its opening bar identifies one occurrence.
-    uses: RefCell<BTreeMap<usize, Occurrence<'source>>>,
+    // Kept sorted by opening byte offset.
+    uses: RefCell<Vec<(usize, Occurrence<'source>)>>,
     // The first `asm` instruction that needs core's packed-integer contracts.
     packed_instruction: std::cell::Cell<Option<source_text::SourceSpan>>,
 }
@@ -53,12 +53,33 @@ impl<'source> FileQualifiers<'source> {
     }
 
     pub(crate) fn record(&self, start: usize, alias: &'source str) {
-        self.uses.borrow_mut().entry(start).or_insert(Occurrence {
-            alias,
-            role: QualifierUse::Host,
-            declaration: None,
-            in_machine_body: false,
-        });
+        let mut uses = self.uses.borrow_mut();
+        if uses.last().is_none_or(|&(offset, _)| start > offset) {
+            uses.push((
+                start,
+                Occurrence {
+                    alias,
+                    role: QualifierUse::Host,
+                    declaration: None,
+                    in_machine_body: false,
+                },
+            ));
+            return;
+        }
+        if let Err(slot) = uses.binary_search_by_key(&start, |&(offset, _)| offset) {
+            uses.insert(
+                slot,
+                (
+                    start,
+                    Occurrence {
+                        alias,
+                        role: QualifierUse::Host,
+                        declaration: None,
+                        in_machine_body: false,
+                    },
+                ),
+            );
+        }
     }
 
     /// Declarations are closed inside-out. A lexical child's uses already have an owner.
@@ -72,11 +93,15 @@ impl<'source> FileQualifiers<'source> {
         if uses.is_empty() {
             return;
         }
-        for (&offset, usage) in uses.range_mut(span.start..span.end) {
+        let start_index = uses.partition_point(|&(offset, _)| offset < span.start);
+        for (offset, usage) in &mut uses[start_index..] {
+            if *offset >= span.end {
+                break;
+            }
             if usage.declaration.is_none() {
                 usage.declaration = Some(owner);
                 usage.in_machine_body =
-                    body.is_some_and(|body| (body.start..body.end).contains(&offset));
+                    body.is_some_and(|body| (body.start..body.end).contains(offset));
             }
         }
     }
@@ -89,8 +114,10 @@ impl<'source> FileQualifiers<'source> {
         if uses.is_empty() {
             return;
         }
-        if let Some(usage) = uses.get_mut(&head.source_span().span.start) {
-            usage.role = role.clone();
+        if let Ok(slot) =
+            uses.binary_search_by_key(&head.source_span().span.start, |&(offset, _)| offset)
+        {
+            uses[slot].1.role = role.clone();
         }
     }
 
@@ -132,7 +159,12 @@ impl<'source> FileQualifiers<'source> {
                 }
             });
         if explicit || schema.is_some() {
-            for (_, usage) in self.uses.borrow_mut().range_mut(body.start..body.end) {
+            let mut uses = self.uses.borrow_mut();
+            let start_index = uses.partition_point(|&(offset, _)| offset < body.start);
+            for (offset, usage) in &mut uses[start_index..] {
+                if *offset >= body.end {
+                    break;
+                }
                 let role = &mut usage.role;
                 if matches!(role, QualifierUse::RootOperand(None)) {
                     *role = if explicit {
@@ -365,15 +397,15 @@ impl<'source> FileQualifiers<'source> {
         &self,
         trees: &SyntaxTrees,
         roots: &ParsedRootItems,
-    ) -> BTreeMap<&'source str, Vec<syntax_trees::item::FileQualifier>> {
-        let mut aliases = BTreeMap::new();
+    ) -> Vec<(&'source str, Vec<syntax_trees::item::FileQualifier>)> {
+        let mut aliases: Vec<(&'source str, Vec<syntax_trees::item::FileQualifier>)> = Vec::new();
         let uses = self.uses.borrow();
         if uses.is_empty() {
             return aliases;
         }
-        let mut traits = BTreeSet::new();
+        let mut traits: Vec<&str> = Vec::new();
         let mut named_record = false;
-        let mut description_apis = BTreeSet::new();
+        let mut description_apis: Vec<&str> = Vec::new();
         for root in &roots.items {
             match trees.root_item(*root) {
                 Item::Use(syntax_trees::item::UseItem {
@@ -389,11 +421,16 @@ impl<'source> FileQualifiers<'source> {
                         .map(|part| part.as_str(trees))
                         .eq(["language", "core", "types", "reflect"]) =>
                 {
-                    description_apis.insert(alias.as_str(trees));
+                    let name = alias.as_str(trees);
+                    if let Err(slot) = description_apis.binary_search(&name) {
+                        description_apis.insert(slot, name);
+                    }
                 }
                 Item::Trait(schema) => {
                     let name = schema.name.as_str(trees);
-                    traits.insert(name);
+                    if let Err(slot) = traits.binary_search(&name) {
+                        traits.insert(slot, name);
+                    }
                     named_record |= name == "Build";
                 }
                 Item::Conformance(record) => {
@@ -405,18 +442,23 @@ impl<'source> FileQualifiers<'source> {
                 _ => {}
             }
         }
-        for (&offset, usage) in uses.iter() {
+        for &(offset, ref usage) in uses.iter() {
             use syntax_trees::item::FileQualifierRole;
             let role = match &usage.role {
                 QualifierUse::Product => FileQualifierRole::Product,
                 QualifierUse::Host => FileQualifierRole::Code,
-                QualifierUse::Description(api) if description_apis.contains(api.as_str()) => {
+                QualifierUse::Description(api)
+                    if description_apis.binary_search(&api.as_str()).is_ok() =>
+                {
                     FileQualifierRole::Description
                 }
                 QualifierUse::Description(_) => FileQualifierRole::Code,
                 QualifierUse::Service => FileQualifierRole::Description,
                 QualifierUse::RootOperand(schema) => {
-                    if !named_record && !schema.as_deref().is_some_and(|name| traits.contains(name))
+                    if !named_record
+                        && !schema
+                            .as_deref()
+                            .is_some_and(|name| traits.binary_search(&name).is_ok())
                     {
                         FileQualifierRole::Product
                     } else {
@@ -424,17 +466,18 @@ impl<'source> FileQualifiers<'source> {
                     }
                 }
             };
-            aliases
-                .entry(usage.alias)
-                .or_default()
-                .push(syntax_trees::item::FileQualifier {
-                    declaration: usage
-                        .declaration
-                        .expect("a parsed file qualifier belongs to a declaration"),
-                    in_machine_body: usage.in_machine_body,
-                    offset,
-                    role,
-                });
+            let qualifier = syntax_trees::item::FileQualifier {
+                declaration: usage
+                    .declaration
+                    .expect("a parsed file qualifier belongs to a declaration"),
+                in_machine_body: usage.in_machine_body,
+                offset,
+                role,
+            };
+            match aliases.binary_search_by_key(&usage.alias, |&(alias, _)| alias) {
+                Ok(slot) => aliases[slot].1.push(qualifier),
+                Err(slot) => aliases.insert(slot, (usage.alias, vec![qualifier])),
+            }
         }
         aliases
     }

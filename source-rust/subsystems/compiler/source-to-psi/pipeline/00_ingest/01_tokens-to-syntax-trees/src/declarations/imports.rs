@@ -222,9 +222,11 @@ pub(crate) fn mark_product_operand_imports(
         let Item::Use(UseItem { alias, .. }) = trees.root_item(*handle) else {
             continue;
         };
-        let Some(uses) = occurrences.remove(alias.as_str(trees)) else {
+        let Ok(slot) = occurrences.binary_search_by_key(&alias.as_str(trees), |&(name, _)| name)
+        else {
             continue;
         };
+        let uses = occurrences.remove(slot).1;
         let mut item = trees.root_item(*handle).clone();
         if let Item::Use(UseItem { qualifiers, .. }) = &mut item {
             *qualifiers = uses;
