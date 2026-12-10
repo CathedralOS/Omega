@@ -1,0 +1,381 @@
+// Unit tests for `source/subsystems/compiler/psi-to-native/representations/register-homes/`.
+// Ports all tests from `constraints/tests.rs`, `post_allocation_manifest/tests.rs`,
+// `recovery/tests.rs`, and `literal_fold.rs` bitmask coverage.
+
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_target}/target_profile.omg as tp;
+use {optimization_core}/budget.omg as bud;
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use constraints.omg as con;
+use literal_fold.omg as lf;
+use post_allocation_manifest.omg as man;
+use recovery.omg as rec;
+
+public data RegisterHomesTestBufs {
+    enc: |dde|::DomainDigestEncoder;
+    view_pool: [u16; 16];
+    class_pool: [|con|::RegisterClassAvailability; 8];
+    xform_pool_a: [u8; 8];
+    xform_pool_b: [u8; 8];
+    raw_expected: [u8; 256];
+    funcs: [|rec|::FunctionRegisterHomes; 4];
+}
+
+public trait RegisterHomesTests {
+    machine run(
+        bufs: @mutable RegisterHomesTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data RegisterHomesTestFn = machine(bufs: @mutable RegisterHomesTestBufs) crashes? Trap terminates?;
+
+public machine with_register_homes_bufs<const Test: RegisterHomesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: RegisterHomesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine filled32(
+    b: u8
+) -> [u8; 32] {
+    [
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b
+    ]
+}
+
+machine sample_availability_plan(
+    bufs: @mutable RegisterHomesTestBufs
+) -> |con|::AllocatorAvailabilityPlan {
+    bufs.view_pool[0] = 1u16;
+    bufs.view_pool[1] = 1u16;
+    bufs.class_pool[0] = |con|::RegisterClassAvailability {
+        class_id: 0u16,
+        unconstrained_views: |rv|::SliceRange { start: 1u64, end: 2u64 }
+    };
+    |con|::AllocatorAvailabilityPlan {
+        register_environment: filled32(1u8),
+        physical: filled32(2u8),
+        policy_kind: |con|::AVAILABILITY_POLICY_EXPLICIT_ALLOWLIST_V1,
+        allowlist_views: |rv|::SliceRange { start: 0u64, end: 1u64 },
+        classes: |rv|::SliceRange { start: 0u64, end: 1u64 }
+    }
+}
+
+public machine test_allocator_availability_identity_binds_every_domain(
+    bufs: @mutable RegisterHomesTestBufs
+)
+    satisfies RegisterHomesTests::run
+    crashes? Trap
+    terminates?
+{
+    let base_plan: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
+    let baseline: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @base_plan, @bufs.view_pool[..], @bufs.class_pool[..]);
+    let repeat: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @base_plan, @bufs.view_pool[..], @bufs.class_pool[..]);
+    require_true(|man|::digest32_eq(@baseline, @repeat));
+
+    // Cross-check byte-for-byte framing against raw BLAKE3 of the canonical byte layout.
+    let domain: [u8; 41] = "omega.terminal-allocator-availability.v1\0";
+    let d1: [u8; 32] = filled32(1u8);
+    let d2: [u8; 32] = filled32(2u8);
+    let tag1: [u8; 1] = [1u8];
+    let u64_1: [u8; 8] = |cb|::u64_to_le_bytes(1u64);
+    let u16_0: [u8; 2] = |cb|::u16_to_le_bytes(0u16);
+    let u16_1: [u8; 2] = |cb|::u16_to_le_bytes(1u16);
+    |dde|::dde_init(@mutable bufs.enc, @domain[..]);
+    |dde|::dde_raw(@mutable bufs.enc, @d1[..]);
+    |dde|::dde_raw(@mutable bufs.enc, @d2[..]);
+    |dde|::dde_raw(@mutable bufs.enc, @tag1[..]);
+    |dde|::dde_raw(@mutable bufs.enc, @u64_1[..]);
+    |dde|::dde_raw(@mutable bufs.enc, @u16_1[..]);
+    |dde|::dde_raw(@mutable bufs.enc, @u64_1[..]);
+    |dde|::dde_raw(@mutable bufs.enc, @u16_0[..]);
+    |dde|::dde_raw(@mutable bufs.enc, @u64_1[..]);
+    |dde|::dde_raw(@mutable bufs.enc, @u16_1[..]);
+    let expected: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+    require_true(|man|::digest32_eq(@baseline, @expected));
+
+    // 1. Mutate register_environment.
+    mutable p1: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
+    p1.register_environment = filled32(3u8);
+    let h1: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @p1, @bufs.view_pool[..], @bufs.class_pool[..]);
+    require_true(!|man|::digest32_eq(@baseline, @h1));
+
+    // 2. Mutate physical.
+    mutable p2: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
+    p2.physical = filled32(4u8);
+    let h2: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @p2, @bufs.view_pool[..], @bufs.class_pool[..]);
+    require_true(!|man|::digest32_eq(@baseline, @h2));
+
+    // 3. Mutate policy_kind.
+    mutable p3: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
+    p3.policy_kind = |con|::AVAILABILITY_POLICY_ALL_ENV_V1;
+    let h3: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @p3, @bufs.view_pool[..], @bufs.class_pool[..]);
+    require_true(!|man|::digest32_eq(@baseline, @h3));
+
+    // 4. Mutate class_id.
+    let p4: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
+    bufs.class_pool[0].class_id = 1u16;
+    let h4: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @p4, @bufs.view_pool[..], @bufs.class_pool[..]);
+    require_true(!|man|::digest32_eq(@baseline, @h4));
+
+    // 5. Mutate unconstrained_views[0].
+    let p5: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
+    bufs.view_pool[1] = 2u16;
+    let h5: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @p5, @bufs.view_pool[..], @bufs.class_pool[..]);
+    require_true(!|man|::digest32_eq(@baseline, @h5));
+}
+
+public machine test_literal_fold_policy_bitmask_operations(
+    bufs: @mutable RegisterHomesTestBufs
+)
+    satisfies RegisterHomesTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty: |lf|::LiteralFoldPolicy = |lf|::literal_fold_policy_empty();
+    let exact_add: |lf|::LiteralFoldPolicy = |lf|::literal_fold_policy_single(|lf|::LITERAL_FOLD_EXACT_ADD_BIT);
+    let sat_sub_ub: |lf|::LiteralFoldPolicy = |lf|::literal_fold_policy_single(|lf|::LITERAL_FOLD_SATURATING_SUBTRACT_UPPER_BOUND_BIT);
+    let cmp_rule: |lf|::LiteralFoldPolicy = |lf|::literal_fold_policy_single(|lf|::LITERAL_FOLD_COMPARE_BIT);
+
+    require_true(|lf|::literal_fold_policy_canonical_bits(empty) == 0u32);
+    require_true(!|lf|::literal_fold_policy_contains(empty, empty));
+    require_true(!|lf|::literal_fold_policy_contains(exact_add, empty));
+    require_true(!|lf|::literal_fold_policy_from_canonical_bits(0u32).some);
+    require_true(!|lf|::literal_fold_policy_from_canonical_bits(8388608u32).some);
+
+    let combined: |lf|::LiteralFoldPolicy = |lf|::literal_fold_policy_union(exact_add, sat_sub_ub);
+    require_true(|lf|::literal_fold_policy_contains(combined, exact_add));
+    require_true(|lf|::literal_fold_policy_contains(combined, sat_sub_ub));
+    require_true(!|lf|::literal_fold_policy_contains(combined, cmp_rule));
+
+    let rt: |lf|::OptLiteralFoldPolicy = |lf|::literal_fold_policy_from_canonical_bits(|lf|::literal_fold_policy_canonical_bits(combined));
+    require_true(rt.some && rt.value.enabled_rules == combined.enabled_rules);
+
+    let all: |lf|::OptLiteralFoldPolicy = |lf|::literal_fold_policy_from_canonical_bits(|lf|::LITERAL_FOLD_KNOWN_BITS);
+    require_true(all.some && |lf|::literal_fold_policy_contains(all.value, combined));
+    bufs.raw_expected[0] = 0u8;
+}
+
+machine sample_manifest(
+) -> |man|::PostAllocationOptimizationManifest {
+    let b: |bud|::BudgetResult = |bud|::budget_new(1u64, 1u64, 1u64, 1u64, 1u64);
+    |man|::PostAllocationOptimizationManifest {
+        stage: |man|::MANIFEST_STAGE_REGISTER_HOMES,
+        optimization_unit: filled32(1u8),
+        selection: filled32(3u8),
+        budget_per_pass: b.budget,
+        target: |tp|::target_linux_x64(),
+        selected_handle: 100u64,
+        has_selected_lowering_output: false,
+        selected_lowering_output_handle: 0u64,
+        has_pre_allocation_output: false,
+        pre_allocation_output_handle: 0u64,
+        selected_transformations: |rv|::SliceRange { start: 0u64, end: 0u64 },
+        register_environment: filled32(4u8),
+        allocator_availability: filled32(6u8),
+        homes_handle: 200u64,
+        spills: |man|::SPILL_STATUS_NOT_REQUIRED,
+        frame: |man|::UNAVAILABLE_DATA,
+        emission: |man|::UNAVAILABLE_DATA,
+        publication: |man|::UNAVAILABLE_DATA,
+        statistics: |man|::PostAllocationStatistics {
+            functions: 1u64,
+            assignments: 2u64,
+            distinct_physical_views: 2u64,
+            virtual_interferences: 1u64,
+            fixed_view_transitions: 0u64
+        }
+    }
+}
+
+public machine test_manifest_comparison_sees_every_recorded_decision(
+    bufs: @mutable RegisterHomesTestBufs
+)
+    satisfies RegisterHomesTests::run
+    crashes? Trap
+    terminates?
+{
+    let baseline: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    let copy_base: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    require_true(|man|::manifest_eq(@baseline, @copy_base, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m1: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m1.optimization_unit = filled32(9u8);
+    require_true(!|man|::manifest_eq(@baseline, @m1, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m2: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m2.selection = filled32(8u8);
+    require_true(!|man|::manifest_eq(@baseline, @m2, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m3: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m3.budget_per_pass.rule_evaluations = 2u64;
+    require_true(!|man|::manifest_eq(@baseline, @m3, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m4: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m4.target = |tp|::target_linux_arm64();
+    require_true(!|man|::manifest_eq(@baseline, @m4, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m5: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m5.selected_handle = 101u64;
+    require_true(!|man|::manifest_eq(@baseline, @m5, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m6: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m6.has_selected_lowering_output = true;
+    m6.selected_lowering_output_handle = 100u64;
+    require_true(!|man|::manifest_eq(@baseline, @m6, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m7: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m7.has_pre_allocation_output = true;
+    m7.pre_allocation_output_handle = 100u64;
+    require_true(!|man|::manifest_eq(@baseline, @m7, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m8: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m8.register_environment = filled32(10u8);
+    require_true(!|man|::manifest_eq(@baseline, @m8, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m9: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m9.allocator_availability = filled32(12u8);
+    require_true(!|man|::manifest_eq(@baseline, @m9, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m10: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m10.homes_handle = 201u64;
+    require_true(!|man|::manifest_eq(@baseline, @m10, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m11: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m11.spills = |man|::SPILL_STATUS_REALIZED;
+    require_true(!|man|::manifest_eq(@baseline, @m11, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m12: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m12.statistics.functions = 2u64;
+    require_true(!|man|::manifest_eq(@baseline, @m12, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m13: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m13.statistics.assignments = 3u64;
+    require_true(!|man|::manifest_eq(@baseline, @m13, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m14: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m14.statistics.distinct_physical_views = 3u64;
+    require_true(!|man|::manifest_eq(@baseline, @m14, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m15: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m15.statistics.virtual_interferences = 2u64;
+    require_true(!|man|::manifest_eq(@baseline, @m15, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    mutable m16: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    m16.statistics.fixed_view_transitions = 1u64;
+    require_true(!|man|::manifest_eq(@baseline, @m16, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+
+    // Ordering of selected_transformations is significant.
+    bufs.xform_pool_a[0] = |man|::XFORM_RUNTIME_SPILL;
+    bufs.xform_pool_a[1] = |man|::XFORM_LITERAL_FOLD;
+    bufs.xform_pool_b[0] = |man|::XFORM_LITERAL_FOLD;
+    bufs.xform_pool_b[1] = |man|::XFORM_RUNTIME_SPILL;
+    mutable ord_a: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    ord_a.selected_transformations = |rv|::SliceRange { start: 0u64, end: 2u64 };
+    mutable ord_b: |man|::PostAllocationOptimizationManifest = sample_manifest();
+    ord_b.selected_transformations = |rv|::SliceRange { start: 0u64, end: 2u64 };
+    require_true(!|man|::manifest_eq(@baseline, @ord_a, @bufs.xform_pool_a[..], @bufs.xform_pool_a[..]));
+    require_true(!|man|::manifest_eq(@ord_a, @ord_b, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
+    require_true(|man|::manifest_eq(@ord_a, @ord_b, @bufs.xform_pool_a[..], @bufs.xform_pool_a[..]));
+}
+
+public machine test_homes_lookup_and_fixed_view_copy_comparison(
+    bufs: @mutable RegisterHomesTestBufs
+)
+    satisfies RegisterHomesTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.funcs[0] = |rec|::FunctionRegisterHomes {
+        machine: 10u64,
+        assignments: |rv|::SliceRange { start: 0u64, end: 2u64 }
+    };
+    bufs.funcs[1] = |rec|::FunctionRegisterHomes {
+        machine: 42u64,
+        assignments: |rv|::SliceRange { start: 2u64, end: 5u64 }
+    };
+    let found: |rec|::OptIndex = |rec|::lookup_function_homes(@bufs.funcs[0u64..2u64], 42u64);
+    require_true(found.found && found.index == 1u64);
+    let missing: |rec|::OptIndex = |rec|::lookup_function_homes(@bufs.funcs[0u64..2u64], 99u64);
+    require_true(!missing.found);
+
+    let b: |bud|::BudgetResult = |bud|::budget_new(10u64, 10u64, 10u64, 10u64, 10u64);
+    let usage: |bud|::OptimizationWorkUsage = |bud|::OptimizationWorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 2u64,
+        validation_steps: 3u64,
+        commits: 4u64,
+        iterations: 1u64
+    };
+    let base_hdr: |rec|::FixedViewCopyPlanHeader = |rec|::FixedViewCopyPlanHeader {
+        source_selected_handle: 1u64,
+        register_environment: filled32(4u8),
+        allocator_availability: filled32(5u8),
+        policy: |rec|::FIXED_VIEW_COPY_LEAF_LOCAL_V1,
+        budget: b.budget,
+        usage: usage,
+        copies: |rv|::SliceRange { start: 0u64, end: 1u64 },
+        transformed_handle: 2u64
+    };
+    mutable diff_src: |rec|::FixedViewCopyPlanHeader = base_hdr;
+    diff_src.source_selected_handle = 9u64;
+    mutable diff_tx: |rec|::FixedViewCopyPlanHeader = base_hdr;
+    diff_tx.transformed_handle = 8u64;
+    require_true(|rec|::fixed_view_copy_plan_headers_eq(@base_hdr, @base_hdr));
+    require_true(!|rec|::fixed_view_copy_plan_headers_eq(@base_hdr, @diff_src));
+    require_true(!|rec|::fixed_view_copy_plan_headers_eq(@base_hdr, @diff_tx));
+}

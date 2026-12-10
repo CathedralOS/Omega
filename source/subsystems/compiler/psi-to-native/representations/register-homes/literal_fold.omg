@@ -1,0 +1,89 @@
+// Selected literal-fold policy bitset and rewrite action records.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/register-homes/src/literal_fold.rs` 1:1.
+
+public const LITERAL_FOLD_EXACT_ADD_BIT: u32 = 1u32;
+public const LITERAL_FOLD_EXACT_SUBTRACT_BIT: u32 = 2u32;
+public const LITERAL_FOLD_COMPARE_BIT: u32 = 4u32;
+public const LITERAL_FOLD_EXTENSION_BIT: u32 = 8u32;
+public const LITERAL_FOLD_LOAD8_INDEXED_BIT: u32 = 16u32;
+public const LITERAL_FOLD_COPY_BIT: u32 = 32u32;
+public const LITERAL_FOLD_BYTE_VIEW_ADDRESS_BIT: u32 = 64u32;
+public const LITERAL_FOLD_EXACT_DIVIDE_BIT: u32 = 128u32;
+public const LITERAL_FOLD_WRAPPING_REMAINDER_BIT: u32 = 256u32;
+public const LITERAL_FOLD_BITWISE_AND_ZERO_BIT: u32 = 512u32;
+public const LITERAL_FOLD_BITWISE_XOR_ZERO_BIT: u32 = 1024u32;
+public const LITERAL_FOLD_WRAPPING_ADD_ZERO_BIT: u32 = 2048u32;
+public const LITERAL_FOLD_BITWISE_AND_ONES_BIT: u32 = 4096u32;
+public const LITERAL_FOLD_WRAPPING_REMAINDER_ZERO_BIT: u32 = 8192u32;
+public const LITERAL_FOLD_EXACT_DIVIDE_ZERO_BIT: u32 = 16384u32;
+public const LITERAL_FOLD_SATURATING_ADD_ZERO_BIT: u32 = 32768u32;
+public const LITERAL_FOLD_SATURATING_SUBTRACT_ZERO_BIT: u32 = 65536u32;
+public const LITERAL_FOLD_SATURATING_DIVIDE_ONE_BIT: u32 = 131072u32;
+public const LITERAL_FOLD_SATURATING_DIVIDE_ZERO_BIT: u32 = 262144u32;
+public const LITERAL_FOLD_SATURATING_SUBTRACT_ZERO_MINUEND_BIT: u32 = 524288u32;
+public const LITERAL_FOLD_SATURATING_ADD_UPPER_BOUND_BIT: u32 = 1048576u32;
+public const LITERAL_FOLD_WRAPPING_REMAINDER_MINUS_ONE_BIT: u32 = 2097152u32;
+public const LITERAL_FOLD_SATURATING_SUBTRACT_UPPER_BOUND_BIT: u32 = 4194304u32;
+public const LITERAL_FOLD_KNOWN_BITS: u32 = 8388607u32; // (1 << 23) - 1
+
+public data LiteralFoldPolicy [copy] {
+    enabled_rules: u32;
+}
+
+public data OptLiteralFoldPolicy [copy] {
+    some: bool;
+    value: LiteralFoldPolicy;
+}
+
+public data LiteralFoldAction [copy] {
+    block: u32;
+    literal_instruction: u32;
+    victim: u32;
+    consumer_instruction: u32;
+    surviving: u32;
+    has_result: bool;
+    result: u32;
+    immediate: u64;
+    immediate_constraint_family: u8;
+    immediate_constraint_variant: u32;
+}
+
+public machine literal_fold_policy_empty(
+) -> LiteralFoldPolicy {
+    LiteralFoldPolicy { enabled_rules: 0u32 }
+}
+
+public machine literal_fold_policy_single(
+    bit: u32
+) -> LiteralFoldPolicy {
+    LiteralFoldPolicy { enabled_rules: bit }
+}
+
+public machine literal_fold_policy_contains(
+    self_policy: LiteralFoldPolicy,
+    other: LiteralFoldPolicy
+) -> bool {
+    other.enabled_rules != 0u32 && (self_policy.enabled_rules & other.enabled_rules) == other.enabled_rules
+}
+
+public machine literal_fold_policy_union(
+    left: LiteralFoldPolicy,
+    right: LiteralFoldPolicy
+) -> LiteralFoldPolicy {
+    LiteralFoldPolicy { enabled_rules: left.enabled_rules | right.enabled_rules }
+}
+
+public machine literal_fold_policy_canonical_bits(
+    policy: LiteralFoldPolicy
+) -> u32 {
+    policy.enabled_rules
+}
+
+public machine literal_fold_policy_from_canonical_bits(
+    bits: u32
+) -> OptLiteralFoldPolicy {
+    match bits == 0u32 || (bits & (~LITERAL_FOLD_KNOWN_BITS)) != 0u32 {
+        true -> OptLiteralFoldPolicy { some: false, value: literal_fold_policy_empty() },
+        _ -> OptLiteralFoldPolicy { some: true, value: LiteralFoldPolicy { enabled_rules: bits } }
+    }
+}

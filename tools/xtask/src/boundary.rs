@@ -1518,6 +1518,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         "source/subsystems/compiler/source-to-psi",
         &[
             "omega",
+            "system",
             "omega_source",
             "compiler_foundation",
             "compiler_math_kernel",
@@ -1540,6 +1541,9 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "compiler_psi",
             "psi_program_identity",
             "backend_target",
+            "backend_register_model",
+            "optimization_core",
+            "operation_evidence",
         ],
         "compiler_psi_to_native must not depend on omega_source, compiler_source_to_psi, or interpreter",
     ),
@@ -1598,6 +1602,18 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi-to-native",
         "compiler_psi_to_native",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/representations/operation-evidence",
+        "operation_evidence",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/representations/optimization-records",
+        "optimization_core",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/representations/register-homes",
+        "register_homes",
     ),
     (
         "source/subsystems/compiler/psi-to-native/targets/target",

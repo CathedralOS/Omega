@@ -1,0 +1,215 @@
+// Allocation candidate policies, precoloring/legality constraints, and
+// zero-allocation BLAKE3 `allocator_availability_identity` streaming.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/register-homes/src/constraints.rs` 1:1.
+
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {wire}/digest_encoder.omg as dde;
+
+public const AVAILABILITY_POLICY_ALL_ENV_V1: u8 = 0u8;
+public const AVAILABILITY_POLICY_EXPLICIT_ALLOWLIST_V1: u8 = 1u8;
+
+public const FIXED_PRECOLORED_INTERVAL_POLICY_V1: u8 = 0u8;
+public const FIXED_PRECOLORED_SPLIT_POLICY_V1: u8 = 0u8;
+
+public const SEGMENT_OPENING_SOURCE_START_V1: u8 = 0u8;
+public const SEGMENT_OPENING_INCOMING_EDGE_V1: u8 = 1u8;
+public const SEGMENT_OPENING_INCOMPATIBLE_FIXED_USE_V1: u8 = 2u8;
+
+public const FIXED_SITE_ENTRY_PARAM: u8 = 0u8;
+public const FIXED_SITE_OPERAND: u8 = 1u8;
+
+public data RegisterClassAvailability [copy] {
+    class_id: u16;
+    unconstrained_views: |rv|::SliceRange;
+}
+
+public data AllocatorAvailabilityPlan [copy] {
+    register_environment: [u8; 32];
+    physical: [u8; 32];
+    policy_kind: u8;
+    allowlist_views: |rv|::SliceRange;
+    classes: |rv|::SliceRange;
+}
+
+public data VirtualFixedConstraintSite [copy] {
+    kind: u8;
+    position: u32;
+    point: u32;
+    instruction: u32;
+    operand: u16;
+    access: u8;
+}
+
+public data VirtualLegalitySpan [copy] {
+    block: u32;
+    start: u32;
+    end: u32;
+    candidates: |rv|::SliceRange;
+}
+
+public data VirtualEarlyClobberPointLegality [copy] {
+    block: u32;
+    position: u32;
+    instruction: u32;
+    operand: u16;
+    point: u32;
+    candidates: |rv|::SliceRange;
+}
+
+public data EntryFixedViewTransition [copy] {
+    from_view: u16;
+    to_site: VirtualFixedConstraintSite;
+    to_view: u16;
+}
+
+public data VirtualRegisterAllocationLegality [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    spans: |rv|::SliceRange;
+    early_clobber_points: |rv|::SliceRange;
+    entry_transitions: |rv|::SliceRange;
+}
+
+public data FixedPrecoloredInterval [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    site: VirtualFixedConstraintSite;
+    block: u32;
+    start: u32;
+    end: u32;
+    view: u16;
+}
+
+public data FixedPrecoloredSourceSegmentOpening [copy] {
+    kind: u8;
+    has_incoming: bool;
+    incoming_edge: u32;
+    site: VirtualFixedConstraintSite;
+    destination_view: u16;
+}
+
+public data FixedPrecoloredSourceSegment [copy] {
+    id: u32;
+    start: u32;
+    end: u32;
+    candidates: |rv|::SliceRange;
+    opening: FixedPrecoloredSourceSegmentOpening;
+}
+
+public data FixedPrecoloredSourceFragmentRequirements [copy] {
+    block: u32;
+    source_start: u32;
+    source_end: u32;
+    segments: |rv|::SliceRange;
+}
+
+public data FixedPrecoloredRegisterSplitRequirements [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    fragments: |rv|::SliceRange;
+}
+
+machine feed_u16_slice(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    values: @[u16]
+)
+    terminates?
+{
+    |dde|::dde_len(enc, values.length);
+    walk(enc, values, 0u64)
+
+    machine walk(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        values: @[u16],
+        i: u64
+    )
+        requires i <= values.length
+        terminates?
+    {
+        transition i < values.length {
+            true -> {
+                |dde|::dde_u16(enc, values[i]);
+                walk(enc, values, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine feed_u16_range(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    r: |rv|::SliceRange,
+    pool: @[u16]
+)
+    terminates?
+{
+    match |rv|::range_valid(r, pool.length) {
+        true -> feed_u16_slice(enc, @pool[r.start..r.end]),
+        _ -> |dde|::dde_len(enc, 0u64)
+    }
+}
+
+machine feed_classes_slice(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    rows: @[RegisterClassAvailability],
+    view_pool: @[u16]
+)
+    terminates?
+{
+    |dde|::dde_len(enc, rows.length);
+    walk(enc, rows, view_pool, 0u64)
+
+    machine walk(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        rows: @[RegisterClassAvailability],
+        view_pool: @[u16],
+        i: u64
+    )
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                |dde|::dde_u16(enc, rows[i].class_id);
+                feed_u16_range(enc, rows[i].unconstrained_views, view_pool);
+                walk(enc, rows, view_pool, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine done() {
+    }
+}
+
+// Computes the exact domain-separated BLAKE3 `AllocatorAvailabilityIdentity`
+// matching `constraints::allocator_availability_identity` in Rust byte-for-byte
+// with zero heap allocations.
+public machine allocator_availability_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    plan: @AllocatorAvailabilityPlan,
+    view_pool: @[u16],
+    class_pool: @[RegisterClassAvailability]
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 41] = "omega.terminal-allocator-availability.v1\0";
+    |dde|::dde_init(enc, @domain[..]);
+    |dde|::dde_raw(enc, @plan.register_environment[..]);
+    |dde|::dde_raw(enc, @plan.physical[..]);
+    match plan.policy_kind {
+        0u8 -> |dde|::dde_byte(enc, 0u8),
+        _ -> {
+            |dde|::dde_byte(enc, 1u8);
+            feed_u16_range(enc, plan.allowlist_views, view_pool);
+        }
+    };
+    match |rv|::range_valid(plan.classes, class_pool.length) {
+        true -> feed_classes_slice(enc, @class_pool[plan.classes.start..plan.classes.end], view_pool),
+        _ -> |dde|::dde_len(enc, 0u64)
+    };
+    |dde|::dde_finish(enc)
+}
