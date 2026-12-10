@@ -1,0 +1,747 @@
+// 1:1 Omega port of `supply/{body_services.rs, domain_issuance.rs}`:
+// - Service inheritance DAG cycle detection (3-color iterative DFS)
+// - Canonical service contract row validation (strictly sorted + parent-closed)
+// - Generation-stamped instruction service parent-closure expansion
+// - Reverse-graph fixed-point body service reach propagation over bitmasks
+// - Domain issuance route authorization (`ExactMachine`, `CheckedRequirement`,
+//   `BoundaryRequirement`, and `excludes_machine`)
+
+public const DAG_OK: u8 = 0u8;
+public const DAG_ERR_UNORDERED_PARENTS: u8 = 1u8;
+public const DAG_ERR_CYCLE: u8 = 2u8;
+public const DAG_ERR_CAPACITY: u8 = 3u8;
+
+public const ROW_OK: u8 = 0u8;
+public const ROW_ERR_NOT_CANONICAL: u8 = 1u8;
+public const ROW_ERR_ABSENT_SERVICE: u8 = 2u8;
+public const ROW_ERR_MISSING_PARENT: u8 = 3u8;
+
+public const ROUTE_EXACT_MACHINE: u8 = 0u8;
+public const ROUTE_CHECKED_REQUIREMENT: u8 = 1u8;
+public const ROUTE_BOUNDARY_REQUIREMENT: u8 = 2u8;
+
+public data ServiceNode [copy] {
+    id: u64;
+    parent_start: u64;
+    parent_len: u64;
+}
+
+public data DfsFrame [copy] {
+    pos: u64;
+    leaving: bool;
+}
+
+public data PredNode [copy] {
+    pred_start: u64;
+    pred_len: u64;
+}
+
+public data MachineDecl [copy] {
+    machine_id: u64;
+    semantic_declaration: u64;
+    callable_identity: u64;
+    evidence_identity: u64;
+    has_specialization: bool;
+    template_callable: u64;
+    template_semantic_decl: u64;
+}
+
+public data IssuanceRoute [copy] {
+    kind: u8;
+    issuer_decl: u64;
+    target_identity: u64;
+}
+
+public data ConformanceRow [copy] {
+    public_requirement_identity: u64;
+    requirement_decl: u64;
+    realization_callable_identity: u64;
+    realization_machine_id: u64;
+}
+
+public data ProviderCandidateRow [copy] {
+    candidate_machine_id: u64;
+    source_requirement_identity: u64;
+    has_boundary_decl: bool;
+    boundary_source_state: u64;
+    boundary_source_callable: u64;
+    has_boundary_spec: bool;
+    boundary_spec_template_callable: u64;
+}
+
+// Verify each service's parent slice is strictly ascending and valid.
+machine check_parents_sorted(
+    parent_pool: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    has_prev: bool,
+    prev: u64,
+    service_count: u64
+) -> u8
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> DAG_OK,
+        false ->
+            match start <= parent_pool.length && offset < parent_pool.length - start {
+                false -> DAG_ERR_CAPACITY,
+                true -> {
+                    let cur: u64 = parent_pool[start + offset];
+                    match cur < service_count {
+                        false -> DAG_ERR_CAPACITY,
+                        true ->
+                            match has_prev && prev >= cur {
+                                true -> DAG_ERR_UNORDERED_PARENTS,
+                                false -> check_parents_sorted(parent_pool, start, len, offset + 1u64, true, cur, service_count)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine check_all_service_parents(
+    services: @[ServiceNode],
+    parent_pool: @[u64],
+    idx: u64
+) -> u8
+    requires idx <= services.length
+    terminates by services.length - idx
+{
+    match idx == services.length {
+        true -> DAG_OK,
+        false -> {
+            let node: ServiceNode = services[idx];
+            let err: u8 = check_parents_sorted(parent_pool, node.parent_start, node.parent_len, 0u64, false, 0u64, services.length);
+            match err != DAG_OK {
+                true -> err,
+                false -> check_all_service_parents(services, parent_pool, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine push_parents_rev(
+    parent_pool: @[u64],
+    start: u64,
+    cur: u64,
+    stack: @mutable [DfsFrame],
+    sp: u64
+) -> u64
+    requires start <= cur && cur <= parent_pool.length
+    terminates by cur - start
+{
+    match cur == start {
+        true -> sp,
+        false ->
+            match sp < stack.length {
+                true -> {
+                    stack[sp] = DfsFrame { pos: parent_pool[cur - 1u64], leaving: false };
+                    push_parents_rev(parent_pool, start, cur - 1u64, stack, sp + 1u64)
+                },
+                false -> sp
+            }
+    }
+}
+
+machine dfs_cycle_loop(
+    services: @[ServiceNode],
+    parent_pool: @[u64],
+    colors: @mutable [u8],
+    stack: @mutable [DfsFrame],
+    sp: u64,
+    fuel: u64
+) -> u8
+    terminates by fuel
+{
+    match sp == 0u64 {
+        true -> DAG_OK,
+        false ->
+            match fuel == 0u64 {
+                true -> DAG_ERR_CAPACITY,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    match top_idx < stack.length {
+                        false -> DAG_ERR_CAPACITY,
+                        true -> {
+                            let frame: DfsFrame = stack[top_idx];
+                            match frame.pos < services.length && frame.pos < colors.length {
+                                false -> DAG_ERR_CAPACITY,
+                                true ->
+                                    match frame.leaving {
+                                        true -> {
+                                            colors[frame.pos] = 2u8;
+                                            dfs_cycle_loop(services, parent_pool, colors, stack, top_idx, fuel - 1u64)
+                                        },
+                                        false -> {
+                                            let c: u8 = colors[frame.pos];
+                                            match c == 1u8 {
+                                                true -> DAG_ERR_CYCLE,
+                                                false ->
+                                                    match c == 2u8 {
+                                                        true -> dfs_cycle_loop(services, parent_pool, colors, stack, top_idx, fuel - 1u64),
+                                                        false -> {
+                                                            colors[frame.pos] = 1u8;
+                                                            stack[top_idx] = DfsFrame { pos: frame.pos, leaving: true };
+                                                            let node: ServiceNode = services[frame.pos];
+                                                            let p_start: u64 = node.parent_start;
+                                                            let p_len: u64 = node.parent_len;
+                                                            let next_sp: u64 = match p_start <= parent_pool.length && p_len <= parent_pool.length - p_start {
+                                                                true -> push_parents_rev(parent_pool, p_start, p_start + p_len, stack, sp),
+                                                                false -> sp
+                                                            };
+                                                            dfs_cycle_loop(services, parent_pool, colors, stack, next_sp, fuel - 1u64)
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine zero_u8_slice(
+    buf: @mutable [u8],
+    count: u64,
+    idx: u64
+) -> u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> 0u64,
+        false ->
+            match idx < buf.length {
+                true -> {
+                    buf[idx] = 0u8;
+                    zero_u8_slice(buf, count, idx + 1u64)
+                },
+                false -> 0u64
+            }
+    }
+}
+
+machine check_dag_roots(
+    services: @[ServiceNode],
+    parent_pool: @[u64],
+    colors: @mutable [u8],
+    stack: @mutable [DfsFrame],
+    root: u64
+) -> u8
+    requires root <= services.length
+    terminates by services.length - root
+{
+    match root == services.length {
+        true -> DAG_OK,
+        false ->
+            match root < colors.length && stack.length > 0u64 {
+                false -> DAG_ERR_CAPACITY,
+                true ->
+                    match colors[root] != 0u8 {
+                        true -> check_dag_roots(services, parent_pool, colors, stack, root + 1u64),
+                        false -> {
+                            stack[0u64] = DfsFrame { pos: root, leaving: false };
+                            let err: u8 = dfs_cycle_loop(services, parent_pool, colors, stack, 1u64, 256u64);
+                            match err != DAG_OK {
+                                true -> err,
+                                false -> check_dag_roots(services, parent_pool, colors, stack, root + 1u64)
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors service inheritance DAG check in body_services.rs lines 118-156.
+public machine validate_service_dag(
+    services: @[ServiceNode],
+    parent_pool: @[u64],
+    colors: @mutable [u8],
+    stack: @mutable [DfsFrame]
+) -> u8 {
+    let sort_err: u8 = check_all_service_parents(services, parent_pool, 0u64);
+    match sort_err != DAG_OK {
+        true -> sort_err,
+        false -> {
+            _ = zero_u8_slice(colors, services.length, 0u64);
+            check_dag_roots(services, parent_pool, colors, stack, 0u64)
+        }
+    }
+}
+
+// Binary search in a strictly ascending u64 slice.
+machine bsearch_u64_loop(
+    items: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> bool
+    requires lo <= hi && hi <= items.length
+    terminates by fuel
+{
+    match lo == hi || fuel == 0u64 {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let v: u64 = items[mid];
+            match v == target {
+                true -> true,
+                false ->
+                    match v < target {
+                        true -> bsearch_u64_loop(items, target, mid + 1u64, hi, fuel - 1u64),
+                        false -> bsearch_u64_loop(items, target, lo, mid, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_service_pos(
+    services: @[ServiceNode],
+    target_id: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi && hi <= services.length
+    terminates by fuel
+{
+    match lo == hi || fuel == 0u64 {
+        true -> services.length,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let v: u64 = services[mid].id;
+            match v == target_id {
+                true -> mid,
+                false ->
+                    match v < target_id {
+                        true -> find_service_pos(services, target_id, mid + 1u64, hi, fuel - 1u64),
+                        false -> find_service_pos(services, target_id, lo, mid, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine check_row_parents_present(
+    services: @[ServiceNode],
+    parent_pool: @[u64],
+    row: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> true,
+        false ->
+            match start <= parent_pool.length && offset < parent_pool.length - start {
+                false -> false,
+                true -> {
+                    let parent_pos: u64 = parent_pool[start + offset];
+                    match parent_pos < services.length {
+                        false -> false,
+                        true -> {
+                            let parent_id: u64 = services[parent_pos].id;
+                            match bsearch_u64_loop(row, parent_id, 0u64, row.length, 64u64) {
+                                false -> false,
+                                true -> check_row_parents_present(services, parent_pool, row, start, len, offset + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine validate_row_loop(
+    services: @[ServiceNode],
+    parent_pool: @[u64],
+    row: @[u64],
+    idx: u64
+) -> u8
+    requires idx <= row.length
+    terminates by row.length - idx
+{
+    match idx == row.length {
+        true -> ROW_OK,
+        false -> {
+            let cur_id: u64 = row[idx];
+            let order_ok: bool = match idx == 0u64 {
+                true -> true,
+                false -> row[idx - 1u64] < cur_id
+            };
+            match !order_ok {
+                true -> ROW_ERR_NOT_CANONICAL,
+                false -> {
+                    let pos: u64 = find_service_pos(services, cur_id, 0u64, services.length, 64u64);
+                    match pos < services.length {
+                        false -> ROW_ERR_ABSENT_SERVICE,
+                        true -> {
+                            let node: ServiceNode = services[pos];
+                            match check_row_parents_present(services, parent_pool, row, node.parent_start, node.parent_len, 0u64) {
+                                false -> ROW_ERR_MISSING_PARENT,
+                                true -> validate_row_loop(services, parent_pool, row, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors validate_row in body_services.rs lines 157-172.
+public machine validate_service_row(
+    services: @[ServiceNode],
+    parent_pool: @[u64],
+    row: @[u64]
+) -> u8 {
+    validate_row_loop(services, parent_pool, row, 0u64)
+}
+
+// Generation-stamped parent-closure expansion into a 64-bit service mask
+// (mirrors optimized InstructionService BFS in body_services.rs).
+machine push_parent_indices(
+    parent_pool: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    pending: @mutable [u64],
+    sp: u64
+) -> u64
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> sp,
+        false ->
+            match start <= parent_pool.length && offset < parent_pool.length - start && sp < pending.length {
+                true -> {
+                    pending[sp] = parent_pool[start + offset];
+                    push_parent_indices(parent_pool, start, len, offset + 1u64, pending, sp + 1u64)
+                },
+                false -> sp
+            }
+    }
+}
+
+machine expand_closure_loop(
+    services: @[ServiceNode],
+    parent_pool: @[u64],
+    marks: @mutable [u64],
+    stamp: u64,
+    pending: @mutable [u64],
+    sp: u64,
+    mask: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    match sp == 0u64 || fuel == 0u64 {
+        true -> mask,
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            match next_sp < pending.length {
+                false -> mask,
+                true -> {
+                    let pos: u64 = pending[next_sp];
+                    match pos < services.length && pos < marks.length {
+                        false -> expand_closure_loop(services, parent_pool, marks, stamp, pending, next_sp, mask, fuel - 1u64),
+                        true ->
+                            match marks[pos] == stamp {
+                                true -> expand_closure_loop(services, parent_pool, marks, stamp, pending, next_sp, mask, fuel - 1u64),
+                                false -> {
+                                    marks[pos] = stamp;
+                                    let next_mask: u64 = match pos < 64u64 {
+                                        true -> mask | (1u64 << pos),
+                                        false -> mask
+                                    };
+                                    let node: ServiceNode = services[pos];
+                                    let pushed_sp: u64 = push_parent_indices(parent_pool, node.parent_start, node.parent_len, 0u64, pending, next_sp);
+                                    expand_closure_loop(services, parent_pool, marks, stamp, pending, pushed_sp, next_mask, fuel - 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine expand_service_closure_mask(
+    services: @[ServiceNode],
+    parent_pool: @[u64],
+    start_pos: u64,
+    marks: @mutable [u64],
+    stamp: u64,
+    pending: @mutable [u64]
+) -> u64 {
+    match start_pos < services.length && pending.length > 0u64 {
+        false -> 0u64,
+        true -> {
+            pending[0u64] = start_pos;
+            expand_closure_loop(services, parent_pool, marks, stamp, pending, 1u64, 0u64, 128u64)
+        }
+    }
+}
+
+// Mirrors reverse-graph worklist fixed-point propagation in body_services.rs lines 282-310.
+machine seed_worklist(
+    rows: @[u64],
+    idx: u64,
+    queue: @mutable [u64],
+    q_len: u64,
+    queued: @mutable [bool]
+) -> u64
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> q_len,
+        false ->
+            match idx < queued.length {
+                false -> q_len,
+                true ->
+                    match rows[idx] != 0u64 && q_len < queue.length {
+                        true -> {
+                            queue[q_len] = idx;
+                            queued[idx] = true;
+                            seed_worklist(rows, idx + 1u64, queue, q_len + 1u64, queued)
+                        },
+                        false -> {
+                            queued[idx] = false;
+                            seed_worklist(rows, idx + 1u64, queue, q_len, queued)
+                        }
+                    }
+            }
+    }
+}
+
+machine relax_callers(
+    pred_pool: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    callee: u64,
+    callee_mask: u64,
+    rows: @mutable [u64],
+    queue: @mutable [u64],
+    q_tail: u64,
+    queued: @mutable [bool]
+) -> u64
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> q_tail,
+        false ->
+            match start <= pred_pool.length && offset < pred_pool.length - start {
+                false -> q_tail,
+                true -> {
+                    let caller: u64 = pred_pool[start + offset];
+                    match caller == callee || caller >= rows.length || caller >= queued.length {
+                        true -> relax_callers(pred_pool, start, len, offset + 1u64, callee, callee_mask, rows, queue, q_tail, queued),
+                        false -> {
+                            let old_mask: u64 = rows[caller];
+                            let new_mask: u64 = old_mask | callee_mask;
+                            match new_mask != old_mask {
+                                false -> relax_callers(pred_pool, start, len, offset + 1u64, callee, callee_mask, rows, queue, q_tail, queued),
+                                true -> {
+                                    rows[caller] = new_mask;
+                                    match !queued[caller] && q_tail < queue.length {
+                                        true -> {
+                                            queued[caller] = true;
+                                            queue[q_tail] = caller;
+                                            relax_callers(pred_pool, start, len, offset + 1u64, callee, callee_mask, rows, queue, q_tail + 1u64, queued)
+                                        },
+                                        false -> relax_callers(pred_pool, start, len, offset + 1u64, callee, callee_mask, rows, queue, q_tail, queued)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine propagate_loop(
+    preds: @[PredNode],
+    pred_pool: @[u64],
+    rows: @mutable [u64],
+    queue: @mutable [u64],
+    q_head: u64,
+    q_tail: u64,
+    queued: @mutable [bool],
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    match q_head >= q_tail || fuel == 0u64 {
+        true -> 0u64,
+        false ->
+            match q_head < queue.length {
+                false -> 0u64,
+                true -> {
+                    let callee: u64 = queue[q_head];
+                    match callee < preds.length && callee < rows.length && callee < queued.length {
+                        false -> propagate_loop(preds, pred_pool, rows, queue, q_head + 1u64, q_tail, queued, fuel - 1u64),
+                        true -> {
+                            queued[callee] = false;
+                            let callee_mask: u64 = rows[callee];
+                            let pnode: PredNode = preds[callee];
+                            let next_tail: u64 = relax_callers(
+                                pred_pool,
+                                pnode.pred_start,
+                                pnode.pred_len,
+                                0u64,
+                                callee,
+                                callee_mask,
+                                rows,
+                                queue,
+                                q_tail,
+                                queued
+                            );
+                            propagate_loop(preds, pred_pool, rows, queue, q_head + 1u64, next_tail, queued, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine propagate_body_service_reaches(
+    preds: @[PredNode],
+    pred_pool: @[u64],
+    rows: @mutable [u64],
+    queue: @mutable [u64],
+    queued: @mutable [bool]
+) -> u64 {
+    let q_tail: u64 = seed_worklist(@rows[..], 0u64, queue, 0u64, queued);
+    propagate_loop(preds, pred_pool, rows, queue, 0u64, q_tail, queued, 256u64)
+}
+
+// Mirrors domain_issuance.rs: closed_conformance_authorizes, issuer_route_authorizes, excludes_machine.
+machine closed_conformance_loop(
+    conformances: @[ConformanceRow],
+    decl: MachineDecl,
+    issuer: u64,
+    req_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= conformances.length
+    terminates by conformances.length - idx
+{
+    match idx == conformances.length {
+        true -> false,
+        false -> {
+            let row: ConformanceRow = conformances[idx];
+            let matched: bool = row.public_requirement_identity == req_id && row.requirement_decl == issuer && row.realization_callable_identity == decl.callable_identity
+                && row.realization_machine_id == decl.machine_id;
+            match matched {
+                true -> true,
+                false -> closed_conformance_loop(conformances, decl, issuer, req_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine provider_candidate_loop(
+    candidates: @[ProviderCandidateRow],
+    machine_id: u64,
+    issuer: u64,
+    req_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= candidates.length
+    terminates by candidates.length - idx
+{
+    match idx == candidates.length {
+        true -> false,
+        false -> {
+            let cand: ProviderCandidateRow = candidates[idx];
+            let direct: bool = cand.candidate_machine_id == machine_id && cand.source_requirement_identity == req_id;
+            let via_boundary: bool = cand.candidate_machine_id == machine_id && cand.has_boundary_decl && ((cand.boundary_source_state == issuer
+                && cand.boundary_source_callable == req_id) || (cand.has_boundary_spec && cand.boundary_spec_template_callable == req_id));
+            match direct || via_boundary {
+                true -> true,
+                false -> provider_candidate_loop(candidates, machine_id, issuer, req_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine issuer_route_authorizes(
+    decl: MachineDecl,
+    route: IssuanceRoute,
+    conformances: @[ConformanceRow],
+    candidates: @[ProviderCandidateRow]
+) -> bool {
+    match route.kind == ROUTE_EXACT_MACHINE {
+        true -> {
+            let direct: bool = route.issuer_decl == decl.semantic_declaration && route.target_identity == decl.evidence_identity;
+            let via_template: bool = decl.has_specialization && route.target_identity == decl.template_callable && route.issuer_decl == decl.template_semantic_decl
+                && decl.template_callable != 0u64;
+            direct || via_template
+        },
+        false ->
+            match route.kind == ROUTE_CHECKED_REQUIREMENT {
+                true -> closed_conformance_loop(conformances, decl, route.issuer_decl, route.target_identity, 0u64),
+                false ->
+                    match route.kind == ROUTE_BOUNDARY_REQUIREMENT {
+                        true ->
+                            provider_candidate_loop(candidates, decl.machine_id, route.issuer_decl, route.target_identity, 0u64) || closed_conformance_loop(
+                                conformances,
+                                decl,
+                                route.issuer_decl,
+                                route.target_identity,
+                                0u64
+                            ),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine excludes_machine_loop(
+    decl: MachineDecl,
+    routes: @[IssuanceRoute],
+    conformances: @[ConformanceRow],
+    candidates: @[ProviderCandidateRow],
+    idx: u64
+) -> bool
+    requires idx <= routes.length
+    terminates by routes.length - idx
+{
+    match idx == routes.length {
+        true -> true,
+        false ->
+            match issuer_route_authorizes(decl, routes[idx], conformances, candidates) {
+                true -> false,
+                false -> excludes_machine_loop(decl, routes, conformances, candidates, idx + 1u64)
+            }
+    }
+}
+
+public machine excludes_machine(
+    has_decl: bool,
+    decl: MachineDecl,
+    routes: @[IssuanceRoute],
+    conformances: @[ConformanceRow],
+    candidates: @[ProviderCandidateRow]
+) -> bool {
+    match !has_decl {
+        true -> false,
+        false -> excludes_machine_loop(decl, routes, conformances, candidates, 0u64)
+    }
+}

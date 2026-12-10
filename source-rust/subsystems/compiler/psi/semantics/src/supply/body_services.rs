@@ -72,14 +72,18 @@ fn body_service_reaches_with<Program: ServiceProgram>(
     implementations: &[crate::callable_values::CallableBoundaryImplementation],
     program: impl FnOnce() -> std::result::Result<Program, String>,
 ) -> std::result::Result<BodyServiceReaches, String> {
-    let mut installed = std::collections::BTreeMap::new();
+    let mut installed = Vec::with_capacity(implementations.len());
     for implementation in implementations {
         if module.boundary_machine(implementation.boundary).is_none()
             || module.machine(implementation.machine).is_none()
-            || installed
-                .insert(implementation.boundary, implementation.machine)
-                .is_some()
         {
+            return Err("body service reach has ambiguous or absent provider bindings".into());
+        }
+        installed.push((implementation.boundary, implementation.machine));
+    }
+    if installed.len() > 1 {
+        installed.sort_unstable_by_key(|(boundary, _)| *boundary);
+        if installed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err("body service reach has ambiguous or absent provider bindings".into());
         }
     }
@@ -181,7 +185,9 @@ fn body_service_reaches_with<Program: ServiceProgram>(
     let mut rows = vec![Vec::new(); machines.len()];
     let mut predecessors = vec![Vec::new(); machines.len()];
     let mut service_pending = Vec::new();
-    let mut service_retained = Vec::new();
+    let mut service_marks = vec![0u32; module.interfaces.services.len()];
+    let mut current_mark = 0u32;
+    let mut discovered_services = Vec::new();
     for (position, machine) in module.machines.iter().enumerate() {
         for operation in machine.operations() {
             let required = crate::storage::native_borrows::required_services(module, operation)?;
@@ -241,9 +247,10 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                         );
                     }
                     if boundary.service_reach_is_installation_bound
-                        && let Some(&provider) = installed.get(&boundary.id)
+                        && let Ok(index) =
+                            installed.binary_search_by_key(&boundary.id, |(id, _)| *id)
                     {
-                        predecessors[machine_position(provider)?].push(position);
+                        predecessors[machine_position(installed[index].1)?].push(position);
                     } else {
                         union(&mut rows[position], &boundary.published_service_ceiling);
                     }
@@ -255,20 +262,26 @@ fn body_service_reaches_with<Program: ServiceProgram>(
         for operation in UnoptimizedMachineBehavior::capture(machine).operations {
             if let UnoptimizedBehaviorOperation::InstructionService { service, .. } = operation {
                 let start = service_position(service)?;
-                service_retained.clear();
-                service_retained.resize(module.interfaces.services.len(), false);
+                if current_mark == u32::MAX {
+                    service_marks.fill(0);
+                    current_mark = 1;
+                } else {
+                    current_mark += 1;
+                }
                 service_pending.clear();
+                discovered_services.clear();
                 service_pending.push(start);
                 while let Some(service) = service_pending.pop() {
-                    if service_retained[service] {
+                    if service_marks[service] == current_mark {
                         continue;
                     }
-                    service_retained[service] = true;
-                    union(
-                        &mut rows[position],
-                        &[module.interfaces.services[service].id],
-                    );
+                    service_marks[service] = current_mark;
+                    discovered_services.push(module.interfaces.services[service].id);
                     service_pending.extend_from_slice(&parent_positions[service]);
+                }
+                if !discovered_services.is_empty() {
+                    discovered_services.sort_unstable();
+                    union(&mut rows[position], &discovered_services);
                 }
             }
         }
@@ -311,12 +324,49 @@ fn body_service_reaches_with<Program: ServiceProgram>(
 }
 
 fn union(target: &mut Vec<ServiceId>, source: &[ServiceId]) -> bool {
-    let mut changed = false;
-    for service in source {
-        if let Err(position) = target.binary_search(service) {
-            target.insert(position, *service);
-            changed = true;
+    if source.is_empty() {
+        return false;
+    }
+    if target.is_empty() {
+        target.extend_from_slice(source);
+        return true;
+    }
+    let mut t = 0;
+    let mut s = 0;
+    while t < target.len() && s < source.len() {
+        match target[t].cmp(&source[s]) {
+            std::cmp::Ordering::Less => t += 1,
+            std::cmp::Ordering::Equal => {
+                t += 1;
+                s += 1;
+            }
+            std::cmp::Ordering::Greater => break,
         }
     }
-    changed
+    if s == source.len() {
+        return false;
+    }
+    let mut merged = Vec::with_capacity(target.len() + (source.len() - s));
+    merged.extend_from_slice(&target[..t]);
+    while t < target.len() && s < source.len() {
+        match target[t].cmp(&source[s]) {
+            std::cmp::Ordering::Less => {
+                merged.push(target[t]);
+                t += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                merged.push(target[t]);
+                t += 1;
+                s += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                merged.push(source[s]);
+                s += 1;
+            }
+        }
+    }
+    merged.extend_from_slice(&target[t..]);
+    merged.extend_from_slice(&source[s..]);
+    *target = merged;
+    true
 }
