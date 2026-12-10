@@ -1,0 +1,220 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/activation/spills.rs.
+// Mirrors concrete scalar spill encoding/decoding (little-endian width bytes,
+// signed sign-extension of trailing bytes, boolean validation, and runtime-only
+// identity exclusion).
+
+public const SPILL_BOOL: u8 = 0u8;
+public const SPILL_UINT: u8 = 1u8;
+public const SPILL_SINT: u8 = 2u8;
+public const SPILL_F32: u8 = 3u8;
+public const SPILL_F64: u8 = 4u8;
+public const SPILL_RUNTIME_ONLY: u8 = 5u8;
+
+public data SpillEncoded [copy] {
+    should_spill: bool;
+    width: u64;
+    bytes: [u8; 8];
+}
+
+public data SpillDecoded [copy] {
+    ok: bool;
+    bits: u64;
+}
+
+machine pick_u8_sp(
+    cond: bool,
+    a: u8,
+    b: u8
+) -> u8 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_b8_sp(
+    buf: [u8; 8],
+    pos: u64,
+    val: u8
+) -> [u8; 8]
+    requires pos < 8u64
+{
+    [
+        pick_u8_sp(pos == 0u64, val, buf[0u64]),
+        pick_u8_sp(pos == 1u64, val, buf[1u64]),
+        pick_u8_sp(pos == 2u64, val, buf[2u64]),
+        pick_u8_sp(pos == 3u64, val, buf[3u64]),
+        pick_u8_sp(pos == 4u64, val, buf[4u64]),
+        pick_u8_sp(pos == 5u64, val, buf[5u64]),
+        pick_u8_sp(pos == 6u64, val, buf[6u64]),
+        pick_u8_sp(pos == 7u64, val, buf[7u64])
+    ]
+}
+
+machine encode_le_sp_loop(
+    bits: u64,
+    width: u64,
+    idx: u64,
+    buf: [u8; 8]
+) -> [u8; 8]
+    requires width <= 8u64 && idx <= width
+    terminates?
+{
+    transition (idx == width) {
+        true -> buf,
+        false -> {
+            let b: u8 = (bits % 256u64) as u8;
+            let next: [u8; 8] = set_b8_sp(buf, idx, b);
+            encode_le_sp_loop(bits / 256u64, width, idx + 1u64, next)
+        }
+    }
+}
+
+// Mirrors `spills::encode`: skips runtime-only identities (addresses, capabilities, etc.)
+// and encodes concrete scalars to `div_ceil(bits, 8)` little-endian bytes.
+public machine encode_spill_scalar(
+    kind: u8,
+    bit_width: u64,
+    raw_bits: u64
+) -> SpillEncoded
+    terminates?
+{
+    let zeros: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    transition (kind == SPILL_RUNTIME_ONLY) {
+        true -> SpillEncoded { should_spill: false, width: 0u64, bytes: zeros },
+        false -> {
+            transition (kind == SPILL_BOOL) {
+                true -> SpillEncoded {
+                        should_spill: true,
+                        width: 1u64,
+                        bytes: encode_le_sp_loop(raw_bits % 2u64, 1u64, 0u64, zeros)
+                    },
+                false -> {
+                    transition (kind == SPILL_F32) {
+                        true -> SpillEncoded {
+                                should_spill: true,
+                                width: 4u64,
+                                bytes: encode_le_sp_loop(raw_bits, 4u64, 0u64, zeros)
+                            },
+                        false -> {
+                            transition (kind == SPILL_F64) {
+                                true -> SpillEncoded {
+                                        should_spill: true,
+                                        width: 8u64,
+                                        bytes: encode_le_sp_loop(raw_bits, 8u64, 0u64, zeros)
+                                    },
+                                false -> {
+                                    transition (bit_width == 0u64 || bit_width > 64u64) {
+                                        true -> SpillEncoded { should_spill: false, width: 0u64, bytes: zeros },
+                                        false -> {
+                                            let w: u64 = (bit_width + 7u64) / 8u64;
+                                            SpillEncoded {
+                                                should_spill: true,
+                                                width: w,
+                                                bytes: encode_le_sp_loop(raw_bits, w, 0u64, zeros)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mul256_add_sp(
+    acc: u64,
+    byte_val: u64
+) -> u64
+    requires acc <= 72057594037927935u64 && byte_val <= 255u64
+{
+    let a2: u64 = acc + acc;
+    let a4: u64 = a2 + a2;
+    let a8: u64 = a4 + a4;
+    let a16: u64 = a8 + a8;
+    let a32: u64 = a16 + a16;
+    let a64: u64 = a32 + a32;
+    let a128: u64 = a64 + a64;
+    let a256: u64 = a128 + a128;
+    a256 + byte_val
+}
+
+machine fill_tail_ff_loop(
+    buf: [u8; 8],
+    idx: u64
+) -> [u8; 8]
+    requires idx <= 8u64
+    terminates?
+{
+    transition (idx == 8u64) {
+        true -> buf,
+        false -> fill_tail_ff_loop(set_b8_sp(buf, idx, 255u8), idx + 1u64)
+    }
+}
+
+machine decode_le_8_loop(
+    buf: [u8; 8],
+    rem: u64,
+    acc: u64
+) -> u64
+    requires rem <= 8u64
+    terminates?
+{
+    transition (rem == 0u64) {
+        true -> acc,
+        false -> {
+            let b: u64 = buf[rem - 1u64] as u64;
+            transition (acc > 72057594037927935u64) {
+                true -> acc,
+                false -> decode_le_8_loop(buf, rem - 1u64, mul256_add_sp(acc, b))
+            }
+        }
+    }
+}
+
+machine maybe_sign_extend(
+    need_ext: bool,
+    encoded: [u8; 8],
+    width: u64
+) -> [u8; 8]
+    requires width <= 8u64
+    terminates?
+{
+    transition (need_ext) {
+        true -> fill_tail_ff_loop(encoded, width),
+        false -> encoded
+    }
+}
+
+// Mirrors `spills::decode`: sign-extends only the tail bytes `[width..8]` for
+// negative signed integers, and validates boolean values `<= 1`.
+public machine decode_spill_scalar(
+    kind: u8,
+    encoded: [u8; 8],
+    width: u64
+) -> SpillDecoded
+    terminates?
+{
+    transition (width == 0u64 || width > 8u64 || kind == SPILL_RUNTIME_ONLY) {
+        true -> SpillDecoded { ok: false, bits: 0u64 },
+        false -> {
+            let last_b: u8 = encoded[width - 1u64];
+            let need_sign_ext: bool = kind == SPILL_SINT && last_b >= 128u8;
+            let full_buf: [u8; 8] = maybe_sign_extend(need_sign_ext, encoded, width);
+            let bits: u64 = decode_le_8_loop(full_buf, 8u64, 0u64);
+            transition (kind == SPILL_BOOL) {
+                true -> {
+                    transition (bits > 1u64) {
+                        true -> SpillDecoded { ok: false, bits: 0u64 },
+                        false -> SpillDecoded { ok: true, bits: bits }
+                    }
+                },
+                false -> SpillDecoded { ok: true, bits: bits }
+            }
+        }
+    }
+}

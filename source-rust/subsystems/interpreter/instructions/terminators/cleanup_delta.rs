@@ -97,13 +97,20 @@ impl<F: AffineFrontier> AffineFrontier for CleanupFrontier<'_, F> {
     }
 
     fn add(&mut self, entry: StructuralAffineDiscard) -> Result<bool, TerminalInterpretError> {
-        if self.contains_entry(&entry) {
-            return Ok(false);
+        match self.changes.get(&entry).copied() {
+            Some(true) => Ok(false),
+            Some(false) => {
+                self.changes.remove(&entry);
+                Ok(true)
+            }
+            None => {
+                if self.base.contains_entry(&entry) {
+                    return Ok(false);
+                }
+                self.changes.insert(entry, true)?;
+                Ok(true)
+            }
         }
-        if self.changes.remove(&entry).is_none() {
-            self.changes.insert(entry, true)?;
-        }
-        Ok(true)
     }
 
     fn discard(&mut self, entry: &StructuralAffineDiscard) -> Result<(), TerminalInterpretError> {
@@ -119,8 +126,10 @@ impl<F: AffineFrontier> AffineFrontier for CleanupFrontier<'_, F> {
         &mut self,
         matches: impl Fn(&StructuralAffineDiscard) -> bool,
     ) -> Result<(), TerminalInterpretError> {
-        self.changes
-            .retain(|entry, added| !*added || !matches(entry));
+        if !self.changes.is_empty() {
+            self.changes
+                .retain(|entry, added| !*added || !matches(entry));
+        }
         for entry in self.base.entries().filter(|entry| matches(entry)) {
             if !self.changes.contains_key(entry) {
                 self.changes.insert(entry.clone(), false)?;
@@ -146,8 +155,10 @@ impl ProjectedTransfers {
                 execution.live_affine_frontier.remove(&entry);
             }
         }
-        for id in self.claims.keys() {
-            execution.live_claims.remove(id);
+        if !self.claims.is_empty() {
+            for id in self.claims.keys() {
+                execution.live_claims.remove(id);
+            }
         }
     }
 }

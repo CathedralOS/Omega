@@ -1,0 +1,121 @@
+// Unit tests for interpreter/frame-and-cleanup: intrusive free-list frame store
+// parking/re-entering, cleanup frontier delta overlay, and concrete scalar spills.
+
+use cleanup_delta.omg as cd;
+use frame_store.omg as fs;
+use scalar_spills.omg as sp;
+
+public trait InterpreterFrameAndCleanupTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_frame_store_park_reuse_and_reenter()
+    satisfies InterpreterFrameAndCleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    let s0: |fs|::FrameStore = |fs|::new_frame_store();
+    let parent_home: u64 = s0.current;
+    let s1: |fs|::FrameStore = |fs|::push_frame(s0, 100u64);
+    let first_home: u64 = s1.current;
+    let s2: |fs|::FrameStore = |fs|::push_frame(s1, 200u64);
+    let nested_home: u64 = s2.current;
+
+    let pk: |fs|::ParkResult = |fs|::park_frames(s2, first_home, 300u64);
+    assert_true(pk.ok && pk.outer_tag == 100u64 && pk.store.current == parent_home);
+
+    // Other worker reuses call depth without touching parked homes
+    let s3: |fs|::FrameStore = |fs|::push_frame(pk.store, 101u64);
+    assert_true(s3.current != first_home && s3.current != nested_home);
+    let f_slot: |fs|::FrameSlot = |fs|::get_frame_slot(s3, first_home);
+    let n_slot: |fs|::FrameSlot = |fs|::get_frame_slot(s3, nested_home);
+    assert_true(f_slot.has_saved && f_slot.saved_tag == 200u64);
+    assert_true(n_slot.has_saved && n_slot.saved_tag == 300u64);
+
+    let p1: |fs|::PopResult = |fs|::pop_frame(s3);
+    assert_true(p1.ok && p1.saved_tag == 101u64);
+
+    let s4: |fs|::FrameStore = |fs|::push_frame(p1.store, 102u64);
+    let ent: |fs|::PopResult = |fs|::enter_parked_frames(s4, 103u64, pk.parked);
+    assert_true(ent.ok && ent.saved_tag == 300u64 && ent.store.current == nested_home);
+
+    let p2: |fs|::PopResult = |fs|::pop_frame(ent.store);
+    assert_true(p2.ok && p2.saved_tag == 200u64 && p2.store.current == first_home);
+    let p3: |fs|::PopResult = |fs|::pop_frame(p2.store);
+    assert_true(p3.ok && p3.saved_tag == 103u64);
+    let p4: |fs|::PopResult = |fs|::pop_frame(p3.store);
+    assert_true(p4.ok && p4.saved_tag == 102u64);
+}
+
+machine test_cleanup_frontier_delta_and_home_retirement()
+    satisfies InterpreterFrameAndCleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    // Base contains ids 1 and 3 (mask = 2 + 8 = 10)
+    let st0: |cd|::CleanupDeltaState = |cd|::CleanupDeltaState { base_mask: 10u64, added_mask: 0u64, removed_mask: 0u64 };
+    assert_true(|cd|::delta_contains(st0, 1u64) && !|cd|::delta_contains(st0, 2u64));
+
+    // Adding an entry already in base returns false
+    let r_dup: |cd|::DeltaEditResult = |cd|::delta_add(st0, 1u64);
+    assert_true(!r_dup.changed);
+
+    // Discarding base entry 1 sets tombstone, re-adding clears tombstone (re-exposes base)
+    let st1: |cd|::CleanupDeltaState = |cd|::delta_discard(st0, 1u64);
+    assert_true(!|cd|::delta_contains(st1, 1u64));
+    let r_readd: |cd|::DeltaEditResult = |cd|::delta_add(st1, 1u64);
+    assert_true(r_readd.changed && |cd|::delta_contains(r_readd.state, 1u64) && r_readd.state.added_mask == 0u64 && r_readd.state.removed_mask == 0u64);
+
+    // Adding brand new entry 2 sets added_mask, discarding clears added_mask
+    let r_new: |cd|::DeltaEditResult = |cd|::delta_add(r_readd.state, 2u64);
+    assert_true(r_new.changed && |cd|::delta_contains(r_new.state, 2u64));
+    let st2: |cd|::CleanupDeltaState = |cd|::delta_discard(r_new.state, 2u64);
+    assert_true(!|cd|::delta_contains(st2, 2u64) && st2.added_mask == 0u64);
+
+    assert_true(|cd|::classify_home_retirement(true, false) == |cd|::RETIRE_STRUCTURAL);
+    assert_true(|cd|::classify_home_retirement(false, true) == |cd|::RETIRE_PACKED_ARRAY);
+    assert_true(|cd|::classify_home_retirement(true, true) == |cd|::RETIRE_ERR);
+    assert_true(|cd|::classify_home_retirement(false, false) == |cd|::RETIRE_ERR);
+}
+
+machine test_scalar_spills_sign_extension_and_exclusions()
+    satisfies InterpreterFrameAndCleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    // Runtime-only identity is never spilled
+    let rt: |sp|::SpillEncoded = |sp|::encode_spill_scalar(|sp|::SPILL_RUNTIME_ONLY, 64u64, 12345u64);
+    assert_true(!rt.should_spill);
+
+    // Signed 16-bit -1 (0xFFFF) encodes to 2 bytes [255, 255] and decodes with full 64-bit sign extension
+    let enc_neg: |sp|::SpillEncoded = |sp|::encode_spill_scalar(|sp|::SPILL_SINT, 16u64, 65535u64);
+    assert_true(enc_neg.should_spill && enc_neg.width == 2u64 && enc_neg.bytes[0u64] == 255u8 && enc_neg.bytes[1u64] == 255u8);
+    let dec_neg: |sp|::SpillDecoded = |sp|::decode_spill_scalar(|sp|::SPILL_SINT, enc_neg.bytes, 2u64);
+    assert_true(dec_neg.ok && dec_neg.bits == 18446744073709551615u64);
+
+    // Unsigned 16-bit 0xFFFF decodes without sign extension
+    let dec_pos: |sp|::SpillDecoded = |sp|::decode_spill_scalar(|sp|::SPILL_UINT, enc_neg.bytes, 2u64);
+    assert_true(dec_pos.ok && dec_pos.bits == 65535u64);
+
+    // Malformed boolean byte (2) is rejected
+    let bad_bool: [u8; 8] = [2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let dec_bad: |sp|::SpillDecoded = |sp|::decode_spill_scalar(|sp|::SPILL_BOOL, bad_bool, 1u64);
+    assert_true(!dec_bad.ok);
+}
