@@ -1,0 +1,353 @@
+use frame_application.omg as fa;
+
+public trait FrameApplicationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_frame_layout_widening_and_fixup_shift()
+    satisfies FrameApplicationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Block 10: row 0 = conditional branch to block 20 (short=2, wide=6, limit=127), row 1 = body (120 bytes)
+    // Block 15: row 2 = return (width=1), epilogue=16 bytes inserted before return!
+    // Block 20: row 3 = call with fixup at source_offset=123, patch_offset=124 (width=5), row 4 = return (width=1)
+    // With prologue=8:
+    //   Pass 1 (short): block 10 at 8, row0 at 8 (next_pc=10), row1 at 10..130, block 15 at 130,
+    //                   epilogue 130..146, row2 at 146..147, block 20 at 147.
+    //                   disp = 147 - 10 = 137 > 127 => widens row0 from 2 to 6!
+    //   Pass 2 (wide):  block 10 at 8, row0 at 8..14, row1 at 14..134, block 15 at 134,
+    //                   epilogue 134..150, row2 at 150..151, block 20 at 151.
+    //                   row3 at 151..156 (shift = 151 - 123 = 28 -> fixup = 124 + 28 = 152),
+    //                   epilogue 156..172, row4 at 172..173. Total = 173 bytes, 2 epilogues, 1 widened.
+    let blocks: [|fa|::BlockRange; 3] = [
+        |fa|::BlockRange { block_id: 10u32, start_row: 0u64, row_count: 2u64 },
+        |fa|::BlockRange { block_id: 15u32, start_row: 2u64, row_count: 1u64 },
+        |fa|::BlockRange { block_id: 20u32, start_row: 3u64, row_count: 2u64 }
+    ];
+    let rows: [|fa|::InstructionRow; 5] = [
+        |fa|::InstructionRow {
+            control_kind: |fa|::CONTROL_NORMAL,
+            source_offset: 0u64,
+            short_width: 2u64,
+            wide_width: 6u64,
+            is_cond_branch: true,
+            target_block: 20u32,
+            short_max_abs_disp: 127u64,
+            has_fixup: false,
+            fixup_patch_offset: 0u64
+        },
+        |fa|::InstructionRow {
+            control_kind: |fa|::CONTROL_NORMAL,
+            source_offset: 2u64,
+            short_width: 120u64,
+            wide_width: 120u64,
+            is_cond_branch: false,
+            target_block: 0u32,
+            short_max_abs_disp: 0u64,
+            has_fixup: false,
+            fixup_patch_offset: 0u64
+        },
+        |fa|::InstructionRow {
+            control_kind: |fa|::CONTROL_RETURN,
+            source_offset: 122u64,
+            short_width: 1u64,
+            wide_width: 1u64,
+            is_cond_branch: false,
+            target_block: 0u32,
+            short_max_abs_disp: 0u64,
+            has_fixup: false,
+            fixup_patch_offset: 0u64
+        },
+        |fa|::InstructionRow {
+            control_kind: |fa|::CONTROL_NORMAL,
+            source_offset: 123u64,
+            short_width: 5u64,
+            wide_width: 5u64,
+            is_cond_branch: false,
+            target_block: 0u32,
+            short_max_abs_disp: 0u64,
+            has_fixup: true,
+            fixup_patch_offset: 124u64
+        },
+        |fa|::InstructionRow {
+            control_kind: |fa|::CONTROL_RETURN,
+            source_offset: 128u64,
+            short_width: 1u64,
+            wide_width: 1u64,
+            is_cond_branch: false,
+            target_block: 0u32,
+            short_max_abs_disp: 0u64,
+            has_fixup: false,
+            fixup_patch_offset: 0u64
+        }
+    ];
+    mutable widths: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable block_offsets: [|fa|::BlockOffsetEntry; 3] = [
+        |fa|::BlockOffsetEntry { block_id: 0u32, offset: 0u64 },
+        |fa|::BlockOffsetEntry { block_id: 0u32, offset: 0u64 },
+        |fa|::BlockOffsetEntry { block_id: 0u32, offset: 0u64 }
+    ];
+    mutable row_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable epilogues: [|fa|::AppliedEpilogue; 4] = [
+        |fa|::AppliedEpilogue {
+            block_id: 0u32,
+            row_index: 0u64,
+            function_offset: 0u64,
+            byte_count: 0u64
+        },
+        |fa|::AppliedEpilogue {
+            block_id: 0u32,
+            row_index: 0u64,
+            function_offset: 0u64,
+            byte_count: 0u64
+        },
+        |fa|::AppliedEpilogue {
+            block_id: 0u32,
+            row_index: 0u64,
+            function_offset: 0u64,
+            byte_count: 0u64
+        },
+        |fa|::AppliedEpilogue {
+            block_id: 0u32,
+            row_index: 0u64,
+            function_offset: 0u64,
+            byte_count: 0u64
+        }
+    ];
+    let res: |fa|::FrameLayoutSummary = |fa|::apply_frame_layout(
+        @blocks[..],
+        3u64,
+        @rows[..],
+        5u64,
+        8u64,
+        16u64,
+        @mutable widths[..],
+        @mutable block_offsets[..],
+        @mutable row_offsets[..],
+        @mutable epilogues[..]
+    );
+    assert_eq_u8(res.status, |fa|::FRAME_OK);
+    assert_eq_u64(res.total_bytes, 173u64);
+    assert_eq_u64(res.epilogue_count, 2u64);
+    assert_eq_u64(res.widened_count, 1u64);
+    assert_eq_u64(res.last_shifted_fixup, 152u64);
+    assert_eq_u64(epilogues[0].function_offset, 134u64);
+    assert_eq_u64(epilogues[1].function_offset, 156u64);
+
+    // Mismatched prologue/epilogue emptiness must fail closed.
+    let bad_proto: |fa|::FrameLayoutSummary = |fa|::apply_frame_layout(
+        @blocks[..],
+        3u64,
+        @rows[..],
+        5u64,
+        8u64,
+        0u64,
+        @mutable widths[..],
+        @mutable block_offsets[..],
+        @mutable row_offsets[..],
+        @mutable epilogues[..]
+    );
+    assert_eq_u8(bad_proto.status, |fa|::FRAME_ERR_UNSUPPORTED_CONTROL);
+
+    // Duplicate block IDs must fail closed.
+    let dup_blocks: [|fa|::BlockRange; 2] = [
+        |fa|::BlockRange { block_id: 10u32, start_row: 0u64, row_count: 1u64 },
+        |fa|::BlockRange { block_id: 10u32, start_row: 1u64, row_count: 1u64 }
+    ];
+    let bad_dup: |fa|::FrameLayoutSummary = |fa|::apply_frame_layout(
+        @dup_blocks[..],
+        2u64,
+        @rows[..],
+        2u64,
+        0u64,
+        0u64,
+        @mutable widths[..],
+        @mutable block_offsets[..],
+        @mutable row_offsets[..],
+        @mutable epilogues[..]
+    );
+    assert_eq_u8(bad_dup.status, |fa|::FRAME_ERR_ARTIFACT_MISMATCH);
+}
+
+public machine test_sorted_import_symbol_dedup_and_binding()
+    satisfies FrameApplicationTests::run
+    crashes? Trap
+    terminates?
+{
+    let sites: [|fa|::ForeignCallSite; 5] = [
+        |fa|::ForeignCallSite {
+            boundary: 3u32,
+            ordinal: 2u32,
+            state: |fa|::FOREIGN_STATE_IMPORT
+        },
+        |fa|::ForeignCallSite {
+            boundary: 1u32,
+            ordinal: 5u32,
+            state: |fa|::FOREIGN_STATE_FIXED_ACTIVATION
+        },
+        |fa|::ForeignCallSite {
+            boundary: 3u32,
+            ordinal: 0u32,
+            state: |fa|::FOREIGN_STATE_IMPORT
+        },
+        |fa|::ForeignCallSite {
+            boundary: 3u32,
+            ordinal: 2u32,
+            state: |fa|::FOREIGN_STATE_IMPORT
+        },
+        |fa|::ForeignCallSite {
+            boundary: 2u32,
+            ordinal: 9u32,
+            state: |fa|::FOREIGN_STATE_IMPORT
+        }
+    ];
+    mutable imports: [|fa|::ImportKey; 5] = [
+        |fa|::ImportKey { boundary: 0u32, ordinal: 0u32, symbol_id: 0u64 },
+        |fa|::ImportKey { boundary: 0u32, ordinal: 0u32, symbol_id: 0u64 },
+        |fa|::ImportKey { boundary: 0u32, ordinal: 0u32, symbol_id: 0u64 },
+        |fa|::ImportKey { boundary: 0u32, ordinal: 0u32, symbol_id: 0u64 },
+        |fa|::ImportKey { boundary: 0u32, ordinal: 0u32, symbol_id: 0u64 }
+    ];
+    mutable bound: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let summary: |fa|::ImportTableSummary = |fa|::build_sorted_import_symbols(@sites[..], 5u64, 10u64, @mutable imports[..], @mutable bound[..]);
+    // Unique sorted imports: (2,9)->sym 10, (3,0)->sym 11, (3,2)->sym 12.
+    assert_eq_u64(summary.import_count, 3u64);
+    assert_eq_u64(summary.fixed_activation_count, 1u64);
+    assert_eq_u64(summary.unresolved_import_call_count, 4u64);
+    assert_eq_u64(imports[0].symbol_id, 10u64);
+    assert_eq_u64(imports[1].symbol_id, 11u64);
+    assert_eq_u64(imports[2].symbol_id, 12u64);
+    // Bound symbols for the 4 import sites in call order: (3,2)->12, (3,0)->11, (3,2)->12, (2,9)->10.
+    assert_eq_u64(bound[0], 12u64);
+    assert_eq_u64(bound[1], 11u64);
+    assert_eq_u64(bound[2], 12u64);
+    assert_eq_u64(bound[3], 10u64);
+}
+
+public machine test_byte_literal_pool_alignment_and_dedup()
+    satisfies FrameApplicationTests::run
+    crashes? Trap
+    terminates?
+{
+    // source bytes: "ab" (0..2), "cd" (2..4), "cd" (4..6)
+    let src: [u8; 6] = [97u8, 98u8, 99u8, 100u8, 99u8, 100u8];
+    // text_offset = 1:
+    //   lit 0: "ab" align 1 -> pool_offset = 0 (abs 1), pool_len = 2
+    //   lit 1: "cd" align 2 -> abs 3 -> align to 4 -> pool_offset = 3 (abs 4), pool_len = 5
+    //   lit 2: "cd" align 2 -> reuses pool_offset 3 (abs 4 % 2 == 0)!
+    //   lit 3: "cd" align 8 -> existing abs 4 % 8 != 0 -> re-emits at abs 8 (pool_offset = 7), pool_len = 9
+    //   Final pad: abs (1 + 9 = 10) -> align 16 -> abs 16 -> final pool_len = 15.
+    let slices: [|fa|::LiteralSlice; 4] = [
+        |fa|::LiteralSlice { data_start: 0u64, data_len: 2u64, alignment: 1u64 },
+        |fa|::LiteralSlice { data_start: 2u64, data_len: 2u64, alignment: 2u64 },
+        |fa|::LiteralSlice { data_start: 4u64, data_len: 2u64, alignment: 2u64 },
+        |fa|::LiteralSlice { data_start: 4u64, data_len: 2u64, alignment: 8u64 }
+    ];
+    mutable pool: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable dedup: [|fa|::LiteralDedupEntry; 4] = [
+        |fa|::LiteralDedupEntry { data_start: 0u64, data_len: 0u64, pool_offset: 0u64 },
+        |fa|::LiteralDedupEntry { data_start: 0u64, data_len: 0u64, pool_offset: 0u64 },
+        |fa|::LiteralDedupEntry { data_start: 0u64, data_len: 0u64, pool_offset: 0u64 },
+        |fa|::LiteralDedupEntry { data_start: 0u64, data_len: 0u64, pool_offset: 0u64 }
+    ];
+    let res: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
+        @src[..],
+        @slices[..],
+        4u64,
+        1u64,
+        @mutable pool[..],
+        @mutable offsets[..],
+        @mutable dedup[..]
+    );
+    assert_eq_u8(res.status, |fa|::POOL_OK);
+    assert_eq_u64(res.pool_len, 15u64);
+    assert_eq_u64(res.unique_entries, 2u64);
+    assert_eq_u64(offsets[0], 0u64);
+    assert_eq_u64(offsets[1], 3u64);
+    assert_eq_u64(offsets[2], 3u64);
+    assert_eq_u64(offsets[3], 7u64);
+    assert_eq_u8(pool[0], 97u8);
+    assert_eq_u8(pool[3], 99u8);
+    assert_eq_u8(pool[7], 99u8);
+    assert_eq_u8(pool[8], 100u8);
+
+    // Alignment > 16 must fail closed.
+    let bad_slices: [|fa|::LiteralSlice; 1] = [|fa|::LiteralSlice { data_start: 0u64, data_len: 2u64, alignment: 32u64 }];
+    let bad: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
+        @src[..],
+        @bad_slices[..],
+        1u64,
+        0u64,
+        @mutable pool[..],
+        @mutable offsets[..],
+        @mutable dedup[..]
+    );
+    assert_eq_u8(bad.status, |fa|::POOL_ERR_BAD_ALIGNMENT);
+}

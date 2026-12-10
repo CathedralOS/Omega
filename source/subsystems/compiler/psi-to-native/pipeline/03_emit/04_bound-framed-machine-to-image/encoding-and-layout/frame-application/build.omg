@@ -1,0 +1,8 @@
+use frame_application_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "frame_application" };
+    _ = builder.tests.group::<|test|::FrameApplicationTests::run>();
+}

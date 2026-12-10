@@ -106,12 +106,13 @@ pub fn resolved_text<'a>(
         }
         offsets.push(start);
     }
-    let mut switch_stubs = std::collections::BTreeMap::new();
+    let mut switch_stubs = Vec::new();
     for routine in routines {
         for stub in routine.split_switch_stubs() {
-            if switch_stubs.contains_key(&(stub.caller, stub.callee)) {
+            let key = (stub.caller, stub.callee);
+            let Err(insert_pos) = switch_stubs.binary_search_by_key(&key, |&(k, _)| k) else {
                 continue;
-            }
+            };
             let callee_target = source.text().function(stub.callee).ok_or(Error::Mismatch(
                 "split switch callee was not placed in this program",
             ))?;
@@ -139,15 +140,17 @@ pub fn resolved_text<'a>(
                     .ok_or(Error::Overflow)?,
                 callee_offset,
             )?;
-            switch_stubs.insert((stub.caller, stub.callee), stub_start);
+            switch_stubs.insert(insert_pos, (key, stub_start));
         }
     }
     if !switch_stubs.is_empty() {
         for internal_call in &source.text().resolved_internal_machine_calls {
-            let Some(&stub_start) = switch_stubs.get(&(internal_call.caller, internal_call.callee))
+            let Ok(pos) = switch_stubs
+                .binary_search_by_key(&(internal_call.caller, internal_call.callee), |&(k, _)| k)
             else {
                 continue;
             };
+            let stub_start = switch_stubs[pos].1;
             let offset = host(internal_call.field_section_offset)?;
             retarget_call(arch, &mut resolved, offset, stub_start)?;
         }

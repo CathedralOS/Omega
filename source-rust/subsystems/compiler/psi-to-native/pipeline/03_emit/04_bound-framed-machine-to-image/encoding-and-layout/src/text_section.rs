@@ -7,7 +7,6 @@ sorted import symbols continuing the function-symbol sequence, and verify that
 retained object plans equal the exact output constructed from their placed text.
 */
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::{
@@ -98,16 +97,16 @@ fn assemble_object(
         .filter(|field| field.state == State::UnresolvedFixedActivationFieldV1)
         .cloned()
         .collect();
-    let mut normalized_imports = Vec::new();
-    let mut import_symbols = BTreeMap::new();
-    for (boundary, ordinal) in import_fields
+    let mut import_keys: Vec<_> = import_fields
         .clone()
         .map(|call| (call.boundary, call.ordinal))
-        .collect::<std::collections::BTreeSet<_>>()
-    {
+        .collect();
+    import_keys.sort_unstable();
+    import_keys.dedup();
+    let mut normalized_imports = Vec::with_capacity(import_keys.len());
+    for &(boundary, ordinal) in &import_keys {
         let symbol = ObjectLocalSymbolId::at(symbols.len(), normalized_imports.len())
             .ok_or(RelocationFreeObjectFromTextError::LengthOverflow)?;
-        import_symbols.insert((boundary, ordinal), symbol);
         normalized_imports.push(RelocationFreeObjectNormalizedImport {
             symbol,
             boundary,
@@ -116,9 +115,14 @@ fn assemble_object(
         });
     }
     let unresolved_normalized_foreign_calls = import_fields
-        .map(|resolution| RelocationFreeObjectUnresolvedForeignCall {
-            symbol: import_symbols[&(resolution.boundary, resolution.ordinal)],
-            resolution: resolution.clone(),
+        .map(|resolution| {
+            let index = import_keys
+                .binary_search(&(resolution.boundary, resolution.ordinal))
+                .expect("import key was collected from import_fields");
+            RelocationFreeObjectUnresolvedForeignCall {
+                symbol: normalized_imports[index].symbol,
+                resolution: resolution.clone(),
+            }
         })
         .collect::<Vec<_>>();
     let relocation_requirements = match text.relocation_requirements {

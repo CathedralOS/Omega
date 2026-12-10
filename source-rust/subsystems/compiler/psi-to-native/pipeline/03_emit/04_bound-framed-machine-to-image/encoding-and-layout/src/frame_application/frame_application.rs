@@ -18,11 +18,12 @@ use machine_code::{
     FunctionAppliedFrameEpilogue, FunctionAppliedFrameProtocol, FunctionFragmentFrameApplication,
 };
 use machine_code::{FunctionTargetFrameProtocolEncoding, TargetFrameProtocolEncodingPlan};
-use published_object::placed_body::{InstalledFunctionBranches, PlacedBodyEvidence, RetainedFrameApplication};
 use published_object::placed_body::issuer::PLACER;
+use published_object::placed_body::{
+    InstalledFunctionBranches, PlacedBodyEvidence, RetainedFrameApplication,
+};
 use selected_instructions::{MachineAlternativeKey, SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::MachineId;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use target::Architecture;
 
