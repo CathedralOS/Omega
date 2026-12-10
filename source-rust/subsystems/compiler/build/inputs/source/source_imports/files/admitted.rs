@@ -1,14 +1,13 @@
 //! Bind file aliases in a checked Product source set without acquiring any new inputs.
 
 use super::core_relative_path;
+use build_consent::source_acquisition::capture::SourceFileSystem;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::PackageKeyIdentity;
-use build_consent::source_acquisition::capture::SourceFileSystem;
 use source_admission::{SourceFile, SourceResolutionStratum};
 use source_compiler::SourceImportTarget;
 use source_provenance::DependencyScope;
 use source_text::SourceId;
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -46,17 +45,24 @@ impl AdmittedFileAlias<'_> {
 
 struct SelectedFiles<'a> {
     root: &'a Path,
-    by_filename: BTreeMap<PathBuf, &'a SourceFile>,
+    by_filename: Vec<(PathBuf, &'a SourceFile)>,
 }
 
-impl SelectedFiles<'_> {
+impl<'a> SelectedFiles<'a> {
+    fn get(&self, path: &Path) -> Option<&'a SourceFile> {
+        self.by_filename
+            .binary_search_by(|(existing, _)| existing.as_path().cmp(path))
+            .ok()
+            .map(|index| self.by_filename[index].1)
+    }
+
     fn resolve(
         &self,
         import: &AdmittedFileAlias<'_>,
         filesystem: &SourceFileSystem,
     ) -> Result<Option<SourceId>, Vec<Diagnostic>> {
         let written = Path::new(import.filename);
-        let direct = self.by_filename.get(written).copied();
+        let direct = self.get(written);
         // The loader already gave every authored source its captured path.
         if direct.is_some_and(|file| file.resolution_stratum == SourceResolutionStratum::Base)
             || !filesystem.has_captured_namespace(self.root)
@@ -75,7 +81,7 @@ impl SelectedFiles<'_> {
                 import.filename
             )));
         }
-        Ok(self.by_filename.get(target).map(|file| file.source_id))
+        Ok(self.get(target).map(|file| file.source_id))
     }
 }
 
@@ -92,17 +98,16 @@ fn bind_admitted(
     if aliases.is_empty() {
         return Ok(Vec::new());
     }
-    let owners = aliases
-        .iter()
-        .map(|entry| &entry.owner)
-        .collect::<BTreeSet<_>>();
-    let mut selected = BTreeMap::new();
+    let mut owners: Vec<&FileOwner> = aliases.iter().map(|entry| &entry.owner).collect();
+    owners.sort_unstable();
+    owners.dedup();
+    let mut selected: Vec<(FileOwner, SelectedFiles<'_>)> = Vec::new();
     for file in sources
         .selected_files()
         .filter(|file| file.dependency_scope == DependencyScope::Product)
     {
         let owner = FileOwner::of(file);
-        if !owners.contains(&owner) {
+        if owners.binary_search(&&owner).is_err() {
             continue;
         }
         let logical = file.logical_filename().map_err(|reason| {
@@ -111,26 +116,42 @@ fn bind_admitted(
                     .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]
         })?;
-        let files = selected.entry(owner).or_insert_with(|| SelectedFiles {
-            root: &file.package_root,
-            by_filename: BTreeMap::new(),
-        });
-        if files
+        let owner_index = match selected.binary_search_by(|(existing, _)| existing.cmp(&owner)) {
+            Ok(index) => index,
+            Err(index) => {
+                selected.insert(
+                    index,
+                    (
+                        owner,
+                        SelectedFiles {
+                            root: &file.package_root,
+                            by_filename: Vec::new(),
+                        },
+                    ),
+                );
+                index
+            }
+        };
+        let files = &mut selected[owner_index].1;
+        let logical_path = PathBuf::from(&logical);
+        match files
             .by_filename
-            .insert(PathBuf::from(&logical), file)
-            .is_some()
+            .binary_search_by(|(existing, _)| existing.cmp(&logical_path))
         {
-            return Err(vec![
-                Diagnostic::error(format!("multiple sources map to file `{logical}`"))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]);
+            Ok(_) => {
+                return Err(vec![
+                    Diagnostic::error(format!("multiple sources map to file `{logical}`"))
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]);
+            }
+            Err(insert_at) => files.by_filename.insert(insert_at, (logical_path, file)),
         }
     }
     let mut bindings = Vec::new();
     for import in aliases {
-        let target = match selected.get(&import.owner) {
-            Some(files) => files.resolve(import, filesystem)?,
-            None => None,
+        let target = match selected.binary_search_by(|(owner, _)| owner.cmp(&import.owner)) {
+            Ok(index) => selected[index].1.resolve(import, filesystem)?,
+            Err(_) => None,
         };
         let dependency = match &import.owner {
             FileOwner::Package(package) => import

@@ -1,6 +1,5 @@
 //! Frozen generated files from the current activation and admitted dependency handoffs.
 use diagnostics::Diagnostic;
-use std::collections::HashSet;
 use std::path::Path;
 
 pub(crate) struct GeneratedFile<'source> {
@@ -27,7 +26,7 @@ impl<'source> GeneratedFile<'source> {
 #[derive(Default)]
 pub(crate) struct GeneratedFiles<'source> {
     pub entries: Vec<GeneratedFile<'source>>,
-    occupied: HashSet<(std::path::PathBuf, source_provenance::DependencyScope)>,
+    occupied: Vec<usize>,
 }
 
 impl<'source> GeneratedFiles<'source> {
@@ -53,9 +52,16 @@ impl<'source> GeneratedFiles<'source> {
             let filename = logical_path
                 .strip_prefix(root.join(source_admission::GENERATED_SOURCE_DIRECTORY))
                 .expect("generated coordinates are relative to their package");
+            let occupied_pos = self.occupied.binary_search_by(|&existing| {
+                let entry = &self.entries[existing];
+                entry
+                    .logical_path
+                    .cmp(&logical_path)
+                    .then_with(|| entry.scope.cmp(&scope))
+            });
             if super::files::captured_file(root, filename, filesystem)?.is_some()
                 || filesystem.exists(&logical_path)
-                || !self.occupied.insert((logical_path.clone(), scope))
+                || occupied_pos.is_ok()
             {
                 return Err(vec![
                     Diagnostic::error(format!(
@@ -65,12 +71,14 @@ impl<'source> GeneratedFiles<'source> {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
                 ]);
             }
+            let entry_index = self.entries.len();
             self.entries.push(GeneratedFile {
                 logical_path,
                 source,
                 scope,
                 stratum,
             });
+            self.occupied.insert(occupied_pos.unwrap_err(), entry_index);
         }
         Ok(())
     }
@@ -115,12 +123,13 @@ impl<'source> GeneratedFiles<'source> {
         inputs: &'source super::ProductQueryInputs,
     ) -> Result<Self, Vec<Diagnostic>> {
         let mut files = Self::default();
-        let mut mounted = HashSet::new();
+        let mut mounted: Vec<semantic_vocabulary::PackageKeyIdentity> = Vec::new();
         for dependency in inputs.build_dependencies() {
             if let Some(handoff) = &dependency.generated
                 && !handoff.sources().is_empty()
-                && mounted.insert(dependency.inputs.root())
+                && let Err(insert_at) = mounted.binary_search(&dependency.inputs.root())
             {
+                mounted.insert(insert_at, dependency.inputs.root());
                 files.mount(
                     &dependency.inputs,
                     dependency.inputs.root(),

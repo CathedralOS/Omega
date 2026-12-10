@@ -6,7 +6,6 @@ use super::{ImportQueue, SourceStorage};
 use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
 use diagnostics::Diagnostic;
 use source_compiler::representations::declaration_selection::ProductEntryBinding;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use target::ProgramEntryPhysicalContractPackage as ContractPackage;
@@ -135,7 +134,7 @@ pub(crate) fn target_contract_root() -> Result<PathBuf, Vec<Diagnostic>> {
 }
 
 fn insert_captured_file(
-    entries: &mut BTreeMap<PathBuf, CapturedSourceNode>,
+    entries: &mut Vec<(PathBuf, CapturedSourceNode)>,
     relative: &str,
     bytes: &[u8],
 ) {
@@ -145,22 +144,23 @@ fn insert_captured_file(
         if dir.as_os_str().is_empty() {
             break;
         }
-        entries
-            .entry(dir.to_path_buf())
-            .or_insert(CapturedSourceNode::Directory);
+        if let Err(index) = entries.binary_search_by(|(existing, _)| existing.as_path().cmp(dir)) {
+            entries.insert(index, (dir.to_path_buf(), CapturedSourceNode::Directory));
+        }
         ancestor = dir.parent();
     }
-    entries.insert(
-        path,
-        CapturedSourceNode::File {
-            bytes: Arc::from(bytes),
-            executable: false,
-        },
-    );
+    let node = CapturedSourceNode::File {
+        bytes: Arc::from(bytes),
+        executable: false,
+    };
+    match entries.binary_search_by(|(existing, _)| existing.cmp(&path)) {
+        Ok(index) => entries[index].1 = node,
+        Err(index) => entries.insert(index, (path, node)),
+    }
 }
 
 fn embedded_target_contract_tree() -> Result<Arc<CapturedSourceTree>, Vec<Diagnostic>> {
-    let mut entries = BTreeMap::new();
+    let mut entries = Vec::new();
     for contract in ALL_CONTRACT_PACKAGES {
         for &(relative, bytes) in contract_closure_sources(contract) {
             insert_captured_file(&mut entries, relative, bytes);
@@ -285,7 +285,7 @@ mod tests {
         contract: ContractPackage,
         extra: &[(&str, &str)],
     ) -> Arc<CapturedSourceTree> {
-        let mut entries = BTreeMap::new();
+        let mut entries = Vec::new();
         for &(relative, bytes) in contract_closure_sources(contract) {
             insert_captured_file(&mut entries, relative, bytes);
         }

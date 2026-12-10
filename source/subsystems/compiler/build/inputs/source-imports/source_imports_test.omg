@@ -1,0 +1,78 @@
+use import_queue_and_admitted.omg as iq;
+
+public trait SourceImportsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_import_queue_and_generated_collisions()
+    satisfies SourceImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pool: "generated.omg"(0..13) + "authored.omg"(13..25)
+    let pool: [u8; 25] = "generated.omgauthored.omg";
+    let gen_build: |iq|::ScopedPathKey = |iq|::ScopedPathKey { path_start: 0u64, path_len: 13u64, scope: |iq|::SCOPE_BUILD };
+    let auth_build: |iq|::ScopedPathKey = |iq|::ScopedPathKey { path_start: 13u64, path_len: 12u64, scope: |iq|::SCOPE_BUILD };
+    let gen_product: |iq|::ScopedPathKey = |iq|::ScopedPathKey {
+        path_start: 0u64,
+        path_len: 13u64,
+        scope: |iq|::SCOPE_PRODUCT
+    };
+    let empty_key: |iq|::ScopedPathKey = |iq|::ScopedPathKey { path_start: 0u64, path_len: 0u64, scope: 0u8 };
+    let empty_state: |iq|::ImportStateEntry = |iq|::ImportStateEntry { key: empty_key, state: 0u8 };
+
+    mutable states: [|iq|::ImportStateEntry; 4] = [empty_state, empty_state, empty_state, empty_state];
+    mutable pending: [|iq|::ScopedPathKey; 4] = [empty_key, empty_key, empty_key, empty_key];
+    mutable frontier: [|iq|::ScopedPathKey; 4] = [empty_key, empty_key, empty_key, empty_key];
+
+    // Mirrors `supplying_a_queued_import_cancels_only_its_own_file_read`.
+    let s1: |iq|::SeedQueueResult = |iq|::queue_seed(@pool[..], @mutable states[..], 0u64, @mutable pending[..], 0u64, gen_build);
+    require_true(s1.status == |iq|::QUEUE_OK && s1.new_states_len == 1u64 && s1.new_pending_len == 1u64);
+    let s2: |iq|::SeedQueueResult = |iq|::queue_seed(@pool[..], @mutable states[..], 1u64, @mutable pending[..], 1u64, auth_build);
+    require_true(s2.status == |iq|::QUEUE_OK && s2.new_states_len == 2u64 && s2.new_pending_len == 2u64);
+    let s3: |iq|::SeedQueueResult = |iq|::queue_seed(@pool[..], @mutable states[..], 2u64, @mutable pending[..], 2u64, gen_product);
+    require_true(s3.status == |iq|::QUEUE_OK && s3.new_states_len == 3u64 && s3.new_pending_len == 3u64);
+
+    // Mark (generated.omg, Build) loaded; re-seeding is a no-op.
+    let m1: |iq|::MarkLoadedResult = |iq|::queue_mark_loaded(@pool[..], @mutable states[..], 3u64, gen_build);
+    require_true(m1.status == |iq|::QUEUE_OK && m1.new_states_len == 3u64);
+    let s4: |iq|::SeedQueueResult = |iq|::queue_seed(@pool[..], @mutable states[..], 3u64, @mutable pending[..], 3u64, gen_build);
+    require_true(s4.status == |iq|::QUEUE_ALREADY_PRESENT && s4.new_pending_len == 3u64);
+
+    // Frontier retains ONLY (authored.omg, Build) and (generated.omg, Product) in insertion order.
+    let out_len: u64 = |iq|::queue_take_frontier(@pool[..], @states[..], 3u64, @pending[..], 3u64, @mutable frontier[..]);
+    require_true(out_len == 2u64);
+    require_true(frontier[0u64].path_start == 13u64 && frontier[0u64].scope == |iq|::SCOPE_BUILD);
+    require_true(frontier[1u64].path_start == 0u64 && frontier[1u64].scope == |iq|::SCOPE_PRODUCT);
+
+    // GeneratedFiles collision check: same path across distinct scopes succeeds; duplicate in same scope or on disk collides.
+    mutable occupied: [|iq|::ScopedPathKey; 4] = [empty_key, empty_key, empty_key, empty_key];
+    let g1: |iq|::MountGeneratedResult = |iq|::mount_generated_file(@pool[..], @mutable occupied[..], 0u64, gen_build, false);
+    require_true(g1.status == |iq|::GEN_OK && g1.new_len == 1u64);
+    let g2: |iq|::MountGeneratedResult = |iq|::mount_generated_file(@pool[..], @mutable occupied[..], 1u64, gen_product, false);
+    require_true(g2.status == |iq|::GEN_OK && g2.new_len == 2u64);
+    let g_dup: |iq|::MountGeneratedResult = |iq|::mount_generated_file(@pool[..], @mutable occupied[..], 2u64, gen_build, false);
+    require_true(g_dup.status == |iq|::GEN_COLLISION && g_dup.new_len == 2u64);
+    let g_disk: |iq|::MountGeneratedResult = |iq|::mount_generated_file(@pool[..], @mutable occupied[..], 2u64, auth_build, true);
+    require_true(g_disk.status == |iq|::GEN_COLLISION && g_disk.new_len == 2u64);
+}

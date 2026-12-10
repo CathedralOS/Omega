@@ -16,7 +16,6 @@ use source_compiler::SourceSyntax;
 use source_compiler::representations::declaration_selection::{
     ProductDeclarationRequest, ProductEntryBinding, RootBindingSelection,
 };
-use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -152,7 +151,7 @@ fn seed_operand_files(
             .iter()
             .map(|operand| (operand.source_span, operand.path.as_str()))
     });
-    let mut visited = HashSet::new();
+    let mut visited: Vec<(source_text::SourceId, &str)> = Vec::new();
     for (span, path) in entry_operands.chain(declaration_operands) {
         let Some((alias, _)) = path
             .strip_prefix('|')
@@ -171,7 +170,13 @@ fn seed_operand_files(
                         .with_source_span(span),
                 ]
             })?;
-        if visited.insert((source, alias)) {
+        if let Err(insert_at) = visited.binary_search_by(|&(existing_source, existing_alias)| {
+            existing_source
+                .0
+                .cmp(&source.0)
+                .then_with(|| existing_alias.cmp(alias))
+        }) {
+            visited.insert(insert_at, (source, alias));
             let occurrence = source_text::SourceSpan::new(source, span.span);
             for file in crate::source::source_imports::product_file_sources(
                 storage, occurrence, alias, packages,
@@ -424,7 +429,7 @@ impl ImmutableSourceParseCheckpoint {
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(), Vec<Diagnostic>> {
         let previous = &self.source_storage.sources;
-        let selected = previous
+        let mut selected = previous
             .selected_files()
             .map(|file| {
                 current.rejoined_source_id(file).ok_or_else(|| {
@@ -436,7 +441,9 @@ impl ImmutableSourceParseCheckpoint {
                     ]
                 })
             })
-            .collect::<Result<HashSet<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
+        selected.sort_unstable_by_key(|id| id.0);
+        selected.dedup();
         let primary = previous
             .get(self.source_storage.syntax_trees.primary_source())
             .and_then(|file| current.rejoined_source_id(file))
@@ -463,7 +470,11 @@ impl ImmutableSourceParseCheckpoint {
                 );
         }
         let mut sources = current.clone();
-        sources.retain_selected_sources(|file| selected.contains(&file.source_id));
+        sources.retain_selected_sources(|file| {
+            selected
+                .binary_search_by_key(&file.source_id.0, |id| id.0)
+                .is_ok()
+        });
         let loaded = sources
             .selected_files()
             .map(|file| source_admission::LoadedSource {
