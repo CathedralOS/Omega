@@ -61,26 +61,6 @@ pub(crate) fn access_ram_correspondence(
     )
 }
 
-fn structural_types_are_dense(declarations: &[terminal_psi::StructuralTypeDeclaration]) -> bool {
-    declarations
-        .iter()
-        .enumerate()
-        .all(|(index, row)| row.id.get() == (index + 1) as u64)
-}
-
-fn lookup_structural_type(
-    declarations: &[terminal_psi::StructuralTypeDeclaration],
-    dense: bool,
-    id: StructuralTypeId,
-) -> Option<&terminal_psi::StructuralTypeDeclaration> {
-    if dense {
-        return usize::try_from(id.get().checked_sub(1)?)
-            .ok()
-            .and_then(|index| declarations.get(index));
-    }
-    declarations.iter().find(|row| row.id == id)
-}
-
 pub fn access_ram_plan_correspondence(
     declarations: &[terminal_psi::StructuralTypeDeclaration],
     plans: &[terminal_psi::TerminalAccessViewPlan],
@@ -93,14 +73,20 @@ pub fn access_ram_plan_correspondence(
     {
         return Err("RAM interpretation must retain its ordinary source schema".to_owned());
     }
-    let (source_byte_length, _) =
-        crate::reference_storage_layout(declarations.iter(), source_schema)
-            .ok_or_else(|| "RAM source has no complete contiguous declared storage".to_owned())?;
-    let dense = structural_types_are_dense(declarations);
+    let type_index =
+        crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(declarations);
+    let mut geometry = crate::ReferenceStorageGeometry::new(&type_index, |application| {
+        Err(crate::StorageGeometryError::UnresolvedExtent(application))
+    });
+    let (source_byte_length, _) = geometry
+        .layout(source_schema)
+        .ok()
+        .ok_or_else(|| "RAM source has no complete contiguous declared storage".to_owned())?;
     let StructuralTypeShape::Record {
         fields: schema_fields,
         ..
-    } = &lookup_structural_type(declarations, dense, source_schema)
+    } = &type_index
+        .find(source_schema)
         .ok_or_else(|| "RAM source schema is missing".to_owned())?
         .shape
     else {
@@ -129,9 +115,9 @@ pub fn access_ram_plan_correspondence(
         path.clear();
         path.push(StructuralPathSegment::Field(source_field.identity));
         if let Some(region) = plan.placement.access().field_region(access.key()) {
-            let source_region =
-                crate::reference_storage_region(declarations.iter(), source_schema, &path)
-                    .ok_or_else(|| "RAM array source has no complete storage region".to_owned())?;
+            let source_region = geometry
+                .region(source_schema, &path)
+                .ok_or_else(|| "RAM array source has no complete storage region".to_owned())?;
             if source_region.byte_offset != region.byte_offset()
                 || source_region.byte_length != region.byte_length()
             {
@@ -144,7 +130,7 @@ pub fn access_ram_plan_correspondence(
                 .as_structural()
                 .ok_or_else(|| "RAM region source is not structural".to_owned())?;
             loop {
-                match lookup_structural_type(declarations, dense, child).map(|row| &row.shape) {
+                match type_index.find(child).map(|row| &row.shape) {
                     Some(StructuralTypeShape::FixedArray {
                         element,
                         length: terminal_psi::ArrayExtent::Literal(length),
@@ -156,16 +142,13 @@ pub fn access_ram_plan_correspondence(
                     Some(StructuralTypeShape::Record { .. } | StructuralTypeShape::Sum { .. })
                         if region.observation() == access_vocabulary::ObservationModel::Stable =>
                     {
-                        let leaf = crate::reference_storage_region(
-                            declarations.iter(),
-                            source_schema,
-                            &path,
-                        )
-                        .ok_or_else(|| {
+                        let leaf = geometry.region(source_schema, &path).ok_or_else(|| {
                             "RAM resident has no contiguous structural storage".to_owned()
                         })?;
                         if leaf.byte_length
-                            != crate::reference_storage_layout(declarations.iter(), child)
+                            != geometry
+                                .layout(child)
+                                .ok()
                                 .ok_or_else(|| {
                                     "RAM resident has no complete structural value".to_owned()
                                 })?
@@ -188,7 +171,9 @@ pub fn access_ram_plan_correspondence(
                 }
             }
         }
-        let source = crate::reference_storage_projection(declarations.iter(), source_schema, &path)
+        let source = geometry
+            .region(source_schema, &path)
+            .and_then(|region| region.scalar)
             .ok_or_else(|| {
                 "RAM source field has no complete scalar storage projection".to_owned()
             })?;

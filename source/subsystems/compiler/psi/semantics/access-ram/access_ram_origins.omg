@@ -1,0 +1,221 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs`.
+
+public const ORIGIN_FORMATION: u8 = 0u8;
+public const ORIGIN_PROVIDER_FORMATION: u8 = 1u8;
+public const ORIGIN_PRIVATE_ENTRY: u8 = 2u8;
+
+public const SRC_KIND_FORMATION: u8 = 0u8;
+public const SRC_KIND_PROVIDER_FORMATION: u8 = 1u8;
+public const SRC_KIND_INCOMING: u8 = 2u8;
+
+public const ORIGIN_OK: u8 = 0u8;
+public const ORIGIN_EMPTY: u8 = 1u8;
+public const ORIGIN_CYCLE: u8 = 2u8;
+public const ORIGIN_CALLBACK_REJECTED: u8 = 3u8;
+public const ORIGIN_CARRIER_MISMATCH: u8 = 4u8;
+public const ORIGIN_NO_CALLER: u8 = 5u8;
+
+public data PrefixStep [copy] {
+    is_case: bool;
+    projected_type: u32;
+}
+
+public data PrefixMatch [copy] {
+    found: bool;
+    prefix_len: u64;
+}
+
+// Mirrors `boundary_formations` prefix search: skips `Case` segments and selects
+// the shortest prefix whose projected type equals `field_accessor`.
+machine find_accessor_prefix_step(
+    steps: @[PrefixStep],
+    idx: u64,
+    len: u64,
+    field_accessor: u32
+) -> PrefixMatch
+    requires idx <= len
+    requires len <= steps.length
+    terminates?
+{
+    transition idx == len {
+        true -> PrefixMatch { found: false, prefix_len: 0u64 },
+        false -> {
+            let st: PrefixStep = steps[idx];
+            transition idx > 0u64 && st.is_case {
+                true -> find_accessor_prefix_step(steps, idx + 1u64, len, field_accessor),
+                false -> {
+                    transition st.projected_type == field_accessor {
+                        true -> PrefixMatch { found: true, prefix_len: idx },
+                        false -> find_accessor_prefix_step(steps, idx + 1u64, len, field_accessor)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_descriptor_prefix(
+    steps: @[PrefixStep],
+    len: u64,
+    field_accessor: u32,
+    leaf_type: u32,
+    formal_type: u32
+) -> PrefixMatch
+    requires len <= steps.length
+    terminates?
+{
+    let m: PrefixMatch = find_accessor_prefix_step(steps, 0u64, len, field_accessor);
+    transition m.found && leaf_type == formal_type {
+        true -> m,
+        false -> PrefixMatch { found: false, prefix_len: 0u64 }
+    }
+}
+
+public data OriginNode [copy] {
+    machine_id: u32;
+    kind: u8;
+    carrier: u32;
+    is_callback: bool;
+    has_private_entry: bool;
+    private_entry_carrier: u32;
+    caller_node_idx: u64;
+    has_caller: bool;
+}
+
+public data OriginResolveResult [copy] {
+    status: u8;
+    origin_kind: u8;
+    carrier: u32;
+}
+
+machine bit_is_set(
+    mask: u64,
+    bit: u64
+) -> bool
+    requires bit < 64u64
+    terminates?
+{
+    ((mask >> bit) & 1u64) == 1u64
+}
+
+// Mirrors `AccessRamOriginAnalysis::resolve_origins` cycle-guarded resolution.
+machine resolve_node_step(
+    nodes: @[OriginNode],
+    node_idx: u64,
+    entry_machine: u32,
+    expected_carrier: u32,
+    visited_mask: u64,
+    depth_left: u64
+) -> OriginResolveResult
+    requires node_idx < nodes.length
+    terminates?
+{
+    transition depth_left == 0u64 || node_idx >= 64u64 {
+        true -> OriginResolveResult { status: ORIGIN_CYCLE, origin_kind: 0u8, carrier: 0u32 },
+        false -> {
+            transition bit_is_set(visited_mask, node_idx) {
+                true -> OriginResolveResult { status: ORIGIN_CYCLE, origin_kind: 0u8, carrier: 0u32 },
+                false -> {
+                    let next_mask: u64 = visited_mask | (1u64 << node_idx);
+                    let n: OriginNode = nodes[node_idx];
+                    transition n.kind == SRC_KIND_FORMATION {
+                        true -> {
+                            transition n.carrier == expected_carrier {
+                                true -> OriginResolveResult {
+                                        status: ORIGIN_OK,
+                                        origin_kind: ORIGIN_FORMATION,
+                                        carrier: n.carrier
+                                    },
+                                false -> OriginResolveResult {
+                                        status: ORIGIN_CARRIER_MISMATCH,
+                                        origin_kind: 0u8,
+                                        carrier: n.carrier
+                                    }
+                            }
+                        },
+                        false -> {
+                            transition n.kind == SRC_KIND_PROVIDER_FORMATION {
+                                true -> {
+                                    transition n.carrier == expected_carrier {
+                                        true -> OriginResolveResult {
+                                                status: ORIGIN_OK,
+                                                origin_kind: ORIGIN_PROVIDER_FORMATION,
+                                                carrier: n.carrier
+                                            },
+                                        false -> OriginResolveResult {
+                                                status: ORIGIN_CARRIER_MISMATCH,
+                                                origin_kind: 0u8,
+                                                carrier: n.carrier
+                                            }
+                                    }
+                                },
+                                false -> {
+                                    transition n.is_callback {
+                                        true -> OriginResolveResult {
+                                                status: ORIGIN_CALLBACK_REJECTED,
+                                                origin_kind: 0u8,
+                                                carrier: 0u32
+                                            },
+                                        false -> {
+                                            transition n.machine_id == entry_machine {
+                                                true -> {
+                                                    transition n.has_private_entry {
+                                                        false -> OriginResolveResult { status: ORIGIN_NO_CALLER, origin_kind: 0u8, carrier: 0u32 },
+                                                        true -> {
+                                                            transition n.private_entry_carrier == expected_carrier {
+                                                                true ->
+                                                                    OriginResolveResult {
+                                                                        status: ORIGIN_OK,
+                                                                        origin_kind: ORIGIN_PRIVATE_ENTRY,
+                                                                        carrier: n.private_entry_carrier
+                                                                    },
+                                                                false ->
+                                                                    OriginResolveResult {
+                                                                        status: ORIGIN_CARRIER_MISMATCH,
+                                                                        origin_kind: 0u8,
+                                                                        carrier: n.private_entry_carrier
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition n.has_caller && n.caller_node_idx < nodes.length {
+                                                        false -> OriginResolveResult { status: ORIGIN_NO_CALLER, origin_kind: 0u8, carrier: 0u32 },
+                                                        true ->
+                                                            resolve_node_step(
+                                                                nodes,
+                                                                n.caller_node_idx,
+                                                                entry_machine,
+                                                                expected_carrier,
+                                                                next_mask,
+                                                                depth_left - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_origin_chain(
+    nodes: @[OriginNode],
+    start_idx: u64,
+    entry_machine: u32,
+    expected_carrier: u32
+) -> OriginResolveResult
+    terminates?
+{
+    transition start_idx < nodes.length {
+        false -> OriginResolveResult { status: ORIGIN_EMPTY, origin_kind: 0u8, carrier: 0u32 },
+        true -> resolve_node_step(nodes, start_idx, entry_machine, expected_carrier, 0u64, 64u64)
+    }
+}

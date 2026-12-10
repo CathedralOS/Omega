@@ -56,8 +56,10 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         entry: MachineId,
     ) -> Self {
         let mut reachable = reachable.into_iter().copied().collect::<Vec<_>>();
-        reachable.sort_unstable();
-        reachable.dedup();
+        if reachable.len() > 1 {
+            reachable.sort_unstable();
+            reachable.dedup();
+        }
         Self {
             module,
             graph,
@@ -87,6 +89,9 @@ impl<'a> AccessRamOriginAnalysis<'a> {
     ) -> Option<BTreeSet<AccessRamOrigin>> {
         // The receiver establishes the location. An owned replacement value, when
         // present, is a distinct argument and supplies no authority for that location.
+        if self.module.access.access_view_plans.is_empty() {
+            return None;
+        }
         let declaration = self.module.boundary_machine(boundary)?;
         if arguments.len() != declaration.structural_parameters.len() {
             return None;
@@ -303,16 +308,17 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                         return None;
                     }
                     if machine == self.entry {
-                        let row = self.private_entry_roots.iter().find(|row| {
-                            row.machine == machine
-                                && crate::access_view_input_parameter(self.module, row)
-                                    .is_ok_and(|parameter| parameter.place == incoming_root)
+                        let (row, parameter) = self.private_entry_roots.iter().find_map(|row| {
+                            if row.machine != machine {
+                                return None;
+                            }
+                            let parameter =
+                                crate::access_view_input_parameter(self.module, row).ok()?;
+                            (parameter.place == incoming_root).then_some((row, parameter))
                         })?;
                         if !self.module.access.access_view_inputs.contains(row) {
                             return None;
                         }
-                        let parameter =
-                            crate::access_view_input_parameter(self.module, row).ok()?;
                         complete.insert(AccessRamOrigin::PrivateEntry {
                             input: row.clone(),
                             carrier: parameter.structural_type,
