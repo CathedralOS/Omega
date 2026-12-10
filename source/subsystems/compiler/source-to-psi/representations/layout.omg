@@ -18,20 +18,42 @@ public data NameArgsSpan [copy] {
     args_l: u64;
 }
 
-machine spans_eq(src: @[u8], s1: u64, l1: u64, s2: u64, l2: u64) -> bool terminates? {
+machine spans_eq(
+    src: @[u8],
+    s1: u64,
+    l1: u64,
+    s2: u64,
+    l2: u64
+) -> bool
+    terminates?
+{
     transition l1 == l2 && s1 <= src.length && l1 <= src.length - s1 && s2 <= src.length && l2 <= src.length - s2 {
         true -> cmp(src, s1, s2, l1),
         _ -> false
     }
-    machine cmp(src: @[u8], a: u64, b: u64, rem: u64) -> bool terminates? {
+    machine cmp(
+        src: @[u8],
+        a: u64,
+        b: u64,
+        rem: u64
+    ) -> bool
+        terminates?
+    {
         transition {
             rem == 0 -> true,
             a < src.length && b < src.length -> step(src, a, b, rem),
             _ -> false
         }
     }
-    machine step(src: @[u8], a: u64, b: u64, rem: u64) -> bool
-    requires a < src.length, b < src.length, rem > 0 terminates? {
+    machine step(
+        src: @[u8],
+        a: u64,
+        b: u64,
+        rem: u64
+    ) -> bool
+        requires a < src.length, b < src.length, rem > 0
+        terminates?
+    {
         transition src[a] == src[b] {
             true -> cmp(src, a + 1, b + 1, rem - 1),
             _ -> false
@@ -39,20 +61,41 @@ machine spans_eq(src: @[u8], s1: u64, l1: u64, s2: u64, l2: u64) -> bool termina
     }
 }
 
-machine span_eq_lit(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
+machine span_eq_lit(
+    src: @[u8],
+    start: u64,
+    len: u64,
+    lit: @[u8]
+) -> bool
+    terminates?
+{
     transition len == lit.length && start <= src.length && len <= src.length - start {
         true -> cmp(src, start, lit, 0),
         _ -> false
     }
-    machine cmp(src: @[u8], pos: u64, lit: @[u8], i: u64) -> bool terminates? {
+    machine cmp(
+        src: @[u8],
+        pos: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition {
             i >= lit.length -> true,
             pos < src.length -> step(src, pos, lit, i),
             _ -> false
         }
     }
-    machine step(src: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
-    requires pos < src.length, i < lit.length terminates? {
+    machine step(
+        src: @[u8],
+        pos: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires pos < src.length, i < lit.length
+        terminates?
+    {
         transition src[pos] == lit[i] {
             true -> cmp(src, pos + 1, lit, i + 1),
             _ -> false
@@ -60,16 +103,37 @@ machine span_eq_lit(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool termin
     }
 }
 
-machine find_byte_in_span(src: @[u8], start: u64, end: u64, want: u8) -> u64 terminates? {
+machine find_byte_in_span(
+    src: @[u8],
+    start: u64,
+    end: u64,
+    want: u8
+) -> u64
+    terminates?
+{
     walk(src, start, end, want)
-    machine walk(src: @[u8], i: u64, end: u64, want: u8) -> u64 terminates? {
+    machine walk(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        want: u8
+    ) -> u64
+        terminates?
+    {
         transition i < end && i < src.length {
             true -> step(src, i, end, want),
             _ -> end
         }
     }
-    machine step(src: @[u8], i: u64, end: u64, want: u8) -> u64
-    requires i < src.length terminates? {
+    machine step(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        want: u8
+    ) -> u64
+        requires i < src.length
+        terminates?
+    {
         transition src[i] == want {
             true -> i,
             _ -> walk(src, i + 1, end, want)
@@ -77,16 +141,34 @@ machine find_byte_in_span(src: @[u8], start: u64, end: u64, want: u8) -> u64 ter
     }
 }
 
-machine trim_span_start(src: @[u8], i: u64, end: u64) -> u64 terminates? {
+machine trim_span_start(
+    src: @[u8],
+    i: u64,
+    end: u64
+) -> u64
+    terminates?
+{
     walk(src, i, end)
-    machine walk(src: @[u8], i: u64, end: u64) -> u64 terminates? {
+    machine walk(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> u64
+        terminates?
+    {
         transition i < end && i < src.length {
             true -> step(src, i, end),
             _ -> i
         }
     }
-    machine step(src: @[u8], i: u64, end: u64) -> u64
-    requires i < src.length terminates? {
+    machine step(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> u64
+        requires i < src.length
+        terminates?
+    {
         transition src[i] <= 32 {
             true -> walk(src, i + 1, end),
             _ -> i
@@ -94,16 +176,34 @@ machine trim_span_start(src: @[u8], i: u64, end: u64) -> u64 terminates? {
     }
 }
 
-machine trim_span_end(src: @[u8], start: u64, end: u64) -> u64 terminates? {
+machine trim_span_end(
+    src: @[u8],
+    start: u64,
+    end: u64
+) -> u64
+    terminates?
+{
     walk(src, start, end)
-    machine walk(src: @[u8], start: u64, e: u64) -> u64 terminates? {
+    machine walk(
+        src: @[u8],
+        start: u64,
+        e: u64
+    ) -> u64
+        terminates?
+    {
         transition e > start && e <= src.length {
             true -> step(src, start, e),
             _ -> e
         }
     }
-    machine step(src: @[u8], start: u64, e: u64) -> u64
-    requires e > start, e <= src.length terminates? {
+    machine step(
+        src: @[u8],
+        start: u64,
+        e: u64
+    ) -> u64
+        requires e > start, e <= src.length
+        terminates?
+    {
         transition src[e - 1] <= 32 {
             true -> walk(src, start, e - 1),
             _ -> e
@@ -111,64 +211,143 @@ machine trim_span_end(src: @[u8], start: u64, end: u64) -> u64 terminates? {
     }
 }
 
-machine split_name_and_args(src: @[u8], s0: u64, l0: u64) -> NameArgsSpan terminates? {
+machine split_name_and_args(
+    src: @[u8],
+    s0: u64,
+    l0: u64
+) -> NameArgsSpan
+    terminates?
+{
     transition s0 <= src.length && l0 <= src.length - s0 && l0 > 0 {
         true -> do_split(src, s0, s0 + l0),
         _ -> NameArgsSpan { name_s: 0, name_l: 0, args_s: 0, args_l: 0 }
     }
-    machine do_split(src: @[u8], s0: u64, e0: u64) -> NameArgsSpan
-    requires s0 <= e0, e0 <= src.length terminates? {
+    machine do_split(
+        src: @[u8],
+        s0: u64,
+        e0: u64
+    ) -> NameArgsSpan
+        requires s0 <= e0, e0 <= src.length
+        terminates?
+    {
         let s: u64 = trim_span_start(src, s0, e0);
         let e: u64 = trim_span_end(src, s, e0);
         let lt: u64 = find_byte_in_span(src, s, e, 60);
         let ne: u64 = trim_span_end(src, s, lt);
         let has_args: bool = e <= src.length && lt < e && e > lt + 1 && src[e - 1] == 62;
-        let a_s: u64 = match has_args { true -> trim_span_start(src, lt + 1, e - 1), _ -> 0 };
-        let a_e: u64 = match has_args { true -> trim_span_end(src, a_s, e - 1), _ -> 0 };
+        let a_s: u64 = match has_args {
+            true -> trim_span_start(src, lt + 1, e - 1),
+            _ -> 0
+        };
+        let a_e: u64 = match has_args {
+            true -> trim_span_end(src, a_s, e - 1),
+            _ -> 0
+        };
         NameArgsSpan {
             name_s: s,
-            name_l: match ne >= s { true -> ne - s, _ -> 0 },
+            name_l: match ne >= s {
+                true -> ne - s,
+                _ -> 0
+            },
             args_s: a_s,
-            args_l: match has_args && a_e >= a_s { true -> a_e - a_s, _ -> 0 }
+            args_l: match has_args && a_e >= a_s {
+                true -> a_e - a_s,
+                _ -> 0
+            }
         }
     }
 }
 
-machine nth_comma_span(src: @[u8], s0: u64, l0: u64, nth: u64) -> NameArgsSpan terminates? {
+machine nth_comma_span(
+    src: @[u8],
+    s0: u64,
+    l0: u64,
+    nth: u64
+) -> NameArgsSpan
+    terminates?
+{
     transition s0 <= src.length && l0 <= src.length - s0 && l0 > 0 {
         true -> walk(src, s0, s0 + l0, 0, nth),
         _ -> NameArgsSpan { name_s: 0, name_l: 0, args_s: 0, args_l: 0 }
     }
-    machine walk(src: @[u8], cur: u64, end: u64, idx: u64, nth: u64) -> NameArgsSpan
-    requires end <= src.length terminates? {
+    machine walk(
+        src: @[u8],
+        cur: u64,
+        end: u64,
+        idx: u64,
+        nth: u64
+    ) -> NameArgsSpan
+        requires end <= src.length
+        terminates?
+    {
         let s: u64 = trim_span_start(src, cur, end);
         transition s < end && idx < 16 {
             true -> step(src, s, end, idx, nth),
             _ -> NameArgsSpan { name_s: 0, name_l: 0, args_s: 0, args_l: 0 }
         }
     }
-    machine step(src: @[u8], s: u64, end: u64, idx: u64, nth: u64) -> NameArgsSpan
-    requires s < end, end <= src.length, idx < 16 terminates? {
+    machine step(
+        src: @[u8],
+        s: u64,
+        end: u64,
+        idx: u64,
+        nth: u64
+    ) -> NameArgsSpan
+        requires s < end, end <= src.length, idx < 16
+        terminates?
+    {
         let comma: u64 = find_top_comma(src, s, end);
         let ae: u64 = trim_span_end(src, s, comma);
-        let next_c: u64 = match comma < end { true -> comma + 1, _ -> end };
+        let next_c: u64 = match comma < end {
+            true -> comma + 1,
+            _ -> end
+        };
         transition idx == nth {
-            true -> NameArgsSpan { name_s: s, name_l: match ae >= s { true -> ae - s, _ -> 0 }, args_s: 0, args_l: 0 },
+            true ->
+                NameArgsSpan {
+                    name_s: s,
+                    name_l: match ae >= s {
+                        true -> ae - s,
+                        _ -> 0
+                    },
+                    args_s: 0,
+                    args_l: 0
+                },
             _ -> walk(src, next_c, end, idx + 1, nth)
         }
     }
-    machine find_top_comma(src: @[u8], start: u64, end: u64) -> u64
-    requires end <= src.length terminates? {
+    machine find_top_comma(
+        src: @[u8],
+        start: u64,
+        end: u64
+    ) -> u64
+        requires end <= src.length
+        terminates?
+    {
         scan(src, start, end, 0)
-        machine scan(src: @[u8], i: u64, end: u64, d: u64) -> u64
-        requires end <= src.length terminates? {
+        machine scan(
+            src: @[u8],
+            i: u64,
+            end: u64,
+            d: u64
+        ) -> u64
+            requires end <= src.length
+            terminates?
+        {
             transition i < end {
                 true -> st(src, i, end, d),
                 _ -> end
             }
         }
-        machine st(src: @[u8], i: u64, end: u64, d: u64) -> u64
-        requires i < end, end <= src.length terminates? {
+        machine st(
+            src: @[u8],
+            i: u64,
+            end: u64,
+            d: u64
+        ) -> u64
+            requires i < end, end <= src.length
+            terminates?
+        {
             let b: u8 = src[i];
             transition {
                 d == 0 && b == 44 -> i,
@@ -180,7 +359,12 @@ machine nth_comma_span(src: @[u8], s0: u64, l0: u64, nth: u64) -> NameArgsSpan t
     }
 }
 
-machine has_stub_members(prog: @|pops|::ProgramArena, d: |ptab|::Decl) -> bool terminates? {
+machine has_stub_members(
+    prog: @|pops|::ProgramArena,
+    d: |ptab|::Decl
+) -> bool
+    terminates?
+{
     let first: u64 = d.first_member;
     transition {
         d.member_count == 0 || first == 0 -> false,
@@ -189,21 +373,46 @@ machine has_stub_members(prog: @|pops|::ProgramArena, d: |ptab|::Decl) -> bool t
     }
 }
 
-machine find_data_before(src: @[u8], prog: @|pops|::ProgramArena, start: u64, len: u64, max_did: u64) -> u64 terminates? {
+machine find_data_before(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    start: u64,
+    len: u64,
+    max_did: u64
+) -> u64
+    terminates?
+{
     walk(src, prog, start, len, max_did, 1)
-    machine walk(src: @[u8], prog: @|pops|::ProgramArena, start: u64, len: u64, max_did: u64, i: u64) -> u64 terminates? {
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        start: u64,
+        len: u64,
+        max_did: u64,
+        i: u64
+    ) -> u64
+        terminates?
+    {
         transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
             true -> step(src, prog, start, len, max_did, i),
             _ -> 0
         }
     }
-    machine step(src: @[u8], prog: @|pops|::ProgramArena, start: u64, len: u64, max_did: u64, i: u64) -> u64
-    requires i < |arena|::MAX_DECLS terminates? {
+    machine step(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        start: u64,
+        len: u64,
+        max_did: u64,
+        i: u64
+    ) -> u64
+        requires i < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[i];
         let afid: u64 = prog.mods.active_fid;
         let fid_ok: bool = afid == 0 || d.file_id == afid;
-        let is_stub: bool = i > max_did && d.byte_size > 0
-            && (d.member_count == 0 || has_stub_members(prog, d));
+        let is_stub: bool = i > max_did && d.byte_size > 0 && (d.member_count == 0 || has_stub_members(prog, d));
         let ord_ok: bool = i < max_did || is_stub;
         let name_ok: bool = match d.name_len == 0 {
             true -> d.name_start == |arena|::fnv1a_span(src, start, len),
@@ -216,18 +425,36 @@ machine find_data_before(src: @[u8], prog: @|pops|::ProgramArena, start: u64, le
     }
 }
 
-machine skip_ws_and_comments(src: @[u8], cur: u64, end: u64) -> u64
-requires end <= src.length terminates? {
+machine skip_ws_and_comments(
+    src: @[u8],
+    cur: u64,
+    end: u64
+) -> u64
+    requires end <= src.length
+    terminates?
+{
     walk_ws(src, cur, end)
-    machine walk_ws(src: @[u8], i: u64, end: u64) -> u64
-    requires end <= src.length terminates? {
+    machine walk_ws(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> u64
+        requires end <= src.length
+        terminates?
+    {
         transition i < end {
             true -> chk_ws(src, i, end),
             _ -> end
         }
     }
-    machine chk_ws(src: @[u8], i: u64, end: u64) -> u64
-    requires i < end, end <= src.length terminates? {
+    machine chk_ws(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> u64
+        requires i < end, end <= src.length
+        terminates?
+    {
         let c: u8 = src[i];
         transition {
             c <= 32 -> walk_ws(src, i + 1, end),
@@ -236,29 +463,57 @@ requires end <= src.length terminates? {
             _ -> i
         }
     }
-    machine skip_nl(src: @[u8], i: u64, end: u64) -> u64
-    requires end <= src.length terminates? {
+    machine skip_nl(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> u64
+        requires end <= src.length
+        terminates?
+    {
         transition i < end {
             true -> step_nl(src, i, end),
             _ -> end
         }
     }
-    machine step_nl(src: @[u8], i: u64, end: u64) -> u64
-    requires i < end, end <= src.length terminates? {
+    machine step_nl(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> u64
+        requires i < end, end <= src.length
+        terminates?
+    {
         transition src[i] == 10 {
             true -> walk_ws(src, i + 1, end),
             _ -> skip_nl(src, i + 1, end)
         }
     }
-    machine skip_blk(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> u64
-    requires end <= src.length terminates? {
+    machine skip_blk(
+        src: @[u8],
+        open_pos: u64,
+        i: u64,
+        end: u64,
+        cdepth: u64
+    ) -> u64
+        requires end <= src.length
+        terminates?
+    {
         transition i < end {
             true -> step_blk(src, open_pos, i, end, cdepth),
             _ -> open_pos
         }
     }
-    machine step_blk(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> u64
-    requires i < end, end <= src.length terminates? {
+    machine step_blk(
+        src: @[u8],
+        open_pos: u64,
+        i: u64,
+        end: u64,
+        cdepth: u64
+    ) -> u64
+        requires i < end, end <= src.length
+        terminates?
+    {
         let c: u8 = src[i];
         transition {
             c == 47 && i + 1 < end && src[i + 1] == 42 && cdepth < 1000000 -> skip_blk(src, open_pos, i + 2, end, cdepth + 1),
@@ -269,7 +524,13 @@ requires end <= src.length terminates? {
     }
 }
 
-machine resolve_scalar_tid(src: @[u8], start: u64, len: u64) -> u16 terminates? {
+machine resolve_scalar_tid(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> u16
+    terminates?
+{
     transition {
         start >= 1000000000 -> 0,
         len == 2 && start + 2 <= src.length -> r2(src, start),
@@ -279,8 +540,13 @@ machine resolve_scalar_tid(src: @[u8], start: u64, len: u64) -> u16 terminates? 
         len == 7 && start + 7 <= src.length -> r7(src, start),
         _ -> 0
     }
-    machine r2(src: @[u8], s: u64) -> u16
-    requires s < 1000000000, s + 2 <= src.length terminates? {
+    machine r2(
+        src: @[u8],
+        s: u64
+    ) -> u16
+        requires s < 1000000000, s + 2 <= src.length
+        terminates?
+    {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
         transition {
@@ -289,8 +555,13 @@ machine resolve_scalar_tid(src: @[u8], start: u64, len: u64) -> u16 terminates? 
             _ -> 0
         }
     }
-    machine r3(src: @[u8], s: u64) -> u16
-    requires s < 1000000000, s + 3 <= src.length terminates? {
+    machine r3(
+        src: @[u8],
+        s: u64
+    ) -> u16
+        requires s < 1000000000, s + 3 <= src.length
+        terminates?
+    {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
         let b2: u8 = src[s + 2];
@@ -302,38 +573,79 @@ machine resolve_scalar_tid(src: @[u8], start: u64, len: u64) -> u16 terminates? 
             b0 == 105 && b1 == 51 && b2 == 50 -> 15,
             b0 == 105 && b1 == 54 && b2 == 52 -> 16,
             b0 == 73 && b1 == 110 && b2 == 116 -> 20,
-            b0 == 78 && b1 == 97 && b2 == 116  -> 21,
-            b0 == 82 && b1 == 97 && b2 == 116  -> 22,
-            b0 == 102 && b1 == 51 && b2 == 50  -> 25,
-            b0 == 102 && b1 == 54 && b2 == 52  -> 26,
+            b0 == 78 && b1 == 97 && b2 == 116 -> 21,
+            b0 == 82 && b1 == 97 && b2 == 116 -> 22,
+            b0 == 102 && b1 == 51 && b2 == 50 -> 25,
+            b0 == 102 && b1 == 54 && b2 == 52 -> 26,
             _ -> 0
         }
     }
-    machine r4(src: @[u8], s: u64) -> u16
-    requires s < 1000000000, s + 4 <= src.length terminates? {
-        match src[s] == 98 && src[s + 1] == 111 && src[s + 2] == 111 && src[s + 3] == 108 { true -> 2, _ -> 0 }
+    machine r4(
+        src: @[u8],
+        s: u64
+    ) -> u16
+        requires s < 1000000000, s + 4 <= src.length
+        terminates?
+    {
+        match src[s] == 98 && src[s + 1] == 111 && src[s + 2] == 111 && src[s + 3] == 108 {
+            true -> 2,
+            _ -> 0
+        }
     }
-    machine r5(src: @[u8], s: u64) -> u16
-    requires s < 1000000000, s + 5 <= src.length terminates? {
-        match src[s] == 78 && src[s + 1] == 101 && src[s + 2] == 118 && src[s + 3] == 101 && src[s + 4] == 114 { true -> 17, _ -> 0 }
+    machine r5(
+        src: @[u8],
+        s: u64
+    ) -> u16
+        requires s < 1000000000, s + 5 <= src.length
+        terminates?
+    {
+        match src[s] == 78 && src[s + 1] == 101 && src[s + 2] == 118 && src[s + 3] == 101 && src[s + 4] == 114 {
+            true -> 17,
+            _ -> 0
+        }
     }
-    machine r7(src: @[u8], s: u64) -> u16
-    requires s < 1000000000, s + 7 <= src.length terminates? {
+    machine r7(
+        src: @[u8],
+        s: u64
+    ) -> u16
+        requires s < 1000000000, s + 7 <= src.length
+        terminates?
+    {
         let k_addr: [u8; 7] = "address";
-        match span_eq_lit(src, s, 7, @k_addr[..]) { true -> 24, _ -> 0 }
+        match span_eq_lit(src, s, 7, @k_addr[..]) {
+            true -> 24,
+            _ -> 0
+        }
     }
 }
 
-machine lookup_decl_layout_flags(prog: @|pops|::ProgramArena, did: u64) -> u8 terminates? {
+machine lookup_decl_layout_flags(
+    prog: @|pops|::ProgramArena,
+    did: u64
+) -> u8
+    terminates?
+{
     walk(prog, did, 32)
-    machine walk(prog: @|pops|::ProgramArena, did: u64, i: u64) -> u8 terminates? {
+    machine walk(
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        i: u64
+    ) -> u8
+        terminates?
+    {
         transition i <= prog.type_count && i < |arena|::MAX_TYPES {
             true -> step(prog, did, i),
             _ -> 0
         }
     }
-    machine step(prog: @|pops|::ProgramArena, did: u64, i: u64) -> u8
-    requires i < |arena|::MAX_TYPES terminates? {
+    machine step(
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        i: u64
+    ) -> u8
+        requires i < |arena|::MAX_TYPES
+        terminates?
+    {
         let te: |ptab|::TypeEntry = prog.types[i];
         transition (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && te.decl_id == did {
             true -> te.layout_flags,
@@ -342,19 +654,31 @@ machine lookup_decl_layout_flags(prog: @|pops|::ProgramArena, did: u64) -> u8 te
     }
 }
 
-machine plan_entry_byte_span(prog: @|pops|::ProgramArena, td: u64, e_slot: u64) -> u64
-requires td < |arena|::MAX_DECLS, e_slot < 256 terminates? {
+machine plan_entry_byte_span(
+    prog: @|pops|::ProgramArena,
+    td: u64,
+    e_slot: u64
+) -> u64
+    requires td < |arena|::MAX_DECLS, e_slot < 256
+    terminates?
+{
     let kind: u8 = prog.layout_plans.entry_kind[e_slot];
     let fkey: u64 = prog.layout_plans.entry_field_key[e_slot] as u64;
     let fm: u64 = prog.decls[td].first_member;
     let mc: u64 = prog.decls[td].member_count;
     transition {
         kind == |arena|::FPLAN_BITS -> (((prog.layout_plans.entry_aux[e_slot] >> 32) & 255) / 8),
-        kind == |arena|::FPLAN_AT && fkey < mc && fm <= |arena|::MAX_MEMBERS && fkey < |arena|::MAX_MEMBERS && fm + fkey < |arena|::MAX_MEMBERS -> read_f_sz(prog, fm + fkey),
+        kind == |arena|::FPLAN_AT && fkey < mc && fm <= |arena|::MAX_MEMBERS && fkey < |arena|::MAX_MEMBERS && fm + fkey < |arena|::MAX_MEMBERS ->
+            read_f_sz(prog, fm + fkey),
         _ -> 0
     }
-    machine read_f_sz(prog: @|pops|::ProgramArena, m_slot: u64) -> u64
-    requires m_slot < |arena|::MAX_MEMBERS terminates? {
+    machine read_f_sz(
+        prog: @|pops|::ProgramArena,
+        m_slot: u64
+    ) -> u64
+        requires m_slot < |arena|::MAX_MEMBERS
+        terminates?
+    {
         let fty: u64 = prog.members[m_slot].type_id as u64;
         transition fty > 0 && fty < |arena|::MAX_TYPES {
             true -> prog.types[fty].byte_size,
@@ -363,8 +687,15 @@ requires td < |arena|::MAX_DECLS, e_slot < 256 terminates? {
     }
 }
 
-machine plan_entry_overlaps(prog: @|pops|::ProgramArena, td: u64, fe: u64, k: u64) -> bool
-requires td < |arena|::MAX_DECLS, fe < 256, k < 256, fe + k < 256 terminates? {
+machine plan_entry_overlaps(
+    prog: @|pops|::ProgramArena,
+    td: u64,
+    fe: u64,
+    k: u64
+) -> bool
+    requires td < |arena|::MAX_DECLS, fe < 256, k < 256, fe + k < 256
+    terminates?
+{
     let cur_slot: u64 = fe + k;
     let ck: u8 = prog.layout_plans.entry_kind[cur_slot];
     let c_off: u64 = prog.layout_plans.entry_offset[cur_slot];
@@ -372,29 +703,71 @@ requires td < |arena|::MAX_DECLS, fe < 256, k < 256, fe + k < 256 terminates? {
     let c_aux: u64 = prog.layout_plans.entry_aux[cur_slot];
     let c_w: u64 = prog.layout_plans.entry_width[cur_slot] as u64;
     walk(prog, td, fe, k, ck, c_off, c_sz, c_aux, c_w, 0)
-    machine walk(prog: @|pops|::ProgramArena, td: u64, fe: u64, lim: u64, ck: u8, c_off: u64, c_sz: u64, c_aux: u64, c_w: u64, j: u64) -> bool
-    requires td < |arena|::MAX_DECLS, fe < 256, lim < 256 terminates? {
+    machine walk(
+        prog: @|pops|::ProgramArena,
+        td: u64,
+        fe: u64,
+        lim: u64,
+        ck: u8,
+        c_off: u64,
+        c_sz: u64,
+        c_aux: u64,
+        c_w: u64,
+        j: u64
+    ) -> bool
+        requires td < |arena|::MAX_DECLS, fe < 256, lim < 256
+        terminates?
+    {
         transition j < lim && fe + j < 256 {
             true -> step(prog, td, fe, lim, ck, c_off, c_sz, c_aux, c_w, j, fe + j),
             _ -> false
         }
     }
-    machine step(prog: @|pops|::ProgramArena, td: u64, fe: u64, lim: u64, ck: u8, c_off: u64, c_sz: u64, c_aux: u64, c_w: u64, j: u64, j_slot: u64) -> bool
-    requires td < |arena|::MAX_DECLS, fe < 256, lim < 256, j < 256, j_slot < 256 terminates? {
+    machine step(
+        prog: @|pops|::ProgramArena,
+        td: u64,
+        fe: u64,
+        lim: u64,
+        ck: u8,
+        c_off: u64,
+        c_sz: u64,
+        c_aux: u64,
+        c_w: u64,
+        j: u64,
+        j_slot: u64
+    ) -> bool
+        requires td < |arena|::MAX_DECLS, fe < 256, lim < 256, j < 256, j_slot < 256
+        terminates?
+    {
         let jk: u8 = prog.layout_plans.entry_kind[j_slot];
         let j_off: u64 = prog.layout_plans.entry_offset[j_slot];
         let j_sz: u64 = plan_entry_byte_span(prog, td, j_slot);
         let both_bits: bool = ck == |arena|::FPLAN_BITS && jk == |arena|::FPLAN_BITS;
-        let bit_ov: bool = both_bits && bits_overlap(c_off, c_aux, c_w, j_off, prog.layout_plans.entry_aux[j_slot], prog.layout_plans.entry_width[j_slot] as u64);
-        let byte_ov: bool = !both_bits && c_sz > 0 && j_sz > 0
-            && c_off <= 1000000 && j_off <= 1000000 && c_sz <= 1000000 && j_sz <= 1000000
-            && c_off < j_off + j_sz && j_off < c_off + c_sz;
+        let bit_ov: bool = both_bits && bits_overlap(
+            c_off,
+            c_aux,
+            c_w,
+            j_off,
+            prog.layout_plans.entry_aux[j_slot],
+            prog.layout_plans.entry_width[j_slot] as u64
+        );
+        let byte_ov: bool = !both_bits && c_sz > 0 && j_sz > 0 && c_off <= 1000000 && j_off <= 1000000 && c_sz <= 1000000 && j_sz <= 1000000 && c_off < j_off + j_sz
+            && j_off < c_off + c_sz;
         transition bit_ov || byte_ov {
             true -> true,
             _ -> walk(prog, td, fe, lim, ck, c_off, c_sz, c_aux, c_w, j + 1)
         }
     }
-    machine bits_overlap(a_off: u64, a_aux: u64, a_w: u64, b_off: u64, b_aux: u64, b_w: u64) -> bool terminates? {
+    machine bits_overlap(
+        a_off: u64,
+        a_aux: u64,
+        a_w: u64,
+        b_off: u64,
+        b_aux: u64,
+        b_w: u64
+    ) -> bool
+        terminates?
+    {
         let a_dl: u64 = (a_aux >> 16) & 65535;
         let b_dl: u64 = (b_aux >> 16) & 65535;
         let ok_rng: bool = a_w > 0 && b_w > 0 && a_off <= 1000000 && b_off <= 1000000 && a_dl < 64 && b_dl < 64 && a_w <= 64 && b_w <= 64;
@@ -409,26 +782,63 @@ requires td < |arena|::MAX_DECLS, fe < 256, k < 256, fe + k < 256 terminates? {
     }
 }
 
-machine plan_covers_field(prog: @|pops|::ProgramArena, fe: u64, ec: u64, fkey: u64, want_bits: u64) -> bool
-requires fe < 256, ec < 256 terminates? {
+machine plan_covers_field(
+    prog: @|pops|::ProgramArena,
+    fe: u64,
+    ec: u64,
+    fkey: u64,
+    want_bits: u64
+) -> bool
+    requires fe < 256, ec < 256
+    terminates?
+{
     walk(prog, fe, ec, fkey, want_bits, 0, 0, 0, false)
-    machine walk(prog: @|pops|::ProgramArena, fe: u64, ec: u64, fkey: u64, want_bits: u64, k: u64, at_cnt: u64, src_mask: u64, bad: bool) -> bool
-    requires fe < 256, ec < 256 terminates? {
+    machine walk(
+        prog: @|pops|::ProgramArena,
+        fe: u64,
+        ec: u64,
+        fkey: u64,
+        want_bits: u64,
+        k: u64,
+        at_cnt: u64,
+        src_mask: u64,
+        bad: bool
+    ) -> bool
+        requires fe < 256, ec < 256
+        terminates?
+    {
         transition {
             bad -> false,
             k < ec && fe + k < 256 -> step(prog, fe, ec, fkey, want_bits, k, fe + k, at_cnt, src_mask, bad),
             _ -> ((at_cnt == 1 && src_mask == 0) || (at_cnt == 0 && want_bits > 0 && want_bits <= 64 && src_mask == mask_w(want_bits)))
         }
     }
-    machine mask_w(w: u64) -> u64 terminates? {
+    machine mask_w(
+        w: u64
+    ) -> u64
+        terminates?
+    {
         transition {
             w >= 64 -> 18446744073709551615u64,
             w == 0 -> 0u64,
             _ -> ((1u64 << w) - 1u64)
         }
     }
-    machine step(prog: @|pops|::ProgramArena, fe: u64, ec: u64, fkey: u64, want_bits: u64, k: u64, slot: u64, at_cnt: u64, src_mask: u64, bad: bool) -> bool
-    requires fe < 256, ec < 256, k < 256, slot < 256 terminates? {
+    machine step(
+        prog: @|pops|::ProgramArena,
+        fe: u64,
+        ec: u64,
+        fkey: u64,
+        want_bits: u64,
+        k: u64,
+        slot: u64,
+        at_cnt: u64,
+        src_mask: u64,
+        bad: bool
+    ) -> bool
+        requires fe < 256, ec < 256, k < 256, slot < 256
+        terminates?
+    {
         let hit: bool = (prog.layout_plans.entry_field_key[slot] as u64) == fkey;
         let ek: u8 = prog.layout_plans.entry_kind[slot];
         let ew: u64 = prog.layout_plans.entry_width[slot] as u64;
@@ -436,22 +846,45 @@ requires fe < 256, ec < 256 terminates? {
         let is_at: bool = hit && ek != |arena|::FPLAN_BITS && ek != |arena|::FPLAN_NONE;
         let is_bits: bool = hit && ek == |arena|::FPLAN_BITS;
         let bit_bad: bool = is_bits && (at_cnt > 0 || want_bits == 0 || want_bits > 64 || ew == 0 || sl >= want_bits || ew > want_bits - sl);
-        let fmask: u64 = match is_bits && !bit_bad && sl < 64 && ew <= 64 - sl { true -> (mask_w(ew + sl) ^ mask_w(sl)), _ -> 0 };
+        let fmask: u64 = match is_bits && !bit_bad && sl < 64 && ew <= 64 - sl {
+            true -> (mask_w(ew + sl) ^ mask_w(sl)),
+            _ -> 0
+        };
         let ov_src: bool = is_bits && !bit_bad && (src_mask & fmask) != 0;
         let at_bad: bool = is_at && (at_cnt > 0 || src_mask != 0);
-        let n_at: u64 = match is_at && at_cnt < 16 { true -> at_cnt + 1, _ -> at_cnt };
-        let n_mask: u64 = match is_bits && !bit_bad { true -> (src_mask | fmask), _ -> src_mask };
-        transition { _ -> walk(prog, fe, ec, fkey, want_bits, k + 1, n_at, n_mask, bad || bit_bad || ov_src || at_bad) }
+        let n_at: u64 = match is_at && at_cnt < 16 {
+            true -> at_cnt + 1,
+            _ -> at_cnt
+        };
+        let n_mask: u64 = match is_bits && !bit_bad {
+            true -> (src_mask | fmask),
+            _ -> src_mask
+        };
+        transition {
+            _ -> walk(prog, fe, ec, fkey, want_bits, k + 1, n_at, n_mask, bad || bit_bad || ov_src || at_bad)
+        }
     }
 }
 
-public machine validate_layout_plan(prog: @mutable |pops|::ProgramArena, plan_id: u64, err_pos: u64) -> bool terminates? {
+public machine validate_layout_plan(
+    prog: @mutable |pops|::ProgramArena,
+    plan_id: u64,
+    err_pos: u64
+) -> bool
+    terminates?
+{
     transition plan_id > 0 && plan_id <= (prog.layout_plans.plan_count as u64) && plan_id < 64 {
         true -> start_v(prog, plan_id, err_pos),
         _ -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos)
     }
-    machine start_v(prog: @mutable |pops|::ProgramArena, pid: u64, err_pos: u64) -> bool
-    requires pid < 64 terminates? {
+    machine start_v(
+        prog: @mutable |pops|::ProgramArena,
+        pid: u64,
+        err_pos: u64
+    ) -> bool
+        requires pid < 64
+        terminates?
+    {
         let td: u64 = prog.layout_plans.plan_target_decl[pid] as u64;
         let al: u64 = prog.layout_plans.plan_align[pid];
         let sz: u64 = prog.layout_plans.plan_size_fixed[pid];
@@ -463,15 +896,38 @@ public machine validate_layout_plan(prog: @mutable |pops|::ProgramArena, plan_id
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos)
         }
     }
-    machine chk_entries(prog: @mutable |pops|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, k: u64, err_pos: u64) -> bool
-    requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256, fe + ec < 256, sz <= 1000000 terminates? {
+    machine chk_entries(
+        prog: @mutable |pops|::ProgramArena,
+        pid: u64,
+        td: u64,
+        sz: u64,
+        fe: u64,
+        ec: u64,
+        k: u64,
+        err_pos: u64
+    ) -> bool
+        requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256, fe + ec < 256, sz <= 1000000
+        terminates?
+    {
         transition k < ec && fe + k < 256 {
             true -> step_e(prog, pid, td, sz, fe, ec, k, fe + k, err_pos),
             _ -> start_cov(prog, pid, td, sz, fe, ec, err_pos)
         }
     }
-    machine step_e(prog: @mutable |pops|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, k: u64, slot: u64, err_pos: u64) -> bool
-    requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256, fe + ec < 256, k < 256, fe + k < 256, slot < 256, sz <= 1000000 terminates? {
+    machine step_e(
+        prog: @mutable |pops|::ProgramArena,
+        pid: u64,
+        td: u64,
+        sz: u64,
+        fe: u64,
+        ec: u64,
+        k: u64,
+        slot: u64,
+        err_pos: u64
+    ) -> bool
+        requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256, fe + ec < 256, k < 256, fe + k < 256, slot < 256, sz <= 1000000
+        terminates?
+    {
         let mc: u64 = prog.decls[td].member_count;
         let fkey: u64 = prog.layout_plans.entry_field_key[slot] as u64;
         let ek: u8 = prog.layout_plans.entry_kind[slot];
@@ -479,8 +935,7 @@ public machine validate_layout_plan(prog: @mutable |pops|::ProgramArena, plan_id
         let span: u64 = plan_entry_byte_span(prog, td, slot);
         let aux: u64 = prog.layout_plans.entry_aux[slot];
         let ew: u64 = prog.layout_plans.entry_width[slot] as u64;
-        let bits_ok: bool = ek != |arena|::FPLAN_BITS
-            || (span > 0 && span <= 8 && ew > 0 && (((aux >> 16) & 65535) + ew) <= span * 8);
+        let bits_ok: bool = ek != |arena|::FPLAN_BITS || (span > 0 && span <= 8 && ew > 0 && (((aux >> 16) & 65535) + ew) <= span * 8);
         let bounds_ok: bool = ek != |arena|::FPLAN_NONE && fkey < mc && off <= sz && span <= sz - off && bits_ok;
         let ov: bool = bounds_ok && plan_entry_overlaps(prog, td, fe, k);
         transition bounds_ok && !ov {
@@ -488,63 +943,156 @@ public machine validate_layout_plan(prog: @mutable |pops|::ProgramArena, plan_id
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos)
         }
     }
-    machine start_cov(prog: @mutable |pops|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, err_pos: u64) -> bool
-    requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256 terminates? {
+    machine start_cov(
+        prog: @mutable |pops|::ProgramArena,
+        pid: u64,
+        td: u64,
+        sz: u64,
+        fe: u64,
+        ec: u64,
+        err_pos: u64
+    ) -> bool
+        requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[td];
         transition d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS && d.first_member + d.member_count <= |arena|::MAX_MEMBERS {
             true -> walk_cov(prog, pid, td, sz, fe, ec, d.first_member, d.member_count, 0, 0, |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID, err_pos),
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos)
         }
     }
-    machine walk_cov(prog: @mutable |pops|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, fm: u64, mc: u64, f: u64, leaf_sum: u64, acc_lfl: u8, err_pos: u64) -> bool
-    requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS terminates? {
+    machine walk_cov(
+        prog: @mutable |pops|::ProgramArena,
+        pid: u64,
+        td: u64,
+        sz: u64,
+        fe: u64,
+        ec: u64,
+        fm: u64,
+        mc: u64,
+        f: u64,
+        leaf_sum: u64,
+        acc_lfl: u8,
+        err_pos: u64
+    ) -> bool
+        requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS
+        terminates?
+    {
         transition f < mc && f < |arena|::MAX_MEMBERS && fm + f < |arena|::MAX_MEMBERS {
             true -> step_cov(prog, pid, td, sz, fe, ec, fm, mc, f, fm + f, leaf_sum, acc_lfl, err_pos),
             _ -> commit_v(prog, pid, td, sz, leaf_sum, acc_lfl)
         }
     }
-    machine step_cov(prog: @mutable |pops|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, fm: u64, mc: u64, f: u64, m_slot: u64, leaf_sum: u64, acc_lfl: u8, err_pos: u64) -> bool
-    requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, f < |arena|::MAX_MEMBERS, m_slot < |arena|::MAX_MEMBERS terminates? {
+    machine step_cov(
+        prog: @mutable |pops|::ProgramArena,
+        pid: u64,
+        td: u64,
+        sz: u64,
+        fe: u64,
+        ec: u64,
+        fm: u64,
+        mc: u64,
+        f: u64,
+        m_slot: u64,
+        leaf_sum: u64,
+        acc_lfl: u8,
+        err_pos: u64
+    ) -> bool
+        requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, f < |arena|::MAX_MEMBERS, m_slot < |arena|::MAX_MEMBERS
+        terminates?
+    {
         let is_er: bool = (prog.member_flags[m_slot] & |arena|::MEMBER_ERASED) != 0;
         let fty: u64 = prog.members[m_slot].type_id as u64;
-        let fsz: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES { true -> prog.types[fty].byte_size, _ -> 0 };
-        let flfl: u8 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES { true -> prog.types[fty].layout_flags, _ -> |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID };
-        let fbits: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES && prog.types[fty].bit_width > 0 { true -> prog.types[fty].bit_width, _ -> match fsz <= 8 { true -> fsz * 8, _ -> 0 } };
+        let fsz: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES {
+            true -> prog.types[fty].byte_size,
+            _ -> 0
+        };
+        let flfl: u8 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES {
+            true -> prog.types[fty].layout_flags,
+            _ -> |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID
+        };
+        let fbits: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES && prog.types[fty].bit_width > 0 {
+            true -> prog.types[fty].bit_width,
+            _ ->
+                match fsz <= 8 {
+                    true -> fsz * 8,
+                    _ -> 0
+                }
+        };
         let cov: bool = is_er || plan_covers_field(prog, fe, ec, f, fbits);
-        let n_sum: u64 = match leaf_sum <= 1000000 && fsz <= 1000000 { true -> leaf_sum + fsz, _ -> leaf_sum };
+        let n_sum: u64 = match leaf_sum <= 1000000 && fsz <= 1000000 {
+            true -> leaf_sum + fsz,
+            _ -> leaf_sum
+        };
         transition cov {
             true -> walk_cov(prog, pid, td, sz, fe, ec, fm, mc, f + 1, n_sum, acc_lfl & flfl, err_pos),
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos)
         }
     }
-    machine commit_v(prog: @mutable |pops|::ProgramArena, pid: u64, td: u64, sz: u64, leaf_sum: u64, acc_lfl: u8) -> bool
-    requires pid < 64, td < |arena|::MAX_DECLS terminates? {
+    machine commit_v(
+        prog: @mutable |pops|::ProgramArena,
+        pid: u64,
+        td: u64,
+        sz: u64,
+        leaf_sum: u64,
+        acc_lfl: u8
+    ) -> bool
+        requires pid < 64, td < |arena|::MAX_DECLS
+        terminates?
+    {
         let has_inv: bool = prog.decls[td].contract_count > 0 || prog.decls[td].req_count > 0;
         let no_pad: bool = leaf_sum == sz && (acc_lfl & |arena|::TYF_NO_PADDING) != 0;
         let all_bits: bool = !has_inv && (acc_lfl & |arena|::TYF_ALL_BITS_VALID) != 0;
         let base_fl: u8 = prog.layout_plans.plan_flags[pid] | |arena|::LPF_VALIDATED;
-        let f1: u8 = match no_pad { true -> base_fl | |arena|::LPF_NO_PADDING, _ -> base_fl };
-        let f2: u8 = match all_bits { true -> f1 | |arena|::LPF_ALL_BITS_VALID, _ -> f1 };
+        let f1: u8 = match no_pad {
+            true -> base_fl | |arena|::LPF_NO_PADDING,
+            _ -> base_fl
+        };
+        let f2: u8 = match all_bits {
+            true -> f1 | |arena|::LPF_ALL_BITS_VALID,
+            _ -> f1
+        };
         prog.layout_plans.plan_flags[pid] = f2;
         true
     }
 }
 
-public machine build_and_intern_layout_storage(prog: @mutable |pops|::ProgramArena, td: u64, policy_kind: u16, err_pos: u64) -> u16 terminates? {
+public machine build_and_intern_layout_storage(
+    prog: @mutable |pops|::ProgramArena,
+    td: u64,
+    policy_kind: u16,
+    err_pos: u64
+) -> u16
+    terminates?
+{
     transition td > 0 && td <= prog.decl_count && td < |arena|::MAX_DECLS && prog.decls[td].kind == |arena|::DECL_DATA && (prog.decls[td].flags & |arena|::FLAG_IS_SUM) == 0 {
         true -> check_existing(prog, td, policy_kind, err_pos),
         _ -> 0
     }
-    machine check_existing(prog: @mutable |pops|::ProgramArena, td: u64, pkind: u16, err_pos: u64) -> u16
-    requires td < |arena|::MAX_DECLS terminates? {
+    machine check_existing(
+        prog: @mutable |pops|::ProgramArena,
+        td: u64,
+        pkind: u16,
+        err_pos: u64
+    ) -> u16
+        requires td < |arena|::MAX_DECLS
+        terminates?
+    {
         let ex: u16 = |arena|::lookup_layout_plan(@prog.layout_plans, td as u16, pkind);
         transition ex > 0 && (ex as u64) < 64 {
             true -> intern_from_plan(prog, td, ex as u64),
             _ -> build_entries(prog, td, pkind, err_pos)
         }
     }
-    machine build_entries(prog: @mutable |pops|::ProgramArena, td: u64, pkind: u16, err_pos: u64) -> u16
-    requires td < |arena|::MAX_DECLS terminates? {
+    machine build_entries(
+        prog: @mutable |pops|::ProgramArena,
+        td: u64,
+        pkind: u16,
+        err_pos: u64
+    ) -> u16
+        requires td < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[td];
         let fe: u64 = (prog.layout_plans.entry_count as u64) + 1;
         transition d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= 64 && d.first_member + d.member_count <= |arena|::MAX_MEMBERS && fe < 256 {
@@ -552,81 +1100,208 @@ public machine build_and_intern_layout_storage(prog: @mutable |pops|::ProgramAre
             _ -> 0
         }
     }
-    machine walk_f(prog: @mutable |pops|::ProgramArena, td: u64, pkind: u16, fm: u64, mc: u64, fe: u64, k: u64, cur_off: u64, max_al: u64, err_pos: u64) -> u16
-    requires td < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256 terminates? {
+    machine walk_f(
+        prog: @mutable |pops|::ProgramArena,
+        td: u64,
+        pkind: u16,
+        fm: u64,
+        mc: u64,
+        fe: u64,
+        k: u64,
+        cur_off: u64,
+        max_al: u64,
+        err_pos: u64
+    ) -> u16
+        requires td < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256
+        terminates?
+    {
         transition k < mc && fm + k < |arena|::MAX_MEMBERS {
             true -> step_f(prog, td, pkind, fm, mc, fe, k, fm + k, cur_off, max_al, err_pos),
             _ -> commit_plan(prog, td, pkind, fe, cur_off, max_al, err_pos)
         }
     }
-    machine step_f(prog: @mutable |pops|::ProgramArena, td: u64, pkind: u16, fm: u64, mc: u64, fe: u64, k: u64, m_slot: u64, cur_off: u64, max_al: u64, err_pos: u64) -> u16
-    requires td < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256, k < 64, m_slot < |arena|::MAX_MEMBERS terminates? {
+    machine step_f(
+        prog: @mutable |pops|::ProgramArena,
+        td: u64,
+        pkind: u16,
+        fm: u64,
+        mc: u64,
+        fe: u64,
+        k: u64,
+        m_slot: u64,
+        cur_off: u64,
+        max_al: u64,
+        err_pos: u64
+    ) -> u16
+        requires td < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256, k < 64, m_slot < |arena|::MAX_MEMBERS
+        terminates?
+    {
         let is_er: bool = (prog.member_flags[m_slot] & |arena|::MEMBER_ERASED) != 0;
         let fty: u64 = prog.members[m_slot].type_id as u64;
-        let fsz: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES { true -> prog.types[fty].byte_size, _ -> 0 };
-        let fal: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES && prog.types[fty].align > 0 { true -> prog.types[fty].align, _ -> 1 };
-        let off: u64 = match pkind == 2 { true -> cur_off, _ -> |arena|::align_up(cur_off, fal) };
-        let next_al: u64 = match pkind == 2 { true -> 1, _ -> match fal > max_al { true -> fal, _ -> max_al } };
+        let fsz: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES {
+            true -> prog.types[fty].byte_size,
+            _ -> 0
+        };
+        let fal: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES && prog.types[fty].align > 0 {
+            true -> prog.types[fty].align,
+            _ -> 1
+        };
+        let off: u64 = match pkind == 2 {
+            true -> cur_off,
+            _ -> |arena|::align_up(cur_off, fal)
+        };
+        let next_al: u64 = match pkind == 2 {
+            true -> 1,
+            _ ->
+                match fal > max_al {
+                    true -> fal,
+                    _ -> max_al
+                }
+        };
         let ok_e: bool = is_er || |arena|::push_layout_entry(@mutable prog.layout_plans, k as u16, |arena|::FPLAN_AT, off, 0, 0) > 0;
-        let n_off: u64 = match !is_er && off <= 1000000 && fsz <= 1000000 { true -> off + fsz, _ -> cur_off };
+        let n_off: u64 = match !is_er && off <= 1000000 && fsz <= 1000000 {
+            true -> off + fsz,
+            _ -> cur_off
+        };
         transition ok_e {
             true -> walk_f(prog, td, pkind, fm, mc, fe, k + 1, n_off, next_al, err_pos),
             _ -> 0
         }
     }
-    machine commit_plan(prog: @mutable |pops|::ProgramArena, td: u64, pkind: u16, fe: u64, cur_off: u64, max_al: u64, err_pos: u64) -> u16
-    requires td < |arena|::MAX_DECLS, fe < 256 terminates? {
+    machine commit_plan(
+        prog: @mutable |pops|::ProgramArena,
+        td: u64,
+        pkind: u16,
+        fe: u64,
+        cur_off: u64,
+        max_al: u64,
+        err_pos: u64
+    ) -> u16
+        requires td < |arena|::MAX_DECLS, fe < 256
+        terminates?
+    {
         let ec_now: u64 = prog.layout_plans.entry_count as u64;
-        let cnt: u64 = match ec_now + 1 >= fe && (ec_now + 1) - fe < 256 { true -> (ec_now + 1) - fe, _ -> 0 };
-        let eff_al: u64 = match pkind == 2 { true -> 1, _ -> max_al };
-        let total: u64 = match pkind == 2 { true -> cur_off, _ -> |arena|::align_up(cur_off, eff_al) };
-        let pfl: u8 = match pkind == 2 { true -> |arena|::LPF_PACKED, _ -> 0 };
-        let pid: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, td as u16, pkind, |arena|::BYTE_ORDER_NATIVE, pfl, total, eff_al, fe as u16, (cnt & 255) as u8);
+        let cnt: u64 = match ec_now + 1 >= fe && (ec_now + 1) - fe < 256 {
+            true -> (ec_now + 1) - fe,
+            _ -> 0
+        };
+        let eff_al: u64 = match pkind == 2 {
+            true -> 1,
+            _ -> max_al
+        };
+        let total: u64 = match pkind == 2 {
+            true -> cur_off,
+            _ -> |arena|::align_up(cur_off, eff_al)
+        };
+        let pfl: u8 = match pkind == 2 {
+            true -> |arena|::LPF_PACKED,
+            _ -> 0
+        };
+        let pid: u16 = |arena|::push_layout_plan(
+            @mutable prog.layout_plans,
+            td as u16,
+            pkind,
+            |arena|::BYTE_ORDER_NATIVE,
+            pfl,
+            total,
+            eff_al,
+            fe as u16,
+            (cnt & 255) as u8
+        );
         transition pid > 0 && (pid as u64) < 64 && validate_layout_plan(prog, pid as u64, err_pos) {
             true -> intern_from_plan(prog, td, pid as u64),
             _ -> 0
         }
     }
-    machine intern_from_plan(prog: @mutable |pops|::ProgramArena, td: u64, pid: u64) -> u16
-    requires td < |arena|::MAX_DECLS, pid < 64 terminates? {
+    machine intern_from_plan(
+        prog: @mutable |pops|::ProgramArena,
+        td: u64,
+        pid: u64
+    ) -> u16
+        requires td < |arena|::MAX_DECLS, pid < 64
+        terminates?
+    {
         let pfl: u8 = prog.layout_plans.plan_flags[pid];
-        let lfl: u8 = (match (pfl & |arena|::LPF_NO_PADDING) != 0 { true -> |arena|::TYF_NO_PADDING, _ -> 0 })
-            | (match (pfl & |arena|::LPF_ALL_BITS_VALID) != 0 { true -> |arena|::TYF_ALL_BITS_VALID, _ -> 0 });
+        let lfl: u8 = (
+            match (pfl & |arena|::LPF_NO_PADDING) != 0 {
+                true -> |arena|::TYF_NO_PADDING,
+                _ -> 0
+            }
+        ) | (
+            match (pfl & |arena|::LPF_ALL_BITS_VALID) != 0 {
+                true -> |arena|::TYF_ALL_BITS_VALID,
+                _ -> 0
+            }
+        );
         let ck: u8 = prog.decls[td].copy_kind;
         let bsz: u64 = prog.layout_plans.plan_size_fixed[pid];
         let pal: u64 = prog.layout_plans.plan_align[pid];
         let inner_tid: u16 = |fir|::TY_DATA_BASE + (td as u16);
-        |arena|::intern_type(prog, |ptab|::TypeEntry {
-            kind: |arena|::TYK_LAYOUT_STORAGE,
-            flags: 0,
-            layout_flags: lfl,
-            copy_kind: ck,
-            lifetime_id: 0,
-            elem_ty: inner_tid,
-            decl_id: pid,
-            array_len: 0,
-            bit_width: 0,
-            byte_size: bsz,
-            align: pal
-        })
+        |arena|::intern_type(
+            prog,
+            |ptab|::TypeEntry {
+                kind: |arena|::TYK_LAYOUT_STORAGE,
+                flags: 0,
+                layout_flags: lfl,
+                copy_kind: ck,
+                lifetime_id: 0,
+                elem_ty: inner_tid,
+                decl_id: pid,
+                array_len: 0,
+                bit_width: 0,
+                byte_size: bsz,
+                align: pal
+            }
+        )
     }
 }
 
-public machine strip_qual_span(src: @[u8], s: u64, l: u64) -> NameArgsSpan terminates? {
+public machine strip_qual_span(
+    src: @[u8],
+    s: u64,
+    l: u64
+) -> NameArgsSpan
+    terminates?
+{
     transition s <= src.length && l <= src.length - s && l > 3 && s < src.length && src[s] == 124 {
         true -> scan_pipe(src, s, l, s + l),
         _ -> NameArgsSpan { name_s: s, name_l: l, args_s: 0, args_l: 0 }
     }
-    machine scan_pipe(src: @[u8], s: u64, l: u64, e: u64) -> NameArgsSpan
-    requires s < e, e <= src.length terminates? {
+    machine scan_pipe(
+        src: @[u8],
+        s: u64,
+        l: u64,
+        e: u64
+    ) -> NameArgsSpan
+        requires s < e, e <= src.length
+        terminates?
+    {
         let p2: u64 = find_byte_in_span(src, s + 1, e, 124);
-        let al_s: u64 = match p2 > s + 1 && p2 < e { true -> trim_span_start(src, s + 1, p2), _ -> s + 1 };
-        let al_e: u64 = match p2 > s + 1 && p2 < e { true -> trim_span_end(src, al_s, p2), _ -> al_s };
-        let al_l: u64 = match al_e > al_s { true -> al_e - al_s, _ -> 0 };
-        let c2: u64 = match p2 < e { true -> skip_ws_and_comments(src, p2 + 1, e), _ -> e };
+        let al_s: u64 = match p2 > s + 1 && p2 < e {
+            true -> trim_span_start(src, s + 1, p2),
+            _ -> s + 1
+        };
+        let al_e: u64 = match p2 > s + 1 && p2 < e {
+            true -> trim_span_end(src, al_s, p2),
+            _ -> al_s
+        };
+        let al_l: u64 = match al_e > al_s {
+            true -> al_e - al_s,
+            _ -> 0
+        };
+        let c2: u64 = match p2 < e {
+            true -> skip_ws_and_comments(src, p2 + 1, e),
+            _ -> e
+        };
         let has_c2: bool = al_l > 0 && p2 < e && e >= 3 && c2 <= e - 3 && c2 < 1000000000 && src[c2] == 58 && src[c2 + 1] == 58;
-        let ns: u64 = match has_c2 { true -> skip_ws_and_comments(src, c2 + 2, e), _ -> e };
-        let ne: u64 = match has_c2 && ns < e { true -> trim_span_end(src, ns, e), _ -> ns };
+        let ns: u64 = match has_c2 {
+            true -> skip_ws_and_comments(src, c2 + 2, e),
+            _ -> e
+        };
+        let ne: u64 = match has_c2 && ns < e {
+            true -> trim_span_end(src, ns, e),
+            _ -> ns
+        };
         transition has_c2 && ne > ns {
             true -> NameArgsSpan { name_s: ns, name_l: ne - ns, args_s: al_s, args_l: al_l },
             _ -> NameArgsSpan { name_s: s, name_l: l, args_s: 0, args_l: 0 }
@@ -634,9 +1309,24 @@ public machine strip_qual_span(src: @[u8], s: u64, l: u64) -> NameArgsSpan termi
     }
 }
 
-public machine unwrap_alias_name(src: @[u8], prog: @|pops|::ProgramArena, s0: u64, l0: u64) -> NameArgsSpan terminates? {
+public machine unwrap_alias_name(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    s0: u64,
+    l0: u64
+) -> NameArgsSpan
+    terminates?
+{
     walk(src, prog, s0, l0, 0)
-    machine walk(src: @[u8], prog: @|pops|::ProgramArena, s: u64, l: u64, d: u64) -> NameArgsSpan terminates? {
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        s: u64,
+        l: u64,
+        d: u64
+    ) -> NameArgsSpan
+        terminates?
+    {
         let sp: NameArgsSpan = split_name_and_args(src, s, l);
         let qn: NameArgsSpan = strip_qual_span(src, sp.name_s, sp.name_l);
         let aid: u64 = match sp.args_l == 0 {
@@ -648,38 +1338,54 @@ public machine unwrap_alias_name(src: @[u8], prog: @|pops|::ProgramArena, s0: u6
             _ -> NameArgsSpan { name_s: s, name_l: l, args_s: qn.args_s, args_l: qn.args_l }
         }
     }
-    machine step(src: @[u8], prog: @|pops|::ProgramArena, aid: u64, d: u64) -> NameArgsSpan
-    requires aid < |arena|::MAX_DECLS, d < 8 terminates? {
+    machine step(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        aid: u64,
+        d: u64
+    ) -> NameArgsSpan
+        requires aid < |arena|::MAX_DECLS, d < 8
+        terminates?
+    {
         let ad: |ptab|::Decl = prog.decls[aid];
         transition ad.alias_type_len > 0 {
             true -> walk(src, prog, ad.alias_type_start, ad.alias_type_len, d + 1),
-            _ -> NameArgsSpan { name_s: ad.name_start, name_l: ad.name_len, args_s: 0, args_l: 0 }
+            _ -> NameArgsSpan {
+                    name_s: ad.name_start,
+                    name_l: ad.name_len,
+                    args_s: 0,
+                    args_l: 0
+                }
         }
     }
 }
 
-public machine lookup_decl_qual_or_scoped(src: @[u8], prog: @|pops|::ProgramArena, afid: u64, want_kind: u8, s: u64, l: u64) -> u64 terminates? {
+public machine lookup_decl_qual_or_scoped(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    afid: u64,
+    want_kind: u8,
+    s: u64,
+    l: u64
+) -> u64
+    terminates?
+{
     let qn: NameArgsSpan = strip_qual_span(src, s, l);
-    let d_qual: u64 = match qn.args_l > 0 && afid > 0 {
+    transition qn.args_l > 0 && afid > 0 {
         true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.args_s, qn.args_l, qn.name_s, qn.name_l, want_kind),
-        _ -> 0
-    };
-    let d_any_file: u64 = match d_qual == 0 && qn.args_l > 0 {
-        true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, want_kind, false, qn.name_s, qn.name_l),
-        _ -> 0
-    };
-    let d_scoped: u64 = match d_qual == 0 && qn.args_l == 0 {
-        true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, want_kind, false, qn.name_s, qn.name_l),
-        _ -> 0
-    };
-    transition {
-        d_qual > 0 -> d_qual,
-        d_any_file > 0 -> d_any_file,
-        _ -> d_scoped
+        _ -> |arena|::lookup_decl_scoped(src, prog, 0, afid, want_kind, false, qn.name_s, qn.name_l)
     }
 }
 
-public machine resolve_accessor_type(src: @[u8], prog: @mutable |pops|::ProgramArena, start: u64, len: u64, max_did: u64) -> u16 terminates? {
+public machine resolve_accessor_type(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    start: u64,
+    len: u64,
+    max_did: u64
+) -> u16
+    terminates?
+{
     let sp: NameArgsSpan = split_name_and_args(src, start, len);
     let qn: NameArgsSpan = strip_qual_span(src, sp.name_s, sp.name_l);
     let k_acc: [u8; 8] = "Accessor";
@@ -687,11 +1393,22 @@ public machine resolve_accessor_type(src: @[u8], prog: @mutable |pops|::ProgramA
         true -> resolve_inner(src, prog, sp.args_s, sp.args_l, max_did),
         _ -> 0
     }
-    machine resolve_inner(src: @[u8], prog: @mutable |pops|::ProgramArena, a_s: u64, a_l: u64, max_did: u64) -> u16 terminates? {
+    machine resolve_inner(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        a_s: u64,
+        a_l: u64,
+        max_did: u64
+    ) -> u16
+        terminates?
+    {
         let uw: NameArgsSpan = unwrap_alias_name(src, prog, a_s, a_l);
         let qn: NameArgsSpan = strip_qual_span(src, uw.name_s, uw.name_l);
         let sc: u16 = resolve_scalar_tid(src, qn.name_s, qn.name_l);
-        let ls: u16 = match sc == 0 { true -> resolve_layout_storage_type(src, prog, a_s, a_l, max_did), _ -> 0 };
+        let ls: u16 = match sc == 0 {
+            true -> resolve_layout_storage_type(src, prog, a_s, a_l, max_did),
+            _ -> 0
+        };
         let did0: u64 = match sc == 0 && ls == 0 {
             true -> find_data_before(src, prog, qn.name_s, qn.name_l, max_did),
             _ -> 0
@@ -706,34 +1423,64 @@ public machine resolve_accessor_type(src: @[u8], prog: @mutable |pops|::ProgramA
             did > 0 && did < |arena|::MAX_DECLS -> intern_data_tid(prog, did),
             _ -> |fir|::TY_DATA_BASE
         };
-        |arena|::intern_type(prog, |ptab|::TypeEntry {
-            kind: |arena|::TYK_ACCESSOR,
-            flags: 0,
-            layout_flags: 0,
-            copy_kind: |arena|::COPY_AFFINE,
-            lifetime_id: 0,
-            elem_ty: eff_ety,
-            decl_id: 0,
-            array_len: 0,
-            bit_width: 0,
-            byte_size: 8,
-            align: 8
-        })
+        |arena|::intern_type(
+            prog,
+            |ptab|::TypeEntry {
+                kind: |arena|::TYK_ACCESSOR,
+                flags: 0,
+                layout_flags: 0,
+                copy_kind: |arena|::COPY_AFFINE,
+                lifetime_id: 0,
+                elem_ty: eff_ety,
+                decl_id: 0,
+                array_len: 0,
+                bit_width: 0,
+                byte_size: 8,
+                align: 8
+            }
+        )
     }
-    machine intern_data_tid(prog: @mutable |pops|::ProgramArena, did: u64) -> u16
-    requires did < |arena|::MAX_DECLS terminates? {
+    machine intern_data_tid(
+        prog: @mutable |pops|::ProgramArena,
+        did: u64
+    ) -> u16
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[did];
-        let al: u64 = match d.align == 0 { true -> 1, _ -> d.align };
-        let kind: u8 = match (d.flags & |arena|::FLAG_IS_SUM) != 0 { true -> |arena|::TYK_SUM, _ -> |arena|::TYK_RECORD };
+        let al: u64 = match d.align == 0 {
+            true -> 1,
+            _ -> d.align
+        };
+        let kind: u8 = match (d.flags & |arena|::FLAG_IS_SUM) != 0 {
+            true -> |arena|::TYK_SUM,
+            _ -> |arena|::TYK_RECORD
+        };
         let lfl: u8 = lookup_decl_layout_flags(prog, did);
         let eff_ck: u8 = match (d.flags & |arena|::FLAG_LINEAR) != 0 {
             true -> |arena|::COPY_LINEAR,
-            _ -> match (d.flags & |arena|::FLAG_COPY) != 0 { true -> |arena|::COPY_COPY, _ -> d.copy_kind }
+            _ ->
+                match (d.flags & |arena|::FLAG_COPY) != 0 {
+                    true -> |arena|::COPY_COPY,
+                    _ -> d.copy_kind
+                }
         };
-        |arena|::intern_type(prog, |ptab|::TypeEntry {
-            kind: kind, flags: 0, layout_flags: lfl, copy_kind: eff_ck, lifetime_id: 0, elem_ty: 0, decl_id: did,
-            array_len: 0, bit_width: 0, byte_size: d.byte_size, align: al
-        })
+        |arena|::intern_type(
+            prog,
+            |ptab|::TypeEntry {
+                kind: kind,
+                flags: 0,
+                layout_flags: lfl,
+                copy_kind: eff_ck,
+                lifetime_id: 0,
+                elem_ty: 0,
+                decl_id: did,
+                array_len: 0,
+                bit_width: 0,
+                byte_size: d.byte_size,
+                align: al
+            }
+        )
     }
 }
 
@@ -744,33 +1491,63 @@ data PolicyConstRes [copy] {
     val: u64;
 }
 
-public machine canonical_policy_const_phash(val: u64) -> u64 terminates? {
+public machine canonical_policy_const_phash(
+    val: u64
+) -> u64
+    terminates?
+{
     |arena|::fnv1a_mix_u64(LAYOUT_CONST_PHASH_SEED, val)
 }
 
-machine parse_policy_u64_lit(src: @[u8], s0: u64, l0: u64) -> PolicyConstRes terminates? {
+machine parse_policy_u64_lit(
+    src: @[u8],
+    s0: u64,
+    l0: u64
+) -> PolicyConstRes
+    terminates?
+{
     transition s0 <= src.length && l0 > 0 && l0 <= src.length - s0 {
         true -> trim_l(src, s0, s0 + l0),
         _ -> PolicyConstRes { ok: false, val: 0 }
     }
-    machine trim_l(src: @[u8], s: u64, e: u64) -> PolicyConstRes
-    requires e <= src.length terminates? {
+    machine trim_l(
+        src: @[u8],
+        s: u64,
+        e: u64
+    ) -> PolicyConstRes
+        requires e <= src.length
+        terminates?
+    {
         transition {
             s < e && (src[s] == 32 || src[s] == 9 || src[s] == 10 || src[s] == 13) -> trim_l(src, s + 1, e),
             s < e -> trim_r(src, s, e),
             _ -> PolicyConstRes { ok: false, val: 0 }
         }
     }
-    machine trim_r(src: @[u8], s: u64, e: u64) -> PolicyConstRes
-    requires s <= e, e <= src.length terminates? {
+    machine trim_r(
+        src: @[u8],
+        s: u64,
+        e: u64
+    ) -> PolicyConstRes
+        requires s <= e, e <= src.length
+        terminates?
+    {
         transition {
             e > s && (src[e - 1] == 32 || src[e - 1] == 9 || src[e - 1] == 10 || src[e - 1] == 13) -> trim_r(src, s, e - 1),
             s < e && src[s] >= 48 && src[s] <= 57 -> scan_digits(src, s, e, 0, false),
             _ -> PolicyConstRes { ok: false, val: 0 }
         }
     }
-    machine scan_digits(src: @[u8], i: u64, e: u64, acc: u64, seen: bool) -> PolicyConstRes
-    requires i <= e, e <= src.length terminates? {
+    machine scan_digits(
+        src: @[u8],
+        i: u64,
+        e: u64,
+        acc: u64,
+        seen: bool
+    ) -> PolicyConstRes
+        requires i <= e, e <= src.length
+        terminates?
+    {
         transition {
             i >= e -> PolicyConstRes { ok: seen, val: acc },
             src[i] == 95 -> scan_digits(src, i + 1, e, acc, seen),
@@ -779,31 +1556,64 @@ machine parse_policy_u64_lit(src: @[u8], s0: u64, l0: u64) -> PolicyConstRes ter
             _ -> PolicyConstRes { ok: false, val: 0 }
         }
     }
-    machine add_digit(src: @[u8], i: u64, e: u64, acc: u64, d: u64) -> PolicyConstRes
-    requires i < e, e <= src.length, d < 10 terminates? {
+    machine add_digit(
+        src: @[u8],
+        i: u64,
+        e: u64,
+        acc: u64,
+        d: u64
+    ) -> PolicyConstRes
+        requires i < e, e <= src.length, d < 10
+        terminates?
+    {
         transition acc <= 1844674407370955160u64 {
             true -> scan_digits(src, i + 1, e, acc * 10 + d, true),
             _ -> PolicyConstRes { ok: false, val: 0 }
         }
     }
-    machine chk_suffix(src: @[u8], i: u64, e: u64, acc: u64) -> PolicyConstRes
-    requires i <= e, e <= src.length terminates? {
+    machine chk_suffix(
+        src: @[u8],
+        i: u64,
+        e: u64,
+        acc: u64
+    ) -> PolicyConstRes
+        requires i <= e, e <= src.length
+        terminates?
+    {
         transition {
             i < e && e - i == 1 -> PolicyConstRes { ok: src[i] == 56, val: acc },
-            i < e && e - i == 2 && i + 1 < e -> PolicyConstRes {
-                ok: (src[i] == 49 && src[i + 1] == 54) || (src[i] == 51 && src[i + 1] == 50) || (src[i] == 54 && src[i + 1] == 52),
-                val: acc
-            },
+            i < e && e - i == 2 && i + 1 < e ->
+                PolicyConstRes {
+                    ok: (src[i] == 49 && src[i + 1] == 54) || (src[i] == 51 && src[i + 1] == 50) || (src[i] == 54 && src[i + 1] == 52),
+                    val: acc
+                },
             _ -> PolicyConstRes { ok: false, val: 0 }
         }
     }
 }
 
-public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |pops|::ProgramArena, start: u64, len: u64, max_did: u64) -> u16 terminates? {
+public machine resolve_layout_storage_type(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    start: u64,
+    len: u64,
+    max_did: u64
+) -> u16
+    terminates?
+{
     resolve_layout_storage_type_phash(src, prog, start, len, max_did, 0)
 }
 
-public machine resolve_layout_storage_type_phash(src: @[u8], prog: @mutable |pops|::ProgramArena, start: u64, len: u64, max_did: u64, phash_override: u64) -> u16 terminates? {
+public machine resolve_layout_storage_type_phash(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    start: u64,
+    len: u64,
+    max_did: u64,
+    phash_override: u64
+) -> u16
+    terminates?
+{
     let unw: NameArgsSpan = unwrap_alias_name(src, prog, start, len);
     let sp: NameArgsSpan = split_name_and_args(src, unw.name_s, unw.name_l);
     let qn: NameArgsSpan = strip_qual_span(src, sp.name_s, sp.name_l);
@@ -816,25 +1626,59 @@ public machine resolve_layout_storage_type_phash(src: @[u8], prog: @mutable |pop
         sp.args_l > 0 && span_eq_lit(src, qn.name_s, qn.name_l, @k_ls[..]) -> resolve_two_args(src, prog, sp.args_s, sp.args_l, max_did, start, phash_override),
         _ -> 0
     }
-    machine find_target_data(src: @[u8], prog: @mutable |pops|::ProgramArena, a_s: u64, a_l: u64, max_did: u64) -> u64 terminates? {
+    machine find_target_data(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        a_s: u64,
+        a_l: u64,
+        max_did: u64
+    ) -> u64
+        terminates?
+    {
         let uw: NameArgsSpan = unwrap_alias_name(src, prog, a_s, a_l);
         let qn: NameArgsSpan = strip_qual_span(src, uw.name_s, uw.name_l);
         let did: u64 = find_data_before(src, prog, qn.name_s, qn.name_l, max_did);
-        match did > 0 { true -> did, _ -> lookup_decl_qual_or_scoped(src, prog, 0, |arena|::DECL_DATA, uw.name_s, uw.name_l) }
+        match did > 0 {
+            true -> did,
+            _ -> lookup_decl_qual_or_scoped(src, prog, 0, |arena|::DECL_DATA, uw.name_s, uw.name_l)
+        }
     }
-    machine resolve_one_arg(src: @[u8], prog: @mutable |pops|::ProgramArena, a_s: u64, a_l: u64, pkind: u16, max_did: u64, err_pos: u64) -> u16 terminates? {
+    machine resolve_one_arg(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        a_s: u64,
+        a_l: u64,
+        pkind: u16,
+        max_did: u64,
+        err_pos: u64
+    ) -> u16
+        terminates?
+    {
         let did2: u64 = find_target_data(src, prog, a_s, a_l, max_did);
         transition did2 > 0 {
             true -> build_and_intern_layout_storage(prog, did2, pkind, err_pos),
             _ -> 0
         }
     }
-    machine resolve_two_args(src: @[u8], prog: @mutable |pops|::ProgramArena, args_s: u64, args_l: u64, max_did: u64, err_pos: u64, phash_ov: u64) -> u16 terminates? {
+    machine resolve_two_args(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        args_s: u64,
+        args_l: u64,
+        max_did: u64,
+        err_pos: u64,
+        phash_ov: u64
+    ) -> u16
+        terminates?
+    {
         let a0: NameArgsSpan = nth_comma_span(src, args_s, args_l, 0);
         let a1: NameArgsSpan = nth_comma_span(src, args_s, args_l, 1);
         let a0_s: u64 = a0.name_s;
         let a0_l: u64 = a0.name_l;
-        let td: u64 = match a0_l > 0 { true -> find_target_data(src, prog, a0_s, a0_l, max_did), _ -> 0 };
+        let td: u64 = match a0_l > 0 {
+            true -> find_target_data(src, prog, a0_s, a0_l, max_did),
+            _ -> 0
+        };
         let puw: NameArgsSpan = unwrap_alias_name(src, prog, a1.name_s, a1.name_l);
         let p_sp: NameArgsSpan = split_name_and_args(src, puw.name_s, puw.name_l);
         let pqn: NameArgsSpan = strip_qual_span(src, p_sp.name_s, p_sp.name_l);
@@ -843,7 +1687,11 @@ public machine resolve_layout_storage_type_phash(src: @[u8], prog: @mutable |pop
         let p_arg_ok: bool = p_sp.args_l == 0 || (td > 0 && find_target_data(src, prog, p_sp.args_s, p_sp.args_l, max_did) == td);
         let builtin_pk: u16 = match p_arg_ok && span_eq_lit(src, pqn.name_s, pqn.name_l, @k_cp[..]) {
             true -> 1,
-            _ -> match p_arg_ok && span_eq_lit(src, pqn.name_s, pqn.name_l, @k_pp[..]) { true -> 2, _ -> 0 }
+            _ ->
+                match p_arg_ok && span_eq_lit(src, pqn.name_s, pqn.name_l, @k_pp[..]) {
+                    true -> 2,
+                    _ -> 0
+                }
         };
         transition {
             td > 0 && builtin_pk > 0 -> build_and_intern_layout_storage(prog, td, builtin_pk, err_pos),
@@ -851,22 +1699,46 @@ public machine resolve_layout_storage_type_phash(src: @[u8], prog: @mutable |pop
             _ -> 0
         }
     }
-    machine resolve_custom_policy(src: @[u8], prog: @mutable |pops|::ProgramArena, td: u64, pn_s: u64, pn_l: u64, pa_s: u64, pa_l: u64, err_pos: u64, phash_ov: u64) -> u16 terminates? {
+    machine resolve_custom_policy(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        td: u64,
+        pn_s: u64,
+        pn_l: u64,
+        pa_s: u64,
+        pa_l: u64,
+        err_pos: u64,
+        phash_ov: u64
+    ) -> u16
+        terminates?
+    {
         let sat_did: u64 = lookup_decl_qual_or_scoped(src, prog, 0, |arena|::DECL_SATISFIES, pn_s, pn_l);
         transition td < |arena|::MAX_DECLS && sat_did > 0 && sat_did < |arena|::MAX_DECLS {
             true -> check_sat_target(src, prog, td, sat_did, pa_s, pa_l, err_pos, phash_ov),
             _ -> 0
         }
     }
-    machine check_sat_target(src: @[u8], prog: @mutable |pops|::ProgramArena, td: u64, sat_did: u64, pa_s: u64, pa_l: u64, err_pos: u64, phash_ov: u64) -> u16
-    requires td < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS terminates? {
+    machine check_sat_target(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        td: u64,
+        sat_did: u64,
+        pa_s: u64,
+        pa_l: u64,
+        err_pos: u64,
+        phash_ov: u64
+    ) -> u16
+        requires td < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS
+        terminates?
+    {
         let sd: |ptab|::Decl = prog.decls[sat_did];
         let k_fl: [u8; 11] = "FixedLayout";
         let resolved_tdid: u64 = match sd.const_val < |arena|::MAX_DECLS && sd.const_val > 0 {
-            true -> match prog.decls[sd.const_val].kind == |arena|::DECL_TRAIT {
-                true -> sd.const_val,
-                _ -> 0
-            },
+            true ->
+                match prog.decls[sd.const_val].kind == |arena|::DECL_TRAIT {
+                    true -> sd.const_val,
+                    _ -> 0
+                },
             _ -> 0
         };
         let tr_sp: NameArgsSpan = split_name_and_args(src, sd.alias_type_start, sd.alias_type_len);
@@ -878,8 +1750,14 @@ public machine resolve_layout_storage_type_phash(src: @[u8], prog: @mutable |pop
             },
             _ -> span_eq_lit(src, tr_qn.name_s, tr_qn.name_l, @k_fl[..])
         };
-        let args_s: u64 = match resolved_tdid > 0 { true -> sd.alias_type_start, _ -> tr_sp.args_s };
-        let args_l: u64 = match resolved_tdid > 0 { true -> sd.alias_type_len, _ -> tr_sp.args_l };
+        let args_s: u64 = match resolved_tdid > 0 {
+            true -> sd.alias_type_start,
+            _ -> tr_sp.args_s
+        };
+        let args_l: u64 = match resolved_tdid > 0 {
+            true -> sd.alias_type_len,
+            _ -> tr_sp.args_l
+        };
         let tgt_ok: bool = match args_l > 0 {
             true -> {
                 let sat_tgt: u64 = find_target_data(src, prog, args_s, args_l, |arena|::MAX_DECLS);
@@ -902,51 +1780,126 @@ public machine resolve_layout_storage_type_phash(src: @[u8], prog: @mutable |pop
             _ -> 0
         }
     }
-    machine intern_pending_plan(prog: @mutable |pops|::ProgramArena, td: u64, sat_did: u64, pa_s: u64, pa_l: u64, phash: u64, err_pos: u64) -> u16
-    requires td < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS terminates? {
+    machine intern_pending_plan(
+        prog: @mutable |pops|::ProgramArena,
+        td: u64,
+        sat_did: u64,
+        pa_s: u64,
+        pa_l: u64,
+        phash: u64,
+        err_pos: u64
+    ) -> u16
+        requires td < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS
+        terminates?
+    {
         let ex: u16 = |arena|::lookup_layout_plan_hashed(@prog.layout_plans, td as u16, sat_did as u16, phash);
         transition ex > 0 && (ex as u64) < 64 {
             true -> reuse_plan(prog, td, ex as u64),
             _ -> alloc_plan(prog, td, sat_did, pa_s, pa_l, phash, err_pos)
         }
     }
-    machine reuse_plan(prog: @mutable |pops|::ProgramArena, td: u64, pid: u64) -> u16
-    requires td < |arena|::MAX_DECLS, pid < 64 terminates? {
+    machine reuse_plan(
+        prog: @mutable |pops|::ProgramArena,
+        td: u64,
+        pid: u64
+    ) -> u16
+        requires td < |arena|::MAX_DECLS, pid < 64
+        terminates?
+    {
         let pfl: u8 = prog.layout_plans.plan_flags[pid];
-        let lfl: u8 = (match (pfl & |arena|::LPF_NO_PADDING) != 0 { true -> |arena|::TYF_NO_PADDING, _ -> 0 })
-            | (match (pfl & |arena|::LPF_ALL_BITS_VALID) != 0 { true -> |arena|::TYF_ALL_BITS_VALID, _ -> 0 });
+        let lfl: u8 = (
+            match (pfl & |arena|::LPF_NO_PADDING) != 0 {
+                true -> |arena|::TYF_NO_PADDING,
+                _ -> 0
+            }
+        ) | (
+            match (pfl & |arena|::LPF_ALL_BITS_VALID) != 0 {
+                true -> |arena|::TYF_ALL_BITS_VALID,
+                _ -> 0
+            }
+        );
         let bsz: u64 = prog.layout_plans.plan_size_fixed[pid];
         let pal: u64 = prog.layout_plans.plan_align[pid];
         let ck: u8 = prog.decls[td].copy_kind;
-        let eff_al: u64 = match pal > 0 { true -> pal, _ -> 1 };
-        |arena|::intern_type(prog, |ptab|::TypeEntry {
-            kind: |arena|::TYK_LAYOUT_STORAGE, flags: 0, layout_flags: lfl, copy_kind: ck,
-            lifetime_id: 0, elem_ty: ((|fir|::TY_DATA_BASE as u64) + td) as u16, decl_id: pid, array_len: 0, bit_width: 0,
-            byte_size: bsz, align: eff_al
-        })
+        let eff_al: u64 = match pal > 0 {
+            true -> pal,
+            _ -> 1
+        };
+        |arena|::intern_type(
+            prog,
+            |ptab|::TypeEntry {
+                kind: |arena|::TYK_LAYOUT_STORAGE,
+                flags: 0,
+                layout_flags: lfl,
+                copy_kind: ck,
+                lifetime_id: 0,
+                elem_ty: ((|fir|::TY_DATA_BASE as u64) + td) as u16,
+                decl_id: pid,
+                array_len: 0,
+                bit_width: 0,
+                byte_size: bsz,
+                align: eff_al
+            }
+        )
     }
-    machine alloc_plan(prog: @mutable |pops|::ProgramArena, td: u64, sat_did: u64, pa_s: u64, pa_l: u64, phash: u64, err_pos: u64) -> u16
-    requires td < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS terminates? {
+    machine alloc_plan(
+        prog: @mutable |pops|::ProgramArena,
+        td: u64,
+        sat_did: u64,
+        pa_s: u64,
+        pa_l: u64,
+        phash: u64,
+        err_pos: u64
+    ) -> u16
+        requires td < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS
+        terminates?
+    {
         let sz0: u64 = prog.decls[td].byte_size;
-        let al0: u64 = match prog.decls[td].align > 0 { true -> prog.decls[td].align, _ -> 1 };
+        let al0: u64 = match prog.decls[td].align > 0 {
+            true -> prog.decls[td].align,
+            _ -> 1
+        };
         let pid: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, td as u16, sat_did as u16, |arena|::BYTE_ORDER_NATIVE, 0, sz0, al0, 0, 0);
         transition pid > 0 && (pid as u64) < 64 {
             true -> commit_pending(prog, td, pid as u64, pa_s, pa_l, phash),
             _ -> 0
         }
     }
-    machine commit_pending(prog: @mutable |pops|::ProgramArena, td: u64, pid: u64, pa_s: u64, pa_l: u64, phash: u64) -> u16
-    requires td < |arena|::MAX_DECLS, pid < 64 terminates? {
+    machine commit_pending(
+        prog: @mutable |pops|::ProgramArena,
+        td: u64,
+        pid: u64,
+        pa_s: u64,
+        pa_l: u64,
+        phash: u64
+    ) -> u16
+        requires td < |arena|::MAX_DECLS, pid < 64
+        terminates?
+    {
         prog.layout_plans.plan_policy_arg_s[pid] = pa_s;
         prog.layout_plans.plan_policy_arg_l[pid] = pa_l;
         prog.layout_plans.plan_policy_hash[pid] = phash;
         let ck: u8 = prog.decls[td].copy_kind;
         let bsz: u64 = prog.decls[td].byte_size;
-        let pal: u64 = match prog.decls[td].align > 0 { true -> prog.decls[td].align, _ -> 1 };
-        |arena|::intern_type(prog, |ptab|::TypeEntry {
-            kind: |arena|::TYK_LAYOUT_STORAGE, flags: 0, layout_flags: 0, copy_kind: ck,
-            lifetime_id: 0, elem_ty: ((|fir|::TY_DATA_BASE as u64) + td) as u16, decl_id: pid, array_len: 0, bit_width: 0,
-            byte_size: bsz, align: pal
-        })
+        let pal: u64 = match prog.decls[td].align > 0 {
+            true -> prog.decls[td].align,
+            _ -> 1
+        };
+        |arena|::intern_type(
+            prog,
+            |ptab|::TypeEntry {
+                kind: |arena|::TYK_LAYOUT_STORAGE,
+                flags: 0,
+                layout_flags: 0,
+                copy_kind: ck,
+                lifetime_id: 0,
+                elem_ty: ((|fir|::TY_DATA_BASE as u64) + td) as u16,
+                decl_id: pid,
+                array_len: 0,
+                bit_width: 0,
+                byte_size: bsz,
+                align: pal
+            }
+        )
     }
 }

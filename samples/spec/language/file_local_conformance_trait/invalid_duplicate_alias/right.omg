@@ -1,0 +1,4 @@
+use left.omg as terms;
+use unrelated.omg as terms;
+Choice satisfies |terms|::LocalValue { machine external() -> u64 { 23u64 } }
+public machine read() -> u64 { Choice::external() }

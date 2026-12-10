@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": [
+    "duplicate file import alias",
+    "terms"
+  ]
+}
