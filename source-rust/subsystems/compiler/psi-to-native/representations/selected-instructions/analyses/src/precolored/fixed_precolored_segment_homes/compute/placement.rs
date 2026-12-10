@@ -25,17 +25,18 @@ pub(super) fn assign(
 ) -> Result<FunctionFixedPrecoloredSegmentHomes, FixedPrecoloredSegmentHomeError> {
     let partners = affinity_edges(domains, ranges, work)?;
     let mut unassigned = (0..domains.len()).collect::<Vec<_>>();
-    let mut assigned = BTreeMap::<usize, RegisterViewId>::new();
-    let mut viables = BTreeMap::<usize, Vec<RegisterViewId>>::new();
-    let mut by_id = BTreeMap::<FixedPrecoloredHomeDomainId, usize>::new();
-    for (index, domain) in domains.iter().enumerate() {
-        viables.insert(index, domain.candidates.clone());
-        by_id.insert(domain.id, index);
-    }
+    let mut assigned = vec![None::<RegisterViewId>; domains.len()];
+    let mut viables = domains
+        .iter()
+        .map(|domain| Some(domain.candidates.clone()))
+        .collect::<Vec<_>>();
     while !unassigned.is_empty() {
         let (position, domain_index) = select(&unassigned, &viables, domains, conflicts);
         unassigned.remove(position);
-        let viable = viables[&domain_index].clone();
+        let viable = viables[domain_index]
+            .as_ref()
+            .expect("unassigned domain has viables")
+            .clone();
         let view = preferred_view(
             domain_index,
             &viable,
@@ -55,15 +56,17 @@ pub(super) fn assign(
                 segment: domain.first_segment().0,
             }
         })?;
-        assigned.insert(domain_index, view);
-        viables.remove(&domain_index);
+        assigned[domain_index] = Some(view);
+        viables[domain_index] = None;
         for &(neighbor, conflicting_view) in conflicts.conflicting(domains[domain_index].id, view) {
             work.candidates(1)?;
             work.validation_steps(1)?;
             work.iterations(1)?;
-            let Some(keeps) = by_id
-                .get(&neighbor)
-                .and_then(|index| viables.get_mut(index))
+            let neighbor_idx = neighbor.0 as usize;
+            let Some(keeps) = viables
+                .get_mut(neighbor_idx)
+                .filter(|_| domains.get(neighbor_idx).is_some_and(|d| d.id == neighbor))
+                .and_then(Option::as_mut)
             else {
                 continue;
             };
@@ -79,7 +82,7 @@ pub(super) fn assign(
         .iter()
         .enumerate()
         .flat_map(|(domain_index, domain)| {
-            let view = assigned[&domain_index];
+            let view = assigned[domain_index].expect("all domains assigned");
             domain
                 .segments
                 .iter()
@@ -92,7 +95,10 @@ pub(super) fn assign(
                 })
         })
         .collect::<Vec<_>>();
-    assignments.sort_by_key(|assignment| (assignment.virtual_register, assignment.source_segment));
+    if assignments.len() > 1 {
+        assignments
+            .sort_by_key(|assignment| (assignment.virtual_register, assignment.source_segment));
+    }
     Ok(FunctionFixedPrecoloredSegmentHomes {
         machine,
         assignments,
@@ -101,11 +107,21 @@ pub(super) fn assign(
 
 fn select(
     unassigned: &[usize],
-    viables: &BTreeMap<usize, Vec<RegisterViewId>>,
+    viables: &[Option<Vec<RegisterViewId>>],
     domains: &[Domain],
     conflicts: &Conflicts,
 ) -> (usize, usize) {
-    let mut selected = None::<(usize, usize, usize)>;
+    let mut selected = None::<(
+        usize,
+        usize,
+        (
+            usize,
+            Reverse<usize>,
+            selected_instructions::LiveRangePoint,
+            selected_instructions::VirtualRegisterId,
+            register_homes::FixedPrecoloredSourceSegmentId,
+        ),
+    )>;
     for (position, &domain_index) in unassigned.iter().enumerate() {
         let domain = &domains[domain_index];
         let degree = unassigned
@@ -115,28 +131,22 @@ fn select(
                 other != domain_index && conflicts.domains(domain.id, domains[other].id)
             })
             .count();
-        let viable_len = viables[&domain_index].len();
-        let replace = match &selected {
-            None => true,
-            Some((_, best_index, best_degree)) => {
-                let best = &domains[*best_index];
-                (
-                    viable_len,
-                    Reverse(degree),
-                    domain.first_point(),
-                    domain.virtual_register,
-                    domain.first_segment(),
-                ) < (
-                    viables[best_index].len(),
-                    Reverse(*best_degree),
-                    best.first_point(),
-                    best.virtual_register,
-                    best.first_segment(),
-                )
-            }
-        };
-        if replace {
-            selected = Some((position, domain_index, degree));
+        let viable_len = viables[domain_index]
+            .as_ref()
+            .expect("unassigned domain has viables")
+            .len();
+        let key = (
+            viable_len,
+            Reverse(degree),
+            domain.first_point(),
+            domain.virtual_register,
+            domain.first_segment(),
+        );
+        if selected
+            .as_ref()
+            .is_none_or(|(_, _, best_key)| key < *best_key)
+        {
+            selected = Some((position, domain_index, key));
         }
     }
     selected
@@ -148,9 +158,9 @@ fn select(
 fn preferred_view(
     domain_index: usize,
     viable: &[RegisterViewId],
-    viables: &BTreeMap<usize, Vec<RegisterViewId>>,
+    viables: &[Option<Vec<RegisterViewId>>],
     unassigned: &[usize],
-    assigned: &BTreeMap<usize, RegisterViewId>,
+    assigned: &[Option<RegisterViewId>],
     domains: &[Domain],
     conflicts: &Conflicts,
     incident: &BTreeMap<usize, Vec<(usize, usize)>>,
@@ -177,7 +187,6 @@ fn preferred_view(
     let outlooks = partner_outlooks(
         domain_index,
         viables,
-        unassigned,
         assigned,
         incident,
         domains,
@@ -201,11 +210,12 @@ fn preferred_view(
             work.validation_steps(1)?;
             work.iterations(1)?;
             let partner = if lower == domain_index { upper } else { lower };
-            if assigned.get(&partner) == Some(&view) {
+            if assigned.get(partner).copied().flatten() == Some(view) {
                 guaranteed += 1;
             } else if let Some(outlook) = outlooks.get(&partner)
                 && viables
-                    .get(&partner)
+                    .get(partner)
+                    .and_then(Option::as_ref)
                     .is_some_and(|viable| viable.binary_search(&view).is_ok())
             {
                 let drawn = outlook.assigned.get(&view).copied().unwrap_or(0) + outlook.pending;
@@ -241,7 +251,7 @@ fn preferred_view(
 fn assigned_partner_views(
     domain_index: usize,
     unassigned: &[usize],
-    assigned: &BTreeMap<usize, RegisterViewId>,
+    assigned: &[Option<RegisterViewId>],
     incident: &BTreeMap<usize, Vec<(usize, usize)>>,
     domains: &[Domain],
     conflicts: &Conflicts,
@@ -258,7 +268,7 @@ fn assigned_partner_views(
             work.validation_steps(1)?;
             work.iterations(1)?;
             let other = if lower == member { upper } else { lower };
-            if let Some(&home) = assigned.get(&other) {
+            if let Some(home) = assigned.get(other).copied().flatten() {
                 *views.entry(member).or_default().entry(home).or_default() += 1;
             }
         }
@@ -271,7 +281,7 @@ fn stolen_coalesces(
     domain_index: usize,
     view: RegisterViewId,
     unassigned: &[usize],
-    viables: &BTreeMap<usize, Vec<RegisterViewId>>,
+    viables: &[Option<Vec<RegisterViewId>>],
     partner_views: &BTreeMap<usize, BTreeMap<RegisterViewId, usize>>,
     domains: &[Domain],
     conflicts: &Conflicts,
@@ -282,7 +292,8 @@ fn stolen_coalesces(
         if neighbor == domain_index
             || !conflicts.domains(domains[neighbor].id, domains[domain_index].id)
             || viables
-                .get(&neighbor)
+                .get(neighbor)
+                .and_then(Option::as_ref)
                 .is_none_or(|viable| viable.binary_search(&view).is_err())
         {
             continue;
@@ -313,9 +324,8 @@ struct PartnerOutlook {
 #[allow(clippy::too_many_arguments)]
 fn partner_outlooks(
     domain_index: usize,
-    viables: &BTreeMap<usize, Vec<RegisterViewId>>,
-    unassigned: &[usize],
-    assigned: &BTreeMap<usize, RegisterViewId>,
+    viables: &[Option<Vec<RegisterViewId>>],
+    assigned: &[Option<RegisterViewId>],
     incident: &BTreeMap<usize, Vec<(usize, usize)>>,
     domains: &[Domain],
     conflicts: &Conflicts,
@@ -327,7 +337,7 @@ fn partner_outlooks(
         work.iterations(1)?;
         let partner = if lower == domain_index { upper } else { lower };
         if partner != domain_index
-            && unassigned.contains(&partner)
+            && assigned.get(partner).copied().flatten().is_none()
             && !conflicts.domains(domains[partner].id, domains[domain_index].id)
         {
             outlooks.entry(partner).or_default().pending += 1;
@@ -338,13 +348,13 @@ fn partner_outlooks(
             work.validation_steps(1)?;
             work.iterations(1)?;
             let other = if lower == member { upper } else { lower };
-            if let Some(&home) = assigned.get(&other) {
+            if let Some(home) = assigned.get(other).copied().flatten() {
                 *outlook.assigned.entry(home).or_default() += 1;
             }
         }
     }
-    for (partner_domain, outlook) in &mut outlooks {
-        let Some(viable) = viables.get(partner_domain) else {
+    for (&partner_domain, outlook) in &mut outlooks {
+        let Some(viable) = viables.get(partner_domain).and_then(Option::as_ref) else {
             continue;
         };
         for &view in viable {
@@ -361,7 +371,7 @@ fn partner_outlooks(
 fn residual_base(
     domain_index: usize,
     unassigned: &[usize],
-    viables: &BTreeMap<usize, Vec<RegisterViewId>>,
+    viables: &[Option<Vec<RegisterViewId>>],
     domains: &[Domain],
     conflicts: &Conflicts,
     work: &mut Work,
@@ -374,7 +384,7 @@ fn residual_base(
         if neighbor == domain_index {
             continue;
         }
-        let Some(neighbor_viable) = viables.get(&neighbor) else {
+        let Some(neighbor_viable) = viables.get(neighbor).and_then(Option::as_ref) else {
             continue;
         };
         if !neighbor_viable.is_empty() {
@@ -464,7 +474,10 @@ fn clique_bound_violated(
             if neighbor == base || keeps.len() > pool.len() {
                 continue;
             }
-            if !keeps.iter().all(|candidate| pool.contains(candidate)) {
+            if !keeps
+                .iter()
+                .all(|candidate| pool.binary_search(candidate).is_ok())
+            {
                 continue;
             }
             if clique

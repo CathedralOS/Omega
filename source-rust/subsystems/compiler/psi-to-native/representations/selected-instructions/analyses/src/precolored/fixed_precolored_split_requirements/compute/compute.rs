@@ -59,13 +59,15 @@ fn roots(
     legality: &ValidatedAllocationLegality,
     fixed: &ValidatedFixedPrecoloredIntervals,
 ) -> Result<(), FixedPrecoloredSplitRequirementError> {
-    if legality.plan().selected != ranges.plan().selected
-        || fixed.plan().selected != ranges.plan().selected
-        || fixed.plan().register_environment != legality.receipt().register_environment()
+    if fixed.plan().register_environment != legality.receipt().register_environment()
         || fixed.plan().allocator_availability != legality.receipt().allocator_availability()
         || fixed.plan().optimization_unit != ranges.receipt().optimization_unit()
         || fixed.plan().work_schedule != ranges.receipt().work_schedule()
         || fixed.plan().policy != FixedPrecoloredIntervalPolicy::FixedConstraintPointIntervalsV1
+        || (!std::sync::Arc::ptr_eq(&legality.plan().selected, &ranges.plan().selected)
+            && legality.plan().selected != ranges.plan().selected)
+        || (!std::sync::Arc::ptr_eq(&fixed.plan().selected, &ranges.plan().selected)
+            && fixed.plan().selected != ranges.plan().selected)
     {
         return Err(FixedPrecoloredSplitRequirementError::RootMismatch);
     }

@@ -105,7 +105,7 @@ impl<'a> CutIndex<'a> {
         &self,
         function: usize,
         register: u32,
-        source: &BTreeSet<RegisterViewId>,
+        source: &[RegisterViewId],
         site: VirtualFixedConstraintSite,
         destination: RegisterViewId,
     ) -> Result<(), FixedPrecoloredSplitRequirementError> {
@@ -116,7 +116,7 @@ impl<'a> CutIndex<'a> {
                 let mut matching = from
                     .iter()
                     .copied()
-                    .filter(|view| source.contains(&RegisterViewId(*view)));
+                    .filter(|view| source.binary_search(&RegisterViewId(*view)).is_ok());
                 matching.next().is_some() && matching.next().is_none()
             });
         if unique {

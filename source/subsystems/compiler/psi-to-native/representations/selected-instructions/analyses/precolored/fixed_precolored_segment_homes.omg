@@ -1,0 +1,634 @@
+// Deterministic physical view assignment for fixed/precolored source-segment domains.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/precolored/fixed_precolored_segment_homes/` 1:1.
+
+use fixed_precolored_split_requirements.omg as fpsr;
+
+public const HOME_OK: u8 = 0u8;
+public const HOME_ERR_PRESSURE: u8 = 1u8;
+public const HOME_ERR_EMPTY_DOMAIN: u8 = 2u8;
+
+public data HomeDomain [copy] {
+    id: u32;
+    virtual_register: u32;
+    class_id: u16;
+    block: u32;
+    start: u32;
+    end: u32;
+    first_segment: u32;
+    cands_start: u64;
+    cands_len: u64;
+}
+
+public data AffinityEdge [copy] {
+    lower: u64;
+    upper: u64;
+}
+
+public data SelectBest [copy] {
+    found: bool;
+    domain_idx: u64;
+    viable_len: u64;
+    degree: u64;
+    first_point: u32;
+    vreg: u32;
+    first_seg: u32;
+}
+
+public data AssignResult [copy] {
+    status: u8;
+    error_register: u32;
+    error_segment: u32;
+}
+
+public machine domains_interfere(
+    a: HomeDomain,
+    b: HomeDomain
+) -> bool {
+    a.virtual_register != b.virtual_register && a.block == b.block && a.start < b.end && b.start < a.end
+}
+
+machine count_unassigned_degree(
+    domains: @[HomeDomain],
+    dom_len: u64,
+    assigned_flags: @[bool],
+    target_idx: u64,
+    other_idx: u64,
+    acc: u64
+) -> u64
+    requires acc <= other_idx
+    terminates?
+{
+    transition (other_idx >= dom_len || other_idx >= domains.length || other_idx >= assigned_flags.length || target_idx >= domains.length) {
+        true -> acc,
+        false -> {
+            let inc: bool = other_idx != target_idx && !assigned_flags[other_idx] && domains_interfere(domains[target_idx], domains[other_idx]);
+            transition (inc) {
+                true -> count_unassigned_degree(domains, dom_len, assigned_flags, target_idx, other_idx + 1u64, acc + 1u64),
+                false -> count_unassigned_degree(domains, dom_len, assigned_flags, target_idx, other_idx + 1u64, acc)
+            }
+        }
+    }
+}
+
+machine count_viable_views(
+    domains: @[HomeDomain],
+    dom_len: u64,
+    assigned_flags: @[bool],
+    assigned_views: @[u16],
+    cand_pool: @[u16],
+    view_masks: @[u64],
+    dom_idx: u64,
+    c_offset: u64,
+    acc: u64
+) -> u64
+    requires acc <= c_offset
+    terminates?
+{
+    transition (dom_idx >= domains.length) {
+        true -> acc,
+        false -> {
+            let d: HomeDomain = domains[dom_idx];
+            transition (c_offset >= d.cands_len || d.cands_start > cand_pool.length || c_offset >= cand_pool.length - d.cands_start) {
+                true -> acc,
+                false -> {
+                    let v: u16 = cand_pool[d.cands_start + c_offset];
+                    transition (view_conflicts_assigned(domains, dom_len, assigned_flags, assigned_views, view_masks, dom_idx, v, 0u64)) {
+                        true -> count_viable_views(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, dom_idx, c_offset + 1u64, acc),
+                        false ->
+                            count_viable_views(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, dom_idx, c_offset + 1u64, acc + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine footprints_overlap(
+    view_masks: @[u64],
+    a: u16,
+    b: u16
+) -> bool {
+    let ai: u64 = a as u64;
+    let bi: u64 = b as u64;
+    transition (ai < view_masks.length && bi < view_masks.length) {
+        true -> {
+            (view_masks[ai] & view_masks[bi]) != 0u64
+        },
+        false -> {
+            a == b
+        }
+    }
+}
+
+machine view_conflicts_assigned(
+    domains: @[HomeDomain],
+    dom_len: u64,
+    assigned_flags: @[bool],
+    assigned_views: @[u16],
+    view_masks: @[u64],
+    dom_idx: u64,
+    view: u16,
+    other_idx: u64
+) -> bool
+    terminates?
+{
+    transition (other_idx >= dom_len || other_idx >= domains.length || other_idx >= assigned_flags.length || other_idx >= assigned_views.length
+            || dom_idx >= domains.length) {
+        true -> false,
+        false -> {
+            let clash: bool = other_idx != dom_idx && assigned_flags[other_idx] && domains_interfere(domains[dom_idx], domains[other_idx]) && footprints_overlap(
+                view_masks,
+                view,
+                assigned_views[other_idx]
+            );
+            transition (clash) {
+                true -> true,
+                false -> view_conflicts_assigned(domains, dom_len, assigned_flags, assigned_views, view_masks, dom_idx, view, other_idx + 1u64)
+            }
+        }
+    }
+}
+
+machine is_better_selection(
+    cand_viable: u64,
+    cand_degree: u64,
+    cand: HomeDomain,
+    best: SelectBest
+) -> bool {
+    transition (!best.found) {
+        true -> true,
+        false -> {
+            transition (cand_viable != best.viable_len) {
+                true -> {
+                    cand_viable < best.viable_len
+                },
+                false -> {
+                    transition (cand_degree != best.degree) {
+                        true -> {
+                            cand_degree > best.degree
+                        },
+                        false -> {
+                            transition (cand.start != best.first_point) {
+                                true -> {
+                                    cand.start < best.first_point
+                                },
+                                false -> {
+                                    transition (cand.virtual_register != best.vreg) {
+                                        true -> {
+                                            cand.virtual_register < best.vreg
+                                        },
+                                        false -> {
+                                            cand.first_segment < best.first_seg
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_next_domain_loop(
+    domains: @[HomeDomain],
+    dom_len: u64,
+    assigned_flags: @[bool],
+    assigned_views: @[u16],
+    cand_pool: @[u16],
+    view_masks: @[u64],
+    idx: u64,
+    best: SelectBest
+) -> SelectBest
+    terminates?
+{
+    transition (idx >= dom_len || idx >= domains.length || idx >= assigned_flags.length) {
+        true -> best,
+        false -> {
+            transition (assigned_flags[idx]) {
+                true -> select_next_domain_loop(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, idx + 1u64, best),
+                false -> {
+                    let d: HomeDomain = domains[idx];
+                    let vlen: u64 = count_viable_views(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, idx, 0u64, 0u64);
+                    let deg: u64 = count_unassigned_degree(domains, dom_len, assigned_flags, idx, 0u64, 0u64);
+                    transition (is_better_selection(vlen, deg, d, best)) {
+                        true ->
+                            select_next_domain_loop(
+                                domains,
+                                dom_len,
+                                assigned_flags,
+                                assigned_views,
+                                cand_pool,
+                                view_masks,
+                                idx + 1u64,
+                                SelectBest {
+                                    found: true,
+                                    domain_idx: idx,
+                                    viable_len: vlen,
+                                    degree: deg,
+                                    first_point: d.start,
+                                    vreg: d.virtual_register,
+                                    first_seg: d.first_segment
+                                }
+                            ),
+                        false -> select_next_domain_loop(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, idx + 1u64, best)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_guaranteed_affinities(
+    edges: @[AffinityEdge],
+    edge_len: u64,
+    idx: u64,
+    dom_idx: u64,
+    view: u16,
+    assigned_flags: @[bool],
+    assigned_views: @[u16],
+    acc: u64
+) -> u64
+    requires acc <= idx
+    terminates?
+{
+    transition (idx >= edge_len || idx >= edges.length) {
+        true -> acc,
+        false -> {
+            let e: AffinityEdge = edges[idx];
+            let has_partner: bool = e.lower == dom_idx || e.upper == dom_idx;
+            transition (!has_partner) {
+                true -> count_guaranteed_affinities(edges, edge_len, idx + 1u64, dom_idx, view, assigned_flags, assigned_views, acc),
+                false -> {
+                    let partner: u64 = other_endpoint(e, dom_idx);
+                    transition (partner < assigned_flags.length && partner < assigned_views.length && assigned_flags[partner] && assigned_views[partner] == view) {
+                        true -> count_guaranteed_affinities(edges, edge_len, idx + 1u64, dom_idx, view, assigned_flags, assigned_views, acc + 1u64),
+                        false -> count_guaranteed_affinities(edges, edge_len, idx + 1u64, dom_idx, view, assigned_flags, assigned_views, acc)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine other_endpoint(
+    e: AffinityEdge,
+    dom_idx: u64
+) -> u64 {
+    transition (e.lower == dom_idx) {
+        true -> e.upper,
+        false -> e.lower
+    }
+}
+
+machine neighbor_would_strand(
+    domains: @[HomeDomain],
+    dom_len: u64,
+    assigned_flags: @[bool],
+    assigned_views: @[u16],
+    cand_pool: @[u16],
+    view_masks: @[u64],
+    dom_idx: u64,
+    cand_view: u16,
+    other_idx: u64
+) -> bool
+    terminates?
+{
+    transition (other_idx >= dom_len || other_idx >= domains.length || other_idx >= assigned_flags.length || dom_idx >= domains.length) {
+        true -> false,
+        false -> {
+            let check_other: bool = other_idx != dom_idx && !assigned_flags[other_idx] && domains_interfere(domains[dom_idx], domains[other_idx]);
+            transition (!check_other) {
+                true -> neighbor_would_strand(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, dom_idx, cand_view, other_idx + 1u64),
+                false -> {
+                    let rem: u64 = count_viable_excluding_view(
+                        domains,
+                        dom_len,
+                        assigned_flags,
+                        assigned_views,
+                        cand_pool,
+                        view_masks,
+                        other_idx,
+                        cand_view,
+                        0u64,
+                        0u64
+                    );
+                    transition (rem == 0u64) {
+                        true -> true,
+                        false ->
+                            neighbor_would_strand(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, dom_idx, cand_view, other_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_viable_excluding_view(
+    domains: @[HomeDomain],
+    dom_len: u64,
+    assigned_flags: @[bool],
+    assigned_views: @[u16],
+    cand_pool: @[u16],
+    view_masks: @[u64],
+    dom_idx: u64,
+    excluded_view: u16,
+    c_offset: u64,
+    acc: u64
+) -> u64
+    requires acc <= c_offset
+    terminates?
+{
+    transition (dom_idx >= domains.length) {
+        true -> acc,
+        false -> {
+            let d: HomeDomain = domains[dom_idx];
+            transition (c_offset >= d.cands_len || d.cands_start > cand_pool.length || c_offset >= cand_pool.length - d.cands_start) {
+                true -> acc,
+                false -> {
+                    let v: u16 = cand_pool[d.cands_start + c_offset];
+                    let blocked: bool = footprints_overlap(view_masks, v, excluded_view) || view_conflicts_assigned(
+                        domains,
+                        dom_len,
+                        assigned_flags,
+                        assigned_views,
+                        view_masks,
+                        dom_idx,
+                        v,
+                        0u64
+                    );
+                    transition (blocked) {
+                        true ->
+                            count_viable_excluding_view(
+                                domains,
+                                dom_len,
+                                assigned_flags,
+                                assigned_views,
+                                cand_pool,
+                                view_masks,
+                                dom_idx,
+                                excluded_view,
+                                c_offset + 1u64,
+                                acc
+                            ),
+                        false ->
+                            count_viable_excluding_view(
+                                domains,
+                                dom_len,
+                                assigned_flags,
+                                assigned_views,
+                                cand_pool,
+                                view_masks,
+                                dom_idx,
+                                excluded_view,
+                                c_offset + 1u64,
+                                acc + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data ViewChoice [copy] {
+    found: bool;
+    non_stranding: bool;
+    guaranteed: u64;
+    view: u16;
+}
+
+machine is_better_view_choice(
+    non_stranding: bool,
+    guaranteed: u64,
+    best: ViewChoice
+) -> bool {
+    transition (!best.found) {
+        true -> true,
+        false -> {
+            transition (non_stranding != best.non_stranding) {
+                true -> non_stranding,
+                false -> {
+                    guaranteed > best.guaranteed
+                }
+            }
+        }
+    }
+}
+
+machine choose_best_view_loop(
+    domains: @[HomeDomain],
+    dom_len: u64,
+    assigned_flags: @[bool],
+    assigned_views: @[u16],
+    cand_pool: @[u16],
+    view_masks: @[u64],
+    edges: @[AffinityEdge],
+    edge_len: u64,
+    dom_idx: u64,
+    c_offset: u64,
+    best: ViewChoice
+) -> ViewChoice
+    terminates?
+{
+    transition (dom_idx >= domains.length) {
+        true -> best,
+        false -> {
+            let d: HomeDomain = domains[dom_idx];
+            transition (c_offset >= d.cands_len || d.cands_start > cand_pool.length || c_offset >= cand_pool.length - d.cands_start) {
+                true -> best,
+                false -> {
+                    let v: u16 = cand_pool[d.cands_start + c_offset];
+                    transition (view_conflicts_assigned(domains, dom_len, assigned_flags, assigned_views, view_masks, dom_idx, v, 0u64)) {
+                        true ->
+                            choose_best_view_loop(
+                                domains,
+                                dom_len,
+                                assigned_flags,
+                                assigned_views,
+                                cand_pool,
+                                view_masks,
+                                edges,
+                                edge_len,
+                                dom_idx,
+                                c_offset + 1u64,
+                                best
+                            ),
+                        false -> {
+                            let non_strand: bool = !neighbor_would_strand(
+                                domains,
+                                dom_len,
+                                assigned_flags,
+                                assigned_views,
+                                cand_pool,
+                                view_masks,
+                                dom_idx,
+                                v,
+                                0u64
+                            );
+                            let guar: u64 = count_guaranteed_affinities(edges, edge_len, 0u64, dom_idx, v, assigned_flags, assigned_views, 0u64);
+                            transition (is_better_view_choice(non_strand, guar, best)) {
+                                true ->
+                                    choose_best_view_loop(
+                                        domains,
+                                        dom_len,
+                                        assigned_flags,
+                                        assigned_views,
+                                        cand_pool,
+                                        view_masks,
+                                        edges,
+                                        edge_len,
+                                        dom_idx,
+                                        c_offset + 1u64,
+                                        ViewChoice {
+                                            found: true,
+                                            non_stranding: non_strand,
+                                            guaranteed: guar,
+                                            view: v
+                                        }
+                                    ),
+                                false ->
+                                    choose_best_view_loop(
+                                        domains,
+                                        dom_len,
+                                        assigned_flags,
+                                        assigned_views,
+                                        cand_pool,
+                                        view_masks,
+                                        edges,
+                                        edge_len,
+                                        dom_idx,
+                                        c_offset + 1u64,
+                                        best
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_flags_loop(
+    flags: @mutable [bool],
+    len: u64,
+    idx: u64
+)
+    terminates?
+{
+    transition (idx >= len || idx >= flags.length) {
+        true -> {
+        },
+        false -> {
+            flags[idx] = false;
+            clear_flags_loop(flags, len, idx + 1u64)
+        }
+    }
+}
+
+machine assign_domains_loop(
+    domains: @[HomeDomain],
+    dom_len: u64,
+    cand_pool: @[u16],
+    view_masks: @[u64],
+    edges: @[AffinityEdge],
+    edge_len: u64,
+    assigned_flags: @mutable [bool],
+    assigned_views: @mutable [u16],
+    remaining: u64
+) -> AssignResult
+    terminates?
+{
+    transition (remaining == 0u64) {
+        true -> AssignResult { status: HOME_OK, error_register: 0u32, error_segment: 0u32 },
+        false -> {
+            let sel: SelectBest = select_next_domain_loop(
+                domains,
+                dom_len,
+                assigned_flags,
+                assigned_views,
+                cand_pool,
+                view_masks,
+                0u64,
+                SelectBest {
+                    found: false,
+                    domain_idx: 0u64,
+                    viable_len: 0u64,
+                    degree: 0u64,
+                    first_point: 0u32,
+                    vreg: 0u32,
+                    first_seg: 0u32
+                }
+            );
+            transition (!sel.found || sel.domain_idx >= domains.length || sel.domain_idx >= assigned_flags.length || sel.domain_idx >= assigned_views.length) {
+                true -> AssignResult { status: HOME_OK, error_register: 0u32, error_segment: 0u32 },
+                false -> {
+                    let choice: ViewChoice = choose_best_view_loop(
+                        domains,
+                        dom_len,
+                        assigned_flags,
+                        assigned_views,
+                        cand_pool,
+                        view_masks,
+                        edges,
+                        edge_len,
+                        sel.domain_idx,
+                        0u64,
+                        ViewChoice {
+                            found: false,
+                            non_stranding: false,
+                            guaranteed: 0u64,
+                            view: 0u16
+                        }
+                    );
+                    transition (!choice.found) {
+                        true -> {
+                            let d: HomeDomain = domains[sel.domain_idx];
+                            AssignResult {
+                                status: HOME_ERR_PRESSURE,
+                                error_register: d.virtual_register,
+                                error_segment: d.first_segment
+                            }
+                        },
+                        false -> {
+                            assigned_flags[sel.domain_idx] = true;
+                            assigned_views[sel.domain_idx] = choice.view;
+                            assign_domains_loop(domains, dom_len, cand_pool, view_masks, edges, edge_len, assigned_flags, assigned_views, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine assign_segment_homes(
+    domains: @[HomeDomain],
+    dom_len: u64,
+    cand_pool: @[u16],
+    view_masks: @[u64],
+    edges: @[AffinityEdge],
+    edge_len: u64,
+    assigned_flags: @mutable [bool],
+    assigned_views: @mutable [u16]
+) -> AssignResult
+    terminates?
+{
+    clear_flags_loop(assigned_flags, dom_len, 0u64);
+    assign_domains_loop(domains, dom_len, cand_pool, view_masks, edges, edge_len, assigned_flags, assigned_views, dom_len)
+}
+
+public machine domain_has_nonempty_candidate(
+    left: @[u16],
+    l_start: u64,
+    l_len: u64,
+    right: @[u16],
+    r_start: u64,
+    r_len: u64
+) -> bool
+    terminates?
+{
+    |fpsr|::has_nonempty_intersection(left, l_start, l_len, 0u64, right, r_start, r_len)
+}

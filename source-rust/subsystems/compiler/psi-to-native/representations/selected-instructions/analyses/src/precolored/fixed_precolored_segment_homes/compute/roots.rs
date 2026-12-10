@@ -22,14 +22,16 @@ pub(super) fn validate(
     selected_keys: &TargetRegisterEnvironmentConstraintKeys,
 ) -> Result<(), FixedPrecoloredSegmentHomeError> {
     let split = requirements.plan();
-    if split.selected != ranges.plan().selected
-        || split.register_environment != register_environment
+    if split.register_environment != register_environment
         || split.allocator_availability != legality.receipt().allocator_availability()
         || split.optimization_unit != ranges.receipt().optimization_unit()
         || split.work_schedule != ranges.receipt().work_schedule()
         || split.target != ranges.plan().target
         || split.policy != FixedPrecoloredSplitRequirementPolicy::FixedUseBoundaryRequirementsV1
-        || legality.plan().selected != ranges.plan().selected
+        || (!std::sync::Arc::ptr_eq(&split.selected, &ranges.plan().selected)
+            && split.selected != ranges.plan().selected)
+        || (!std::sync::Arc::ptr_eq(&legality.plan().selected, &ranges.plan().selected)
+            && legality.plan().selected != ranges.plan().selected)
         || !infrastructure_environment_agrees(
             ranges.plan().target,
             physical,

@@ -1,0 +1,363 @@
+use fixed_precolored_intervals.omg as fpi;
+use fixed_precolored_split_requirements.omg as fpsr;
+use fixed_precolored_segment_homes.omg as fpsh;
+
+public data PrecoloredTestBufs {
+    constraints: [|fpi|::FixedConstraintRow; 8];
+    frags: [|fpi|::LiveFragmentRow; 8];
+    spans: [|fpi|::LegalitySpanRow; 8];
+    cand_pool: [u16; 32];
+    early: [|fpi|::EarlyClobberRow; 4];
+    intervals: [|fpi|::FixedPrecoloredInterval; 8];
+    transitions: [|fpsr|::EntryTransitionRow; 8];
+    shared_scratch: [u16; 16];
+    segments: [|fpsr|::SourceSegment; 8];
+    seg_pool: [u16; 32];
+    domains: [|fpsh|::HomeDomain; 8];
+    view_masks: [u64; 8];
+    affinities: [|fpsh|::AffinityEdge; 8];
+    assigned_flags: [bool; 8];
+    assigned_views: [u16; 8];
+}
+
+public trait PrecoloredTests {
+    machine run(
+        bufs: @mutable PrecoloredTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data PrecoloredTestFn = machine(bufs: @mutable PrecoloredTestBufs) crashes? Trap terminates?;
+
+public machine with_precolored_bufs<const Test: PrecoloredTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PrecoloredTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_fixed_precolored_intervals_derivation_and_ordering(
+    bufs: @mutable PrecoloredTestBufs
+)
+    satisfies PrecoloredTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.frags[0u64] = |fpi|::LiveFragmentRow { virtual_register: 1u32, block: 0u32, start: 0u32, end: 10u32 };
+    bufs.cand_pool[0u64] = 3u16;
+    bufs.cand_pool[1u64] = 1u16;
+    bufs.spans[0u64] = |fpi|::LegalitySpanRow {
+        virtual_register: 1u32,
+        block: 0u32,
+        start: 0u32,
+        end: 5u32,
+        cands_start: 0u64,
+        cands_len: 1u64
+    };
+    bufs.spans[1u64] = |fpi|::LegalitySpanRow {
+        virtual_register: 1u32,
+        block: 0u32,
+        start: 5u32,
+        end: 10u32,
+        cands_start: 1u64,
+        cands_len: 1u64
+    };
+
+    // Unsorted constraints: Operand at point 6 first, Entry second
+    bufs.constraints[0u64] = |fpi|::FixedConstraintRow {
+        virtual_register: 1u32,
+        class_id: 0u16,
+        site_tag: |fpi|::SITE_OPERAND,
+        position: 2u32,
+        point: 6u32,
+        instruction: 10u32,
+        operand: 0u16,
+        access: |fpi|::ACCESS_USE,
+        view: 1u16
+    };
+    bufs.constraints[1u64] = |fpi|::FixedConstraintRow {
+        virtual_register: 1u32,
+        class_id: 0u16,
+        site_tag: |fpi|::SITE_ENTRY,
+        position: 0u32,
+        point: 0u32,
+        instruction: 0u32,
+        operand: 0u16,
+        access: |fpi|::ACCESS_USE,
+        view: 3u16
+    };
+
+    let res: |fpi|::DeriveIntervalsResult = |fpi|::derive_fixed_precolored_intervals(
+        @bufs.constraints[..],
+        2u64,
+        @bufs.frags[..],
+        1u64,
+        @bufs.spans[..],
+        2u64,
+        @bufs.cand_pool[..],
+        @bufs.early[..],
+        0u64,
+        @mutable bufs.intervals[..]
+    );
+    require_true(res.status == |fpi|::INTERVAL_OK);
+    require_true(res.count == 2u64);
+    // Entry must sort before Operand
+    require_true(bufs.intervals[0u64].site_tag == |fpi|::SITE_ENTRY);
+    require_true(bufs.intervals[0u64].start == 0u32);
+    require_true(bufs.intervals[0u64].end == 1u32);
+    require_true(bufs.intervals[0u64].view == 3u16);
+    require_true(bufs.intervals[1u64].site_tag == |fpi|::SITE_OPERAND);
+    require_true(bufs.intervals[1u64].start == 6u32);
+    require_true(bufs.intervals[1u64].end == 7u32);
+    require_true(bufs.intervals[1u64].view == 1u16);
+
+    // Reject early-clobber Def fixed constraint
+    bufs.early[0u64] = |fpi|::EarlyClobberRow {
+        instruction: 10u32,
+        def_operand: 0u16,
+        def_virtual_register: 1u32
+    };
+    bufs.constraints[2u64] = |fpi|::FixedConstraintRow {
+        virtual_register: 1u32,
+        class_id: 0u16,
+        site_tag: |fpi|::SITE_OPERAND,
+        position: 2u32,
+        point: 6u32,
+        instruction: 10u32,
+        operand: 0u16,
+        access: |fpi|::ACCESS_DEF,
+        view: 1u16
+    };
+    let ec_res: |fpi|::DeriveIntervalsResult = |fpi|::derive_fixed_precolored_intervals(
+        @bufs.constraints[..],
+        3u64,
+        @bufs.frags[..],
+        1u64,
+        @bufs.spans[..],
+        2u64,
+        @bufs.cand_pool[..],
+        @bufs.early[..],
+        1u64,
+        @mutable bufs.intervals[..]
+    );
+    require_true(ec_res.status == |fpi|::INTERVAL_ERR_UNSUPPORTED_EARLY_CLOBBER);
+}
+
+public machine test_split_requirements_partition_and_unique_transition(
+    bufs: @mutable PrecoloredTestBufs
+)
+    satisfies PrecoloredTests::run
+    crashes? Trap
+    terminates?
+{
+    // Span 0: [0, 4) -> [1, 2]; Span 1: [4, 7) -> [2]; Span 2: [7, 10) -> [3] (cut at 7!)
+    bufs.cand_pool[0u64] = 1u16;
+    bufs.cand_pool[1u64] = 2u16;
+    bufs.cand_pool[2u64] = 2u16;
+    bufs.cand_pool[3u64] = 3u16;
+
+    bufs.spans[0u64] = |fpi|::LegalitySpanRow {
+        virtual_register: 1u32,
+        block: 0u32,
+        start: 0u32,
+        end: 4u32,
+        cands_start: 0u64,
+        cands_len: 2u64
+    };
+    bufs.spans[1u64] = |fpi|::LegalitySpanRow {
+        virtual_register: 1u32,
+        block: 0u32,
+        start: 4u32,
+        end: 7u32,
+        cands_start: 2u64,
+        cands_len: 1u64
+    };
+    bufs.spans[2u64] = |fpi|::LegalitySpanRow {
+        virtual_register: 1u32,
+        block: 0u32,
+        start: 7u32,
+        end: 10u32,
+        cands_start: 3u64,
+        cands_len: 1u64
+    };
+
+    bufs.intervals[0u64] = |fpi|::FixedPrecoloredInterval {
+        virtual_register: 1u32,
+        class_id: 0u16,
+        site_tag: |fpi|::SITE_OPERAND,
+        position: 4u32,
+        instruction: 20u32,
+        operand: 0u16,
+        access: |fpi|::ACCESS_USE,
+        block: 0u32,
+        start: 7u32,
+        end: 8u32,
+        view: 3u16
+    };
+
+    let part: |fpsr|::PartitionResult = |fpsr|::partition_fragment_spans(
+        0u32,
+        0u32,
+        10u32,
+        @bufs.spans[..],
+        0u64,
+        3u64,
+        @bufs.cand_pool[..],
+        @bufs.intervals[..],
+        1u64,
+        @mutable bufs.shared_scratch[..],
+        @mutable bufs.segments[..],
+        @mutable bufs.seg_pool[..]
+    );
+    require_true(part.status == |fpsr|::SPLIT_OK);
+    require_true(part.segment_count == 2u64);
+    require_true(bufs.segments[0u64].start == 0u32);
+    require_true(bufs.segments[0u64].end == 7u32);
+    require_true(bufs.segments[0u64].cands_len == 1u64);
+    require_true(bufs.segments[0u64].cands_start == 0u64);
+    require_true(bufs.seg_pool[0u64] == 2u16);
+    require_true(bufs.segments[1u64].start == 7u32);
+    require_true(bufs.segments[1u64].end == 10u32);
+    require_true(bufs.segments[1u64].opening == |fpsr|::OPEN_INCOMPATIBLE_FIXED_USE_BOUNDARY_V1);
+    require_true(bufs.segments[1u64].dest_view == 3u16);
+
+    // Unique incoming transition check: transitions from {1, 2} -> 3
+    bufs.transitions[0u64] = |fpsr|::EntryTransitionRow {
+        from_view: 1u16,
+        to_site_tag: |fpi|::SITE_OPERAND,
+        to_position: 4u32,
+        to_point: 7u32,
+        to_instruction: 20u32,
+        to_operand: 0u16,
+        to_access: |fpi|::ACCESS_USE,
+        to_view: 3u16
+    };
+    bufs.transitions[1u64] = |fpsr|::EntryTransitionRow {
+        from_view: 2u16,
+        to_site_tag: |fpi|::SITE_OPERAND,
+        to_position: 4u32,
+        to_point: 7u32,
+        to_instruction: 20u32,
+        to_operand: 0u16,
+        to_access: |fpi|::ACCESS_USE,
+        to_view: 3u16
+    };
+    // Source [1, 4] has exactly 1 matching view (1) -> true
+    bufs.cand_pool[10u64] = 1u16;
+    bufs.cand_pool[11u64] = 4u16;
+    require_true(|fpsr|::require_unique_transition(@bufs.transitions[..], 2u64, @bufs.cand_pool[..], 10u64, 2u64, bufs.intervals[0u64], 3u16));
+    // Source [1, 2] has 2 matching views -> false
+    require_true(!|fpsr|::require_unique_transition(@bufs.transitions[..], 2u64, @bufs.cand_pool[..], 0u64, 2u64, bufs.intervals[0u64], 3u16));
+}
+
+public machine test_segment_homes_placement_avoids_stranding_and_coalesces(
+    bufs: @mutable PrecoloredTestBufs
+)
+    satisfies PrecoloredTests::run
+    crashes? Trap
+    terminates?
+{
+    // 3 views with disjoint footprints
+    bufs.view_masks[0u64] = 1u64;
+    bufs.view_masks[1u64] = 2u64;
+    bufs.view_masks[2u64] = 4u64;
+
+    // Domain 0 (vreg 1): [0, 10), candidates [0, 1]
+    // Domain 1 (vreg 2): [0, 10), candidates [0] (forced to 0!)
+    // Domain 2 (vreg 3): [10, 20), candidates [0, 1], affinity with Domain 0!
+    bufs.cand_pool[0u64] = 0u16;
+    bufs.cand_pool[1u64] = 1u16;
+    bufs.cand_pool[2u64] = 0u16;
+
+    bufs.domains[0u64] = |fpsh|::HomeDomain {
+        id: 0u32,
+        virtual_register: 1u32,
+        class_id: 0u16,
+        block: 0u32,
+        start: 0u32,
+        end: 10u32,
+        first_segment: 0u32,
+        cands_start: 0u64,
+        cands_len: 2u64
+    };
+    bufs.domains[1u64] = |fpsh|::HomeDomain {
+        id: 1u32,
+        virtual_register: 2u32,
+        class_id: 0u16,
+        block: 0u32,
+        start: 0u32,
+        end: 10u32,
+        first_segment: 1u32,
+        cands_start: 2u64,
+        cands_len: 1u64
+    };
+    bufs.domains[2u64] = |fpsh|::HomeDomain {
+        id: 2u32,
+        virtual_register: 3u32,
+        class_id: 0u16,
+        block: 0u32,
+        start: 10u32,
+        end: 20u32,
+        first_segment: 2u32,
+        cands_start: 0u64,
+        cands_len: 2u64
+    };
+    bufs.affinities[0u64] = |fpsh|::AffinityEdge { lower: 0u64, upper: 2u64 };
+
+    let res: |fpsh|::AssignResult = |fpsh|::assign_segment_homes(
+        @bufs.domains[..],
+        3u64,
+        @bufs.cand_pool[..],
+        @bufs.view_masks[..],
+        @bufs.affinities[..],
+        1u64,
+        @mutable bufs.assigned_flags[..],
+        @mutable bufs.assigned_views[..]
+    );
+    require_true(res.status == |fpsh|::HOME_OK);
+    // Domain 1 gets view 0 (MRV = 1); Domain 0 must get view 1 (conflicts with 1);
+    // Domain 2 coalesces with Domain 0 -> gets view 1!
+    require_true(bufs.assigned_views[1u64] == 0u16);
+    require_true(bufs.assigned_views[0u64] == 1u16);
+    require_true(bufs.assigned_views[2u64] == 1u16);
+
+    // Pressure test: 2 interfering domains both restricted to [0] -> HOME_ERR_PRESSURE
+    bufs.domains[0u64] = |fpsh|::HomeDomain {
+        id: 0u32,
+        virtual_register: 1u32,
+        class_id: 0u16,
+        block: 0u32,
+        start: 0u32,
+        end: 10u32,
+        first_segment: 0u32,
+        cands_start: 2u64,
+        cands_len: 1u64
+    };
+    let press: |fpsh|::AssignResult = |fpsh|::assign_segment_homes(
+        @bufs.domains[..],
+        2u64,
+        @bufs.cand_pool[..],
+        @bufs.view_masks[..],
+        @bufs.affinities[..],
+        0u64,
+        @mutable bufs.assigned_flags[..],
+        @mutable bufs.assigned_views[..]
+    );
+    require_true(press.status == |fpsh|::HOME_ERR_PRESSURE);
+}

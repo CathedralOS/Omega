@@ -66,6 +66,9 @@ fn affinity_edges(
     ranges: &FunctionLiveRanges,
     work: &mut Work,
 ) -> Result<BTreeMap<usize, Vec<(usize, usize)>>, FixedPrecoloredSegmentHomeError> {
+    if ranges.copy_affinities.is_empty() {
+        return Ok(BTreeMap::new());
+    }
     let mut members = BTreeMap::<VirtualRegisterId, Vec<usize>>::new();
     for (index, domain) in domains.iter().enumerate() {
         members
