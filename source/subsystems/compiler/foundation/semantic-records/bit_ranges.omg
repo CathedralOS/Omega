@@ -1,0 +1,277 @@
+// Known-bits abstract transfer for bitwise AND, OR, and XOR over fixed-width integer intervals.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/integer_types/bit_ranges/bit_ranges.rs` 1:1.
+
+public const BIT_OP_AND: u8 = 0u8;
+public const BIT_OP_OR: u8 = 1u8;
+public const BIT_OP_XOR: u8 = 2u8;
+
+public data KnownBits [copy] {
+    ones: u64;
+    zeros: u64;
+}
+
+public data OptUnsignedBounds [copy] {
+    some: bool;
+    low: u64;
+    high: u64;
+}
+
+public data OptSignedBounds [copy] {
+    some: bool;
+    low: i64;
+    high: i64;
+}
+
+// Bit mask of the lowest `width` bits (for 1 <= width <= 64).
+public machine bit_width_mask_u64(
+    width: u64
+) -> u64 {
+    match width == 64u64 {
+        true -> 18446744073709551615u64,
+        _ ->
+            match width >= 1u64 && width < 64u64 {
+                true -> (1u64 << width) - 1u64,
+                _ -> 0u64
+            }
+    }
+}
+
+machine bit_at_pos(
+    pos: u64
+) -> u64
+    requires pos < 64u64
+{
+    1u64 << pos
+}
+
+// Returns the number of bits needed to represent `x` (`64 - leading_zeros(x)`).
+machine active_bit_width(
+    x: u64
+) -> u64
+    ensures result <= 64u64
+    terminates?
+{
+    loop_w(x, 0u64)
+
+    machine loop_w(
+        rem: u64,
+        w: u64
+    ) -> u64
+        requires w <= 64u64
+        ensures result <= 64u64
+        terminates?
+    {
+        transition rem > 0u64 && w < 64u64 {
+            true -> loop_w(rem >> 1u64, w + 1u64),
+            _ -> w
+        }
+    }
+}
+
+// Reinterprets a signed `i64` into its two's-complement `u64` bit pattern.
+machine i64_to_raw_u64(
+    v: i64
+) -> u64 {
+    match v >= 0i64 {
+        true -> v as u64,
+        _ -> {
+            let shifted: i64 = v + 9223372036854775807i64 + 1i64;
+            match shifted >= 0i64 {
+                true -> (shifted as u64) | 9223372036854775808u64,
+                _ -> 9223372036854775808u64
+            }
+        }
+    }
+}
+
+// Reinterprets a two's-complement `u64` bit pattern into `i64`.
+machine raw_u64_to_i64(
+    raw: u64
+) -> i64 {
+    match raw < 9223372036854775808u64 {
+        true -> raw as i64,
+        _ -> ((raw - 9223372036854775808u64) as i64) - 9223372036854775807i64 - 1i64
+    }
+}
+
+machine known_bits_from_masked_range(
+    low_bits: u64,
+    high_bits: u64,
+    mask: u64
+) -> KnownBits
+    terminates?
+{
+    let lo: u64 = low_bits & mask;
+    let hi: u64 = high_bits & mask;
+    let diff: u64 = lo ^ hi;
+    let var_width: u64 = active_bit_width(diff);
+    let variable: u64 = match var_width == 0u64 {
+        true -> 0u64,
+        _ -> bit_width_mask_u64(var_width)
+    };
+    let fixed: u64 = mask & (~variable);
+    KnownBits { ones: lo & fixed, zeros: (~lo) & fixed }
+}
+
+machine transfer_known_bits(
+    op: u8,
+    left: KnownBits,
+    right: KnownBits
+) -> KnownBits {
+    match op {
+        0u8 -> KnownBits {
+                ones: left.ones & right.ones,
+                zeros: left.zeros | right.zeros
+            },
+        1u8 -> KnownBits {
+                ones: left.ones | right.ones,
+                zeros: left.zeros & right.zeros
+            },
+        _ -> KnownBits {
+                ones: (left.ones & right.zeros) | (left.zeros & right.ones),
+                zeros: (left.ones & right.ones) | (left.zeros & right.zeros)
+            }
+    }
+}
+
+// Bitwise bounds for unsigned integer carrier of `width` bits (1 <= width <= 64).
+public machine unsigned_bitwise_bounds(
+    width: u64,
+    op: u8,
+    left_low: u64,
+    left_high: u64,
+    right_low: u64,
+    right_high: u64
+) -> OptUnsignedBounds
+    terminates?
+{
+    match width < 1u64 || width > 64u64 || op > BIT_OP_XOR {
+        true -> OptUnsignedBounds { some: false, low: 0u64, high: 0u64 },
+        _ -> compute_u(width, op, left_low, left_high, right_low, right_high)
+    }
+
+    machine compute_u(
+        width: u64,
+        op: u8,
+        left_low: u64,
+        left_high: u64,
+        right_low: u64,
+        right_high: u64
+    ) -> OptUnsignedBounds
+        requires width >= 1u64 && width <= 64u64
+        terminates?
+    {
+        let mask: u64 = bit_width_mask_u64(width);
+        match left_low <= left_high && left_high <= mask && right_low <= right_high && right_high <= mask {
+            false -> OptUnsignedBounds { some: false, low: 0u64, high: 0u64 },
+            true -> {
+                let kl: KnownBits = known_bits_from_masked_range(left_low, left_high, mask);
+                let kr: KnownBits = known_bits_from_masked_range(right_low, right_high, mask);
+                let kb: KnownBits = transfer_known_bits(op, kl, kr);
+                let low: u64 = kb.ones;
+                let raw_high: u64 = mask & (~kb.zeros);
+                let high1: u64 = match op == BIT_OP_AND && left_high < raw_high {
+                    true -> left_high,
+                    _ -> raw_high
+                };
+                let high2: u64 = match op == BIT_OP_AND && right_high < high1 {
+                    true -> right_high,
+                    _ -> high1
+                };
+                OptUnsignedBounds { some: true, low: low, high: high2 }
+            }
+        }
+    }
+}
+
+machine signed_admits(
+    width: u64,
+    v: i64
+) -> bool
+    requires width >= 1u64 && width <= 64u64
+{
+    match width == 64u64 {
+        true -> true,
+        _ -> {
+            let limit: i64 = (1u64 << (width - 1u64)) as i64;
+            v >= (0i64 - limit) && v <= (limit - 1i64)
+        }
+    }
+}
+
+machine sign_extend_u64(
+    bits: u64,
+    width: u64,
+    mask: u64
+) -> i64
+    requires width >= 1u64 && width <= 64u64
+{
+    let sign_bit: u64 = bit_at_pos(width - 1u64);
+    let extended: u64 = match (bits & sign_bit) != 0u64 {
+        true -> bits | (~mask),
+        _ -> bits
+    };
+    raw_u64_to_i64(extended)
+}
+
+// Bitwise bounds for signed integer carrier of `width` bits (1 <= width <= 64).
+public machine signed_bitwise_bounds(
+    width: u64,
+    op: u8,
+    left_low: i64,
+    left_high: i64,
+    right_low: i64,
+    right_high: i64
+) -> OptSignedBounds
+    terminates?
+{
+    match width < 1u64 || width > 64u64 || op > BIT_OP_XOR {
+        true -> OptSignedBounds { some: false, low: 0i64, high: 0i64 },
+        _ -> compute_s(width, op, left_low, left_high, right_low, right_high)
+    }
+
+    machine compute_s(
+        width: u64,
+        op: u8,
+        left_low: i64,
+        left_high: i64,
+        right_low: i64,
+        right_high: i64
+    ) -> OptSignedBounds
+        requires width >= 1u64 && width <= 64u64
+        terminates?
+    {
+        let ok_l: bool = signed_admits(width, left_low) && signed_admits(width, left_high) && left_low <= left_high;
+        let ok_r: bool = signed_admits(width, right_low) && signed_admits(width, right_high) && right_low <= right_high;
+        match ok_l && ok_r {
+            false -> OptSignedBounds { some: false, low: 0i64, high: 0i64 },
+            true -> {
+                let mask: u64 = bit_width_mask_u64(width);
+                let kl: KnownBits = match left_low < 0i64 && left_high >= 0i64 {
+                    true -> KnownBits { ones: 0u64, zeros: 0u64 },
+                    _ -> known_bits_from_masked_range(i64_to_raw_u64(left_low), i64_to_raw_u64(left_high), mask)
+                };
+                let kr: KnownBits = match right_low < 0i64 && right_high >= 0i64 {
+                    true -> KnownBits { ones: 0u64, zeros: 0u64 },
+                    _ -> known_bits_from_masked_range(i64_to_raw_u64(right_low), i64_to_raw_u64(right_high), mask)
+                };
+                let kb: KnownBits = transfer_known_bits(op, kl, kr);
+                let sign_bit: u64 = bit_at_pos(width - 1u64);
+                let sign_unknown: bool = ((kb.ones | kb.zeros) & sign_bit) == 0u64;
+                let low_bits: u64 = match sign_unknown {
+                    true -> kb.ones | sign_bit,
+                    _ -> kb.ones
+                };
+                let high_bits: u64 = match sign_unknown {
+                    true -> (mask & (~kb.zeros)) & (~sign_bit),
+                    _ -> mask & (~kb.zeros)
+                };
+                OptSignedBounds {
+                    some: true,
+                    low: sign_extend_u64(low_bits, width, mask),
+                    high: sign_extend_u64(high_bits, width, mask)
+                }
+            }
+        }
+    }
+}
