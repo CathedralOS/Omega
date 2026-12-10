@@ -1,0 +1,8 @@
+use display_and_package_apps_test.omg as dpatest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_application_identity_display_and_package_apps" };
+    _ = builder.tests.group::<|dpatest|::DisplayAndPackageAppsTests::run>();
+}

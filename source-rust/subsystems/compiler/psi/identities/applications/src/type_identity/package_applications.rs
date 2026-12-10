@@ -38,9 +38,38 @@ fn application(text: &str) -> Option<Application<'_>> {
 /// storage rule. This query does not authenticate the declaration or its fields.
 /// The caller supplies complete canonical identities from the checked type rows.
 pub fn substituted(public: &str, actual: &str, witnesses: &[(&str, &str)]) -> bool {
-    let formals: Vec<_> = witnesses.iter().map(|&(from, _)| from).collect();
-    supplied(public, actual, &formals)
-        .is_some_and(|pairs| pairs.iter().all(|pair| witnesses.contains(pair)))
+    if witnesses
+        .iter()
+        .enumerate()
+        .any(|(index, &(from, _))| witnesses[..index].iter().any(|&(prior, _)| prior == from))
+    {
+        return false;
+    }
+    fn walk(public: &str, actual: &str, witnesses: &[(&str, &str)]) -> bool {
+        let (Some(public), Some(actual)) = (application(public), application(actual)) else {
+            return false;
+        };
+        if public.declaration != actual.declaration
+            || public.arguments.len() != actual.arguments.len()
+        {
+            return false;
+        }
+        for (from, to) in public.arguments.into_iter().zip(actual.arguments) {
+            if let Some(&(_, expected_to)) = witnesses.iter().find(|&&(w_from, _)| w_from == from) {
+                if to != expected_to {
+                    return false;
+                }
+            } else if Reader::new(from).peek::<TypeForm>() == Some(TypeForm::Generic) {
+                if !walk(from, to, witnesses) {
+                    return false;
+                }
+            } else if from != to {
+                return false;
+            }
+        }
+        true
+    }
+    walk(public, actual, witnesses)
 }
 
 /// Read the concrete arguments corresponding to the named witnesses. Each
@@ -88,9 +117,9 @@ pub fn supplied<'p, 'a>(
 /// Whether an argument in this application names this exact witness.
 pub fn uses(application_text: &str, witness: &str) -> bool {
     application(application_text).is_some_and(|app| {
-        app.arguments
-            .iter()
-            .any(|argument| *argument == witness || uses(argument, witness))
+        app.arguments.iter().any(|argument| {
+            *argument == witness || (argument.starts_with("generic(") && uses(argument, witness))
+        })
     })
 }
 

@@ -1,0 +1,324 @@
+// Pure Omega port of application-identity package application witness substitution
+// and recursive witness usage checks with zero auxiliary allocations.
+// Mirrors: `source-rust/subsystems/compiler/psi/identities/applications/src/type_identity/package_applications.rs`
+// Compact node table representing a tree of generic applications and leaf type/const atoms.
+// kind: 0 = Leaf(atom_id), 1 = GenericApplication(decl_id, first_arg..first_arg+arg_count)
+public data TypeAppNode [copy] {
+    kind: u8;
+    id: u32;
+    first_arg: u64;
+    arg_count: u64;
+}
+
+public data WitnessMapping [copy] {
+    formal_atom_id: u32;
+    actual_node_idx: u64;
+}
+
+public data ComparePairFrame [copy] {
+    pub_idx: u64;
+    act_idx: u64;
+}
+
+// Check that `actual_root` equals `public_root` after substituting every witness formal
+// with its mapped actual node, without allocating any intermediate witness/pair lists.
+// Uses an iterative stack over caller-provided scratch frames.
+public machine check_witness_substitution(
+    nodes: @[TypeAppNode],
+    arg_indices: @[u64],
+    public_root: u64,
+    actual_root: u64,
+    witnesses: @[WitnessMapping],
+    frames: @mutable [ComparePairFrame]
+) -> bool {
+    match has_duplicate_formal(witnesses, witnesses.length) {
+        true -> false,
+        false ->
+            match public_root >= nodes.length || actual_root >= nodes.length || frames.length == 0u64 {
+                true -> false,
+                false -> {
+                    let pub_n: TypeAppNode = nodes[public_root];
+                    let act_n: TypeAppNode = nodes[actual_root];
+                    match pub_n.kind != 1u8 || act_n.kind != 1u8 {
+                        true -> false,
+                        false -> {
+                            frames[0u64] = ComparePairFrame { pub_idx: public_root, act_idx: actual_root };
+                            step(nodes, arg_indices, witnesses, frames, 1u64, 512u64)
+                        }
+                    }
+                }
+            }
+    }
+
+    machine has_duplicate_formal(
+        witnesses: @[WitnessMapping],
+        remaining: u64
+    ) -> bool
+        requires remaining <= witnesses.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let idx: u64 = witnesses.length - remaining;
+                let cur_id: u32 = witnesses[idx].formal_atom_id;
+                match contains_formal(witnesses, cur_id, idx) {
+                    true -> true,
+                    false -> has_duplicate_formal(witnesses, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine contains_formal(
+        witnesses: @[WitnessMapping],
+        needle: u32,
+        len: u64
+    ) -> bool
+        requires len <= witnesses.length
+        terminates by len
+    {
+        transition len > 0u64 {
+            false -> false,
+            true -> {
+                let pos: u64 = len - 1u64;
+                match witnesses[pos].formal_atom_id == needle {
+                    true -> true,
+                    false -> contains_formal(witnesses, needle, pos)
+                }
+            }
+        }
+    }
+
+    machine find_witness_actual(
+        witnesses: @[WitnessMapping],
+        formal_id: u32,
+        remaining: u64
+    ) -> u64
+        requires remaining <= witnesses.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> 18446744073709551615u64,
+            true -> {
+                let pos: u64 = witnesses.length - remaining;
+                match witnesses[pos].formal_atom_id == formal_id {
+                    true -> witnesses[pos].actual_node_idx,
+                    false -> find_witness_actual(witnesses, formal_id, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine step(
+        nodes: @[TypeAppNode],
+        arg_indices: @[u64],
+        witnesses: @[WitnessMapping],
+        frames: @mutable [ComparePairFrame],
+        sp: u64,
+        budget: u64
+    ) -> bool
+        requires sp <= frames.length
+        terminates by budget
+    {
+        transition sp > 0u64 && budget > 0u64 {
+            false -> {
+                sp == 0u64
+            },
+            true -> {
+                let top: u64 = sp - 1u64;
+                let fr: ComparePairFrame = frames[top];
+                match fr.pub_idx >= nodes.length || fr.act_idx >= nodes.length {
+                    true -> false,
+                    false -> {
+                        let pn: TypeAppNode = nodes[fr.pub_idx];
+                        let an: TypeAppNode = nodes[fr.act_idx];
+                        match pn.kind != 1u8 || an.kind != 1u8 || pn.id != an.id || pn.arg_count != an.arg_count {
+                            true -> false,
+                            false -> {
+                                let push_res: u64 = push_arg_pairs(nodes, arg_indices, witnesses, pn.first_arg, an.first_arg, pn.arg_count, frames, top);
+                                match push_res > frames.length {
+                                    true -> false,
+                                    false -> step(nodes, arg_indices, witnesses, frames, push_res, budget - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Returns new stack pointer (<= frames.length) on success, or frames.length + 1 on mismatch/overflow.
+    machine push_arg_pairs(
+        nodes: @[TypeAppNode],
+        arg_indices: @[u64],
+        witnesses: @[WitnessMapping],
+        p_cur: u64,
+        a_cur: u64,
+        remaining: u64,
+        frames: @mutable [ComparePairFrame],
+        sp: u64
+    ) -> u64
+        requires sp <= frames.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> sp,
+            true ->
+                match p_cur >= arg_indices.length || a_cur >= arg_indices.length {
+                    true -> fail_sp(frames.length),
+                    false -> {
+                        let p_arg: u64 = arg_indices[p_cur];
+                        let a_arg: u64 = arg_indices[a_cur];
+                        match p_arg >= nodes.length || a_arg >= nodes.length {
+                            true -> fail_sp(frames.length),
+                            false -> {
+                                let p_node: TypeAppNode = nodes[p_arg];
+                                let a_node: TypeAppNode = nodes[a_arg];
+                                match p_node.kind == 0u8 {
+                                    true -> {
+                                        let mapped: u64 = find_witness_actual(witnesses, p_node.id, witnesses.length);
+                                        match mapped != 18446744073709551615u64 {
+                                            true ->
+                                                match a_arg != mapped {
+                                                    true -> fail_sp(frames.length),
+                                                    false ->
+                                                        push_arg_pairs(nodes, arg_indices, witnesses, p_cur + 1u64, a_cur + 1u64, remaining - 1u64, frames, sp)
+                                                },
+                                            false ->
+                                                match a_node.kind != 0u8 || a_node.id != p_node.id {
+                                                    true -> fail_sp(frames.length),
+                                                    false ->
+                                                        push_arg_pairs(nodes, arg_indices, witnesses, p_cur + 1u64, a_cur + 1u64, remaining - 1u64, frames, sp)
+                                                }
+                                        }
+                                    },
+                                    false ->
+                                        match a_node.kind != 1u8 || sp >= frames.length {
+                                            true -> fail_sp(frames.length),
+                                            false -> {
+                                                frames[sp] = ComparePairFrame { pub_idx: p_arg, act_idx: a_arg };
+                                                push_arg_pairs(nodes, arg_indices, witnesses, p_cur + 1u64, a_cur + 1u64, remaining - 1u64, frames, sp + 1u64)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine fail_sp(
+        cap: u64
+    ) -> u64 {
+        match cap < 18446744073709551615u64 {
+            true -> cap + 1u64,
+            false -> cap
+        }
+    }
+}
+
+// Check whether any argument inside generic application `root_idx` references `witness_atom_id`.
+// Only pushes child nodes with kind == 1 (GenericApplication), mirroring the `generic(` prefix guard.
+public machine application_uses_witness(
+    nodes: @[TypeAppNode],
+    arg_indices: @[u64],
+    root_idx: u64,
+    witness_atom_id: u32,
+    stack: @mutable [u64]
+) -> bool {
+    match root_idx >= nodes.length || stack.length == 0u64 {
+        true -> false,
+        false ->
+            match nodes[root_idx].kind != 1u8 {
+                true -> false,
+                false -> {
+                    stack[0u64] = root_idx;
+                    dfs(nodes, arg_indices, witness_atom_id, stack, 1u64, 512u64)
+                }
+            }
+    }
+
+    machine dfs(
+        nodes: @[TypeAppNode],
+        arg_indices: @[u64],
+        witness_atom_id: u32,
+        stack: @mutable [u64],
+        sp: u64,
+        budget: u64
+    ) -> bool
+        requires sp <= stack.length
+        terminates by budget
+    {
+        transition sp > 0u64 && budget > 0u64 {
+            false -> false,
+            true -> {
+                let top: u64 = sp - 1u64;
+                let node_idx: u64 = stack[top];
+                match node_idx >= nodes.length {
+                    true -> false,
+                    false -> {
+                        let node: TypeAppNode = nodes[node_idx];
+                        let scan_res: u64 = scan_args(nodes, arg_indices, witness_atom_id, node.first_arg, node.arg_count, stack, top);
+                        // 18446744073709551615u64 sentinel means found!
+                        match scan_res == 18446744073709551615u64 {
+                            true -> true,
+                            false ->
+                                match scan_res > stack.length {
+                                    true -> false,
+                                    false -> dfs(nodes, arg_indices, witness_atom_id, stack, scan_res, budget - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_args(
+        nodes: @[TypeAppNode],
+        arg_indices: @[u64],
+        witness_atom_id: u32,
+        cur: u64,
+        remaining: u64,
+        stack: @mutable [u64],
+        sp: u64
+    ) -> u64
+        requires sp <= stack.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> sp,
+            true ->
+                match cur >= arg_indices.length {
+                    true -> sp,
+                    false -> {
+                        let arg_idx: u64 = arg_indices[cur];
+                        match arg_idx >= nodes.length {
+                            true -> scan_args(nodes, arg_indices, witness_atom_id, cur + 1u64, remaining - 1u64, stack, sp),
+                            false -> {
+                                let arg_node: TypeAppNode = nodes[arg_idx];
+                                match arg_node.kind == 0u8 {
+                                    true ->
+                                        match arg_node.id == witness_atom_id {
+                                            true -> 18446744073709551615u64,
+                                            false -> scan_args(nodes, arg_indices, witness_atom_id, cur + 1u64, remaining - 1u64, stack, sp)
+                                        },
+                                    false ->
+                                        match sp < stack.length {
+                                            false -> scan_args(nodes, arg_indices, witness_atom_id, cur + 1u64, remaining - 1u64, stack, sp),
+                                            true -> {
+                                                stack[sp] = arg_idx;
+                                                scan_args(nodes, arg_indices, witness_atom_id, cur + 1u64, remaining - 1u64, stack, sp + 1u64)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
