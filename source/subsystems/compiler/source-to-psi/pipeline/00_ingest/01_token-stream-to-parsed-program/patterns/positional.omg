@@ -1,0 +1,462 @@
+// Positional data pattern lookahead and parser over CompactTokenStream, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/patterns/positional.rs`.
+
+use {source_lexer_compact}/compact.omg as cm;
+use {source_parser_token_input}/token_input.omg as ti;
+
+public const POS_MAX_COMPONENTS: u64 = 16u64;
+public const POS_MAX_SOURCE_BYTES: u64 = 512u64;
+
+public const KW_IF: u8 = 14u8;
+public const PUNCT_ARROW: u8 = 41u8;
+public const PUNCT_DOT_DOT: u8 = 68u8;
+
+// MatchFieldAction kinds.
+public const ACTION_WAIVE: u8 = 0u8;
+public const ACTION_BIND: u8 = 1u8;
+
+// PatternSelector kinds.
+public const SELECTOR_POSITION: u8 = 0u8;
+public const SELECTOR_REST: u8 = 1u8;
+
+// Positional parse status codes.
+public const POS_OK: u8 = 0u8;
+public const POS_ERR_EXPECTED_OPEN: u8 = 1u8;
+public const POS_ERR_REST_NOT_LAST: u8 = 2u8;
+public const POS_ERR_SINGLE_NAME_NO_COMMA: u8 = 3u8;
+public const POS_ERR_INVALID_COMPONENT: u8 = 4u8;
+public const POS_ERR_DUPLICATE_BINDING: u8 = 5u8;
+public const POS_ERR_EXPECTED_COMMA_OR_CLOSE: u8 = 6u8;
+public const POS_ERR_EXPECTED_CLOSE: u8 = 7u8;
+public const POS_ERR_TOO_MANY_COMPONENTS: u8 = 8u8;
+
+public data PositionalFieldRow [copy] {
+    selector_kind: u8;
+    position: u32;
+    action_kind: u8;
+    // Byte span of the binding identifier in `source_bytes` (0..0 for waive/rest).
+    binding_start: u32;
+    binding_end: u32;
+}
+
+public data PositionalPatternResult {
+    status: u8;
+    next_pos: u64;
+    has_rest: bool;
+    row_len: u64;
+    rows: [PositionalFieldRow; 16];
+}
+
+// Byte-slice equality against a small literal keyword (`_`, `true`, `false`, etc.) inside `src`.
+public machine bytes_eq_slice(
+    src: @[u8; 512],
+    a_start: u32,
+    a_end: u32,
+    b_start: u32,
+    b_end: u32
+) -> bool
+    terminates?
+{
+    let a_s: u64 = a_start as u64;
+    let a_e: u64 = a_end as u64;
+    let b_s: u64 = b_start as u64;
+    let b_e: u64 = b_end as u64;
+    transition a_s <= a_e && b_s <= b_e && a_e <= POS_MAX_SOURCE_BYTES && b_e <= POS_MAX_SOURCE_BYTES {
+        true -> {
+            let len_a: u64 = a_e - a_s;
+            let len_b: u64 = b_e - b_s;
+            transition len_a == len_b {
+                true -> cmp_loop(src, a_s, a_e, b_s, b_e),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine cmp_loop(
+        buf: @[u8; 512],
+        sa: u64,
+        ea: u64,
+        sb: u64,
+        eb: u64
+    ) -> bool
+        requires sa <= ea && ea <= POS_MAX_SOURCE_BYTES && sb <= eb && eb <= POS_MAX_SOURCE_BYTES
+        terminates?
+    {
+        transition sa < ea && sb < eb {
+            true -> {
+                transition buf[sa] == buf[sb] {
+                    true -> cmp_loop(buf, sa + 1u64, ea, sb + 1u64, eb),
+                    _ -> false
+                }
+            },
+            _ -> {
+                sa == ea && sb == eb
+            }
+        }
+    }
+}
+
+machine span_is_underscore(
+    src: @[u8; 512],
+    s: u32,
+    e: u32
+) -> bool {
+    let su: u64 = s as u64;
+    let eu: u64 = e as u64;
+    match su < POS_MAX_SOURCE_BYTES && eu == su + 1u64 {
+        true -> src[su] == 95u8,
+        _ -> false
+    }
+}
+
+machine span_is_bool_literal(
+    src: @[u8; 512],
+    s: u32,
+    e: u32
+) -> bool {
+    let su: u64 = s as u64;
+    let eu: u64 = e as u64;
+    let is_true: bool = match su <= POS_MAX_SOURCE_BYTES - 4u64 && eu == su + 4u64 {
+        true -> src[su] == 116u8 && src[su + 1u64] == 114u8 && src[su + 2u64] == 117u8 && src[su + 3u64] == 101u8,
+        _ -> false
+    };
+    let is_false: bool = match su <= POS_MAX_SOURCE_BYTES - 5u64 && eu == su + 5u64 {
+        true -> src[su] == 102u8 && src[su + 1u64] == 97u8 && src[su + 2u64] == 108u8 && src[su + 3u64] == 115u8 && src[su + 4u64] == 101u8,
+        _ -> false
+    };
+    is_true || is_false
+}
+
+machine has_duplicate_binding(
+    src: @[u8; 512],
+    res: @PositionalPatternResult,
+    i: u64,
+    lim: u64,
+    b_start: u32,
+    b_end: u32
+) -> bool
+    requires i <= lim && lim <= POS_MAX_COMPONENTS
+    terminates?
+{
+    transition i < lim {
+        true -> {
+            let row: PositionalFieldRow = res.rows[i];
+            let dup: bool = match row.action_kind == ACTION_BIND {
+                true -> bytes_eq_slice(src, row.binding_start, row.binding_end, b_start, b_end),
+                _ -> false
+            };
+            transition dup {
+                true -> true,
+                _ -> has_duplicate_binding(src, res, i + 1u64, lim, b_start, b_end)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine is_opener_code(
+    code: u8
+) -> bool {
+    code == |ti|::PUNCT_LEFT_PAREN || code == |ti|::PUNCT_LEFT_BRACKET || code == |ti|::PUNCT_LEFT_BRACE
+}
+
+machine is_closer_code(
+    code: u8
+) -> bool {
+    code == |ti|::PUNCT_RIGHT_PAREN || code == |ti|::PUNCT_RIGHT_BRACKET || code == |ti|::PUNCT_RIGHT_BRACE
+}
+
+machine is_arm_follow_code(
+    code: u8
+) -> bool {
+    code == PUNCT_ARROW || code == |ti|::PUNCT_COMMA || code == |ti|::PUNCT_RIGHT_PAREN || code == KW_IF
+}
+
+// Mirrors `patterns/positional.rs::starts_positional_arm`.
+public machine starts_positional_arm(
+    stream: @|cm|::CompactTokenStream,
+    start_pos: u64
+) -> bool
+    terminates?
+{
+    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+        true -> stream.token_len,
+        _ -> |cm|::COMPACT_MAX_TOKENS
+    };
+    let pos: u64 = |ti|::skip_trivia_from(stream, start_pos);
+    transition pos < limit && pos < |cm|::COMPACT_MAX_TOKENS && stream.kinds[pos] == |ti|::PUNCT_LEFT_PAREN {
+        true -> scan(stream, pos, limit, 0u64, false, 0u64, 0u64),
+        _ -> false
+    }
+
+    machine scan(
+        st: @|cm|::CompactTokenStream,
+        i: u64,
+        lim: u64,
+        depth: u64,
+        separated: bool,
+        rest_markers: u64,
+        semantic: u64
+    ) -> bool
+        requires i <= lim && lim <= |cm|::COMPACT_MAX_TOKENS
+        terminates?
+    {
+        transition i < lim {
+            true -> {
+                let code: u8 = st.kinds[i];
+                transition |cm|::compact_is_trivia(code) {
+                    true -> scan(st, i + 1u64, lim, depth, separated, rest_markers, semantic),
+                    _ -> {
+                        transition is_opener_code(code) {
+                            true -> {
+                                let next_depth: u64 = match depth < 1024u64 {
+                                    true -> depth + 1u64,
+                                    _ -> depth
+                                };
+                                let next_sem: u64 = match semantic < 1024u64 {
+                                    true -> semantic + 1u64,
+                                    _ -> semantic
+                                };
+                                scan(st, i + 1u64, lim, next_depth, separated, rest_markers, next_sem)
+                            },
+                            _ -> {
+                                transition is_closer_code(code) {
+                                    true -> {
+                                        let next_depth: u64 = match depth > 0u64 {
+                                            true -> depth - 1u64,
+                                            _ -> 0u64
+                                        };
+                                        transition next_depth == 0u64 {
+                                            true -> finish(st, i + 1u64, lim, separated, rest_markers, semantic),
+                                            _ -> {
+                                                let next_sem: u64 = match semantic < 1024u64 {
+                                                    true -> semantic + 1u64,
+                                                    _ -> semantic
+                                                };
+                                                scan(st, i + 1u64, lim, next_depth, separated, rest_markers, next_sem)
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        let next_sep: bool = separated || (depth == 1u64 && code == |ti|::PUNCT_COMMA);
+                                        let next_rest: u64 = match depth == 1u64 && code == PUNCT_DOT_DOT && rest_markers < 1024u64 {
+                                            true -> rest_markers + 1u64,
+                                            _ -> rest_markers
+                                        };
+                                        let next_sem: u64 = match semantic < 1024u64 {
+                                            true -> semantic + 1u64,
+                                            _ -> semantic
+                                        };
+                                        scan(st, i + 1u64, lim, depth, next_sep, next_rest, next_sem)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> finish(st, i, lim, separated, rest_markers, semantic)
+        }
+    }
+
+    machine finish(
+        st: @|cm|::CompactTokenStream,
+        after_close: u64,
+        lim: u64,
+        separated: bool,
+        rest_markers: u64,
+        semantic: u64
+    ) -> bool
+        requires after_close <= lim && lim <= |cm|::COMPACT_MAX_TOKENS
+        terminates?
+    {
+        let empty: bool = semantic == 1u64;
+        let only_rest: bool = semantic == 2u64 && rest_markers == 1u64;
+        transition separated || empty || only_rest {
+            false -> false,
+            true -> {
+                let next: u64 = |ti|::skip_trivia_from(st, after_close);
+                match next < lim && next < |cm|::COMPACT_MAX_TOKENS {
+                    true -> is_arm_follow_code(st.kinds[next]),
+                    _ -> true
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `patterns/positional.rs::parse_positional_pattern`.
+public machine parse_positional_pattern(
+    stream: @|cm|::CompactTokenStream,
+    src: @[u8; 512],
+    start_pos: u64,
+    out: @mutable PositionalPatternResult
+)
+    terminates?
+{
+    out.status = POS_ERR_EXPECTED_OPEN;
+    out.next_pos = start_pos;
+    out.has_rest = false;
+    out.row_len = 0u64;
+    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+        true -> stream.token_len,
+        _ -> |cm|::COMPACT_MAX_TOKENS
+    };
+    let open_pos: u64 = |ti|::skip_trivia_from(stream, start_pos);
+    transition open_pos < limit && open_pos < |cm|::COMPACT_MAX_TOKENS && stream.kinds[open_pos] == |ti|::PUNCT_LEFT_PAREN {
+        true -> parse_components(stream, src, open_pos + 1u64, limit, false, out),
+        _ -> {
+        }
+    }
+
+    machine parse_components(
+        st: @|cm|::CompactTokenStream,
+        buf: @[u8; 512],
+        cur_pos: u64,
+        lim: u64,
+        separated: bool,
+        res: @mutable PositionalPatternResult
+    )
+        requires cur_pos <= lim && lim <= |cm|::COMPACT_MAX_TOKENS
+        terminates?
+    {
+        let p: u64 = |ti|::skip_trivia_from(st, cur_pos);
+        transition p < lim && p < |cm|::COMPACT_MAX_TOKENS {
+            false -> {
+                res.status = POS_ERR_EXPECTED_CLOSE;
+                res.next_pos = p;
+            },
+            true -> {
+                let code: u8 = st.kinds[p];
+                transition code == |ti|::PUNCT_RIGHT_PAREN {
+                    true -> {
+                        let after: u64 = p + 1u64;
+                        transition res.row_len == 1u64 && !res.has_rest && !separated {
+                            true -> {
+                                res.status = POS_ERR_SINGLE_NAME_NO_COMMA;
+                                res.next_pos = after;
+                            },
+                            _ -> {
+                                res.status = POS_OK;
+                                res.next_pos = after;
+                            }
+                        }
+                    },
+                    _ -> {
+                        transition code == PUNCT_DOT_DOT {
+                            true -> {
+                                let after_rest: u64 = |ti|::skip_trivia_from(st, p + 1u64);
+                                transition after_rest < lim && after_rest < |cm|::COMPACT_MAX_TOKENS && st.kinds[after_rest] == |ti|::PUNCT_RIGHT_PAREN {
+                                    true -> {
+                                        let rlen: u64 = res.row_len;
+                                        transition rlen < POS_MAX_COMPONENTS {
+                                            true -> {
+                                                res.rows[rlen] = PositionalFieldRow {
+                                                    selector_kind: SELECTOR_REST,
+                                                    position: 0u32,
+                                                    action_kind: ACTION_WAIVE,
+                                                    binding_start: st.starts[p],
+                                                    binding_end: st.starts[p + 1u64]
+                                                };
+                                                res.row_len = rlen + 1u64;
+                                                res.has_rest = true;
+                                                res.status = POS_OK;
+                                                res.next_pos = after_rest + 1u64;
+                                            },
+                                            _ -> {
+                                                res.status = POS_ERR_TOO_MANY_COMPONENTS;
+                                                res.next_pos = p;
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        res.status = POS_ERR_REST_NOT_LAST;
+                                        res.next_pos = after_rest;
+                                    }
+                                }
+                            },
+                            _ -> {
+                                // Must be an identifier (`_` or binding name; `true`/`false` refused).
+                                transition code == |cm|::KIND_IDENTIFIER {
+                                    false -> {
+                                        res.status = POS_ERR_INVALID_COMPONENT;
+                                        res.next_pos = p;
+                                    },
+                                    true -> {
+                                        let b_start: u32 = st.starts[p];
+                                        let b_end: u32 = st.starts[p + 1u64];
+                                        transition span_is_bool_literal(buf, b_start, b_end) {
+                                            true -> {
+                                                res.status = POS_ERR_INVALID_COMPONENT;
+                                                res.next_pos = p;
+                                            },
+                                            _ -> {
+                                                let after_id: u64 = |ti|::skip_trivia_from(st, p + 1u64);
+                                                let next_is_comma: bool = match after_id < lim && after_id < |cm|::COMPACT_MAX_TOKENS {
+                                                    true -> st.kinds[after_id] == |ti|::PUNCT_COMMA,
+                                                    _ -> false
+                                                };
+                                                let next_is_close: bool = match after_id < lim && after_id < |cm|::COMPACT_MAX_TOKENS {
+                                                    true -> st.kinds[after_id] == |ti|::PUNCT_RIGHT_PAREN,
+                                                    _ -> false
+                                                };
+                                                transition next_is_comma || next_is_close {
+                                                    false -> {
+                                                        res.status = POS_ERR_INVALID_COMPONENT;
+                                                        res.next_pos = after_id;
+                                                    },
+                                                    true -> {
+                                                        let rlen: u64 = res.row_len;
+                                                        transition rlen < POS_MAX_COMPONENTS {
+                                                            false -> {
+                                                                res.status = POS_ERR_TOO_MANY_COMPONENTS;
+                                                                res.next_pos = p;
+                                                            },
+                                                            true -> {
+                                                                let is_waive: bool = span_is_underscore(buf, b_start, b_end);
+                                                                let is_dup: bool = match is_waive {
+                                                                    true -> false,
+                                                                    _ -> has_duplicate_binding(buf, res, 0u64, rlen, b_start, b_end)
+                                                                };
+                                                                transition is_dup {
+                                                                    true -> {
+                                                                        res.status = POS_ERR_DUPLICATE_BINDING;
+                                                                        res.next_pos = p;
+                                                                    },
+                                                                    _ -> {
+                                                                        let act: u8 = match is_waive {
+                                                                            true -> ACTION_WAIVE,
+                                                                            _ -> ACTION_BIND
+                                                                        };
+                                                                        let pos_u32: u32 = rlen as u32;
+                                                                        res.rows[rlen] = PositionalFieldRow {
+                                                                            selector_kind: SELECTOR_POSITION,
+                                                                            position: pos_u32,
+                                                                            action_kind: act,
+                                                                            binding_start: b_start,
+                                                                            binding_end: b_end
+                                                                        };
+                                                                        res.row_len = rlen + 1u64;
+                                                                        transition next_is_comma {
+                                                                            true -> parse_components(st, buf, after_id + 1u64, lim, true, res),
+                                                                            _ -> parse_components(st, buf, after_id, lim, separated, res)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

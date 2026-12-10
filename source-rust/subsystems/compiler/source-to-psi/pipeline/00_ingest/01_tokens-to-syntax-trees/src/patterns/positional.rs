@@ -161,14 +161,14 @@ fn component<'tokens, 'source>(
     {
         return Err(refused());
     }
+    let binding_name = binding.as_str(syntax_trees);
     let repeated = earlier.iter().any(|row| {
         matches!(&row.action, MatchFieldAction::Bind(other)
-            if other.as_str(syntax_trees) == binding.as_str(syntax_trees))
+            if other.as_str(syntax_trees) == binding_name)
     });
     if repeated {
         return Err(input.error_here(format!(
-            "pattern binding `{}` is introduced more than once in this pattern",
-            binding.as_str(syntax_trees)
+            "pattern binding `{binding_name}` is introduced more than once in this pattern",
         )));
     }
     Ok((MatchFieldAction::Bind(binding), rest))

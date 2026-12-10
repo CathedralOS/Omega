@@ -50,19 +50,40 @@ impl Decomposition {
         trees: &SyntaxTrees,
         input: Input<'_, '_>,
     ) -> Result<(DispatchPattern, DestructureBindings), ParseError> {
-        let mut names = std::collections::HashSet::new();
-        for field in &self.bindings.fields {
-            let name = field.binding.as_str(trees);
-            if !names.insert(name)
-                || trees
-                    .statements
-                    .outcome_proof_selectors(self.pattern.proof_selectors)
-                    .iter()
-                    .any(|selector| selector.binding.as_str(trees) == name)
-            {
-                return Err(input.error_here(format!(
-                    "pattern binding `{name}` is introduced more than once in this arm"
-                )));
+        let fields = &self.bindings.fields;
+        if !fields.is_empty() {
+            let selectors = trees
+                .statements
+                .outcome_proof_selectors(self.pattern.proof_selectors);
+            if fields.len() <= 8 {
+                for (index, field) in fields.iter().enumerate() {
+                    let name = field.binding.as_str(trees);
+                    let duplicate = fields[..index]
+                        .iter()
+                        .any(|earlier| earlier.binding.as_str(trees) == name)
+                        || selectors
+                            .iter()
+                            .any(|selector| selector.binding.as_str(trees) == name);
+                    if duplicate {
+                        return Err(input.error_here(format!(
+                            "pattern binding `{name}` is introduced more than once in this arm"
+                        )));
+                    }
+                }
+            } else {
+                let mut names = std::collections::HashSet::with_capacity(fields.len());
+                for field in fields {
+                    let name = field.binding.as_str(trees);
+                    if !names.insert(name)
+                        || selectors
+                            .iter()
+                            .any(|selector| selector.binding.as_str(trees) == name)
+                    {
+                        return Err(input.error_here(format!(
+                            "pattern binding `{name}` is introduced more than once in this arm"
+                        )));
+                    }
+                }
             }
         }
         Ok((
