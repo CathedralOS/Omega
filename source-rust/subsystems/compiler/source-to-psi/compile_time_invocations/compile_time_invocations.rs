@@ -311,27 +311,70 @@ pub(crate) fn evaluate_demanded_values_with_timings(
     for value in 0..layouts.len() {
         layout_roots.extend_from_slice((&layouts as &dyn DemandedValues).roots(value));
     }
-    let mut plans = domain_access_plans::AccessPlans::demanded(
-        program,
-        demand.compilation,
-        demand.layout_scopes,
-        &layout_roots,
-        &dependencies,
-    )
-    .map_err(|reason| {
-        vec![
-            Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
-        ]
-    })?;
-    let mut arguments =
-        constants::Arguments::demanded(program, &demanded, demand.constant_providers);
-    let mut initializers = constants::Initializers::demanded(
-        program,
-        &demanded,
-        demand.layout_scopes,
-        demand.constant_providers,
-        &dependencies,
-    )?;
+    let (mut plans, mut arguments, mut initializers) = if worker_budget::current_workers() > 1 {
+        let (plans_res, (arguments, init_res)) = worker_budget::join(
+            || {
+                domain_access_plans::AccessPlans::demanded(
+                    program,
+                    demand.compilation,
+                    demand.layout_scopes,
+                    &layout_roots,
+                    &dependencies,
+                )
+            },
+            || {
+                worker_budget::join(
+                    || {
+                        constants::Arguments::demanded(
+                            program,
+                            &demanded,
+                            demand.constant_providers,
+                        )
+                    },
+                    || {
+                        constants::Initializers::demanded(
+                            program,
+                            &demanded,
+                            demand.layout_scopes,
+                            demand.constant_providers,
+                            &dependencies,
+                        )
+                    },
+                )
+            },
+        );
+        let plans = plans_res.map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
+            ]
+        })?;
+        (plans, arguments, init_res?)
+    } else {
+        let plans = domain_access_plans::AccessPlans::demanded(
+            program,
+            demand.compilation,
+            demand.layout_scopes,
+            &layout_roots,
+            &dependencies,
+        )
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
+            ]
+        })?;
+        let arguments =
+            constants::Arguments::demanded(program, &demanded, demand.constant_providers);
+        let initializers = constants::Initializers::demanded(
+            program,
+            &demanded,
+            demand.layout_scopes,
+            demand.constant_providers,
+            &dependencies,
+        )?;
+        (plans, arguments, initializers)
+    };
     let mut non_layout_holders = Vec::new();
     for kind in [&plans as &dyn DemandedValues, &arguments, &initializers] {
         for value in 0..kind.len() {
