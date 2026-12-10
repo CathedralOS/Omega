@@ -1126,6 +1126,15 @@ pub struct PreparedBoundarySignatures {
 }
 
 impl PreparedBoundarySignatures {
+    pub(crate) fn empty() -> Self {
+        Self {
+            declarations: Arena::new(),
+            calling: calling_applications::PreparedCallingApplications::default(),
+            abi_signatures: Vec::new(),
+            boundary_abis: Vec::new(),
+        }
+    }
+
     pub(crate) fn prepare(typed: &TypedTrees) -> Self {
         let applied_roots = typed.applied_trait_roots();
         Self::prepare_with_roots(typed, &applied_roots)

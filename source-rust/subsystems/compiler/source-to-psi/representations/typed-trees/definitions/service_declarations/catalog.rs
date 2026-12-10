@@ -150,13 +150,42 @@ impl PreparedServiceCatalog {
         exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
     ) -> Self {
         let applied_roots = context.typed.applied_trait_roots();
-        let signatures = Arc::new(
-            super::signatures::PreparedBoundarySignatures::prepare_with_roots(
-                context.typed,
+        let (signatures, mut catalog) = if worker_budget::current_workers() > 1 {
+            worker_budget::join(
+                || {
+                    Arc::new(
+                        super::signatures::PreparedBoundarySignatures::prepare_with_roots(
+                            context.typed,
+                            &applied_roots,
+                        ),
+                    )
+                },
+                || {
+                    Self::assemble(
+                        context,
+                        Arc::new(super::signatures::PreparedBoundarySignatures::empty()),
+                        &applied_roots,
+                        exact_toolchain_sources,
+                    )
+                },
+            )
+        } else {
+            let signatures = Arc::new(
+                super::signatures::PreparedBoundarySignatures::prepare_with_roots(
+                    context.typed,
+                    &applied_roots,
+                ),
+            );
+            let catalog = Self::assemble(
+                context,
+                Arc::clone(&signatures),
                 &applied_roots,
-            ),
-        );
-        Self::assemble(context, signatures, &applied_roots, exact_toolchain_sources)
+                exact_toolchain_sources,
+            );
+            (signatures, catalog)
+        };
+        catalog.signatures = signatures;
+        catalog
     }
 
     fn assemble(

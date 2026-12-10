@@ -300,7 +300,7 @@ impl<'t> Program<'t> {
         // its requirement; sibling implementations that also call the same
         // private helper are checked in the main closure (which still enforces
         // `referenced_outside`) and in their own witnesses.
-        if witness_subjects.is_some() {
+        if witness_subjects.is_some() || private_helpers.is_empty() {
             private_helpers.sort_unstable();
             private_helpers.dedup();
             return Ok((private, private_helpers));

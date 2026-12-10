@@ -158,18 +158,7 @@ pub(crate) fn elaborate_source_with_address_type_and_demand_for<'source>(
     {
         let (_, res) = worker_budget::join(
             || {
-                if !compilation.subjects.is_empty() {
-                    worker_budget::join(
-                        || {
-                            let _ = shared_for_warm.calling_catalog(typed, compilation.purpose);
-                        },
-                        || {
-                            let _ = shared_for_warm.declaration_references(typed);
-                        },
-                    );
-                } else {
-                    let _ = shared_for_warm.calling_catalog(typed, compilation.purpose);
-                }
+                let _ = shared_for_warm.calling_catalog(typed, compilation.purpose);
             },
             read_all_bodies,
         );

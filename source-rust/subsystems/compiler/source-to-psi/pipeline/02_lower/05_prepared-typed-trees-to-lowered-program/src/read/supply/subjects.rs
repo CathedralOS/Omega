@@ -429,14 +429,14 @@ impl Program<'_> {
                     .is_some_and(|template| self.type_template(template))
             });
             if machine.purpose.is_active_case_visitor()
-                || !self.proof_machine(machine)
                 || (instantiation.is_some() && !type_instance)
+                || (!type_instance
+                    && self.owner(entry, machine.symbol, subjects, purpose)? != Owner::Subject)
+                || !self.proof_machine(machine)
                 || (self.type_template(machine)
                     && !self.open_type_template(machine)
                     && self.named_law_clause(machine).is_none())
                 || self.conformance_template_row(machine)
-                || (!type_instance
-                    && self.owner(entry, machine.symbol, subjects, purpose)? != Owner::Subject)
             {
                 continue;
             }
