@@ -4667,7 +4667,7 @@ public machine lower_idx_expr(
 {
     let lhs: |lcor|::ExprResult = lower_idx_atom(src, prog, ts, i, base, ir);
     transition lhs.val_id > 0 && lhs.next_tok < 4094 {
-        true -> check_bin(src, prog, ts, lhs, base, ir),
+        true -> check_bin1(src, prog, ts, lhs, base, ir),
         _ -> lhs
     }
     machine lower_idx_atom(
@@ -4970,12 +4970,12 @@ public machine lower_idx_expr(
             true -> |fir|::OP_DEREF_FIELD_READ,
             _ -> |fir|::OP_FIELD_READ
         };
-        let is_uint_f: bool = fp.type_id != |fir|::TY_BOOL && !|fir|::is_signed_type(fp.type_id) && |fir|::int_bit_width(fp.type_id) > 0;
+        let is_int_f: bool = fp.type_id != |fir|::TY_BOOL && |fir|::int_bit_width(fp.type_id) > 0;
         let is_sub_idx: bool = fp.ok && fp.type_id == |fir|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4092
             && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET;
         transition {
             is_sub_idx -> resolve_idx_field_arr(src, prog, ts, fp.next_tok + 1, pos, pid, fp.byte_off, fp.member_slot, base, ir),
-            fp.ok && is_uint_f && cur_ic < 1023 -> push_ifield(fp.next_tok, pos, cur_ic + 1, op, pid, fp.leaf_slot, fp.byte_off, fp.type_id, ir),
+            fp.ok && is_int_f && cur_ic < 1023 -> push_ifield(fp.next_tok, pos, cur_ic + 1, op, pid, fp.leaf_slot, fp.byte_off, fp.type_id, ir),
             _ -> |lcor|::err_expr_d(ir, 160, pos)
         }
     }
@@ -5134,7 +5134,45 @@ public machine lower_idx_expr(
             _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
         }
     }
-    machine check_bin(
+    machine idx_bin_op(
+        k: u16
+    ) -> u8 {
+        transition {
+            k == |lex|::TOK_PLUS || k == |lex|::TOK_PLUS_PCT -> |fir|::OP_ADD_TRAP,
+            k == |lex|::TOK_MINUS || k == |lex|::TOK_MINUS_PCT -> |fir|::OP_SUB_TRAP,
+            k == |lex|::TOK_STAR -> |fir|::OP_MUL_TRAP,
+            k == |lex|::TOK_SLASH -> |fir|::OP_DIV_TRAP,
+            k == |lex|::TOK_PERCENT -> |fir|::OP_MOD_TRAP,
+            k == |lex|::TOK_AMP -> |fir|::OP_BIT_AND,
+            k == |lex|::TOK_CARET -> |fir|::OP_BIT_XOR,
+            k == |lex|::TOK_PIPE -> |fir|::OP_BIT_OR,
+            k == |lex|::TOK_SHL -> |fir|::OP_SHL,
+            k == |lex|::TOK_SHR -> |fir|::OP_SHR,
+            _ -> 0
+        }
+    }
+    machine idx_bin_prec(
+        op: u8
+    ) -> u64 {
+        transition {
+            op == 0 -> 0,
+            op == |fir|::OP_BIT_OR -> 1,
+            op == |fir|::OP_BIT_XOR -> 2,
+            op == |fir|::OP_BIT_AND -> 3,
+            op == |fir|::OP_SHL || op == |fir|::OP_SHR -> 4,
+            op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP -> 5,
+            _ -> 6
+        }
+    }
+    machine idx_bin_policy(
+        k: u16
+    ) -> u64 {
+        transition k == |lex|::TOK_PLUS_PCT || k == |lex|::TOK_MINUS_PCT {
+            true -> |fir|::ARITH_WRAP,
+            _ -> |fir|::ARITH_EXACT
+        }
+    }
+    machine check_bin6(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         ts: @|lex|::TokenStream,
@@ -5146,29 +5184,20 @@ public machine lower_idx_expr(
         terminates?
     {
         let k: u16 = |lcor|::tok_kind(ts, lhs.next_tok);
-        transition {
-            k == |lex|::TOK_PLUS -> do_bin(src, prog, ts, lhs, |fir|::OP_ADD_TRAP, 0, base, ir),
-            k == |lex|::TOK_MINUS -> do_bin(src, prog, ts, lhs, |fir|::OP_SUB_TRAP, 0, base, ir),
-            k == |lex|::TOK_PLUS_PCT -> do_bin(src, prog, ts, lhs, |fir|::OP_ADD_TRAP, |fir|::ARITH_WRAP, base, ir),
-            k == |lex|::TOK_MINUS_PCT -> do_bin(src, prog, ts, lhs, |fir|::OP_SUB_TRAP, |fir|::ARITH_WRAP, base, ir),
-            k == |lex|::TOK_STAR -> do_bin(src, prog, ts, lhs, |fir|::OP_MUL_TRAP, 0, base, ir),
-            k == |lex|::TOK_SLASH -> do_bin(src, prog, ts, lhs, |fir|::OP_DIV_TRAP, 0, base, ir),
-            k == |lex|::TOK_PERCENT -> do_bin(src, prog, ts, lhs, |fir|::OP_MOD_TRAP, 0, base, ir),
-            k == |lex|::TOK_AMP -> do_bin(src, prog, ts, lhs, |fir|::OP_BIT_AND, 0, base, ir),
-            k == |lex|::TOK_CARET -> do_bin(src, prog, ts, lhs, |fir|::OP_BIT_XOR, 0, base, ir),
-            k == |lex|::TOK_PIPE -> do_bin(src, prog, ts, lhs, |fir|::OP_BIT_OR, 0, base, ir),
-            k == |lex|::TOK_SHL -> do_bin(src, prog, ts, lhs, |fir|::OP_SHL, 0, base, ir),
-            k == |lex|::TOK_SHR -> do_bin(src, prog, ts, lhs, |fir|::OP_SHR, 0, base, ir),
+        let op: u8 = idx_bin_op(k);
+        let prec: u64 = idx_bin_prec(op);
+        transition prec == 6 {
+            true -> do_bin6(src, prog, ts, lhs, op, idx_bin_policy(k), base, ir),
             _ -> lhs
         }
     }
-    machine do_bin(
+    machine do_bin6(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         ts: @|lex|::TokenStream,
         lhs: |lcor|::ExprResult,
         op: u8,
-        imm: u64,
+        policy: u64,
         base: u64,
         ir: @mutable |fir|::FlatIR
     ) -> |lcor|::ExprResult
@@ -5178,12 +5207,342 @@ public machine lower_idx_expr(
         let pos: u64 = |lcor|::tok_abs_start(ts, lhs.next_tok, base);
         let rhs: |lcor|::ExprResult = lower_idx_atom(src, prog, ts, lhs.next_tok + 1, base, ir);
         let vid: u64 = match rhs.val_id > 0 {
-            true -> |lcor|::emit_val_inst_local(op, |fir|::TY_U64, lhs.val_id, rhs.val_id, imm, pos, ir),
+            true -> |lcor|::emit_val_inst_local(op, |fir|::TY_U64, lhs.val_id, rhs.val_id, policy, pos, ir),
             _ -> 0
         };
         transition {
             vid > 0 && rhs.next_tok < 4094 ->
-                check_bin(src, prog, ts, |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok }, base, ir),
+                check_bin6(src, prog, ts, |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok }, base, ir),
+            vid > 0 -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok },
+            _ -> |lcor|::err_expr_d(ir, 160, pos)
+        }
+    }
+    machine check_bin5(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let cur: |lcor|::ExprResult = check_bin6(src, prog, ts, lhs, base, ir);
+        transition cur.val_id > 0 && cur.next_tok < 4094 {
+            true -> loop_bin5(src, prog, ts, cur, base, ir),
+            _ -> cur
+        }
+    }
+    machine loop_bin5(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let k: u16 = |lcor|::tok_kind(ts, lhs.next_tok);
+        let op: u8 = idx_bin_op(k);
+        let prec: u64 = idx_bin_prec(op);
+        transition prec == 5 {
+            true -> do_bin5(src, prog, ts, lhs, op, idx_bin_policy(k), base, ir),
+            _ -> lhs
+        }
+    }
+    machine do_bin5(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        op: u8,
+        policy: u64,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let pos: u64 = |lcor|::tok_abs_start(ts, lhs.next_tok, base);
+        let atom: |lcor|::ExprResult = lower_idx_atom(src, prog, ts, lhs.next_tok + 1, base, ir);
+        let rhs: |lcor|::ExprResult = match atom.val_id > 0 && atom.next_tok < 4094 {
+            true -> check_bin6(src, prog, ts, atom, base, ir),
+            _ -> atom
+        };
+        let vid: u64 = match rhs.val_id > 0 {
+            true -> |lcor|::emit_val_inst_local(op, |fir|::TY_U64, lhs.val_id, rhs.val_id, policy, pos, ir),
+            _ -> 0
+        };
+        transition {
+            vid > 0 && rhs.next_tok < 4094 ->
+                loop_bin5(src, prog, ts, |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok }, base, ir),
+            vid > 0 -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok },
+            _ -> |lcor|::err_expr_d(ir, 160, pos)
+        }
+    }
+    machine check_bin4(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let cur: |lcor|::ExprResult = check_bin5(src, prog, ts, lhs, base, ir);
+        transition cur.val_id > 0 && cur.next_tok < 4094 {
+            true -> loop_bin4(src, prog, ts, cur, base, ir),
+            _ -> cur
+        }
+    }
+    machine loop_bin4(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let k: u16 = |lcor|::tok_kind(ts, lhs.next_tok);
+        let op: u8 = idx_bin_op(k);
+        let prec: u64 = idx_bin_prec(op);
+        transition prec == 4 {
+            true -> do_bin4(src, prog, ts, lhs, op, idx_bin_policy(k), base, ir),
+            _ -> lhs
+        }
+    }
+    machine do_bin4(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        op: u8,
+        policy: u64,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let pos: u64 = |lcor|::tok_abs_start(ts, lhs.next_tok, base);
+        let atom: |lcor|::ExprResult = lower_idx_atom(src, prog, ts, lhs.next_tok + 1, base, ir);
+        let rhs: |lcor|::ExprResult = match atom.val_id > 0 && atom.next_tok < 4094 {
+            true -> check_bin5(src, prog, ts, atom, base, ir),
+            _ -> atom
+        };
+        let vid: u64 = match rhs.val_id > 0 {
+            true -> |lcor|::emit_val_inst_local(op, |fir|::TY_U64, lhs.val_id, rhs.val_id, policy, pos, ir),
+            _ -> 0
+        };
+        transition {
+            vid > 0 && rhs.next_tok < 4094 ->
+                loop_bin4(src, prog, ts, |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok }, base, ir),
+            vid > 0 -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok },
+            _ -> |lcor|::err_expr_d(ir, 160, pos)
+        }
+    }
+    machine check_bin3(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let cur: |lcor|::ExprResult = check_bin4(src, prog, ts, lhs, base, ir);
+        transition cur.val_id > 0 && cur.next_tok < 4094 {
+            true -> loop_bin3(src, prog, ts, cur, base, ir),
+            _ -> cur
+        }
+    }
+    machine loop_bin3(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let k: u16 = |lcor|::tok_kind(ts, lhs.next_tok);
+        let op: u8 = idx_bin_op(k);
+        let prec: u64 = idx_bin_prec(op);
+        transition prec == 3 {
+            true -> do_bin3(src, prog, ts, lhs, op, idx_bin_policy(k), base, ir),
+            _ -> lhs
+        }
+    }
+    machine do_bin3(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        op: u8,
+        policy: u64,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let pos: u64 = |lcor|::tok_abs_start(ts, lhs.next_tok, base);
+        let atom: |lcor|::ExprResult = lower_idx_atom(src, prog, ts, lhs.next_tok + 1, base, ir);
+        let rhs: |lcor|::ExprResult = match atom.val_id > 0 && atom.next_tok < 4094 {
+            true -> check_bin4(src, prog, ts, atom, base, ir),
+            _ -> atom
+        };
+        let vid: u64 = match rhs.val_id > 0 {
+            true -> |lcor|::emit_val_inst_local(op, |fir|::TY_U64, lhs.val_id, rhs.val_id, policy, pos, ir),
+            _ -> 0
+        };
+        transition {
+            vid > 0 && rhs.next_tok < 4094 ->
+                loop_bin3(src, prog, ts, |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok }, base, ir),
+            vid > 0 -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok },
+            _ -> |lcor|::err_expr_d(ir, 160, pos)
+        }
+    }
+    machine check_bin2(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let cur: |lcor|::ExprResult = check_bin3(src, prog, ts, lhs, base, ir);
+        transition cur.val_id > 0 && cur.next_tok < 4094 {
+            true -> loop_bin2(src, prog, ts, cur, base, ir),
+            _ -> cur
+        }
+    }
+    machine loop_bin2(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let k: u16 = |lcor|::tok_kind(ts, lhs.next_tok);
+        let op: u8 = idx_bin_op(k);
+        let prec: u64 = idx_bin_prec(op);
+        transition prec == 2 {
+            true -> do_bin2(src, prog, ts, lhs, op, idx_bin_policy(k), base, ir),
+            _ -> lhs
+        }
+    }
+    machine do_bin2(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        op: u8,
+        policy: u64,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let pos: u64 = |lcor|::tok_abs_start(ts, lhs.next_tok, base);
+        let atom: |lcor|::ExprResult = lower_idx_atom(src, prog, ts, lhs.next_tok + 1, base, ir);
+        let rhs: |lcor|::ExprResult = match atom.val_id > 0 && atom.next_tok < 4094 {
+            true -> check_bin3(src, prog, ts, atom, base, ir),
+            _ -> atom
+        };
+        let vid: u64 = match rhs.val_id > 0 {
+            true -> |lcor|::emit_val_inst_local(op, |fir|::TY_U64, lhs.val_id, rhs.val_id, policy, pos, ir),
+            _ -> 0
+        };
+        transition {
+            vid > 0 && rhs.next_tok < 4094 ->
+                loop_bin2(src, prog, ts, |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok }, base, ir),
+            vid > 0 -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok },
+            _ -> |lcor|::err_expr_d(ir, 160, pos)
+        }
+    }
+    machine check_bin1(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let cur: |lcor|::ExprResult = check_bin2(src, prog, ts, lhs, base, ir);
+        transition cur.val_id > 0 && cur.next_tok < 4094 {
+            true -> loop_bin1(src, prog, ts, cur, base, ir),
+            _ -> cur
+        }
+    }
+    machine loop_bin1(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let k: u16 = |lcor|::tok_kind(ts, lhs.next_tok);
+        let op: u8 = idx_bin_op(k);
+        let prec: u64 = idx_bin_prec(op);
+        transition prec == 1 {
+            true -> do_bin1(src, prog, ts, lhs, op, idx_bin_policy(k), base, ir),
+            _ -> lhs
+        }
+    }
+    machine do_bin1(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        lhs: |lcor|::ExprResult,
+        op: u8,
+        policy: u64,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4094
+        terminates?
+    {
+        let pos: u64 = |lcor|::tok_abs_start(ts, lhs.next_tok, base);
+        let atom: |lcor|::ExprResult = lower_idx_atom(src, prog, ts, lhs.next_tok + 1, base, ir);
+        let rhs: |lcor|::ExprResult = match atom.val_id > 0 && atom.next_tok < 4094 {
+            true -> check_bin2(src, prog, ts, atom, base, ir),
+            _ -> atom
+        };
+        let vid: u64 = match rhs.val_id > 0 {
+            true -> |lcor|::emit_val_inst_local(op, |fir|::TY_U64, lhs.val_id, rhs.val_id, policy, pos, ir),
+            _ -> 0
+        };
+        transition {
+            vid > 0 && rhs.next_tok < 4094 ->
+                loop_bin1(src, prog, ts, |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok }, base, ir),
             vid > 0 -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: rhs.next_tok },
             _ -> |lcor|::err_expr_d(ir, 160, pos)
         }
