@@ -550,34 +550,181 @@ public machine retire_expression_locals(
             _ -> |fir|::fail_ir(ir, pos)
         }
     }
+}
 
-    machine emit_cleanup(
+machine emit_cleanup(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    pid: u64,
+    ty: u16,
+    cleanup: u64,
+    pos: u64,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    requires pid < |fir|::MAX_PLACES
+    terminates?
+{
+    let value: u64 = |lcor|::emit_val_inst_local(|fir|::OP_MOVE, ty, pid, |fir|::FIELD_WHOLE, 0, pos, ir);
+    let arg: u64 = match value > 0 {
+        true -> |fir|::push_call_arg(ir, value, pos),
+        _ -> 0
+    };
+    let ok: bool = arg > 0 && emit_decl_contracts(src, prog, cleanup, |arena|::CONTRACT_REQUIRES, |fir|::OP_ASSERT_REQ, cleanup, arg, 0, pos, ir)
+        && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALL, type_id: |fir|::TY_UNIT, arg0: cleanup, arg1: arg, imm: 1, src_tok: pos,.. }, pos) > 0;
+    match ok {
+        true -> {
+            ir.place_consumed[pid] = 1;
+        },
+        _ -> {
+        }
+    };
+    ok
+}
+
+// Stage 05 keeps a temporary owner's cleanup attached to the call that borrows it.
+const CALL_TEMP_OWNER: u8 = 8;
+
+public machine borrow_call_temporary(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    value: |lcor|::ExprResult,
+    pointee: u16,
+    pos: u64,
+    base: u64,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let carrier: u16 = |fir|::strip_domains(prog, value.type_id);
+    let did: u64 = |fir|::data_decl_id(carrier);
+    let cleanup: u64 = |fir|::type_cleanup_decl(prog, value.type_id);
+    let dot: bool = value.next_tok < 4093 && |lcor|::tok_kind(ts, value.next_tok) == |lex|::TOK_DOT;
+    let path: |lcor|::FieldPathResult = match dot {
+        true -> |lidx|::resolve_field_path(src, prog, ts, value.next_tok, carrier, base),
+        _ -> |lcor|::FieldPathResult {
+                ok: true,
+                owner_did: did,
+                type_id: value.type_id,
+                next_tok: value.next_tok,
+                ..
+            }
+    };
+    let direct: bool = !dot || (value.next_tok < 4093 && path.next_tok == value.next_tok + 2 && path.byte_off <= 4194304);
+    let tail: u16 = |lcor|::tok_kind(ts, path.next_tok);
+    let end_argument: bool = tail == |lex|::TOK_COMMA || tail == |lex|::TOK_RPAREN;
+    transition value.val_id > 0 && ir.erased_mode == 0 && path.ok && path.owner_did == did && path.type_id == pointee && direct && end_argument
+            && value.type_id == carrier && |fir|::is_data_type(carrier) && did > 0 && did < |arena|::MAX_DECLS && cleanup > 0 && cleanup != ir.decl_id
+            && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 {
+        true -> materialize(src, prog, value, path, dot, did, pos, ir),
+        _ -> |lcor|::err_expr_d(ir, 125, pos)
+    }
+
+    machine materialize(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        pid: u64,
-        ty: u16,
-        cleanup: u64,
+        value: |lcor|::ExprResult,
+        path: |lcor|::FieldPathResult,
+        dot: bool,
+        did: u64,
         pos: u64,
         ir: @mutable |fir|::FlatIR
-    ) -> bool
-        requires pid < |fir|::MAX_PLACES
+    ) -> |lcor|::ExprResult
+        requires did < |arena|::MAX_DECLS
         terminates?
     {
-        let value: u64 = |lcor|::emit_val_inst_local(|fir|::OP_MOVE, ty, pid, |fir|::FIELD_WHOLE, 0, pos, ir);
-        let arg: u64 = match value > 0 {
-            true -> |fir|::push_call_arg(ir, value, pos),
+        let decl: |ptab|::Decl = prog.decls[did];
+        let owner: u64 = |fir|::push_place_sized_anon(
+            ir,
+            |fir|::Place {
+                kind: |fir|::PLACE_LOCAL,
+                type_id: value.type_id,
+                copy_kind: decl.copy_kind,
+                field_count: |llfp|::count_data_leaves(src, prog, did),
+                ..
+            },
+            decl.byte_size,
+            decl.align,
+            pos
+        );
+        let stored: bool = owner > 0 && owner < |fir|::MAX_PLACES && |fir|::push_inst(
+            ir,
+            |fir|::Inst {
+                op: |fir|::OP_STORE,
+                type_id: value.type_id,
+                dst: owner,
+                arg0: value.val_id,
+                src_tok: pos,
+                ..
+            },
+            pos
+        ) > 0;
+        let op: u8 = match dot {
+            true -> |fir|::OP_BORROW_FIELD,
+            _ -> |fir|::OP_BORROW
+        };
+        let borrow: u64 = match stored {
+            true -> |lcor|::emit_val_inst_local(op, |fir|::TY_BORROW, owner, path.leaf_slot, (|fir|::ACCESS_SHARED << 32) | path.byte_off, pos, ir),
             _ -> 0
         };
-        let ok: bool = arg > 0 && emit_decl_contracts(src, prog, cleanup, |arena|::CONTRACT_REQUIRES, |fir|::OP_ASSERT_REQ, cleanup, arg, 0, pos, ir)
-            && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALL, type_id: |fir|::TY_UNIT, arg0: cleanup, arg1: arg, imm: 1, src_tok: pos,.. }, pos) > 0;
-        match ok {
+        match dot && borrow > 0 && path.member_slot >= decl.first_member {
             true -> {
-                ir.place_consumed[pid] = 1;
+                let field: u64 = path.member_slot - decl.first_member;
+                let iid: u64 = ir.inst_count;
+                |lcor|::stamp_inst_field(ir, iid, field, |fir|::ACC_OP_VIEW_BORROW);
             },
             _ -> {
             }
         };
-        ok
+        transition borrow > 0 && borrow < |fir|::MAX_VALS && owner < |fir|::MAX_PLACES {
+            true -> {
+                ir.place_flags[owner] = ir.place_flags[owner] | CALL_TEMP_OWNER;
+                ir.val_elem_types[borrow] = path.type_id;
+                |lcor|::ExprResult {
+                    val_id: borrow,
+                    type_id: |fir|::TY_BORROW,
+                    next_tok: path.next_tok
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 125, pos)
+        }
+    }
+}
+
+machine retire_call_temporaries(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    first: u64,
+    left: u64,
+    scalar_result: bool,
+    pos: u64,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
+    transition {
+        left == 0 -> true,
+        first > 0 && first < |fir|::MAX_CALL_ARGS && left <= |fir|::MAX_CALL_ARGS - first -> {
+            let value: u64 = ir.call_args[first + (left - 1)];
+            let di: u64 = |fir|::defining_inst(ir, value, |fir|::MAX_INSTS);
+            let owner: u64 = match di > 0 && di < |fir|::MAX_INSTS && (ir.insts[di].op == |fir|::OP_BORROW || ir.insts[di].op == |fir|::OP_BORROW_FIELD) {
+                true -> ir.insts[di].arg0,
+                _ -> 0
+            };
+            let retired: bool = match owner > 0 && owner < |fir|::MAX_PLACES && (ir.place_flags[owner] & CALL_TEMP_OWNER) != 0 {
+                true -> {
+                    let ty: u16 = ir.places[owner].type_id;
+                    let cleanup: u64 = |fir|::type_cleanup_decl(prog, ty);
+                    scalar_result && cleanup > 0 && ir.place_consumed[owner] == 0 && emit_cleanup(src, prog, owner, ty, cleanup, pos, ir)
+                },
+                _ -> true
+            };
+            transition retired {
+                true -> retire_call_temporaries(src, prog, first, left - 1, scalar_result, pos, ir),
+                _ -> false
+            }
+        },
+        _ -> |fir|::fail_ir(ir, pos)
     }
 }
 
@@ -3754,7 +3901,9 @@ public machine emit_call_val_inst(
     };
     |lcor|::set_inst_contract(ir, iid, contract_id);
     let ens_ok: bool = iid > 0 && emit_decl_contracts(src, prog, eff_c, |arena|::CONTRACT_ENSURES, ens_op, eff_c, first_ca, vid, pos, ir);
-    transition ens_ok && restore_field_args(src, prog, first_ca, p_cnt, pos, ir) {
+    let ret_base: u16 = |fir|::strip_domains(prog, rty);
+    let scalar_result: bool = ret_base == |fir|::TY_UNIT || ret_base == |fir|::TY_BOOL || |fir|::int_bit_width(ret_base) > 0 || |fir|::is_float_type(ret_base);
+    transition ens_ok && restore_field_args(src, prog, first_ca, p_cnt, pos, ir) && retire_call_temporaries(src, prog, first_ca, p_cnt, scalar_result, pos, ir) {
         true -> |lcor|::ExprResult { val_id: vid, type_id: rty, next_tok: next_i },
         _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
     }
