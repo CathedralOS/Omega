@@ -1,0 +1,124 @@
+use paging_and_chunks.omg as pc;
+use sorted_merge_and_retain.omg as smr;
+
+public trait PsiSemanticsReplayLocationMapTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_page_addressing_and_chunk_splitting()
+    satisfies PsiSemanticsReplayLocationMapTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|pc|::page_for_root(1u64) == 0u64);
+    assert_true(|pc|::page_for_root(4u64) == 0u64);
+    assert_true(|pc|::page_for_root(5u64) == 1u64);
+    assert_true(|pc|::page_for_root(12u64) == 2u64);
+
+    let p0: |pc|::ChunkPlan = |pc|::plan_split_chunks(0u64);
+    assert_true(p0.chunk_count == 0u64);
+
+    let p_flat: |pc|::ChunkPlan = |pc|::plan_split_chunks(32u64);
+    assert_true(p_flat.chunk_count == 1u64 && p_flat.base_size == 32u64 && p_flat.remainder == 0u64);
+
+    // 33 rows => ceil(33 / 16) = 3 chunks of sizes 11, 11, 11
+    let p_33: |pc|::ChunkPlan = |pc|::plan_split_chunks(33u64);
+    assert_true(p_33.chunk_count == 3u64 && p_33.base_size == 11u64 && p_33.remainder == 0u64);
+    assert_true(|pc|::chunk_len_at(p_33, 0u64) == 11u64);
+
+    // 35 rows => ceil(35 / 16) = 3 chunks of sizes 12, 12, 11
+    let p_35: |pc|::ChunkPlan = |pc|::plan_split_chunks(35u64);
+    assert_true(p_35.chunk_count == 3u64 && p_35.base_size == 11u64 && p_35.remainder == 2u64);
+    assert_true(|pc|::chunk_len_at(p_35, 0u64) == 12u64);
+    assert_true(|pc|::chunk_len_at(p_35, 1u64) == 12u64);
+    assert_true(|pc|::chunk_len_at(p_35, 2u64) == 11u64);
+
+    let first_keys: [u64; 8] = [10u64, 30u64, 50u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let l_before: |pc|::ChunkLookup = |pc|::lookup_chunk_for_key(first_keys, 3u64, 5u64);
+    assert_true(!l_before.found_candidate);
+    let l_c0: |pc|::ChunkLookup = |pc|::lookup_chunk_for_key(first_keys, 3u64, 10u64);
+    assert_true(l_c0.found_candidate && l_c0.chunk_idx == 0u64);
+    let l_c1: |pc|::ChunkLookup = |pc|::lookup_chunk_for_key(first_keys, 3u64, 42u64);
+    assert_true(l_c1.found_candidate && l_c1.chunk_idx == 1u64);
+    let l_c2: |pc|::ChunkLookup = |pc|::lookup_chunk_for_key(first_keys, 3u64, 99u64);
+    assert_true(l_c2.found_candidate && l_c2.chunk_idx == 2u64);
+}
+
+public machine test_sorted_page_merge_and_intersect()
+    satisfies PsiSemanticsReplayLocationMapTests::run
+    crashes? Trap
+    terminates?
+{
+    let z: |smr|::RowEntry = |smr|::row_entry(0u64, 0u64);
+    let left: |smr|::SortedPage8 = |smr|::SortedPage8 {
+        len: 3u64,
+        rows: [
+            |smr|::row_entry(1u64, 10u64),
+            |smr|::row_entry(3u64, 30u64),
+            |smr|::row_entry(5u64, 50u64),
+            z,
+            z,
+            z,
+            z,
+            z
+        ]
+    };
+    let right: |smr|::SortedPage8 = |smr|::SortedPage8 {
+        len: 3u64,
+        rows: [
+            |smr|::row_entry(2u64, 20u64),
+            |smr|::row_entry(3u64, 99u64),
+            |smr|::row_entry(6u64, 60u64),
+            z,
+            z,
+            z,
+            z,
+            z
+        ]
+    };
+
+    // Merge overwrites key 3 with incoming value 99
+    let merged: |smr|::SortedPage8 = |smr|::merge_sorted_pages(left, right);
+    assert_true(merged.len == 5u64);
+    assert_true(merged.rows[0u64].key == 1u64 && merged.rows[0u64].val == 10u64);
+    assert_true(merged.rows[1u64].key == 2u64 && merged.rows[1u64].val == 20u64);
+    assert_true(merged.rows[2u64].key == 3u64 && merged.rows[2u64].val == 99u64);
+    assert_true(merged.rows[3u64].key == 5u64 && merged.rows[3u64].val == 50u64);
+    assert_true(merged.rows[4u64].key == 6u64 && merged.rows[4u64].val == 60u64);
+
+    // Intersection keeps only key 3 with bitwise-OR merged values (30 | 99 = 127)
+    let inter: |smr|::SortedPage8 = |smr|::intersect_sorted_pages(left, right);
+    assert_true(inter.len == 1u64 && inter.rows[0u64].key == 3u64 && inter.rows[0u64].val == 127u64);
+}
+
+public machine test_strictly_sorted_roots_fast_path()
+    satisfies PsiSemanticsReplayLocationMapTests::run
+    crashes? Trap
+    terminates?
+{
+    let sorted: [u64; 8] = [1u64, 4u64, 9u64, 15u64, 0u64, 0u64, 0u64, 0u64];
+    let dup: [u64; 8] = [1u64, 4u64, 4u64, 15u64, 0u64, 0u64, 0u64, 0u64];
+    let unsorted: [u64; 8] = [1u64, 9u64, 4u64, 15u64, 0u64, 0u64, 0u64, 0u64];
+
+    assert_true(|smr|::roots_are_strictly_sorted(sorted, 0u64));
+    assert_true(|smr|::roots_are_strictly_sorted(sorted, 1u64));
+    assert_true(|smr|::roots_are_strictly_sorted(sorted, 4u64));
+    assert_true(!|smr|::roots_are_strictly_sorted(dup, 4u64));
+    assert_true(!|smr|::roots_are_strictly_sorted(unsorted, 4u64));
+}

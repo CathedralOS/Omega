@@ -1,0 +1,195 @@
+// 1:1 Omega port of sorted page merge (`merge_sorted_owned`), sorted page
+// intersection (`intersect_page_data`), and strictly-sorted root fast-path
+// (`retain_for_roots`) from `descriptors/replay/location_map.rs`.
+
+public data RowEntry [copy] {
+    key: u64;
+    val: u64;
+}
+
+public data SortedPage8 [copy] {
+    len: u64;
+    rows: [RowEntry; 8];
+}
+
+public machine row_entry(
+    k: u64,
+    v: u64
+) -> RowEntry {
+    RowEntry { key: k, val: v }
+}
+
+machine pick_row(
+    cond: bool,
+    a: RowEntry,
+    b: RowEntry
+) -> RowEntry {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_row_8(
+    arr: [RowEntry; 8],
+    slot: u64,
+    val: RowEntry
+) -> [RowEntry; 8] {
+    [
+        pick_row(slot == 0u64, val, arr[0u64]),
+        pick_row(slot == 1u64, val, arr[1u64]),
+        pick_row(slot == 2u64, val, arr[2u64]),
+        pick_row(slot == 3u64, val, arr[3u64]),
+        pick_row(slot == 4u64, val, arr[4u64]),
+        pick_row(slot == 5u64, val, arr[5u64]),
+        pick_row(slot == 6u64, val, arr[6u64]),
+        pick_row(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+machine merge_rows_loop(
+    existing: SortedPage8,
+    incoming: SortedPage8,
+    ei: u64,
+    ii: u64,
+    out: [RowEntry; 8],
+    olen: u64
+) -> SortedPage8
+    requires existing.len <= 8u64
+    requires incoming.len <= 8u64
+    requires ei <= existing.len
+    requires ii <= incoming.len
+    requires olen <= 8u64
+    ensures result.len <= 8u64
+    terminates by 16u64 - ei - ii
+{
+    transition (olen == 8u64) {
+        true -> SortedPage8 { len: olen, rows: out },
+        false -> {
+            transition (ei < existing.len && ii < incoming.len) {
+                true -> {
+                    let er: RowEntry = existing.rows[ei];
+                    let ir: RowEntry = incoming.rows[ii];
+                    transition (er.key < ir.key) {
+                        true -> merge_rows_loop(existing, incoming, ei + 1u64, ii, set_row_8(out, olen, er), olen + 1u64),
+                        false -> {
+                            transition (ir.key < er.key) {
+                                true -> merge_rows_loop(existing, incoming, ei, ii + 1u64, set_row_8(out, olen, ir), olen + 1u64),
+                                false -> merge_rows_loop(existing, incoming, ei + 1u64, ii + 1u64, set_row_8(out, olen, ir), olen + 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (ei < existing.len) {
+                        true -> merge_rows_loop(existing, incoming, ei + 1u64, ii, set_row_8(out, olen, existing.rows[ei]), olen + 1u64),
+                        false -> {
+                            transition (ii < incoming.len) {
+                                true -> merge_rows_loop(existing, incoming, ei, ii + 1u64, set_row_8(out, olen, incoming.rows[ii]), olen + 1u64),
+                                false -> SortedPage8 { len: olen, rows: out }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine merge_sorted_pages(
+    existing: SortedPage8,
+    incoming: SortedPage8
+) -> SortedPage8
+    requires existing.len <= 8u64
+    requires incoming.len <= 8u64
+    ensures result.len <= 8u64
+{
+    let z: RowEntry = row_entry(0u64, 0u64);
+    merge_rows_loop(existing, incoming, 0u64, 0u64, [z, z, z, z, z, z, z, z], 0u64)
+}
+
+machine intersect_rows_loop(
+    left: SortedPage8,
+    right: SortedPage8,
+    li: u64,
+    ri: u64,
+    out: [RowEntry; 8],
+    olen: u64
+) -> SortedPage8
+    requires left.len <= 8u64
+    requires right.len <= 8u64
+    requires li <= left.len
+    requires ri <= right.len
+    requires olen <= 8u64
+    ensures result.len <= 8u64
+    terminates by 16u64 - li - ri
+{
+    transition (olen == 8u64) {
+        true -> SortedPage8 { len: olen, rows: out },
+        false -> {
+            transition (li < left.len && ri < right.len) {
+                false -> SortedPage8 { len: olen, rows: out },
+                true -> {
+                    let lr: RowEntry = left.rows[li];
+                    let rr: RowEntry = right.rows[ri];
+                    transition (lr.key < rr.key) {
+                        true -> intersect_rows_loop(left, right, li + 1u64, ri, out, olen),
+                        false -> {
+                            transition (rr.key < lr.key) {
+                                true -> intersect_rows_loop(left, right, li, ri + 1u64, out, olen),
+                                false -> {
+                                    let combined: RowEntry = row_entry(lr.key, lr.val | rr.val);
+                                    intersect_rows_loop(left, right, li + 1u64, ri + 1u64, set_row_8(out, olen, combined), olen + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine intersect_sorted_pages(
+    left: SortedPage8,
+    right: SortedPage8
+) -> SortedPage8
+    requires left.len <= 8u64
+    requires right.len <= 8u64
+    ensures result.len <= 8u64
+{
+    let z: RowEntry = row_entry(0u64, 0u64);
+    intersect_rows_loop(left, right, 0u64, 0u64, [z, z, z, z, z, z, z, z], 0u64)
+}
+
+machine strictly_sorted_loop(
+    roots: [u64; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= 8u64
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx + 1u64 < len) {
+        false -> true,
+        true -> {
+            transition (roots[idx] < roots[idx + 1u64]) {
+                false -> false,
+                true -> strictly_sorted_loop(roots, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine roots_are_strictly_sorted(
+    roots: [u64; 8],
+    len: u64
+) -> bool
+    requires len <= 8u64
+{
+    transition (len <= 1u64) {
+        true -> true,
+        false -> strictly_sorted_loop(roots, len, 0u64)
+    }
+}

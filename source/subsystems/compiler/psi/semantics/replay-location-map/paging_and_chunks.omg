@@ -1,0 +1,110 @@
+// 1:1 Omega port of `LocationMap` page addressing, balanced chunk splitting
+// (`push_split_chunks_iter`), and chunk lookup from
+// `descriptors/replay/location_map.rs`.
+
+public machine roots_per_page(
+) -> u64 {
+    4u64
+}
+
+public machine chunk_split_threshold(
+) -> u64 {
+    32u64
+}
+
+public machine chunk_target(
+) -> u64 {
+    16u64
+}
+
+public machine page_for_root(
+    root: u64
+) -> u64
+    requires root >= 1u64
+{
+    (root - 1u64) / 4u64
+}
+
+public data ChunkPlan [copy] {
+    chunk_count: u64;
+    base_size: u64;
+    remainder: u64;
+}
+
+public machine plan_split_chunks(
+    total: u64
+) -> ChunkPlan
+    requires total <= 1000000u64
+    ensures result.base_size <= 1000000u64
+{
+    transition (total == 0u64) {
+        true -> ChunkPlan { chunk_count: 0u64, base_size: 0u64, remainder: 0u64 },
+        false -> {
+            transition (total <= 32u64) {
+                true -> ChunkPlan { chunk_count: 1u64, base_size: total, remainder: 0u64 },
+                false -> {
+                    let count: u64 = (total + 15u64) / 16u64;
+                    let base: u64 = total / count;
+                    let rem: u64 = total % count;
+                    ChunkPlan { chunk_count: count, base_size: base, remainder: rem }
+                }
+            }
+        }
+    }
+}
+
+public machine chunk_len_at(
+    plan: ChunkPlan,
+    idx: u64
+) -> u64
+    requires plan.base_size <= 1000000u64
+{
+    transition (idx < plan.remainder) {
+        true -> {
+            plan.base_size + 1u64
+        },
+        false -> plan.base_size
+    }
+}
+
+public data ChunkLookup [copy] {
+    found_candidate: bool;
+    chunk_idx: u64;
+}
+
+machine partition_point_le_loop(
+    first_keys: [u64; 8],
+    count: u64,
+    key: u64,
+    idx: u64
+) -> u64
+    requires count <= 8u64
+    requires idx <= count
+    ensures result <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> idx,
+        true -> {
+            transition (first_keys[idx] <= key) {
+                true -> partition_point_le_loop(first_keys, count, key, idx + 1u64),
+                false -> idx
+            }
+        }
+    }
+}
+
+// Mirrors `PageData::get` / `get_by_parts` early-miss check (`after == 0`).
+public machine lookup_chunk_for_key(
+    first_keys: [u64; 8],
+    count: u64,
+    key: u64
+) -> ChunkLookup
+    requires count <= 8u64
+{
+    let after: u64 = partition_point_le_loop(first_keys, count, key, 0u64);
+    transition (after == 0u64) {
+        true -> ChunkLookup { found_candidate: false, chunk_idx: 0u64 },
+        false -> ChunkLookup { found_candidate: true, chunk_idx: after - 1u64 }
+    }
+}
