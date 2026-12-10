@@ -72,29 +72,32 @@ pub(super) fn satisfies_binder(
             "a callback binder with its own contract needs a refinement proof",
         ));
     }
-    let contracts = program
-        .machine_contracts(machine)
+    let machine_contracts = program.machine_contracts(machine);
+    let entry_contracts = program.state_contracts(entry);
+    if machine_contracts
         .iter()
-        .chain(program.state_contracts(entry))
-        .collect::<Vec<_>>();
-    if contracts.iter().any(|contract| {
-        contract.kind == SignatureContractKind::Requires
-            && (!admits_types_only(program, contract)
-                || required_parameters.is_empty()
-                    && !program
-                        .proof_facts
-                        .span_or_empty(contract.facts)
-                        .iter()
-                        .all(|fact| {
-                            let crate::source_state::domain::ProofFact::Expression(expression) =
-                                fact
-                            else {
-                                return false;
-                            };
-                            program.applied_static_type_predicate_value(*expression, &substitutions)
-                                == Some(true)
-                        }))
-    }) {
+        .chain(entry_contracts.iter())
+        .any(|contract| {
+            contract.kind == SignatureContractKind::Requires
+                && (!admits_types_only(program, contract)
+                    || required_parameters.is_empty()
+                        && !program
+                            .proof_facts
+                            .span_or_empty(contract.facts)
+                            .iter()
+                            .all(|fact| {
+                                let crate::source_state::domain::ProofFact::Expression(expression) =
+                                    fact
+                                else {
+                                    return false;
+                                };
+                                program.applied_static_type_predicate_value(
+                                    *expression,
+                                    &substitutions,
+                                ) == Some(true)
+                            }))
+        })
+    {
         return Err(refuse(
             "it declares a precondition on its inputs that the binder does not publish, so a caller of the binder could not establish it",
         ));
@@ -102,8 +105,11 @@ pub(super) fn satisfies_binder(
     // Only authored routes are known here. A private callback's inferred
     // routes exist after lowering, so Terminal Psi closure compares them with
     // the binder's `crashes none` (`ClosedReachMachineBinding`).
-    if contracts.iter().any(|contract| contract.is_crashes())
-        && binder.contract_axes.declares_no_crash_route()
+    if binder.contract_axes.declares_no_crash_route()
+        && machine_contracts
+            .iter()
+            .chain(entry_contracts.iter())
+            .any(|contract| contract.is_crashes())
     {
         return Err(refuse(
             "it may crash, and the binder declares `crashes none`",

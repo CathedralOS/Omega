@@ -81,13 +81,10 @@ pub(super) fn bind_requirement(
         return Ok(());
     };
     let declaration = requirement.symbol;
-    let parameters = program
+    let param_slice = program
         .data_type_parameters
-        .span_or_empty(requirement.type_parameters)
-        .iter()
-        .cloned()
-        .collect::<Vec<_>>();
-    if !parameters.iter().all(|parameter| {
+        .span_or_empty(requirement.type_parameters);
+    if !param_slice.iter().all(|parameter| {
         matches!(
             parameter.kind,
             crate::source_state::data::TypeParameterKind::Const { .. }
@@ -96,11 +93,12 @@ pub(super) fn bind_requirement(
     }) {
         return Ok(());
     }
-    if parameters.len() != arguments.len() {
+    if param_slice.len() != arguments.len() {
         return Err(unserved(
             "a requirement call needs one argument for each declared binder",
         ));
     }
+    let parameters = param_slice.to_vec();
     let supplying_owner = program
         .expression_table
         .static_machine_application(applied.application)
