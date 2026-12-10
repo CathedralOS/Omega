@@ -1,4 +1,6 @@
 //! Detect reads, stores and transfers crossing a package witness boundary.
+use arena::IdSet;
+
 use super::*;
 
 pub(super) fn nominal_uses(
@@ -19,6 +21,12 @@ pub(super) fn nominal_uses(
         })
 }
 
+#[derive(Clone, Copy)]
+enum WitnessWork {
+    Structural(StructuralTypeId),
+    Callable(semantic_vocabulary::CallableContractId),
+}
+
 // Identify every operation that enters a public package field. A producer
 // cannot extract the uninstantiated reference or overwrite just the callback
 // by leaving its opening out of the evidence table. Whole-package transport
@@ -29,45 +37,80 @@ pub(super) fn uses_witness(
     field: &StructuralFieldType,
     witness: StructuralTypeId,
 ) -> bool {
-    let mut pending = vec![field.clone()];
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some(field) = pending.pop() {
-        if !seen.insert(field.clone()) {
-            continue;
-        }
-        match field {
-            StructuralFieldType::Scalar(ScalarType::Callable(id)) => {
-                if let Some(contract) = module.execution.callables.contract(id) {
-                    pending.extend(
-                        contract
-                            .structural_parameters
-                            .iter()
-                            .map(|p| StructuralFieldType::Structural(p.structural_type)),
-                    );
-                    if let Some(result) = contract.proof_result.structural() {
-                        pending.push(StructuralFieldType::Structural(result.structural_type));
-                    }
+    uses_any_witness(module, type_index, field, std::slice::from_ref(&witness))
+}
+
+pub(super) fn uses_any_witness(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    field: &StructuralFieldType,
+    witnesses: &[StructuralTypeId],
+) -> bool {
+    if witnesses.is_empty() {
+        return false;
+    }
+    let initial = match field {
+        StructuralFieldType::Scalar(ScalarType::Callable(id)) => WitnessWork::Callable(*id),
+        StructuralFieldType::Structural(id) => WitnessWork::Structural(*id),
+        _ => return false,
+    };
+    let mut pending = vec![initial];
+    let mut seen_types: IdSet<StructuralTypeId> = IdSet::new();
+    let mut seen_callables: IdSet<semantic_vocabulary::CallableContractId> = IdSet::new();
+    while let Some(item) = pending.pop() {
+        match item {
+            WitnessWork::Callable(id) => {
+                let Some(contract) = module.execution.callables.contract(id) else {
+                    continue;
+                };
+                if !seen_callables.insert(id) {
+                    continue;
+                }
+                pending.extend(
+                    contract
+                        .structural_parameters
+                        .iter()
+                        .map(|p| WitnessWork::Structural(p.structural_type)),
+                );
+                if let Some(result) = contract.proof_result.structural() {
+                    pending.push(WitnessWork::Structural(result.structural_type));
                 }
             }
-            StructuralFieldType::Structural(id) => {
-                if id == witness || nominal_uses(module, type_index, id, witness) {
+            WitnessWork::Structural(id) => {
+                if witnesses
+                    .iter()
+                    .any(|&witness| id == witness || nominal_uses(module, type_index, id, witness))
+                {
                     return true;
                 }
-                if let Some(row) = type_index.find(id) {
-                    match &row.shape {
-                        StructuralTypeShape::Reference { referent, .. } => {
-                            pending.push(StructuralFieldType::Structural(*referent))
-                        }
-                        StructuralTypeShape::FixedArray { element, .. } => {
-                            pending.push(StructuralFieldType::Structural(*element))
-                        }
-                        shape => {
-                            pending.extend(shape.fields().map(|field| field.field_type.clone()))
+                let Some(row) = type_index.find(id) else {
+                    continue;
+                };
+                if !seen_types.insert(id) {
+                    continue;
+                }
+                match &row.shape {
+                    StructuralTypeShape::Reference { referent, .. } => {
+                        pending.push(WitnessWork::Structural(*referent))
+                    }
+                    StructuralTypeShape::FixedArray { element, .. } => {
+                        pending.push(WitnessWork::Structural(*element))
+                    }
+                    shape => {
+                        for field in shape.fields() {
+                            match field.field_type {
+                                StructuralFieldType::Scalar(ScalarType::Callable(cid)) => {
+                                    pending.push(WitnessWork::Callable(cid))
+                                }
+                                StructuralFieldType::Structural(sid) => {
+                                    pending.push(WitnessWork::Structural(sid))
+                                }
+                                _ => (),
+                            }
                         }
                     }
                 }
             }
-            _ => (),
         }
     }
     false
@@ -85,10 +128,7 @@ pub(super) fn field_needs_opening(
     match &field.field_type {
         StructuralFieldType::Scalar(ScalarType::Callable(contract)) => {
             module.execution.callables.contract(*contract).is_none()
-                || schema
-                    .witnesses
-                    .iter()
-                    .any(|&witness| uses_witness(module, type_index, &field.field_type, witness))
+                || uses_any_witness(module, type_index, &field.field_type, &schema.witnesses)
         }
         StructuralFieldType::Structural(ty) => {
             let Some(row) = type_index.find(*ty) else {
@@ -98,10 +138,7 @@ pub(super) fn field_needs_opening(
             // permission of its own. A linear field can additionally carry
             // the witness in custody qualifications on its enclosing path.
             !row.is_copyable() && !matches!(row.shape, StructuralTypeShape::Reference { .. })
-                || schema
-                    .witnesses
-                    .iter()
-                    .any(|&witness| uses_witness(module, type_index, &field.field_type, witness))
+                || uses_any_witness(module, type_index, &field.field_type, &schema.witnesses)
         }
         _ => false,
     }
@@ -173,6 +210,9 @@ pub(super) fn enters_package(
     machine: &TerminalMachine,
     operand: terminal_psi::OperationProjection<'_>,
 ) -> bool {
+    if module.execution.packages.schemas.is_empty() {
+        return false;
+    }
     let Some(root) = machine.structural_place_type(operand.root) else {
         return false;
     };

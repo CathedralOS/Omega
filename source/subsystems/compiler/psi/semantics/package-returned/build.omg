@@ -1,0 +1,8 @@
+use package_returned_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_returned" };
+    _ = builder.tests.group::<|test|::PackageReturnedTests::run>();
+}

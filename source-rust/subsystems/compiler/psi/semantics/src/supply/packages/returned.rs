@@ -1,16 +1,14 @@
 //! A closed package can return a reference borrowed from a concrete input.
 //! Recover its referent from the initialized field that reaches the return.
 use super::*;
-use crate::descriptor_lifetimes::{
-    DescriptorLocation, DescriptorPathSegment, DescriptorPosition, descriptor_location,
-    descriptor_path,
-};
+use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment, DescriptorPosition};
 use crate::descriptor_results::{
     DescriptorAnalysis, DescriptorResultSlot, DescriptorStoredOrigin, projected_stored_sources_in,
 };
 use crate::module_analyses::DescriptorRowView;
 use crate::references::reference_origins::descriptor_regions::descriptor_input_origin_path;
-use std::collections::BTreeSet;
+use arena::BuildIndexHasher;
+use std::collections::{BTreeSet, HashMap};
 
 type Input = (usize, Vec<terminal_psi::ReferenceOriginProjection>);
 
@@ -18,7 +16,7 @@ type Input = (usize, Vec<terminal_psi::ReferenceOriginProjection>);
 /// even when separate returns of the same package close over different types.
 #[derive(Clone, Default)]
 pub(crate) struct ReturnedReferences(
-    BTreeMap<Vec<StructuralPathSegment>, BTreeMap<Input, StructuralTypeId>>,
+    BTreeMap<Vec<StructuralPathSegment>, Vec<(Input, StructuralTypeId)>>,
 );
 
 impl ReturnedReferences {
@@ -28,7 +26,21 @@ impl ReturnedReferences {
         parameter: usize,
         path: &[terminal_psi::ReferenceOriginProjection],
     ) -> Option<StructuralTypeId> {
-        self.0.get(field)?.get(&(parameter, path.to_vec())).copied()
+        let entries = self.0.get(field)?;
+        let idx = entries
+            .binary_search_by(|((p, pth), _)| {
+                p.cmp(&parameter).then_with(|| pth.as_slice().cmp(path))
+            })
+            .ok()?;
+        Some(entries[idx].1)
+    }
+
+    fn insert(&mut self, field: Vec<StructuralPathSegment>, input: Input, ty: StructuralTypeId) {
+        let entries = self.0.entry(field).or_default();
+        match entries.binary_search_by(|(existing, _)| existing.cmp(&input)) {
+            Ok(idx) => entries[idx].1 = ty,
+            Err(idx) => entries.insert(idx, (input, ty)),
+        }
     }
 }
 
@@ -52,10 +64,20 @@ pub(crate) fn returned_referents(
     let types = &module.types.structural_types;
     let checked = std::cell::OnceCell::new();
     for slot in slots {
-        let Some(path) = descriptor_path(types, result.structural_type, &slot.path) else {
+        let Some(path) = analysis
+            .type_index()
+            .descriptor_path(result.structural_type, &slot.path)
+        else {
             continue;
         };
-        if fields::hidden_reference_field(module, result.structural_type, &path).is_none() {
+        if fields::hidden_reference_field_indexed(
+            module,
+            analysis.type_index(),
+            result.structural_type,
+            &path,
+        )
+        .is_none()
+        {
             continue;
         }
         let Some(checked) = checked
@@ -76,11 +98,7 @@ pub(crate) fn returned_referents(
                 input: input.clone(),
             };
             if let Some(ty) = lender_type(module, graph, analysis, checked, request) {
-                referents
-                    .0
-                    .entry(path.clone())
-                    .or_default()
-                    .insert(input, ty);
+                referents.insert(path.clone(), input, ty);
             }
         }
     }
@@ -126,7 +144,9 @@ impl Lender {
         let caller = module.machine(self.machine)?;
         let callee = module.machine(callee)?;
         let types = &module.types.structural_types;
-        let field = descriptor_path(types, callee.result.structural()?.structural_type, suffix)?;
+        let field = analysis
+            .type_index()
+            .descriptor_path(callee.result.structural()?.structural_type, suffix)?;
         let mut lenders = Vec::new();
         for (formal, actuals) in analysis.forwarded_origins(caller.id, position, suffix)? {
             if self.is_among(module, caller, &actuals) {
@@ -158,13 +178,22 @@ fn lender_type(
     while let Some(request) = requests.get(rows.len()).cloned() {
         let machine = module.machine(request.machine)?;
         let result = machine.result.structural()?.structural_type;
-        let member = fields::hidden_reference_field(module, result, &request.field)?;
-        let initializers = field_initializers(module, machine, checked, &member);
+        let initializers = {
+            let type_index = analysis.type_index();
+            let member =
+                fields::hidden_reference_field_indexed(module, type_index, result, &request.field)?;
+            field_initializers(module, type_index, machine, checked, &member)
+        };
         let row = graph.find(machine.id)?;
         let mut fixed = Vec::new();
         let mut dependencies = Vec::new();
         for (at, returned) in row.returns.as_ref()? {
-            let location = descriptor_location(types, returned.root, result, &request.field, None)?;
+            let location = analysis.type_index().descriptor_location(
+                returned.root,
+                result,
+                &request.field,
+                None,
+            )?;
             let inputs = analysis.returned_origins(machine.id, *at, &location)?;
             if !request.is_among(module, machine, &inputs) {
                 continue;
@@ -216,16 +245,17 @@ enum Source {
     Call(DescriptorPosition, Vec<DescriptorPathSegment>),
 }
 
-type Initializers = BTreeMap<DescriptorPosition, (DescriptorLocation, StructuralTypeId)>;
+type Initializers =
+    HashMap<DescriptorPosition, (DescriptorLocation, StructuralTypeId), BuildIndexHasher>;
 
 fn field_initializers(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     checked: &CheckedPackageSites,
     member: &fields::HiddenReferenceField<'_>,
 ) -> Initializers {
-    let types = &module.types.structural_types;
-    let mut writes = Initializers::new();
+    let mut writes = Initializers::with_hasher(BuildIndexHasher);
     let Ok(declaration) = fields(module, member.record) else {
         return writes;
     };
@@ -250,15 +280,14 @@ fn field_initializers(
             {
                 continue;
             }
-            let Some(reference) =
-                crate::inline_descriptor_type(types.iter(), concrete, member.path)
+            let Some(reference) = crate::inline_descriptor_type(type_index, concrete, member.path)
             else {
                 continue;
             };
             if let StructuralTypeShape::Reference { referent, access } = reference.shape
                 && access == member.access
                 && let Some(stored) =
-                    descriptor_location(types, result.place, member.record, &path, None)
+                    type_index.descriptor_location(result.place, member.record, &path, None)
                 && let Ok(index) = u32::try_from(index)
             {
                 writes.insert((block.id, index), (stored, referent));
@@ -279,12 +308,13 @@ pub(super) fn local_result_homes(
     slot: &DescriptorLocation,
 ) -> Option<Vec<(semantic_vocabulary::PlaceId, Vec<StructuralPathSegment>)>> {
     let types = &module.types.structural_types;
+    let empty_initializers = Initializers::with_hasher(BuildIndexHasher);
     let Source::Call(position, suffix) = reaching_source(
         types,
         caller.id,
         graph,
         analysis,
-        &Initializers::new(),
+        &empty_initializers,
         at,
         slot.clone(),
     )?
@@ -292,9 +322,7 @@ pub(super) fn local_result_homes(
         return None;
     };
     let operation = caller
-        .blocks
-        .iter()
-        .find(|block| block.id == position.0)?
+        .block(&position.0)?
         .operations
         .get(usize::try_from(position.1).ok()?)?;
     let invocation = operation.declared_invocation()?;
@@ -302,7 +330,9 @@ pub(super) fn local_result_homes(
         return None;
     };
     let result = operation.result.structural()?;
-    let field = descriptor_path(types, result.structural_type, &suffix)?;
+    let field = analysis
+        .type_index()
+        .descriptor_path(result.structural_type, &suffix)?;
     let contents = analysis.result_contents(module, callee)?;
     let lenders = contents.package_referents.0.get(&field)?;
     let mut actual_homes = BTreeSet::new();
@@ -318,8 +348,7 @@ pub(super) fn local_result_homes(
         if path.iter().any(|segment| segment.runtime_index().is_some()) {
             return None;
         }
-        let argument_slot = descriptor_location(
-            types,
+        let argument_slot = analysis.type_index().descriptor_location(
             argument.place,
             caller.structural_place_type(argument.place)?,
             &path,
@@ -339,7 +368,8 @@ pub(super) fn local_result_homes(
                 return None;
             }
             let ty = caller.structural_place_type(source)?;
-            if crate::runtime_structural_path_tip(types.iter(), ty, &path)?.id != *referent {
+            if crate::runtime_structural_path_tip(analysis.type_index(), ty, &path)?.id != *referent
+            {
                 return None;
             }
             actual_homes.insert((source, path));

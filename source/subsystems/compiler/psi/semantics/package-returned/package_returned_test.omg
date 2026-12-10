@@ -1,0 +1,289 @@
+use package_returned.omg as pr;
+
+public trait PackageReturnedTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_witness_reachability_opening_and_hidden_ref()
+    satisfies PackageReturnedTests::run
+    crashes? Trap
+{
+    // Types:
+    // 1: Witness W
+    // 2: Reference(&W) (access=1)
+    // 3: Wrapper record { field 10 (ident 100): &W }
+    // 4: Package record P { field 20 (ident 200): Wrapper, field 21 (ident 201): copyable tag (primitive), field 22 (ident 202): callable 1 }
+    // 5: Unrelated copyable record
+    // 6: Reference(&5) (non-witness referent)
+    let fields_pool: [|pr|::FieldSpec; 5] = [
+        |pr|::FieldSpec {
+            field_id: 10u64,
+            identity: 100u64,
+            kind: |pr|::FIELD_STRUCTURAL,
+            target_id: 2u64,
+            is_erased: false
+        },
+        |pr|::FieldSpec {
+            field_id: 20u64,
+            identity: 200u64,
+            kind: |pr|::FIELD_STRUCTURAL,
+            target_id: 3u64,
+            is_erased: false
+        },
+        |pr|::FieldSpec {
+            field_id: 21u64,
+            identity: 201u64,
+            kind: |pr|::FIELD_PRIMITIVE,
+            target_id: 0u64,
+            is_erased: false
+        },
+        |pr|::FieldSpec {
+            field_id: 22u64,
+            identity: 202u64,
+            kind: |pr|::FIELD_CALLABLE,
+            target_id: 1u64,
+            is_erased: false
+        },
+        |pr|::FieldSpec {
+            field_id: 23u64,
+            identity: 203u64,
+            kind: |pr|::FIELD_STRUCTURAL,
+            target_id: 6u64,
+            is_erased: false
+        }
+    ];
+    let types: [|pr|::TypeSpec; 6] = [
+        |pr|::TypeSpec {
+            id: 1u64,
+            shape: |pr|::SHAPE_RECORD,
+            is_copyable: true,
+            child_type: 0u64,
+            access: 0u8,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            nominal_uses_witness: 0u64
+        },
+        |pr|::TypeSpec {
+            id: 2u64,
+            shape: |pr|::SHAPE_REFERENCE,
+            is_copyable: true,
+            child_type: 1u64,
+            access: 1u8,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            nominal_uses_witness: 0u64
+        },
+        |pr|::TypeSpec {
+            id: 3u64,
+            shape: |pr|::SHAPE_RECORD,
+            is_copyable: true,
+            child_type: 0u64,
+            access: 0u8,
+            fields_start: 0u64,
+            fields_len: 1u64,
+            nominal_uses_witness: 0u64
+        },
+        |pr|::TypeSpec {
+            id: 4u64,
+            shape: |pr|::SHAPE_RECORD,
+            is_copyable: false,
+            child_type: 0u64,
+            access: 0u8,
+            fields_start: 1u64,
+            fields_len: 4u64,
+            nominal_uses_witness: 0u64
+        },
+        |pr|::TypeSpec {
+            id: 5u64,
+            shape: |pr|::SHAPE_RECORD,
+            is_copyable: true,
+            child_type: 0u64,
+            access: 0u8,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            nominal_uses_witness: 0u64
+        },
+        |pr|::TypeSpec {
+            id: 6u64,
+            shape: |pr|::SHAPE_REFERENCE,
+            is_copyable: true,
+            child_type: 5u64,
+            access: 1u8,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            nominal_uses_witness: 0u64
+        }
+    ];
+    // Callable 1 takes Witness W (type 1)
+    let callable_params: [u64; 1] = [1u64];
+    let callables: [|pr|::CallableSpec; 1] = [|pr|::CallableSpec { id: 1u64, params_start: 0u64, params_len: 1u64, has_struct_result: false, result_type: 0u64 }];
+    let witness_pool: [u64; 1] = [1u64];
+    let schemas: [|pr|::PackageSchemaSpec; 1] = [|pr|::PackageSchemaSpec { record_type: 4u64, witnesses_start: 0u64, witnesses_len: 1u64 }];
+
+    // Single-pass witness reachability through Wrapper -> &W and Callable -> param W
+    require_true(|pr|::uses_any_witness(@types[..], @fields_pool[..], @callables[..], @callable_params[..], |pr|::FIELD_STRUCTURAL, 3u64, @witness_pool[..]));
+    require_true(|pr|::uses_any_witness(@types[..], @fields_pool[..], @callables[..], @callable_params[..], |pr|::FIELD_CALLABLE, 1u64, @witness_pool[..]));
+    require_true(!|pr|::uses_any_witness(@types[..], @fields_pool[..], @callables[..], @callable_params[..], |pr|::FIELD_STRUCTURAL, 5u64, @witness_pool[..]));
+
+    // Field opening decisions on Package P (type 4)
+    require_true(|pr|::field_needs_opening(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        @schemas[..],
+        @witness_pool[..],
+        4u64,
+        fields_pool[1u64]
+    ));
+    require_true(!|pr|::field_needs_opening(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        @schemas[..],
+        @witness_pool[..],
+        4u64,
+        fields_pool[2u64]
+    ));
+    require_true(|pr|::field_needs_opening(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        @schemas[..],
+        @witness_pool[..],
+        4u64,
+        fields_pool[3u64]
+    ));
+
+    // Hidden reference field along [200, 100] -> Package 4, field 20, suffix starts at 1, referent 1
+    let path_ok: [u64; 2] = [200u64, 100u64];
+    let h_ok: |pr|::HiddenRefOut = |pr|::find_hidden_reference_field(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        @schemas[..],
+        @witness_pool[..],
+        4u64,
+        @path_ok[..]
+    );
+    require_true(h_ok.found && h_ok.record_type == 4u64 && h_ok.field_id == 20u64 && h_ok.suffix_start == 1u64 && h_ok.access == 1u8 && h_ok.referent == 1u64);
+
+    // Reference to non-witness type 5 along [203] -> NOT a hidden reference field
+    let path_non_w: [u64; 1] = [203u64];
+    let h_no: |pr|::HiddenRefOut = |pr|::find_hidden_reference_field(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        @schemas[..],
+        @witness_pool[..],
+        4u64,
+        @path_non_w[..]
+    );
+    require_true(!h_no.found);
+}
+
+public machine test_lender_resolution_and_sorted_referent_lookup()
+    satisfies PackageReturnedTests::run
+    crashes? Trap
+{
+    // Lender graph 1: 0 -> {1, 2}, 1 -> fixed(42) + back-edge to 0, 2 -> fixed(42)
+    let nodes_ok: [|pr|::LenderNode; 3] = [
+        |pr|::LenderNode {
+            has_fixed_ty: false,
+            fixed_ty: 0u64,
+            deps_start: 0u64,
+            deps_len: 2u64
+        },
+        |pr|::LenderNode {
+            has_fixed_ty: true,
+            fixed_ty: 42u64,
+            deps_start: 2u64,
+            deps_len: 1u64
+        },
+        |pr|::LenderNode {
+            has_fixed_ty: true,
+            fixed_ty: 42u64,
+            deps_start: 3u64,
+            deps_len: 0u64
+        }
+    ];
+    let deps_ok: [u64; 3] = [1u64, 2u64, 0u64];
+    let r_ok: |pr|::LenderResolveOut = |pr|::resolve_lender_referent(@nodes_ok[..], @deps_ok[..], 0u64);
+    require_true(r_ok.resolved && r_ok.referent_ty == 42u64);
+
+    // Lender graph 2: conflicting concrete types (42 vs 43) -> unresolved
+    let nodes_conflict: [|pr|::LenderNode; 3] = [
+        |pr|::LenderNode {
+            has_fixed_ty: false,
+            fixed_ty: 0u64,
+            deps_start: 0u64,
+            deps_len: 2u64
+        },
+        |pr|::LenderNode {
+            has_fixed_ty: true,
+            fixed_ty: 42u64,
+            deps_start: 2u64,
+            deps_len: 0u64
+        },
+        |pr|::LenderNode {
+            has_fixed_ty: true,
+            fixed_ty: 43u64,
+            deps_start: 2u64,
+            deps_len: 0u64
+        }
+    ];
+    let r_conflict: |pr|::LenderResolveOut = |pr|::resolve_lender_referent(@nodes_conflict[..], @deps_ok[..], 0u64);
+    require_true(!r_conflict.resolved);
+
+    // Sorted zero-alloc referent lookup
+    let rows: [|pr|::ReturnedReferentRow; 3] = [
+        |pr|::ReturnedReferentRow {
+            field_key: 1u64,
+            parameter: 0u64,
+            path_key: 10u64,
+            referent_ty: 100u64
+        },
+        |pr|::ReturnedReferentRow {
+            field_key: 1u64,
+            parameter: 1u64,
+            path_key: 5u64,
+            referent_ty: 200u64
+        },
+        |pr|::ReturnedReferentRow {
+            field_key: 2u64,
+            parameter: 0u64,
+            path_key: 0u64,
+            referent_ty: 300u64
+        }
+    ];
+    let hit: |pr|::ReferentLookupOut = |pr|::lookup_returned_referent(@rows[..], 1u64, 1u64, 5u64);
+    require_true(hit.found && hit.referent_ty == 200u64);
+    let miss: |pr|::ReferentLookupOut = |pr|::lookup_returned_referent(@rows[..], 1u64, 1u64, 6u64);
+    require_true(!miss.found);
+}

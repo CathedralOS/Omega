@@ -1,0 +1,1004 @@
+// 1:1 Omega port of `supply/packages/{fields.rs, returned.rs}`:
+// - `uses_any_witness`: single-pass worklist DFS over structural types & callable contracts
+//   checking whether any witness in a package schema is reachable
+// - `field_needs_opening`: classifies whether a package field crosses a witness boundary
+// - `find_hidden_reference_field`: locates the enclosing package record and field owning a hidden reference
+// - `resolve_lender_referent`: resolves returned hidden-reference referent type across transitive
+//   callee lender edges, succeeding iff all reaching initializers agree on one unique concrete type
+// - `lookup_returned_referent`: zero-allocation binary search over sorted returned-referent rows
+
+public const FIELD_PRIMITIVE: u8 = 0u8;
+public const FIELD_STRUCTURAL: u8 = 1u8;
+public const FIELD_CALLABLE: u8 = 2u8;
+
+public const SHAPE_RECORD: u8 = 0u8;
+public const SHAPE_REFERENCE: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY: u8 = 2u8;
+
+public const MAX_WORK: u64 = 32u64;
+public const MAX_LENDERS: u64 = 16u64;
+
+public data FieldSpec [copy] {
+    field_id: u64;
+    identity: u64;
+    kind: u8;
+    target_id: u64;
+    is_erased: bool;
+}
+
+public data TypeSpec [copy] {
+    id: u64;
+    shape: u8;
+    is_copyable: bool;
+    child_type: u64;
+    access: u8;
+    fields_start: u64;
+    fields_len: u64;
+    nominal_uses_witness: u64;
+}
+
+public data CallableSpec [copy] {
+    id: u64;
+    params_start: u64;
+    params_len: u64;
+    has_struct_result: bool;
+    result_type: u64;
+}
+
+public data PackageSchemaSpec [copy] {
+    record_type: u64;
+    witnesses_start: u64;
+    witnesses_len: u64;
+}
+
+public data HiddenRefOut [copy] {
+    found: bool;
+    record_type: u64;
+    field_id: u64;
+    suffix_start: u64;
+    access: u8;
+    referent: u64;
+}
+
+public data LenderNode [copy] {
+    has_fixed_ty: bool;
+    fixed_ty: u64;
+    deps_start: u64;
+    deps_len: u64;
+}
+
+public data LenderResolveOut [copy] {
+    resolved: bool;
+    referent_ty: u64;
+}
+
+public data ReturnedReferentRow [copy] {
+    field_key: u64;
+    parameter: u64;
+    path_key: u64;
+    referent_ty: u64;
+}
+
+public data ReferentLookupOut [copy] {
+    found: bool;
+    referent_ty: u64;
+}
+
+public data WorkItem [copy] {
+    is_callable: bool;
+    id: u64;
+}
+
+/// 1:1 port of `fields::uses_any_witness`: single-pass DFS over structural types
+/// and callable contracts checking whether any schema witness is reached.
+public machine uses_any_witness(
+    types: @[TypeSpec],
+    fields_pool: @[FieldSpec],
+    callables: @[CallableSpec],
+    callable_params: @[u64],
+    field_kind: u8,
+    field_target: u64,
+    witnesses: @[u64]
+) -> bool {
+    match witnesses.length == 0u64 || field_kind == FIELD_PRIMITIVE {
+        true -> false,
+        _ -> {
+            let empty_item: WorkItem = WorkItem { is_callable: false, id: 0u64 };
+            mutable stack: [WorkItem; 32] = [
+                WorkItem { is_callable: field_kind == FIELD_CALLABLE, id: field_target },
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item,
+                empty_item
+            ];
+            mutable seen_types: [u64; 32] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable seen_calls: [u64; 32] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            witness_dfs(
+                types,
+                fields_pool,
+                callables,
+                callable_params,
+                witnesses,
+                @mutable stack[..],
+                1u64,
+                @mutable seen_types[..],
+                0u64,
+                @mutable seen_calls[..],
+                0u64,
+                128u64
+            )
+        }
+    }
+}
+
+/// 1:1 port of `fields::field_needs_opening`.
+public machine field_needs_opening(
+    types: @[TypeSpec],
+    fields_pool: @[FieldSpec],
+    callables: @[CallableSpec],
+    callable_params: @[u64],
+    schemas: @[PackageSchemaSpec],
+    witness_pool: @[u64],
+    record_type: u64,
+    field: FieldSpec
+) -> bool {
+    let sidx: u64 = find_schema(schemas, record_type, 0u64);
+    match sidx < schemas.length {
+        false -> false,
+        _ -> {
+            let s: PackageSchemaSpec = schemas[sidx];
+            match s.witnesses_start <= witness_pool.length && s.witnesses_len <= witness_pool.length - s.witnesses_start {
+                false -> false,
+                _ -> {
+                    let wslice: @[u64] = witness_pool[s.witnesses_start..s.witnesses_start + s.witnesses_len];
+                    match field.kind == FIELD_CALLABLE {
+                        true -> {
+                            let cidx: u64 = find_callable(callables, field.target_id, 0u64);
+                            match cidx >= callables.length {
+                                true -> true,
+                                _ -> uses_any_witness(types, fields_pool, callables, callable_params, FIELD_CALLABLE, field.target_id, wslice)
+                            }
+                        },
+                        _ ->
+                            match field.kind == FIELD_STRUCTURAL {
+                                true -> {
+                                    let tidx: u64 = find_type(types, field.target_id, 0u64);
+                                    match tidx >= types.length {
+                                        true -> true,
+                                        _ -> {
+                                            let row: TypeSpec = types[tidx];
+                                            (!row.is_copyable && row.shape != SHAPE_REFERENCE) || uses_any_witness(
+                                                types,
+                                                fields_pool,
+                                                callables,
+                                                callable_params,
+                                                FIELD_STRUCTURAL,
+                                                field.target_id,
+                                                wslice
+                                            )
+                                        }
+                                    }
+                                },
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `fields::hidden_reference_field_indexed`: walks a field-identity
+/// path from `root_type` to a final Reference type and finds the package record
+/// and field that owns that hidden reference.
+public machine find_hidden_reference_field(
+    types: @[TypeSpec],
+    fields_pool: @[FieldSpec],
+    callables: @[CallableSpec],
+    callable_params: @[u64],
+    schemas: @[PackageSchemaSpec],
+    witness_pool: @[u64],
+    root_type: u64,
+    path_identities: @[u64]
+) -> HiddenRefOut {
+    let none: HiddenRefOut = HiddenRefOut {
+        found: false,
+        record_type: 0u64,
+        field_id: 0u64,
+        suffix_start: 0u64,
+        access: 0u8,
+        referent: 0u64
+    };
+    let final_ty: u64 = walk_type_path(types, fields_pool, root_type, path_identities, 0u64);
+    let fidx: u64 = find_type(types, final_ty, 0u64);
+    match fidx < types.length {
+        false -> none,
+        _ -> {
+            let final_row: TypeSpec = types[fidx];
+            match final_row.shape != SHAPE_REFERENCE {
+                true -> none,
+                _ ->
+                    scan_hidden_owner(
+                        types,
+                        fields_pool,
+                        callables,
+                        callable_params,
+                        schemas,
+                        witness_pool,
+                        root_type,
+                        path_identities,
+                        final_row.access,
+                        final_row.child_type,
+                        0u64
+                    )
+            }
+        }
+    }
+}
+
+/// 1:1 port of `returned::lender_type` + `graphs::reach::resolve`: resolves all
+/// concrete initializer types reachable from `root_lender` across `nodes` and
+/// `dep_edges`, succeeding iff at least one initializer is reached and all agree
+/// on a single unique concrete referent type.
+public machine resolve_lender_referent(
+    nodes: @[LenderNode],
+    dep_edges: @[u64],
+    root_lender: u64
+) -> LenderResolveOut {
+    let fail: LenderResolveOut = LenderResolveOut { resolved: false, referent_ty: 0u64 };
+    match nodes.length == 0u64 || nodes.length > MAX_LENDERS || root_lender >= nodes.length {
+        true -> fail,
+        _ -> {
+            mutable visited: [bool; 16] = [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ];
+            mutable queue: [u64; 16] = [
+                root_lender,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            visited[root_lender] = true;
+            lender_bfs(nodes, dep_edges, @mutable visited[..], @mutable queue[..], 0u64, 1u64, false, 0u64)
+        }
+    }
+}
+
+/// 1:1 port of `ReturnedReferences::referent`: zero-allocation binary search
+/// over sorted `(field_key, parameter, path_key)` rows.
+public machine lookup_returned_referent(
+    rows: @[ReturnedReferentRow],
+    field_key: u64,
+    parameter: u64,
+    path_key: u64
+) -> ReferentLookupOut {
+    bsearch_referent(rows, field_key, parameter, path_key, 0u64, rows.length, 64u64)
+}
+
+machine bsearch_referent(
+    rows: @[ReturnedReferentRow],
+    field_key: u64,
+    parameter: u64,
+    path_key: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> ReferentLookupOut
+    requires lo <= hi && hi <= rows.length
+    terminates by fuel
+{
+    let miss: ReferentLookupOut = ReferentLookupOut { found: false, referent_ty: 0u64 };
+    match fuel == 0u64 || lo >= hi {
+        true -> miss,
+        _ -> {
+            let half: u64 = (hi - lo) >> 1u64;
+            match half < hi - lo {
+                false -> miss,
+                _ -> {
+                    let mid: u64 = lo + half;
+                    match mid >= lo && mid < hi {
+                        false -> miss,
+                        _ -> {
+                            let r: ReturnedReferentRow = rows[mid];
+                            let cmp: u8 = cmp_row_key(r.field_key, r.parameter, r.path_key, field_key, parameter, path_key);
+                            match cmp == 1u8 {
+                                true -> ReferentLookupOut { found: true, referent_ty: r.referent_ty },
+                                _ ->
+                                    match cmp == 0u8 {
+                                        true -> bsearch_referent(rows, field_key, parameter, path_key, mid + 1u64, hi, fuel - 1u64),
+                                        _ -> bsearch_referent(rows, field_key, parameter, path_key, lo, mid, fuel - 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Returns 0 if a < b, 1 if a == b, 2 if a > b.
+machine cmp_row_key(
+    af: u64,
+    ap: u64,
+    ak: u64,
+    bf: u64,
+    bp: u64,
+    bk: u64
+) -> u8 {
+    match af != bf {
+        true ->
+            match af < bf {
+                true -> 0u8,
+                _ -> 2u8
+            },
+        _ ->
+            match ap != bp {
+                true ->
+                    match ap < bp {
+                        true -> 0u8,
+                        _ -> 2u8
+                    },
+                _ ->
+                    match ak != bk {
+                        true ->
+                            match ak < bk {
+                                true -> 0u8,
+                                _ -> 2u8
+                            },
+                        _ -> 1u8
+                    }
+            }
+    }
+}
+
+machine lender_bfs(
+    nodes: @[LenderNode],
+    dep_edges: @[u64],
+    visited: @mutable [bool],
+    queue: @mutable [u64],
+    q_idx: u64,
+    q_len: u64,
+    has_ty: bool,
+    found_ty: u64
+) -> LenderResolveOut
+    requires nodes.length <= MAX_LENDERS && q_idx <= MAX_LENDERS && q_len <= MAX_LENDERS
+    terminates by MAX_LENDERS - q_idx
+{
+    match q_idx >= q_len || visited.length < MAX_LENDERS || queue.length < MAX_LENDERS {
+        true -> LenderResolveOut { resolved: has_ty, referent_ty: found_ty },
+        _ -> {
+            let cur: u64 = queue[q_idx];
+            match cur >= nodes.length {
+                true -> LenderResolveOut { resolved: false, referent_ty: 0u64 },
+                _ -> {
+                    let n: LenderNode = nodes[cur];
+                    let conflict: bool = n.has_fixed_ty && has_ty && n.fixed_ty != found_ty;
+                    match conflict {
+                        true -> LenderResolveOut { resolved: false, referent_ty: 0u64 },
+                        _ -> {
+                            let next_has: bool = has_ty || n.has_fixed_ty;
+                            let next_ty: u64 = match n.has_fixed_ty {
+                                true -> n.fixed_ty,
+                                _ -> found_ty
+                            };
+                            // Dead end with neither initializer nor dependencies -> unresolved
+                            match !n.has_fixed_ty && n.deps_len == 0u64 {
+                                true -> LenderResolveOut { resolved: false, referent_ty: 0u64 },
+                                _ -> {
+                                    let dlen: u64 = n.deps_len;
+                                    let next_qlen: u64 = push_deps(nodes.length, dep_edges, n.deps_start, dlen, visited, queue, q_len, 0u64);
+                                    match next_qlen <= MAX_LENDERS {
+                                        true -> lender_bfs(nodes, dep_edges, visited, queue, q_idx + 1u64, next_qlen, next_has, next_ty),
+                                        _ -> LenderResolveOut { resolved: false, referent_ty: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_deps(
+    num_nodes: u64,
+    dep_edges: @[u64],
+    start: u64,
+    len: u64,
+    visited: @mutable [bool],
+    queue: @mutable [u64],
+    q_len: u64,
+    off: u64
+) -> u64
+    requires off <= len && q_len <= MAX_LENDERS
+    terminates by len - off
+{
+    match off >= len || num_nodes > MAX_LENDERS || visited.length < MAX_LENDERS || queue.length < MAX_LENDERS {
+        true -> q_len,
+        _ ->
+            match start <= dep_edges.length && off < dep_edges.length - start {
+                false -> q_len,
+                _ -> {
+                    let dst: u64 = dep_edges[start + off];
+                    match dst < num_nodes {
+                        true ->
+                            match !visited[dst] && q_len < MAX_LENDERS {
+                                true -> {
+                                    visited[dst] = true;
+                                    queue[q_len] = dst;
+                                    push_deps(num_nodes, dep_edges, start, len, visited, queue, q_len + 1u64, off + 1u64)
+                                },
+                                _ -> push_deps(num_nodes, dep_edges, start, len, visited, queue, q_len, off + 1u64)
+                            },
+                        _ -> push_deps(num_nodes, dep_edges, start, len, visited, queue, q_len, off + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine witness_dfs(
+    types: @[TypeSpec],
+    fields_pool: @[FieldSpec],
+    callables: @[CallableSpec],
+    callable_params: @[u64],
+    witnesses: @[u64],
+    stack: @mutable [WorkItem],
+    sp: u64,
+    seen_types: @mutable [u64],
+    st_len: u64,
+    seen_calls: @mutable [u64],
+    sc_len: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match fuel == 0u64 || sp == 0u64 || stack.length < MAX_WORK || seen_types.length < MAX_WORK || seen_calls.length < MAX_WORK || sp > MAX_WORK
+            || st_len > MAX_WORK || sc_len > MAX_WORK {
+        true -> false,
+        _ -> {
+            let item: WorkItem = stack[sp - 1u64];
+            let next_sp: u64 = sp - 1u64;
+            match item.is_callable {
+                true ->
+                    match contains_u64(seen_calls, sc_len, item.id, 0u64) {
+                        true ->
+                            witness_dfs(
+                                types,
+                                fields_pool,
+                                callables,
+                                callable_params,
+                                witnesses,
+                                stack,
+                                next_sp,
+                                seen_types,
+                                st_len,
+                                seen_calls,
+                                sc_len,
+                                fuel - 1u64
+                            ),
+                        _ -> {
+                            let new_sc: u64 = match sc_len < MAX_WORK {
+                                true -> {
+                                    seen_calls[sc_len] = item.id;
+                                    sc_len + 1u64
+                                },
+                                _ -> sc_len
+                            };
+                            let cidx: u64 = find_callable(callables, item.id, 0u64);
+                            let pushed_sp: u64 = match cidx < callables.length {
+                                true -> {
+                                    let c: CallableSpec = callables[cidx];
+                                    let sp1: u64 = push_callable_params(callable_params, c.params_start, c.params_len, stack, next_sp, 0u64);
+                                    match c.has_struct_result && sp1 < MAX_WORK {
+                                        true -> {
+                                            stack[sp1] = WorkItem { is_callable: false, id: c.result_type };
+                                            sp1 + 1u64
+                                        },
+                                        _ -> sp1
+                                    }
+                                },
+                                _ -> next_sp
+                            };
+                            witness_dfs(
+                                types,
+                                fields_pool,
+                                callables,
+                                callable_params,
+                                witnesses,
+                                stack,
+                                pushed_sp,
+                                seen_types,
+                                st_len,
+                                seen_calls,
+                                new_sc,
+                                fuel - 1u64
+                            )
+                        }
+                    },
+                _ ->
+                    match contains_u64(seen_types, st_len, item.id, 0u64) {
+                        true ->
+                            witness_dfs(
+                                types,
+                                fields_pool,
+                                callables,
+                                callable_params,
+                                witnesses,
+                                stack,
+                                next_sp,
+                                seen_types,
+                                st_len,
+                                seen_calls,
+                                sc_len,
+                                fuel - 1u64
+                            ),
+                        _ -> {
+                            let new_st: u64 = match st_len < MAX_WORK {
+                                true -> {
+                                    seen_types[st_len] = item.id;
+                                    st_len + 1u64
+                                },
+                                _ -> st_len
+                            };
+                            let tidx: u64 = find_type(types, item.id, 0u64);
+                            let nominal_w: u64 = match tidx < types.length {
+                                true -> types[tidx].nominal_uses_witness,
+                                _ -> 0u64
+                            };
+                            match contains_u64(witnesses, witnesses.length, item.id, 0u64) || (nominal_w != 0u64 && contains_u64(
+                                    witnesses,
+                                    witnesses.length,
+                                    nominal_w,
+                                    0u64
+                                )) {
+                                true -> true,
+                                _ -> {
+                                    let pushed_sp: u64 = match tidx < types.length {
+                                        true -> {
+                                            let row: TypeSpec = types[tidx];
+                                            match row.shape == SHAPE_REFERENCE || row.shape == SHAPE_FIXED_ARRAY {
+                                                true -> {
+                                                    stack[next_sp] = WorkItem { is_callable: false, id: row.child_type };
+                                                    next_sp + 1u64
+                                                },
+                                                _ -> {
+                                                    let flen: u64 = row.fields_len;
+                                                    push_record_fields(fields_pool, row.fields_start, flen, stack, next_sp, 0u64)
+                                                }
+                                            }
+                                        },
+                                        _ -> next_sp
+                                    };
+                                    witness_dfs(
+                                        types,
+                                        fields_pool,
+                                        callables,
+                                        callable_params,
+                                        witnesses,
+                                        stack,
+                                        pushed_sp,
+                                        seen_types,
+                                        new_st,
+                                        seen_calls,
+                                        sc_len,
+                                        fuel - 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine push_callable_params(
+    params: @[u64],
+    start: u64,
+    len: u64,
+    stack: @mutable [WorkItem],
+    sp: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off >= len || stack.length < MAX_WORK || sp >= MAX_WORK {
+        true -> sp,
+        _ ->
+            match start <= params.length && off < params.length - start {
+                false -> sp,
+                _ -> {
+                    stack[sp] = WorkItem { is_callable: false, id: params[start + off] };
+                    push_callable_params(params, start, len, stack, sp + 1u64, off + 1u64)
+                }
+            }
+    }
+}
+
+machine push_record_fields(
+    fields_pool: @[FieldSpec],
+    start: u64,
+    len: u64,
+    stack: @mutable [WorkItem],
+    sp: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off >= len || stack.length < MAX_WORK || sp >= MAX_WORK {
+        true -> sp,
+        _ ->
+            match start <= fields_pool.length && off < fields_pool.length - start {
+                false -> sp,
+                _ -> {
+                    let f: FieldSpec = fields_pool[start + off];
+                    match f.kind == FIELD_PRIMITIVE {
+                        true -> push_record_fields(fields_pool, start, len, stack, sp, off + 1u64),
+                        _ -> {
+                            stack[sp] = WorkItem { is_callable: f.kind == FIELD_CALLABLE, id: f.target_id };
+                            push_record_fields(fields_pool, start, len, stack, sp + 1u64, off + 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine scan_hidden_owner(
+    types: @[TypeSpec],
+    fields_pool: @[FieldSpec],
+    callables: @[CallableSpec],
+    callable_params: @[u64],
+    schemas: @[PackageSchemaSpec],
+    witness_pool: @[u64],
+    cur_type: u64,
+    path_identities: @[u64],
+    ref_access: u8,
+    ref_referent: u64,
+    pos: u64
+) -> HiddenRefOut
+    requires pos <= path_identities.length
+    terminates by path_identities.length - pos
+{
+    let none: HiddenRefOut = HiddenRefOut {
+        found: false,
+        record_type: 0u64,
+        field_id: 0u64,
+        suffix_start: 0u64,
+        access: 0u8,
+        referent: 0u64
+    };
+    match pos >= path_identities.length {
+        true -> none,
+        _ -> {
+            let ident: u64 = path_identities[pos];
+            let tidx: u64 = find_type(types, cur_type, 0u64);
+            match tidx < types.length {
+                false -> none,
+                _ -> {
+                    let row: TypeSpec = types[tidx];
+                    let flen: u64 = row.fields_len;
+                    let fpos: u64 = find_field_by_identity(fields_pool, row.fields_start, flen, ident, 0u64);
+                    match fpos < fields_pool.length {
+                        false -> none,
+                        _ -> {
+                            let f: FieldSpec = fields_pool[fpos];
+                            let sidx: u64 = find_schema(schemas, cur_type, 0u64);
+                            let owned_here: bool = sidx < schemas.length && !f.is_erased && field_needs_opening(
+                                types,
+                                fields_pool,
+                                callables,
+                                callable_params,
+                                schemas,
+                                witness_pool,
+                                cur_type,
+                                f
+                            );
+                            match owned_here {
+                                true -> {
+                                    let s: PackageSchemaSpec = schemas[sidx];
+                                    let has_w: bool = match s.witnesses_start <= witness_pool.length && s.witnesses_len <= witness_pool.length - s.witnesses_start {
+                                        true ->
+                                            contains_u64(
+                                                witness_pool[s.witnesses_start..s.witnesses_start + s.witnesses_len],
+                                                s.witnesses_len,
+                                                ref_referent,
+                                                0u64
+                                            ),
+                                        _ -> false
+                                    };
+                                    match has_w {
+                                        true ->
+                                            HiddenRefOut {
+                                                found: true,
+                                                record_type: cur_type,
+                                                field_id: f.field_id,
+                                                suffix_start: pos + 1u64,
+                                                access: ref_access,
+                                                referent: ref_referent
+                                            },
+                                        _ -> none
+                                    }
+                                },
+                                _ ->
+                                    match f.kind == FIELD_STRUCTURAL {
+                                        true ->
+                                            scan_hidden_owner(
+                                                types,
+                                                fields_pool,
+                                                callables,
+                                                callable_params,
+                                                schemas,
+                                                witness_pool,
+                                                f.target_id,
+                                                path_identities,
+                                                ref_access,
+                                                ref_referent,
+                                                pos + 1u64
+                                            ),
+                                        _ -> none
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_type_path(
+    types: @[TypeSpec],
+    fields_pool: @[FieldSpec],
+    cur_type: u64,
+    path_identities: @[u64],
+    pos: u64
+) -> u64
+    requires pos <= path_identities.length
+    terminates by path_identities.length - pos
+{
+    match pos >= path_identities.length {
+        true -> cur_type,
+        _ -> {
+            let tidx: u64 = find_type(types, cur_type, 0u64);
+            match tidx < types.length {
+                false -> 0u64,
+                _ -> {
+                    let row: TypeSpec = types[tidx];
+                    let flen: u64 = row.fields_len;
+                    let fpos: u64 = find_field_by_identity(fields_pool, row.fields_start, flen, path_identities[pos], 0u64);
+                    match fpos < fields_pool.length {
+                        true ->
+                            match fields_pool[fpos].kind == FIELD_STRUCTURAL {
+                                true -> walk_type_path(types, fields_pool, fields_pool[fpos].target_id, path_identities, pos + 1u64),
+                                _ -> 0u64
+                            },
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_field_by_identity(
+    fields_pool: @[FieldSpec],
+    start: u64,
+    len: u64,
+    ident: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off >= len {
+        true -> fields_pool.length,
+        _ ->
+            match start <= fields_pool.length && off < fields_pool.length - start {
+                false -> fields_pool.length,
+                _ ->
+                    match fields_pool[start + off].identity == ident {
+                        true -> start + off,
+                        _ -> find_field_by_identity(fields_pool, start, len, ident, off + 1u64)
+                    }
+            }
+    }
+}
+
+machine find_type(
+    types: @[TypeSpec],
+    id: u64,
+    idx: u64
+) -> u64
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx >= types.length {
+        true -> types.length,
+        _ ->
+            match types[idx].id == id {
+                true -> idx,
+                _ -> find_type(types, id, idx + 1u64)
+            }
+    }
+}
+
+machine find_callable(
+    callables: @[CallableSpec],
+    id: u64,
+    idx: u64
+) -> u64
+    requires idx <= callables.length
+    terminates by callables.length - idx
+{
+    match idx >= callables.length {
+        true -> callables.length,
+        _ ->
+            match callables[idx].id == id {
+                true -> idx,
+                _ -> find_callable(callables, id, idx + 1u64)
+            }
+    }
+}
+
+machine find_schema(
+    schemas: @[PackageSchemaSpec],
+    record_type: u64,
+    idx: u64
+) -> u64
+    requires idx <= schemas.length
+    terminates by schemas.length - idx
+{
+    match idx >= schemas.length {
+        true -> schemas.length,
+        _ ->
+            match schemas[idx].record_type == record_type {
+                true -> idx,
+                _ -> find_schema(schemas, record_type, idx + 1u64)
+            }
+    }
+}
+
+machine contains_u64(
+    arr: @[u64],
+    len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires len <= arr.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        _ ->
+            match arr[idx] == target {
+                true -> true,
+                _ -> contains_u64(arr, len, target, idx + 1u64)
+            }
+    }
+}
