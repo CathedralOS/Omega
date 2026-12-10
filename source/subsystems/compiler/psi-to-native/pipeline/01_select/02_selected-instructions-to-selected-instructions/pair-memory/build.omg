@@ -1,0 +1,8 @@
+use pair_memory_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_pair_memory" };
+    _ = builder.tests.group::<|test|::PairMemoryTests::run, |test|::with_bufs>();
+}
