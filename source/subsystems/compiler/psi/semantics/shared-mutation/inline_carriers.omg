@@ -1,0 +1,222 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/inline_carriers.rs`.
+
+public const IC_SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
+public const IC_SHAPE_ATOMIC_CELL: u8 = 1u8;
+public const IC_SHAPE_BYTE_SEQ: u8 = 2u8;
+public const IC_SHAPE_OTHER: u8 = 3u8;
+
+public const IC_FIELD_SCALAR: u8 = 0u8;
+public const IC_FIELD_ATOMIC: u8 = 1u8;
+public const IC_FIELD_BYTE_SEQ: u8 = 2u8;
+public const IC_FIELD_STRUCTURAL: u8 = 3u8;
+
+public const IC_OK: u8 = 0u8;
+public const IC_ERR_NO_EXACT_CARRIER: u8 = 1u8;
+public const IC_ERR_ERASED_OR_STRUCTURAL: u8 = 2u8;
+public const IC_ERR_CONTRACT_MISMATCH: u8 = 3u8;
+
+public data InlineCarrierTypeRow [copy] {
+    type_id: u32;
+    shape: u8;
+    payload_tag: u64;
+    has_scalar_restriction: bool;
+    restriction_min: i64;
+    restriction_max: i64;
+}
+
+public data InlineCarrierFieldRow [copy] {
+    field_id: u32;
+    has_inline_carrier: bool;
+    carrier_type_id: u32;
+    is_erased: bool;
+    kind: u8;
+    payload_tag: u64;
+    has_bounds: bool;
+    bound_min: i64;
+    bound_max: i64;
+}
+
+public data InlineCarrierLookup [copy] {
+    found: bool;
+    carrier_index: u64;
+}
+
+public data InlineCarrierValidation [copy] {
+    status: u8;
+    failing_field_id: u32;
+}
+
+data UniqueRow [copy] {
+    unique: bool;
+    index: u64;
+}
+
+machine find_unique_carrier_step(
+    types: @[InlineCarrierTypeRow],
+    idx: u64,
+    len: u64,
+    target: u32,
+    found_count: u64,
+    first_idx: u64
+) -> UniqueRow
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len {
+        true -> UniqueRow { unique: found_count == 1u64, index: first_idx },
+        false -> {
+            transition types[idx].type_id != target {
+                true -> find_unique_carrier_step(types, idx + 1u64, len, target, found_count, first_idx),
+                false -> {
+                    transition found_count == 0u64 {
+                        true -> find_unique_carrier_step(types, idx + 1u64, len, target, 1u64, idx),
+                        false -> UniqueRow { unique: false, index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scalar_entails(
+    field: InlineCarrierFieldRow,
+    carrier: InlineCarrierTypeRow
+) -> bool
+    terminates?
+{
+    transition field.payload_tag != carrier.payload_tag {
+        true -> false,
+        false -> {
+            transition !carrier.has_scalar_restriction {
+                true -> true,
+                false -> {
+                    field.has_bounds && field.bound_min >= carrier.restriction_min && field.bound_max <= carrier.restriction_max
+                }
+            }
+        }
+    }
+}
+
+machine carrier_compatible(
+    field: InlineCarrierFieldRow,
+    carrier: InlineCarrierTypeRow,
+    check_entails: bool
+) -> bool
+    terminates?
+{
+    transition field.kind == IC_FIELD_SCALAR && carrier.shape == IC_SHAPE_PRIMITIVE_SCALAR {
+        true -> {
+            transition check_entails {
+                true -> scalar_entails(field, carrier),
+                false -> {
+                    field.payload_tag == carrier.payload_tag
+                }
+            }
+        },
+        false -> {
+            transition field.kind == IC_FIELD_ATOMIC && carrier.shape == IC_SHAPE_ATOMIC_CELL {
+                true -> {
+                    field.payload_tag == carrier.payload_tag && !carrier.has_scalar_restriction
+                },
+                false -> {
+                    transition field.kind == IC_FIELD_BYTE_SEQ && carrier.shape == IC_SHAPE_BYTE_SEQ {
+                        true -> {
+                            field.payload_tag == carrier.payload_tag
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `inline_carrier_declaration(types, field)`.
+public machine inline_carrier_declaration(
+    types: @[InlineCarrierTypeRow],
+    types_len: u64,
+    field: InlineCarrierFieldRow
+) -> InlineCarrierLookup
+    requires types_len <= types.length
+    terminates?
+{
+    transition field.is_erased || !field.has_inline_carrier {
+        true -> InlineCarrierLookup { found: false, carrier_index: 0u64 },
+        false -> {
+            let u: UniqueRow = find_unique_carrier_step(types, 0u64, types_len, field.carrier_type_id, 0u64, 0u64);
+            transition u.unique && u.index < types_len {
+                false -> InlineCarrierLookup { found: false, carrier_index: 0u64 },
+                true -> {
+                    transition carrier_compatible(field, types[u.index], false) {
+                        true -> InlineCarrierLookup { found: true, carrier_index: u.index },
+                        false -> InlineCarrierLookup { found: false, carrier_index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_fields_step(
+    types: @[InlineCarrierTypeRow],
+    types_len: u64,
+    fields: @[InlineCarrierFieldRow],
+    idx: u64,
+    fields_len: u64
+) -> InlineCarrierValidation
+    requires types_len <= types.length
+    requires idx <= fields_len
+    requires fields_len <= fields.length
+    terminates?
+{
+    transition idx == fields_len {
+        true -> InlineCarrierValidation { status: IC_OK, failing_field_id: 0u32 },
+        false -> {
+            let f: InlineCarrierFieldRow = fields[idx];
+            transition !f.has_inline_carrier {
+                true -> validate_fields_step(types, types_len, fields, idx + 1u64, fields_len),
+                false -> {
+                    let u: UniqueRow = find_unique_carrier_step(types, 0u64, types_len, f.carrier_type_id, 0u64, 0u64);
+                    transition u.unique && u.index < types_len {
+                        false -> InlineCarrierValidation {
+                                status: IC_ERR_NO_EXACT_CARRIER,
+                                failing_field_id: f.field_id
+                            },
+                        true -> {
+                            transition f.is_erased || f.kind == IC_FIELD_STRUCTURAL {
+                                true -> InlineCarrierValidation {
+                                        status: IC_ERR_ERASED_OR_STRUCTURAL,
+                                        failing_field_id: f.field_id
+                                    },
+                                false -> {
+                                    transition carrier_compatible(f, types[u.index], true) {
+                                        false -> InlineCarrierValidation {
+                                                status: IC_ERR_CONTRACT_MISMATCH,
+                                                failing_field_id: f.field_id
+                                            },
+                                        true -> validate_fields_step(types, types_len, fields, idx + 1u64, fields_len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_inline_carriers(types, declaration)`.
+public machine validate_inline_carriers(
+    types: @[InlineCarrierTypeRow],
+    types_len: u64,
+    fields: @[InlineCarrierFieldRow],
+    fields_len: u64
+) -> InlineCarrierValidation
+    requires types_len <= types.length
+    requires fields_len <= fields.length
+    terminates?
+{
+    validate_fields_step(types, types_len, fields, 0u64, fields_len)
+}

@@ -17,14 +17,14 @@ pub fn shared_mutation<'types>(
 ) -> SharedMutation {
     if let Some((CanonicalStructuralPathSegment::Field(field), prefix)) = path.split_last() {
         return crate::observed_field_declaration(declarations.clone(), root, prefix, *field)
-            .map(|field| field_mutation(declarations, &field.field_type, &mut Vec::new()))
+            .map(|field| field_mutation_root(declarations, &field.field_type))
             .unwrap_or(SharedMutation::Unbounded);
     }
     let Some(selected) = crate::canonical_structural_path_tip(declarations.clone(), root, path)
     else {
         return SharedMutation::Unbounded;
     };
-    type_mutation(declarations, selected.id, &mut Vec::new())
+    type_mutation_root(declarations, selected.id)
 }
 
 /// Indexed, per-type cached version of [`shared_mutation`] using [`StructuralTypeIndex`].
@@ -41,16 +41,53 @@ pub fn shared_mutation_indexed(
     }
     if let Some((CanonicalStructuralPathSegment::Field(field), prefix)) = path.split_last() {
         return crate::observed_field_declaration(types, root, prefix, *field)
-            .map(|field| {
-                let mut cycle_hit = false;
-                field_mutation_indexed(types, &field.field_type, &mut Vec::new(), &mut cycle_hit)
-            })
+            .map(|field| field_mutation_indexed_root(types, &field.field_type))
             .unwrap_or(SharedMutation::Unbounded);
     }
     let Some(selected) = crate::canonical_structural_path_tip(types, root, path) else {
         return SharedMutation::Unbounded;
     };
     type_mutation_indexed_root(types, selected.id)
+}
+
+fn leaf_type_mutation(shape: &StructuralTypeShape) -> Option<SharedMutation> {
+    match shape {
+        // Hidden fields cannot prove absence of shared interior mutation.
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::TypeParameter => Some(SharedMutation::Unbounded),
+        StructuralTypeShape::PrimitiveScalar(_) => Some(SharedMutation::None),
+        StructuralTypeShape::AtomicCell(_) => Some(SharedMutation::Inline),
+        StructuralTypeShape::ByteSequence(carrier) => Some(byte_mutation(*carrier)),
+        StructuralTypeShape::Reference { access, .. }
+            if *access != StructuralAccess::SharedBorrow =>
+        {
+            Some(SharedMutation::Unbounded)
+        }
+        StructuralTypeShape::FixedArray { length, .. } if length.literal() == Some(0) => {
+            Some(SharedMutation::None)
+        }
+        _ => None,
+    }
+}
+
+fn field_mutation_indexed_root(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    field: &StructuralFieldType,
+) -> SharedMutation {
+    match field {
+        StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_) => {
+            SharedMutation::Inline
+        }
+        StructuralFieldType::Structural(identity) => type_mutation_indexed_root(types, *identity),
+        StructuralFieldType::ByteSequence(carrier)
+        | StructuralFieldType::PredicateByteSequence { carrier, .. } => byte_mutation(*carrier),
+        StructuralFieldType::Scalar(_)
+        | StructuralFieldType::BoundedInteger(_)
+        | StructuralFieldType::RefinedScalar(_)
+        | StructuralFieldType::IeeeFloat(_)
+        | StructuralFieldType::Erased { .. } => SharedMutation::None,
+    }
 }
 
 fn type_mutation_indexed_root(
@@ -62,6 +99,10 @@ fn type_mutation_indexed_root(
     };
     if let Some(&cached) = types.shared_mutation_cell(position).get() {
         return cached;
+    }
+    if let Some(leaf) = leaf_type_mutation(&types.get(position).shape) {
+        let _ = types.shared_mutation_cell(position).set(leaf);
+        return leaf;
     }
     let mut active = Vec::new();
     let mut cycle_hit = false;
@@ -194,6 +235,39 @@ fn field_mutation_indexed(
     }
 }
 
+fn field_mutation_root<'types>(
+    declarations: impl crate::StructuralDeclarations<'types>,
+    field: &StructuralFieldType,
+) -> SharedMutation {
+    match field {
+        StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_) => {
+            SharedMutation::Inline
+        }
+        StructuralFieldType::Structural(identity) => type_mutation_root(declarations, *identity),
+        StructuralFieldType::ByteSequence(carrier)
+        | StructuralFieldType::PredicateByteSequence { carrier, .. } => byte_mutation(*carrier),
+        StructuralFieldType::Scalar(_)
+        | StructuralFieldType::BoundedInteger(_)
+        | StructuralFieldType::RefinedScalar(_)
+        | StructuralFieldType::IeeeFloat(_)
+        | StructuralFieldType::Erased { .. } => SharedMutation::None,
+    }
+}
+
+fn type_mutation_root<'types>(
+    declarations: impl crate::StructuralDeclarations<'types>,
+    identity: StructuralTypeId,
+) -> SharedMutation {
+    let Some(declaration) = crate::structural_declaration(declarations.clone(), identity) else {
+        return SharedMutation::Unbounded;
+    };
+    if let Some(leaf) = leaf_type_mutation(&declaration.shape) {
+        return leaf;
+    }
+    let mut active = Vec::new();
+    type_mutation_declaration(declarations, identity, declaration, &mut active)
+}
+
 fn type_mutation<'types>(
     declarations: impl crate::StructuralDeclarations<'types>,
     identity: StructuralTypeId,
@@ -205,19 +279,22 @@ fn type_mutation<'types>(
     let Some(declaration) = crate::structural_declaration(declarations.clone(), identity) else {
         return SharedMutation::Unbounded;
     };
+    if let Some(leaf) = leaf_type_mutation(&declaration.shape) {
+        return leaf;
+    }
+    type_mutation_declaration(declarations, identity, declaration, active)
+}
+
+fn type_mutation_declaration<'types>(
+    declarations: impl crate::StructuralDeclarations<'types>,
+    identity: StructuralTypeId,
+    declaration: &'types terminal_psi::StructuralTypeDeclaration,
+    active: &mut Vec<StructuralTypeId>,
+) -> SharedMutation {
     active.push(identity);
     let result = match &declaration.shape {
-        // Hidden fields cannot prove absence of shared interior mutation.
-        StructuralTypeShape::Opaque
-        | StructuralTypeShape::BorrowingOpaque { .. }
-        | StructuralTypeShape::TypeParameter => SharedMutation::Unbounded,
-        StructuralTypeShape::PrimitiveScalar(_) => SharedMutation::None,
-        StructuralTypeShape::AtomicCell(_) => SharedMutation::Inline,
-        StructuralTypeShape::ByteSequence(carrier) => byte_mutation(*carrier),
-        StructuralTypeShape::Reference { referent, access } => {
-            if *access != StructuralAccess::SharedBorrow
-                || type_mutation(declarations.clone(), *referent, active) != SharedMutation::None
-            {
+        StructuralTypeShape::Reference { referent, .. } => {
+            if type_mutation(declarations.clone(), *referent, active) != SharedMutation::None {
                 SharedMutation::Unbounded
             } else {
                 SharedMutation::None
@@ -230,12 +307,8 @@ fn type_mutation<'types>(
                 SharedMutation::Unbounded
             }
         }
-        StructuralTypeShape::FixedArray { element, length } => {
-            if length.literal() == Some(0) {
-                SharedMutation::None
-            } else {
-                type_mutation(declarations.clone(), *element, active)
-            }
+        StructuralTypeShape::FixedArray { element, .. } => {
+            type_mutation(declarations.clone(), *element, active)
         }
         StructuralTypeShape::Record { fields, .. } => {
             fields_mutation(declarations.clone(), fields.iter(), active)
@@ -253,6 +326,7 @@ fn type_mutation<'types>(
                 .chain(cases.iter().flat_map(|case| &case.fields)),
             active,
         ),
+        _ => unreachable!("leaf shapes handled before type_mutation_declaration"),
     };
     active.pop();
     result
@@ -263,11 +337,17 @@ fn fields_mutation<'types, 'fields>(
     fields: impl Iterator<Item = &'fields terminal_psi::StructuralFieldDeclaration>,
     active: &mut Vec<StructuralTypeId>,
 ) -> SharedMutation {
-    fields
-        .filter(|field| !field.relevance.is_erased())
-        .map(|field| field_mutation(declarations.clone(), &field.field_type, active))
-        .max()
-        .unwrap_or(SharedMutation::None)
+    let mut best = SharedMutation::None;
+    for field in fields.filter(|field| !field.relevance.is_erased()) {
+        let next = field_mutation(declarations.clone(), &field.field_type, active);
+        if next > best {
+            best = next;
+            if best == SharedMutation::Unbounded {
+                break;
+            }
+        }
+    }
+    best
 }
 
 fn field_mutation<'types>(

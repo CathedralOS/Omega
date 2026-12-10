@@ -1,0 +1,281 @@
+use shared_mutation.omg as sm;
+use inline_carriers.omg as ic;
+use decoded_record.omg as dr;
+
+public trait PsiSemanticsSharedMutationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine shared_mutation_lattice_promotion_and_cycle_test()
+    satisfies PsiSemanticsSharedMutationTests::run
+    crashes? Trap
+    terminates?
+{
+    // T1: PrimitiveScalar -> None
+    // T2: AtomicCell -> Inline
+    // T3: Record { scalar, T2 } -> Inline
+    // T4: RefShared(T3) -> promoted from Inline to Unbounded!
+    // T5: RefShared(T1) -> None
+    // T6: FixedArray(T2, len=0) -> None (empty array has no interior mutation)
+    // T7: Record { T8 } <-> T8: Record { T7 } -> cycle resolves to None
+    // T9: Record { T2, ByteMutView } -> short-circuits to Unbounded
+    mutable types: [|sm|::SharedMutTypeRow; 9];
+    types[0u64] = |sm|::SharedMutTypeRow {
+        type_id: 1u32,
+        shape: |sm|::SM_SHAPE_PRIMITIVE_SCALAR,
+        array_len_zero: false,
+        child_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[1u64] = |sm|::SharedMutTypeRow {
+        type_id: 2u32,
+        shape: |sm|::SM_SHAPE_ATOMIC_CELL,
+        array_len_zero: false,
+        child_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[2u64] = |sm|::SharedMutTypeRow {
+        type_id: 3u32,
+        shape: |sm|::SM_SHAPE_COMPOSITE,
+        array_len_zero: false,
+        child_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 2u64
+    };
+    types[3u64] = |sm|::SharedMutTypeRow {
+        type_id: 4u32,
+        shape: |sm|::SM_SHAPE_REF_SHARED,
+        array_len_zero: false,
+        child_type_id: 3u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[4u64] = |sm|::SharedMutTypeRow {
+        type_id: 5u32,
+        shape: |sm|::SM_SHAPE_REF_SHARED,
+        array_len_zero: false,
+        child_type_id: 1u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[5u64] = |sm|::SharedMutTypeRow {
+        type_id: 6u32,
+        shape: |sm|::SM_SHAPE_FIXED_ARRAY,
+        array_len_zero: true,
+        child_type_id: 2u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[6u64] = |sm|::SharedMutTypeRow {
+        type_id: 7u32,
+        shape: |sm|::SM_SHAPE_COMPOSITE,
+        array_len_zero: false,
+        child_type_id: 0u32,
+        fields_start: 2u64,
+        fields_len: 1u64
+    };
+    types[7u64] = |sm|::SharedMutTypeRow {
+        type_id: 8u32,
+        shape: |sm|::SM_SHAPE_COMPOSITE,
+        array_len_zero: false,
+        child_type_id: 0u32,
+        fields_start: 3u64,
+        fields_len: 1u64
+    };
+    types[8u64] = |sm|::SharedMutTypeRow {
+        type_id: 9u32,
+        shape: |sm|::SM_SHAPE_COMPOSITE,
+        array_len_zero: false,
+        child_type_id: 0u32,
+        fields_start: 4u64,
+        fields_len: 2u64
+    };
+
+    mutable fields: [|sm|::SharedMutFieldRow; 6];
+    fields[0u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_SCALAR,
+        structural_type_id: 0u32
+    };
+    fields[1u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_STRUCTURAL,
+        structural_type_id: 2u32
+    };
+    fields[2u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_STRUCTURAL,
+        structural_type_id: 8u32
+    };
+    fields[3u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_STRUCTURAL,
+        structural_type_id: 7u32
+    };
+    fields[4u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_ATOMIC,
+        structural_type_id: 0u32
+    };
+    fields[5u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_BYTE_MUT_VIEW,
+        structural_type_id: 0u32
+    };
+
+    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 1u32) == |sm|::MUT_NONE);
+    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 2u32) == |sm|::MUT_INLINE);
+    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 3u32) == |sm|::MUT_INLINE);
+    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 4u32) == |sm|::MUT_UNBOUNDED);
+    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 5u32) == |sm|::MUT_NONE);
+    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 6u32) == |sm|::MUT_NONE);
+    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 7u32) == |sm|::MUT_NONE);
+    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 9u32) == |sm|::MUT_UNBOUNDED);
+    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 999u32) == |sm|::MUT_UNBOUNDED);
+    expect(|sm|::shared_mutation_for_field(@types[..], 9u64, @fields[..], fields[4u64]) == |sm|::MUT_INLINE);
+}
+
+machine inline_carriers_declaration_and_validation_test()
+    satisfies PsiSemanticsSharedMutationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable types: [|ic|::InlineCarrierTypeRow; 2];
+    types[0u64] = |ic|::InlineCarrierTypeRow {
+        type_id: 10u32,
+        shape: |ic|::IC_SHAPE_PRIMITIVE_SCALAR,
+        payload_tag: 32u64,
+        has_scalar_restriction: true,
+        restriction_min: 0i64,
+        restriction_max: 100i64
+    };
+    types[1u64] = |ic|::InlineCarrierTypeRow {
+        type_id: 11u32,
+        shape: |ic|::IC_SHAPE_ATOMIC_CELL,
+        payload_tag: 64u64,
+        has_scalar_restriction: false,
+        restriction_min: 0i64,
+        restriction_max: 0i64
+    };
+
+    mutable fields: [|ic|::InlineCarrierFieldRow; 2];
+    fields[0u64] = |ic|::InlineCarrierFieldRow {
+        field_id: 1u32,
+        has_inline_carrier: true,
+        carrier_type_id: 10u32,
+        is_erased: false,
+        kind: |ic|::IC_FIELD_SCALAR,
+        payload_tag: 32u64,
+        has_bounds: true,
+        bound_min: 10i64,
+        bound_max: 50i64
+    };
+    fields[1u64] = |ic|::InlineCarrierFieldRow {
+        field_id: 2u32,
+        has_inline_carrier: true,
+        carrier_type_id: 11u32,
+        is_erased: false,
+        kind: |ic|::IC_FIELD_ATOMIC,
+        payload_tag: 64u64,
+        has_bounds: false,
+        bound_min: 0i64,
+        bound_max: 0i64
+    };
+
+    let lu: |ic|::InlineCarrierLookup = |ic|::inline_carrier_declaration(@types[..], 2u64, fields[0u64]);
+    expect(lu.found && lu.carrier_index == 0u64);
+    let ok: |ic|::InlineCarrierValidation = |ic|::validate_inline_carriers(@types[..], 2u64, @fields[..], 2u64);
+    expect(ok.status == |ic|::IC_OK);
+
+    // Wider field bounds fail scalar entailment against carrier restriction [0..100].
+    fields[0u64] = |ic|::InlineCarrierFieldRow {
+        field_id: 1u32,
+        has_inline_carrier: true,
+        carrier_type_id: 10u32,
+        is_erased: false,
+        kind: |ic|::IC_FIELD_SCALAR,
+        payload_tag: 32u64,
+        has_bounds: true,
+        bound_min: 0i64,
+        bound_max: 200i64
+    };
+    let bad: |ic|::InlineCarrierValidation = |ic|::validate_inline_carriers(@types[..], 2u64, @fields[..], 2u64);
+    expect(bad.status == |ic|::IC_ERR_CONTRACT_MISMATCH && bad.failing_field_id == 1u32);
+
+    // Erased field with inline carrier rejected.
+    fields[0u64] = |ic|::InlineCarrierFieldRow {
+        field_id: 1u32,
+        has_inline_carrier: true,
+        carrier_type_id: 10u32,
+        is_erased: true,
+        kind: |ic|::IC_FIELD_SCALAR,
+        payload_tag: 32u64,
+        has_bounds: true,
+        bound_min: 10i64,
+        bound_max: 50i64
+    };
+    let erased: |ic|::InlineCarrierValidation = |ic|::validate_inline_carriers(@types[..], 2u64, @fields[..], 2u64);
+    expect(erased.status == |ic|::IC_ERR_ERASED_OR_STRUCTURAL && erased.failing_field_id == 1u32);
+}
+
+machine decoded_record_requirements_sort_and_eval_test()
+    satisfies PsiSemanticsSharedMutationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Requirement: field(1) < field(2)
+    mutable reqs: [|dr|::DecodedRequirementRow; 1];
+    reqs[0u64] = |dr|::DecodedRequirementRow {
+        cmp_op: |dr|::CMP_LT,
+        lhs: |dr|::DecodedOperand {
+            kind: |dr|::OPERAND_DIRECT_FIELD,
+            is_current_root_one: true,
+            field_id: 1u32,
+            scalar_type_tag: 32u16,
+            literal_value: 0i64
+        },
+        rhs: |dr|::DecodedOperand {
+            kind: |dr|::OPERAND_DIRECT_FIELD,
+            is_current_root_one: true,
+            field_id: 2u32,
+            scalar_type_tag: 32u16,
+            literal_value: 0i64
+        }
+    };
+
+    // Unsorted valid rows: (2, 9), (1, 3) -> sorts and passes.
+    mutable valid: [|dr|::DecodedFieldRow; 2];
+    valid[0u64] = |dr|::DecodedFieldRow { field_id: 2u32, scalar_type_tag: 32u16, value: 9i64 };
+    valid[1u64] = |dr|::DecodedFieldRow { field_id: 1u32, scalar_type_tag: 32u16, value: 3i64 };
+    expect(|dr|::check_decoded_record_requirements(@reqs[..], 1u64, @mutable valid[..], 2u64) == |dr|::DECODED_OK);
+
+    // Violated rows: (1, 9), (2, 3) -> VIOLATED.
+    mutable violated: [|dr|::DecodedFieldRow; 2];
+    violated[0u64] = |dr|::DecodedFieldRow { field_id: 1u32, scalar_type_tag: 32u16, value: 9i64 };
+    violated[1u64] = |dr|::DecodedFieldRow { field_id: 2u32, scalar_type_tag: 32u16, value: 3i64 };
+    expect(|dr|::check_decoded_record_requirements(@reqs[..], 1u64, @mutable violated[..], 2u64) == |dr|::DECODED_VIOLATED);
+
+    // Duplicate field ID -> UNSUPPORTED.
+    mutable dup: [|dr|::DecodedFieldRow; 2];
+    dup[0u64] = |dr|::DecodedFieldRow { field_id: 1u32, scalar_type_tag: 32u16, value: 1i64 };
+    dup[1u64] = |dr|::DecodedFieldRow { field_id: 1u32, scalar_type_tag: 32u16, value: 2i64 };
+    expect(|dr|::check_decoded_record_requirements(@reqs[..], 1u64, @mutable dup[..], 2u64) == |dr|::DECODED_UNSUPPORTED);
+}
