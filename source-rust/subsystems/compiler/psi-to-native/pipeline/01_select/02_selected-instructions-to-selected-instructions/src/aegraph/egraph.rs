@@ -1351,7 +1351,7 @@ impl AeGraph {
                 let mask_max = (1i128 << w) - 1;
                 let base = ValueRange::new(0, mask_max)?;
                 match self.value_range(a) {
-                    Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
+                    Some(r) if r.min >= 0 && r.max <= mask_max => Some(r),
                     _ => Some(base),
                 }
             }
@@ -1359,7 +1359,7 @@ impl AeGraph {
                 let mask_max = (1i128 << bits) - 1;
                 let base = ValueRange::new(0, mask_max)?;
                 match self.value_range(a) {
-                    Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
+                    Some(r) if r.min >= 0 && r.max <= mask_max => Some(r),
                     _ => Some(base),
                 }
             }
