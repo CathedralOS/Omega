@@ -18,6 +18,7 @@ pub enum StorageGraphError {
 /// Borrows the declarations used by both cycle and attachment-storage checks.
 pub struct StorageTypeGraph<'types> {
     rows: Vec<&'types StructuralTypeDeclaration>,
+    dense: bool,
 }
 
 impl<'types> StorageTypeGraph<'types> {
@@ -25,16 +26,33 @@ impl<'types> StorageTypeGraph<'types> {
         declarations: impl IntoIterator<Item = &'types StructuralTypeDeclaration>,
     ) -> Result<Self, StorageGraphError> {
         let mut rows: Vec<_> = declarations.into_iter().collect();
-        rows.sort_unstable_by_key(|declaration| declaration.id);
-        for pair in rows.windows(2) {
-            if pair[0].id == pair[1].id {
-                return Err(StorageGraphError::DuplicateType(pair[0].id));
+        if !rows.windows(2).all(|pair| pair[0].id <= pair[1].id) {
+            rows.sort_unstable_by_key(|declaration| declaration.id);
+        }
+        let mut dense = true;
+        for (idx, row) in rows.iter().enumerate() {
+            if idx > 0 && rows[idx - 1].id == row.id {
+                return Err(StorageGraphError::DuplicateType(row.id));
+            }
+            if row.id.get() != (idx as u64) + 1 {
+                dense = false;
             }
         }
-        Ok(Self { rows })
+        Ok(Self { rows, dense })
     }
 
+    #[inline]
     fn row(&self, identity: StructuralTypeId) -> Result<usize, StorageGraphError> {
+        if self.dense {
+            if let Some(slot) = usize::try_from(identity.get())
+                .ok()
+                .and_then(|raw| raw.checked_sub(1))
+                && slot < self.rows.len()
+            {
+                return Ok(slot);
+            }
+            return Err(StorageGraphError::MissingType(identity));
+        }
         self.rows
             .binary_search_by_key(&identity, |declaration| declaration.id)
             .map_err(|_| StorageGraphError::MissingType(identity))
@@ -67,10 +85,32 @@ impl<'types> StorageTypeGraph<'types> {
         &self,
         roots: impl IntoIterator<Item = StructuralTypeId>,
     ) -> Result<Vec<StructuralTypeId>, StorageGraphError> {
-        let mut callers = vec![Vec::new(); self.rows.len()];
+        let n = self.rows.len();
+        let mut in_degree = vec![0usize; n];
+        let mut total_edges = 0usize;
+        for declaration in &self.rows {
+            for_each_owned_child(&declaration.shape, |child| {
+                in_degree[self.row(child)?] += 1;
+                total_edges += 1;
+                Ok(())
+            })?;
+        }
+        let mut offsets = Vec::with_capacity(n + 1);
+        let mut cursor = Vec::with_capacity(n);
+        let mut running = 0usize;
+        for &deg in &in_degree {
+            offsets.push(running);
+            cursor.push(running);
+            running += deg;
+        }
+        offsets.push(running);
+        let mut callers = vec![0usize; total_edges];
         for (row, declaration) in self.rows.iter().enumerate() {
             for_each_owned_child(&declaration.shape, |child| {
-                callers[self.row(child)?].push(row);
+                let child_row = self.row(child)?;
+                let slot = cursor[child_row];
+                callers[slot] = row;
+                cursor[child_row] = slot + 1;
                 Ok(())
             })?;
         }
@@ -78,10 +118,10 @@ impl<'types> StorageTypeGraph<'types> {
             .into_iter()
             .map(|id| self.row(id))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut visited = vec![false; self.rows.len()];
+        let mut visited = vec![false; n];
         while let Some(row) = pending.pop() {
             if !std::mem::replace(&mut visited[row], true) {
-                pending.extend_from_slice(&callers[row]);
+                pending.extend_from_slice(&callers[offsets[row]..offsets[row + 1]]);
             }
         }
         Ok(self
@@ -100,32 +140,42 @@ impl<'types> StorageTypeGraph<'types> {
             Active,
             Complete,
         }
+        #[derive(Clone, Copy)]
+        enum Pending {
+            Enter(StructuralTypeId),
+            Finish(usize),
+        }
         let mut visits = vec![Visit::Unseen; self.rows.len()];
         let mut pending = Vec::with_capacity(self.rows.len());
         for root_row in 0..self.rows.len() {
             if visits[root_row] == Visit::Complete {
                 continue;
             }
-            pending.push((self.rows[root_row].id, false));
-            while let Some((identity, finishing)) = pending.pop() {
-                let row = self.row(identity)?;
-                if finishing {
-                    visits[row] = Visit::Complete;
-                    continue;
+            pending.push(Pending::Enter(self.rows[root_row].id));
+            while let Some(item) = pending.pop() {
+                match item {
+                    Pending::Finish(row) => {
+                        visits[row] = Visit::Complete;
+                    }
+                    Pending::Enter(identity) => {
+                        let row = self.row(identity)?;
+                        match visits[row] {
+                            Visit::Complete => continue,
+                            Visit::Active => {
+                                return Err(StorageGraphError::Cycle(self.rows[row].id));
+                            }
+                            Visit::Unseen => visits[row] = Visit::Active,
+                        }
+                        pending.push(Pending::Finish(row));
+                        let children_start = pending.len();
+                        for_each_owned_child(&self.rows[row].shape, |child| {
+                            pending.push(Pending::Enter(child));
+                            Ok(())
+                        })?;
+                        // Preserve declaration-order depth-first diagnostics with a LIFO work stack.
+                        pending[children_start..].reverse();
+                    }
                 }
-                match visits[row] {
-                    Visit::Complete => continue,
-                    Visit::Active => return Err(StorageGraphError::Cycle(self.rows[row].id)),
-                    Visit::Unseen => visits[row] = Visit::Active,
-                }
-                pending.push((identity, true));
-                let children_start = pending.len();
-                for_each_owned_child(&self.rows[row].shape, |child| {
-                    pending.push((child, false));
-                    Ok(())
-                })?;
-                // Preserve declaration-order depth-first diagnostics with a LIFO work stack.
-                pending[children_start..].reverse();
             }
         }
         Ok(())

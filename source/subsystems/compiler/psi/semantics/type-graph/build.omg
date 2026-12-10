@@ -1,0 +1,8 @@
+use type_graph_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "type_graph" };
+    _ = builder.tests.group::<|test|::TypeGraphTests::run>();
+}
