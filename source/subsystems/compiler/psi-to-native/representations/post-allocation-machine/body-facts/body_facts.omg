@@ -1,0 +1,267 @@
+// Facts carried with the current machine form after source graphs are dropped.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs` 1:1.
+
+public const BODY_FACTS_OK: u32 = 0u32;
+public const BODY_FACTS_ERR_PRIVATE_REFS_CHANGED: u32 = 1u32;
+public const BODY_FACTS_ERR_MISSING_EXECUTION_FACTS: u32 = 2u32;
+public const BODY_FACTS_ERR_CONTRACTS_DIFFER: u32 = 3u32;
+
+public data MachineFunctionIdentity [copy] {
+    program_digest: u64;
+    kind: u8;
+    ordinal: u64;
+}
+
+public machine function_identity_eq(
+    a: MachineFunctionIdentity,
+    b: MachineFunctionIdentity
+) -> bool {
+    a.program_digest == b.program_digest && a.kind == b.kind && a.ordinal == b.ordinal
+}
+
+public data SemanticEmissionFacts [copy] {
+    retains_stage_inputs: bool;
+    program_psi: u64;
+    program_entry: u32;
+    installed_interrupts_digest: u64;
+    native_callbacks_digest: u64;
+}
+
+public data PlannedInstallationResources [copy] {
+    resources_digest: u64;
+    has_installed_entry_execution: bool;
+    fatal_entries_count: u64;
+}
+
+/// Target lowering closes private references and semantic obligations. Selection
+/// joins the installations for that body. All physical stages retain this record.
+public data NativeBodyFacts [copy] {
+    semantic: SemanticEmissionFacts;
+    private_refs_start: u64;
+    private_refs_len: u64;
+    installations: PlannedInstallationResources;
+}
+
+public data FramedBodyFactsOutcome [copy] {
+    status: u32;
+    semantic: SemanticEmissionFacts;
+    installations: PlannedInstallationResources;
+}
+
+public data PhysicalEmissionFacts [copy] {
+    has_execution_facts: bool;
+    roots_psi: u64;
+    roots_entry: u32;
+    contracts_identity_digest: u64;
+    calls_psi: u64;
+    calls_target: u32;
+    calls_physical_identity: u64;
+    stack_psi: u64;
+    stack_target: u32;
+    stack_entry: u32;
+    has_ok_foreign_calls: bool;
+    foreign_psi: u64;
+    foreign_target: u32;
+    foreign_physical_identity: u64;
+}
+
+public data EmissionFacts [copy] {
+    semantic: SemanticEmissionFacts;
+    physical: PhysicalEmissionFacts;
+}
+
+public data BoundInstallationAuthority [copy] {
+    entry_psi: u64;
+    entry_target: u32;
+    entry_machine: u32;
+    admitted_interrupts_digest: u64;
+    admitted_callbacks_digest: u64;
+    bound_physical_identity: u64;
+    bound_frame_digest: u64;
+    has_installed_entry_execution: bool;
+    fatal_entries_count: u64;
+}
+
+/// Installation authority and emission facts travel with the body after frame binding.
+public data BoundBodyContracts [copy] {
+    facts: EmissionFacts;
+    installations: BoundInstallationAuthority;
+}
+
+public data BoundEncodingSubject [copy] {
+    contracts_identity_digest: u64;
+    target: u32;
+    physical_identity: u64;
+    frame_digest: u64;
+}
+
+public data EncodingSubjectOutcome [copy] {
+    status: u32;
+    subject: BoundEncodingSubject;
+}
+
+public machine empty_semantic_facts(
+) -> SemanticEmissionFacts {
+    SemanticEmissionFacts {
+        retains_stage_inputs: false,
+        program_psi: 0u64,
+        program_entry: 0u32,
+        installed_interrupts_digest: 0u64,
+        native_callbacks_digest: 0u64
+    }
+}
+
+public machine empty_planned_installations(
+) -> PlannedInstallationResources {
+    PlannedInstallationResources {
+        resources_digest: 0u64,
+        has_installed_entry_execution: false,
+        fatal_entries_count: 0u64
+    }
+}
+
+public machine empty_encoding_subject(
+) -> BoundEncodingSubject {
+    BoundEncodingSubject {
+        contracts_identity_digest: 0u64,
+        target: 0u32,
+        physical_identity: 0u64,
+        frame_digest: 0u64
+    }
+}
+
+public machine native_body_facts_retains_stage_inputs(
+    facts: NativeBodyFacts
+) -> bool {
+    facts.semantic.retains_stage_inputs
+}
+
+public machine retain_selected_body_facts(
+    semantic: SemanticEmissionFacts,
+    private_refs_start: u64,
+    private_refs_len: u64,
+    installations: PlannedInstallationResources
+) -> NativeBodyFacts {
+    NativeBodyFacts {
+        semantic: semantic,
+        private_refs_start: private_refs_start,
+        private_refs_len: private_refs_len,
+        installations: installations
+    }
+}
+
+machine refs_equal_iter(
+    stored: @[MachineFunctionIdentity],
+    stored_start: u64,
+    actual: @[MachineFunctionIdentity],
+    len: u64,
+    idx: u64
+) -> bool
+    requires stored_start <= stored.length && len <= stored.length - stored_start && len == actual.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            let eq: bool = function_identity_eq(stored[stored_start + idx], actual[idx]);
+            transition (!eq) {
+                true -> false,
+                false -> refs_equal_iter(stored, stored_start, actual, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine into_framed_body_facts(
+    facts: NativeBodyFacts,
+    stored_refs: @[MachineFunctionIdentity],
+    actual_refs: @[MachineFunctionIdentity]
+) -> FramedBodyFactsOutcome
+    terminates?
+{
+    let r_start: u64 = facts.private_refs_start;
+    let r_len: u64 = facts.private_refs_len;
+    transition (r_len != actual_refs.length || r_start > stored_refs.length) {
+        true ->
+            FramedBodyFactsOutcome {
+                status: BODY_FACTS_ERR_PRIVATE_REFS_CHANGED,
+                semantic: empty_semantic_facts(),
+                installations: empty_planned_installations()
+            },
+        false -> {
+            transition (r_len > stored_refs.length - r_start) {
+                true ->
+                    FramedBodyFactsOutcome {
+                        status: BODY_FACTS_ERR_PRIVATE_REFS_CHANGED,
+                        semantic: empty_semantic_facts(),
+                        installations: empty_planned_installations()
+                    },
+                false -> {
+                    let same: bool = refs_equal_iter(stored_refs, r_start, actual_refs, r_len, 0u64);
+                    transition (!same) {
+                        true ->
+                            FramedBodyFactsOutcome {
+                                status: BODY_FACTS_ERR_PRIVATE_REFS_CHANGED,
+                                semantic: empty_semantic_facts(),
+                                installations: empty_planned_installations()
+                            },
+                        false -> FramedBodyFactsOutcome {
+                                status: BODY_FACTS_OK,
+                                semantic: facts.semantic,
+                                installations: facts.installations
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine needs_installed_branch_checks(
+    contracts: BoundBodyContracts
+) -> bool {
+    contracts.installations.has_installed_entry_execution && contracts.installations.fatal_entries_count > 0u64
+}
+
+/// Settle installation and semantic agreement while the binding stage owns both.
+public machine encoding_subject(
+    contracts: BoundBodyContracts,
+    frame_digest: u64
+) -> EncodingSubjectOutcome {
+    let phys: PhysicalEmissionFacts = contracts.facts.physical;
+    let sem: SemanticEmissionFacts = contracts.facts.semantic;
+    let inst: BoundInstallationAuthority = contracts.installations;
+    transition (!phys.has_execution_facts) {
+        true -> EncodingSubjectOutcome {
+                status: BODY_FACTS_ERR_MISSING_EXECUTION_FACTS,
+                subject: empty_encoding_subject()
+            },
+        false -> {
+            let roots_ok: bool = inst.entry_psi == phys.roots_psi && inst.entry_machine == phys.roots_entry;
+            let calls_ok: bool = phys.calls_psi == inst.entry_psi && phys.calls_target == inst.entry_target;
+            let stack_ok: bool = phys.stack_psi == inst.entry_psi && phys.stack_target == inst.entry_target && phys.stack_entry == inst.entry_machine;
+            let foreign_ok: bool = !phys.has_ok_foreign_calls || (phys.foreign_psi == inst.entry_psi && phys.foreign_target == inst.entry_target
+                && phys.foreign_physical_identity == phys.calls_physical_identity);
+            let sem_prog_ok: bool = sem.program_psi == inst.entry_psi && sem.program_entry == inst.entry_machine;
+            let admission_ok: bool = inst.admitted_interrupts_digest == sem.installed_interrupts_digest && inst.admitted_callbacks_digest == sem.native_callbacks_digest;
+            let frame_ok: bool = inst.bound_physical_identity == phys.calls_physical_identity && inst.bound_frame_digest == frame_digest;
+            let all_ok: bool = roots_ok && calls_ok && stack_ok && foreign_ok && sem_prog_ok && admission_ok && frame_ok;
+            transition (!all_ok) {
+                true -> EncodingSubjectOutcome {
+                        status: BODY_FACTS_ERR_CONTRACTS_DIFFER,
+                        subject: empty_encoding_subject()
+                    },
+                false ->
+                    EncodingSubjectOutcome {
+                        status: BODY_FACTS_OK,
+                        subject: BoundEncodingSubject {
+                            contracts_identity_digest: phys.contracts_identity_digest,
+                            target: inst.entry_target,
+                            physical_identity: phys.calls_physical_identity,
+                            frame_digest: frame_digest
+                        }
+                    }
+            }
+        }
+    }
+}

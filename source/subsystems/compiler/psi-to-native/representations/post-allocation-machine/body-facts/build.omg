@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use body_facts_test.omg as bft;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_body_facts" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = builder.tests.group::<|bft|::BodyFactsTests::run, |bft|::with_body_facts_bufs>();
+}

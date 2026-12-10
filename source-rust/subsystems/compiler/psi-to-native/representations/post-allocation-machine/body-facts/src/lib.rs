@@ -101,25 +101,26 @@ impl BoundBodyContracts {
             .execution()
             .ok_or("encoded program is missing its execution facts")?
             .roots();
-        if !self.installations.matches_admission(
-            facts.semantic.admission.installed_interrupts(),
-            facts.semantic.admission.native_callbacks(),
-        ) || !self
-            .installations
-            .matches_frame(calls.physical_identity, &frame)
-            || (entry.psi, entry.machine) != (roots.psi, roots.entry)
+        if (entry.psi, entry.machine) != (roots.psi, roots.entry)
             || (calls.psi, calls.target) != (entry.psi, entry.target)
             || (
                 facts.physical.stack.psi,
                 facts.physical.stack.target,
                 facts.physical.stack.entry,
             ) != (entry.psi, entry.target, entry.machine)
+            || (facts.semantic.program.psi, facts.semantic.program.entry)
+                != (entry.psi, entry.machine)
             || facts.physical.foreign_calls.as_ref().is_ok_and(|foreign| {
                 (foreign.psi, foreign.target, foreign.physical_identity)
                     != (entry.psi, entry.target, calls.physical_identity)
             })
-            || (facts.semantic.program.psi, facts.semantic.program.entry)
-                != (entry.psi, entry.machine)
+            || !self.installations.matches_admission(
+                facts.semantic.admission.installed_interrupts(),
+                facts.semantic.admission.native_callbacks(),
+            )
+            || !self
+                .installations
+                .matches_frame(calls.physical_identity, &frame)
         {
             return Err("bound body contracts differ from the encoded program or its frame");
         }
