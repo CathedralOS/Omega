@@ -1,0 +1,207 @@
+// Register home assignments, callee-saved modification witnesses, pressure-victim
+// evidence, recovery classifications, fixed-view copy plans, and pressure
+// rematerialization records.
+// Mirrors `lib.rs`, `recovery.rs`, and `pressure_rematerialization.rs` 1:1.
+
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {operation_evidence}/provenance.omg as prov;
+use {optimization_core}/budget.omg as bud;
+use constraints.omg as con;
+
+// FixedPrecoloredSegmentHomePolicy / AllocatedCalleeSavedRequirementPolicy tags.
+public const SEGMENT_HOME_POLICY_MOST_CONSTRAINED_V1: u8 = 0u8;
+public const CALLEE_SAVED_POLICY_ALLOCATED_WRITES_V1: u8 = 0u8;
+
+// CalleeSavedModificationWitness tags.
+public const WITNESS_OPERAND_DEF: u8 = 0u8;
+public const WITNESS_IMPLICIT_DEF: u8 = 1u8;
+public const WITNESS_IMPLICIT_CLOBBER: u8 = 2u8;
+
+// RecoveryClassificationPolicy / SpillChoicePolicy tags.
+public const RECOVERY_POLICY_IMMEDIATE_U64_V1: u8 = 0u8;
+public const SPILL_CHOICE_POLICY_SINGLE_BLOCK_FARTHEST_V1: u8 = 0u8;
+
+// RecoveryVictimRole tags.
+public const VICTIM_ROLE_INCOMING: u8 = 0u8;
+public const VICTIM_ROLE_ACTIVE_RESIDENT: u8 = 1u8;
+
+// RecoveryClassification tags.
+public const RECOVERY_CLASS_IMMEDIATE_U64_CANDIDATE: u8 = 0u8;
+public const RECOVERY_CLASS_NO_ADMITTED: u8 = 1u8;
+
+// NoAdmittedRecoveryReason tags.
+public const NO_RECOVERY_UNSUPPORTED_SCALAR_TYPE: u8 = 0u8;
+public const NO_RECOVERY_ENTRY_PARAMETER: u8 = 1u8;
+public const NO_RECOVERY_UNSUPPORTED_RANGE_SHAPE: u8 = 2u8;
+public const NO_RECOVERY_FUTURE_FIXED_USE: u8 = 3u8;
+public const NO_RECOVERY_NON_MATERIALIZE_DEF: u8 = 4u8;
+public const NO_RECOVERY_PROOF_BEARING_DEF: u8 = 5u8;
+public const NO_RECOVERY_NO_FUTURE_USE: u8 = 6u8;
+
+// FixedViewCopyPolicy tags.
+public const FIXED_VIEW_COPY_LEAF_LOCAL_V1: u8 = 0u8;
+public const FIXED_VIEW_COPY_SHARED_ENTRY_V1: u8 = 1u8;
+public const FIXED_VIEW_COPY_IMMEDIATE_BEFORE_USE_V1: u8 = 2u8;
+public const FIXED_VIEW_COPY_SHARED_SOURCE_EXIT_V1: u8 = 3u8;
+
+// PressureRematerializationPolicy tags.
+public const REMATERIALIZE_BEFORE_SINGLE_FUTURE_USE_V1: u8 = 0u8;
+public const REMATERIALIZE_BEFORE_FIRST_OF_MULTIPLE_V1: u8 = 1u8;
+
+public data VirtualRegisterHome [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    view: u16;
+}
+
+public data FunctionRegisterHomes [copy] {
+    machine: u64;
+    assignments: |rv|::SliceRange;
+}
+
+public data OptIndex [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data FixedPrecoloredSourceSegmentHome [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    source_segment: u32;
+    allocation_domain: u32;
+    view: u16;
+}
+
+public data CalleeSavedModificationWitness [copy] {
+    kind: u8;
+    block: u32;
+    instruction: u32;
+    operand: u16;
+    virtual_register: u32;
+    home_view: u16;
+    write_semantics: u8;
+}
+
+public data RecoveryFutureUse [copy] {
+    block: u32;
+    point: u32;
+    instruction: u32;
+    operand: u16;
+}
+
+public data PressureResident [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    start: u32;
+    exclusive_end: u32;
+    view: u16;
+}
+
+public data PressureContender [copy] {
+    virtual_register: u32;
+    exclusive_end: u32;
+    has_reclaimed_view: bool;
+    reclaimed_view: u16;
+}
+
+public data FixedViewCopyDestination [copy] {
+    site: |con|::VirtualFixedConstraintSite;
+    block: u32;
+    view: u16;
+}
+
+public data FixedViewCopy [copy] {
+    function_index: u32;
+    machine: u64;
+    source_virtual_register: u32;
+    source_value: u64;
+    source_definition_site: |prov|::ValueDefinitionSite;
+    from_view: u16;
+    to_view: u16;
+    insertion_block: u32;
+    before_instruction: u32;
+    destinations: |rv|::SliceRange;
+    copy_instruction: u32;
+    result_virtual_register: u32;
+    copy_constraint_family: u8;
+    copy_constraint_variant: u32;
+}
+
+public data FixedViewCopyPlanHeader [copy] {
+    source_selected_handle: u64;
+    register_environment: [u8; 32];
+    allocator_availability: [u8; 32];
+    policy: u8;
+    budget: |bud|::OptimizationWorkBudget;
+    usage: |bud|::OptimizationWorkUsage;
+    copies: |rv|::SliceRange;
+    transformed_handle: u64;
+}
+
+public data PressureRematerializationRewrite [copy] {
+    point: u32;
+    instruction: u32;
+    operand: u16;
+}
+
+public data PressureRematerializationAction [copy] {
+    block: u32;
+    pressure_point: u32;
+    victim: u32;
+    current_view: u16;
+    reclaimed_view: u16;
+    original_materialize: u32;
+    source_value: u64;
+    value_signed: bool;
+    value_bits: u64;
+    rewrites: |rv|::SliceRange;
+    fresh_materialize: u32;
+    result_virtual_register: u32;
+    materialize_constraint_family: u8;
+    materialize_constraint_variant: u32;
+}
+
+// Mirrors `RegisterHomePlan::function(&self, machine: MachineId)`.
+public machine lookup_function_homes(
+    functions: @[FunctionRegisterHomes],
+    machine: u64
+) -> OptIndex
+    terminates?
+{
+    walk(functions, machine, 0u64)
+
+    machine walk(
+        functions: @[FunctionRegisterHomes],
+        machine: u64,
+        i: u64
+    ) -> OptIndex
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true ->
+                match functions[i].machine == machine {
+                    true -> OptIndex { found: true, index: i },
+                    _ -> walk(functions, machine, i + 1u64)
+                },
+            _ -> OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+public machine fixed_view_copy_destination_eq(
+    a: @FixedViewCopyDestination,
+    b: @FixedViewCopyDestination
+) -> bool {
+    a.site.kind == b.site.kind && a.site.position == b.site.position && a.site.point == b.site.point && a.site.instruction == b.site.instruction
+        && a.site.operand == b.site.operand && a.site.access == b.site.access && a.block == b.block && a.view == b.view
+}
+
+public machine fixed_view_copy_plan_headers_eq(
+    a: @FixedViewCopyPlanHeader,
+    b: @FixedViewCopyPlanHeader
+) -> bool {
+    a.source_selected_handle == b.source_selected_handle && a.policy == b.policy && |bud|::budget_equals(a.budget, b.budget) && a.usage.rule_evaluations == b.usage.rule_evaluations
+        && a.usage.candidates == b.usage.candidates && a.usage.validation_steps == b.usage.validation_steps && a.usage.commits == b.usage.commits
+        && a.usage.iterations == b.usage.iterations && a.transformed_handle == b.transformed_handle
+}

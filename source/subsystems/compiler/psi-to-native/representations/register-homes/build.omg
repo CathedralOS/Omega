@@ -1,0 +1,14 @@
+use {omega}/build/dependency.omg;
+use register_homes_test.omg as rhtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "register_homes" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/register-model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../optimization-records" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../operation-evidence" }));
+    _ = builder.tests.group::<|rhtest|::RegisterHomesTests::run, |rhtest|::with_register_homes_bufs>();
+}

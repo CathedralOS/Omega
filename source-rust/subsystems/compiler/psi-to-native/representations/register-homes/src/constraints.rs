@@ -24,7 +24,7 @@ use selected_instructions::{
 use semantic_vocabulary::{MachineId, WorkScheduleIdentity};
 use target::NativeTarget;
 
-use crate::digest_encoder::content_identity;
+use crate::digest_encoder::DomainDigestEncoder;
 
 crate::identity_newtype! { pub struct AllocatorAvailabilityIdentity(pub(crate) [u8; 32]); }
 
@@ -53,37 +53,28 @@ pub struct RegisterClassAvailability {
 pub fn allocator_availability_identity(
     plan: &AllocatorAvailabilityPlan,
 ) -> AllocatorAvailabilityIdentity {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(b"omega.terminal-allocator-availability.v1\0");
-    bytes.extend_from_slice(&encode_terminal_allocator_availability_content(plan));
-    AllocatorAvailabilityIdentity::from_bytes(content_identity(&bytes))
-}
-
-pub(crate) fn encode_terminal_allocator_availability_content(
-    plan: &AllocatorAvailabilityPlan,
-) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&plan.register_environment.bytes());
-    bytes.extend_from_slice(&plan.physical.bytes());
+    let mut encoder = DomainDigestEncoder::new(b"omega.terminal-allocator-availability.v1\0");
+    encoder.raw(&plan.register_environment.bytes());
+    encoder.raw(&plan.physical.bytes());
     match &plan.policy {
-        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1 => bytes.push(0),
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1 => encoder.byte(0),
         AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 { views } => {
-            bytes.push(1);
-            crate::codec_bytes::push_count_u64(&mut bytes, views.len());
+            encoder.byte(1);
+            encoder.len(views.len());
             for view in views {
-                crate::codec_bytes::push_encoded(&mut bytes, view.0.to_le_bytes());
+                encoder.u16(view.0);
             }
         }
     }
-    crate::codec_bytes::push_count_u64(&mut bytes, plan.classes.len());
+    encoder.len(plan.classes.len());
     for row in &plan.classes {
-        crate::codec_bytes::push_encoded(&mut bytes, row.class.0.to_le_bytes());
-        crate::codec_bytes::push_count_u64(&mut bytes, row.unconstrained_views.len());
+        encoder.u16(row.class.0);
+        encoder.len(row.unconstrained_views.len());
         for view in &row.unconstrained_views {
-            crate::codec_bytes::push_encoded(&mut bytes, view.0.to_le_bytes());
+            encoder.u16(view.0);
         }
     }
-    bytes
+    AllocatorAvailabilityIdentity::from_bytes(encoder.finish())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

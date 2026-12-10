@@ -57,8 +57,6 @@ macro_rules! identity_newtype {
     };
 }
 
-pub(crate) use ::wire::codec_bytes;
-
 pub mod constraints;
 pub mod post_allocation_manifest;
 pub mod publication;

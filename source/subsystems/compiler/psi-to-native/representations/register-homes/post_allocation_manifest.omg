@@ -1,0 +1,151 @@
+// In-process post-allocation optimization manifest, append-only selected
+// transformation ledger, and allocation publication facts.
+// Mirrors `post_allocation_manifest.rs` and `publication.rs` 1:1.
+
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_target}/target_profile.omg as tp;
+use {optimization_core}/budget.omg as bud;
+
+public const MANIFEST_STAGE_REGISTER_HOMES: u8 = 0u8;
+
+public const SPILL_STATUS_NOT_REQUIRED: u8 = 0u8;
+public const SPILL_STATUS_REALIZED: u8 = 1u8;
+
+public const UNAVAILABLE_DATA: u8 = 0u8;
+
+// PostAllocationSelectedTransformation tags (0..=16).
+public const XFORM_RUNTIME_SPILL: u8 = 0u8;
+public const XFORM_RUNTIME_REMATERIALIZATION: u8 = 1u8;
+public const XFORM_RUNTIME_SPLIT: u8 = 2u8;
+public const XFORM_FIXED_OCCURRENCES: u8 = 3u8;
+public const XFORM_FIXED_VIEW_COPY: u8 = 4u8;
+public const XFORM_LITERAL_FOLD: u8 = 5u8;
+public const XFORM_PRESSURE_REMATERIALIZATION: u8 = 6u8;
+public const XFORM_COPY_REMOVAL: u8 = 7u8;
+public const XFORM_REDUNDANT_EXTENSION: u8 = 8u8;
+public const XFORM_ADDRESS_FOLD: u8 = 9u8;
+public const XFORM_CONSTANT_BOOLEAN: u8 = 10u8;
+public const XFORM_CONSTANT_BRANCH: u8 = 11u8;
+public const XFORM_DEAD_COMPARE: u8 = 12u8;
+public const XFORM_REDUNDANT_COMPARE: u8 = 13u8;
+public const XFORM_EQUIVALENT_COMPARE: u8 = 14u8;
+public const XFORM_COPIED_CALL_OPERAND: u8 = 15u8;
+public const XFORM_STORED_LOAD_FORWARDING: u8 = 16u8;
+
+// PostAllocationOptimizationManifestError codes.
+public const MANIFEST_ERR_ROOT_MISMATCH: u8 = 0u8;
+public const MANIFEST_ERR_UNRESOLVED_FIXED_VIEW_TRANSITIONS: u8 = 1u8;
+public const MANIFEST_ERR_STATISTICS_OVERFLOW: u8 = 2u8;
+public const MANIFEST_ERR_CONTENT_MISMATCH: u8 = 3u8;
+
+public data PostAllocationStatistics [copy] {
+    functions: u64;
+    assignments: u64;
+    distinct_physical_views: u64;
+    virtual_interferences: u64;
+    fixed_view_transitions: u64;
+}
+
+public data PostAllocationOptimizationManifest [copy] {
+    stage: u8;
+    optimization_unit: [u8; 32];
+    selection: [u8; 32];
+    budget_per_pass: |bud|::OptimizationWorkBudget;
+    target: |tp|::NativeTarget;
+    selected_handle: u64;
+    has_selected_lowering_output: bool;
+    selected_lowering_output_handle: u64;
+    has_pre_allocation_output: bool;
+    pre_allocation_output_handle: u64;
+    selected_transformations: |rv|::SliceRange;
+    register_environment: [u8; 32];
+    allocator_availability: [u8; 32];
+    homes_handle: u64;
+    spills: u8;
+    frame: u8;
+    emission: u8;
+    publication: u8;
+    statistics: PostAllocationStatistics;
+}
+
+public data AllocationPublicationFacts [copy] {
+    manifest_handle: u64;
+    selections_identity: [u8; 32];
+    budget: |bud|::OptimizationWorkBudget;
+}
+
+public machine digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    walk(a, b, 0u64)
+
+    machine walk(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> walk(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine statistics_eq(
+    a: @PostAllocationStatistics,
+    b: @PostAllocationStatistics
+) -> bool {
+    a.functions == b.functions && a.assignments == b.assignments && a.distinct_physical_views == b.distinct_physical_views && a.virtual_interferences == b.virtual_interferences
+        && a.fixed_view_transitions == b.fixed_view_transitions
+}
+
+machine u8_range_eq(
+    ra: |rv|::SliceRange,
+    pool_a: @[u8],
+    rb: |rv|::SliceRange,
+    pool_b: @[u8]
+) -> bool
+    terminates?
+{
+    match |rv|::range_valid(ra, pool_a.length) && |rv|::range_valid(rb, pool_b.length) {
+        true -> |tp|::bytes_eq(@pool_a[ra.start..ra.end], @pool_b[rb.start..rb.end]),
+        _ -> false
+    }
+}
+
+// Structural equality across every recorded manifest decision, handle,
+// statistics counter, and ordered selected-transformation ledger.
+public machine manifest_eq(
+    a: @PostAllocationOptimizationManifest,
+    b: @PostAllocationOptimizationManifest,
+    xforms_a: @[u8],
+    xforms_b: @[u8]
+) -> bool
+    terminates?
+{
+    a.stage == b.stage && digest32_eq(@a.optimization_unit, @b.optimization_unit) && digest32_eq(@a.selection, @b.selection) && |bud|::budget_equals(
+        a.budget_per_pass,
+        b.budget_per_pass
+    ) && |tp|::native_target_eq(a.target, b.target) && a.selected_handle == b.selected_handle && a.has_selected_lowering_output == b.has_selected_lowering_output
+        && (!a.has_selected_lowering_output || a.selected_lowering_output_handle == b.selected_lowering_output_handle) && a.has_pre_allocation_output == b.has_pre_allocation_output
+        && (!a.has_pre_allocation_output || a.pre_allocation_output_handle == b.pre_allocation_output_handle) && u8_range_eq(
+        a.selected_transformations,
+        xforms_a,
+        b.selected_transformations,
+        xforms_b
+    ) && digest32_eq(@a.register_environment, @b.register_environment) && digest32_eq(@a.allocator_availability, @b.allocator_availability) && a.homes_handle == b.homes_handle
+        && a.spills == b.spills && a.frame == b.frame && a.emission == b.emission && a.publication == b.publication && statistics_eq(
+        @a.statistics,
+        @b.statistics
+    )
+}
