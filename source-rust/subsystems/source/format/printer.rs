@@ -789,188 +789,237 @@ impl<'a> Printer<'a> {
 
     // --- `transition` / `match` ---------------------------------------------
 
-    fn is_transition_or_match(&self, pos: usize, end: usize) -> bool {
-        pos < end
+    fn is_transition_or_match(&self, token_index: usize, end: usize) -> bool {
+        token_index < end
             && matches!(
-                self.tokens[pos].kind,
+                self.tokens[token_index].kind,
                 TokenKind::Keyword(KeywordKind::Transition | KeywordKind::Match)
             )
     }
 
     fn format_transition_stmt(&mut self, start: usize, end: usize, indent: usize) -> usize {
         self.start_line(indent);
-        let next = self.format_transition_expr(start, end, indent);
-        if next < end
-            && self.tokens[next].kind == TokenKind::Punctuation(PunctuationKind::Semicolon)
+        let after_expression_index = self.format_transition_expr(start, end, indent);
+        if after_expression_index < end
+            && self.tokens[after_expression_index].kind
+                == TokenKind::Punctuation(PunctuationKind::Semicolon)
         {
-            let mut broke = false;
-            if next > start && self.tokens[next - 1].has_trailing_comment() {
-                self.emit_trailing_comment(next - 1);
-                broke = true;
+            let mut needs_line_break = false;
+            if after_expression_index > start
+                && self.tokens[after_expression_index - 1].has_trailing_comment()
+            {
+                self.emit_trailing_comment(after_expression_index - 1);
+                needs_line_break = true;
             }
-            if self.tokens[next].has_leading_comments() {
-                self.emit_leading_comments_and_blank(next, indent, false);
-                broke = true;
+            if self.tokens[after_expression_index].has_leading_comments() {
+                self.emit_leading_comments_and_blank(after_expression_index, indent, false);
+                needs_line_break = true;
             }
-            if broke {
+            if needs_line_break {
                 self.start_line(indent);
             }
-            self.emit_token_text(next);
-            self.emit_trailing_comment(next);
+            self.emit_token_text(after_expression_index);
+            self.emit_trailing_comment(after_expression_index);
             self.push_newline();
-            next + 1
+            after_expression_index + 1
         } else {
-            if next > start {
-                self.emit_trailing_comment(next - 1);
+            if after_expression_index > start {
+                self.emit_trailing_comment(after_expression_index - 1);
             }
             self.push_newline();
-            next
+            after_expression_index
         }
     }
 
     fn format_transition_expr(&mut self, start: usize, end: usize, indent: usize) -> usize {
-        let Some(lbrace) = self.find_top_level(start + 1, end, PunctuationKind::LeftBrace) else {
+        let Some(open_brace_index) =
+            self.find_top_level(start + 1, end, PunctuationKind::LeftBrace)
+        else {
             self.format_inline_tokens(start, end, indent);
             return end;
         };
-        let rbrace = self.find_matching_delim(lbrace, end).unwrap_or(end - 1);
+        let close_brace_index = self
+            .find_matching_delim(open_brace_index, end)
+            .unwrap_or(end - 1);
 
         // Emit `transition` / `match` + optional scrutinee.
         self.emit_token_text(start);
-        if start + 1 < lbrace {
+        if start + 1 < open_brace_index {
             self.emit_gap(
                 Some(start),
                 start + 1,
                 indent + self.rules.indent_width,
                 false,
             );
-            self.format_expr_range(start + 1, lbrace, indent + self.rules.indent_width);
+            self.format_expr_range(
+                start + 1,
+                open_brace_index,
+                indent + self.rules.indent_width,
+            );
         }
 
         // Control brace style (`SameLine`: `transition clicked {`).
-        let mut broke_before_lbrace = false;
-        let before_lbrace = lbrace - 1;
-        if self.tokens[before_lbrace].has_trailing_comment() {
-            self.emit_trailing_comment(before_lbrace);
-            broke_before_lbrace = true;
+        let mut needs_break_before_brace = false;
+        let before_open_brace_index = open_brace_index - 1;
+        if self.tokens[before_open_brace_index].has_trailing_comment() {
+            self.emit_trailing_comment(before_open_brace_index);
+            needs_break_before_brace = true;
         }
-        if self.tokens[lbrace].has_leading_comments() {
-            self.emit_leading_comments_and_blank(lbrace, indent, false);
-            broke_before_lbrace = true;
+        if self.tokens[open_brace_index].has_leading_comments() {
+            self.emit_leading_comments_and_blank(open_brace_index, indent, false);
+            needs_break_before_brace = true;
         }
-        if broke_before_lbrace {
+        if needs_break_before_brace {
             self.start_line(indent);
-            self.emit_token_text(lbrace);
+            self.emit_token_text(open_brace_index);
         } else {
             match self.rules.control_braces {
                 BraceStyle::SameLine | BraceStyle::HybridByClauses => {
                     self.out.push(' ');
-                    self.emit_token_text(lbrace);
+                    self.emit_token_text(open_brace_index);
                 }
             }
         }
-        self.emit_trailing_comment(lbrace);
+        self.emit_trailing_comment(open_brace_index);
         self.push_newline();
 
-        if lbrace + 1 < rbrace {
-            self.format_transition_arms(lbrace + 1, rbrace, indent + self.rules.indent_width);
+        if open_brace_index + 1 < close_brace_index {
+            self.format_transition_arms(
+                open_brace_index + 1,
+                close_brace_index,
+                indent + self.rules.indent_width,
+            );
         }
-        self.emit_leading_comments_and_blank(rbrace, indent + self.rules.indent_width, false);
+        self.emit_leading_comments_and_blank(
+            close_brace_index,
+            indent + self.rules.indent_width,
+            false,
+        );
         self.start_line(indent);
-        self.emit_token_text(rbrace);
-        // Caller owns `rbrace.trailing_comment`.
-        rbrace + 1
+        self.emit_token_text(close_brace_index);
+        // Caller owns `close_brace_index.trailing_comment`.
+        close_brace_index + 1
     }
 
     fn format_transition_arms(&mut self, start: usize, end: usize, indent: usize) {
-        let base = self.scratch_items.len();
+        let first_arm_index = self.scratch_items.len();
         self.split_transition_arms_into(start, end);
-        let end_idx = self.scratch_items.len();
-        for si in base..end_idx {
-            let (a_start, a_end, comma) = self.scratch_items[si];
-            let is_last = si + 1 == end_idx;
-            self.emit_leading_comments_and_blank(a_start, indent, si > base);
+        let end_arm_index = self.scratch_items.len();
+        for arm_index in first_arm_index..end_arm_index {
+            let (arm_start_index, arm_end_index, comma) = self.scratch_items[arm_index];
+            let is_last = arm_index + 1 == end_arm_index;
+            self.emit_leading_comments_and_blank(
+                arm_start_index,
+                indent,
+                arm_index > first_arm_index,
+            );
             self.start_line(indent);
 
-            if let Some(arrow) = self.find_top_level(a_start, a_end, PunctuationKind::Arrow) {
-                self.format_inline_tokens(a_start, arrow, indent);
-                let prev_before_arrow = if arrow > a_start {
-                    Some(arrow - 1)
+            if let Some(arrow_index) =
+                self.find_top_level(arm_start_index, arm_end_index, PunctuationKind::Arrow)
+            {
+                self.format_inline_tokens(arm_start_index, arrow_index, indent);
+                let before_arrow_index = if arrow_index > arm_start_index {
+                    Some(arrow_index - 1)
                 } else {
                     None
                 };
-                self.emit_gap(prev_before_arrow, arrow, indent, arrow == a_start);
-                self.emit_token_text(arrow);
-                let rhs_start = arrow + 1;
-                if rhs_start < a_end {
-                    let flat_rhs = self.measure_inline_width(rhs_start, a_end);
-                    let rhs_is_block = self.tokens[rhs_start].kind
+                self.emit_gap(
+                    before_arrow_index,
+                    arrow_index,
+                    indent,
+                    arrow_index == arm_start_index,
+                );
+                self.emit_token_text(arrow_index);
+                let arm_body_start_index = arrow_index + 1;
+                if arm_body_start_index < arm_end_index {
+                    let inline_arm_body_width =
+                        self.measure_inline_width(arm_body_start_index, arm_end_index);
+                    let arm_body_is_block = self.tokens[arm_body_start_index].kind
                         == TokenKind::Punctuation(PunctuationKind::LeftBrace);
-                    let rhs_is_multiline = self.expr_wants_multiline(rhs_start, a_end);
-                    let arrow_has_trailing = self.tokens[arrow].has_trailing_comment();
-                    let rhs_has_leading = self.tokens[rhs_start].has_leading_comments();
-                    if rhs_is_block && !arrow_has_trailing && !rhs_has_leading {
+                    let arm_body_is_multiline =
+                        self.expr_wants_multiline(arm_body_start_index, arm_end_index);
+                    let arrow_has_trailing = self.tokens[arrow_index].has_trailing_comment();
+                    let arm_body_has_leading_comments =
+                        self.tokens[arm_body_start_index].has_leading_comments();
+                    if arm_body_is_block && !arrow_has_trailing && !arm_body_has_leading_comments {
                         self.out.push(' ');
-                        self.format_inline_brace_block(rhs_start, a_end, indent);
-                    } else if !rhs_is_block
-                        && !rhs_is_multiline
+                        self.format_inline_brace_block(arm_body_start_index, arm_end_index, indent);
+                    } else if !arm_body_is_block
+                        && !arm_body_is_multiline
                         && !arrow_has_trailing
-                        && !rhs_has_leading
-                        && self.col() + 1 + flat_rhs <= self.rules.max_width
+                        && !arm_body_has_leading_comments
+                        && self.col() + 1 + inline_arm_body_width <= self.rules.max_width
                     {
                         self.out.push(' ');
-                        self.format_expr_range(rhs_start, a_end, indent + self.rules.indent_width);
+                        self.format_expr_range(
+                            arm_body_start_index,
+                            arm_end_index,
+                            indent + self.rules.indent_width,
+                        );
                     } else {
-                        self.emit_trailing_comment(arrow);
+                        self.emit_trailing_comment(arrow_index);
                         self.emit_leading_comments_and_blank(
-                            rhs_start,
+                            arm_body_start_index,
                             indent + self.rules.indent_width,
                             false,
                         );
                         self.start_line(indent + self.rules.indent_width);
-                        if rhs_is_block {
+                        if arm_body_is_block {
                             self.format_inline_brace_block(
-                                rhs_start,
-                                a_end,
+                                arm_body_start_index,
+                                arm_end_index,
                                 indent + self.rules.indent_width,
                             );
                         } else {
                             self.format_expr_range(
-                                rhs_start,
-                                a_end,
+                                arm_body_start_index,
+                                arm_end_index,
                                 indent + self.rules.indent_width,
                             );
                         }
                     }
                 } else {
-                    self.emit_trailing_comment(arrow);
+                    self.emit_trailing_comment(arrow_index);
                 }
             } else {
-                self.format_expr_range(a_start, a_end, indent);
+                self.format_expr_range(arm_start_index, arm_end_index, indent);
             }
 
-            self.emit_list_item_comma_and_trailing(a_start, a_end, comma, is_last, indent);
+            self.emit_list_item_comma_and_trailing(
+                arm_start_index,
+                arm_end_index,
+                comma,
+                is_last,
+                indent,
+            );
             self.push_newline();
         }
-        self.scratch_items.truncate(base);
+        self.scratch_items.truncate(first_arm_index);
     }
 
-    fn format_inline_brace_block(&mut self, lbrace: usize, end: usize, indent: usize) {
-        let rbrace = self.find_matching_delim(lbrace, end).unwrap_or(end - 1);
-        self.emit_token_text(lbrace);
-        self.emit_trailing_comment(lbrace);
+    fn format_inline_brace_block(&mut self, open_brace_index: usize, end: usize, indent: usize) {
+        let close_brace_index = self
+            .find_matching_delim(open_brace_index, end)
+            .unwrap_or(end - 1);
+        self.emit_token_text(open_brace_index);
+        self.emit_trailing_comment(open_brace_index);
         self.push_newline();
-        if lbrace + 1 < rbrace {
+        if open_brace_index + 1 < close_brace_index {
             self.format_block_items(
-                lbrace + 1,
-                rbrace,
+                open_brace_index + 1,
+                close_brace_index,
                 indent + self.rules.indent_width,
                 BlockKind::MachineBody,
             );
         }
-        self.emit_leading_comments_and_blank(rbrace, indent + self.rules.indent_width, false);
+        self.emit_leading_comments_and_blank(
+            close_brace_index,
+            indent + self.rules.indent_width,
+            false,
+        );
         self.start_line(indent);
-        self.emit_token_text(rbrace);
+        self.emit_token_text(close_brace_index);
     }
 
     // --- `asm` blocks -------------------------------------------------------
