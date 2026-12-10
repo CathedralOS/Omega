@@ -115,85 +115,103 @@ impl VirtualRegisterOrigin {
     }
 
     pub fn encode_identity(&self, bytes: &mut Vec<u8>) {
-        match self {
+        match *self {
             VirtualRegisterOrigin::ActivationOwner => bytes.push(10),
             VirtualRegisterOrigin::InstructionScratch {
                 instruction,
                 operand,
             } => {
-                bytes.push(9);
-                crate::codec_bytes::push_encoded(bytes, instruction.0.to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, operand.to_le_bytes());
+                let mut buf = [0u8; 7];
+                buf[0] = 9;
+                buf[1..5].copy_from_slice(&instruction.0.to_le_bytes());
+                buf[5..7].copy_from_slice(&operand.to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             VirtualRegisterOrigin::StructuralObservation {
                 instruction,
                 place,
                 byte_offset,
             } => {
-                bytes.push(8);
-                crate::codec_bytes::push_encoded(bytes, instruction.0.to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, place.get().to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, byte_offset.to_le_bytes());
+                let mut buf = [0u8; 17];
+                buf[0] = 8;
+                buf[1..5].copy_from_slice(&instruction.0.to_le_bytes());
+                buf[5..13].copy_from_slice(&place.get().to_le_bytes());
+                buf[13..17].copy_from_slice(&byte_offset.to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             VirtualRegisterOrigin::ScalarAbiAddress {
                 instruction,
                 source_value,
             } => {
-                bytes.push(7);
-                crate::codec_bytes::push_encoded(bytes, instruction.0.to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, source_value.get().to_le_bytes());
+                let mut buf = [0u8; 13];
+                buf[0] = 7;
+                buf[1..5].copy_from_slice(&instruction.0.to_le_bytes());
+                buf[5..13].copy_from_slice(&source_value.get().to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             VirtualRegisterOrigin::SpillAddress {
                 instruction,
                 register,
             } => {
-                bytes.push(6);
-                crate::codec_bytes::push_encoded(bytes, instruction.0.to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, register.0.to_le_bytes());
+                let mut buf = [0u8; 9];
+                buf[0] = 6;
+                buf[1..5].copy_from_slice(&instruction.0.to_le_bytes());
+                buf[5..9].copy_from_slice(&register.0.to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             VirtualRegisterOrigin::StructuralParameter {
                 place,
                 parameter_index,
             } => {
-                bytes.push(4);
-                crate::codec_bytes::push_encoded(bytes, place.get().to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, (*parameter_index as u64).to_le_bytes());
+                let mut buf = [0u8; 17];
+                buf[0] = 4;
+                buf[1..9].copy_from_slice(&place.get().to_le_bytes());
+                buf[9..17].copy_from_slice(&(parameter_index as u64).to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             VirtualRegisterOrigin::AbiTransport {
                 instruction,
                 place,
                 byte_offset,
             } => {
-                bytes.push(5);
-                crate::codec_bytes::push_encoded(bytes, instruction.0.to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, place.get().to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, byte_offset.to_le_bytes());
+                let mut buf = [0u8; 17];
+                buf[0] = 5;
+                buf[1..5].copy_from_slice(&instruction.0.to_le_bytes());
+                buf[5..13].copy_from_slice(&place.get().to_le_bytes());
+                buf[13..17].copy_from_slice(&byte_offset.to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             VirtualRegisterOrigin::BlockParameter {
                 source_value,
                 block,
                 parameter_index,
             } => {
-                bytes.push(3);
-                crate::codec_bytes::push_encoded(bytes, source_value.get().to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, block.0.to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, (*parameter_index as u64).to_le_bytes());
+                let mut buf = [0u8; 21];
+                buf[0] = 3;
+                buf[1..9].copy_from_slice(&source_value.get().to_le_bytes());
+                buf[9..13].copy_from_slice(&block.0.to_le_bytes());
+                buf[13..21].copy_from_slice(&(parameter_index as u64).to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             VirtualRegisterOrigin::EntryParameter {
                 source_value,
                 parameter_index,
             } => {
-                bytes.push(0);
-                crate::codec_bytes::push_encoded(bytes, source_value.get().to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, (*parameter_index as u64).to_le_bytes());
+                let mut buf = [0u8; 17];
+                buf[0] = 0;
+                buf[1..9].copy_from_slice(&source_value.get().to_le_bytes());
+                buf[9..17].copy_from_slice(&(parameter_index as u64).to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             VirtualRegisterOrigin::InstructionResult {
                 instruction,
                 source_value,
             } => {
-                bytes.push(1);
-                crate::codec_bytes::push_encoded(bytes, instruction.0.to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, source_value.get().to_le_bytes());
+                let mut buf = [0u8; 13];
+                buf[0] = 1;
+                buf[1..5].copy_from_slice(&instruction.0.to_le_bytes());
+                buf[5..13].copy_from_slice(&source_value.get().to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
         }
     }
@@ -208,4 +226,96 @@ pub struct SelectedOperand {
     pub fixed_view: Option<RegisterViewId>, // Fixed instruction-use/def constraint, not an assigned home.
     pub tied_to: Option<u16>, // Canonical one-way allocation tie to an earlier operand.
     pub early_clobber: bool,  // This definition may clobber before unrelated inputs are all read.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VirtualRegisterOrigin;
+    use crate::{SelectedBlockId, SelectedInstructionId, VirtualRegisterId};
+    use semantic_vocabulary::{PlaceId, ValueId};
+
+    #[test]
+    fn virtual_register_origin_predicates_and_identity_bytes_are_exact() {
+        let value = ValueId::new(5).expect("value id");
+        let place = PlaceId::new(7).expect("place id");
+        let inst = SelectedInstructionId(258);
+        let block = SelectedBlockId(2);
+
+        assert!(VirtualRegisterOrigin::ActivationOwner.is_entry_defined());
+        assert_eq!(
+            VirtualRegisterOrigin::ActivationOwner.origin_instruction(),
+            None
+        );
+        let mut bytes = Vec::new();
+        VirtualRegisterOrigin::ActivationOwner.encode_identity(&mut bytes);
+        assert_eq!(bytes, vec![10]);
+
+        let blk = VirtualRegisterOrigin::BlockParameter {
+            source_value: ValueId::new(1).expect("value id"),
+            block,
+            parameter_index: 3,
+        };
+        assert!(!blk.is_entry_defined());
+        assert_eq!(blk.origin_block(), Some(block));
+        bytes.clear();
+        blk.encode_identity(&mut bytes);
+        assert_eq!(bytes.len(), 21);
+        assert_eq!((bytes[0], bytes[1], bytes[9], bytes[13]), (3, 1, 2, 3));
+
+        let res = VirtualRegisterOrigin::InstructionResult {
+            instruction: inst,
+            source_value: value,
+        };
+        assert_eq!(res.origin_instruction(), Some(inst));
+        assert_eq!(res.origin_block(), None);
+        bytes.clear();
+        res.encode_identity(&mut bytes);
+        assert_eq!(bytes, vec![1, 2, 1, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0]);
+
+        let all = [
+            VirtualRegisterOrigin::EntryParameter {
+                source_value: value,
+                parameter_index: 1,
+            },
+            res,
+            blk,
+            VirtualRegisterOrigin::StructuralParameter {
+                place,
+                parameter_index: 2,
+            },
+            VirtualRegisterOrigin::AbiTransport {
+                instruction: inst,
+                place,
+                byte_offset: 8,
+            },
+            VirtualRegisterOrigin::SpillAddress {
+                instruction: inst,
+                register: VirtualRegisterId(9),
+            },
+            VirtualRegisterOrigin::ScalarAbiAddress {
+                instruction: inst,
+                source_value: value,
+            },
+            VirtualRegisterOrigin::StructuralObservation {
+                instruction: inst,
+                place,
+                byte_offset: 16,
+            },
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: inst,
+                operand: 3,
+            },
+            VirtualRegisterOrigin::ActivationOwner,
+        ];
+        let mut tags = Vec::new();
+        for origin in all {
+            bytes.clear();
+            origin.encode_identity(&mut bytes);
+            assert!(!bytes.is_empty());
+            tags.push(bytes[0]);
+        }
+        tags.sort_unstable();
+        tags.dedup();
+        assert_eq!(tags.len(), all.len());
+    }
 }

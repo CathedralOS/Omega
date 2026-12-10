@@ -1,0 +1,160 @@
+// Virtual register origin provenance and canonical identity byte encoding.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/src/operations/values.rs` 1:1.
+
+public const ORIGIN_ENTRY_PARAMETER: u8 = 0u8;
+public const ORIGIN_INSTRUCTION_RESULT: u8 = 1u8;
+public const ORIGIN_BLOCK_PARAMETER: u8 = 3u8;
+public const ORIGIN_STRUCTURAL_PARAMETER: u8 = 4u8;
+public const ORIGIN_ABI_TRANSPORT: u8 = 5u8;
+public const ORIGIN_SPILL_ADDRESS: u8 = 6u8;
+public const ORIGIN_SCALAR_ABI_ADDRESS: u8 = 7u8;
+public const ORIGIN_STRUCTURAL_OBSERVATION: u8 = 8u8;
+public const ORIGIN_INSTRUCTION_SCRATCH: u8 = 9u8;
+public const ORIGIN_ACTIVATION_OWNER: u8 = 10u8;
+
+public data VirtualRegisterOrigin [copy] {
+    tag: u8;
+    inst_or_block: u32;
+    id_u64: u64;
+    extra_u64: u64;
+}
+
+public data OptionalU32 [copy] {
+    present: bool;
+    value: u32;
+}
+
+public data EncodedOriginBytes [copy] {
+    len: u64;
+    bytes: [u8; 24];
+}
+
+public machine origin_instruction(
+    o: VirtualRegisterOrigin
+) -> OptionalU32 {
+    match o.tag == ORIGIN_INSTRUCTION_SCRATCH || o.tag == ORIGIN_STRUCTURAL_OBSERVATION || o.tag == ORIGIN_SCALAR_ABI_ADDRESS || o.tag == ORIGIN_SPILL_ADDRESS
+            || o.tag == ORIGIN_ABI_TRANSPORT || o.tag == ORIGIN_INSTRUCTION_RESULT {
+        true -> OptionalU32 { present: true, value: o.inst_or_block },
+        _ -> OptionalU32 { present: false, value: 0u32 }
+    }
+}
+
+public machine origin_block(
+    o: VirtualRegisterOrigin
+) -> OptionalU32 {
+    match o.tag == ORIGIN_BLOCK_PARAMETER {
+        true -> OptionalU32 { present: true, value: o.inst_or_block },
+        _ -> OptionalU32 { present: false, value: 0u32 }
+    }
+}
+
+public machine origin_is_entry_defined(
+    o: VirtualRegisterOrigin
+) -> bool {
+    o.tag == ORIGIN_ACTIVATION_OWNER || o.tag == ORIGIN_STRUCTURAL_PARAMETER || o.tag == ORIGIN_ENTRY_PARAMETER
+}
+
+machine put_le_u16(
+    buf: @mutable [u8; 24],
+    off: u64,
+    v: u16
+)
+    requires off <= 22u64
+{
+    buf[off] = (v & 255u16) as u8;
+    buf[off + 1u64] = ((v >> 8u16) & 255u16) as u8;
+}
+
+machine put_le_u32(
+    buf: @mutable [u8; 24],
+    off: u64,
+    v: u32
+)
+    requires off <= 20u64
+{
+    buf[off] = (v & 255u32) as u8;
+    buf[off + 1u64] = ((v >> 8u32) & 255u32) as u8;
+    buf[off + 2u64] = ((v >> 16u32) & 255u32) as u8;
+    buf[off + 3u64] = ((v >> 24u32) & 255u32) as u8;
+}
+
+machine put_le_u64(
+    buf: @mutable [u8; 24],
+    off: u64,
+    v: u64
+)
+    requires off <= 16u64
+{
+    buf[off] = (v & 255u64) as u8;
+    buf[off + 1u64] = ((v >> 8u64) & 255u64) as u8;
+    buf[off + 2u64] = ((v >> 16u64) & 255u64) as u8;
+    buf[off + 3u64] = ((v >> 24u64) & 255u64) as u8;
+    buf[off + 4u64] = ((v >> 32u64) & 255u64) as u8;
+    buf[off + 5u64] = ((v >> 40u64) & 255u64) as u8;
+    buf[off + 6u64] = ((v >> 48u64) & 255u64) as u8;
+    buf[off + 7u64] = ((v >> 56u64) & 255u64) as u8;
+}
+
+public machine origin_encode_identity(
+    o: VirtualRegisterOrigin
+) -> EncodedOriginBytes {
+    mutable out: EncodedOriginBytes;
+    out.bytes[0] = o.tag;
+    match o.tag {
+        10u8 -> {
+            out.len = 1u64;
+        },
+        9u8 -> {
+            put_le_u32(@mutable out.bytes, 1u64, o.inst_or_block);
+            put_le_u16(@mutable out.bytes, 5u64, (o.extra_u64 & 65535u64) as u16);
+            out.len = 7u64;
+        },
+        8u8 -> {
+            put_le_u32(@mutable out.bytes, 1u64, o.inst_or_block);
+            put_le_u64(@mutable out.bytes, 5u64, o.id_u64);
+            put_le_u32(@mutable out.bytes, 13u64, (o.extra_u64 & 4294967295u64) as u32);
+            out.len = 17u64;
+        },
+        7u8 -> {
+            put_le_u32(@mutable out.bytes, 1u64, o.inst_or_block);
+            put_le_u64(@mutable out.bytes, 5u64, o.id_u64);
+            out.len = 13u64;
+        },
+        6u8 -> {
+            put_le_u32(@mutable out.bytes, 1u64, o.inst_or_block);
+            put_le_u32(@mutable out.bytes, 5u64, (o.extra_u64 & 4294967295u64) as u32);
+            out.len = 9u64;
+        },
+        5u8 -> {
+            put_le_u32(@mutable out.bytes, 1u64, o.inst_or_block);
+            put_le_u64(@mutable out.bytes, 5u64, o.id_u64);
+            put_le_u32(@mutable out.bytes, 13u64, (o.extra_u64 & 4294967295u64) as u32);
+            out.len = 17u64;
+        },
+        4u8 -> {
+            put_le_u64(@mutable out.bytes, 1u64, o.id_u64);
+            put_le_u64(@mutable out.bytes, 9u64, o.extra_u64);
+            out.len = 17u64;
+        },
+        3u8 -> {
+            put_le_u64(@mutable out.bytes, 1u64, o.id_u64);
+            put_le_u32(@mutable out.bytes, 9u64, o.inst_or_block);
+            put_le_u64(@mutable out.bytes, 13u64, o.extra_u64);
+            out.len = 21u64;
+        },
+        0u8 -> {
+            put_le_u64(@mutable out.bytes, 1u64, o.id_u64);
+            put_le_u64(@mutable out.bytes, 9u64, o.extra_u64);
+            out.len = 17u64;
+        },
+        1u8 -> {
+            put_le_u32(@mutable out.bytes, 1u64, o.inst_or_block);
+            put_le_u64(@mutable out.bytes, 5u64, o.id_u64);
+            out.len = 13u64;
+        },
+        _ -> {
+            out.len = 0u64;
+        }
+    };
+    out
+}

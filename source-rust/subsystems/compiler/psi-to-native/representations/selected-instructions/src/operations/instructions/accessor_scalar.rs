@@ -84,10 +84,14 @@ impl AccessorScalarForm {
     pub const fn ordinary_kind(self, byte_offset: u32) -> Option<crate::SelectedInstructionKind> {
         use crate::SelectedInstructionKind as Kind;
         if self.write {
-            Some(Kind::Store {
-                byte_offset,
-                byte_size: self.bytes,
-            })
+            if matches!(self.bytes, 1 | 2 | 4 | 8) {
+                Some(Kind::Store {
+                    byte_offset,
+                    byte_size: self.bytes,
+                })
+            } else {
+                None
+            }
         } else {
             match self.bytes {
                 1 => Some(Kind::Load8 { byte_offset }),
@@ -97,5 +101,59 @@ impl AccessorScalarForm {
                 _ => None,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AccessorScalarForm;
+    use crate::{MachineSemanticKind, SelectedInstructionKind};
+
+    #[test]
+    fn accessor_scalar_forms_round_trip_and_fail_closed_on_invalid_widths() {
+        for (index, form) in AccessorScalarForm::ALL.into_iter().enumerate() {
+            assert_eq!(usize::from(form.ordinal()), index);
+            assert_eq!(
+                AccessorScalarForm::from_machine_payload(form.machine_payload()),
+                Some(form)
+            );
+            assert!(form.ordinary_semantic().is_some());
+            assert!(form.ordinary_kind(16).is_some());
+        }
+        assert_eq!(AccessorScalarForm::from_machine_payload(8), None);
+
+        for invalid_bytes in [0, 3, 5, 16] {
+            let read = AccessorScalarForm {
+                write: false,
+                bytes: invalid_bytes,
+            };
+            let write = AccessorScalarForm {
+                write: true,
+                bytes: invalid_bytes,
+            };
+            assert_eq!(read.ordinal(), 255);
+            assert_eq!(write.ordinal(), 255);
+            assert_eq!(read.ordinary_semantic(), None);
+            assert_eq!(write.ordinary_semantic(), None);
+            assert_eq!(read.ordinary_kind(0), None);
+            assert_eq!(write.ordinary_kind(0), None);
+        }
+
+        assert_eq!(
+            AccessorScalarForm {
+                write: true,
+                bytes: 4
+            }
+            .ordinary_semantic(),
+            Some(MachineSemanticKind::Store)
+        );
+        assert_eq!(
+            AccessorScalarForm {
+                write: false,
+                bytes: 4
+            }
+            .ordinary_kind(12),
+            Some(SelectedInstructionKind::Load32 { byte_offset: 12 })
+        );
     }
 }

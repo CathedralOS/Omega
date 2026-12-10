@@ -1,0 +1,182 @@
+// Closed selected-instruction form descriptors (`FloatResultPolicyForm`, `PackedByteWidth`, `AccessorScalarForm`).
+// Mirrors `float_result_policy.rs`, `packed_byte_width.rs`, and `accessor_scalar.rs` 1:1.
+// --- FloatResultPolicyForm ---
+
+public const FLOAT_POLICY_TRAPPING: u8 = 0u8;
+public const FLOAT_POLICY_SATURATING: u8 = 1u8;
+public const IEEE_FORMAT_BINARY32: u8 = 0u8;
+public const IEEE_FORMAT_BINARY64: u8 = 1u8;
+public const FLOAT_RESULT_POLICY_FAMILY_TAG: u8 = 231u8;
+
+public data FloatResultPolicyForm [copy] {
+    policy: u8;
+    format: u8;
+}
+
+public data OptionalFloatPolicyForm [copy] {
+    present: bool;
+    form: FloatResultPolicyForm;
+}
+
+public machine float_policy_ordinal(
+    form: FloatResultPolicyForm
+) -> u8 {
+    let p: u8 = match form.policy == FLOAT_POLICY_TRAPPING {
+        true -> 0u8,
+        _ -> 3u8
+    };
+    let f: u8 = match form.format == IEEE_FORMAT_BINARY32 {
+        true -> 0u8,
+        _ -> 1u8
+    };
+    p * 2u8 + f
+}
+
+public machine float_policy_from_payload(
+    payload: u8
+) -> OptionalFloatPolicyForm {
+    match payload {
+        0u8 -> OptionalFloatPolicyForm {
+                present: true,
+                form: FloatResultPolicyForm { policy: FLOAT_POLICY_TRAPPING, format: IEEE_FORMAT_BINARY32 }
+            },
+        1u8 -> OptionalFloatPolicyForm {
+                present: true,
+                form: FloatResultPolicyForm { policy: FLOAT_POLICY_TRAPPING, format: IEEE_FORMAT_BINARY64 }
+            },
+        6u8 -> OptionalFloatPolicyForm {
+                present: true,
+                form: FloatResultPolicyForm {
+                    policy: FLOAT_POLICY_SATURATING,
+                    format: IEEE_FORMAT_BINARY32
+                }
+            },
+        7u8 -> OptionalFloatPolicyForm {
+                present: true,
+                form: FloatResultPolicyForm {
+                    policy: FLOAT_POLICY_SATURATING,
+                    format: IEEE_FORMAT_BINARY64
+                }
+            },
+        _ -> OptionalFloatPolicyForm {
+                present: false,
+                form: FloatResultPolicyForm { policy: 0u8, format: 0u8 }
+            }
+    }
+}
+
+public machine float_policy_can_trap(
+    form: FloatResultPolicyForm
+) -> bool {
+    form.policy == FLOAT_POLICY_TRAPPING
+}
+
+public machine float_policy_operand_count(
+    form: FloatResultPolicyForm
+) -> u64 {
+    match form.policy == FLOAT_POLICY_TRAPPING {
+        true -> 1u64,
+        _ -> 2u64
+    }
+}
+
+// --- PackedByteWidth ---
+
+public const PACKED_WIDTH_INVALID: u8 = 0u8;
+public const PACKED_WIDTH_THREE: u8 = 3u8;
+public const PACKED_WIDTH_FIVE: u8 = 5u8;
+public const PACKED_WIDTH_SIX: u8 = 6u8;
+public const PACKED_WIDTH_SEVEN: u8 = 7u8;
+
+public machine packed_byte_width_from_size(
+    bytes: u8
+) -> u8 {
+    match bytes {
+        3u8 -> PACKED_WIDTH_THREE,
+        5u8 -> PACKED_WIDTH_FIVE,
+        6u8 -> PACKED_WIDTH_SIX,
+        7u8 -> PACKED_WIDTH_SEVEN,
+        _ -> PACKED_WIDTH_INVALID
+    }
+}
+
+// --- AccessorScalarForm ---
+
+public const ACCESSOR_SCALAR_FAMILY_TAG: u8 = 246u8;
+public const ACCESSOR_SCALAR_COUNT: u8 = 8u8;
+
+public const ORDINARY_KIND_NONE: u8 = 0u8;
+public const ORDINARY_KIND_LOAD8: u8 = 1u8;
+public const ORDINARY_KIND_LOAD16: u8 = 2u8;
+public const ORDINARY_KIND_LOAD32: u8 = 3u8;
+public const ORDINARY_KIND_LOAD64: u8 = 4u8;
+public const ORDINARY_KIND_STORE: u8 = 5u8;
+
+public data AccessorScalarForm [copy] {
+    write: bool;
+    bytes: u8;
+}
+
+public data OptionalAccessorScalarForm [copy] {
+    present: bool;
+    form: AccessorScalarForm;
+}
+
+public machine accessor_scalar_ordinal(
+    form: AccessorScalarForm
+) -> u8 {
+    let w: u8 = match form.bytes {
+        1u8 -> 0u8,
+        2u8 -> 1u8,
+        4u8 -> 2u8,
+        8u8 -> 3u8,
+        _ -> 255u8
+    };
+    match w < 4u8 {
+        true ->
+            match form.write {
+                true -> 4u8 + w,
+                _ -> w
+            },
+        _ -> 255u8
+    }
+}
+
+public machine accessor_scalar_from_payload(
+    payload: u8
+) -> OptionalAccessorScalarForm {
+    match payload < ACCESSOR_SCALAR_COUNT {
+        true -> {
+            let write: bool = payload >= 4u8;
+            let width_idx: u8 = payload % 4u8;
+            OptionalAccessorScalarForm {
+                present: true,
+                form: AccessorScalarForm { write: write, bytes: 1u8 << width_idx }
+            }
+        },
+        _ -> OptionalAccessorScalarForm {
+                present: false,
+                form: AccessorScalarForm { write: false, bytes: 0u8 }
+            }
+    }
+}
+
+public machine accessor_scalar_ordinary_kind(
+    form: AccessorScalarForm
+) -> u8 {
+    match form.write {
+        true ->
+            match form.bytes == 1u8 || form.bytes == 2u8 || form.bytes == 4u8 || form.bytes == 8u8 {
+                true -> ORDINARY_KIND_STORE,
+                _ -> ORDINARY_KIND_NONE
+            },
+        _ ->
+            match form.bytes {
+                1u8 -> ORDINARY_KIND_LOAD8,
+                2u8 -> ORDINARY_KIND_LOAD16,
+                4u8 -> ORDINARY_KIND_LOAD32,
+                8u8 -> ORDINARY_KIND_LOAD64,
+                _ -> ORDINARY_KIND_NONE
+            }
+    }
+}

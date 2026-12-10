@@ -1,0 +1,8 @@
+use operations_test.omg as otest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_instruction_operations" };
+    _ = builder.tests.group::<|otest|::OperationsTests::run, |otest|::with_operations_bufs>();
+}
