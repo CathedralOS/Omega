@@ -1,0 +1,8 @@
+use replay_contents_queries_test.omg as rcqtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_replay_contents_queries" };
+    _ = builder.tests.group::<|rcqtest|::PsiSemanticsReplayContentsQueriesTests::run>();
+}

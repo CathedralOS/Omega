@@ -1,0 +1,169 @@
+// 1:1 Omega port of replacement target strength (`apply_target_replacements`),
+// contents read dispatch (`read_contents_with_depth`), and roster origin
+// validation (`has_roster_source` / `returned_roster_origins`) from
+// `descriptors/replay/contents_queries.rs`.
+// Target kinds: 0 = Storage, 1 = Incoming
+public data PayloadTargetMeta [copy] {
+    kind: u64;
+    has_completed: bool;
+    is_symbolic_location: bool;
+}
+
+public machine storage_target(
+    has_completed: bool
+) -> PayloadTargetMeta {
+    PayloadTargetMeta {
+        kind: 0u64,
+        has_completed: has_completed,
+        is_symbolic_location: false
+    }
+}
+
+public machine incoming_target(
+    is_symbolic: bool
+) -> PayloadTargetMeta {
+    PayloadTargetMeta {
+        kind: 1u64,
+        has_completed: false,
+        is_symbolic_location: is_symbolic
+    }
+}
+
+public data ReplacementDecision [copy] {
+    valid: bool;
+    is_strong: bool;
+}
+
+machine any_completed_storage_loop(
+    targets: [PayloadTargetMeta; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= 8u64
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> false,
+        true -> {
+            let t: PayloadTargetMeta = targets[idx];
+            transition (t.kind == 0u64 && t.has_completed) {
+                true -> true,
+                false -> any_completed_storage_loop(targets, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine evaluate_replacement_targets(
+    targets: [PayloadTargetMeta; 8],
+    len: u64
+) -> ReplacementDecision
+    requires len <= 8u64
+{
+    transition (len == 0u64) {
+        true -> ReplacementDecision { valid: false, is_strong: false },
+        false -> {
+            transition (any_completed_storage_loop(targets, len, 0u64)) {
+                true -> ReplacementDecision { valid: false, is_strong: false },
+                false -> {
+                    let first: PayloadTargetMeta = targets[0u64];
+                    let single_strong: bool = (len == 1u64) && ((first.kind == 0u64 && !first.has_completed) || (first.kind == 1u64 && first.is_symbolic_location));
+                    ReplacementDecision { valid: true, is_strong: single_strong }
+                }
+            }
+        }
+    }
+}
+
+// Read dispatch modes:
+// 0 = ValuePacket
+// 1 = InvalidateNone
+// 2 = AccessOriginsDirect
+// 3 = ReferenceCurrentOrCarrier
+// 4 = NativeSharedReference
+// 5 = TargetWalk
+public data ContentsReadContext [copy] {
+    ends_with_unknown_contents: bool;
+    is_access_origins: bool;
+    tracks_references: bool;
+    path_invalidated: bool;
+    contents_invalidated: bool;
+    has_exact_location: bool;
+    has_location_capture: bool;
+    has_current_or_carrier: bool;
+    access_origins_all_direct: bool;
+    has_native_shared_ref: bool;
+}
+
+public machine classify_contents_read(
+    ctx: ContentsReadContext
+) -> u64 {
+    transition (ctx.ends_with_unknown_contents) {
+        true -> 0u64,
+        false -> {
+            transition (ctx.is_access_origins) {
+                true -> {
+                    transition (ctx.path_invalidated) {
+                        true -> 1u64,
+                        false -> {
+                            transition (ctx.has_exact_location && ctx.access_origins_all_direct) {
+                                true -> 2u64,
+                                false -> 5u64
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let ref_fast: bool = ctx.tracks_references && ctx.has_exact_location && (!ctx.has_location_capture) && ctx.has_current_or_carrier;
+                    transition (ref_fast) {
+                        true -> 3u64,
+                        false -> {
+                            transition (ctx.path_invalidated) {
+                                true -> 1u64,
+                                false -> {
+                                    let native_ref: bool = ctx.tracks_references && (!ctx.contents_invalidated) && ctx.has_native_shared_ref;
+                                    transition (native_ref) {
+                                        true -> 4u64,
+                                        false -> 5u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Roster origin kinds: 0 = Empty, 1 = Carried, 2 = Other
+machine all_carried_or_empty_loop(
+    kinds: [u64; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= 8u64
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> true,
+        true -> {
+            let k: u64 = kinds[idx];
+            transition (k == 0u64 || k == 1u64) {
+                false -> false,
+                true -> all_carried_or_empty_loop(kinds, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine is_valid_roster_origins(
+    kinds: [u64; 8],
+    len: u64
+) -> bool
+    requires len <= 8u64
+{
+    (len > 0u64) && all_carried_or_empty_loop(kinds, len, 0u64)
+}

@@ -1,0 +1,198 @@
+use range_and_address.omg as ra;
+use target_replacement_policy.omg as trp;
+
+public trait PsiSemanticsReplayContentsQueriesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_fixed_range_subslice_collapsing()
+    satisfies PsiSemanticsReplayContentsQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    let z: |ra|::RawPathSeg = |ra|::seg_field(0u64);
+
+    // Nested FixedRange(2..8) then FixedRange(1..5) then FixedIndex(2) => FixedIndex(5)
+    let raw1: [|ra|::RawPathSeg; 8] = [
+        |ra|::seg_field(4u64),
+        |ra|::seg_fixed_range(2u64, 8u64),
+        |ra|::seg_fixed_range(1u64, 5u64),
+        |ra|::seg_fixed_index(2u64),
+        z,
+        z,
+        z,
+        z
+    ];
+    let c1: |ra|::CollapsedPath = |ra|::collapse_fixed_ranges(raw1, 4u64);
+    assert_true(c1.valid && c1.len == 2u64);
+    assert_true(c1.segs[0u64].kind == 0u64 && c1.segs[0u64].a == 4u64);
+    assert_true(c1.segs[1u64].kind == 3u64 && c1.segs[1u64].a == 5u64);
+
+    // FixedRange(1..4) followed by RuntimeIndex(9) resets range and preserves RuntimeIndex
+    let raw2: [|ra|::RawPathSeg; 8] = [
+        |ra|::seg_fixed_range(1u64, 4u64),
+        |ra|::seg_runtime_index(9u64),
+        z,
+        z,
+        z,
+        z,
+        z,
+        z
+    ];
+    let c2: |ra|::CollapsedPath = |ra|::collapse_fixed_ranges(raw2, 2u64);
+    assert_true(c2.valid && c2.len == 1u64 && c2.segs[0u64].kind == 2u64 && c2.segs[0u64].a == 9u64);
+
+    // Out-of-bounds FixedIndex(3) inside FixedRange(1..4) is rejected
+    let raw_oob: [|ra|::RawPathSeg; 8] = [
+        |ra|::seg_fixed_range(1u64, 4u64),
+        |ra|::seg_fixed_index(3u64),
+        z,
+        z,
+        z,
+        z,
+        z,
+        z
+    ];
+    let c_oob: |ra|::CollapsedPath = |ra|::collapse_fixed_ranges(raw_oob, 2u64);
+    assert_true(!c_oob.valid);
+
+    // Dangling FixedRange with no following index is rejected
+    let raw_dangle: [|ra|::RawPathSeg; 8] = [|ra|::seg_fixed_range(0u64, 3u64), z, z, z, z, z, z, z];
+    let c_dangle: |ra|::CollapsedPath = |ra|::collapse_fixed_ranges(raw_dangle, 1u64);
+    assert_true(!c_dangle.valid);
+}
+
+public machine test_address_hidden_and_access_view_tail()
+    satisfies PsiSemanticsReplayContentsQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    let steps_all_inline: [bool; 8] = [true, true, true, true, false, false, false, false];
+    let steps_ref_at_2: [bool; 8] = [true, true, false, true, false, false, false, false];
+
+    // Known leaf is never hidden
+    assert_true(!|ra|::unknown_prefix_hides_address(true, true, steps_ref_at_2, 4u64, 1u64));
+    // Prefix ending in Referent hides address
+    assert_true(|ra|::unknown_prefix_hides_address(false, true, steps_all_inline, 4u64, 1u64));
+    // Inline record/array tail does not hide address
+    assert_true(!|ra|::unknown_prefix_hides_address(false, false, steps_all_inline, 4u64, 1u64));
+    // Non-inline step at/after prefix_len hides address
+    assert_true(|ra|::unknown_prefix_hides_address(false, false, steps_ref_at_2, 4u64, 1u64));
+    // Non-inline step strictly before prefix_len does not hide address
+    assert_true(!|ra|::unknown_prefix_hides_address(false, false, steps_ref_at_2, 4u64, 3u64));
+
+    // Access view provider tail check: boundary at index 2 (non-inline), tail [3..4] all inline
+    assert_true(|ra|::access_view_tail_is_inline(steps_ref_at_2, 4u64, 2u64, true));
+    assert_true(!|ra|::access_view_tail_is_inline(steps_ref_at_2, 4u64, 2u64, false));
+    assert_true(!|ra|::access_view_tail_is_inline(steps_ref_at_2, 4u64, 0u64, true));
+}
+
+public machine test_replacement_strength_and_read_dispatch()
+    satisfies PsiSemanticsReplayContentsQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    let s_live: |trp|::PayloadTargetMeta = |trp|::storage_target(false);
+    let s_frozen: |trp|::PayloadTargetMeta = |trp|::storage_target(true);
+    let inc_sym: |trp|::PayloadTargetMeta = |trp|::incoming_target(true);
+    let inc_fixed: |trp|::PayloadTargetMeta = |trp|::incoming_target(false);
+
+    let arr_empty: [|trp|::PayloadTargetMeta; 8] = [s_live, s_live, s_live, s_live, s_live, s_live, s_live, s_live];
+    let d_empty: |trp|::ReplacementDecision = |trp|::evaluate_replacement_targets(arr_empty, 0u64);
+    assert_true(!d_empty.valid);
+
+    let d_single_storage: |trp|::ReplacementDecision = |trp|::evaluate_replacement_targets(arr_empty, 1u64);
+    assert_true(d_single_storage.valid && d_single_storage.is_strong);
+
+    let d_two_storage: |trp|::ReplacementDecision = |trp|::evaluate_replacement_targets(arr_empty, 2u64);
+    assert_true(d_two_storage.valid && !d_two_storage.is_strong);
+
+    let arr_frozen: [|trp|::PayloadTargetMeta; 8] = [
+        s_live,
+        s_frozen,
+        s_live,
+        s_live,
+        s_live,
+        s_live,
+        s_live,
+        s_live
+    ];
+    let d_frozen: |trp|::ReplacementDecision = |trp|::evaluate_replacement_targets(arr_frozen, 2u64);
+    assert_true(!d_frozen.valid);
+
+    let arr_sym: [|trp|::PayloadTargetMeta; 8] = [
+        inc_sym,
+        s_live,
+        s_live,
+        s_live,
+        s_live,
+        s_live,
+        s_live,
+        s_live
+    ];
+    let d_sym: |trp|::ReplacementDecision = |trp|::evaluate_replacement_targets(arr_sym, 1u64);
+    assert_true(d_sym.valid && d_sym.is_strong);
+
+    let arr_fixed: [|trp|::PayloadTargetMeta; 8] = [
+        inc_fixed,
+        s_live,
+        s_live,
+        s_live,
+        s_live,
+        s_live,
+        s_live,
+        s_live
+    ];
+    let d_fixed: |trp|::ReplacementDecision = |trp|::evaluate_replacement_targets(arr_fixed, 1u64);
+    assert_true(d_fixed.valid && !d_fixed.is_strong);
+
+    let ctx_ref: |trp|::ContentsReadContext = |trp|::ContentsReadContext {
+        ends_with_unknown_contents: false,
+        is_access_origins: false,
+        tracks_references: true,
+        path_invalidated: false,
+        contents_invalidated: false,
+        has_exact_location: true,
+        has_location_capture: false,
+        has_current_or_carrier: true,
+        access_origins_all_direct: false,
+        has_native_shared_ref: false
+    };
+    assert_true(|trp|::classify_contents_read(ctx_ref) == 3u64);
+
+    let ctx_native: |trp|::ContentsReadContext = |trp|::ContentsReadContext {
+        ends_with_unknown_contents: false,
+        is_access_origins: false,
+        tracks_references: true,
+        path_invalidated: false,
+        contents_invalidated: false,
+        has_exact_location: true,
+        has_location_capture: false,
+        has_current_or_carrier: false,
+        access_origins_all_direct: false,
+        has_native_shared_ref: true
+    };
+    assert_true(|trp|::classify_contents_read(ctx_native) == 4u64);
+
+    let roster_ok: [u64; 8] = [1u64, 0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let roster_bad: [u64; 8] = [1u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|trp|::is_valid_roster_origins(roster_ok, 3u64));
+    assert_true(!|trp|::is_valid_roster_origins(roster_ok, 0u64));
+    assert_true(!|trp|::is_valid_roster_origins(roster_bad, 2u64));
+}
