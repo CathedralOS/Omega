@@ -1,0 +1,413 @@
+// Mach-O dyld rebase opcode encoding and patched preferred-pointer verification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/dyld_linking/rebases.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const REBASE_TYPE_POINTER: u8 = 1u8;
+public const REBASE_OPCODE_DONE: u8 = 0x00u8;
+public const REBASE_OPCODE_SET_TYPE_IMM: u8 = 0x10u8;
+public const REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: u8 = 0x20u8;
+public const REBASE_OPCODE_DO_REBASE_IMM_TIMES: u8 = 0x50u8;
+public const POINTER_WIDTH: u64 = 8u64;
+
+public const SECTION_NONE: u8 = 0u8;
+public const SECTION_TEXT: u8 = 1u8;
+public const SECTION_DATA: u8 = 2u8;
+public const SECTION_BSS: u8 = 3u8;
+
+public const RELOC_OTHER: u8 = 0u8;
+public const RELOC_ABSOLUTE64: u8 = 1u8;
+
+public const REBASE_OK: u8 = 0u8;
+public const REBASE_ERR_SEGMENT_RANGE: u8 = 1u8;
+public const REBASE_ERR_BAD_SECTION: u8 = 2u8;
+public const REBASE_ERR_BAD_WIDTH: u8 = 3u8;
+public const REBASE_ERR_UNALIGNED: u8 = 4u8;
+public const REBASE_ERR_OUT_OF_DATA: u8 = 5u8;
+public const REBASE_ERR_BAD_SYMBOL: u8 = 6u8;
+public const REBASE_ERR_DUPLICATE_SITE: u8 = 7u8;
+public const REBASE_ERR_BUFFER_TOO_SMALL: u8 = 8u8;
+public const REBASE_ERR_POINTER_MISMATCH: u8 = 9u8;
+
+public data RelocationInput [copy] {
+    kind: u8;
+    section: u8;
+    offset: u64;
+    byte_width: u64;
+    symbol_valid: bool;
+    symbol_section: u8;
+    symbol_offset: u64;
+    addend: i64;
+}
+
+public data MachoRebaseSite [copy] {
+    offset: u64;
+    symbol_section: u8;
+    symbol_offset: u64;
+    addend: i64;
+}
+
+public data MachoRebaseResult [copy] {
+    status: u8;
+    site_count: u64;
+    byte_len: u64;
+}
+
+public machine write_uleb128(
+    out: @mutable [u8],
+    pos: u64,
+    value: u64
+) -> u64
+    requires pos <= out.length
+    ensures result <= out.length
+    reaches none
+    terminates?
+{
+    loop (out, pos, value, 10u64)
+
+    machine loop(
+        out: @mutable [u8],
+        pos: u64,
+        val: u64,
+        fuel: u64
+    ) -> u64
+        requires pos <= out.length
+        ensures result <= out.length
+        reaches none
+        terminates by fuel
+    {
+        transition fuel > 0u64 && pos < out.length {
+            false -> pos,
+            true -> {
+                let low: u8 = (val & 0x7fu64) as u8;
+                let rest: u64 = val >> 7u64;
+                match rest == 0u64 {
+                    true -> {
+                        out[pos] = low;
+                        pos + 1u64
+                    },
+                    false -> {
+                        out[pos] = low | 0x80u8;
+                        loop (out, pos + 1u64, rest, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates all Absolute64 relocations in `relocs`, sorts rebase sites by
+// `offset`, rejects duplicates, and emits the dyld rebase opcode stream into
+// `out_bytes[..result.byte_len]`.
+public machine build_macho_rebase_info(
+    relocs: @[RelocationInput],
+    data_len: u64,
+    data_segment: u8,
+    sites_out: @mutable [MachoRebaseSite],
+    bytes_out: @mutable [u8]
+) -> MachoRebaseResult
+    ensures result.site_count <= sites_out.length && result.byte_len <= bytes_out.length
+    reaches none
+    terminates?
+{
+    match data_segment > 0xfu8 {
+        true -> MachoRebaseResult {
+                status: REBASE_ERR_SEGMENT_RANGE,
+                site_count: 0u64,
+                byte_len: 0u64
+            },
+        false -> {
+            let collected: CollectSites = collect(relocs, data_len, sites_out, 0u64, 0u64);
+            match collected.status != REBASE_OK {
+                true -> MachoRebaseResult { status: collected.status, site_count: 0u64, byte_len: 0u64 },
+                false ->
+                    match collected.count == 0u64 {
+                        true -> MachoRebaseResult { status: REBASE_OK, site_count: 0u64, byte_len: 0u64 },
+                        false -> {
+                            let n: u64 = collected.count;
+                            sort_sites(@mutable sites_out[0..n], 1u64);
+                            match has_duplicate(@sites_out[0..n], 1u64) {
+                                true -> MachoRebaseResult {
+                                        status: REBASE_ERR_DUPLICATE_SITE,
+                                        site_count: 0u64,
+                                        byte_len: 0u64
+                                    },
+                                false ->
+                                    match bytes_out.length < 2u64 {
+                                        true -> MachoRebaseResult {
+                                                status: REBASE_ERR_BUFFER_TOO_SMALL,
+                                                site_count: 0u64,
+                                                byte_len: 0u64
+                                            },
+                                        false -> {
+                                            bytes_out[0] = REBASE_OPCODE_SET_TYPE_IMM | REBASE_TYPE_POINTER;
+                                            let end_pos: u64 = emit_sites(@sites_out[0..n], data_segment, bytes_out, 0u64, 1u64);
+                                            match end_pos < bytes_out.length {
+                                                false -> MachoRebaseResult {
+                                                        status: REBASE_ERR_BUFFER_TOO_SMALL,
+                                                        site_count: 0u64,
+                                                        byte_len: 0u64
+                                                    },
+                                                true -> {
+                                                    bytes_out[end_pos] = REBASE_OPCODE_DONE;
+                                                    MachoRebaseResult { status: REBASE_OK, site_count: n, byte_len: end_pos + 1u64 }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine collect(
+        relocs: @[RelocationInput],
+        data_len: u64,
+        out: @mutable [MachoRebaseSite],
+        idx: u64,
+        count: u64
+    ) -> CollectSites
+        requires idx <= relocs.length && count <= out.length
+        ensures result.count <= out.length
+        reaches none
+        terminates by relocs.length - idx
+    {
+        transition idx < relocs.length {
+            false -> CollectSites { status: REBASE_OK, count: count },
+            true -> {
+                let r: RelocationInput = relocs[idx];
+                match r.kind != RELOC_ABSOLUTE64 {
+                    true -> collect(relocs, data_len, out, idx + 1u64, count),
+                    false ->
+                        match r.section != SECTION_DATA {
+                            true -> CollectSites { status: REBASE_ERR_BAD_SECTION, count: 0u64 },
+                            false ->
+                                match r.byte_width != POINTER_WIDTH {
+                                    true -> CollectSites { status: REBASE_ERR_BAD_WIDTH, count: 0u64 },
+                                    false ->
+                                        match (r.offset % POINTER_WIDTH) != 0u64 {
+                                            true -> CollectSites { status: REBASE_ERR_UNALIGNED, count: 0u64 },
+                                            false ->
+                                                match r.offset > data_len || data_len - r.offset < POINTER_WIDTH {
+                                                    true -> CollectSites { status: REBASE_ERR_OUT_OF_DATA, count: 0u64 },
+                                                    false ->
+                                                        match !r.symbol_valid || r.symbol_section == SECTION_NONE {
+                                                            true -> CollectSites { status: REBASE_ERR_BAD_SYMBOL, count: 0u64 },
+                                                            false ->
+                                                                match count < out.length {
+                                                                    false -> CollectSites { status: REBASE_ERR_BUFFER_TOO_SMALL, count: 0u64 },
+                                                                    true -> {
+                                                                        out[count] = MachoRebaseSite {
+                                                                            offset: r.offset,
+                                                                            symbol_section: r.symbol_section,
+                                                                            symbol_offset: r.symbol_offset,
+                                                                            addend: r.addend
+                                                                        };
+                                                                        collect(relocs, data_len, out, idx + 1u64, count + 1u64)
+                                                                    }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_down(
+        sites: @mutable [MachoRebaseSite],
+        j: u64
+    )
+        requires j < sites.length
+        reaches none
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                let left: MachoRebaseSite = sites[prev];
+                let right: MachoRebaseSite = sites[j];
+                match left.offset > right.offset {
+                    true -> {
+                        sites[prev] = right;
+                        sites[j] = left;
+                        shift_down(sites, prev)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine sort_sites(
+        sites: @mutable [MachoRebaseSite],
+        i: u64
+    )
+        requires i <= sites.length
+        reaches none
+        terminates by sites.length - i
+    {
+        transition i < sites.length {
+            true -> {
+                shift_down(sites, i);
+                sort_sites(sites, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine has_duplicate(
+        sites: @[MachoRebaseSite],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= sites.length
+        reaches none
+        terminates by sites.length - i
+    {
+        transition i < sites.length {
+            true ->
+                match sites[i - 1u64].offset == sites[i].offset {
+                    true -> true,
+                    false -> has_duplicate(sites, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine emit_sites(
+        sites: @[MachoRebaseSite],
+        seg: u8,
+        out: @mutable [u8],
+        idx: u64,
+        pos: u64
+    ) -> u64
+        requires idx <= sites.length && pos <= out.length
+        ensures result <= out.length
+        reaches none
+        terminates?
+    {
+        transition idx < sites.length {
+            false -> pos,
+            true ->
+                match out.length >= 3u64 && pos <= out.length - 3u64 {
+                    false -> out.length,
+                    true -> {
+                        out[pos] = REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | seg;
+                        let p1: u64 = write_uleb128(out, pos + 1u64, sites[idx].offset);
+                        match p1 < out.length {
+                            false -> out.length,
+                            true -> {
+                                out[p1] = REBASE_OPCODE_DO_REBASE_IMM_TIMES | 1u8;
+                                emit_sites(sites, seg, out, idx + 1u64, p1 + 1u64)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+data CollectSites [copy] {
+    status: u8;
+    count: u64;
+}
+
+// Verifies that every 64-bit little-endian pointer patched into `data_bytes`
+// matches `section_base + symbol_offset + addend`.
+public machine validate_patched_preferred_pointers(
+    sites: @[MachoRebaseSite],
+    data_bytes: @[u8],
+    text_address: u64,
+    data_address: u64,
+    bss_address: u64
+) -> u8
+    reaches none
+{
+    check(sites, data_bytes, text_address, data_address, bss_address, 0u64)
+
+    machine section_base(
+        sec: u8,
+        text_addr: u64,
+        data_addr: u64,
+        bss_addr: u64
+    ) -> u64
+        reaches none
+    {
+        match sec {
+            1u8 -> text_addr,
+            2u8 -> data_addr,
+            3u8 -> bss_addr,
+            _ -> 0u64
+        }
+    }
+
+    machine check(
+        sites: @[MachoRebaseSite],
+        data: @[u8],
+        text_addr: u64,
+        data_addr: u64,
+        bss_addr: u64,
+        idx: u64
+    ) -> u8
+        requires idx <= sites.length
+        reaches none
+        terminates by sites.length - idx
+    {
+        transition idx < sites.length {
+            false -> REBASE_OK,
+            true -> {
+                let s: MachoRebaseSite = sites[idx];
+                match s.symbol_section == SECTION_NONE || data.length < 8u64 || s.offset > data.length - 8u64 {
+                    true -> REBASE_ERR_OUT_OF_DATA,
+                    false -> {
+                        let base: u64 = section_base(s.symbol_section, text_addr, data_addr, bss_addr);
+                        match base > 18446744073709551615u64 - s.symbol_offset {
+                            true -> REBASE_ERR_POINTER_MISMATCH,
+                            false -> {
+                                let sym_addr: u64 = base + s.symbol_offset;
+                                let expected: u64 = match s.addend >= 0i64 {
+                                    true -> {
+                                        let a: u64 = s.addend as u64;
+                                        match sym_addr <= 18446744073709551615u64 - a {
+                                            true -> sym_addr + a,
+                                            false -> 0u64
+                                        }
+                                    },
+                                    false -> {
+                                        let neg_a: u64 = ((0i64 - (s.addend + 1i64)) as u64) + 1u64;
+                                        match sym_addr >= neg_a {
+                                            true -> sym_addr - neg_a,
+                                            false -> 0u64
+                                        }
+                                    }
+                                };
+                                let actual: u64 = |cb|::u64_from_le_bytes(
+                                    data [s.offset],
+                                    data [s.offset + 1u64],
+                                    data [s.offset + 2u64],
+                                    data [s.offset + 3u64],
+                                    data [s.offset + 4u64],
+                                    data [s.offset + 5u64],
+                                    data [s.offset + 6u64],
+                                    data [s.offset + 7u64]
+                                );
+                                match actual == expected {
+                                    true -> check(sites, data, text_addr, data_addr, bss_addr, idx + 1u64),
+                                    false -> REBASE_ERR_POINTER_MISMATCH
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

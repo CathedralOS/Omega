@@ -1,5 +1,17 @@
-use super::{code_signature_size, macho_ad_hoc_code_signature_for_container};
+use super::{
+    EMPTY_REQUIREMENTS_SHA256, code_signature_size, macho_ad_hoc_code_signature_for_container,
+    requirements_blob,
+};
 use crate::isa::MachoIsa;
+use wire::crypto::sha256::Sha256;
+
+#[test]
+fn empty_requirements_sha256_matches_live_digest() {
+    assert_eq!(
+        EMPTY_REQUIREMENTS_SHA256,
+        Sha256::digest(requirements_blob())
+    );
+}
 
 #[test]
 fn recorded_signature_extent_is_the_emitted_blob_length() {

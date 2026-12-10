@@ -222,6 +222,9 @@ fn foreign_shared_library_exports_text_and_relocated_data_tables() {
                 8usize,
                 12usize,
             ),
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                unreachable!("Mach-O shared-component tests only run on macOS AArch64 and x86-64")
+            }
         };
         let mut data = vec![0u8; 32];
         data[8..16].copy_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
@@ -332,6 +335,9 @@ fn foreign_shared_library_exports_text_and_relocated_data_tables() {
                         addend: 0,
                         byte_width: 4,
                     });
+            }
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                unreachable!("Mach-O shared-component tests only run on macOS AArch64 and x86-64")
             }
         }
 

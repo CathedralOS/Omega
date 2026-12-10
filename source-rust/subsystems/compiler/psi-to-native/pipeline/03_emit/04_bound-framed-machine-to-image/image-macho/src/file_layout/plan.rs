@@ -108,11 +108,7 @@ pub(crate) fn plan_macho_container(
         data_address + image.memory.data.len() as u64,
         image.memory.bss_alignment as u64,
     );
-    let text_file_size = if has_data_segment {
-        data_offset
-    } else {
-        align_to(text_offset + image.memory.text.len(), page_size)
-    };
+    let text_file_size = data_offset;
     let data_memory_size = if has_data_segment {
         (bss_address - data_address)
             .checked_add(image.memory.bss_size as u64)

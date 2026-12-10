@@ -15,6 +15,11 @@ const CODE_DIRECTORY_HEADER_SIZE: usize = 9 * 4 + 4 + 4 * 4 + 4 * 8;
 
 const SPECIAL_SLOT_COUNT: usize = 2;
 
+const EMPTY_REQUIREMENTS_SHA256: [u8; 32] = [
+    0x98, 0x79, 0x20, 0x90, 0x4e, 0xab, 0x65, 0x0e, 0x75, 0x78, 0x8c, 0x05, 0x4a, 0xa0, 0xb0, 0x52,
+    0x4e, 0x6a, 0x80, 0xbf, 0xc7, 0x1a, 0xa3, 0x2d, 0xf8, 0xd2, 0x37, 0xa6, 0x17, 0x43, 0xf9, 0x86,
+];
+
 struct CodeSignatureLayout {
     page_count: usize,
     page_size: usize,
@@ -124,7 +129,7 @@ pub(super) fn macho_ad_hoc_code_signature_for_container(
     bytes.resize(code_directory_start + layout.special_hash_offset, 0);
 
     let requirements = requirements_blob();
-    bytes.extend(Sha256::digest(requirements));
+    bytes.extend(EMPTY_REQUIREMENTS_SHA256);
     bytes.extend([0u8; 32]);
     debug_assert_eq!(bytes.len(), code_directory_start + layout.hash_offset);
 
@@ -194,7 +199,9 @@ pub fn code_signature_identifier(bytes: &[u8]) -> Option<String> {
     }
     let identifier = directory.get(big(directory, 20)? as usize..)?;
     let end = identifier.iter().position(|byte| *byte == 0)?;
-    String::from_utf8(identifier[..end].to_vec()).ok()
+    std::str::from_utf8(&identifier[..end])
+        .ok()
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
