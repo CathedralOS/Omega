@@ -113,3 +113,288 @@ public machine confirm_admitted(
 ) -> bool {
     admitted.canonical_path_hash == observed.canonical_path_hash && admitted.dev == observed.dev && admitted.ino == observed.ino
 }
+
+machine occupant_prefix(
+) -> [u8; 38] {
+    "omega-build-directory-occupant 1\nroot "
+}
+
+machine write_u64_decimal(
+    value: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> |cw|::WriteNameResult
+    terminates?
+{
+    match pos > out.length {
+        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+        _ -> {
+            mutable digits: [u8; 20];
+            let count: u64 = extract_digits(value, @mutable digits[..], 0u64);
+            match count > 20u64 || count > out.length - pos {
+                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                _ -> {
+                    write_rev(@digits[..], count, out, pos, 0u64);
+                    |cw|::WriteNameResult { ok: true, len: pos + count }
+                }
+            }
+        }
+    }
+
+    machine extract_digits(
+        v: u64,
+        buf: @mutable [u8],
+        n: u64
+    ) -> u64
+        requires buf.length == 20u64
+        requires n <= 20u64
+        terminates?
+    {
+        transition n == 0u64 || (v > 0u64 && n < 20u64) {
+            true -> {
+                let d: u64 = v % 10u64;
+                buf[n] = 48u8 + (d as u8);
+                extract_digits(v / 10u64, buf, n + 1u64)
+            },
+            _ -> n
+        }
+    }
+
+    machine write_rev(
+        buf: @[u8],
+        count: u64,
+        dst: @mutable [u8],
+        base: u64,
+        i: u64
+    )
+        requires count <= buf.length
+        requires base <= dst.length
+        requires count <= dst.length - base
+        requires i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let src_idx: u64 = (count - 1u64) - i;
+                dst[base + i] = buf[src_idx];
+                write_rev(buf, count, dst, base, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+machine append_literal(
+    dst: @mutable [u8],
+    pos: u64,
+    src: @[u8]
+) -> |cw|::WriteNameResult
+    terminates?
+{
+    match pos > dst.length || src.length > dst.length - pos {
+        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+        _ -> {
+            copy_bytes(@mutable dst[pos..pos + src.length], src, 0u64);
+            |cw|::WriteNameResult { ok: true, len: pos + src.length }
+        }
+    }
+}
+
+// Mirrors `output_directory.rs::acquire` occupant marker layout:
+// `omega-build-directory-occupant 1\nroot <root>\npid <pid>\nhost <host>\nunix_ms <unix_ms>\n`.
+public machine format_occupant_record(
+    root: @[u8],
+    pid: u64,
+    host: @[u8],
+    unix_ms: u64,
+    out: @mutable [u8]
+) -> |cw|::WriteNameResult
+    terminates?
+{
+    let hdr: [u8; 38] = occupant_prefix();
+    let pid_lbl: [u8; 5] = "\npid ";
+    let host_lbl: [u8; 6] = "\nhost ";
+    let ts_lbl: [u8; 9] = "\nunix_ms ";
+    let nl: [u8; 1] = "\n";
+    let w0: |cw|::WriteNameResult = append_literal(out, 0u64, @hdr[..]);
+    match !w0.ok {
+        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+        _ -> {
+            let w1: |cw|::WriteNameResult = append_literal(out, w0.len, root);
+            match !w1.ok {
+                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                _ -> {
+                    let w2: |cw|::WriteNameResult = append_literal(out, w1.len, @pid_lbl[..]);
+                    match !w2.ok {
+                        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                        _ -> {
+                            let w3: |cw|::WriteNameResult = write_u64_decimal(pid, out, w2.len);
+                            match !w3.ok {
+                                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                                _ -> {
+                                    let w4: |cw|::WriteNameResult = append_literal(out, w3.len, @host_lbl[..]);
+                                    match !w4.ok {
+                                        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                                        _ -> {
+                                            let w5: |cw|::WriteNameResult = append_literal(out, w4.len, host);
+                                            match !w5.ok {
+                                                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                                                _ -> {
+                                                    let w6: |cw|::WriteNameResult = append_literal(out, w5.len, @ts_lbl[..]);
+                                                    match !w6.ok {
+                                                        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                                                        _ -> {
+                                                            let w7: |cw|::WriteNameResult = write_u64_decimal(unix_ms, out, w6.len);
+                                                            match !w7.ok {
+                                                                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                                                                _ -> append_literal(out, w7.len, @nl[..])
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `contents.lines().skip(1).collect::<Vec<_>>().join(", ")` for `.omega-occupant` diagnostics.
+public machine format_occupant_detail(
+    contents: @[u8],
+    out: @mutable [u8]
+) -> |cw|::WriteNameResult
+    terminates?
+{
+    let first_nl: u64 = find_nl(contents, 0u64);
+    match first_nl >= contents.length {
+        true -> |cw|::WriteNameResult { ok: true, len: 0u64 },
+        _ -> join_lines(contents, first_nl + 1u64, out, 0u64, false)
+    }
+
+    machine find_nl(
+        s: @[u8],
+        i: u64
+    ) -> u64
+        requires i <= s.length
+        terminates?
+    {
+        transition i < s.length {
+            true ->
+                match s[i] == 10u8 {
+                    true -> i,
+                    _ -> find_nl(s, i + 1u64)
+                },
+            _ -> s.length
+        }
+    }
+
+    machine join_lines(
+        s: @[u8],
+        i: u64,
+        dst: @mutable [u8],
+        pos: u64,
+        wrote_any: bool
+    ) -> |cw|::WriteNameResult
+        requires i <= s.length
+        requires pos <= dst.length
+        terminates?
+    {
+        transition i < s.length {
+            true -> {
+                let nl_pos: u64 = find_nl(s, i);
+                match nl_pos < i || nl_pos > s.length {
+                    true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                    _ -> {
+                        let line_end: u64 = match nl_pos > i && s[nl_pos - 1u64] == 13u8 {
+                            true -> nl_pos - 1u64,
+                            _ -> nl_pos
+                        };
+                        let next_i: u64 = match nl_pos < s.length {
+                            true -> nl_pos + 1u64,
+                            _ -> s.length
+                        };
+                        let sep: [u8; 2] = ", ";
+                        let after_sep: |cw|::WriteNameResult = match wrote_any {
+                            true -> append_literal(dst, pos, @sep[..]),
+                            _ -> |cw|::WriteNameResult { ok: true, len: pos }
+                        };
+                        match !after_sep.ok || after_sep.len > dst.length {
+                            true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                            _ -> {
+                                let after_line: |cw|::WriteNameResult = append_literal(dst, after_sep.len, @s[i..line_end]);
+                                match !after_line.ok || after_line.len > dst.length {
+                                    true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                                    _ -> join_lines(s, next_i, dst, after_line.len, true)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> |cw|::WriteNameResult { ok: true, len: pos }
+        }
+    }
+}
+
+// Mirrors `output_directory.rs::base(root, requested)`: uses `requested` when non-empty,
+// otherwise `<parent(root)>/build` (or `build` when `root` has no parent separator).
+public machine default_build_dir_path(
+    root: @[u8],
+    requested: @[u8],
+    out: @mutable [u8]
+) -> |cw|::WriteNameResult
+    terminates?
+{
+    let build_seg: [u8; 5] = "build";
+    let slash_build: [u8; 6] = "/build";
+    match requested.length > 0u64 {
+        true -> append_literal(out, 0u64, requested),
+        _ -> {
+            let last_sep: u64 = find_last_sep(root, 0u64, root.length);
+            match last_sep >= root.length {
+                true -> append_literal(out, 0u64, @build_seg[..]),
+                _ ->
+                    match last_sep == 0u64 {
+                        true -> append_literal(out, 0u64, @slash_build[..]),
+                        _ -> {
+                            let w0: |cw|::WriteNameResult = append_literal(out, 0u64, @root[0u64..last_sep]);
+                            match !w0.ok {
+                                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                                _ -> append_literal(out, w0.len, @slash_build[..])
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine find_last_sep(
+        p: @[u8],
+        i: u64,
+        best: u64
+    ) -> u64
+        requires i <= p.length
+        requires best <= p.length
+        terminates?
+    {
+        transition i < p.length {
+            true -> {
+                let next_best: u64 = match p[i] == 47u8 || p[i] == 92u8 {
+                    true -> i,
+                    _ -> best
+                };
+                find_last_sep(p, i + 1u64, next_best)
+            },
+            _ -> best
+        }
+    }
+}
