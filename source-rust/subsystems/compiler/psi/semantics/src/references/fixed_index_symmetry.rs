@@ -19,14 +19,15 @@ type SingleMasks = HashMap<DescriptorLocation, u64, BuildIndexHasher>;
 type PairMasks = HashMap<(DescriptorLocation, DescriptorLocation, u8), u64, BuildIndexHasher>;
 
 pub(crate) struct FixedIndexSymmetry {
-    /// Disjoint non-empty bitmasks partitioning `0..64`.
-    classes: Vec<u64>,
+    /// Disjoint non-empty bitmasks partitioning `0..64` in `classes[..class_count]`.
+    classes: [u64; 64],
+    class_count: usize,
     /// Class index for each index `0..64`.
     class_of: [u8; 64],
     /// Indices `< 64` that appear in any `flow` or `contents` location or range.
     touched_small: u64,
-    /// Indices `>= 64` that appear explicitly in `flow` or `contents`.
-    touched_large: BTreeSet<u64>,
+    /// Sorted unique indices `>= 64` that appear explicitly in `flow` or `contents`.
+    touched_large: Vec<u64>,
     /// Conservative flag when a `FixedRange` reaches `>= 64`.
     touched_large_range: bool,
 }
@@ -42,11 +43,14 @@ impl FixedIndexSymmetry {
         flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
         contents: &[(DescriptorPosition, DescriptorLocation)],
     ) -> Self {
+        let mut classes = [0u64; 64];
+        classes[0] = !0u64;
         let mut this = Self {
-            classes: vec![!0u64],
+            classes,
+            class_count: 1,
             class_of: [0; 64],
             touched_small: 0,
-            touched_large: BTreeSet::new(),
+            touched_large: Vec::new(),
             touched_large_range: false,
         };
         let mut single_masks = SingleMasks::default();
@@ -86,7 +90,9 @@ impl FixedIndexSymmetry {
             cursor = end;
         }
 
-        for (class_id, &mask) in this.classes.iter().enumerate() {
+        this.touched_large.sort_unstable();
+        this.touched_large.dedup();
+        for (class_id, &mask) in this.classes[..this.class_count].iter().enumerate() {
             let mut bits = mask;
             while bits != 0 {
                 let idx = bits.trailing_zeros() as usize;
@@ -99,7 +105,7 @@ impl FixedIndexSymmetry {
 
     #[inline]
     fn all_singletons(&self) -> bool {
-        self.classes.len() == 64
+        self.class_count == 64
     }
 
     #[inline]
@@ -107,7 +113,7 @@ impl FixedIndexSymmetry {
         if index < 64 {
             (self.touched_small & (1u64 << index)) != 0
         } else {
-            self.touched_large_range || self.touched_large.contains(&index)
+            self.touched_large_range || self.touched_large.binary_search(&index).is_ok()
         }
     }
 
@@ -129,13 +135,17 @@ impl FixedIndexSymmetry {
         if mask == 0 || mask == !0u64 || self.all_singletons() {
             return;
         }
-        let existing = self.classes.len();
+        let existing = self.class_count;
         for idx in 0..existing {
             let class = self.classes[idx];
+            if class.count_ones() <= 1 {
+                continue;
+            }
             let inside = class & mask;
             if inside != 0 && inside != class {
                 self.classes[idx] = inside;
-                self.classes.push(class & !mask);
+                self.classes[self.class_count] = class & !mask;
+                self.class_count += 1;
             }
         }
     }
@@ -167,7 +177,7 @@ impl FixedIndexSymmetry {
                             single_offset = offset;
                         }
                     } else {
-                        self.touched_large.insert(index);
+                        self.touched_large.push(index);
                         count = 2;
                     }
                     count += 1;
@@ -208,7 +218,7 @@ impl FixedIndexSymmetry {
                         self.touched_small |= bit;
                         small_mask |= bit;
                     } else {
-                        self.touched_large.insert(index);
+                        self.touched_large.push(index);
                     }
                 }
                 DescriptorPathSegment::FixedRange { start, end } => {
@@ -226,6 +236,9 @@ impl FixedIndexSymmetry {
     }
 
     fn record_single_slice(&mut self, locs: &[DescriptorLocation], masks: &mut SingleMasks) {
+        if locs.is_empty() {
+            return;
+        }
         self.record_single_iter(locs.iter(), masks);
     }
 
@@ -374,7 +387,7 @@ impl FixedIndexSymmetry {
                         self.touched_small |= bit;
                         small_mask |= bit;
                     } else {
-                        self.touched_large.insert(index);
+                        self.touched_large.push(index);
                     }
                 }
                 DescriptorPathSegment::FixedRange { start, end } => {
@@ -564,8 +577,10 @@ pub(crate) fn group_symmetric_slots<'t>(
     symmetry: &FixedIndexSymmetry,
 ) -> Vec<SlotSymmetryGroup<'t>> {
     let mut groups: Vec<SlotSymmetryGroup<'t>> = Vec::with_capacity(slots.len());
-    let mut by_swap_key: BTreeMap<(Vec<DescriptorPathSegment>, u8), usize> = BTreeMap::new();
-    let mut by_tail_key: BTreeMap<Vec<DescriptorPathSegment>, usize> = BTreeMap::new();
+    let mut by_swap_key: HashMap<(Vec<DescriptorPathSegment>, u8), usize, BuildIndexHasher> =
+        HashMap::default();
+    let mut by_tail_key: HashMap<Vec<DescriptorPathSegment>, usize, BuildIndexHasher> =
+        HashMap::default();
 
     for path in slots {
         let mut index_count = 0usize;

@@ -1,0 +1,310 @@
+// 1:1 Omega port of exact fixed-array index symmetry partition refinement
+// from `psi/semantics/src/references/fixed_index_symmetry.rs`:
+// - `range_mask`
+// - `access_bits` & `binding_tag`
+// - `refine_mask` & `split_singletons` (64-element disjoint bitmask partition)
+// - `build_class_of` & `class_size` & `popcount_u64`
+// - `swap_fixed_index_path`
+
+public const MAX_CLASSES: u64 = 64u64;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+public const ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
+
+public const SOURCE_LOCATION: u32 = 1u32;
+public const SOURCE_CONTENTS: u32 = 2u32;
+public const SOURCE_UNAVAILABLE: u32 = 3u32;
+
+public const SEG_OTHER: u32 = 0u32;
+public const SEG_FIXED_INDEX: u32 = 1u32;
+
+public data PathSeg [copy] {
+    kind: u32;
+    value: u64;
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of `popcount` for `u64` masks.
+public machine popcount_u64(
+    mask: u64
+) -> u32 {
+    count(mask, 0u64, 0u64) as u32
+
+    machine count(
+        m: u64,
+        bit: u64,
+        acc: u64
+    ) -> u64
+        requires bit <= 64u64 && acc <= bit
+        ensures result <= 64u64
+        terminates by 64u64 - bit
+    {
+        transition bit < 64u64 {
+            true -> {
+                let inc: u64 = match (m & bit_u64(bit)) != 0u64 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                count(m, bit + 1u64, acc + inc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+/// 1:1 port of `fixed_index_symmetry::range_mask`.
+public machine range_mask(
+    start: u64,
+    end: u64
+) -> u64 {
+    let lo: u64 = match start < 64u64 {
+        true -> start,
+        _ -> 64u64
+    };
+    let hi: u64 = match end < 64u64 {
+        true -> end,
+        _ -> 64u64
+    };
+    match lo >= hi {
+        true -> 0u64,
+        _ -> fill(lo, hi, 0u64)
+    }
+
+    machine fill(
+        i: u64,
+        hi: u64,
+        acc: u64
+    ) -> u64
+        requires i <= hi && hi <= 64u64
+        terminates by hi - i
+    {
+        transition i < hi {
+            true -> fill(i + 1u64, hi, acc | bit_u64(i)),
+            _ -> acc
+        }
+    }
+}
+
+/// 1:1 port of `fixed_index_symmetry::access_bits`.
+public machine access_bits(
+    access: u32
+) -> u32
+    ensures result <= 3u32
+{
+    match access == ACCESS_SHARED_BORROW {
+        true -> 1u32,
+        _ ->
+            match access == ACCESS_MUTABLE_BORROW {
+                true -> 2u32,
+                _ ->
+                    match access == ACCESS_WRITE_ONLY_BORROW {
+                        true -> 3u32,
+                        _ -> 0u32
+                    }
+            }
+    }
+}
+
+/// 1:1 port of `fixed_index_symmetry::binding_tag`.
+public machine binding_tag(
+    access: u32,
+    source_access: u32,
+    source_kind: u32
+) -> u32 {
+    let sk: u32 = match source_kind == SOURCE_LOCATION {
+        true -> 1u32,
+        _ ->
+            match source_kind == SOURCE_CONTENTS {
+                true -> 2u32,
+                _ -> 3u32
+            }
+    };
+    access_bits(access) | (access_bits(source_access) * 4u32) | (sk * 16u32)
+}
+
+/// 1:1 port of `FixedIndexSymmetry::refine_mask`.
+/// Splits every existing equivalence class in `classes[0..class_count]` that
+/// properly overlaps `mask`, returning the updated `class_count`.
+public machine refine_mask(
+    classes: @mutable [u64],
+    class_count: u64,
+    mask: u64
+) -> u64
+    requires classes.length == MAX_CLASSES && class_count <= MAX_CLASSES
+    ensures result <= MAX_CLASSES
+{
+    match mask == 0u64 || mask == ~0u64 || class_count == MAX_CLASSES {
+        true -> class_count,
+        _ -> sweep(classes, class_count, class_count, mask, 0u64)
+    }
+
+    machine sweep(
+        classes: @mutable [u64],
+        existing: u64,
+        count: u64,
+        mask: u64,
+        idx: u64
+    ) -> u64
+        requires classes.length == MAX_CLASSES && existing <= MAX_CLASSES && count <= MAX_CLASSES && idx <= existing
+        ensures result <= MAX_CLASSES
+        terminates by existing - idx
+    {
+        transition idx < existing {
+            true -> {
+                let c: u64 = classes[idx];
+                let inside: u64 = c & mask;
+                match inside != 0u64 && inside != c && count < MAX_CLASSES {
+                    true -> {
+                        classes[idx] = inside;
+                        classes[count] = c & ~mask;
+                        sweep(classes, existing, count + 1u64, mask, idx + 1u64)
+                    },
+                    _ -> sweep(classes, existing, count, mask, idx + 1u64)
+                }
+            },
+            _ -> count
+        }
+    }
+}
+
+/// 1:1 port of `FixedIndexSymmetry::split_singletons`.
+public machine split_singletons(
+    classes: @mutable [u64],
+    class_count: u64,
+    mask: u64
+) -> u64
+    requires classes.length == MAX_CLASSES && class_count <= MAX_CLASSES
+    ensures result <= MAX_CLASSES
+{
+    step(classes, class_count, mask, 0u64)
+
+    machine step(
+        classes: @mutable [u64],
+        count: u64,
+        mask: u64,
+        bit: u64
+    ) -> u64
+        requires classes.length == MAX_CLASSES && count <= MAX_CLASSES && bit <= 64u64
+        ensures result <= MAX_CLASSES
+        terminates by 64u64 - bit
+    {
+        transition bit < 64u64 && count < MAX_CLASSES {
+            true -> {
+                let b: u64 = bit_u64(bit);
+                let next_count: u64 = match (mask & b) != 0u64 {
+                    true -> refine_mask(classes, count, b),
+                    _ -> count
+                };
+                step(classes, next_count, mask, bit + 1u64)
+            },
+            _ -> count
+        }
+    }
+}
+
+/// Builds the dense `class_of[0..64]` lookup table from `classes[0..class_count]`.
+public machine build_class_of(
+    classes: @[u64],
+    class_count: u64,
+    class_of: @mutable [u32]
+)
+    requires classes.length == MAX_CLASSES && class_of.length == MAX_CLASSES && class_count <= MAX_CLASSES
+{
+    let _done: u64 = walk_classes(classes, class_count, class_of, 0u64);
+
+    machine fill_bits(
+        mask: u64,
+        cid: u32,
+        class_of: @mutable [u32],
+        bit: u64
+    ) -> u64
+        requires class_of.length == MAX_CLASSES && bit <= 64u64
+        terminates by 64u64 - bit
+    {
+        transition bit < 64u64 {
+            true -> {
+                match (mask & bit_u64(bit)) != 0u64 {
+                    true -> {
+                        class_of[bit] = cid;
+                    },
+                    _ -> {
+                    }
+                };
+                fill_bits(mask, cid, class_of, bit + 1u64)
+            },
+            _ -> bit
+        }
+    }
+
+    machine walk_classes(
+        classes: @[u64],
+        class_count: u64,
+        class_of: @mutable [u32],
+        cid: u64
+    ) -> u64
+        requires classes.length == MAX_CLASSES && class_of.length == MAX_CLASSES && class_count <= MAX_CLASSES && cid <= class_count
+        terminates by class_count - cid
+    {
+        transition cid < class_count {
+            true -> {
+                let _f: u64 = fill_bits(classes[cid], cid as u32, class_of, 0u64);
+                walk_classes(classes, class_count, class_of, cid + 1u64)
+            },
+            _ -> cid
+        }
+    }
+}
+
+/// 1:1 port of `swap_fixed_index` over a path slice.
+public machine swap_fixed_index_path(
+    src: @[PathSeg],
+    dst: @mutable [PathSeg],
+    a: u64,
+    b: u64
+)
+    requires src.length <= dst.length
+{
+    let _done: u64 = copy(src, dst, a, b, 0u64);
+
+    machine copy(
+        src: @[PathSeg],
+        dst: @mutable [PathSeg],
+        a: u64,
+        b: u64,
+        i: u64
+    ) -> u64
+        requires src.length <= dst.length && i <= src.length
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true -> {
+                let seg: PathSeg = src[i];
+                let out_seg: PathSeg = match seg.kind == SEG_FIXED_INDEX {
+                    true ->
+                        match seg.value == a {
+                            true -> PathSeg { kind: SEG_FIXED_INDEX, value: b },
+                            _ ->
+                                match seg.value == b {
+                                    true -> PathSeg { kind: SEG_FIXED_INDEX, value: a },
+                                    _ -> seg
+                                }
+                        },
+                    _ -> seg
+                };
+                dst[i] = out_seg;
+                copy(src, dst, a, b, i + 1u64)
+            },
+            _ -> i
+        }
+    }
+}

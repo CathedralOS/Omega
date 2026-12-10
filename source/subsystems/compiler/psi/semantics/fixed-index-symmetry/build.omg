@@ -1,0 +1,8 @@
+use fixed_index_symmetry_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "fixed_index_symmetry" };
+    _ = builder.tests.group::<|test|::FixedIndexSymmetryTests::run>();
+}
