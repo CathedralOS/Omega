@@ -40,30 +40,31 @@ pub fn foreign_argument_registers(
     call: &LegalizedNormalizedForeignCall,
 ) -> Vec<(usize, MachineRegister)> {
     let operands = call.binding.operand_placements();
-    let mut parameters = operands
-        .iter()
-        .enumerate()
-        .filter(|(position, _)| {
-            !call.callbacks.iter().any(|callback| {
-                usize::try_from(callback.application.native_ordinal)
-                    .ok()
-                    .map(|ordinal| call.binding.operand_for_native_ordinal(ordinal))
-                    == Some(*position)
-                    && matches!(callback.destination, NativePlace::Parameter(_))
-            })
+    let is_callback_param = |position: usize| {
+        call.callbacks.iter().any(|callback| {
+            usize::try_from(callback.application.native_ordinal)
+                .ok()
+                .map(|ordinal| call.binding.operand_for_native_ordinal(ordinal))
+                == Some(position)
+                && matches!(callback.destination, NativePlace::Parameter(_))
         })
-        .collect::<Vec<_>>();
-    parameters.sort_by_key(|(_, placement)| placement.shape.class == ValueClass::Float);
-    parameters
-        .into_iter()
-        .flat_map(|(position, placement)| {
-            placement.locations.iter().filter_map(move |location| {
-                location
-                    .direct_register()
-                    .map(|register| (position, register))
-            })
-        })
-        .collect()
+    };
+    let mut registers = Vec::with_capacity(operands.len());
+    for want_float in [false, true] {
+        for (position, placement) in operands.iter().enumerate() {
+            if (placement.shape.class == ValueClass::Float) != want_float
+                || is_callback_param(position)
+            {
+                continue;
+            }
+            for location in &placement.locations {
+                if let Some(register) = location.direct_register() {
+                    registers.push((position, register));
+                }
+            }
+        }
+    }
+    registers
 }
 
 /// The encoded memory effect indexes register operands after ABI ordering.

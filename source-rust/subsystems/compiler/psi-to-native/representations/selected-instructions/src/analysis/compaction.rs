@@ -15,7 +15,6 @@ use crate::{
     SelectedMemoryAccessRole, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
     terminator_instruction_mut, terminator_successors, terminator_successors_mut,
 };
-use std::collections::HashSet;
 
 pub fn prune_dead_metadata(function: &mut SelectedFunction) {
     let mut live_insts = DenseIdSet::with_capacity(
@@ -47,7 +46,7 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
         .local_storage_slots
         .iter()
         .any(|slot| is_prunable_slot(slot.id));
-    let mut live_slots = HashSet::new();
+    let mut live_slots = Vec::new();
 
     for block in &function.blocks {
         for inst in block_instructions(block) {
@@ -56,7 +55,7 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
                 live_vregs.insert(op.virtual_register.0);
             }
             if has_prunable_slots && let Some(slot) = inst.kind.local_slot() {
-                live_slots.insert(slot);
+                live_slots.push(slot);
             }
         }
         for succ in terminator_successors(&block.terminator) {
@@ -74,13 +73,13 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
                             destination,
                             ..
                         } => {
-                            live_slots.insert(destination);
+                            live_slots.push(destination);
                             if let crate::SelectedAddressBase::Local(s) = base {
-                                live_slots.insert(s);
+                                live_slots.push(s);
                             }
                         }
                         crate::SelectedStructuralTransport::WholeValue { destination, .. } => {
-                            live_slots.insert(destination);
+                            live_slots.push(destination);
                         }
                         crate::SelectedStructuralTransport::Unused => {}
                     }
@@ -88,7 +87,7 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
                 if let Some(case) = &succ.structural_case
                     && let SelectedCaseDispatchSource::Local { slot } = case.source
                 {
-                    live_slots.insert(slot);
+                    live_slots.push(slot);
                 }
             }
         }
@@ -100,13 +99,15 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
             | SelectedMemoryAccessRole::WriteLocal { slot }
             | SelectedMemoryAccessRole::AddressLocal { slot } = access.role
             {
-                live_slots.insert(slot);
+                live_slots.push(slot);
             }
         }
+        live_slots.sort_unstable();
+        live_slots.dedup();
 
-        function
-            .local_storage_slots
-            .retain(|slot| !is_prunable_slot(slot.id) || live_slots.contains(&slot.id));
+        function.local_storage_slots.retain(|slot| {
+            !is_prunable_slot(slot.id) || live_slots.binary_search(&slot.id).is_ok()
+        });
     }
 
     // Also retain any register referenced by a surviving SpillAddress origin.
