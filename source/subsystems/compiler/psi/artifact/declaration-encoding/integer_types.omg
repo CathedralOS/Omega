@@ -1,0 +1,304 @@
+/*
+1:1 Omega port of `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/integer_types.rs`.
+Maintains a flat sorted table of closed fixed-width integer descriptors recorded
+during declaration encoding (replacing BTreeMap with a tiny sorted array).
+*/
+
+use error.omg as err;
+
+public const INT_SIGN_UNSIGNED: u8 = 0u8;
+public const INT_SIGN_SIGNED: u8 = 1u8;
+
+public const INT_WIDTH_UNBOUNDED: u8 = 0u8;
+public const INT_WIDTH_FIXED: u8 = 1u8;
+public const INT_WIDTH_ADDRESS: u8 = 2u8;
+
+public const INT_MAX_TYPES: u64 = 16u64;
+
+public data IntegerTypeSpec [copy] {
+    sign: u8;
+    width_kind: u8;
+    bits: u16;
+}
+
+public data ClosedIntegerSpec [copy] {
+    sign: u8;
+    bits: u16;
+    is_address: bool;
+}
+
+public data EncodedIntegerEntry [copy] {
+    key: IntegerTypeSpec;
+    closed: ClosedIntegerSpec;
+}
+
+public data EncodedIntegerTypesTable {
+    entries: [EncodedIntegerEntry; 16];
+    len: u64;
+}
+
+public data IntegerLookupResult [copy] {
+    status: u8;
+    closed: ClosedIntegerSpec;
+}
+
+public machine encoded_integer_types_new(
+) -> EncodedIntegerTypesTable
+    reaches none
+    terminates?
+{
+    mutable tbl: EncodedIntegerTypesTable;
+    tbl.len = 0u64;
+    tbl
+}
+
+machine int_key_pack(
+    t: IntegerTypeSpec
+) -> u32
+    reaches none
+    terminates?
+{
+    (((t.sign as u32) <<% 24u32) | ((t.width_kind as u32) <<% 16u32)) | (t.bits as u32)
+}
+
+machine int_close(
+    t: IntegerTypeSpec
+) -> IntegerLookupResult
+    reaches none
+    terminates?
+{
+    transition t.width_kind == INT_WIDTH_UNBOUNDED {
+        true ->
+            IntegerLookupResult {
+                status: |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
+                closed: ClosedIntegerSpec { sign: t.sign, bits: 0u16, is_address: false }
+            },
+        _ -> {
+            transition t.width_kind == INT_WIDTH_ADDRESS {
+                true -> IntegerLookupResult {
+                        status: |err|::CODEC_OK,
+                        closed: ClosedIntegerSpec { sign: t.sign, bits: 0u16, is_address: true }
+                    },
+                _ -> {
+                    transition t.bits == 8u16 || t.bits == 16u16 || t.bits == 32u16 || t.bits == 64u16 || t.bits == 128u16 {
+                        true -> IntegerLookupResult {
+                                status: |err|::CODEC_OK,
+                                closed: ClosedIntegerSpec { sign: t.sign, bits: t.bits, is_address: false }
+                            },
+                        _ ->
+                            IntegerLookupResult {
+                                status: |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
+                                closed: ClosedIntegerSpec { sign: t.sign, bits: t.bits, is_address: false }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine int_lb(
+    tbl: @EncodedIntegerTypesTable,
+    lo: u64,
+    hi: u64,
+    packed: u32
+) -> u64
+    requires lo <= hi && hi <= INT_MAX_TYPES
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition int_key_pack(tbl.entries[mid].key) < packed {
+                true -> int_lb(tbl, mid + 1u64, hi, packed),
+                _ -> int_lb(tbl, lo, mid, packed)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine int_shift(
+    tbl: @mutable EncodedIntegerTypesTable,
+    pos: u64,
+    idx: u64
+)
+    requires pos <= idx && idx < INT_MAX_TYPES
+    reaches none
+    terminates?
+{
+    transition idx > pos {
+        true -> {
+            tbl.entries[idx] = tbl.entries[idx - 1u64];
+            int_shift(tbl, pos, idx - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine encoded_integer_types_record(
+    tbl: @mutable EncodedIntegerTypesTable,
+    integer: IntegerTypeSpec
+) -> u8
+    reaches none
+    terminates?
+{
+    transition integer.width_kind == INT_WIDTH_UNBOUNDED {
+        true -> |err|::CODEC_OK,
+        _ -> {
+            let n: u64 = tbl.len;
+            transition n <= INT_MAX_TYPES {
+                true -> {
+                    let packed: u32 = int_key_pack(integer);
+                    let pos: u64 = int_lb(tbl, 0u64, n, packed);
+                    let exists: bool = match pos < n {
+                        true -> int_key_pack(tbl.entries[pos].key) == packed,
+                        _ -> false
+                    };
+                    transition exists {
+                        true -> |err|::CODEC_OK,
+                        _ -> {
+                            let closed_res: IntegerLookupResult = int_close(integer);
+                            transition closed_res.status != |err|::CODEC_OK {
+                                true -> closed_res.status,
+                                _ -> {
+                                    transition n < INT_MAX_TYPES {
+                                        true -> {
+                                            int_shift(tbl, pos, n);
+                                            tbl.entries[pos] = EncodedIntegerEntry { key: integer, closed: closed_res.closed };
+                                            tbl.len = n + 1u64;
+                                            |err|::CODEC_OK
+                                        },
+                                        _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+            }
+        }
+    }
+}
+
+machine int_merge_loop(
+    dst: @mutable EncodedIntegerTypesTable,
+    src: @EncodedIntegerTypesTable,
+    i: u64,
+    n: u64
+) -> u8
+    requires n <= INT_MAX_TYPES && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            let entry: EncodedIntegerEntry = src.entries[i];
+            let dlen: u64 = dst.len;
+            transition dlen <= INT_MAX_TYPES {
+                true -> {
+                    let packed: u32 = int_key_pack(entry.key);
+                    let pos: u64 = int_lb(dst, 0u64, dlen, packed);
+                    transition pos < dlen {
+                        true -> {
+                            transition int_key_pack(dst.entries[pos].key) == packed {
+                                true -> {
+                                    dst.entries[pos].closed = entry.closed;
+                                    int_merge_loop(dst, src, i + 1u64, n)
+                                },
+                                _ -> {
+                                    transition dlen < INT_MAX_TYPES {
+                                        true -> {
+                                            int_shift(dst, pos, dlen);
+                                            dst.entries[pos] = entry;
+                                            dst.len = dlen + 1u64;
+                                            int_merge_loop(dst, src, i + 1u64, n)
+                                        },
+                                        _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            transition dlen < INT_MAX_TYPES {
+                                true -> {
+                                    int_shift(dst, pos, dlen);
+                                    dst.entries[pos] = entry;
+                                    dst.len = dlen + 1u64;
+                                    int_merge_loop(dst, src, i + 1u64, n)
+                                },
+                                _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+                            }
+                        }
+                    }
+                },
+                _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+            }
+        },
+        _ -> |err|::CODEC_OK
+    }
+}
+
+public machine encoded_integer_types_merge(
+    dst: @mutable EncodedIntegerTypesTable,
+    src: @EncodedIntegerTypesTable
+) -> u8
+    reaches none
+    terminates?
+{
+    transition src.len <= INT_MAX_TYPES {
+        true -> int_merge_loop(dst, src, 0u64, src.len),
+        _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+    }
+}
+
+public machine encoded_integer_types_lookup(
+    tbl: @EncodedIntegerTypesTable,
+    integer: IntegerTypeSpec
+) -> IntegerLookupResult
+    reaches none
+    terminates?
+{
+    transition integer.width_kind == INT_WIDTH_UNBOUNDED {
+        true ->
+            IntegerLookupResult {
+                status: |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
+                closed: ClosedIntegerSpec { sign: integer.sign, bits: 0u16, is_address: false }
+            },
+        _ -> {
+            let n: u64 = tbl.len;
+            transition n <= INT_MAX_TYPES {
+                true -> {
+                    let packed: u32 = int_key_pack(integer);
+                    let pos: u64 = int_lb(tbl, 0u64, n, packed);
+                    transition pos < n {
+                        true -> {
+                            transition int_key_pack(tbl.entries[pos].key) == packed {
+                                true -> IntegerLookupResult { status: |err|::CODEC_OK, closed: tbl.entries[pos].closed },
+                                _ ->
+                                    IntegerLookupResult {
+                                        status: |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                        closed: ClosedIntegerSpec { sign: 0u8, bits: 0u16, is_address: false }
+                                    }
+                            }
+                        },
+                        _ ->
+                            IntegerLookupResult {
+                                status: |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                closed: ClosedIntegerSpec { sign: 0u8, bits: 0u16, is_address: false }
+                            }
+                    }
+                },
+                _ ->
+                    IntegerLookupResult {
+                        status: |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        closed: ClosedIntegerSpec { sign: 0u8, bits: 0u16, is_address: false }
+                    }
+            }
+        }
+    }
+}

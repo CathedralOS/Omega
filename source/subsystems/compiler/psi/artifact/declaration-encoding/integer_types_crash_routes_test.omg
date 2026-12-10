@@ -1,0 +1,162 @@
+// Unit & parity tests for `integer_types.omg` and `crash_routes.omg`.
+
+use error.omg as err;
+use wire.omg as w;
+use integer_types.omg as it;
+use crash_routes.omg as cr;
+
+public data IntCrashTestBufs {
+    ints_a: |it|::EncodedIntegerTypesTable;
+    ints_b: |it|::EncodedIntegerTypesTable;
+    routes: |cr|::CrashRouteTable;
+    decoded: |cr|::CrashRouteTable;
+    bytes: [u8; 128];
+}
+
+public trait IntCrashTests {
+    machine run(
+        bufs: @mutable IntCrashTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data IntCrashTestFn = machine(bufs: @mutable IntCrashTestBufs) crashes? Trap terminates?;
+
+public machine with_int_crash_bufs<const Test: IntCrashTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: IntCrashTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_ok(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_encoded_integer_types_record_merge_and_refusals(
+    bufs: @mutable IntCrashTestBufs
+)
+    satisfies IntCrashTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.ints_a = |it|::encoded_integer_types_new();
+    bufs.ints_b = |it|::encoded_integer_types_new();
+
+    let u64_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
+        sign: |it|::INT_SIGN_UNSIGNED,
+        width_kind: |it|::INT_WIDTH_FIXED,
+        bits: 64u16
+    };
+    let i32_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
+        sign: |it|::INT_SIGN_SIGNED,
+        width_kind: |it|::INT_WIDTH_FIXED,
+        bits: 32u16
+    };
+    let usize_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
+        sign: |it|::INT_SIGN_UNSIGNED,
+        width_kind: |it|::INT_WIDTH_ADDRESS,
+        bits: 0u16
+    };
+    let unb_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
+        sign: |it|::INT_SIGN_SIGNED,
+        width_kind: |it|::INT_WIDTH_UNBOUNDED,
+        bits: 0u16
+    };
+    let bad_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
+        sign: |it|::INT_SIGN_UNSIGNED,
+        width_kind: |it|::INT_WIDTH_FIXED,
+        bits: 24u16
+    };
+
+    // Positive: record fixed, address, duplicate idempotent, unbounded ignored on record.
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, u64_t) == |err|::CODEC_OK);
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, u64_t) == |err|::CODEC_OK);
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, unb_t) == |err|::CODEC_OK);
+    assert_ok(bufs.ints_a.len == 1u64);
+
+    // Negative 1: unsupported fixed bit width refused on record.
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, bad_t) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+
+    // Negative 2: unbounded integer refused on lookup.
+    assert_ok(|it|::encoded_integer_types_lookup(@bufs.ints_a, unb_t).status == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+
+    // Negative 3: unrecorded fixed integer refused on lookup.
+    assert_ok(|it|::encoded_integer_types_lookup(@bufs.ints_a, i32_t).status == |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    // Positive: merge second table with i32 + usize + duplicate u64.
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_b, i32_t) == |err|::CODEC_OK);
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_b, usize_t) == |err|::CODEC_OK);
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_b, u64_t) == |err|::CODEC_OK);
+    assert_ok(|it|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
+    assert_ok(bufs.ints_a.len == 3u64);
+
+    let r_i32: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, i32_t);
+    let r_usize: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, usize_t);
+    assert_ok(r_i32.status == |err|::CODEC_OK && r_i32.closed.bits == 32u16 && r_i32.closed.sign == |it|::INT_SIGN_SIGNED);
+    assert_ok(r_usize.status == |err|::CODEC_OK && r_usize.closed.is_address);
+}
+
+public machine test_crash_routes_canonical_and_wire_roundtrip(
+    bufs: @mutable IntCrashTestBufs
+)
+    satisfies IntCrashTests::run
+    crashes? Trap
+    terminates?
+{
+    // Positive: Trap -> [Predicate(10), Predicate(20)], Abort -> [Truth].
+    bufs.routes.guards[0] = |cr|::CrashGuardSpec { tag: |cr|::GUARD_PREDICATE, predicate_key: 10u64 };
+    bufs.routes.guards[1] = |cr|::CrashGuardSpec { tag: |cr|::GUARD_PREDICATE, predicate_key: 20u64 };
+    bufs.routes.guards[2] = |cr|::CrashGuardSpec { tag: |cr|::GUARD_TRUTH, predicate_key: 0u64 };
+    bufs.routes.guards_len = 3u64;
+    bufs.routes.buckets[0] = |cr|::CrashBucketSpec {
+        cause: |cr|::CRASH_CAUSE_TRAP,
+        guards_start: 0u32,
+        guards_len: 2u32
+    };
+    bufs.routes.buckets[1] = |cr|::CrashBucketSpec {
+        cause: |cr|::CRASH_CAUSE_ABORT,
+        guards_start: 2u32,
+        guards_len: 1u32
+    };
+    bufs.routes.buckets_len = 2u64;
+    assert_ok(|cr|::crash_routes_are_canonical(@bufs.routes));
+
+    mutable writer: |w|::WireWriter = |w|::writer_new();
+    assert_ok(|cr|::encode_crash_route_buckets(@bufs.routes, @mutable writer, @mutable bufs.bytes[..]) == |err|::CODEC_OK);
+    let written: u64 = writer.offset;
+    assert_ok(written > 0u64 && written <= 128u64);
+    assert_ok(|cr|::decode_crash_route_buckets(@bufs.bytes[0u64..written], @mutable bufs.decoded) == |err|::CODEC_OK);
+    assert_ok(bufs.decoded.buckets_len == 2u64 && bufs.decoded.guards_len == 3u64);
+    assert_ok(bufs.decoded.guards[0].predicate_key == 10u64 && bufs.decoded.guards[1].predicate_key == 20u64 && bufs.decoded.guards[2].tag == |cr|::GUARD_TRUTH);
+
+    // Negative 1: Truth alongside another guard in same bucket refused.
+    bufs.routes.guards[0].tag = |cr|::GUARD_TRUTH;
+    assert_ok(!|cr|::crash_routes_are_canonical(@bufs.routes));
+    mutable w2: |w|::WireWriter = |w|::writer_new();
+    assert_ok(|cr|::encode_crash_route_buckets(@bufs.routes, @mutable w2, @mutable bufs.bytes[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+    bufs.routes.guards[0].tag = |cr|::GUARD_PREDICATE;
+
+    // Negative 2: non-increasing predicate keys refused.
+    bufs.routes.guards[1].predicate_key = 10u64;
+    assert_ok(!|cr|::crash_routes_are_canonical(@bufs.routes));
+    bufs.routes.guards[1].predicate_key = 20u64;
+
+    // Negative 3: reversed cause order (Abort before Trap) refused.
+    bufs.routes.buckets[0].cause = |cr|::CRASH_CAUSE_ABORT;
+    bufs.routes.buckets[1].cause = |cr|::CRASH_CAUSE_TRAP;
+    assert_ok(!|cr|::crash_routes_are_canonical(@bufs.routes));
+}
