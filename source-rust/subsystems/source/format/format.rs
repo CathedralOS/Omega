@@ -103,36 +103,37 @@ pub fn format_file(path: &Path, check: bool) -> Result<FormatOutcome, String> {
     Ok(FormatOutcome::Changed)
 }
 
-fn collect_omg_files(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    let meta = std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    if meta.is_file() {
-        out.push(path.to_path_buf());
+fn collect_omg_files(path: &Path, source_files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let path_metadata =
+        std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if path_metadata.is_file() {
+        source_files.push(path.to_path_buf());
         return Ok(());
     }
-    if meta.is_dir() {
+    if path_metadata.is_dir() {
         let mut entries: Vec<PathBuf> = std::fs::read_dir(path)
             .map_err(|error| format!("{}: {error}", path.display()))?
             .map(|entry| {
                 entry
-                    .map(|e| e.path())
+                    .map(|directory_entry| directory_entry.path())
                     .map_err(|error| format!("{}: {error}", path.display()))
             })
             .collect::<Result<Vec<_>, _>>()?;
         entries.sort();
         for entry in entries {
-            let entry_meta = std::fs::metadata(&entry)
+            let entry_metadata = std::fs::metadata(&entry)
                 .map_err(|error| format!("{}: {error}", entry.display()))?;
-            if entry_meta.is_dir() {
+            if entry_metadata.is_dir() {
                 if let Some(name) = entry.file_name().and_then(std::ffi::OsStr::to_str)
                     && matches!(name, ".git" | "target" | "build" | ".agents")
                 {
                     continue;
                 }
-                collect_omg_files(&entry, out)?;
-            } else if entry_meta.is_file()
+                collect_omg_files(&entry, source_files)?;
+            } else if entry_metadata.is_file()
                 && entry.extension().and_then(std::ffi::OsStr::to_str) == Some("omg")
             {
-                out.push(entry);
+                source_files.push(entry);
             }
         }
         return Ok(());
