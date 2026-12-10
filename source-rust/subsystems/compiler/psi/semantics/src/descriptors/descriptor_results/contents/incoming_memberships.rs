@@ -50,17 +50,14 @@ pub(crate) fn select(
         StructuralTypeShape::FixedArray {
             element: actual,
             length: terminal_psi::ArrayExtent::Literal(length),
-        } if actual == *element
-            && (length <= 4096
-                || (length > 0
-                    && contract.projected_qualifications.iter().all(|row| {
-                        !matches!(row.path.first(), Some(StructuralPathSegment::FixedIndex(_)))
-                    }))) =>
-        {
-            let uniform = contract
+        } if actual == *element => {
+            let uniform = !contract
                 .projected_qualifications
                 .iter()
-                .all(|row| !matches!(row.path.first(), Some(StructuralPathSegment::FixedIndex(_))));
+                .any(|row| matches!(row.path.first(), Some(StructuralPathSegment::FixedIndex(_))));
+            if length > 4096 && !(length > 0 && uniform) {
+                return None;
+            }
             let indices = if uniform { 0..length.min(1) } else { 0..length };
             let mut common: Option<PayloadMembershipContract> = None;
             for index in indices {

@@ -1,0 +1,675 @@
+// 1:1 Omega port of `descriptors/descriptor_results/{package_fields.rs, contents/incoming_memberships.rs}`:
+// - `package_field_paths`: maps concrete constructor operand subtrees to public
+//   package field coordinates (Record parallel walk with erased-field skip,
+//   FixedArray uniform collapse vs bounded expansion, Reference stop, cycle check)
+// - `select_fixed_array_memberships`: incoming membership selection across
+//   uniform (>4096 allowed) and per-index FixedArray elements
+
+public const SHAPE_SCALAR: u8 = 0u8;
+public const SHAPE_RECORD: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const SHAPE_REFERENCE: u8 = 3u8;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_FIXED_INDEX: u8 = 1u8;
+
+public const MAX_EXPANSION: u64 = 4096u64;
+
+public data FieldDecl [copy] {
+    field_id: u64;
+    decl_identity: u64;
+    relevance: u8;
+    is_erased: bool;
+    is_structural: bool;
+    structural_type: u64;
+}
+
+public data TypeDecl [copy] {
+    id: u64;
+    shape: u8;
+    decl_identity: u64;
+    fields_start: u64;
+    fields_len: u64;
+    elem_type: u64;
+    array_len: u64;
+}
+
+public data PathSeg [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data PathPair [copy] {
+    a_start: u64;
+    a_len: u64;
+    b_start: u64;
+    b_len: u64;
+}
+
+public data WorkItem [copy] {
+    actual_id: u64;
+    public_id: u64;
+    ancestors_mask: u64;
+    a_start: u64;
+    a_len: u64;
+    b_start: u64;
+    b_len: u64;
+}
+
+public data WalkResult [copy] {
+    ok: bool;
+    pair_count: u64;
+    seg_pool_used: u64;
+}
+
+public data ProjectedQual [copy] {
+    starts_with_fixed_index: bool;
+    fixed_index: u64;
+    domain_bit: u64;
+}
+
+public data ArraySelectResult [copy] {
+    ok: bool;
+    uniform: bool;
+    common_mask: u64;
+}
+
+machine find_type_idx(
+    types: @[TypeDecl],
+    target_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx == types.length {
+        true -> types.length,
+        false ->
+            match types[idx].id == target_id {
+                true -> idx,
+                false -> find_type_idx(types, target_id, idx + 1u64)
+            }
+    }
+}
+
+machine copy_segs(
+    pool: @mutable [PathSeg],
+    src_start: u64,
+    len: u64,
+    dst_start: u64,
+    offset: u64
+) -> bool
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> true,
+        false ->
+            match src_start <= pool.length && offset < pool.length - src_start && dst_start <= pool.length && offset < pool.length - dst_start {
+                true -> {
+                    let s: PathSeg = pool[src_start + offset];
+                    pool[dst_start + offset] = s;
+                    copy_segs(pool, src_start, len, dst_start, offset + 1u64)
+                },
+                false -> false
+            }
+    }
+}
+
+data AppendSegResult [copy] {
+    ok: bool;
+    new_start: u64;
+    new_len: u64;
+    next_used: u64;
+}
+
+machine append_path_seg(
+    pool: @mutable [PathSeg],
+    pool_used: u64,
+    src_start: u64,
+    src_len: u64,
+    seg: PathSeg
+) -> AppendSegResult {
+    match src_len < pool.length && pool_used <= pool.length - (src_len + 1u64) {
+        false -> AppendSegResult {
+                ok: false,
+                new_start: 0u64,
+                new_len: 0u64,
+                next_used: pool_used
+            },
+        true -> {
+            let copied_end: u64 = pool_used +% src_len;
+            match copy_segs(pool, src_start, src_len, pool_used, 0u64) {
+                false -> AppendSegResult {
+                        ok: false,
+                        new_start: 0u64,
+                        new_len: 0u64,
+                        next_used: pool_used
+                    },
+                true ->
+                    match copied_end < pool.length {
+                        false -> AppendSegResult {
+                                ok: false,
+                                new_start: 0u64,
+                                new_len: 0u64,
+                                next_used: pool_used
+                            },
+                        true -> {
+                            pool[copied_end] = seg;
+                            AppendSegResult {
+                                ok: true,
+                                new_start: pool_used,
+                                new_len: src_len +% 1u64,
+                                next_used: copied_end +% 1u64
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+data RecordPushResult [copy] {
+    ok: bool;
+    sp: u64;
+    pair_count: u64;
+    pool_used: u64;
+}
+
+// Push all non-erased matching field pairs of two records (in reverse so LIFO pop preserves declaration order).
+machine push_record_fields_rev(
+    fields: @[FieldDecl],
+    in_cur: u64,
+    out_cur: u64,
+    rem: u64,
+    item: WorkItem,
+    next_anc: u64,
+    work: @mutable [WorkItem],
+    sp: u64,
+    pairs: @mutable [PathPair],
+    pair_count: u64,
+    pool: @mutable [PathSeg],
+    pool_used: u64
+) -> RecordPushResult
+    requires rem <= in_cur && in_cur <= fields.length && rem <= out_cur && out_cur <= fields.length
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> RecordPushResult {
+                ok: true,
+                sp: sp,
+                pair_count: pair_count,
+                pool_used: pool_used
+            },
+        false -> {
+            let next_in: u64 = in_cur - 1u64;
+            let next_out: u64 = out_cur - 1u64;
+            let inp: FieldDecl = fields[next_in];
+            let outp: FieldDecl = fields[next_out];
+            match inp.decl_identity == 0u64 || inp.decl_identity != outp.decl_identity || inp.relevance != outp.relevance || inp.is_erased != outp.is_erased {
+                true -> RecordPushResult {
+                        ok: false,
+                        sp: sp,
+                        pair_count: pair_count,
+                        pool_used: pool_used
+                    },
+                false ->
+                    match outp.is_erased {
+                        true -> push_record_fields_rev(fields, next_in, next_out, rem - 1u64, item, next_anc, work, sp, pairs, pair_count, pool, pool_used),
+                        false -> {
+                            let pa: AppendSegResult = append_path_seg(pool, pool_used, item.a_start, item.a_len, PathSeg { kind: SEG_FIELD, id: inp.field_id });
+                            match !pa.ok {
+                                true -> RecordPushResult {
+                                        ok: false,
+                                        sp: sp,
+                                        pair_count: pair_count,
+                                        pool_used: pool_used
+                                    },
+                                false -> {
+                                    let pb: AppendSegResult = append_path_seg(
+                                        pool,
+                                        pa.next_used,
+                                        item.b_start,
+                                        item.b_len,
+                                        PathSeg { kind: SEG_FIELD, id: outp.field_id }
+                                    );
+                                    match !pb.ok {
+                                        true -> RecordPushResult {
+                                                ok: false,
+                                                sp: sp,
+                                                pair_count: pair_count,
+                                                pool_used: pa.next_used
+                                            },
+                                        false ->
+                                            match inp.is_structural && outp.is_structural {
+                                                true ->
+                                                    match sp < work.length {
+                                                        false -> RecordPushResult {
+                                                                ok: false,
+                                                                sp: sp,
+                                                                pair_count: pair_count,
+                                                                pool_used: pb.next_used
+                                                            },
+                                                        true -> {
+                                                            work[sp] = WorkItem {
+                                                                actual_id: inp.structural_type,
+                                                                public_id: outp.structural_type,
+                                                                ancestors_mask: next_anc,
+                                                                a_start: pa.new_start,
+                                                                a_len: pa.new_len,
+                                                                b_start: pb.new_start,
+                                                                b_len: pb.new_len
+                                                            };
+                                                            push_record_fields_rev(
+                                                                fields,
+                                                                next_in,
+                                                                next_out,
+                                                                rem - 1u64,
+                                                                item,
+                                                                next_anc,
+                                                                work,
+                                                                sp + 1u64,
+                                                                pairs,
+                                                                pair_count,
+                                                                pool,
+                                                                pb.next_used
+                                                            )
+                                                        }
+                                                    },
+                                                false ->
+                                                    match !inp.is_structural && !outp.is_structural && pair_count < pairs.length {
+                                                        false -> RecordPushResult {
+                                                                ok: false,
+                                                                sp: sp,
+                                                                pair_count: pair_count,
+                                                                pool_used: pb.next_used
+                                                            },
+                                                        true -> {
+                                                            pairs[pair_count] = PathPair {
+                                                                a_start: pa.new_start,
+                                                                a_len: pa.new_len,
+                                                                b_start: pb.new_start,
+                                                                b_len: pb.new_len
+                                                            };
+                                                            push_record_fields_rev(
+                                                                fields,
+                                                                next_in,
+                                                                next_out,
+                                                                rem - 1u64,
+                                                                item,
+                                                                next_anc,
+                                                                work,
+                                                                sp,
+                                                                pairs,
+                                                                pair_count + 1u64,
+                                                                pool,
+                                                                pb.next_used
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine push_array_elements_rev(
+    elem_a: u64,
+    elem_b: u64,
+    rem: u64,
+    item: WorkItem,
+    next_anc: u64,
+    work: @mutable [WorkItem],
+    sp: u64,
+    pool: @mutable [PathSeg],
+    pool_used: u64
+) -> RecordPushResult
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> RecordPushResult { ok: true, sp: sp, pair_count: 0u64, pool_used: pool_used },
+        false -> {
+            let idx: u64 = rem - 1u64;
+            let pa: AppendSegResult = append_path_seg(pool, pool_used, item.a_start, item.a_len, PathSeg { kind: SEG_FIXED_INDEX, id: idx });
+            match !pa.ok {
+                true -> RecordPushResult { ok: false, sp: sp, pair_count: 0u64, pool_used: pool_used },
+                false -> {
+                    let pb: AppendSegResult = append_path_seg(pool, pa.next_used, item.b_start, item.b_len, PathSeg { kind: SEG_FIXED_INDEX, id: idx });
+                    match !pb.ok || sp >= work.length {
+                        true -> RecordPushResult { ok: false, sp: sp, pair_count: 0u64, pool_used: pa.next_used },
+                        false -> {
+                            work[sp] = WorkItem {
+                                actual_id: elem_a,
+                                public_id: elem_b,
+                                ancestors_mask: next_anc,
+                                a_start: pa.new_start,
+                                a_len: pa.new_len,
+                                b_start: pb.new_start,
+                                b_len: pb.new_len
+                            };
+                            push_array_elements_rev(elem_a, elem_b, idx, item, next_anc, work, sp + 1u64, pool, pb.next_used)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_package_paths_loop(
+    types: @[TypeDecl],
+    fields: @[FieldDecl],
+    work: @mutable [WorkItem],
+    sp: u64,
+    pairs: @mutable [PathPair],
+    pair_count: u64,
+    pool: @mutable [PathSeg],
+    pool_used: u64,
+    fuel: u64
+) -> WalkResult
+    terminates by fuel
+{
+    match sp == 0u64 {
+        true -> WalkResult { ok: true, pair_count: pair_count, seg_pool_used: pool_used },
+        false ->
+            match fuel == 0u64 {
+                true -> WalkResult { ok: false, pair_count: pair_count, seg_pool_used: pool_used },
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    match top < work.length {
+                        false -> WalkResult { ok: false, pair_count: pair_count, seg_pool_used: pool_used },
+                        true -> {
+                            let item: WorkItem = work[top];
+                            match item.actual_id == item.public_id {
+                                true ->
+                                    match pair_count < pairs.length {
+                                        false -> WalkResult { ok: false, pair_count: pair_count, seg_pool_used: pool_used },
+                                        true -> {
+                                            pairs[pair_count] = PathPair {
+                                                a_start: item.a_start,
+                                                a_len: item.a_len,
+                                                b_start: item.b_start,
+                                                b_len: item.b_len
+                                            };
+                                            walk_package_paths_loop(types, fields, work, top, pairs, pair_count + 1u64, pool, pool_used, fuel - 1u64)
+                                        }
+                                    },
+                                false -> {
+                                    let a_idx: u64 = find_type_idx(types, item.actual_id, 0u64);
+                                    let b_idx: u64 = find_type_idx(types, item.public_id, 0u64);
+                                    match a_idx < types.length && b_idx < types.length && b_idx < 64u64 {
+                                        false -> WalkResult { ok: false, pair_count: pair_count, seg_pool_used: pool_used },
+                                        true -> {
+                                            let bit: u64 = 1u64 << b_idx;
+                                            match (item.ancestors_mask & bit) != 0u64 {
+                                                true -> WalkResult { ok: false, pair_count: pair_count, seg_pool_used: pool_used },
+                                                false -> {
+                                                    let next_anc: u64 = item.ancestors_mask | bit;
+                                                    let from: TypeDecl = types[a_idx];
+                                                    let to: TypeDecl = types[b_idx];
+                                                    match from.shape == SHAPE_RECORD && to.shape == SHAPE_RECORD {
+                                                        true ->
+                                                            match from.decl_identity == 0u64 || from.decl_identity != to.decl_identity || from.fields_len != to.fields_len {
+                                                                true -> WalkResult { ok: false, pair_count: pair_count, seg_pool_used: pool_used },
+                                                                false -> {
+                                                                    let f_in: u64 = from.fields_start;
+                                                                    let f_out: u64 = to.fields_start;
+                                                                    let f_len: u64 = from.fields_len;
+                                                                    match f_in <= fields.length && f_len <= fields.length - f_in && f_out <= fields.length
+                                                                            && f_len <= fields.length - f_out {
+                                                                        false -> WalkResult { ok: false, pair_count: pair_count, seg_pool_used: pool_used },
+                                                                        true -> {
+                                                                            let pushed: RecordPushResult = push_record_fields_rev(
+                                                                                fields,
+                                                                                f_in + f_len,
+                                                                                f_out + f_len,
+                                                                                f_len,
+                                                                                item,
+                                                                                next_anc,
+                                                                                work,
+                                                                                top,
+                                                                                pairs,
+                                                                                pair_count,
+                                                                                pool,
+                                                                                pool_used
+                                                                            );
+                                                                            match !pushed.ok {
+                                                                                true ->
+                                                                                    WalkResult {
+                                                                                        ok: false,
+                                                                                        pair_count: pushed.pair_count,
+                                                                                        seg_pool_used: pushed.pool_used
+                                                                                    },
+                                                                                false ->
+                                                                                    walk_package_paths_loop(
+                                                                                        types,
+                                                                                        fields,
+                                                                                        work,
+                                                                                        pushed.sp,
+                                                                                        pairs,
+                                                                                        pushed.pair_count,
+                                                                                        pool,
+                                                                                        pushed.pool_used,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                        false ->
+                                                            match from.shape == SHAPE_FIXED_ARRAY && to.shape == SHAPE_FIXED_ARRAY && from.array_len == to.array_len {
+                                                                true ->
+                                                                    match from.elem_type == to.elem_type {
+                                                                        true ->
+                                                                            match pair_count < pairs.length {
+                                                                                false ->
+                                                                                    WalkResult { ok: false, pair_count: pair_count, seg_pool_used: pool_used },
+                                                                                true -> {
+                                                                                    pairs[pair_count] = PathPair {
+                                                                                        a_start: item.a_start,
+                                                                                        a_len: item.a_len,
+                                                                                        b_start: item.b_start,
+                                                                                        b_len: item.b_len
+                                                                                    };
+                                                                                    walk_package_paths_loop(
+                                                                                        types,
+                                                                                        fields,
+                                                                                        work,
+                                                                                        top,
+                                                                                        pairs,
+                                                                                        pair_count + 1u64,
+                                                                                        pool,
+                                                                                        pool_used,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                }
+                                                                            },
+                                                                        false ->
+                                                                            match from.array_len > MAX_EXPANSION {
+                                                                                true ->
+                                                                                    WalkResult { ok: false, pair_count: pair_count, seg_pool_used: pool_used },
+                                                                                false -> {
+                                                                                    let pushed: RecordPushResult = push_array_elements_rev(
+                                                                                        from.elem_type,
+                                                                                        to.elem_type,
+                                                                                        from.array_len,
+                                                                                        item,
+                                                                                        next_anc,
+                                                                                        work,
+                                                                                        top,
+                                                                                        pool,
+                                                                                        pool_used
+                                                                                    );
+                                                                                    match !pushed.ok {
+                                                                                        true ->
+                                                                                            WalkResult {
+                                                                                                ok: false,
+                                                                                                pair_count: pair_count,
+                                                                                                seg_pool_used: pushed.pool_used
+                                                                                            },
+                                                                                        false ->
+                                                                                            walk_package_paths_loop(
+                                                                                                types,
+                                                                                                fields,
+                                                                                                work,
+                                                                                                pushed.sp,
+                                                                                                pairs,
+                                                                                                pair_count,
+                                                                                                pool,
+                                                                                                pushed.pool_used,
+                                                                                                fuel - 1u64
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    },
+                                                                false ->
+                                                                    match from.shape == SHAPE_REFERENCE && to.shape == SHAPE_REFERENCE && pair_count < pairs.length {
+                                                                        true -> {
+                                                                            pairs[pair_count] = PathPair {
+                                                                                a_start: 0u64,
+                                                                                a_len: 0u64,
+                                                                                b_start: 0u64,
+                                                                                b_len: 0u64
+                                                                            };
+                                                                            walk_package_paths_loop(
+                                                                                types,
+                                                                                fields,
+                                                                                work,
+                                                                                top,
+                                                                                pairs,
+                                                                                pair_count + 1u64,
+                                                                                pool,
+                                                                                pool_used,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        },
+                                                                        false -> WalkResult { ok: false, pair_count: pair_count, seg_pool_used: pool_used }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine compute_package_field_paths(
+    types: @[TypeDecl],
+    fields: @[FieldDecl],
+    actual_id: u64,
+    public_id: u64,
+    work: @mutable [WorkItem],
+    pairs: @mutable [PathPair],
+    pool: @mutable [PathSeg]
+) -> WalkResult {
+    match work.length > 0u64 {
+        false -> WalkResult { ok: false, pair_count: 0u64, seg_pool_used: 0u64 },
+        true -> {
+            work[0u64] = WorkItem {
+                actual_id: actual_id,
+                public_id: public_id,
+                ancestors_mask: 0u64,
+                a_start: 0u64,
+                a_len: 0u64,
+                b_start: 0u64,
+                b_len: 0u64
+            };
+            walk_package_paths_loop(types, fields, work, 1u64, pairs, 0u64, pool, 0u64, 256u64)
+        }
+    }
+}
+
+// Mirrors FixedArray uniform vs per-index membership intersection in incoming_memberships.rs
+machine has_fixed_index_qual(
+    quals: @[ProjectedQual],
+    idx: u64
+) -> bool
+    requires idx <= quals.length
+    terminates by quals.length - idx
+{
+    match idx == quals.length {
+        true -> false,
+        false ->
+            match quals[idx].starts_with_fixed_index {
+                true -> true,
+                false -> has_fixed_index_qual(quals, idx + 1u64)
+            }
+    }
+}
+
+machine mask_for_index(
+    quals: @[ProjectedQual],
+    target_index: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= quals.length
+    terminates by quals.length - idx
+{
+    match idx == quals.length {
+        true -> acc,
+        false -> {
+            let q: ProjectedQual = quals[idx];
+            let applies: bool = !q.starts_with_fixed_index || q.fixed_index == target_index;
+            let next_acc: u64 = match applies && q.domain_bit < 64u64 {
+                true -> acc | (1u64 << q.domain_bit),
+                false -> acc
+            };
+            mask_for_index(quals, target_index, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine intersect_indices_loop(
+    quals: @[ProjectedQual],
+    count: u64,
+    idx: u64,
+    common: u64
+) -> u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> common,
+        false -> {
+            let cur: u64 = mask_for_index(quals, idx, 0u64, 0u64);
+            let next_common: u64 = match idx == 0u64 {
+                true -> cur,
+                false -> common & cur
+            };
+            intersect_indices_loop(quals, count, idx + 1u64, next_common)
+        }
+    }
+}
+
+public machine select_fixed_array_memberships(
+    array_len: u64,
+    quals: @[ProjectedQual]
+) -> ArraySelectResult {
+    let uniform: bool = !has_fixed_index_qual(quals, 0u64);
+    match array_len == 0u64 || (array_len > MAX_EXPANSION && !uniform) {
+        true -> ArraySelectResult { ok: false, uniform: uniform, common_mask: 0u64 },
+        false -> {
+            let check_count: u64 = match uniform {
+                true -> 1u64,
+                false -> array_len
+            };
+            let mask: u64 = intersect_indices_loop(quals, check_count, 0u64, 0u64);
+            ArraySelectResult { ok: true, uniform: uniform, common_mask: mask }
+        }
+    }
+}
